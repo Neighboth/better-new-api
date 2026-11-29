@@ -43,6 +43,7 @@ import type {
   GroupOption,
   ParameterEnabled,
   PlaygroundConfig,
+  ThinkingLevel,
 } from '../../types'
 import { PlaygroundInputAttachments } from './playground-input-attachments'
 import { PlaygroundInputControls } from './playground-input-controls'
@@ -56,6 +57,7 @@ interface PlaygroundInputProps {
   }) => void
   onStop?: () => void
   disabled?: boolean
+  hasMessages?: boolean
   isGenerating?: boolean
   models: ModelOption[]
   modelValue: string
@@ -74,6 +76,14 @@ interface PlaygroundInputProps {
     value: boolean
   ) => void
   parameterEnabled: ParameterEnabled
+  webSearchAvailable?: boolean
+  webSearchEnabled?: boolean
+  onWebSearchToggle?: (enabled: boolean) => void
+  thinkingEnabled: boolean
+  thinkingLevel: ThinkingLevel
+  onThinkingChange: (
+    patch: Partial<{ enabled: boolean; level: ThinkingLevel }>
+  ) => void
 }
 
 export function PlaygroundInput(props: PlaygroundInputProps) {
@@ -145,11 +155,18 @@ export function PlaygroundInput(props: PlaygroundInputProps) {
               <PlaygroundInputTools
                 config={props.config}
                 disabled={props.disabled}
+                hasMessages={props.hasMessages}
                 onAppendText={appendText}
                 onConfigChange={props.onConfigChange}
                 onNewChat={props.onNewChat}
                 onParameterEnabledChange={props.onParameterEnabledChange}
                 parameterEnabled={props.parameterEnabled}
+                webSearchAvailable={props.webSearchAvailable}
+                webSearchEnabled={props.webSearchEnabled}
+                onWebSearchToggle={props.onWebSearchToggle}
+                thinkingEnabled={props.thinkingEnabled}
+                thinkingLevel={props.thinkingLevel}
+                onThinkingChange={props.onThinkingChange}
               />
             }
           />

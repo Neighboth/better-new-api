@@ -202,9 +202,10 @@ func GetTicketDetail(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"data": gin.H{
-			"ticket":    ticket,
-			"messages":  messages,
-			"is_typing": service.GlobalTicketHub.IsTicketTyping(ticket.Id),
+			"ticket":        ticket,
+			"messages":      messages,
+			"is_typing":     service.GlobalTicketHub.IsTicketTyping(ticket.Id),
+			"tool_activity": service.GlobalTicketHub.GetTicketActivity(ticket.Id),
 		},
 	})
 }
@@ -607,9 +608,10 @@ func GetGuestTicket(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"data": gin.H{
-			"ticket":    ticket,
-			"messages":  messages,
-			"is_typing": service.GlobalTicketHub.IsTicketTyping(ticket.Id),
+			"ticket":        ticket,
+			"messages":      messages,
+			"is_typing":     service.GlobalTicketHub.IsTicketTyping(ticket.Id),
+			"tool_activity": service.GlobalTicketHub.GetTicketActivity(ticket.Id),
 		},
 	})
 }

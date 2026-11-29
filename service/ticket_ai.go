@@ -11,10 +11,11 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
-
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 )
+
+const liveSupportMaxToolCallsPerMessage = 30
 
 type aiToolCall struct {
 	ID       string `json:"id"`
@@ -54,6 +55,7 @@ func InvokeAiAssistant(ticketId int) {
 	GlobalTicketHub.SetTicketTyping(ticketId, true)
 	defer GlobalTicketHub.SetTicketTyping(ticketId, false)
 
+	ticket, _ := model.GetTicketById(ticketId)
 	messages, err := model.GetTicketMessages(ticketId)
 	if err != nil || len(messages) == 0 {
 		return
@@ -62,8 +64,8 @@ func InvokeAiAssistant(ticketId int) {
 	// Build chat history
 	var chatMessages []aiMessage
 	systemPrompt := setting.AiAssistantSystemPrompt
-	if note := LiveSupportToolPrompt(); note != "" {
-		systemPrompt = systemPrompt + "\n\n" + note
+	if note := LiveSupportToolPrompt(ticket); note != "" {
+		systemPrompt = strings.TrimSpace(systemPrompt) + "\n\n" + note
 	}
 	chatMessages = append(chatMessages, aiMessage{
 		Role:    "system",
@@ -81,7 +83,7 @@ func InvokeAiAssistant(ticketId int) {
 		})
 	}
 
-	tools := GetLiveSupportTools()
+	tools := GetLiveSupportTools(ticket)
 
 	port := os.Getenv("PORT")
 	if port == "" && common.Port != nil {
@@ -105,11 +107,7 @@ func InvokeAiAssistant(ticketId int) {
 	if rootToken == "" {
 		var fallback model.Token
 		if err := model.DB.Where("status = 1").Order("id ASC").First(&fallback).Error; err == nil {
-			if fallback.ExpiredTime == -1 || fallback.ExpiredTime == 0 || fallback.ExpiredTime > now || fallback.UnlimitedQuota {
-				rootToken = fallback.Key
-			} else {
-				rootToken = fallback.Key
-			}
+			rootToken = fallback.Key
 		}
 	}
 	if rootToken == "" {
@@ -117,15 +115,26 @@ func InvokeAiAssistant(ticketId int) {
 		return
 	}
 
-	client := &http.Client{Timeout: 60 * time.Second}
+	client := &http.Client{Timeout: 90 * time.Second}
 	var replyContent string
+	totalToolCalls := 0
 
-	for turn := 0; turn < 4; turn++ {
+	for turn := 0; turn < liveSupportMaxToolCallsPerMessage+1; turn++ {
+		GlobalTicketHub.SetTicketTyping(ticketId, true)
+		activeTools := tools
+		if totalToolCalls >= liveSupportMaxToolCallsPerMessage {
+			activeTools = nil
+			chatMessages = append(chatMessages, aiMessage{
+				Role:    "system",
+				Content: "Tool call budget reached (30 calls). Synthesize all gathered facts now and write a clear, accurate final reply to the user.",
+			})
+		}
+
 		reqBody := aiRequest{
 			Model:    setting.AiAssistantModel,
 			Messages: chatMessages,
 			Stream:   false,
-			Tools:    tools,
+			Tools:    activeTools,
 		}
 
 		jsonBody, err := common.Marshal(reqBody)
@@ -190,13 +199,24 @@ func InvokeAiAssistant(ticketId int) {
 		})
 
 		for _, tc := range choiceMsg.ToolCalls {
-			toolResult := ExecuteLiveSupportTool(tc.Function.Name, tc.Function.Arguments)
+			if totalToolCalls >= liveSupportMaxToolCallsPerMessage {
+				chatMessages = append(chatMessages, aiMessage{
+					Role:       "tool",
+					Content:    "Tool call limit (30) reached for this message.",
+					ToolCallID: tc.ID,
+				})
+				continue
+			}
+			totalToolCalls++
+			GlobalTicketHub.SetTicketActivity(ticketId, LiveSupportToolActivityLabel(tc.Function.Name))
+			toolResult := ExecuteLiveSupportTool(ticket, tc.Function.Name, tc.Function.Arguments)
 			chatMessages = append(chatMessages, aiMessage{
 				Role:       "tool",
 				Content:    toolResult,
 				ToolCallID: tc.ID,
 			})
 		}
+		GlobalTicketHub.SetTicketActivity(ticketId, "Drafting reply...")
 	}
 
 	replyContent = stripThinkTags(replyContent)

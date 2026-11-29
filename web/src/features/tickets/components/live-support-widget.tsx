@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
 import {
+  AlertCircle,
   Download,
   Headphones,
   Loader2,
@@ -29,34 +30,44 @@ import {
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
-import { Markdown } from '@/components/ui/markdown'
 
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardFooter, CardHeader } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
+import { Markdown } from '@/components/ui/markdown'
 import { Textarea } from '@/components/ui/textarea'
+import { getServerErrorMessageKey } from '@/lib/server-error-message'
 import { useAuthStore } from '@/stores/auth-store'
 
 import {
-  addTicketMessage,
   addGuestTicketMessage,
+  addTicketMessage,
+  connectHumanSupport,
   createGuestTicket,
   createTicket,
   downloadGuestTicketTranscript,
   getGuestTicket,
-  getTicketDetail,
   getTicketConfig,
+  getTicketDetail,
   getUserTickets,
-  connectHumanSupport,
 } from '../api'
 
 const DISMISS_KEY = 'live_support_dismissed_until'
 const GUEST_SESSION_KEY = 'guest_ticket_session'
 
 const stripThinkTags = (text: string) =>
-  text.replace(/<think>[\s\S]*?<\/think>/gi, '').replace(/<think>[\s\S]*$/gi, '').trim()
+  text
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .replace(/<think>[\s\S]*$/gi, '')
+    .trim()
 
-const MessageContent = ({ content, isAdmin }: { content: string, isAdmin?: boolean }) => {
+const MessageContent = ({
+  content,
+  isAdmin,
+}: {
+  content: string
+  isAdmin?: boolean
+}) => {
   const withoutThink = stripThinkTags(content)
   const buttonRegex = /BUTTON\[(.*?)\]\((.*?)\)/g
   const match = buttonRegex.exec(withoutThink)
@@ -68,15 +79,25 @@ const MessageContent = ({ content, isAdmin }: { content: string, isAdmin?: boole
     btnText = match[1]
     btnUrl = match[2]
   }
+  const normalized = cleanContent.replace(/\s+$/, '').trim()
   return (
-    <div className='flex flex-col gap-2 w-full'>
-      <div className={`prose ${!isAdmin ? 'prose-invert prose-p:text-primary-foreground prose-a:text-primary-foreground' : 'prose-sm dark:prose-invert'} whitespace-pre-wrap break-words max-w-none`}>
-        <Markdown content={cleanContent.trim()} />
+    <div className='flex w-full flex-col gap-1.5'>
+      <div
+        className={`prose max-w-none break-words text-xs leading-relaxed [&>*:first-child]:mt-0 [&>*:last-child]:mb-0 [&_p]:my-1 [&_p:first-child]:mt-0 [&_p:last-child]:mb-0 [&_ul]:my-1 [&_ol]:my-1 [&_pre]:my-1.5 ${
+          !isAdmin
+            ? 'prose-invert prose-p:text-primary-foreground prose-a:text-primary-foreground prose-strong:text-primary-foreground'
+            : 'prose-sm dark:prose-invert'
+        }`}
+      >
+        <Markdown breaks content={normalized} />
       </div>
       {btnUrl && (
-        <Button 
-          className='w-full mt-2 bg-blue-600 hover:bg-blue-700 text-white' 
-          onClick={() => window.location.href = btnUrl}
+        <Button
+          size='sm'
+          className='mt-1 w-full bg-blue-600 text-white hover:bg-blue-700'
+          onClick={() => {
+            window.location.href = btnUrl
+          }}
         >
           {btnText}
         </Button>
@@ -91,6 +112,19 @@ export function LiveSupportWidget() {
   const [open, setOpen] = useState(false)
   const [quickMessage, setQuickMessage] = useState('')
   const [sending, setSending] = useState(false)
+  const [widgetError, setWidgetError] = useState<string | null>(null)
+
+  const resolveSupportError = (errOrRes: unknown, fallbackKey: string): string => {
+    const codeKey = getServerErrorMessageKey(errOrRes)
+    if (codeKey) return t(codeKey)
+    const rawMsg =
+      (errOrRes as any)?.response?.data?.message ||
+      (errOrRes as any)?.message
+    if (typeof rawMsg === 'string' && rawMsg.trim()) {
+      return t(rawMsg.trim())
+    }
+    return t(fallbackKey)
+  }
 
   // 24h dismiss state
   const [isDismissed, setIsDismissed] = useState(() => {
@@ -138,14 +172,19 @@ export function LiveSupportWidget() {
     queryKey: ['user-live-support-tickets'],
     queryFn: () => getUserTickets({ page: 1, pageSize: 20, liveSupport: true }),
     enabled: Boolean(isEnabled && auth.user && open),
-    refetchInterval: open && Boolean(auth.user) ? 5000 : false,
+    refetchInterval: open && Boolean(auth.user) ? 4000 : false,
   })
-  const activeLiveTicket = userTicketsResp?.data?.items?.find((ticket) => ticket.status !== 'closed')
+  const activeLiveTicket = userTicketsResp?.data?.items?.find(
+    (ticket) => ticket.status !== 'closed'
+  )
   const { data: liveTicketDetail, isLoading: loadingLiveTicket } = useQuery({
     queryKey: ['live-support-detail', activeLiveTicket?.id],
     queryFn: () => getTicketDetail(activeLiveTicket!.id),
     enabled: Boolean(isEnabled && auth.user && open && activeLiveTicket),
-    refetchInterval: open && Boolean(activeLiveTicket) ? 3000 : false,
+    refetchInterval: (query) => {
+      if (!open || !activeLiveTicket) return false
+      return query.state.data?.data?.is_typing ? 1500 : 3000
+    },
   })
 
   // Guest ticket query
@@ -157,26 +196,31 @@ export function LiveSupportWidget() {
     queryKey: ['guest-ticket', guestSession],
     queryFn: () => getGuestTicket(guestSession),
     enabled: Boolean(isEnabled && !auth.user && open && guestSession),
-    refetchInterval: open && Boolean(guestSession) ? 5000 : false,
+    refetchInterval: (query) => {
+      if (!open || !guestSession) return false
+      return query.state.data?.data?.is_typing ? 1500 : 4000
+    },
   })
 
   const [connectingHuman, setConnectingHuman] = useState(false)
   const guestMessagesEndRef = useRef<HTMLDivElement>(null)
   const userMessagesEndRef = useRef<HTMLDivElement>(null)
   const guestIsTyping = Boolean(guestTicketResp?.data?.is_typing)
+  const guestToolActivity = guestTicketResp?.data?.tool_activity || ''
   const userIsTyping = Boolean(liveTicketDetail?.data?.is_typing)
+  const userToolActivity = liveTicketDetail?.data?.tool_activity || ''
 
   useEffect(() => {
     if (open) {
       guestMessagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
     }
-  }, [open, guestTicketResp?.data?.messages?.length, guestIsTyping])
+  }, [open, guestTicketResp?.data?.messages?.length, guestIsTyping, guestToolActivity])
 
   useEffect(() => {
     if (open) {
       userMessagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
     }
-  }, [open, liveTicketDetail?.data?.messages?.length, userIsTyping])
+  }, [open, liveTicketDetail?.data?.messages?.length, userIsTyping, userToolActivity])
 
   if (!isEnabled) {
     return null
@@ -194,17 +238,21 @@ export function LiveSupportWidget() {
   }
 
   const handleConnectHuman = async (ticketId: number) => {
+    setWidgetError(null)
     try {
       setConnectingHuman(true)
       const res = await connectHumanSupport(ticketId)
       if (res.success) {
-        toast.success(t('Connected to human support'))
         await Promise.all([refetchTickets(), refetchGuestTicket()])
       } else {
-        toast.error(res.message || t('Failed to connect to human support'))
+        setWidgetError(
+          resolveSupportError(res, 'Failed to connect to human support')
+        )
       }
-    } catch {
-      toast.error(t('Failed to connect to human support'))
+    } catch (err) {
+      setWidgetError(
+        resolveSupportError(err, 'Failed to connect to human support')
+      )
     } finally {
       setConnectingHuman(false)
     }
@@ -213,9 +261,9 @@ export function LiveSupportWidget() {
   const handleSendQuickMessage = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!quickMessage.trim()) return
-
     if (!auth.user) return
 
+    setWidgetError(null)
     try {
       setSending(true)
       const res = activeLiveTicket
@@ -229,14 +277,13 @@ export function LiveSupportWidget() {
           } as any)
 
       if (res.success) {
-        toast.success(t('Message sent to support! We will reply shortly.'))
         setQuickMessage('')
         await refetchTickets()
       } else {
-        toast.error(res.message || t('Failed to send message'))
+        setWidgetError(resolveSupportError(res, 'Failed to send message'))
       }
-    } catch {
-      toast.error(t('Failed to send message'))
+    } catch (err) {
+      setWidgetError(resolveSupportError(err, 'Failed to send message'))
     } finally {
       setSending(false)
     }
@@ -244,8 +291,9 @@ export function LiveSupportWidget() {
 
   const handleGuestSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    setWidgetError(null)
     if (!guestContact.trim() || !guestMessage.trim()) {
-      toast.error(t('Please enter your contact information and message'))
+      setWidgetError(t('Please enter your contact information and message'))
       return
     }
 
@@ -262,12 +310,15 @@ export function LiveSupportWidget() {
           localStorage.setItem(GUEST_SESSION_KEY, sessionKey)
         } catch {}
         setGuestMessage('')
-        toast.success(t('Support request created successfully!'))
       } else {
-        toast.error(res.message || t('Failed to create support request'))
+        setWidgetError(
+          resolveSupportError(res, 'Failed to create support request')
+        )
       }
-    } catch {
-      toast.error(t('Failed to create support request'))
+    } catch (err) {
+      setWidgetError(
+        resolveSupportError(err, 'Failed to create support request')
+      )
     } finally {
       setSending(false)
     }
@@ -277,6 +328,7 @@ export function LiveSupportWidget() {
     e.preventDefault()
     if (!guestReply.trim() || !guestSession) return
 
+    setWidgetError(null)
     try {
       setSending(true)
       const res = await addGuestTicketMessage(guestSession, guestReply.trim())
@@ -284,10 +336,10 @@ export function LiveSupportWidget() {
         setGuestReply('')
         void refetchGuestTicket()
       } else {
-        toast.error(res.message || t('Failed to send reply'))
+        setWidgetError(resolveSupportError(res, 'Failed to send reply'))
       }
-    } catch {
-      toast.error(t('Failed to send reply'))
+    } catch (err) {
+      setWidgetError(resolveSupportError(err, 'Failed to send reply'))
     } finally {
       setSending(false)
     }
@@ -297,6 +349,7 @@ export function LiveSupportWidget() {
     try {
       localStorage.removeItem(GUEST_SESSION_KEY)
     } catch {}
+    setWidgetError(null)
     setGuestSession('')
     setGuestContact('')
     setGuestMessage('')
@@ -304,10 +357,11 @@ export function LiveSupportWidget() {
 
   const handleDownloadTranscript = async () => {
     if (!guestSession) return
+    setWidgetError(null)
     try {
       await downloadGuestTicketTranscript(guestSession)
-    } catch {
-      toast.error(t('Failed to download transcript'))
+    } catch (err) {
+      setWidgetError(resolveSupportError(err, 'Failed to download transcript'))
     }
   }
 
@@ -316,19 +370,21 @@ export function LiveSupportWidget() {
   }
 
   return (
-    <div className='fixed bottom-4 right-4 sm:bottom-5 sm:right-5 z-50 max-w-[calc(100vw-2rem)]'>
+    <div className='fixed right-4 bottom-4 z-50 max-w-[calc(100vw-2rem)] sm:right-5 sm:bottom-5'>
       {open ? (
-        <Card className='w-[calc(100vw-2rem)] sm:w-[390px] max-w-[390px] rounded-2xl shadow-xl border border-border/80 bg-card animate-in fade-in zoom-in-95 duration-150 overflow-hidden flex flex-col py-0 gap-0'>
+        <Card className='border-border/80 bg-card animate-in fade-in zoom-in-95 flex w-[calc(100vw-2rem)] max-w-[390px] flex-col gap-0 overflow-hidden rounded-2xl border py-0 shadow-xl duration-150 sm:w-[390px]'>
           {/* Widget Header */}
-          <CardHeader className='bg-card border-b px-4 py-3.5 flex flex-row items-center justify-between space-y-0'>
+          <CardHeader className='bg-card flex flex-row items-center justify-between space-y-0 border-b px-4 py-3.5'>
             <div className='flex items-center gap-2.5'>
-              <div className='relative flex h-9 w-9 items-center justify-center rounded-full bg-primary/10 text-primary'>
+              <div className='bg-primary/10 text-primary relative flex h-9 w-9 items-center justify-center rounded-full'>
                 <Headphones className='h-4 w-4' />
-                <span className='absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full bg-emerald-500 ring-2 ring-card' />
+                <span className='ring-card absolute right-0 bottom-0 h-2.5 w-2.5 rounded-full bg-emerald-500 ring-2' />
               </div>
               <div>
-                <h3 className='font-semibold text-sm text-foreground leading-tight'>{t('Live Support')}</h3>
-                <span className='text-xs text-muted-foreground mt-0.5 inline-block'>
+                <h3 className='text-foreground text-sm leading-tight font-semibold'>
+                  {t('Live Support')}
+                </h3>
+                <span className='text-muted-foreground mt-0.5 inline-block text-xs'>
                   {t('Online · How can we help?')}
                 </span>
               </div>
@@ -338,7 +394,7 @@ export function LiveSupportWidget() {
               <Button
                 variant='ghost'
                 size='icon'
-                className='h-8 w-8 text-muted-foreground hover:text-foreground rounded-full'
+                className='text-muted-foreground hover:text-foreground h-8 w-8 rounded-full'
                 onClick={() => setOpen(false)}
               >
                 <X className='h-4 w-4' />
@@ -346,18 +402,37 @@ export function LiveSupportWidget() {
             </div>
           </CardHeader>
 
+          {/* Inline Error Banner inside Live Support Chat Box */}
+          {widgetError && (
+            <div className='border-destructive/30 bg-destructive/10 text-destructive flex items-start justify-between gap-2 border-b px-3.5 py-2 text-xs'>
+              <div className='flex items-start gap-2'>
+                <AlertCircle className='mt-0.5 h-3.5 w-3.5 shrink-0' />
+                <span className='leading-snug'>{widgetError}</span>
+              </div>
+              <button
+                type='button'
+                aria-label={t('Close')}
+                className='hover:opacity-80 shrink-0'
+                onClick={() => setWidgetError(null)}
+              >
+                <X className='h-3.5 w-3.5' />
+              </button>
+            </div>
+          )}
+
           {/* Widget Body */}
-          <CardContent className='p-4 space-y-3 max-h-[380px] overflow-y-auto text-sm bg-muted/20'>
+          <CardContent className='bg-muted/20 max-h-[380px] space-y-3 overflow-y-auto p-4 text-sm'>
             {!auth.user ? (
               // Guest Mode View
               guestSession && guestTicketResp?.data ? (
                 <div className='space-y-3'>
                   <div className='flex items-center justify-between border-b pb-2 text-xs'>
                     <div>
-                      <span className='font-semibold text-foreground'>
-                        #{guestTicketResp.data.ticket.id} - {guestTicketResp.data.ticket.title}
+                      <span className='text-foreground font-semibold'>
+                        #{guestTicketResp.data.ticket.id} -{' '}
+                        {guestTicketResp.data.ticket.title}
                       </span>
-                      <p className='text-muted-foreground text-[10px] mt-0.5'>
+                      <p className='text-muted-foreground mt-0.5 text-[10px]'>
                         {guestTicketResp.data.ticket.guest_contact}
                       </p>
                     </div>
@@ -384,63 +459,76 @@ export function LiveSupportWidget() {
                   </div>
 
                   {/* Messages */}
-                  <div className='space-y-2.5 max-h-[280px] overflow-y-auto pr-1'>
+                  <div className='max-h-[280px] space-y-2.5 overflow-y-auto pr-1'>
                     {guestTicketResp.data.messages.map((m) => (
                       <div
                         key={m.id}
-                        className={`p-2.5 rounded-xl text-xs max-w-[85%] shadow-xs ${
+                        className={`max-w-[85%] rounded-xl px-3 py-2 text-xs shadow-xs ${
                           m.is_admin
-                            ? 'bg-muted/80 border mr-auto rounded-bl-xs'
+                            ? 'bg-muted/80 mr-auto rounded-bl-xs border'
                             : 'bg-primary text-primary-foreground ml-auto rounded-br-xs'
                         }`}
                       >
-                        <div className='text-[10px] opacity-75 font-semibold mb-1'>
+                        <div className='mb-0.5 text-[10px] font-semibold opacity-75'>
                           {m.is_admin ? t('Support Agent') : t('You')}
                         </div>
-                        <div className='whitespace-pre-wrap break-words'><MessageContent content={m.content} isAdmin={m.is_admin} /></div>
+                        <MessageContent content={m.content} isAdmin={m.is_admin} />
                       </div>
                     ))}
                     {guestIsTyping && (
-                      <div className='px-3 py-2 rounded-2xl rounded-bl-sm text-xs max-w-[75%] bg-muted text-muted-foreground mr-auto flex items-center gap-2'>
-                        <Loader2 className='h-3.5 w-3.5 animate-spin shrink-0' />
-                        <span>{t('Support is typing...')}</span>
+                      <div className='bg-muted text-muted-foreground mr-auto flex max-w-[85%] items-center gap-2 rounded-2xl rounded-bl-sm px-3 py-2 text-xs'>
+                        <Loader2 className='h-3.5 w-3.5 shrink-0 animate-spin' />
+                        <span>
+                          {guestToolActivity
+                            ? t(guestToolActivity)
+                            : t('Support is typing...')}
+                        </span>
                       </div>
                     )}
                     <div ref={guestMessagesEndRef} />
                   </div>
-                  {guestTicketResp?.data?.ticket?.is_claimed && !guestTicketResp?.data?.ticket?.human_connected && (
-                    <div className='my-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-xs text-foreground flex flex-col gap-2'>
-                      <div className='flex items-center gap-2 font-medium text-amber-700 dark:text-amber-400'>
-                        <Headphones className='h-4 w-4 shrink-0' />
-                        <span>{t('Support representative is ready!')}</span>
+                  {guestTicketResp?.data?.ticket?.is_claimed &&
+                    !guestTicketResp?.data?.ticket?.human_connected && (
+                      <div className='text-foreground my-2 flex flex-col gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-xs'>
+                        <div className='flex items-center gap-2 font-medium text-amber-700 dark:text-amber-400'>
+                          <Headphones className='h-4 w-4 shrink-0' />
+                          <span>{t('Support representative is ready!')}</span>
+                        </div>
+                        <p className='text-muted-foreground text-[11px]'>
+                          {t(
+                            'A representative has joined this ticket. You can switch to human support or continue with AI.'
+                          )}
+                        </p>
+                        <Button
+                          size='sm'
+                          className='w-full bg-emerald-600 font-medium text-white hover:bg-emerald-700'
+                          onClick={() =>
+                            handleConnectHuman(guestTicketResp.data.ticket.id)
+                          }
+                          disabled={connectingHuman}
+                        >
+                          {connectingHuman && (
+                            <Loader2 className='mr-1.5 h-3.5 w-3.5 animate-spin' />
+                          )}
+                          {t('Connect to Human Support')}
+                        </Button>
                       </div>
-                      <p className='text-[11px] text-muted-foreground'>
-                        {t('A representative has joined this ticket. You can switch to human support or continue with AI.')}
-                      </p>
-                      <Button
-                        size='sm'
-                        className='w-full bg-emerald-600 hover:bg-emerald-700 text-white font-medium'
-                        onClick={() => handleConnectHuman(guestTicketResp.data.ticket.id)}
-                        disabled={connectingHuman}
-                      >
-                        {connectingHuman && <Loader2 className='mr-1.5 h-3.5 w-3.5 animate-spin' />}
-                        {t('Canlı Desteğe Bağlan')}
-                      </Button>
-                    </div>
-                  )}
+                    )}
                 </div>
               ) : loadingGuestTicket ? (
                 <div className='flex items-center justify-center py-8'>
-                  <Loader2 className='h-6 w-6 animate-spin text-muted-foreground' />
+                  <Loader2 className='text-muted-foreground h-6 w-6 animate-spin' />
                 </div>
               ) : (
                 // Guest Creation Form
                 <form onSubmit={handleGuestSubmit} className='space-y-3 py-1'>
-                  <div className='rounded-lg bg-muted/50 p-2.5 text-xs text-muted-foreground border'>
-                    👋 {t('Welcome! Leave your email or phone number and our team will get back to you.')}
+                  <div className='bg-muted/50 text-muted-foreground rounded-lg border p-2.5 text-xs'>
+                    {t(
+                      'Welcome! Leave your email or phone number and our team will get back to you.'
+                    )}
                   </div>
                   <div className='space-y-1.5'>
-                    <label className='text-xs font-medium text-foreground'>
+                    <label className='text-foreground text-xs font-medium'>
                       {t('Email or Phone')} *
                     </label>
                     <Input
@@ -452,7 +540,7 @@ export function LiveSupportWidget() {
                     />
                   </div>
                   <div className='space-y-1.5'>
-                    <label className='text-xs font-medium text-foreground'>
+                    <label className='text-foreground text-xs font-medium'>
                       {t('How can we help?')} *
                     </label>
                     <Textarea
@@ -461,14 +549,19 @@ export function LiveSupportWidget() {
                       onChange={(e) => setGuestMessage(e.target.value)}
                       required
                       rows={3}
-                      className='text-xs resize-none'
+                      className='resize-none text-xs'
                     />
                   </div>
-                  <Button type='submit' size='sm' className='w-full' disabled={sending}>
+                  <Button
+                    type='submit'
+                    size='sm'
+                    className='w-full'
+                    disabled={sending}
+                  >
                     {sending ? (
-                      <Loader2 className='h-4 w-4 animate-spin mr-2' />
+                      <Loader2 className='mr-2 h-4 w-4 animate-spin' />
                     ) : (
-                      <Send className='h-3.5 w-3.5 mr-2' />
+                      <Send className='mr-2 h-3.5 w-3.5' />
                     )}
                     {t('Start Conversation')}
                   </Button>
@@ -479,50 +572,77 @@ export function LiveSupportWidget() {
               <>
                 {activeLiveTicket ? (
                   <div className='space-y-2'>
-                    <div className='text-[11px] text-muted-foreground border-b pb-2'>
+                    <div className='text-muted-foreground border-b pb-2 text-[11px]'>
                       {t('Live Support')} · #{activeLiveTicket.id}
                     </div>
-                    <div className='space-y-2.5 max-h-[280px] overflow-y-auto pr-1'>
+                    <div className='max-h-[280px] space-y-2.5 overflow-y-auto pr-1'>
                       {loadingLiveTicket ? (
-                        <div className='flex justify-center py-4'><Loader2 className='h-5 w-5 animate-spin text-muted-foreground' /></div>
-                      ) : liveTicketDetail?.data?.messages?.map((message) => (
-                        <div key={message.id} className={`p-2.5 rounded-xl text-xs max-w-[88%] shadow-xs ${message.is_admin ? 'bg-muted/80 border mr-auto rounded-bl-xs' : 'bg-primary text-primary-foreground ml-auto rounded-br-xs'}`}>
-                          <div className='text-[10px] opacity-75 font-semibold mb-1'>{message.is_admin ? t('Support Agent') : t('You')}</div>
-                          <div className='whitespace-pre-wrap break-words'><MessageContent content={message.content} isAdmin={message.is_admin} /></div>
+                        <div className='flex justify-center py-4'>
+                          <Loader2 className='text-muted-foreground h-5 w-5 animate-spin' />
                         </div>
-                      ))}
+                      ) : (
+                        liveTicketDetail?.data?.messages?.map((message) => (
+                          <div
+                            key={message.id}
+                            className={`max-w-[88%] rounded-xl px-3 py-2 text-xs shadow-xs ${
+                              message.is_admin
+                                ? 'bg-muted/80 mr-auto rounded-bl-xs border'
+                                : 'bg-primary text-primary-foreground ml-auto rounded-br-xs'
+                            }`}
+                          >
+                            <div className='mb-0.5 text-[10px] font-semibold opacity-75'>
+                              {message.is_admin ? t('Support Agent') : t('You')}
+                            </div>
+                            <MessageContent
+                              content={message.content}
+                              isAdmin={message.is_admin}
+                            />
+                          </div>
+                        ))
+                      )}
                       {userIsTyping && (
-                        <div className='px-3 py-2 rounded-2xl rounded-bl-sm text-xs max-w-[75%] bg-muted text-muted-foreground mr-auto flex items-center gap-2'>
-                          <Loader2 className='h-3.5 w-3.5 animate-spin shrink-0' />
-                          <span>{t('Support is typing...')}</span>
+                        <div className='bg-muted text-muted-foreground mr-auto flex max-w-[85%] items-center gap-2 rounded-2xl rounded-bl-sm px-3 py-2 text-xs'>
+                          <Loader2 className='h-3.5 w-3.5 shrink-0 animate-spin' />
+                          <span>
+                            {userToolActivity
+                              ? t(userToolActivity)
+                              : t('Support is typing...')}
+                          </span>
                         </div>
                       )}
                       <div ref={userMessagesEndRef} />
                     </div>
-                    {liveTicketDetail?.data?.ticket?.is_claimed && !liveTicketDetail?.data?.ticket?.human_connected && (
-                      <div className='my-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-xs text-foreground flex flex-col gap-2'>
-                        <div className='flex items-center gap-2 font-medium text-amber-700 dark:text-amber-400'>
-                          <Headphones className='h-4 w-4 shrink-0' />
-                          <span>{t('Support representative is ready!')}</span>
+                    {liveTicketDetail?.data?.ticket?.is_claimed &&
+                      !liveTicketDetail?.data?.ticket?.human_connected && (
+                        <div className='text-foreground my-2 flex flex-col gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-xs'>
+                          <div className='flex items-center gap-2 font-medium text-amber-700 dark:text-amber-400'>
+                            <Headphones className='h-4 w-4 shrink-0' />
+                            <span>{t('Support representative is ready!')}</span>
+                          </div>
+                          <p className='text-muted-foreground text-[11px]'>
+                            {t(
+                              'A representative has joined this ticket. You can switch to human support or continue with AI.'
+                            )}
+                          </p>
+                          <Button
+                            size='sm'
+                            className='w-full bg-emerald-600 font-medium text-white hover:bg-emerald-700'
+                            onClick={() => handleConnectHuman(activeLiveTicket.id)}
+                            disabled={connectingHuman}
+                          >
+                            {connectingHuman && (
+                              <Loader2 className='mr-1.5 h-3.5 w-3.5 animate-spin' />
+                            )}
+                            {t('Connect to Human Support')}
+                          </Button>
                         </div>
-                        <p className='text-[11px] text-muted-foreground'>
-                          {t('A representative has joined this ticket. You can switch to human support or continue with AI.')}
-                        </p>
-                        <Button
-                          size='sm'
-                          className='w-full bg-emerald-600 hover:bg-emerald-700 text-white font-medium'
-                          onClick={() => handleConnectHuman(activeLiveTicket.id)}
-                          disabled={connectingHuman}
-                        >
-                          {connectingHuman && <Loader2 className='mr-1.5 h-3.5 w-3.5 animate-spin' />}
-                          {t('Canlı Desteğe Bağlan')}
-                        </Button>
-                      </div>
-                    )}
+                      )}
                   </div>
                 ) : (
-                  <div className='rounded-lg bg-muted/50 p-3 text-xs text-muted-foreground border'>
-                    👋 {t('Welcome! Have a question or facing an issue? Send a message below and our support team will respond quickly.')}
+                  <div className='bg-muted/50 text-muted-foreground rounded-lg border p-3 text-xs'>
+                    {t(
+                      'Welcome! Have a question or facing an issue? Send a message below and our support team will respond quickly.'
+                    )}
                   </div>
                 )}
               </>
@@ -531,8 +651,11 @@ export function LiveSupportWidget() {
 
           {/* Footer Input Area */}
           {!auth.user && guestSession && guestTicketResp?.data ? (
-            <CardFooter className='p-3 border-t bg-card'>
-              <form onSubmit={handleGuestReply} className='flex w-full items-center gap-2'>
+            <CardFooter className='bg-card border-t p-3'>
+              <form
+                onSubmit={handleGuestReply}
+                className='flex w-full items-center gap-2'
+              >
                 <Input
                   placeholder={t('Type a reply...')}
                   value={guestReply}
@@ -555,8 +678,11 @@ export function LiveSupportWidget() {
               </form>
             </CardFooter>
           ) : auth.user ? (
-            <CardFooter className='p-3 border-t bg-card'>
-              <form onSubmit={handleSendQuickMessage} className='flex w-full items-center gap-2'>
+            <CardFooter className='bg-card border-t p-3'>
+              <form
+                onSubmit={handleSendQuickMessage}
+                className='flex w-full items-center gap-2'
+              >
                 <Input
                   placeholder={t('Type a message to support...')}
                   value={quickMessage}
@@ -582,13 +708,12 @@ export function LiveSupportWidget() {
         </Card>
       ) : (
         <div className='relative inline-block'>
-          {/* Small 24-hour dismiss button at top left to prevent right-edge screen overflow */}
           <button
             type='button'
-            aria-label='Dismiss live support'
+            aria-label={t('Dismiss live support')}
             onClick={handleDismiss}
             title={t('Hide for 24 hours')}
-            className='absolute -top-1.5 -left-1.5 z-10 flex h-5 w-5 items-center justify-center rounded-full bg-muted-foreground/90 hover:bg-destructive text-white shadow-md transition-colors'
+            className='bg-muted-foreground/90 hover:bg-destructive absolute -top-1.5 -left-1.5 z-10 flex h-5 w-5 items-center justify-center rounded-full text-white shadow-md transition-colors'
           >
             <X className='h-3 w-3 stroke-[2.5]' />
           </button>
@@ -598,7 +723,7 @@ export function LiveSupportWidget() {
             size='icon'
             aria-label={t('Live Support')}
             title={t('Live Support')}
-            className='h-12 w-12 p-0 rounded-full shadow-lg bg-primary text-primary-foreground hover:shadow-xl transition-all flex items-center justify-center'
+            className='bg-primary text-primary-foreground flex h-12 w-12 items-center justify-center rounded-full p-0 shadow-lg transition-all hover:shadow-xl'
           >
             <MessageCircle className='h-5 w-5' />
           </Button>

@@ -37,6 +37,7 @@ type TicketHub struct {
 	register   chan *TicketClient
 	unregister chan *TicketClient
 	typing     map[int]time.Time
+	activity   map[int]string
 	mu         sync.RWMutex
 }
 
@@ -112,12 +113,13 @@ func NewTicketHub() *TicketHub {
 		register:   make(chan *TicketClient),
 		unregister: make(chan *TicketClient),
 		typing:     make(map[int]time.Time),
+		activity:   make(map[int]string),
 	}
 	go hub.run()
 	return hub
 }
 
-const ticketTypingTTL = 8 * time.Second
+const ticketTypingTTL = 90 * time.Second
 
 func (h *TicketHub) SetTicketTyping(ticketId int, isTyping bool) {
 	if ticketId <= 0 {
@@ -127,16 +129,61 @@ func (h *TicketHub) SetTicketTyping(ticketId int, isTyping bool) {
 	if h.typing == nil {
 		h.typing = make(map[int]time.Time)
 	}
+	if h.activity == nil {
+		h.activity = make(map[int]string)
+	}
 	if isTyping {
 		h.typing[ticketId] = time.Now().Add(ticketTypingTTL)
 	} else {
 		delete(h.typing, ticketId)
+		delete(h.activity, ticketId)
+	}
+	act := h.activity[ticketId]
+	h.mu.Unlock()
+	h.BroadcastToTicket(ticketId, "typing", map[string]any{
+		"ticket_id":     ticketId,
+		"is_typing":     isTyping,
+		"tool_activity": act,
+	})
+}
+
+func (h *TicketHub) SetTicketActivity(ticketId int, activity string) {
+	if ticketId <= 0 {
+		return
+	}
+	h.mu.Lock()
+	if h.typing == nil {
+		h.typing = make(map[int]time.Time)
+	}
+	if h.activity == nil {
+		h.activity = make(map[int]string)
+	}
+	h.typing[ticketId] = time.Now().Add(ticketTypingTTL)
+	if activity == "" {
+		delete(h.activity, ticketId)
+	} else {
+		h.activity[ticketId] = activity
 	}
 	h.mu.Unlock()
 	h.BroadcastToTicket(ticketId, "typing", map[string]any{
-		"ticket_id": ticketId,
-		"is_typing": isTyping,
+		"ticket_id":     ticketId,
+		"is_typing":     true,
+		"tool_activity": activity,
 	})
+}
+
+func (h *TicketHub) GetTicketActivity(ticketId int) string {
+	if ticketId <= 0 {
+		return ""
+	}
+	h.mu.RLock()
+	until, ok := h.typing[ticketId]
+	act := h.activity[ticketId]
+	h.mu.RUnlock()
+	if !ok || !time.Now().Before(until) {
+		return ""
+	}
+	return act
 }
 
 func (h *TicketHub) IsTicketTyping(ticketId int) bool {

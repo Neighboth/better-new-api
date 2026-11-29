@@ -118,6 +118,8 @@ export function BlogManager() {
   const [aiGenerationStep, setAiGenerationStep] = useState(0)
   const [aiGenerationError, setAiGenerationError] = useState(false)
   const [aiErrorMessage, setAiErrorMessage] = useState('')
+  const [aiThinkingEnabled, setAiThinkingEnabled] = useState(false)
+  const [aiReasoningEffort, setAiReasoningEffort] = useState<'low' | 'medium' | 'high'>('medium')
   const [webResearch, setWebResearch] = useState(false)
   const [researchLogs, setResearchLogs] = useState<Array<{ id: string; kind: 'search' | 'fetch'; detail: string; ts: number }>>([])
 
@@ -257,7 +259,7 @@ export function BlogManager() {
   const posts = postsData?.items ?? []
 
   // All user-visible models (across every group the admin belongs to) for
-  // the blog AI generator; no group param means the backend aggregates groups.
+  // the blog AI generator; also load pricing metadata so display_name is shown when set.
   const { data: aiModels } = useQuery({
     queryKey: ['admin-blog-ai-models'],
     queryFn: async () => {
@@ -269,6 +271,36 @@ export function BlogManager() {
     },
     staleTime: 5 * 60 * 1000,
   })
+
+  const { data: modelDisplayNames = {} } = useQuery({
+    queryKey: ['admin-blog-model-display-names'],
+    queryFn: async () => {
+      try {
+        const res = await api.get<{
+          success?: boolean
+          data?: Array<{ model_name?: string; display_name?: string }>
+        }>('/api/pricing')
+        const map: Record<string, string> = {}
+        const rows = Array.isArray(res.data?.data) ? res.data.data : []
+        for (const row of rows) {
+          if (row.model_name && row.display_name && row.display_name.trim()) {
+            map[row.model_name] = row.display_name.trim()
+          }
+        }
+        return map
+      } catch {
+        return {} as Record<string, string>
+      }
+    },
+    staleTime: 5 * 60 * 1000,
+  })
+
+  const getBlogModelLabel = (modelId: string) =>
+    modelDisplayNames[modelId] || modelId
+
+  const blogReasoningPayload = aiThinkingEnabled
+    ? { reasoning_effort: aiReasoningEffort }
+    : {}
 
   /** Run the AI generator: full generate for a brand-new post, refined edit
   * when a draft already exists. */
@@ -409,6 +441,7 @@ export function BlogManager() {
           ],
           stream: false,
           temperature: 0.7,
+          ...blogReasoningPayload,
           response_format: { type: 'json_object' },
         },
         undefined,
@@ -530,6 +563,7 @@ export function BlogManager() {
             ],
             stream: true,
             temperature: 0.7,
+            ...blogReasoningPayload,
             response_format: { type: 'json_object' },
           }
           runAiStreamWithController(
@@ -682,6 +716,7 @@ export function BlogManager() {
               ],
               stream: true,
               temperature: 0.7,
+              ...blogReasoningPayload,
             }
             runAiStreamWithController(
               payload,
@@ -744,6 +779,7 @@ export function BlogManager() {
                   ],
                   stream: true,
                   temperature: 0.3,
+                  ...blogReasoningPayload,
                 }
                 runAiStreamWithController(
                   payload,
@@ -860,6 +896,7 @@ Return ONLY a valid JSON object matching this structure:
         model,
         stream: false,
         temperature: 0.7,
+        ...blogReasoningPayload,
         messages: [
           { role: 'system', content: sys },
           { role: 'user', content: req },
@@ -1451,12 +1488,14 @@ CRITICAL RULES:
               <div className='flex-1'>
                 <Select value={aiModel} onValueChange={(val) => setAiModel(val ?? '')}>
                   <SelectTrigger className='h-9 text-xs bg-background'>
-                    <SelectValue placeholder={t('Select fallback model')} />
+                    <SelectValue placeholder={t('Select fallback model')}>
+                      {aiModel ? getBlogModelLabel(aiModel) : undefined}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     {(aiModels ?? []).map((m) => (
                       <SelectItem key={m} value={m} className='text-xs'>
-                        {m}
+                        {getBlogModelLabel(m)}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -1546,17 +1585,63 @@ CRITICAL RULES:
         <div className='grid gap-2'>
           <Label>{t('Model')}</Label>
           <Select value={aiModel} onValueChange={(value) => setAiModel(value ?? '')}>
-            <SelectTrigger>
-              <SelectValue placeholder={t('Select a model')} />
+            <SelectTrigger className='w-full'>
+              <SelectValue placeholder={t('Select a model')}>
+                {aiModel ? getBlogModelLabel(aiModel) : undefined}
+              </SelectValue>
             </SelectTrigger>
-            <SelectContent>
+            <SelectContent alignItemWithTrigger={false} align='start' side='bottom' sideOffset={4}>
               {(aiModels ?? []).map((model) => (
                 <SelectItem key={model} value={model}>
-                  {model}
+                  {getBlogModelLabel(model)}
                 </SelectItem>
               ))}
             </SelectContent>
           </Select>
+        </div>
+        <div className='grid gap-2 rounded-lg border p-3 bg-muted/20'>
+          <div className='flex items-center justify-between gap-3'>
+            <div className='min-w-0'>
+              <Label>{t('Thinking Mode')}</Label>
+              <p className='text-muted-foreground text-xs'>
+                {t('Enable extended reasoning before writing for deeper structure and analysis.')}
+              </p>
+            </div>
+            <Switch
+              checked={aiThinkingEnabled}
+              onCheckedChange={setAiThinkingEnabled}
+              disabled={aiGenerating}
+            />
+          </div>
+          {aiThinkingEnabled && (
+            <div className='grid gap-1.5 pt-1'>
+              <Label className='text-xs'>{t('Reasoning Effort')}</Label>
+              <Select
+                value={aiReasoningEffort}
+                onValueChange={(v) => {
+                  if (v === 'low' || v === 'medium' || v === 'high') {
+                    setAiReasoningEffort(v)
+                  }
+                }}
+                disabled={aiGenerating}
+              >
+                <SelectTrigger className='h-8 w-full text-xs'>
+                  <SelectValue>
+                    {aiReasoningEffort === 'low'
+                      ? t('Low')
+                      : aiReasoningEffort === 'high'
+                        ? t('High')
+                        : t('Medium')}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent alignItemWithTrigger={false} align='start' side='bottom' sideOffset={4}>
+                  <SelectItem value='low'>{t('Low')}</SelectItem>
+                  <SelectItem value='medium'>{t('Medium')}</SelectItem>
+                  <SelectItem value='high'>{t('High')}</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          )}
         </div>
         <div className='grid gap-2'>
           <Label>{t('Prompt')}</Label>

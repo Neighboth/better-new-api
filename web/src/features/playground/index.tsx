@@ -38,6 +38,7 @@ export function Playground() {
   const {
     config,
     parameterEnabled,
+    toolsEnabled: userToolsEnabled,
     thinking,
     messages,
     isLoadingMessages,
@@ -48,6 +49,8 @@ export function Playground() {
     setGroups,
     updateConfig,
     updateParameterEnabled,
+    updateToolsEnabled,
+    updateThinking,
     clearMessages,
   } = usePlaygroundState()
 
@@ -58,8 +61,13 @@ export function Playground() {
   })
   const runtime = runtimeConfig ?? EMPTY_PLAYGROUND_RUNTIME_CONFIG
 
+  const webSearchAvailable = Boolean(
+    runtime.web_search.playground && runtime.web_search.configured
+  )
+
   // The administrator decides which tools exist: video generation and web
   // search only show up when they are enabled and configured server side.
+  // Users can also toggle web search on/off from the toolbar globe button.
   const toolsEnabled = useMemo(
     () => ({
       ...DEFAULT_TOOLS_ENABLED,
@@ -67,12 +75,9 @@ export function Playground() {
         DEFAULT_TOOLS_ENABLED.generate_video &&
         runtime.video.enabled &&
         Boolean(runtime.video.model),
-      web_search:
-        DEFAULT_TOOLS_ENABLED.web_search &&
-        runtime.web_search.playground &&
-        Boolean(runtime.web_search.configured),
+      web_search: webSearchAvailable && Boolean(userToolsEnabled.web_search),
     }),
-    [runtime]
+    [runtime, webSearchAvailable, userToolsEnabled.web_search]
   )
 
   // A tool that is switched off must be described as switched off, otherwise
@@ -90,6 +95,8 @@ export function Playground() {
       reasons.web_search = t('the administrator turned web search off here')
     } else if (!runtime.web_search.configured) {
       reasons.web_search = t('the SearXNG URL is not configured')
+    } else if (!userToolsEnabled.web_search) {
+      reasons.web_search = t('the user turned web search off for this chat')
     }
     if (!runtime.image.enabled) {
       reasons.generate_image = t('image generation is disabled')
@@ -97,7 +104,7 @@ export function Playground() {
       reasons.generate_image = t('no image model is configured')
     }
     return reasons
-  }, [runtime, t])
+  }, [runtime, t, userToolsEnabled.web_search])
 
   const { sendChat, stopGeneration, isGenerating } = useChatHandler({
     config,
@@ -105,7 +112,7 @@ export function Playground() {
     toolsEnabled,
     toolUnavailableReasons,
     models,
-    thinkingEnabled: false,
+    thinkingEnabled: thinking.enabled,
     thinkingLevel: thinking.level,
     runtime,
     onMessageUpdate: updateMessages,
@@ -176,6 +183,7 @@ export function Playground() {
         <PlaygroundInput
           config={config}
           disabled={isBusy}
+          hasMessages={messages.length > 0}
           groups={groups}
           groupValue={config.group}
           isGenerating={isBusy}
@@ -190,6 +198,12 @@ export function Playground() {
           onStop={stopGeneration}
           onSubmit={handleSendMessage}
           parameterEnabled={parameterEnabled}
+          webSearchAvailable={webSearchAvailable}
+          webSearchEnabled={Boolean(userToolsEnabled.web_search)}
+          onWebSearchToggle={(enabled) => updateToolsEnabled('web_search', enabled)}
+          thinkingEnabled={thinking.enabled}
+          thinkingLevel={thinking.level}
+          onThinkingChange={updateThinking}
         />
       </div>
     </div>

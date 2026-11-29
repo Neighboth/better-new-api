@@ -84,4 +84,5 @@ export interface TicketDetailResponse {
   ticket: Ticket
   messages: TicketMessage[]
   is_typing?: boolean
+  tool_activity?: string
 }
