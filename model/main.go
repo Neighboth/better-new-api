@@ -369,7 +369,7 @@ func migrateNewColumns() {
 	if DB == nil {
 		return
 	}
-	_ = DB.AutoMigrate(&Ticket{}, &TicketMessage{}, &ProxyPoolProxy{}, &ProxyPoolAssignment{}, &ProxyPoolDailyUsage{}, &ProxyPoolChannelPsiphon{}, &UserWarning{}, &UserIPActivity{}, &SuspiciousEvent{}, &UTMCampaign{})
+	_ = DB.AutoMigrate(&Ticket{}, &TicketMessage{}, &ProxyPoolProxy{}, &ProxyPoolAssignment{}, &ProxyPoolDailyUsage{}, &ProxyPoolChannelPsiphon{}, &UserWarning{}, &UserIPActivity{}, &SuspiciousEvent{}, &UTMCampaign{}, &BatchFile{}, &BatchJob{})
 	if DB.Migrator().HasTable(&ProxyPoolProxy{}) {
 		for _, col := range []string{"country_code", "country_name", "city", "isp"} {
 			if !DB.Migrator().HasColumn(&ProxyPoolProxy{}, col) {

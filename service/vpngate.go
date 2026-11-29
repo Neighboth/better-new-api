@@ -1,0 +1,1037 @@
+package service
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/csv"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/QuantumNous/new-api/model"
+)
+
+const (
+	vpngateFeedURL               = "https://www.vpngate.net/api/iphone/"
+	vpngateRefreshInterval       = 10 * time.Minute
+	vpngateWatchdogInterval      = 20 * time.Second
+	vpngateDefaultWarmPoolSize   = 24
+	vpngateMinWarmPoolSize       = 8
+	vpngateMaxWarmPoolSize       = 48
+	vpngatePrimaryMaxSessions    = 5
+	vpngateDefaultMaxLatencyMs   = 4500
+	vpngateSlotConnectTimeout    = 20 * time.Second
+)
+
+// VPNGateServer represents one relay parsed from VPNGate's public CSV feed.
+type VPNGateServer struct {
+	HostName       string `json:"host_name"`
+	IP             string `json:"ip"`
+	Score          int64  `json:"score"`
+	Ping           int    `json:"ping"`
+	Speed          int64  `json:"speed"`
+	CountryLong    string `json:"country_long"`
+	CountryShort   string `json:"country_short"`
+	NumVpnSessions int    `json:"num_vpn_sessions"`
+	Uptime         int64  `json:"uptime"`
+	TotalUsers     int64  `json:"total_users"`
+	TotalTraffic   int64  `json:"total_traffic"`
+	Operator       string `json:"operator"`
+	OVPNConfig     string `json:"-"`
+}
+
+// VPNGateSlotSummary reports live telemetry for one pre-warmed local port slot.
+type VPNGateSlotSummary struct {
+	SlotIndex   int    `json:"slot_index"`
+	ProxyURL    string `json:"proxy_url"`
+	HostName    string `json:"host_name"`
+	IP          string `json:"ip"`
+	Country     string `json:"country"`
+	Sessions    int    `json:"sessions"`
+	LatencyMs   int64  `json:"latency_ms"`
+	Inflight    int    `json:"inflight"`
+	Status      string `json:"status"` // warming | connected | degraded | error
+	CooldownSec int64  `json:"cooldown_sec"`
+	LastError   string `json:"last_error,omitempty"`
+}
+
+// VPNGatePoolStatus summarizes the live multi-tunnel VPNGate pool.
+type VPNGatePoolStatus struct {
+	Running              bool                 `json:"running"`
+	TargetSlots          int                  `json:"target_slots"`
+	ActiveSlots          int                  `json:"active_slots"`
+	WarmingSlots         int                  `json:"warming_slots"`
+	TotalCandidates      int                  `json:"total_candidates"`
+	LowSessionCandidates int                  `json:"low_session_candidates"`
+	ExpandedMaxSessions  int                  `json:"expanded_max_sessions"`
+	LastRefreshedAt      int64                `json:"last_refreshed_at"`
+	LastError            string               `json:"last_error,omitempty"`
+	Slots                []VPNGateSlotSummary `json:"slots,omitempty"`
+}
+
+// UnifiedTunnelSelection describes the chosen outbound proxy for one request.
+type UnifiedTunnelSelection struct {
+	ProxyURL  string
+	Provider  string // "vpngate" | "psiphon"
+	EgressIP  string
+	Country   string
+	Sessions  int
+	SlotIndex int
+	Release   func()
+}
+
+type vpngateTunnelSlot struct {
+	index      int
+	server     VPNGateServer
+	port       int
+	proxyURL   string
+	status     string // warming | connected | degraded | error
+	latencyMs  int64
+	inflight   int
+	lastUsedAt time.Time
+	startedAt  time.Time
+	lastError  string
+	cancel     context.CancelFunc
+	cmd        *exec.Cmd
+	readyCh    chan struct{}
+	onceReady  sync.Once
+}
+
+type vpngateSlotLauncher func(ctx context.Context, slotIdx int, srv VPNGateServer) (proxyURL string, port int, cmd *exec.Cmd, err error)
+type vpngateSlotProber func(ctx context.Context, proxyURL string) (latencyMs int64, err error)
+type vpngateFeedFetcher func(ctx context.Context) ([]VPNGateServer, error)
+
+// VPNGateManager maintains a scheduled 10-minute server feed, pre-warmed
+// multi-port concurrent tunnels, weighted load balancing, and isolated
+// per-port health replacement.
+type VPNGateManager struct {
+	mu                   sync.Mutex
+	running              bool
+	stopCh               chan struct{}
+	activeChannels       map[int]bool
+	targetSlots          int
+	maxLatencyMs         int64
+	servers              []VPNGateServer
+	triedIPs             map[string]time.Time
+	slots                map[int]*vpngateTunnelSlot
+	lastRefreshedAt      time.Time
+	lastError            string
+	expandedMaxSessions  int
+	lowSessionCandidates int
+
+	fetcher  vpngateFeedFetcher
+	launcher vpngateSlotLauncher
+	prober   vpngateSlotProber
+}
+
+func resolveVPNGateTargetSlots() int {
+	if raw := strings.TrimSpace(os.Getenv("VPNGATE_WARM_POOL_SIZE")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil {
+			if n < vpngateMinWarmPoolSize {
+				return vpngateMinWarmPoolSize
+			}
+			if n > vpngateMaxWarmPoolSize {
+				return vpngateMaxWarmPoolSize
+			}
+			return n
+		}
+	}
+	return vpngateDefaultWarmPoolSize
+}
+
+func resolveVPNGateMaxLatencyMs() int64 {
+	if raw := strings.TrimSpace(os.Getenv("VPNGATE_MAX_LATENCY_MS")); raw != "" {
+		if n, err := strconv.ParseInt(raw, 10, 64); err == nil && n >= 500 {
+			return n
+		}
+	}
+	return vpngateDefaultMaxLatencyMs
+}
+
+func NewVPNGateManager() *VPNGateManager {
+	return &VPNGateManager{
+		activeChannels: map[int]bool{},
+		targetSlots:    resolveVPNGateTargetSlots(),
+		maxLatencyMs:   resolveVPNGateMaxLatencyMs(),
+		triedIPs:       map[string]time.Time{},
+		slots:          map[int]*vpngateTunnelSlot{},
+		fetcher:        fetchVPNGateServersFromAPI,
+		launcher:       launchVPNGateSlotProcess,
+		prober:         probeVPNGateSlotLatency,
+	}
+}
+
+var defaultVPNGateManager = NewVPNGateManager()
+
+// ParseVPNGateCSV parses the VPNGate /api/iphone/ CSV payload into validated VPNGateServer structs.
+func ParseVPNGateCSV(raw []byte) []VPNGateServer {
+	scanner := bufio.NewScanner(bytes.NewReader(raw))
+	scanner.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
+	servers := make([]VPNGateServer, 0, 128)
+	seenIP := map[string]bool{}
+
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" || strings.HasPrefix(line, "*") || strings.HasPrefix(line, "#") {
+			continue
+		}
+		r := csv.NewReader(strings.NewReader(line))
+		r.FieldsPerRecord = -1
+		cols, err := r.Read()
+		if err != nil || len(cols) < 15 {
+			continue
+		}
+		ip := strings.TrimSpace(cols[1])
+		if net.ParseIP(ip) == nil || seenIP[ip] {
+			continue
+		}
+		ovpnB64 := strings.TrimSpace(cols[14])
+		if ovpnB64 == "" {
+			continue
+		}
+		ovpnBytes, err := base64.StdEncoding.DecodeString(ovpnB64)
+		if err != nil {
+			ovpnBytes, err = base64.RawStdEncoding.DecodeString(ovpnB64)
+			if err != nil {
+				continue
+			}
+		}
+		ovpnText := string(ovpnBytes)
+		if !strings.Contains(ovpnText, "remote ") {
+			continue
+		}
+		score, _ := strconv.ParseInt(strings.TrimSpace(cols[2]), 10, 64)
+		ping, _ := strconv.Atoi(strings.TrimSpace(cols[3]))
+		speed, _ := strconv.ParseInt(strings.TrimSpace(cols[4]), 10, 64)
+		sessions, _ := strconv.Atoi(strings.TrimSpace(cols[7]))
+		uptime, _ := strconv.ParseInt(strings.TrimSpace(cols[8]), 10, 64)
+		totalUsers, _ := strconv.ParseInt(strings.TrimSpace(cols[9]), 10, 64)
+		totalTraffic, _ := strconv.ParseInt(strings.TrimSpace(cols[10]), 10, 64)
+		if sessions < 0 {
+			sessions = 0
+		}
+		seenIP[ip] = true
+		servers = append(servers, VPNGateServer{
+			HostName:       strings.TrimSpace(cols[0]),
+			IP:             ip,
+			Score:          score,
+			Ping:           ping,
+			Speed:          speed,
+			CountryLong:    strings.TrimSpace(cols[5]),
+			CountryShort:   strings.TrimSpace(cols[6]),
+			NumVpnSessions: sessions,
+			Uptime:         uptime,
+			TotalUsers:     totalUsers,
+			TotalTraffic:   totalTraffic,
+			Operator:       strings.TrimSpace(cols[12]),
+			OVPNConfig:     ovpnText,
+		})
+	}
+	return servers
+}
+
+func fetchVPNGateServersFromAPI(ctx context.Context) ([]VPNGateServer, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, vpngateFeedURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "new-api-vpngate-pool/1.0")
+	client := &http.Client{Timeout: 25 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("vpngate feed returned HTTP %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 20<<20))
+	if err != nil {
+		return nil, err
+	}
+	servers := ParseVPNGateCSV(body)
+	if len(servers) == 0 {
+		return nil, errors.New("vpngate feed returned zero valid OpenVPN servers")
+	}
+	return servers, nil
+}
+
+// SelectVPNGateCandidates prioritizes servers with NumVpnSessions <= 5.
+// If fewer than target servers satisfy <= 5, it expands upward by ascending
+// session count (6, 7, 8, ...) until target servers are selected or candidates
+// are exhausted.
+func SelectVPNGateCandidates(servers []VPNGateServer, target int, excludeIPs map[string]bool) ([]VPNGateServer, int, int) {
+	if target <= 0 {
+		target = vpngateDefaultWarmPoolSize
+	}
+	primary := make([]VPNGateServer, 0, len(servers))
+	overflow := make([]VPNGateServer, 0, len(servers))
+	for _, s := range servers {
+		if excludeIPs != nil && excludeIPs[s.IP] {
+			continue
+		}
+		if s.NumVpnSessions <= vpngatePrimaryMaxSessions {
+			primary = append(primary, s)
+		} else {
+			overflow = append(overflow, s)
+		}
+	}
+
+	sortVPNGateByQuality := func(list []VPNGateServer) {
+		sort.SliceStable(list, func(i, j int) bool {
+			if list[i].NumVpnSessions != list[j].NumVpnSessions {
+				return list[i].NumVpnSessions < list[j].NumVpnSessions
+			}
+			pi, pj := list[i].Ping, list[j].Ping
+			if pi <= 0 {
+				pi = 9999
+			}
+			if pj <= 0 {
+				pj = 9999
+			}
+			if pi != pj {
+				return pi < pj
+			}
+			if list[i].Speed != list[j].Speed {
+				return list[i].Speed > list[j].Speed
+			}
+			return list[i].Score > list[j].Score
+		})
+	}
+
+	sortVPNGateByQuality(primary)
+	lowCount := len(primary)
+	maxSess := vpngatePrimaryMaxSessions
+
+	selected := make([]VPNGateServer, 0, target)
+	for _, s := range primary {
+		selected = append(selected, s)
+		if len(selected) >= target {
+			return selected, lowCount, maxSess
+		}
+	}
+
+	// Expand ascending by NumVpnSessions (6, 7, 8, ...) until target is satisfied.
+	sortVPNGateByQuality(overflow)
+	for _, s := range overflow {
+		selected = append(selected, s)
+		if s.NumVpnSessions > maxSess {
+			maxSess = s.NumVpnSessions
+		}
+		if len(selected) >= target {
+			break
+		}
+	}
+	return selected, lowCount, maxSess
+}
+
+func findVPNGateHelperBinary() (string, string) {
+	if custom := strings.TrimSpace(os.Getenv("VPNGATE_TUNNEL_HELPER")); custom != "" {
+		if _, err := os.Stat(custom); err == nil {
+			return "helper", custom
+		}
+	}
+	if runtime.GOOS == "linux" {
+		if ovpn, err := exec.LookPath("openvpn"); err == nil {
+			if _, unshareErr := exec.LookPath("unshare"); unshareErr == nil {
+				return "linux_netns", ovpn
+			}
+		}
+	}
+	return "", ""
+}
+
+func launchVPNGateSlotProcess(ctx context.Context, slotIdx int, srv VPNGateServer) (string, int, *exec.Cmd, error) {
+	mode, binPath := findVPNGateHelperBinary()
+	if mode == "" {
+		return "", 0, nil, errors.New("vpngate OpenVPN tunnel helper not installed (set VPNGATE_TUNNEL_HELPER or run on Linux with openvpn + unshare)")
+	}
+	port, err := allocateLocalPort()
+	if err != nil {
+		return "", 0, nil, err
+	}
+	slotDir := filepath.Join("vpngate", fmt.Sprintf("slot_%d", slotIdx))
+	if absDir, absErr := filepath.Abs(slotDir); absErr == nil {
+		slotDir = absDir
+	}
+	if err := os.MkdirAll(slotDir, 0o755); err != nil {
+		return "", 0, nil, err
+	}
+	ovpnPath := filepath.Join(slotDir, "client.ovpn")
+	sanitized := strings.TrimSpace(srv.OVPNConfig) + "\nconnect-retry-max 2\nhand-window 15\nresolv-retry 5\n"
+	if err := os.WriteFile(ovpnPath, []byte(sanitized), 0o600); err != nil {
+		return "", 0, nil, err
+	}
+
+	var cmd *exec.Cmd
+	if mode == "helper" {
+		cmd = exec.CommandContext(ctx, binPath, "--ovpn", ovpnPath, "--socks", fmt.Sprintf("127.0.0.1:%d", port))
+	} else {
+		// Linux isolated network namespace launcher using openvpn + microsocks/gost if available.
+		proxyBin, pErr := exec.LookPath("microsocks")
+		if pErr != nil {
+			return "", 0, nil, errors.New("linux vpngate isolated mode requires microsocks alongside openvpn + unshare")
+		}
+		script := fmt.Sprintf("ip link set lo up && %q --config %q --daemon && sleep 3 && exec %q -i 127.0.0.1 -p %d", binPath, ovpnPath, proxyBin, port)
+		cmd = exec.CommandContext(ctx, "unshare", "--net", "--map-root-user", "sh", "-c", script)
+	}
+	if err := cmd.Start(); err != nil {
+		return "", 0, nil, err
+	}
+	proxyURL := fmt.Sprintf("socks5://127.0.0.1:%d", port)
+	// Wait up to 15s for the local SOCKS5 port to begin accepting connections.
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		if ctx.Err() != nil {
+			_ = cmd.Process.Kill()
+			return "", 0, nil, ctx.Err()
+		}
+		conn, dErr := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 400*time.Millisecond)
+		if dErr == nil {
+			_ = conn.Close()
+			return proxyURL, port, cmd, nil
+		}
+		time.Sleep(350 * time.Millisecond)
+	}
+	_ = cmd.Process.Kill()
+	return "", 0, nil, fmt.Errorf("vpngate slot %d (%s) did not open local SOCKS5 port %d within timeout", slotIdx, srv.IP, port)
+}
+
+func probeVPNGateSlotLatency(ctx context.Context, proxyURL string) (int64, error) {
+	client, err := GetHttpClientWithProxy(proxyURL)
+	if err != nil {
+		return 0, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.ipify.org?format=json", nil)
+	if err != nil {
+		return 0, err
+	}
+	start := time.Now()
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1024))
+	if resp.StatusCode < 200 || resp.StatusCode >= 400 {
+		return 0, fmt.Errorf("probe status %d", resp.StatusCode)
+	}
+	return time.Since(start).Milliseconds(), nil
+}
+
+// Start registers channelID as an active consumer and boots the scheduled
+// 10-minute server list refresher, pre-warmed slot pool, and health watchdog.
+func (m *VPNGateManager) Start(channelID int) {
+	m.mu.Lock()
+	if channelID > 0 {
+		m.activeChannels[channelID] = true
+	}
+	if m.running {
+		m.mu.Unlock()
+		return
+	}
+	m.running = true
+	stopCh := make(chan struct{})
+	m.stopCh = stopCh
+	m.mu.Unlock()
+
+	go m.runLoop(stopCh)
+}
+
+// StopChannel removes channelID from active consumers and stops the shared pool
+// when no channels remain subscribed.
+func (m *VPNGateManager) StopChannel(channelID int) {
+	m.mu.Lock()
+	delete(m.activeChannels, channelID)
+	if len(m.activeChannels) > 0 || !m.running {
+		m.mu.Unlock()
+		return
+	}
+	m.running = false
+	stopCh := m.stopCh
+	m.stopCh = nil
+	slotsCopy := make([]*vpngateTunnelSlot, 0, len(m.slots))
+	for _, s := range m.slots {
+		slotsCopy = append(slotsCopy, s)
+	}
+	m.slots = map[int]*vpngateTunnelSlot{}
+	m.mu.Unlock()
+
+	if stopCh != nil {
+		close(stopCh)
+	}
+	for _, s := range slotsCopy {
+		stopVPNGateSlot(s)
+	}
+}
+
+func stopVPNGateSlot(s *vpngateTunnelSlot) {
+	if s == nil {
+		return
+	}
+	if s.cancel != nil {
+		s.cancel()
+	}
+	if s.cmd != nil && s.cmd.Process != nil {
+		_ = s.cmd.Process.Kill()
+	}
+}
+
+func (m *VPNGateManager) runLoop(stopCh chan struct{}) {
+	_ = m.RefreshServerList(context.Background())
+	m.EnsureWarmSlots()
+
+	refreshTicker := time.NewTicker(vpngateRefreshInterval)
+	watchdogTicker := time.NewTicker(vpngateWatchdogInterval)
+	defer refreshTicker.Stop()
+	defer watchdogTicker.Stop()
+
+	for {
+		select {
+		case <-stopCh:
+			return
+		case <-refreshTicker.C:
+			_ = m.RefreshServerList(context.Background())
+			m.EnsureWarmSlots()
+		case <-watchdogTicker.C:
+			m.RunHealthWatchdog(context.Background())
+		}
+	}
+}
+
+// RefreshServerList downloads the latest VPNGate CSV list and updates selection tiers.
+func (m *VPNGateManager) RefreshServerList(ctx context.Context) error {
+	m.mu.Lock()
+	fetcher := m.fetcher
+	target := m.targetSlots
+	m.mu.Unlock()
+
+	servers, err := fetcher(ctx)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err != nil {
+		m.lastError = err.Error()
+		return err
+	}
+	m.servers = servers
+	m.lastRefreshedAt = time.Now()
+	m.lastError = ""
+	_, lowCount, maxSess := SelectVPNGateCandidates(servers, target, nil)
+	m.lowSessionCandidates = lowCount
+	m.expandedMaxSessions = maxSess
+
+	// Evict stale triedIPs older than 30 minutes so recycled servers can be re-evaluated.
+	cutoff := time.Now().Add(-30 * time.Minute)
+	for ip, ts := range m.triedIPs {
+		if ts.Before(cutoff) {
+			delete(m.triedIPs, ip)
+		}
+	}
+	return nil
+}
+
+// EnsureWarmSlots launches concurrent slots up to targetSlots without disturbing healthy ones.
+func (m *VPNGateManager) EnsureWarmSlots() {
+	m.mu.Lock()
+	target := m.targetSlots
+	usedIPs := m.currentSlotIPsLocked()
+	missingIndices := make([]int, 0, target)
+	for idx := 0; idx < target; idx++ {
+		if slot, ok := m.slots[idx]; !ok || slot == nil || slot.status == "error" || slot.status == "degraded" {
+			missingIndices = append(missingIndices, idx)
+		}
+	}
+	if len(missingIndices) == 0 || len(m.servers) == 0 {
+		m.mu.Unlock()
+		return
+	}
+	candidates, lowCount, maxSess := SelectVPNGateCandidates(m.servers, len(missingIndices), usedIPs)
+	m.lowSessionCandidates = lowCount
+	m.expandedMaxSessions = maxSess
+	if len(candidates) == 0 {
+		m.mu.Unlock()
+		return
+	}
+	// Launch missing slots asynchronously so all ports warm up in parallel.
+	assignments := make([]struct {
+		idx int
+		srv VPNGateServer
+	}, 0, len(missingIndices))
+	for i, idx := range missingIndices {
+		if i >= len(candidates) {
+			break
+		}
+		srv := candidates[i]
+		m.triedIPs[srv.IP] = time.Now()
+		assignments = append(assignments, struct {
+			idx int
+			srv VPNGateServer
+		}{idx: idx, srv: srv})
+	}
+	m.mu.Unlock()
+
+	for _, a := range assignments {
+		go m.startSlot(a.idx, a.srv)
+	}
+}
+
+func (m *VPNGateManager) currentSlotIPsLocked() map[string]bool {
+	out := make(map[string]bool, len(m.slots))
+	for _, s := range m.slots {
+		if s != nil && s.server.IP != "" {
+			out[s.server.IP] = true
+		}
+	}
+	return out
+}
+
+func (m *VPNGateManager) startSlot(slotIdx int, srv VPNGateServer) *vpngateTunnelSlot {
+	ctx, cancel := context.WithCancel(context.Background())
+	slot := &vpngateTunnelSlot{
+		index:     slotIdx,
+		server:    srv,
+		status:    "warming",
+		latencyMs: int64(srv.Ping),
+		startedAt: time.Now(),
+		cancel:    cancel,
+		readyCh:   make(chan struct{}),
+	}
+
+	m.mu.Lock()
+	old := m.slots[slotIdx]
+	m.slots[slotIdx] = slot
+	launcher := m.launcher
+	m.mu.Unlock()
+	if old != nil {
+		stopVPNGateSlot(old)
+	}
+
+	proxyURL, port, cmd, err := launcher(ctx, slotIdx, srv)
+
+	m.mu.Lock()
+	if m.slots[slotIdx] != slot {
+		m.mu.Unlock()
+		cancel()
+		if cmd != nil && cmd.Process != nil {
+			_ = cmd.Process.Kill()
+		}
+		slot.onceReady.Do(func() { close(slot.readyCh) })
+		return slot
+	}
+	if err != nil {
+		slot.status = "error"
+		slot.lastError = err.Error()
+		m.lastError = err.Error()
+	} else {
+		slot.proxyURL = proxyURL
+		slot.port = port
+		slot.cmd = cmd
+		slot.status = "connected"
+		slot.lastError = ""
+		if slot.latencyMs <= 0 {
+			slot.latencyMs = 150
+		}
+	}
+	m.mu.Unlock()
+	slot.onceReady.Do(func() { close(slot.readyCh) })
+	return slot
+}
+
+// RunHealthWatchdog probes each connected slot and replaces ONLY degraded or dead
+// ports with fresh servers from the latest 10-minute server list.
+func (m *VPNGateManager) RunHealthWatchdog(ctx context.Context) {
+	m.mu.Lock()
+	prober := m.prober
+	maxLatency := m.maxLatencyMs
+	snapshot := make([]*vpngateTunnelSlot, 0, len(m.slots))
+	for _, s := range m.slots {
+		if s != nil && s.status == "connected" && s.proxyURL != "" {
+			snapshot = append(snapshot, s)
+		}
+	}
+	m.mu.Unlock()
+
+	var wg sync.WaitGroup
+	for _, s := range snapshot {
+		wg.Add(1)
+		go func(slot *vpngateTunnelSlot) {
+			defer wg.Done()
+			probeCtx, cancel := context.WithTimeout(ctx, time.Duration(maxLatency+1000)*time.Millisecond)
+			defer cancel()
+			lat, err := prober(probeCtx, slot.proxyURL)
+			if err != nil || lat > maxLatency {
+				reason := "latency threshold exceeded"
+				if err != nil {
+					reason = err.Error()
+				}
+				m.ReplaceSlot(slot.index, reason)
+				return
+			}
+			m.mu.Lock()
+			if m.slots[slot.index] == slot {
+				slot.latencyMs = lat
+			}
+			m.mu.Unlock()
+		}(s)
+	}
+	wg.Wait()
+}
+
+// ReplaceSlot replaces ONLY the single degraded/dead slot index with a fresh
+// server from the current server list without disturbing other healthy slots.
+func (m *VPNGateManager) ReplaceSlot(slotIdx int, reason string) *vpngateTunnelSlot {
+	m.mu.Lock()
+	exclude := m.currentSlotIPsLocked()
+	if cur := m.slots[slotIdx]; cur != nil {
+		cur.status = "degraded"
+		cur.lastError = reason
+		exclude[cur.server.IP] = true
+	}
+	candidates, _, _ := SelectVPNGateCandidates(m.servers, 1, exclude)
+	if len(candidates) == 0 {
+		// Allow recycling servers not currently active on another slot.
+		activeOnly := map[string]bool{}
+		for idx, s := range m.slots {
+			if idx != slotIdx && s != nil && s.status == "connected" {
+				activeOnly[s.server.IP] = true
+			}
+		}
+		candidates, _, _ = SelectVPNGateCandidates(m.servers, 1, activeOnly)
+	}
+	if len(candidates) == 0 {
+		m.mu.Unlock()
+		return nil
+	}
+	nextSrv := candidates[0]
+	m.triedIPs[nextSrv.IP] = time.Now()
+	m.mu.Unlock()
+
+	return m.startSlot(slotIdx, nextSrv)
+}
+
+// AcquireTunnel selects the best healthy warm VPNGate port using weighted
+// least-inflight + least-sessions + lowest-latency load balancing.
+func (m *VPNGateManager) AcquireTunnel(excludeProxies map[string]bool) (*UnifiedTunnelSelection, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	var best *vpngateTunnelSlot
+	bestScore := math.MaxFloat64
+
+	for _, slot := range m.slots {
+		if slot == nil || slot.status != "connected" || slot.proxyURL == "" {
+			continue
+		}
+		if excludeProxies != nil && excludeProxies[slot.proxyURL] {
+			continue
+		}
+		if IsProxyRateLimited(slot.proxyURL) {
+			continue
+		}
+		if m.maxLatencyMs > 0 && slot.latencyMs > m.maxLatencyMs {
+			continue
+		}
+		score := float64(slot.inflight)*1000.0 + float64(slot.server.NumVpnSessions)*25.0 + float64(slot.latencyMs)*0.2
+		if best == nil || score < bestScore || (score == bestScore && slot.lastUsedAt.Before(best.lastUsedAt)) {
+			best = slot
+			bestScore = score
+		}
+	}
+	if best == nil {
+		return nil, false
+	}
+	best.inflight++
+	best.lastUsedAt = time.Now()
+	chosenSlot := best
+	proxyURL := best.proxyURL
+	sel := &UnifiedTunnelSelection{
+		ProxyURL:  proxyURL,
+		Provider:  "vpngate",
+		EgressIP:  best.server.IP,
+		Country:   best.server.CountryShort,
+		Sessions:  best.server.NumVpnSessions,
+		SlotIndex: best.index,
+		Release: func() {
+			m.mu.Lock()
+			if chosenSlot.inflight > 0 {
+				chosenSlot.inflight--
+			}
+			m.mu.Unlock()
+		},
+	}
+	return sel, true
+}
+
+// HasUntestedServers reports whether the latest server list still has servers
+// not currently mounted on a warm slot and not tried recently.
+func (m *VPNGateManager) HasUntestedServers() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	used := m.currentSlotIPsLocked()
+	for _, s := range m.servers {
+		if !used[s.IP] {
+			if _, tried := m.triedIPs[s.IP]; !tried {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// SpinUpFreshUntestedTunnel opens a fresh VPNGate tunnel from untested servers
+// in the latest list (used when Psiphon fails and untested VPNGate servers remain).
+func (m *VPNGateManager) SpinUpFreshUntestedTunnel(excludeProxies map[string]bool) (*UnifiedTunnelSelection, bool) {
+	m.mu.Lock()
+	excludeIPs := m.currentSlotIPsLocked()
+	for ip := range m.triedIPs {
+		excludeIPs[ip] = true
+	}
+	candidates, _, _ := SelectVPNGateCandidates(m.servers, 1, excludeIPs)
+	if len(candidates) == 0 {
+		m.mu.Unlock()
+		return nil, false
+	}
+	srv := candidates[0]
+	m.triedIPs[srv.IP] = time.Now()
+
+	// Pick an empty slot or replace the oldest cooled/failed slot.
+	slotIdx := -1
+	for i := 0; i < m.targetSlots; i++ {
+		s := m.slots[i]
+		if s == nil || s.status != "connected" || IsProxyRateLimited(s.proxyURL) {
+			slotIdx = i
+			break
+		}
+	}
+	if slotIdx < 0 {
+		slotIdx = 0
+	}
+	m.mu.Unlock()
+
+	slot := m.startSlot(slotIdx, srv)
+	select {
+	case <-slot.readyCh:
+	case <-time.After(vpngateSlotConnectTimeout):
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if slot.status != "connected" || slot.proxyURL == "" || (excludeProxies != nil && excludeProxies[slot.proxyURL]) {
+		return nil, false
+	}
+	slot.inflight++
+	slot.lastUsedAt = time.Now()
+	return &UnifiedTunnelSelection{
+		ProxyURL:  slot.proxyURL,
+		Provider:  "vpngate",
+		EgressIP:  slot.server.IP,
+		Country:   slot.server.CountryShort,
+		Sessions:  slot.server.NumVpnSessions,
+		SlotIndex: slot.index,
+		Release: func() {
+			m.mu.Lock()
+			if slot.inflight > 0 {
+				slot.inflight--
+			}
+			m.mu.Unlock()
+		},
+	}, true
+}
+
+// ReportFailure marks a VPNGate proxy URL as failed and triggers isolated single-port replacement.
+func (m *VPNGateManager) ReportFailure(proxyURL string, reason string) {
+	trimmed := strings.TrimSpace(proxyURL)
+	if trimmed == "" {
+		return
+	}
+	m.mu.Lock()
+	targetIdx := -1
+	for idx, s := range m.slots {
+		if s != nil && s.proxyURL == trimmed {
+			targetIdx = idx
+			break
+		}
+	}
+	m.mu.Unlock()
+	if targetIdx >= 0 {
+		go m.ReplaceSlot(targetIdx, reason)
+	}
+}
+
+// Status returns a snapshot of the live VPNGate multi-tunnel pool.
+func (m *VPNGateManager) Status() VPNGatePoolStatus {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	st := VPNGatePoolStatus{
+		Running:              m.running,
+		TargetSlots:          m.targetSlots,
+		TotalCandidates:      len(m.servers),
+		LowSessionCandidates: m.lowSessionCandidates,
+		ExpandedMaxSessions:  m.expandedMaxSessions,
+		LastError:            m.lastError,
+	}
+	if !m.lastRefreshedAt.IsZero() {
+		st.LastRefreshedAt = m.lastRefreshedAt.Unix()
+	}
+	keys := make([]int, 0, len(m.slots))
+	for k := range m.slots {
+		keys = append(keys, k)
+	}
+	sort.Ints(keys)
+	for _, k := range keys {
+		s := m.slots[k]
+		if s == nil {
+			continue
+		}
+		switch s.status {
+		case "connected":
+			st.ActiveSlots++
+		case "warming":
+			st.WarmingSlots++
+		}
+		st.Slots = append(st.Slots, VPNGateSlotSummary{
+			SlotIndex:   s.index,
+			ProxyURL:    s.proxyURL,
+			HostName:    s.server.HostName,
+			IP:          s.server.IP,
+			Country:     s.server.CountryShort,
+			Sessions:    s.server.NumVpnSessions,
+			LatencyMs:   s.latencyMs,
+			Inflight:    s.inflight,
+			Status:      s.status,
+			CooldownSec: proxy429CooldownRemaining(s.proxyURL),
+			LastError:   s.lastError,
+		})
+	}
+	return st
+}
+
+// --- Unified VPNGate + Psiphon Public Entrypoints ---
+
+// GetVPNGatePoolStatus returns the live status of the global VPNGate warm tunnel pool.
+func GetVPNGatePoolStatus() VPNGatePoolStatus {
+	return defaultVPNGateManager.Status()
+}
+
+// ReportVPNGateTunnelFailure reports a dead/broken VPNGate port for single-port replacement.
+func ReportVPNGateTunnelFailure(proxyURL string, reason string) {
+	defaultVPNGateManager.ReportFailure(proxyURL, reason)
+}
+
+// StartUnifiedTunnelForChannel enables the unified VPNGate + Psiphon pool for a channel.
+// Both VPNGate warm pool AND Psiphon standby/failover are started together.
+func StartUnifiedTunnelForChannel(channelID int) (PsiphonRuntimeStatus, VPNGatePoolStatus, error) {
+	defaultVPNGateManager.Start(channelID)
+	psStatus, psErr := StartPsiphonForChannel(channelID)
+	vgStatus := defaultVPNGateManager.Status()
+
+	// Ensure DB reflects enabled even if one of the two transports is still warming or unavailable.
+	if psErr != nil && (vgStatus.ActiveSlots > 0 || vgStatus.Running) {
+		_ = model.SetChannelPsiphon(channelID, true, psStatus.Region, "vpngate_only", psStatus.EgressIP, psErr.Error())
+		psStatus.Enabled = true
+		return psStatus, vgStatus, nil
+	}
+	return psStatus, vgStatus, psErr
+}
+
+// StopUnifiedTunnelForChannel disables both VPNGate and Psiphon for a channel.
+func StopUnifiedTunnelForChannel(channelID int) {
+	StopPsiphonForChannel(channelID)
+	defaultVPNGateManager.StopChannel(channelID)
+}
+
+// IsUnifiedTunnelEnabledForChannel reports whether the unified VPNGate + Psiphon mode is enabled.
+func IsUnifiedTunnelEnabledForChannel(channelID int) bool {
+	if channelID <= 0 {
+		return false
+	}
+	psiphonMu.Lock()
+	if inst := psiphonInstances[channelID]; inst != nil {
+		psiphonMu.Unlock()
+		return true
+	}
+	psiphonMu.Unlock()
+	return model.IsChannelPsiphonEnabled(channelID)
+}
+
+// AcquireUnifiedAnonTunnel implements the exact routing priority:
+//  1. Healthy pre-warmed VPNGate tunnel (weighted least-inflight + least-sessions load balancing).
+//  2. If no healthy VPNGate tunnel is available -> Psiphon tunnel.
+//  3. If Psiphon is unavailable/excluded and untested VPNGate servers exist -> spin up fresh VPNGate tunnel.
+func AcquireUnifiedAnonTunnel(channelID int, excludeProxies map[string]bool) (*UnifiedTunnelSelection, bool) {
+	if !IsUnifiedTunnelEnabledForChannel(channelID) {
+		return nil, false
+	}
+	defaultVPNGateManager.Start(channelID)
+
+	// Priority 1: Active healthy warm VPNGate pool.
+	if sel, ok := defaultVPNGateManager.AcquireTunnel(excludeProxies); ok {
+		return sel, true
+	}
+
+	// Priority 2: Fallback to Psiphon.
+	if psURL, ok := GetPsiphonProxyURL(channelID); ok && psURL != "" {
+		if (excludeProxies == nil || !excludeProxies[psURL]) && !IsProxyRateLimited(psURL) {
+			st := GetPsiphonStatus(channelID)
+			return &UnifiedTunnelSelection{
+				ProxyURL:  psURL,
+				Provider:  "psiphon",
+				EgressIP:  st.EgressIP,
+				Country:   st.Region,
+				SlotIndex: -1,
+				Release:   func() {},
+			}, true
+		}
+	}
+
+	// Priority 3: Psiphon unavailable/exhausted & untested VPNGate servers exist -> spin up fresh VPNGate tunnel.
+	if defaultVPNGateManager.HasUntestedServers() {
+		if sel, ok := defaultVPNGateManager.SpinUpFreshUntestedTunnel(excludeProxies); ok {
+			return sel, true
+		}
+	}
+
+	return nil, false
+}
+
+// RotateUnifiedAnonTunnel obtains the next distinct exit after a 429 or transport error.
+//  1. Instant switch (<1ms) to another pre-warmed healthy VPNGate tunnel.
+//  2. Fallback to Psiphon if not already excluded.
+//  3. Spin up fresh untested VPNGate server if Psiphon already failed/excluded.
+//  4. Final fallback: rotate Psiphon to a new egress region/IP.
+func RotateUnifiedAnonTunnel(channelID int, excludeProxies map[string]bool, failedProxyURL string) (*UnifiedTunnelSelection, error) {
+	if sel, ok := AcquireUnifiedAnonTunnel(channelID, excludeProxies); ok {
+		return sel, nil
+	}
+	nextPsiphon, err := RotatePsiphonForChannel(channelID, failedProxyURL)
+	if err != nil || nextPsiphon == "" {
+		if err == nil {
+			err = errors.New("no healthy VPNGate or Psiphon exit available")
+		}
+		return nil, err
+	}
+	st := GetPsiphonStatus(channelID)
+	return &UnifiedTunnelSelection{
+		ProxyURL:  nextPsiphon,
+		Provider:  "psiphon",
+		EgressIP:  st.EgressIP,
+		Country:   st.Region,
+		SlotIndex: -1,
+		Release:   func() {},
+	}, nil
+}

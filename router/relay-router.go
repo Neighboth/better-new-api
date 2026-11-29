@@ -94,6 +94,23 @@ func SetRelayRouter(router *gin.Engine) {
 			fineTuningRouter.GET("/jobs/:fine_tuning_job_id", controller.RetrieveFineTuningJob)
 			fineTuningRouter.POST("/jobs/:fine_tuning_job_id/cancel", controller.CancelFineTuningJob)
 		}
+
+		// Native Batch API & Files API (OpenAI-compatible, native upstream forwarding + local async fallback)
+		filesRouter := relayV1Router.Group("/files")
+		{
+			filesRouter.GET("", controller.ListBatchFiles)
+			filesRouter.POST("", controller.UploadBatchFile)
+			filesRouter.GET("/:id", controller.RetrieveBatchFile)
+			filesRouter.GET("/:id/content", controller.RetrieveBatchFileContent)
+			filesRouter.DELETE("/:id", controller.DeleteBatchFile)
+		}
+		batchesRouter := relayV1Router.Group("/batches")
+		{
+			batchesRouter.POST("", controller.CreateBatch)
+			batchesRouter.GET("", controller.ListBatches)
+			batchesRouter.GET("/:batch_id", controller.RetrieveBatch)
+			batchesRouter.POST("/:batch_id/cancel", controller.CancelBatch)
+		}
 	}
 	{
 		// WebSocket 路由（统一到 Relay）
@@ -207,11 +224,6 @@ func SetRelayRouter(router *gin.Engine) {
 		})
 
 		// not implemented
-		httpRouter.GET("/files", controller.RelayNotImplemented)
-		httpRouter.POST("/files", controller.RelayNotImplemented)
-		httpRouter.DELETE("/files/:id", controller.RelayNotImplemented)
-		httpRouter.GET("/files/:id", controller.RelayNotImplemented)
-		httpRouter.GET("/files/:id/content", controller.RelayNotImplemented)
 		httpRouter.POST("/fine-tunes", controller.RelayNotImplemented)
 		httpRouter.GET("/fine-tunes", controller.RelayNotImplemented)
 		httpRouter.GET("/fine-tunes/:id", controller.RelayNotImplemented)

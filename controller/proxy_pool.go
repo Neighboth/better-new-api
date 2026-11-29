@@ -320,13 +320,17 @@ func ListProxyPoolChannels(c *gin.Context) {
 	}
 	type channelSummary struct {
 		model.MultiKeyChannelSummary
-		AssignedKeys    int    `json:"assigned_keys"`
-		PsiphonEnabled  bool   `json:"psiphon_enabled"`
-		PsiphonStatus   string `json:"psiphon_status,omitempty"`
-		PsiphonEgressIP string `json:"psiphon_egress_ip,omitempty"`
-		PsiphonRegion   string `json:"psiphon_region,omitempty"`
-		PsiphonError    string `json:"psiphon_error,omitempty"`
+		AssignedKeys           int    `json:"assigned_keys"`
+		PsiphonEnabled         bool   `json:"psiphon_enabled"`
+		PsiphonStatus          string `json:"psiphon_status,omitempty"`
+		PsiphonEgressIP        string `json:"psiphon_egress_ip,omitempty"`
+		PsiphonRegion          string `json:"psiphon_region,omitempty"`
+		PsiphonError           string `json:"psiphon_error,omitempty"`
+		VPNGateActiveSlots     int    `json:"vpngate_active_slots,omitempty"`
+		VPNGateTargetSlots     int    `json:"vpngate_target_slots,omitempty"`
+		VPNGateTotalCandidates int    `json:"vpngate_total_candidates,omitempty"`
 	}
+	vgPool := service.GetVPNGatePoolStatus()
 	summaries := make([]channelSummary, 0, len(channels))
 	for _, channel := range channels {
 		item := channelSummary{
@@ -340,6 +344,11 @@ func ListProxyPoolChannels(c *gin.Context) {
 			item.PsiphonEgressIP = ps.EgressIP
 			item.PsiphonRegion = ps.Region
 			item.PsiphonError = ps.LastError
+			if ps.Enabled {
+				item.VPNGateActiveSlots = vgPool.ActiveSlots
+				item.VPNGateTargetSlots = vgPool.TargetSlots
+				item.VPNGateTotalCandidates = vgPool.TotalCandidates
+			}
 		}
 		summaries = append(summaries, item)
 	}
@@ -627,9 +636,14 @@ func GetProxyChannelDetail(c *gin.Context) {
 		globalEvents = []model.ProxyPoolEvent{}
 	}
 	var psiphonInfo *service.PsiphonRuntimeStatus
+	var vpngateInfo *service.VPNGatePoolStatus
 	if isPsiphonSupportedChannel(ch.Type) {
 		st := service.GetPsiphonStatus(id)
 		psiphonInfo = &st
+		if st.Enabled {
+			vg := service.GetVPNGatePoolStatus()
+			vpngateInfo = &vg
+		}
 	}
 	common.ApiSuccess(c, gin.H{
 		"channel": gin.H{
@@ -648,6 +662,7 @@ func GetProxyChannelDetail(c *gin.Context) {
 		"events":                events,
 		"global_events":         globalEvents,
 		"psiphon":               psiphonInfo,
+		"vpngate":               vpngateInfo,
 	})
 }
 
@@ -818,9 +833,9 @@ func ClearChannelProxyPoolAssignments(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	service.StopPsiphonForChannel(id)
+	service.StopUnifiedTunnelForChannel(id)
 	service.InvalidateProxyPoolCache()
-	model.RecordProxyPoolEvent(id, -1, 0, "", "clear", "Cleared all proxy and Psiphon assignments for this channel")
+	model.RecordProxyPoolEvent(id, -1, 0, "", "clear", "Cleared all proxy and VPNGate + Psiphon assignments for this channel")
 	common.ApiSuccess(c, gin.H{
 		"channel_id": id,
 	})
@@ -1046,13 +1061,13 @@ func ClearProxyPoolAssignments(c *gin.Context) {
 		return
 	}
 	if channelId > 0 {
-		service.StopPsiphonForChannel(channelId)
+		service.StopUnifiedTunnelForChannel(channelId)
 	}
 	service.InvalidateProxyPoolCache()
 	if channelId == 0 {
 		model.RecordProxyPoolEvent(0, -1, 0, "", "clear", "Cleared ALL proxy assignments across all channels")
 	} else {
-		model.RecordProxyPoolEvent(channelId, -1, 0, "", "clear", "Cleared all proxy and Psiphon assignments for this channel")
+		model.RecordProxyPoolEvent(channelId, -1, 0, "", "clear", "Cleared all proxy and VPNGate + Psiphon assignments for this channel")
 	}
 	common.ApiSuccess(c, gin.H{})
 }
@@ -1069,24 +1084,25 @@ func AssignChannelPsiphon(c *gin.Context) {
 		return
 	}
 	if !isPsiphonSupportedChannel(ch.Type) {
-		common.ApiErrorMsg(c, "Psiphon is only supported for anonymous channels (OpenCode, Kilo Code, OHVCloud)")
+		common.ApiErrorMsg(c, "VPNGate + Psiphon is only supported for anonymous channels (OpenCode, Kilo Code, OHVCloud)")
 		return
 	}
 	if assignedCount, cErr := model.CountProxyPoolChannelAssignments(id); cErr == nil && assignedCount > 0 {
 		common.ApiErrorMsg(c, "channel already has proxies assigned; revert assignments first")
 		return
 	}
-	st, startErr := service.StartPsiphonForChannel(id)
+	st, vgStatus, startErr := service.StartUnifiedTunnelForChannel(id)
 	service.InvalidateProxyPoolCache()
 	if startErr != nil {
 		model.RecordProxyPoolEvent(id, -1, 0, "", "psiphon_error", startErr.Error())
 		common.ApiErrorMsg(c, startErr.Error())
 		return
 	}
-	model.RecordProxyPoolEvent(id, -1, 0, st.ProxyURL, "psiphon_assign", fmt.Sprintf("Assigned psiphon-tunnel-core proxy (%s)", st.Status))
+	model.RecordProxyPoolEvent(id, -1, 0, st.ProxyURL, "psiphon_assign", fmt.Sprintf("Assigned unified VPNGate + Psiphon pool (psiphon=%s, vpngate=%d/%d)", st.Status, vgStatus.ActiveSlots, vgStatus.TargetSlots))
 	common.ApiSuccess(c, gin.H{
 		"channel_id": id,
 		"psiphon":    st,
+		"vpngate":    vgStatus,
 	})
 }
 
@@ -1096,21 +1112,37 @@ func RotateChannelPsiphon(c *gin.Context) {
 		common.ApiErrorMsg(c, "invalid channel id")
 		return
 	}
-	if !model.IsChannelPsiphonEnabled(id) {
-		common.ApiErrorMsg(c, "Psiphon is not enabled for this channel")
+	if !service.IsUnifiedTunnelEnabledForChannel(id) {
+		common.ApiErrorMsg(c, "VPNGate + Psiphon is not enabled for this channel")
 		return
 	}
-	proxyURL, rotErr := service.RotatePsiphonForChannel(id)
+	sel, rotErr := service.RotateUnifiedAnonTunnel(id, nil, "")
 	if rotErr != nil {
 		common.ApiErrorMsg(c, rotErr.Error())
 		return
 	}
+	if sel != nil && sel.Release != nil {
+		sel.Release()
+	}
 	st := service.GetPsiphonStatus(id)
-	model.RecordProxyPoolEvent(id, -1, 0, proxyURL, "psiphon_rotate", fmt.Sprintf("Rotated Psiphon IP (region=%s, ip=%s)", st.Region, st.EgressIP))
+	vgStatus := service.GetVPNGatePoolStatus()
+	proxyURL := ""
+	provider := "psiphon"
+	ip := st.EgressIP
+	if sel != nil {
+		proxyURL = sel.ProxyURL
+		provider = sel.Provider
+		if sel.EgressIP != "" {
+			ip = sel.EgressIP
+		}
+	}
+	model.RecordProxyPoolEvent(id, -1, 0, proxyURL, "psiphon_rotate", fmt.Sprintf("Rotated VPNGate + Psiphon exit (provider=%s, ip=%s)", provider, ip))
 	common.ApiSuccess(c, gin.H{
 		"channel_id": id,
 		"proxy_url":  proxyURL,
+		"provider":   provider,
 		"psiphon":    st,
+		"vpngate":    vgStatus,
 	})
 }
 

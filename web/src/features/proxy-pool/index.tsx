@@ -596,14 +596,14 @@ export function ProxyPool() {
     mutationFn: (channelId: number) => assignChannelPsiphon(channelId),
     onSuccess: (res) => {
       if (!res.success) {
-        toast.error(res.message || t('Failed to assign Psiphon'))
+        toast.error(res.message || t('Failed to enable VPNGate + Psiphon'))
         return
       }
-      toast.success(t('Psiphon assigned to channel'))
+      toast.success(t('VPNGate + Psiphon enabled for channel'))
       invalidateAll()
     },
     onError: (error: Error) => {
-      toast.error(error.message || t('Failed to assign Psiphon'))
+      toast.error(error.message || t('Failed to enable VPNGate + Psiphon'))
     },
   })
 
@@ -611,18 +611,18 @@ export function ProxyPool() {
     mutationFn: (channelId: number) => rotateChannelPsiphon(channelId),
     onSuccess: (res) => {
       if (!res.success) {
-        toast.error(res.message || t('Failed to rotate Psiphon IP'))
+        toast.error(res.message || t('Failed to rotate VPNGate + Psiphon IP'))
         return
       }
       toast.success(
         res.data?.psiphon?.egress_ip
-          ? t('Psiphon IP rotated: {{ip}}', { ip: res.data.psiphon.egress_ip })
-          : t('Psiphon IP rotated')
+          ? t('VPNGate + Psiphon IP rotated: {{ip}}', { ip: res.data.psiphon.egress_ip })
+          : t('VPNGate + Psiphon IP rotated')
       )
       invalidateAll()
     },
     onError: (error: Error) => {
-      toast.error(error.message || t('Failed to rotate Psiphon IP'))
+      toast.error(error.message || t('Failed to rotate VPNGate + Psiphon IP'))
     },
   })
 
@@ -1155,7 +1155,8 @@ export function ProxyPool() {
                       const isPsiphon = isAnon && Boolean(channel.psiphon_enabled)
                       const hasProxies = channel.assigned_keys > 0
                       const isComplete = isPsiphon
-                        ? channel.psiphon_status === 'connected'
+                        ? channel.psiphon_status === 'connected' ||
+                          (channel.vpngate_active_slots ?? 0) > 0
                         : isAnon
                           ? hasProxies
                           : channel.assigned_keys === channel.multi_key_size
@@ -1173,7 +1174,8 @@ export function ProxyPool() {
                               <Badge
                                 variant='outline'
                                 className={cn(
-                                  channel.psiphon_status === 'connected'
+                                  channel.psiphon_status === 'connected' ||
+                                    (channel.vpngate_active_slots ?? 0) > 0
                                     ? 'border-emerald-500/40 text-emerald-600'
                                     : channel.psiphon_status === 'error'
                                       ? 'border-destructive/40 text-destructive'
@@ -1186,14 +1188,16 @@ export function ProxyPool() {
                                 }
                               >
                                 <Shield className='mr-1 h-3 w-3' />
-                                Psiphon
-                                {channel.psiphon_egress_ip
-                                  ? ` · ${channel.psiphon_egress_ip}`
-                                  : channel.psiphon_status === 'connected'
-                                    ? ` · ${t('Connected')}`
-                                    : channel.psiphon_status === 'error'
-                                      ? ` · ${t('Failed')}`
-                                      : ` · ${t('Connecting...')}`}
+                                VPNGate + Psiphon
+                                {(channel.vpngate_active_slots ?? 0) > 0
+                                  ? ` · ${channel.vpngate_active_slots}/${channel.vpngate_target_slots || 24} VPNGate`
+                                  : channel.psiphon_egress_ip
+                                    ? ` · ${channel.psiphon_egress_ip}`
+                                    : channel.psiphon_status === 'connected'
+                                      ? ` · ${t('Connected')}`
+                                      : channel.psiphon_status === 'error'
+                                        ? ` · ${t('Failed')}`
+                                        : ` · ${t('Connecting...')}`}
                               </Badge>
                             </div>
                           ) : (
@@ -1233,7 +1237,7 @@ export function ProxyPool() {
                                 <TooltipContent>{t('Channel detail')}</TooltipContent>
                               </Tooltip>
 
-                              {/* Anonymous channels (OpenCode, Kilo Code, OHVCloud): Psiphon button */}
+                              {/* Anonymous channels (OpenCode, Kilo Code, OHVCloud): Unified VPNGate + Psiphon button */}
                               {isAnon && !isPsiphon && !hasProxies && (
                                 <Tooltip>
                                   <TooltipTrigger
@@ -1248,7 +1252,7 @@ export function ProxyPool() {
                                         onClick={() =>
                                           psiphonAssignMutation.mutate(channel.id)
                                         }
-                                        aria-label={t('Assign Psiphon')}
+                                        aria-label={t('Enable VPNGate + Psiphon')}
                                       >
                                         {psiphonAssignMutation.isPending &&
                                         psiphonAssignMutation.variables === channel.id ? (
@@ -1260,12 +1264,12 @@ export function ProxyPool() {
                                     }
                                   />
                                   <TooltipContent>
-                                    {t('Assign Psiphon (psiphon-tunnel-core)')}
+                                    {t('Enable VPNGate + Psiphon (Multi-Tunnel Pool + Failover)')}
                                   </TooltipContent>
                                 </Tooltip>
                               )}
 
-                              {/* Psiphon active: Rotate IP button (Manual & Evenly hidden) */}
+                              {/* Unified VPNGate + Psiphon active: Rotate IP button (Manual & Evenly hidden) */}
                               {isPsiphon && (
                                 <Tooltip>
                                   <TooltipTrigger
@@ -1280,7 +1284,7 @@ export function ProxyPool() {
                                         onClick={() =>
                                           psiphonRotateMutation.mutate(channel.id)
                                         }
-                                        aria-label={t('Rotate Psiphon IP')}
+                                        aria-label={t('Rotate VPNGate + Psiphon IP')}
                                       >
                                         {psiphonRotateMutation.isPending &&
                                         psiphonRotateMutation.variables === channel.id ? (
@@ -1291,7 +1295,7 @@ export function ProxyPool() {
                                       </Button>
                                     }
                                   />
-                                  <TooltipContent>{t('Rotate Psiphon IP')}</TooltipContent>
+                                  <TooltipContent>{t('Rotate VPNGate + Psiphon IP')}</TooltipContent>
                                 </Tooltip>
                               )}
 

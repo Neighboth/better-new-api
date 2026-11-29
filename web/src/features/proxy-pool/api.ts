@@ -51,6 +51,9 @@ export interface ProxyPoolChannel {
   psiphon_egress_ip?: string
   psiphon_region?: string
   psiphon_error?: string
+  vpngate_active_slots?: number
+  vpngate_target_slots?: number
+  vpngate_total_candidates?: number
 }
 
 export interface ProxyPoolAssignment {

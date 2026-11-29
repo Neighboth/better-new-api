@@ -555,14 +555,26 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 	rawProxyURL = service.EffectiveRelayProxyURL(info.ChannelId, keyIndex, info.ApiKey, rawProxyURL)
 	isAnonChannel := info != nil && (info.ChannelType == rootconstant.ChannelTypeOpenCode || info.ChannelType == rootconstant.ChannelTypeKiloCodeAnon || info.ChannelType == rootconstant.ChannelTypeOHVCloudAnon)
 	isLocalhost := info != nil && (strings.Contains(info.ChannelBaseUrl, "localhost") || strings.Contains(info.ChannelBaseUrl, "127.0.0.1"))
-	usingPsiphon := false
-	if isAnonChannel && !isLocalhost {
-		if psiphonURL, ok := service.GetPsiphonProxyURL(info.ChannelId); ok && psiphonURL != "" {
-			rawProxyURL = psiphonURL
-			usingPsiphon = true
+	usingUnifiedTunnel := false
+	var activeTunnelSel *service.UnifiedTunnelSelection
+	triedTunnelProxies := map[string]bool{}
+	releaseActiveTunnel := func() {
+		if activeTunnelSel != nil && activeTunnelSel.Release != nil {
+			activeTunnelSel.Release()
+			activeTunnelSel = nil
 		}
 	}
-	if !usingPsiphon && isAnonChannel && !isLocalhost && common2.OptionMap["ProxyPoolEnabled"] == "true" {
+	defer releaseActiveTunnel()
+
+	if isAnonChannel && !isLocalhost {
+		if sel, ok := service.AcquireUnifiedAnonTunnel(info.ChannelId, nil); ok && sel != nil && sel.ProxyURL != "" {
+			activeTunnelSel = sel
+			rawProxyURL = sel.ProxyURL
+			usingUnifiedTunnel = true
+			triedTunnelProxies[rawProxyURL] = true
+		}
+	}
+	if !usingUnifiedTunnel && isAnonChannel && !isLocalhost && common2.OptionMap["ProxyPoolEnabled"] == "true" {
 		rawProxyURL = service.GetNextProxyForAnonChannel(info.ChannelId, rawProxyURL)
 	}
 	if service.IsCloudflareWorkerProxy(rawProxyURL) {
@@ -622,6 +634,26 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 	}
 
 	resp, err := relayClient.Do(req)
+	if err != nil && usingUnifiedTunnel && req.GetBody != nil {
+		// Dead/broken tunnel transport failure: report for isolated single-port replacement & failover immediately!
+		if activeTunnelSel != nil && activeTunnelSel.Provider == "vpngate" {
+			service.ReportVPNGateTunnelFailure(rawProxyURL, err.Error())
+		}
+		releaseActiveTunnel()
+		if nextSel, rotErr := service.RotateUnifiedAnonTunnel(info.ChannelId, triedTunnelProxies, rawProxyURL); rotErr == nil && nextSel != nil && nextSel.ProxyURL != "" {
+			activeTunnelSel = nextSel
+			rawProxyURL = nextSel.ProxyURL
+			triedTunnelProxies[rawProxyURL] = true
+			if newBody, gErr := req.GetBody(); gErr == nil {
+				req.Body = newBody
+				if rClientBase, cErr := service.GetHttpClientWithProxySettings(rawProxyURL, info.ChannelSetting); cErr == nil {
+					rc := *rClientBase
+					rc.CheckRedirect = keepUpstreamRedirectResponse
+					resp, err = rc.Do(req)
+				}
+			}
+		}
+	}
 	if err != nil {
 		logger.LogError(c, "do request failed: "+err.Error())
 		return nil, types.NewError(err, types.ErrorCodeDoRequestFailed, types.ErrOptionWithHideErrMsg("upstream error: do request failed"))
@@ -630,21 +662,38 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 		return nil, errors.New("resp is nil")
 	}
 
-	// Automatic Psiphon IP rotation on 429 for anonymous channels bound to psiphon-tunnel-core
-	if usingPsiphon && resp.StatusCode == http.StatusTooManyRequests && req.GetBody != nil {
-		for retry := 0; retry < 3; retry++ {
-			nextProxy, rotErr := service.RotatePsiphonForChannel(info.ChannelId, rawProxyURL)
-			if rotErr != nil || nextProxy == "" {
+	// Automatic unified VPNGate + Psiphon fast rotation on 429 for anonymous channels.
+	// Priority: warm healthy VPNGate port (<5ms switch) -> Psiphon fallback -> fresh VPNGate spin-up -> Psiphon rotate.
+	if usingUnifiedTunnel && resp.StatusCode == http.StatusTooManyRequests && req.GetBody != nil {
+		for retry := 0; retry < 5; retry++ {
+			service.RecordProxyRateLimitedWithChannel(rawProxyURL, info.ChannelId, 30*time.Minute)
+			prevProvider := ""
+			if activeTunnelSel != nil {
+				prevProvider = activeTunnelSel.Provider
+			}
+			releaseActiveTunnel()
+			nextSel, rotErr := service.RotateUnifiedAnonTunnel(info.ChannelId, triedTunnelProxies, rawProxyURL)
+			if rotErr != nil || nextSel == nil || nextSel.ProxyURL == "" {
 				errDetail := "rotation unavailable"
 				if rotErr != nil {
 					errDetail = rotErr.Error()
 				}
-				model.RecordProxyPoolEvent(info.ChannelId, -1, 0, rawProxyURL, "psiphon_error", fmt.Sprintf("Psiphon IP rotation failed after 429 (attempt %d/3): %s", retry+1, errDetail))
-				continue
+				model.RecordProxyPoolEvent(info.ChannelId, -1, 0, rawProxyURL, "psiphon_error", fmt.Sprintf("VPNGate + Psiphon rotation failed after 429 (attempt %d/5): %s", retry+1, errDetail))
+				break
 			}
-			rawProxyURL = nextProxy
-			st := service.GetPsiphonStatus(info.ChannelId)
-			model.RecordProxyPoolEvent(info.ChannelId, -1, 0, rawProxyURL, "psiphon_rotate_429", fmt.Sprintf("Rotated Psiphon IP after upstream 429 (attempt %d/3, region=%s, ip=%s)", retry+1, st.Region, st.EgressIP))
+			activeTunnelSel = nextSel
+			rawProxyURL = nextSel.ProxyURL
+			triedTunnelProxies[rawProxyURL] = true
+			eventKind := "psiphon_rotate_429"
+			eventDesc := fmt.Sprintf("Switched %s exit after 429 (attempt %d/5, country=%s, ip=%s)", nextSel.Provider, retry+1, nextSel.Country, nextSel.EgressIP)
+			if nextSel.Provider == "vpngate" {
+				eventKind = "vpngate_switch_429"
+				eventDesc = fmt.Sprintf("Switched to warm VPNGate slot #%d after 429 (attempt %d/5, country=%s, ip=%s, sessions=%d)", nextSel.SlotIndex, retry+1, nextSel.Country, nextSel.EgressIP, nextSel.Sessions)
+			} else if prevProvider == "vpngate" {
+				eventKind = "psiphon_fallback"
+				eventDesc = fmt.Sprintf("Fell back from VPNGate to Psiphon after 429 (attempt %d/5, region=%s, ip=%s)", retry+1, nextSel.Country, nextSel.EgressIP)
+			}
+			model.RecordProxyPoolEvent(info.ChannelId, -1, 0, rawProxyURL, eventKind, eventDesc)
 			_ = resp.Body.Close()
 
 			newBody, getBodyErr := req.GetBody()
@@ -672,7 +721,10 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 			rClient.CheckRedirect = keepUpstreamRedirectResponse
 			newResp, doErr := rClient.Do(req)
 			if doErr != nil {
-				model.RecordProxyPoolEvent(info.ChannelId, -1, 0, rawProxyURL, "psiphon_error", fmt.Sprintf("Retry request failed over rotated Psiphon IP (attempt %d/3): %s", retry+1, doErr.Error()))
+				if activeTunnelSel != nil && activeTunnelSel.Provider == "vpngate" {
+					service.ReportVPNGateTunnelFailure(rawProxyURL, doErr.Error())
+				}
+				model.RecordProxyPoolEvent(info.ChannelId, -1, 0, rawProxyURL, "psiphon_error", fmt.Sprintf("Retry request failed over %s exit (attempt %d/5): %s", nextSel.Provider, retry+1, doErr.Error()))
 				continue
 			}
 			resp = newResp
@@ -683,7 +735,7 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 	}
 
 	// Smart retry on 429 for anonymous channels (OpenCode / Kilo Code) across proxy pool (30m cooldown, max 6 retries)
-	if !usingPsiphon && isAnonChannel && !isLocalhost && resp.StatusCode == http.StatusTooManyRequests && common2.OptionMap["ProxyPoolEnabled"] == "true" && req.GetBody != nil {
+	if !usingUnifiedTunnel && isAnonChannel && !isLocalhost && resp.StatusCode == http.StatusTooManyRequests && common2.OptionMap["ProxyPoolEnabled"] == "true" && req.GetBody != nil {
 		for retry := 0; retry < 6; retry++ {
 			service.RecordProxyRateLimitedWithChannel(rawProxyURL, info.ChannelId, 30*time.Minute)
 			nextProxy := service.GetNextProxyForAnonChannel(info.ChannelId, rawProxyURL)
