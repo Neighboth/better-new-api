@@ -5,6 +5,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/csv"
 	"fmt"
 	"io"
 	"net/http"
@@ -171,11 +172,113 @@ func ValidateOpenAIDatasetContent(taskType string, method string, filename strin
 	}
 	ext := strings.ToLower(strings.TrimSpace(filepath.Ext(filename)))
 
-	// For Text/LLM and Vision/Multimodal: STRICTLY OpenAI JSONL format only!
+	// For Language & Multimodal (unified "text" + legacy "vision"):
+	// STRICTLY OpenAI fine-tuning schema across .jsonl, .json (array), .csv, or .parquet!
 	if task == "text" || task == "vision" {
-		if ext != ".jsonl" {
-			return nil, fmt.Errorf("only OpenAI JSONL (.jsonl) datasets are accepted (got %q). Each line must be a valid JSON object in OpenAI fine-tuning format", ext)
+		if ext != ".jsonl" && ext != ".json" && ext != ".csv" && ext != ".parquet" {
+			return nil, fmt.Errorf("only OpenAI-compatible .jsonl, .json, .parquet, or .csv datasets are accepted (got %q)", ext)
 		}
+
+		validateRecordObj := func(obj map[string]any, rowNum int) (bool, error) {
+			if obj == nil {
+				return false, fmt.Errorf("row %d: invalid JSON object in OpenAI dataset", rowNum)
+			}
+			rowHasImages := false
+			if meth == "dpo" {
+				for k := range obj {
+					if !allowedOpenAIDPOTopKeys[k] {
+						return false, fmt.Errorf("row %d: unexpected key %q; OpenAI DPO format requires {\"input\": {\"messages\": [...]}, \"preferred_output\": [...], \"non_preferred_output\": [...]}", rowNum, k)
+					}
+				}
+				inp, ok := obj["input"].(map[string]any)
+				if !ok {
+					return false, fmt.Errorf("row %d: OpenAI DPO format requires an \"input\" object with \"messages\"", rowNum)
+				}
+				inpMsgs, ok := inp["messages"].([]any)
+				if !ok {
+					return false, fmt.Errorf("row %d: OpenAI DPO \"input.messages\" must be a non-empty array", rowNum)
+				}
+				img, err := validateOpenAIMessagesArray(inpMsgs, rowNum, false)
+				if err != nil {
+					return false, err
+				}
+				if img {
+					rowHasImages = true
+				}
+				for _, outKey := range []string{"preferred_output", "non_preferred_output"} {
+					outArr, ok := obj[outKey].([]any)
+					if !ok || len(outArr) == 0 {
+						return false, fmt.Errorf("row %d: OpenAI DPO format requires a non-empty %q array with an assistant message", rowNum, outKey)
+					}
+					role, nonEmpty, imgOut, mErr := validateOpenAIMessageObject(outArr[0], rowNum, 0)
+					if mErr != nil {
+						return false, mErr
+					}
+					if role != "assistant" || !nonEmpty {
+						return false, fmt.Errorf("row %d: %q[0] must be a non-empty assistant message", rowNum, outKey)
+					}
+					if imgOut {
+						rowHasImages = true
+					}
+				}
+				return rowHasImages, nil
+			}
+			for k := range obj {
+				if !allowedOpenAIChatTopKeys[k] {
+					return false, fmt.Errorf("row %d: unsupported key %q; dataset must strictly follow OpenAI chat format {\"messages\": [{\"role\": \"user\", \"content\": \"...\"}, {\"role\": \"assistant\", \"content\": \"...\"}]}", rowNum, k)
+				}
+			}
+			msgsRaw, ok := obj["messages"]
+			if !ok {
+				return false, fmt.Errorf("row %d: missing required \"messages\" array (dataset must be in OpenAI fine-tuning format)", rowNum)
+			}
+			msgsArr, ok := msgsRaw.([]any)
+			if !ok {
+				return false, fmt.Errorf("row %d: \"messages\" must be a JSON array", rowNum)
+			}
+			img, err := validateOpenAIMessagesArray(msgsArr, rowNum, true)
+			if err != nil {
+				return false, err
+			}
+			return img, nil
+		}
+
+		// Handle .parquet: verify PAR1 header & footer magic bytes and OpenAI schema columns in footer metadata
+		if ext == ".parquet" {
+			data, rErr := io.ReadAll(io.LimitReader(reader, 256*1024*1024))
+			if rErr != nil || len(data) < 12 {
+				return nil, fmt.Errorf("dataset file %q is not a valid Parquet file", filepath.Base(filename))
+			}
+			if !bytes.HasPrefix(data, []byte("PAR1")) || !bytes.HasSuffix(data, []byte("PAR1")) {
+				return nil, fmt.Errorf("dataset file %q does not have valid Apache Parquet PAR1 header/footer magic bytes", filepath.Base(filename))
+			}
+			footerLen := int(uint32(data[len(data)-8]) | uint32(data[len(data)-7])<<8 | uint32(data[len(data)-6])<<16 | uint32(data[len(data)-5])<<24)
+			if footerLen <= 0 || footerLen > len(data)-12 {
+				return nil, fmt.Errorf("dataset file %q has invalid Parquet metadata footer", filepath.Base(filename))
+			}
+			footer := data[len(data)-8-footerLen : len(data)-8]
+			if meth == "dpo" {
+				if !bytes.Contains(footer, []byte("preferred_output")) || !bytes.Contains(footer, []byte("non_preferred_output")) {
+					return nil, fmt.Errorf("Parquet dataset %q must contain OpenAI DPO columns (input, preferred_output, non_preferred_output)", filepath.Base(filename))
+				}
+			} else {
+				if !bytes.Contains(footer, []byte("messages")) {
+					return nil, fmt.Errorf("Parquet dataset %q must contain an OpenAI \"messages\" column", filepath.Base(filename))
+				}
+			}
+			hasImages := bytes.Contains(footer, []byte("image_url"))
+			estSamples := int64(len(data) / 256)
+			if estSamples < 1 {
+				estSamples = 1
+			}
+			return &FineTuningDatasetValidationResult{
+				Valid:       true,
+				Format:      "openai_parquet",
+				SampleCount: estSamples,
+				HasImages:   hasImages,
+			}, nil
+		}
+
 		br := bufio.NewReaderSize(reader, 256*1024)
 		peek, _ := br.Peek(512)
 		if len(peek) == 0 {
@@ -184,12 +287,96 @@ func ValidateOpenAIDatasetContent(taskType string, method string, filename strin
 		if err := ValidateFineTuningDatasetFile(task, filename, peek); err != nil {
 			return nil, err
 		}
-
-		// Strip UTF-8 BOM if present
 		if bytes.HasPrefix(peek, []byte{0xEF, 0xBB, 0xBF}) {
 			_, _ = br.Discard(3)
 		}
 
+		// Handle .json (array of OpenAI objects)
+		if ext == ".json" {
+			raw, rErr := io.ReadAll(io.LimitReader(br, 128*1024*1024))
+			if rErr != nil {
+				return nil, fmt.Errorf("failed reading JSON dataset: %v", rErr)
+			}
+			var rows []map[string]any
+			if uErr := common.Unmarshal(raw, &rows); uErr != nil || len(rows) == 0 {
+				return nil, fmt.Errorf("JSON dataset %q must be a non-empty JSON array of OpenAI fine-tuning objects", filepath.Base(filename))
+			}
+			hasImages := false
+			for i, obj := range rows {
+				img, vErr := validateRecordObj(obj, i+1)
+				if vErr != nil {
+					return nil, vErr
+				}
+				if img {
+					hasImages = true
+				}
+			}
+			return &FineTuningDatasetValidationResult{
+				Valid:       true,
+				Format:      "openai_json",
+				SampleCount: int64(len(rows)),
+				HasImages:   hasImages,
+			}, nil
+		}
+
+		// Handle .csv (must have an OpenAI "messages" JSON column)
+		if ext == ".csv" {
+			csvReader := csv.NewReader(br)
+			csvReader.FieldsPerRecord = -1
+			header, hErr := csvReader.Read()
+			if hErr != nil || len(header) == 0 {
+				return nil, fmt.Errorf("CSV dataset %q is missing a header row", filepath.Base(filename))
+			}
+			msgCol := -1
+			for i, h := range header {
+				if strings.EqualFold(strings.TrimSpace(h), "messages") {
+					msgCol = i
+					break
+				}
+			}
+			if msgCol < 0 {
+				return nil, fmt.Errorf("CSV dataset %q must include a \"messages\" column containing OpenAI JSON message arrays", filepath.Base(filename))
+			}
+			var samples int64
+			hasImages := false
+			rowNum := 1
+			for {
+				rec, err := csvReader.Read()
+				if err == io.EOF {
+					break
+				}
+				if err != nil {
+					return nil, fmt.Errorf("CSV row %d parse error: %v", rowNum+1, err)
+				}
+				rowNum++
+				if msgCol >= len(rec) || strings.TrimSpace(rec[msgCol]) == "" {
+					continue
+				}
+				var msgs []any
+				if uErr := common.Unmarshal([]byte(rec[msgCol]), &msgs); uErr != nil {
+					return nil, fmt.Errorf("CSV row %d: \"messages\" column must contain a valid OpenAI JSON array", rowNum)
+				}
+				img, vErr := validateOpenAIMessagesArray(msgs, rowNum, true)
+				if vErr != nil {
+					return nil, vErr
+				}
+				if img {
+					hasImages = true
+				}
+				samples++
+			}
+			if samples == 0 {
+				return nil, fmt.Errorf("CSV dataset %q contains no valid OpenAI training examples", filepath.Base(filename))
+			}
+			return &FineTuningDatasetValidationResult{
+				Valid:       true,
+				Format:      "openai_csv",
+				SampleCount: samples,
+				HasImages:   hasImages,
+			}, nil
+		}
+
+		// Default: .jsonl
 		scanner := bufio.NewScanner(br)
 		scanner.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
 
@@ -208,65 +395,12 @@ func ValidateOpenAIDatasetContent(taskType string, method string, filename strin
 			if err := common.Unmarshal([]byte(line), &obj); err != nil || obj == nil {
 				return nil, fmt.Errorf("line %d: invalid JSON object (every non-empty line in an OpenAI .jsonl dataset must be a single JSON object)", lineNum)
 			}
-
-			if meth == "dpo" {
-				for k := range obj {
-					if !allowedOpenAIDPOTopKeys[k] {
-						return nil, fmt.Errorf("line %d: unexpected key %q — OpenAI DPO format requires {\"input\": {\"messages\": [...]}, \"preferred_output\": [...], \"non_preferred_output\": [...]}", lineNum, k)
-					}
-				}
-				inp, ok := obj["input"].(map[string]any)
-				if !ok {
-					return nil, fmt.Errorf("line %d: OpenAI DPO format requires an \"input\" object with \"messages\"", lineNum)
-				}
-				inpMsgs, ok := inp["messages"].([]any)
-				if !ok {
-					return nil, fmt.Errorf("line %d: OpenAI DPO \"input.messages\" must be a non-empty array", lineNum)
-				}
-				img, err := validateOpenAIMessagesArray(inpMsgs, lineNum, false)
-				if err != nil {
-					return nil, err
-				}
-				if img {
-					hasImages = true
-				}
-				for _, outKey := range []string{"preferred_output", "non_preferred_output"} {
-					outArr, ok := obj[outKey].([]any)
-					if !ok || len(outArr) == 0 {
-						return nil, fmt.Errorf("line %d: OpenAI DPO format requires a non-empty %q array with an assistant message", lineNum, outKey)
-					}
-					role, nonEmpty, imgOut, mErr := validateOpenAIMessageObject(outArr[0], lineNum, 0)
-					if mErr != nil {
-						return nil, mErr
-					}
-					if role != "assistant" || !nonEmpty {
-						return nil, fmt.Errorf("line %d: %q[0] must be a non-empty assistant message", lineNum, outKey)
-					}
-					if imgOut {
-						hasImages = true
-					}
-				}
-			} else {
-				for k := range obj {
-					if !allowedOpenAIChatTopKeys[k] {
-						return nil, fmt.Errorf("line %d: unsupported key %q — dataset must strictly follow OpenAI chat format {\"messages\": [{\"role\": \"user\", \"content\": \"...\"}, {\"role\": \"assistant\", \"content\": \"...\"}]}", lineNum, k)
-					}
-				}
-				msgsRaw, ok := obj["messages"]
-				if !ok {
-					return nil, fmt.Errorf("line %d: missing required \"messages\" array (dataset must be in OpenAI fine-tuning format)", lineNum)
-				}
-				msgsArr, ok := msgsRaw.([]any)
-				if !ok {
-					return nil, fmt.Errorf("line %d: \"messages\" must be a JSON array", lineNum)
-				}
-				img, err := validateOpenAIMessagesArray(msgsArr, lineNum, true)
-				if err != nil {
-					return nil, err
-				}
-				if img {
-					hasImages = true
-				}
+			img, vErr := validateRecordObj(obj, lineNum)
+			if vErr != nil {
+				return nil, vErr
+			}
+			if img {
+				hasImages = true
 			}
 			samples++
 		}
@@ -275,9 +409,6 @@ func ValidateOpenAIDatasetContent(taskType string, method string, filename strin
 		}
 		if samples == 0 {
 			return nil, fmt.Errorf("dataset file %q contains no OpenAI fine-tuning examples", filepath.Base(filename))
-		}
-		if task == "text" && hasImages {
-			return nil, fmt.Errorf("dataset contains image_url multimodal parts; select Vision / Multimodal task type and a vision-capable model")
 		}
 		return &FineTuningDatasetValidationResult{
 			Valid:       true,

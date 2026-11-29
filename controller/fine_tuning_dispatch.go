@@ -404,21 +404,22 @@ func dispatchRealFineTuningJob(ctx context.Context, job *model.FineTuningJob, ep
 	destZip := filepath.Join(storageDir, job.JobID+".zip")
 	ckptZip := service.FineTuningCheckpointZipPath(job.UserId, job.JobID)
 
-	// Allow up to 4 attempts when multiple accounts/providers exist, or up to 3
-	// clean retries on a fresh runtime of the single available provider when a
-	// checkpoint has been saved (only 2 tries if single provider fails before compute).
-	maxAttempts := 4
-	if len(candidates) == 1 {
-		maxAttempts = 3
-	}
+	// Progress-aware failover: allow up to 25 checkpoint-resumed continuations as long
+	// as training keeps advancing (CheckpointStep / CheckpointEpoch increases across runs),
+	// while failing fast after 3 consecutive interruptions with zero progress (or 2 tries
+	// on a single provider before any checkpoint is saved).
+	const maxTotalContinuations = 25
+	const maxConsecutiveNoProgress = 3
 
 	var (
-		lastErr           error
-		anyComputeStarted bool
-		totalComputeSec   int64
+		lastErr                 error
+		anyComputeStarted       bool
+		totalComputeSec         int64
+		consecutiveNoProgress   int
+		lastObservedProgressKey string
 	)
 
-	for attempt := 0; attempt < maxAttempts; attempt++ {
+	for attempt := 0; attempt < maxTotalContinuations; attempt++ {
 		if ctx.Err() != nil {
 			return service.FineTuningDispatchResult{
 				ComputeStarted:        anyComputeStarted,
@@ -455,6 +456,11 @@ func dispatchRealFineTuningJob(ctx context.Context, job *model.FineTuningJob, ep
 			}, context.Canceled
 		}
 
+		progressBefore := ""
+		if freshJob != nil {
+			progressBefore = fmt.Sprintf("%d:%d:%d", freshJob.CheckpointEpoch, freshJob.CheckpointStep, freshJob.TrainedTokens)
+		}
+
 		_ = model.UpdateFineTuningJobStatus(job.JobID, map[string]any{
 			"provider":      cand.Provider,
 			"status":        "running",
@@ -469,9 +475,9 @@ func dispatchRealFineTuningJob(ctx context.Context, job *model.FineTuningJob, ep
 			if len(candidates) == 1 {
 				targetDesc = "fresh compute instance"
 			}
-			service.AppendFineTuningLogFromWorker(job.UserId, job.JobID, "failover", fmt.Sprintf("Compute node interrupted — seamlessly resuming from saved checkpoint (epoch %d, step %d) on %s (attempt %d/%d)...", freshJob.CheckpointEpoch, freshJob.CheckpointStep, targetDesc, attempt+1, maxAttempts))
+			service.AppendFineTuningLogFromWorker(job.UserId, job.JobID, "failover", fmt.Sprintf("Compute node interrupted; resuming from saved checkpoint (epoch %d, step %d) on %s (continuation %d)...", freshJob.CheckpointEpoch, freshJob.CheckpointStep, targetDesc, attempt+1))
 		} else {
-			service.AppendFineTuningLogFromWorker(job.UserId, job.JobID, "failover", fmt.Sprintf("Compute node unavailable — retrying on next available compute instance (attempt %d/%d)...", attempt+1, maxAttempts))
+			service.AppendFineTuningLogFromWorker(job.UserId, job.JobID, "failover", fmt.Sprintf("Compute node unavailable; retrying on next available compute instance (attempt %d)...", attempt+1))
 		}
 
 		activeResumeURL := ""
@@ -565,17 +571,35 @@ func dispatchRealFineTuningJob(ctx context.Context, job *model.FineTuningJob, ep
 			}, runErr
 		}
 
-		// If only 1 provider/account supports this GPU and it failed before any checkpoint
-		// was saved, try at most once more (2 total tries) and then stop cleanly without looping.
+		// Progress-aware failover counter: if the run advanced checkpoint step/tokens,
+		// reset consecutive zero-progress failures so long multi-hour jobs seamlessly
+		// continue across node rotations instead of failing permanently at attempt 3!
+		afterJob, _ := model.GetFineTuningJobByJobID(job.JobID)
+		progressAfter := ""
+		if afterJob != nil {
+			progressAfter = fmt.Sprintf("%d:%d:%d", afterJob.CheckpointEpoch, afterJob.CheckpointStep, afterJob.TrainedTokens)
+		}
 		hasAnyCkptNow := false
 		if fi, sErr := os.Stat(ckptZip); sErr == nil && fi.Size() > 0 {
 			hasAnyCkptNow = true
 		}
-		if len(candidates) == 1 && !hasAnyCkptNow && attempt >= 1 {
+		if progressAfter != "" && progressAfter != progressBefore && progressAfter != lastObservedProgressKey {
+			consecutiveNoProgress = 0
+			lastObservedProgressKey = progressAfter
+		} else {
+			consecutiveNoProgress++
+		}
+		if len(candidates) == 1 && !hasAnyCkptNow && consecutiveNoProgress >= 2 {
+			break
+		}
+		if consecutiveNoProgress >= maxConsecutiveNoProgress {
 			break
 		}
 
-		backoff := time.Duration(3*(attempt+1)) * time.Second
+		backoff := time.Duration(3*consecutiveNoProgress) * time.Second
+		if backoff > 20*time.Second {
+			backoff = 20 * time.Second
+		}
 		select {
 		case <-ctx.Done():
 			return service.FineTuningDispatchResult{
@@ -718,16 +742,18 @@ else:
 	}
 	computeStart := time.Now()
 
+	proxyToken := rt.ConnectionInfo.Token
 	readRT := func(name string) (string, error) {
-		if s, e := client.ReadFile(proxyURL, rt.ConnectionInfo.Token, name); e == nil {
+		if s, e := client.ReadFile(proxyURL, proxyToken, name); e == nil {
 			return s, nil
 		}
-		return client.ReadFile(proxyURL, rt.ConnectionInfo.Token, "content/"+strings.TrimLeft(name, "/"))
+		return client.ReadFile(proxyURL, proxyToken, "content/"+strings.TrimLeft(name, "/"))
 	}
 
 	seenLines := 0
 	lastPulledCkptStep := -1
 	consecutiveReadFailures := 0
+	lastKeepAlive := time.Now()
 	ticker := time.NewTicker(6 * time.Second)
 	defer ticker.Stop()
 
@@ -736,6 +762,19 @@ else:
 		case <-ctx.Done():
 			return "", 0, true, maxInt64(1, int64(time.Since(computeStart).Seconds())), ctx.Err()
 		case <-ticker.C:
+			// Keep Colab runtime alive & refresh proxy token every 4 minutes so long
+			// training runs never hit idle disconnect or short-lived proxy token 404s.
+			if time.Since(lastKeepAlive) >= 4*time.Minute {
+				_ = client.KeepAliveKernel(rt.Name, proxyURL, proxyToken, kernelID)
+				if newURL, newTok, rErr := client.RefreshRuntimeProxyToken(rt.Name); rErr == nil && newTok != "" {
+					proxyToken = newTok
+					if newURL != "" {
+						proxyURL = newURL
+					}
+				}
+				lastKeepAlive = time.Now()
+			}
+
 			fresh, _ := model.GetFineTuningJobByJobID(job.JobID)
 			if fresh != nil {
 				if fresh.Status == "cancelled" {
@@ -753,6 +792,16 @@ else:
 			}
 
 			stdoutText, sErr := readRT("train_stdout.log")
+			if sErr != nil && rt.Name != "" {
+				// Attempt a live proxy token refresh once before treating 401/404 as disconnect
+				if newURL, newTok, rErr := client.RefreshRuntimeProxyToken(rt.Name); rErr == nil && newTok != "" {
+					proxyToken = newTok
+					if newURL != "" {
+						proxyURL = newURL
+					}
+					stdoutText, sErr = readRT("train_stdout.log")
+				}
+			}
 			if sErr == nil {
 				consecutiveReadFailures = 0
 				if stdoutText != "" {
@@ -766,14 +815,13 @@ else:
 					seenLines = len(lines)
 				}
 			} else {
-				// If HTTP callbacks updated the job within the last 60s, the training
-				// process is still alive (Jupyter proxy may just be momentarily busy
-				// during heavy disk I/O / packaging) — NEVER falsely kill or failover!
-				if fresh != nil && time.Now().Unix()-fresh.UpdatedAt < 60 {
+				// If HTTP callbacks or 25s background heartbeats updated the job within the last 90s,
+				// the training process is definitely still alive — NEVER falsely kill or failover!
+				if fresh != nil && time.Now().Unix()-fresh.UpdatedAt < 90 {
 					consecutiveReadFailures = 0
 				} else {
 					consecutiveReadFailures++
-					if consecutiveReadFailures >= 12 {
+					if consecutiveReadFailures >= 15 {
 						return "", 0, true, maxInt64(1, int64(time.Since(computeStart).Seconds())), fmt.Errorf("compute runtime disconnected unexpectedly (%v)", sErr)
 					}
 				}

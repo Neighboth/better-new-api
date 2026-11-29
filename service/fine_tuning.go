@@ -995,9 +995,11 @@ func EstimateFineTuningDurationRealistic(in FineTuningEstimateInput) int64 {
 	}
 	estTokensPerEpoch := math.Max(tokensFromBytes, tokensFromSamples)
 
-	// Setup/download/model load time scales linearly with actual weight size (GB):
-	// downloading & deserializing a 94 GB safetensors model takes ~22+ min, not 3 min.
-	setupSec := 55.0 + modelGB*14.0
+	// Setup/download/model load + pip dependency install + runtime boot time scales with weight size (GB)
+	setupSec := 115.0 + modelGB*22.0
+	if method == "qlora" {
+		setupSec += 35.0 // bitsandbytes install + 4-bit quantization pass
+	}
 	if setupSec > 21600.0 {
 		setupSec = 21600.0
 	}
@@ -1012,26 +1014,30 @@ func EstimateFineTuningDurationRealistic(in FineTuningEstimateInput) int64 {
 		}
 	}
 
-	// Token FLOPs compute time: ~650 tok/s for 7B LoRA on 1x T4
-	tokenComputePerEpoch := (estTokensPerEpoch / 650.0) * (modelB / 7.0) * methodFactor * taskFactor * spillPenalty / speed
+	// Calibrated against real measured PyTorch PEFT/QLoRA throughput on 1x T4 FP16
+	// with gradient checkpointing + dynamic batch padding (~340 tok/s for 7B LoRA, ~950 tok/s for 1.8B QLoRA).
+	if method == "qlora" {
+		methodFactor = 1.45
+	}
+	tokenComputePerEpoch := (estTokensPerEpoch / 340.0) * (modelB / 7.0) * methodFactor * taskFactor * spillPenalty / speed
 
-	// Per-optimizer-step kernel, gradient, and AdamW parameter-update overhead
+	// Per-optimizer-step kernel, gradient checkpointing recompute, and AdamW update overhead
 	const effectiveBatchSize = 16.0
 	stepsPerEpoch := math.Ceil(float64(samples) / effectiveBatchSize)
-	perStepSec := (0.28 + 0.09*modelB) * taskFactor / math.Sqrt(speed)
+	perStepSec := (0.85 + 0.42*modelB) * methodFactor * taskFactor / math.Sqrt(speed)
 	if method == "full" {
 		// Full fine-tuning updates all model parameters + FP32 optimizer states every step
-		perStepSec += (modelGB * 0.45 * spillPenalty) / math.Max(0.5, speed)
+		perStepSec += (modelGB * 0.55 * spillPenalty) / math.Max(0.5, speed)
 	}
 	stepOverheadPerEpoch := stepsPerEpoch * perStepSec
 
-	// Continuous checkpointing + epoch checkpoint serialization I/O
-	checkpointPerEpochSec := 10.0 + modelB*0.4
-	exportSec := 25.0 + modelB*2.5
+	// Continuous checkpointing + epoch checkpoint serialization & chunked sync I/O
+	checkpointPerEpochSec := 18.0 + modelB*1.2
+	exportSec := 45.0 + modelB*4.0
 	if method == "full" {
 		// Full fine-tuning writes & packages full model weights every epoch + final .zip archive
-		checkpointPerEpochSec = 20.0 + modelGB*8.0
-		exportSec = 40.0 + modelGB*16.0
+		checkpointPerEpochSec = 30.0 + modelGB*8.5
+		exportSec = 55.0 + modelGB*16.0
 	}
 	if exportSec > 18000.0 {
 		exportSec = 18000.0

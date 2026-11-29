@@ -413,8 +413,8 @@ func FineTuningWorkerUploadChunk(c *gin.Context) {
 	}
 
 	kind := strings.ToLower(strings.TrimSpace(c.Query("kind")))
-	if kind != "artifact" && kind != "checkpoint" {
-		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "kind must be artifact or checkpoint"})
+	if kind != "artifact" && kind != "checkpoint" && kind != "gguf" {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "kind must be artifact, checkpoint, or gguf"})
 		return
 	}
 	uploadID := strings.Map(func(r rune) rune {
@@ -456,9 +456,22 @@ func FineTuningWorkerUploadChunk(c *gin.Context) {
 	}
 
 	var destPath string
-	if kind == "artifact" {
+	ggufQuant := ""
+	switch kind {
+	case "artifact":
 		destPath = filepath.Join(storageDir, job.JobID+".zip")
-	} else {
+	case "gguf":
+		ggufQuant = sanitizeGGUFQuant(c.Query("quant"))
+		if ggufQuant == "" {
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "invalid gguf quantization"})
+			return
+		}
+		if err := os.MkdirAll(fineTuningExportsDir(job.UserId, job.JobID), 0o755); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": err.Error()})
+			return
+		}
+		destPath = ggufExportFilePath(job.UserId, job.JobID, ggufQuant)
+	default:
 		destPath = service.FineTuningCheckpointZipPath(job.UserId, job.JobID)
 	}
 	partPath := destPath + "." + uploadID + ".part"
@@ -504,9 +517,19 @@ func FineTuningWorkerUploadChunk(c *gin.Context) {
 	updates := map[string]any{
 		"updated_at": time.Now().Unix(),
 	}
-	if kind == "artifact" {
+	switch kind {
+	case "artifact":
 		updates["model_file_path"] = destPath
-	} else {
+	case "gguf":
+		setGGUFExportState(job.JobID, ggufQuant, ggufExportJobState{
+			Quantization: ggufQuant,
+			Status:       "ready",
+			Progress:     100,
+			Message:      fmt.Sprintf("GGUF %s export ready", ggufQuant),
+			Filename:     ggufExportFilename(job.FineTunedModel, job.JobID, ggufQuant),
+			SizeBytes:    fi.Size(),
+		})
+	default:
 		updates["checkpoint_path"] = destPath
 		if ep, pErr := strconv.Atoi(strings.TrimSpace(c.Query("epoch"))); pErr == nil && ep >= 0 {
 			updates["checkpoint_epoch"] = ep

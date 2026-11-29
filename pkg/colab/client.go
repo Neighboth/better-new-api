@@ -450,6 +450,74 @@ func (c *Client) GetRuntime(name string) (*Runtime, error) {
 	return &out, nil
 }
 
+// KeepAliveKernel pings the runtime Jupyter API and Colab tunnel keep-alive endpoint
+// so long-running background training jobs are not reaped as idle after ~12 minutes.
+func (c *Client) KeepAliveKernel(endpointName, proxyURL, proxyToken, kernelID string) error {
+	if strings.TrimSpace(proxyURL) != "" {
+		target := strings.TrimRight(proxyURL, "/") + "/api/kernels"
+		if strings.TrimSpace(kernelID) != "" {
+			target = target + "/" + url.PathEscape(strings.TrimSpace(kernelID))
+		}
+		if req, err := http.NewRequest(http.MethodGet, target, nil); err == nil {
+			if proxyToken != "" {
+				req.Header.Set("X-Colab-Runtime-Proxy-Token", proxyToken)
+			}
+			req.Header.Set("X-Colab-Client-Agent", "vscode")
+			client := c.HTTPClient
+			if client == nil {
+				client = http.DefaultClient
+			}
+			if resp, doErr := client.Do(req); doErr == nil {
+				_, _ = io.Copy(io.Discard, resp.Body)
+				_ = resp.Body.Close()
+			}
+		}
+	}
+	trimmed := strings.TrimSpace(endpointName)
+	if trimmed != "" && !strings.Contains(trimmed, "/") {
+		tunnelBase := strings.TrimRight(c.TunnelBaseURL, "/")
+		if tunnelBase == "" {
+			tunnelBase = DefaultTunnelBaseURL
+		}
+		kaURL := fmt.Sprintf("%s/keep-alive/%s?authuser=0", tunnelBase, url.PathEscape(trimmed))
+		var out map[string]any
+		_ = c.doTunnel(http.MethodGet, kaURL, "", &out)
+	}
+	return nil
+}
+
+// RefreshRuntimeProxyToken fetches a fresh Colab runtime proxy token for an existing
+// endpoint so long-running training polls do not fail with HTTP 401/404 when the initial
+// short-lived proxy token expires.
+func (c *Client) RefreshRuntimeProxyToken(endpointName string) (string, string, error) {
+	trimmed := strings.TrimSpace(endpointName)
+	if trimmed == "" {
+		return "", "", fmt.Errorf("colab: empty endpoint name")
+	}
+	if !strings.Contains(trimmed, "/") {
+		tunnelBase := strings.TrimRight(c.TunnelBaseURL, "/")
+		if tunnelBase == "" {
+			tunnelBase = DefaultTunnelBaseURL
+		}
+		q := url.Values{}
+		q.Set("authuser", "0")
+		q.Set("endpoint", trimmed)
+		refreshURL := tunnelBase + "/runtime-proxy-token?" + q.Encode()
+		var res struct {
+			Token string `json:"token"`
+			URL   string `json:"url"`
+		}
+		if err := c.doTunnel(http.MethodGet, refreshURL, "", &res); err == nil && strings.TrimSpace(res.Token) != "" {
+			return strings.TrimSpace(res.URL), strings.TrimSpace(res.Token), nil
+		}
+	}
+	rt, err := c.GetRuntime(trimmed)
+	if err != nil {
+		return "", "", err
+	}
+	return strings.TrimSpace(rt.ConnectionInfo.URL), strings.TrimSpace(rt.ConnectionInfo.Token), nil
+}
+
 // DeleteRuntime terminates a Colab runtime via tunnel unassign or Public API DELETE.
 func (c *Client) DeleteRuntime(name string) error {
 	trimmed := strings.TrimSpace(name)

@@ -238,13 +238,74 @@ func TestValidateOpenAIDatasetContentStrict(t *testing.T) {
 	_, err = ValidateOpenAIDatasetContent("text", "dpo", "chat_not_dpo.jsonl", strings.NewReader(validChat))
 	require.Error(t, err)
 
-	// Vision multimodal image_url dataset: accepted for vision, rejected for text-only task
+	// Unified Language & Multimodal ("text") and legacy "vision" both accept OpenAI image_url content
+	// and flag HasImages=true so model compatibility enforces a Vision-Language architecture.
 	visionChat := `{"messages":[{"role":"user","content":[{"type":"text","text":"What is this?"},{"type":"image_url","image_url":{"url":"https://example.com/a.jpg"}}]},{"role":"assistant","content":"A cat."}]}` + "\n"
 	resVis, err := ValidateOpenAIDatasetContent("vision", "lora", "vision.jsonl", strings.NewReader(visionChat))
 	require.NoError(t, err)
 	assert.True(t, resVis.HasImages)
-	_, err = ValidateOpenAIDatasetContent("text", "lora", "vision.jsonl", strings.NewReader(visionChat))
+	resUnified, err := ValidateOpenAIDatasetContent("text", "lora", "vision.jsonl", strings.NewReader(visionChat))
+	require.NoError(t, err)
+	assert.True(t, resUnified.HasImages)
+	assert.Equal(t, int64(1), resUnified.SampleCount)
+
+	// Accept OpenAI JSON array (.json)
+	validJSONArr := `[{"messages":[{"role":"user","content":"Hi"},{"role":"assistant","content":"Hello!"}]},{"messages":[{"role":"user","content":"2+2"},{"role":"assistant","content":"4"}]}]`
+	resJSON, err := ValidateOpenAIDatasetContent("text", "lora", "train.json", strings.NewReader(validJSONArr))
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), resJSON.SampleCount)
+
+	// Reject non-OpenAI JSON array
+	_, err = ValidateOpenAIDatasetContent("text", "lora", "bad.json", strings.NewReader(`[{"prompt":"hi","completion":"ok"}]`))
 	require.Error(t, err)
+
+	// Accept OpenAI CSV (.csv) with a "messages" JSON column
+	validCSV := "messages\n\"[{\"\"role\"\":\"\"user\"\",\"\"content\"\":\"\"Hello\"\"},{\"\"role\"\":\"\"assistant\"\",\"\"content\"\":\"\"Hi there\"\"}]\"\n"
+	resCSV, err := ValidateOpenAIDatasetContent("text", "lora", "train.csv", strings.NewReader(validCSV))
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), resCSV.SampleCount)
+
+	// Reject CSV without messages column
+	_, err = ValidateOpenAIDatasetContent("text", "lora", "bad.csv", strings.NewReader("instruction,output\nhi,hello\n"))
+	require.Error(t, err)
+
+	// Accept Parquet with valid PAR1 header + little-endian footer length + OpenAI "messages" schema + PAR1 footer
+	makeFakeParquet := func(schema string) []byte {
+		var b bytes.Buffer
+		b.WriteString("PAR1")
+		b.WriteString(strings.Repeat("\x00", 16))
+		b.WriteString(schema)
+		fLen := uint32(len(schema))
+		b.Write([]byte{byte(fLen), byte(fLen >> 8), byte(fLen >> 16), byte(fLen >> 24)})
+		b.WriteString("PAR1")
+		return b.Bytes()
+	}
+	resPQ, err := ValidateOpenAIDatasetContent("text", "lora", "train.parquet", bytes.NewReader(makeFakeParquet("messages\x00role\x00content")))
+	require.NoError(t, err)
+	assert.GreaterOrEqual(t, resPQ.SampleCount, int64(1))
+
+	// Reject Parquet lacking OpenAI messages schema columns
+	_, err = ValidateOpenAIDatasetContent("text", "lora", "bad.parquet", bytes.NewReader(makeFakeParquet("instruction\x00output")))
+	require.Error(t, err)
+}
+
+func TestEstimateFineTuningDurationRealisticRecalibrated(t *testing.T) {
+	// DeepSeek-R1-Distill-Qwen-1.5B, QLoRA, T4, 6 epochs, 429 samples, 451 KB
+	// Previously estimated ~10 min ($1.74); recalibrated to ~22-28 min for real T4 FP16 QLoRA.
+	dur := EstimateFineTuningDurationRealistic(FineTuningEstimateInput{
+		GPU:            "NVIDIA_TESLA_T4",
+		RamTier:        "high",
+		TaskType:       "text",
+		Method:         "qlora",
+		Quantization:   "NF4",
+		Epochs:         6,
+		DatasetBytes:   451 * 1024,
+		DatasetSamples: 429,
+		ModelName:      "deepseek-ai/DeepSeek-R1-Distill-Qwen-1.5B",
+		ModelFileBytes: int64(3.31 * 1_000_000_000),
+	})
+	assert.GreaterOrEqual(t, dur, int64(20*60), "recalibrated T4 1.5B QLoRA 6-epoch duration should be >= 20 min")
+	assert.LessOrEqual(t, dur, int64(35*60), "recalibrated T4 1.5B QLoRA 6-epoch duration should be <= 35 min")
 }
 
 func TestCheckFineTuningModelCompatibilityLocalArchives(t *testing.T) {

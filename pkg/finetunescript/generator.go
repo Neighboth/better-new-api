@@ -175,6 +175,8 @@ def ensure_packages():
     needed = ["transformers", "peft", "accelerate", "safetensors", "datasets", "huggingface_hub"]
     if METHOD == "qlora":
         needed.append("bitsandbytes")
+    if DATASET_NAME.lower().endswith(".parquet"):
+        needed.extend(["pyarrow", "pandas"])
     if TASK_TYPE == "image":
         needed.extend(["diffusers", "Pillow"])
     elif TASK_TYPE == "audio":
@@ -203,6 +205,27 @@ def ensure_packages():
         log("env", f"PyTorch {torch.__version__} ready | device={dev} | gpus={torch.cuda.device_count()}", progress=8)
     except Exception as e:
         raise RuntimeError(f"PyTorch unavailable: {e}")
+
+
+_HEARTBEAT_STOP = None
+
+
+def _start_heartbeat_thread():
+    import threading
+    global _HEARTBEAT_STOP
+    stop_ev = threading.Event()
+    _HEARTBEAT_STOP = stop_ev
+
+    def _run():
+        while not stop_ev.wait(25.0):
+            try:
+                _post_callback({"status": "running"})
+            except Exception:
+                pass
+
+    t = threading.Thread(target=_run, daemon=True)
+    t.start()
+    return stop_ev
 
 
 def download_file(url, dst_path, label, allow_404=False):
@@ -348,8 +371,8 @@ def restore_resume_checkpoint():
         return None
 
 
-def save_and_upload_checkpoint(model, optimizer, completed_epoch, current_epoch, global_step, trained_tokens, loss_history, progress, is_epoch_end=False):
-    """Persist resumable weights + optimizer state + progress into checkpoint_latest.zip and stream-sync in 16MB chunks."""
+def save_and_upload_checkpoint(model, optimizer, completed_epoch, current_epoch, global_step, trained_tokens, loss_history, progress, is_epoch_end=False, scheduler=None):
+    """Persist resumable weights + optimizer/scheduler state + progress into checkpoint_latest.zip and stream-sync in 16MB chunks."""
     import torch
 
     stage_dir = WORK_DIR / "ckpt_staging"
@@ -363,6 +386,11 @@ def save_and_upload_checkpoint(model, optimizer, completed_epoch, current_epoch,
         torch.save(optimizer.state_dict(), str(stage_dir / "optimizer.pt"))
     except Exception:
         pass
+    if scheduler is not None:
+        try:
+            torch.save(scheduler.state_dict(), str(stage_dir / "scheduler.pt"))
+        except Exception:
+            pass
 
     state = {
         "job_id": JOB_ID,
@@ -442,53 +470,92 @@ def format_openai_messages(messages):
     return "\n".join(parts)
 
 
-def load_openai_jsonl_samples(dataset_path):
-    """Strictly parse OpenAI fine-tuning JSONL (Chat messages or DPO format) and collect up to 3 eval pairs."""
-    texts = []
-    eval_pairs = []
-    seen_prompts = set()
+def _iter_openai_records(dataset_path):
+    """Yield (row_num, record_dict) from .jsonl, .json, .parquet, or .csv OpenAI-compatible files."""
+    low = str(dataset_path).lower()
+    if low.endswith(".parquet"):
+        import pandas as pd
+        df = pd.read_parquet(dataset_path)
+        for idx, row in enumerate(df.to_dict(orient="records"), start=1):
+            rec = {}
+            for k, v in row.items():
+                if hasattr(v, "tolist"):
+                    v = v.tolist()
+                if isinstance(v, str) and k in ("messages", "input", "preferred_output", "non_preferred_output"):
+                    try:
+                        v = json.loads(v)
+                    except Exception:
+                        pass
+                rec[k] = v
+            yield idx, rec
+        return
+    if low.endswith(".json"):
+        data = json.loads(Path(dataset_path).read_text(encoding="utf-8-sig"))
+        if not isinstance(data, list):
+            raise RuntimeError("JSON dataset must be a top-level array of OpenAI records")
+        for idx, obj in enumerate(data, start=1):
+            yield idx, obj
+        return
+    if low.endswith(".csv"):
+        import csv
+        with open(dataset_path, "r", encoding="utf-8-sig", newline="") as f:
+            reader = csv.DictReader(f)
+            for idx, row in enumerate(reader, start=2):
+                raw_msgs = (row.get("messages") or "").strip()
+                if not raw_msgs:
+                    continue
+                yield idx, {"messages": json.loads(raw_msgs)}
+        return
     with open(dataset_path, "r", encoding="utf-8-sig", errors="strict") as f:
         for line_num, raw_line in enumerate(f, start=1):
             line = raw_line.strip()
             if not line:
                 continue
-            obj = json.loads(line)
-            if not isinstance(obj, dict):
-                raise RuntimeError(f"Line {line_num}: expected JSON object in OpenAI JSONL format")
-            if METHOD == "dpo":
-                inp = obj.get("input") or {}
-                pref = obj.get("preferred_output") or []
-                if not isinstance(inp, dict) or not isinstance(inp.get("messages"), list) or not isinstance(pref, list) or not pref:
-                    raise RuntimeError(f"Line {line_num}: invalid OpenAI DPO record")
-                full_msgs = inp["messages"] + pref
-                texts.append(format_openai_messages(full_msgs))
-                if len(eval_pairs) < 3:
-                    p_txt = format_openai_messages(inp["messages"])
-                    exp = str(pref[0].get("content", "") if isinstance(pref[0], dict) else "").strip()
-                    if p_txt and exp and p_txt not in seen_prompts:
-                        seen_prompts.add(p_txt)
-                        eval_pairs.append({"messages": inp["messages"], "expected": exp})
-            else:
-                msgs = obj.get("messages")
-                if not isinstance(msgs, list) or len(msgs) < 2:
-                    raise RuntimeError(f"Line {line_num}: missing valid OpenAI 'messages' array")
-                texts.append(format_openai_messages(msgs))
-                if len(eval_pairs) < 3:
-                    last_asst = -1
-                    for idx in range(len(msgs) - 1, -1, -1):
-                        if isinstance(msgs[idx], dict) and str(msgs[idx].get("role", "")).strip().lower() == "assistant":
-                            last_asst = idx
-                            break
-                    if last_asst > 0:
-                        prompt_msgs = msgs[:last_asst]
-                        exp_raw = msgs[last_asst].get("content", "")
-                        if isinstance(exp_raw, list):
-                            exp_raw = " ".join(str(p.get("text", "")) for p in exp_raw if isinstance(p, dict) and p.get("type") == "text")
-                        exp = str(exp_raw or "").strip()
-                        p_key = format_openai_messages(prompt_msgs)
-                        if p_key and exp and p_key not in seen_prompts:
-                            seen_prompts.add(p_key)
-                            eval_pairs.append({"messages": prompt_msgs, "expected": exp})
+            yield line_num, json.loads(line)
+
+
+def load_openai_jsonl_samples(dataset_path):
+    """Strictly parse OpenAI fine-tuning datasets (.jsonl/.json/.parquet/.csv) and collect up to 3 eval pairs."""
+    texts = []
+    eval_pairs = []
+    seen_prompts = set()
+    for line_num, obj in _iter_openai_records(dataset_path):
+        if not isinstance(obj, dict):
+            raise RuntimeError(f"Row {line_num}: expected object in OpenAI fine-tuning format")
+        if METHOD == "dpo":
+            inp = obj.get("input") or {}
+            pref = obj.get("preferred_output") or []
+            if not isinstance(inp, dict) or not isinstance(inp.get("messages"), list) or not isinstance(pref, list) or not pref:
+                raise RuntimeError(f"Row {line_num}: invalid OpenAI DPO record")
+            full_msgs = inp["messages"] + pref
+            texts.append(format_openai_messages(full_msgs))
+            if len(eval_pairs) < 3:
+                p_txt = format_openai_messages(inp["messages"])
+                exp = str(pref[0].get("content", "") if isinstance(pref[0], dict) else "").strip()
+                if p_txt and exp and p_txt not in seen_prompts:
+                    seen_prompts.add(p_txt)
+                    eval_pairs.append({"messages": inp["messages"], "expected": exp})
+        else:
+            msgs = obj.get("messages")
+            if not isinstance(msgs, list) or len(msgs) < 2:
+                raise RuntimeError(f"Row {line_num}: missing valid OpenAI 'messages' array")
+            texts.append(format_openai_messages(msgs))
+            if len(eval_pairs) < 3:
+                last_asst = -1
+                for idx in range(len(msgs) - 1, -1, -1):
+                    if isinstance(msgs[idx], dict) and str(msgs[idx].get("role", "")).strip().lower() == "assistant":
+                        last_asst = idx
+                        break
+                if last_asst > 0:
+                    prompt_msgs = msgs[:last_asst]
+                    exp_raw = msgs[last_asst].get("content", "")
+                    if isinstance(exp_raw, list):
+                        exp_raw = " ".join(str(p.get("text", "")) for p in exp_raw if isinstance(p, dict) and p.get("type") == "text")
+                    exp = str(exp_raw or "").strip()
+                    p_key = format_openai_messages(prompt_msgs)
+                    if p_key and exp and p_key not in seen_prompts:
+                        seen_prompts.add(p_key)
+                        eval_pairs.append({"messages": prompt_msgs, "expected": exp})
     texts = [t for t in texts if t and t.strip()]
     if not texts:
         raise RuntimeError("Dataset contains no usable OpenAI training examples")
@@ -643,7 +710,14 @@ def train_text_or_vision(dataset_path, base_model_ref, resume_state=None):
         tokenizer.pad_token = tokenizer.eos_token
 
     use_cuda = torch.cuda.is_available()
-    dtype = torch.bfloat16 if (use_cuda and torch.cuda.is_bf16_supported()) else (torch.float16 if use_cuda else torch.float32)
+    has_native_bf16 = False
+    if use_cuda:
+        try:
+            major, _ = torch.cuda.get_device_capability(0)
+            has_native_bf16 = major >= 8
+        except Exception:
+            has_native_bf16 = False
+    dtype = torch.bfloat16 if has_native_bf16 else (torch.float16 if use_cuda else torch.float32)
 
     model_kwargs = {"trust_remote_code": True, "low_cpu_mem_usage": True}
     if HF_TOKEN:
@@ -676,7 +750,18 @@ def train_text_or_vision(dataset_path, base_model_ref, resume_state=None):
 
     if METHOD in ("lora", "qlora", "sft", "dpo"):
         if METHOD == "qlora" and use_cuda:
-            model = prepare_model_for_kbit_training(model)
+            try:
+                model = prepare_model_for_kbit_training(
+                    model,
+                    use_gradient_checkpointing=True,
+                    gradient_checkpointing_kwargs={"use_reentrant": False},
+                )
+            except TypeError:
+                model = prepare_model_for_kbit_training(model, use_gradient_checkpointing=True)
+                try:
+                    model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+                except Exception:
+                    pass
         if resumed_model_dir and (resumed_model_dir / "adapter_config.json").exists():
             log("resume", "Re-attaching saved PEFT adapter weights from checkpoint...", progress=26)
             model = PeftModel.from_pretrained(model, str(resumed_model_dir), is_trainable=True)
@@ -706,8 +791,9 @@ def train_text_or_vision(dataset_path, base_model_ref, resume_state=None):
         log("model", f"Full fine-tuning initialized on {sum(p.numel() for p in model.parameters()):,} parameters", progress=28)
 
     max_len = 512 if use_cuda else 256
+    pad_id = tokenizer.pad_token_id if tokenizer.pad_token_id is not None else (tokenizer.eos_token_id or 0)
     encoded = [
-        tokenizer(t, truncation=True, max_length=max_len, padding="max_length", return_tensors="pt")
+        tokenizer(t, truncation=True, max_length=max_len, padding=False)
         for t in samples
     ]
 
@@ -717,24 +803,67 @@ def train_text_or_vision(dataset_path, base_model_ref, resume_state=None):
         def __len__(self):
             return len(self.items)
         def __getitem__(self, idx):
-            item = self.items[idx]
-            ids = item["input_ids"].squeeze(0)
-            mask = item["attention_mask"].squeeze(0)
-            labels = ids.clone()
-            labels[mask == 0] = -100
-            return {"input_ids": ids, "attention_mask": mask, "labels": labels}
+            return self.items[idx]
+
+    def dynamic_collate(batch_items):
+        longest = max(len(it["input_ids"]) for it in batch_items)
+        padded_len = min(max_len, ((longest + 7) // 8) * 8)
+        if padded_len < 8:
+            padded_len = max(1, longest)
+        ids_rows = []
+        mask_rows = []
+        label_rows = []
+        for it in batch_items:
+            ids = list(it["input_ids"][:padded_len])
+            mask = list(it["attention_mask"][:padded_len])
+            pad_n = padded_len - len(ids)
+            if pad_n > 0:
+                ids.extend([pad_id] * pad_n)
+                mask.extend([0] * pad_n)
+            labels = [tok if m == 1 else -100 for tok, m in zip(ids, mask)]
+            ids_rows.append(ids)
+            mask_rows.append(mask)
+            label_rows.append(labels)
+        return {
+            "input_ids": torch.tensor(ids_rows, dtype=torch.long),
+            "attention_mask": torch.tensor(mask_rows, dtype=torch.long),
+            "labels": torch.tensor(label_rows, dtype=torch.long),
+        }
 
     batch_size = 4 if use_cuda else 1
     grad_accum = 4 if len(samples) >= 16 else 1
     gen = torch.Generator()
     gen.manual_seed(42)
-    loader = DataLoader(SimpleTextDataset(encoded), batch_size=batch_size, shuffle=True, generator=gen)
+    loader = DataLoader(
+        SimpleTextDataset(encoded),
+        batch_size=batch_size,
+        shuffle=True,
+        generator=gen,
+        collate_fn=dynamic_collate,
+    )
 
     device = next(model.parameters()).device
-    optimizer = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad], lr=2e-4 if METHOD != "full" else 5e-5, weight_decay=0.01)
+    trainable_params = [p for p in model.parameters() if p.requires_grad]
+    lr_val = 2e-4 if METHOD != "full" else 5e-5
+    optimizer = None
+    if METHOD == "qlora" and use_cuda:
+        try:
+            import bitsandbytes as bnb
+            optimizer = bnb.optim.PagedAdamW8bit(trainable_params, lr=lr_val, weight_decay=0.01)
+        except Exception:
+            optimizer = None
+    if optimizer is None:
+        optimizer = torch.optim.AdamW(trainable_params, lr=lr_val, weight_decay=0.01)
+
     steps_per_epoch = max(1, math.ceil(len(loader) / grad_accum))
     total_steps = max(1, steps_per_epoch * EPOCHS)
     scheduler = get_cosine_schedule_with_warmup(optimizer, num_warmup_steps=max(1, total_steps // 10), num_training_steps=total_steps)
+    use_fp16_amp = use_cuda and dtype == torch.float16
+    use_bf16_amp = use_cuda and dtype == torch.bfloat16
+    try:
+        scaler = torch.amp.GradScaler("cuda", enabled=use_fp16_amp)
+    except Exception:
+        scaler = torch.cuda.amp.GradScaler(enabled=use_fp16_amp)
 
     trained_tokens = int(resume_state.get("trained_tokens", 0)) if resume_state else 0
     loss_history = list(resume_state.get("loss_history", [])) if resume_state else []
@@ -750,8 +879,14 @@ def train_text_or_vision(dataset_path, base_model_ref, resume_state=None):
                 optimizer.load_state_dict(torch.load(str(opt_file), map_location=device))
             except Exception:
                 pass
-        for _ in range(resumed_global_step):
-            scheduler.step()
+        sched_file = Path(resume_state["_dir"]) / "scheduler.pt"
+        if sched_file.exists():
+            try:
+                scheduler.load_state_dict(torch.load(str(sched_file), map_location="cpu"))
+            except Exception:
+                scheduler.last_epoch = resumed_global_step
+        else:
+            scheduler.last_epoch = resumed_global_step
 
     model.train()
     last_ckpt_time = time.time()
@@ -765,14 +900,22 @@ def train_text_or_vision(dataset_path, base_model_ref, resume_state=None):
         if skip_batches > 0:
             log("resume", f"Skipping {steps_already_done_in_ep} already-completed step(s) in epoch {ep}/{EPOCHS}")
 
-        optimizer.zero_grad()
+        optimizer.zero_grad(set_to_none=True)
         for b_idx, batch in enumerate(loader, start=1):
             if b_idx <= skip_batches:
                 continue
-            batch = {k: v.to(device) for k, v in batch.items()}
-            out = model(**batch)
-            loss = out.loss / grad_accum
-            loss.backward()
+            batch = {k: v.to(device, non_blocking=True) for k, v in batch.items()}
+            if use_fp16_amp or use_bf16_amp:
+                with torch.amp.autocast("cuda", dtype=dtype):
+                    out = model(**batch)
+                    loss = out.loss / grad_accum
+            else:
+                out = model(**batch)
+                loss = out.loss / grad_accum
+            if use_fp16_amp:
+                scaler.scale(loss).backward()
+            else:
+                loss.backward()
             raw_loss = float(out.loss.detach().cpu().item())
             last_loss = raw_loss
             ep_loss_sum += raw_loss
@@ -780,10 +923,19 @@ def train_text_or_vision(dataset_path, base_model_ref, resume_state=None):
             trained_tokens += int(batch["attention_mask"].sum().item())
 
             if (b_idx %% grad_accum == 0) or (b_idx == len(loader)):
-                torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-                optimizer.step()
-                scheduler.step()
-                optimizer.zero_grad()
+                if use_fp16_amp:
+                    scaler.unscale_(optimizer)
+                    torch.nn.utils.clip_grad_norm_(trainable_params, 1.0)
+                    prev_scale = scaler.get_scale()
+                    scaler.step(optimizer)
+                    scaler.update()
+                    if scaler.get_scale() >= prev_scale:
+                        scheduler.step()
+                else:
+                    torch.nn.utils.clip_grad_norm_(trainable_params, 1.0)
+                    optimizer.step()
+                    scheduler.step()
+                optimizer.zero_grad(set_to_none=True)
                 global_step += 1
                 pct = min(90, 30 + int(60.0 * global_step / total_steps))
 
@@ -791,9 +943,9 @@ def train_text_or_vision(dataset_path, base_model_ref, resume_state=None):
                     lr = scheduler.get_last_lr()[0]
                     log("train", f"Epoch {ep}/{EPOCHS} | step {global_step}/{total_steps} | loss={raw_loss:.4f} | lr={lr:.2e} | tokens={trained_tokens:,}", progress=pct, trained_tokens=trained_tokens)
 
-                if (global_step %% 25 == 0 or (time.time() - last_ckpt_time) >= 180) and global_step < total_steps:
+                if (global_step %% 40 == 0 or (time.time() - last_ckpt_time) >= 300) and global_step < total_steps:
                     save_and_upload_checkpoint(
-                        model, optimizer, ep - 1, ep, global_step, trained_tokens, loss_history, pct, is_epoch_end=False
+                        model, optimizer, ep - 1, ep, global_step, trained_tokens, loss_history, pct, is_epoch_end=False, scheduler=scheduler
                     )
                     last_ckpt_time = time.time()
 
@@ -801,7 +953,7 @@ def train_text_or_vision(dataset_path, base_model_ref, resume_state=None):
         loss_history.append({"epoch": ep, "loss": round(avg_ep_loss, 6), "trained_tokens": trained_tokens})
         pct = min(91, 30 + int(60.0 * global_step / total_steps))
         save_and_upload_checkpoint(
-            model, optimizer, ep, ep, global_step, trained_tokens, loss_history, pct, is_epoch_end=True
+            model, optimizer, ep, ep, global_step, trained_tokens, loss_history, pct, is_epoch_end=True, scheduler=scheduler
         )
         last_ckpt_time = time.time()
 
@@ -1020,7 +1172,9 @@ def upload_artifact_zip(metrics):
 
 def main():
     started_at = int(time.time())
+    hb_stop = None
     try:
+        hb_stop = _start_heartbeat_thread()
         q_suffix = f", quantization={QUANTIZATION}" if METHOD == "qlora" and QUANTIZATION else ""
         log("boot", f"Starting real fine-tuning job {JOB_ID} (task={TASK_TYPE}, method={METHOD}{q_suffix}, epochs={EPOCHS})", progress=2)
         ensure_packages()
@@ -1104,6 +1258,11 @@ def main():
         _post_callback({"status": "failed", "error": str(exc)})
         sys.exit(1)
     finally:
+        if hb_stop is not None:
+            try:
+                hb_stop.set()
+            except Exception:
+                pass
         gc.collect()
 
 

@@ -80,7 +80,11 @@ func streamFineTuningZipFile(c *gin.Context, filePath, downloadName string) {
 	}
 
 	// Disable proxy response buffering so multi-GB archives stream first bytes immediately.
-	c.Header("Content-Type", "application/zip")
+	if strings.HasSuffix(strings.ToLower(safeName), ".gguf") {
+		c.Header("Content-Type", "application/octet-stream")
+	} else {
+		c.Header("Content-Type", "application/zip")
+	}
 	c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, strings.ReplaceAll(safeName, `"`, "")))
 	c.Header("Cache-Control", "no-store")
 	c.Header("X-Accel-Buffering", "no")
@@ -88,6 +92,22 @@ func streamFineTuningZipFile(c *gin.Context, filePath, downloadName string) {
 }
 
 const fineTuningDownloadTicketTTL = 24 * time.Hour
+
+func issueFineTuningDownloadTicket(userID int, jobID, filePath, filename string) string {
+	token := generateDownloadTicketToken()
+	now := time.Now()
+	ftDownloadTicketMu.Lock()
+	pruneExpiredDownloadTicketsLocked(now)
+	ftDownloadTickets[token] = fineTuningDownloadTicket{
+		JobID:     jobID,
+		UserID:    userID,
+		FilePath:  filePath,
+		Filename:  filename,
+		ExpiresAt: now.Add(fineTuningDownloadTicketTTL),
+	}
+	ftDownloadTicketMu.Unlock()
+	return token
+}
 
 // UserCreateFineTuningDownloadTicket issues a signed download URL (24h sliding TTL) so
 // the browser streams the .zip archive directly without Axios RAM buffering or timeouts.
@@ -114,19 +134,8 @@ func UserCreateFineTuningDownloadTicket(c *gin.Context) {
 		return
 	}
 
-	token := generateDownloadTicketToken()
 	filename := job.JobID + ".zip"
-	now := time.Now()
-	ftDownloadTicketMu.Lock()
-	pruneExpiredDownloadTicketsLocked(now)
-	ftDownloadTickets[token] = fineTuningDownloadTicket{
-		JobID:     job.JobID,
-		UserID:    userId,
-		FilePath:  job.ModelFilePath,
-		Filename:  filename,
-		ExpiresAt: now.Add(fineTuningDownloadTicketTTL),
-	}
-	ftDownloadTicketMu.Unlock()
+	token := issueFineTuningDownloadTicket(userId, job.JobID, job.ModelFilePath, filename)
 
 	downloadURL := fmt.Sprintf("/api/fine_tuning/download/%s?ticket=%s", url.PathEscape(job.JobID), url.QueryEscape(token))
 	c.JSON(http.StatusOK, gin.H{

@@ -87,6 +87,7 @@ import { api } from '@/lib/api'
 import { formatCurrencyFromUSD } from '@/lib/currency'
 import { formatTimestamp } from '@/lib/format'
 import { getServerErrorMessageKey } from '@/lib/server-error-message'
+import { useAuthStore } from '@/stores/auth-store'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
 interface FineTuningGPUOption {
@@ -234,6 +235,23 @@ interface FineTuningModelCompatResult {
 
 type FineTuningTaskType = 'text' | 'vision' | 'image' | 'audio'
 
+interface GgufExportItem {
+  quantization: string
+  status: 'converting' | 'ready' | 'failed'
+  progress: number
+  message?: string
+  filename?: string
+  size_bytes?: number
+  updated_at?: number
+  download_url?: string
+}
+
+const TASK_TYPE_SELECTOR_OPTIONS: FineTuningTaskType[] = [
+  'text',
+  'image',
+  'audio',
+]
+
 const TASK_TYPE_CONFIG: Record<
   FineTuningTaskType,
   {
@@ -246,9 +264,9 @@ const TASK_TYPE_CONFIG: Record<
   }
 > = {
   text: {
-    labelKey: 'Text',
+    labelKey: 'Language & Multimodal',
     descKey:
-      'Text-only chat, instruction, and language models (e.g. Llama, Qwen, Mistral).',
+      'Chat, reasoning, and multimodal models supporting text, images, audio, and video inputs (e.g. Qwen, Llama, Mistral, Qwen-VL, Gemma).',
     methods: [
       { id: 'lora', label: 'LoRA (Low-Rank Adaptation)' },
       { id: 'qlora', label: 'QLoRA (Quantized LoRA)' },
@@ -256,24 +274,25 @@ const TASK_TYPE_CONFIG: Record<
       { id: 'dpo', label: 'DPO (Direct Preference Optimization)' },
       { id: 'full', label: 'Full Fine-Tuning' },
     ],
-    datasetAccept: '.jsonl',
+    datasetAccept: '.jsonl,.json,.parquet,.csv',
     datasetHintKey:
-      'Required: OpenAI fine-tuning JSONL (.jsonl) with {"messages": [{"role": "user", ...}, {"role": "assistant", ...}]} (or OpenAI DPO format)',
+      'Required: OpenAI fine-tuning dataset (.jsonl, .json, .parquet, .csv) with {"messages": [{"role": "user", ...}, {"role": "assistant", ...}]} (or OpenAI DPO format)',
     modelAccept: '.zip,.safetensors,.bin,.pt',
   },
   vision: {
-    labelKey: 'Multimodal',
+    labelKey: 'Language & Multimodal',
     descKey:
-      'Vision-language models that understand both images and text together (e.g. Qwen-VL, LLaVA).',
+      'Chat, reasoning, and multimodal models supporting text, images, audio, and video inputs (e.g. Qwen, Llama, Mistral, Qwen-VL, Gemma).',
     methods: [
-      { id: 'lora', label: 'LoRA (Vision-Language Adapter)' },
+      { id: 'lora', label: 'LoRA (Low-Rank Adaptation)' },
       { id: 'qlora', label: 'QLoRA (Quantized LoRA)' },
       { id: 'sft', label: 'SFT (Supervised Fine-Tuning)' },
+      { id: 'dpo', label: 'DPO (Direct Preference Optimization)' },
       { id: 'full', label: 'Full Fine-Tuning' },
     ],
-    datasetAccept: '.jsonl',
+    datasetAccept: '.jsonl,.json,.parquet,.csv',
     datasetHintKey:
-      'Required: OpenAI multimodal JSONL (.jsonl) with messages containing text and image_url parts',
+      'Required: OpenAI fine-tuning dataset (.jsonl, .json, .parquet, .csv) with {"messages": [{"role": "user", ...}, {"role": "assistant", ...}]} (or OpenAI DPO format)',
     modelAccept: '.zip,.safetensors,.bin,.pt',
   },
   image: {
@@ -311,35 +330,56 @@ const QLORA_QUANTIZATION_OPTIONS: Array<{
   label: string
   bits: string
 }> = [
-  { id: 'NF4', label: 'NF4 — 4-bit NormalFloat (Recommended)', bits: '4-bit' },
-  { id: 'FP4', label: 'FP4 — 4-bit Floating Point', bits: '4-bit' },
-  { id: 'Q2_K', label: 'Q2_K — 2-bit K-Quant (Ultra-Low VRAM)', bits: '2-bit' },
-  { id: 'Q2_K_L', label: 'Q2_K_L — 2-bit K-Quant Large', bits: '2-bit' },
-  { id: 'IQ2_XXS', label: 'IQ2_XXS — 2-bit Importance Quant XXS', bits: '2-bit' },
-  { id: 'IQ2_XS', label: 'IQ2_XS — 2-bit Importance Quant XS', bits: '2-bit' },
-  { id: 'IQ2_S', label: 'IQ2_S — 2-bit Importance Quant Small', bits: '2-bit' },
-  { id: 'Q3_K_S', label: 'Q3_K_S — 3-bit K-Quant Small', bits: '3-bit' },
-  { id: 'Q3_K_M', label: 'Q3_K_M — 3-bit K-Quant Medium', bits: '3-bit' },
-  { id: 'Q3_K_L', label: 'Q3_K_L — 3-bit K-Quant Large', bits: '3-bit' },
-  { id: 'IQ3_XXS', label: 'IQ3_XXS — 3-bit Importance Quant XXS', bits: '3-bit' },
-  { id: 'IQ3_XS', label: 'IQ3_XS — 3-bit Importance Quant XS', bits: '3-bit' },
-  { id: 'Q4_0', label: 'Q4_0 — 4-bit Legacy Quant', bits: '4-bit' },
-  { id: 'Q4_1', label: 'Q4_1 — 4-bit Legacy Higher Accuracy', bits: '4-bit' },
-  { id: 'Q4_K', label: 'Q4_K — 4-bit K-Quant Standard', bits: '4-bit' },
-  { id: 'Q4_K_S', label: 'Q4_K_S — 4-bit K-Quant Small', bits: '4-bit' },
-  { id: 'Q4_K_M', label: 'Q4_K_M — 4-bit K-Quant Medium (Balanced)', bits: '4-bit' },
-  { id: 'Q4_K_L', label: 'Q4_K_L — 4-bit K-Quant Large', bits: '4-bit' },
-  { id: 'Q4_L', label: 'Q4_L — 4-bit Large Profile', bits: '4-bit' },
-  { id: 'IQ4_NL', label: 'IQ4_NL — 4-bit Non-Linear Importance Quant', bits: '4-bit' },
-  { id: 'IQ4_XS', label: 'IQ4_XS — 4-bit Importance Quant XS', bits: '4-bit' },
-  { id: 'Q5_0', label: 'Q5_0 — 5-bit Legacy Quant', bits: '5-bit' },
-  { id: 'Q5_1', label: 'Q5_1 — 5-bit Legacy Higher Accuracy', bits: '5-bit' },
-  { id: 'Q5_K_S', label: 'Q5_K_S — 5-bit K-Quant Small', bits: '5-bit' },
-  { id: 'Q5_K_M', label: 'Q5_K_M — 5-bit K-Quant Medium', bits: '5-bit' },
-  { id: 'Q6_K', label: 'Q6_K — 6-bit K-Quant High Precision', bits: '6-bit' },
-  { id: 'INT8', label: 'INT8 — 8-bit LLM.int8 (Near-Lossless)', bits: '8-bit' },
-  { id: 'Q8_0', label: 'Q8_0 — 8-bit Quantization', bits: '8-bit' },
-  { id: 'Q8_K_XL', label: 'Q8_K_XL — 8-bit Extra-Large Precision', bits: '8-bit' },
+  { id: 'NF4', label: 'NF4', bits: '4-bit' },
+  { id: 'FP4', label: 'FP4', bits: '4-bit' },
+  { id: 'Q2_K', label: 'Q2_K', bits: '2-bit' },
+  { id: 'Q2_K_L', label: 'Q2_K_L', bits: '2-bit' },
+  { id: 'IQ2_XXS', label: 'IQ2_XXS', bits: '2-bit' },
+  { id: 'IQ2_XS', label: 'IQ2_XS', bits: '2-bit' },
+  { id: 'IQ2_S', label: 'IQ2_S', bits: '2-bit' },
+  { id: 'Q3_K_S', label: 'Q3_K_S', bits: '3-bit' },
+  { id: 'Q3_K_M', label: 'Q3_K_M', bits: '3-bit' },
+  { id: 'Q3_K_L', label: 'Q3_K_L', bits: '3-bit' },
+  { id: 'IQ3_XXS', label: 'IQ3_XXS', bits: '3-bit' },
+  { id: 'IQ3_XS', label: 'IQ3_XS', bits: '3-bit' },
+  { id: 'Q4_0', label: 'Q4_0', bits: '4-bit' },
+  { id: 'Q4_1', label: 'Q4_1', bits: '4-bit' },
+  { id: 'Q4_K', label: 'Q4_K', bits: '4-bit' },
+  { id: 'Q4_K_S', label: 'Q4_K_S', bits: '4-bit' },
+  { id: 'Q4_K_M', label: 'Q4_K_M', bits: '4-bit' },
+  { id: 'Q4_K_L', label: 'Q4_K_L', bits: '4-bit' },
+  { id: 'Q4_L', label: 'Q4_L', bits: '4-bit' },
+  { id: 'IQ4_NL', label: 'IQ4_NL', bits: '4-bit' },
+  { id: 'IQ4_XS', label: 'IQ4_XS', bits: '4-bit' },
+  { id: 'Q5_0', label: 'Q5_0', bits: '5-bit' },
+  { id: 'Q5_1', label: 'Q5_1', bits: '5-bit' },
+  { id: 'Q5_K_S', label: 'Q5_K_S', bits: '5-bit' },
+  { id: 'Q5_K_M', label: 'Q5_K_M', bits: '5-bit' },
+  { id: 'Q6_K', label: 'Q6_K', bits: '6-bit' },
+  { id: 'INT8', label: 'INT8', bits: '8-bit' },
+  { id: 'Q8_0', label: 'Q8_0', bits: '8-bit' },
+  { id: 'Q8_K_XL', label: 'Q8_K_XL', bits: '8-bit' },
+]
+
+const GGUF_EXPORT_PROFILES: Array<{
+  id: string
+  category: 'unquantized' | 'quantized'
+}> = [
+  { id: 'F16', category: 'unquantized' },
+  { id: 'BF16', category: 'unquantized' },
+  { id: 'Q8_0', category: 'quantized' },
+  { id: 'Q6_K', category: 'quantized' },
+  { id: 'Q5_K_M', category: 'quantized' },
+  { id: 'Q5_K_S', category: 'quantized' },
+  { id: 'Q5_0', category: 'quantized' },
+  { id: 'Q4_K_M', category: 'quantized' },
+  { id: 'Q4_K_S', category: 'quantized' },
+  { id: 'Q4_0', category: 'quantized' },
+  { id: 'Q3_K_M', category: 'quantized' },
+  { id: 'Q3_K_S', category: 'quantized' },
+  { id: 'Q2_K', category: 'quantized' },
+  { id: 'IQ4_XS', category: 'quantized' },
+  { id: 'IQ3_XXS', category: 'quantized' },
 ]
 
 function getQLoRAQuantFactor(quant?: string): number {
@@ -588,10 +628,10 @@ function checkHardwareCompat(params: {
 }
 
 const ALLOWED_DATASET_EXTS: Record<FineTuningTaskType, string[]> = {
-  text: ['.jsonl'],
+  text: ['.jsonl', '.json', '.parquet', '.csv'],
   image: ['.zip', '.tar', '.gz', '.parquet', '.png', '.jpg', '.jpeg', '.webp'],
   audio: ['.zip', '.tar', '.gz', '.jsonl', '.parquet', '.csv', '.wav', '.mp3', '.flac', '.ogg', '.m4a'],
-  vision: ['.jsonl'],
+  vision: ['.jsonl', '.json', '.parquet', '.csv'],
 }
 
 const VALID_OPENAI_ROLES = new Set([
@@ -789,7 +829,7 @@ async function validateDatasetFileForTask(
     if (taskType === 'text' || taskType === 'vision') {
       return fail(
         t(
-          'Invalid dataset format ({{ext}}). Only strict OpenAI fine-tuning JSONL (.jsonl) files are accepted.',
+          'Invalid dataset format ({{ext}}). Accepted OpenAI fine-tuning dataset formats: .jsonl, .json, .parquet, .csv.',
           { ext: ext || file.name }
         )
       )
@@ -841,15 +881,303 @@ async function validateDatasetFileForTask(
     }
   }
 
-  // Strict OpenAI JSONL line-by-line verification for text & vision tasks
+  // Strict OpenAI format verification for Language & Multimodal tasks (.jsonl, .json, .parquet, .csv)
   if (taskType === 'text' || taskType === 'vision') {
+    const isDPO = method.toLowerCase() === 'dpo'
+
+    const validateOpenAIRowObject = (
+      parsed: unknown,
+      lineNum: number
+    ): { hasImages: boolean; error?: string } => {
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return {
+          hasImages: false,
+          error: t(
+            'OpenAI format error on line {{line}}: each item must be a JSON object.',
+            { line: lineNum }
+          ),
+        }
+      }
+      const row = parsed as Record<string, unknown>
+      let rowHasImages = false
+      if (isDPO) {
+        for (const k of Object.keys(row)) {
+          if (!ALLOWED_OPENAI_DPO_KEYS.has(k)) {
+            return {
+              hasImages: false,
+              error: t(
+                'OpenAI DPO format error on line {{line}}: unsupported key "{{key}}". Expected input, preferred_output, non_preferred_output.',
+                { line: lineNum, key: k }
+              ),
+            }
+          }
+        }
+        const inputObj = row.input as Record<string, unknown> | undefined
+        if (
+          !inputObj ||
+          typeof inputObj !== 'object' ||
+          Array.isArray(inputObj) ||
+          !Array.isArray(inputObj.messages) ||
+          inputObj.messages.length === 0
+        ) {
+          return {
+            hasImages: false,
+            error: t(
+              'OpenAI DPO format error on line {{line}}: "input.messages" must be a non-empty array of OpenAI messages.',
+              { line: lineNum }
+            ),
+          }
+        }
+        for (let m = 0; m < inputObj.messages.length; m++) {
+          const r = validateOpenAIMessageItem(inputObj.messages[m], lineNum, m, t)
+          if (r.error) return { hasImages: false, error: r.error }
+          if (r.hasImages) rowHasImages = true
+        }
+        for (const outKey of ['preferred_output', 'non_preferred_output'] as const) {
+          const arr = row[outKey]
+          if (!Array.isArray(arr) || arr.length === 0) {
+            return {
+              hasImages: false,
+              error: t(
+                'OpenAI DPO format error on line {{line}}: "{{key}}" must be a non-empty array with an assistant message.',
+                { line: lineNum, key: outKey }
+              ),
+            }
+          }
+          const r = validateOpenAIMessageItem(arr[0], lineNum, 0, t)
+          if (r.error) return { hasImages: false, error: r.error }
+          if (r.role !== 'assistant' || !r.hasNonEmptyContent) {
+            return {
+              hasImages: false,
+              error: t(
+                'OpenAI DPO format error on line {{line}}: "{{key}}" must contain a non-empty assistant message.',
+                { line: lineNum, key: outKey }
+              ),
+            }
+          }
+          if (r.hasImages) rowHasImages = true
+        }
+        return { hasImages: rowHasImages }
+      }
+
+      for (const k of Object.keys(row)) {
+        if (!ALLOWED_OPENAI_CHAT_KEYS.has(k)) {
+          return {
+            hasImages: false,
+            error: t(
+              'OpenAI format error on line {{line}}: unsupported key "{{key}}". Only OpenAI chat fine-tuning format ({"messages": [...]}) is accepted.',
+              { line: lineNum, key: k }
+            ),
+          }
+        }
+      }
+      if (!Array.isArray(row.messages) || row.messages.length < 2) {
+        return {
+          hasImages: false,
+          error: t(
+            'OpenAI format error on line {{line}}: "messages" must be an array with at least 2 messages (e.g. user and assistant).',
+            { line: lineNum }
+          ),
+        }
+      }
+      let hasAssistant = false
+      let hasNonAssistant = false
+      for (let m = 0; m < row.messages.length; m++) {
+        const r = validateOpenAIMessageItem(row.messages[m], lineNum, m, t)
+        if (r.error) return { hasImages: false, error: r.error }
+        if (r.hasImages) rowHasImages = true
+        if (r.role === 'assistant') {
+          if (r.hasNonEmptyContent) hasAssistant = true
+        } else {
+          hasNonAssistant = true
+        }
+      }
+      if (!hasAssistant || !hasNonAssistant) {
+        return {
+          hasImages: false,
+          error: t(
+            'OpenAI format error on line {{line}}: "messages" must include at least one non-empty assistant response and one user/system message.',
+            { line: lineNum }
+          ),
+        }
+      }
+      return { hasImages: rowHasImages }
+    }
+
+    if (ext === '.parquet') {
+      if (file.size < 12) {
+        return fail(t('Selected .parquet file does not have a valid Parquet header.'))
+      }
+      const tailLen = Math.min(file.size, 65536)
+      const tailBuf = new Uint8Array(await file.slice(file.size - tailLen, file.size).arrayBuffer())
+      const n = tailBuf.length
+      const hasFooterMagic =
+        n >= 4 &&
+        tailBuf[n - 4] === 0x50 &&
+        tailBuf[n - 3] === 0x41 &&
+        tailBuf[n - 2] === 0x52 &&
+        tailBuf[n - 1] === 0x31
+      if (!hasFooterMagic) {
+        return fail(t('Selected .parquet file is incomplete or corrupted (missing PAR1 footer).'))
+      }
+      const tailLatin = new TextDecoder('latin1').decode(tailBuf).toLowerCase()
+      const hasSchema = isDPO
+        ? tailLatin.includes('input') &&
+          tailLatin.includes('preferred_output') &&
+          tailLatin.includes('non_preferred_output')
+        : tailLatin.includes('messages')
+      if (!hasSchema) {
+        return fail(
+          isDPO
+            ? t(
+                'Parquet file does not match OpenAI DPO schema (expected columns: input, preferred_output, non_preferred_output).'
+              )
+            : t(
+                'Parquet file does not match OpenAI chat schema (expected a "messages" column with role/content entries).'
+              )
+        )
+      }
+      const hasImages = tailLatin.includes('image_url')
+      const estSamples = Math.max(16, Math.round(file.size / 320))
+      return { error: null, sampleCount: estSamples, hasImages }
+    }
+
+    if (ext === '.json') {
+      if (file.size > 64 * 1024 * 1024) {
+        return fail(
+          t('JSON array files larger than 64 MB should be converted to .jsonl or .parquet for streaming.')
+        )
+      }
+      let parsed: unknown
+      try {
+        let raw = await file.text()
+        if (raw.startsWith('\uFEFF')) raw = raw.slice(1)
+        parsed = JSON.parse(raw)
+      } catch {
+        return fail(t('Invalid JSON file. Expected a JSON array of OpenAI fine-tuning objects.'))
+      }
+      if (!Array.isArray(parsed) || parsed.length === 0) {
+        return fail(t('JSON dataset must be a non-empty array of OpenAI training objects.'))
+      }
+      let hasImages = false
+      for (let i = 0; i < parsed.length; i++) {
+        const res = validateOpenAIRowObject(parsed[i], i + 1)
+        if (res.error) return fail(res.error)
+        if (res.hasImages) hasImages = true
+      }
+      return { error: null, sampleCount: parsed.length, hasImages }
+    }
+
+    if (ext === '.csv') {
+      const scanBytes = Math.min(file.size, 32 * 1024 * 1024)
+      let rawText = await file.slice(0, scanBytes).text()
+      if (rawText.startsWith('\uFEFF')) rawText = rawText.slice(1)
+      const isTruncated = scanBytes < file.size
+      // RFC 4180 CSV parser (handles quoted JSON cells & escaped "" quotes)
+      const parseCSV = (src: string): string[][] => {
+        const rows: string[][] = []
+        let row: string[] = []
+        let cell = ''
+        let inQuotes = false
+        for (let i = 0; i < src.length; i++) {
+          const ch = src[i]
+          if (inQuotes) {
+            if (ch === '"') {
+              if (src[i + 1] === '"') {
+                cell += '"'
+                i++
+              } else {
+                inQuotes = false
+              }
+            } else {
+              cell += ch
+            }
+          } else if (ch === '"') {
+            inQuotes = true
+          } else if (ch === ',') {
+            row.push(cell)
+            cell = ''
+          } else if (ch === '\r') {
+            continue
+          } else if (ch === '\n') {
+            row.push(cell)
+            if (row.some((c) => c.trim().length > 0)) rows.push(row)
+            row = []
+            cell = ''
+          } else {
+            cell += ch
+          }
+        }
+        if (cell.length > 0 || row.length > 0) {
+          row.push(cell)
+          if (row.some((c) => c.trim().length > 0)) rows.push(row)
+        }
+        return rows
+      }
+      const csvRows = parseCSV(rawText)
+      const rowLimit = isTruncated ? Math.max(1, csvRows.length - 1) : csvRows.length
+      if (rowLimit < 2) {
+        return fail(t('CSV dataset must contain a header row and at least one OpenAI training row.'))
+      }
+      const headers = csvRows[0].map((h) => h.trim().toLowerCase())
+      const msgIdx = headers.indexOf('messages')
+      const inputIdx = headers.indexOf('input')
+      const prefIdx = headers.indexOf('preferred_output')
+      const nonPrefIdx = headers.indexOf('non_preferred_output')
+      if (isDPO) {
+        if (inputIdx < 0 || prefIdx < 0 || nonPrefIdx < 0) {
+          return fail(
+            t('OpenAI DPO CSV requires columns: input, preferred_output, non_preferred_output.')
+          )
+        }
+      } else if (msgIdx < 0) {
+        return fail(
+          t('OpenAI CSV requires a "messages" column containing a JSON array of OpenAI messages.')
+        )
+      }
+      let validSamples = 0
+      let hasImages = false
+      for (let r = 1; r < rowLimit; r++) {
+        const cols = csvRows[r]
+        let rowObj: Record<string, unknown>
+        try {
+          if (isDPO) {
+            rowObj = {
+              input: JSON.parse(cols[inputIdx] ?? ''),
+              preferred_output: JSON.parse(cols[prefIdx] ?? ''),
+              non_preferred_output: JSON.parse(cols[nonPrefIdx] ?? ''),
+            }
+          } else {
+            rowObj = { messages: JSON.parse(cols[msgIdx] ?? '') }
+          }
+        } catch {
+          return fail(
+            t('Invalid JSON inside CSV row {{line}}. The OpenAI column must contain valid JSON.', {
+              line: r + 1,
+            })
+          )
+        }
+        const check = validateOpenAIRowObject(rowObj, r + 1)
+        if (check.error) return fail(check.error)
+        if (check.hasImages) hasImages = true
+        validSamples++
+        if (validSamples >= 10000 && isTruncated) break
+      }
+      if (validSamples === 0) {
+        return fail(t('Dataset file contains no valid OpenAI training samples.'))
+      }
+      const totalSamples = isTruncated
+        ? Math.max(validSamples, Math.round(validSamples * (file.size / scanBytes)))
+        : validSamples
+      return { error: null, sampleCount: totalSamples, hasImages }
+    }
+
+    // Default: .jsonl line-by-line OpenAI validation
     const scanBytes = Math.min(file.size, 32 * 1024 * 1024)
     const text = await file.slice(0, scanBytes).text()
     const isTruncated = scanBytes < file.size
     const rawLines = text.split(/\r?\n/)
-    // Drop the final partial line if we sliced mid-file
     const lineLimit = isTruncated ? Math.max(0, rawLines.length - 1) : rawLines.length
-    const isDPO = method.toLowerCase() === 'dpo'
 
     let validSamples = 0
     let hasImages = false
@@ -875,118 +1203,9 @@ async function validateDatasetFileForTask(
         )
       }
 
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        return fail(
-          t(
-            'OpenAI format error on line {{line}}: each line must be a JSON object (arrays/primitives are not allowed).',
-            { line: lineNum }
-          )
-        )
-      }
-
-      const row = parsed as Record<string, unknown>
-
-      if (isDPO) {
-        for (const k of Object.keys(row)) {
-          if (!ALLOWED_OPENAI_DPO_KEYS.has(k)) {
-            return fail(
-              t(
-                'OpenAI DPO format error on line {{line}}: unsupported key "{{key}}". Expected input, preferred_output, non_preferred_output.',
-                { line: lineNum, key: k }
-              )
-            )
-          }
-        }
-        const inputObj = row.input as Record<string, unknown> | undefined
-        if (
-          !inputObj ||
-          typeof inputObj !== 'object' ||
-          Array.isArray(inputObj) ||
-          !Array.isArray(inputObj.messages) ||
-          inputObj.messages.length === 0
-        ) {
-          return fail(
-            t(
-              'OpenAI DPO format error on line {{line}}: "input.messages" must be a non-empty array of OpenAI messages.',
-              { line: lineNum }
-            )
-          )
-        }
-        for (let m = 0; m < inputObj.messages.length; m++) {
-          const r = validateOpenAIMessageItem(inputObj.messages[m], lineNum, m, t)
-          if (r.error) return fail(r.error)
-          if (r.hasImages) hasImages = true
-        }
-        for (const outKey of ['preferred_output', 'non_preferred_output'] as const) {
-          const arr = row[outKey]
-          if (!Array.isArray(arr) || arr.length === 0) {
-            return fail(
-              t(
-                'OpenAI DPO format error on line {{line}}: "{{key}}" must be a non-empty array with an assistant message.',
-                { line: lineNum, key: outKey }
-              )
-            )
-          }
-          const r = validateOpenAIMessageItem(arr[0], lineNum, 0, t)
-          if (r.error) return fail(r.error)
-          if (r.role !== 'assistant' || !r.hasNonEmptyContent) {
-            return fail(
-              t(
-                'OpenAI DPO format error on line {{line}}: "{{key}}" must contain a non-empty assistant message.',
-                { line: lineNum, key: outKey }
-              )
-            )
-          }
-          if (r.hasImages) hasImages = true
-        }
-      } else {
-        for (const k of Object.keys(row)) {
-          if (!ALLOWED_OPENAI_CHAT_KEYS.has(k)) {
-            return fail(
-              t(
-                'OpenAI format error on line {{line}}: unsupported key "{{key}}". Only OpenAI chat fine-tuning format ({"messages": [...]}) is accepted.',
-                { line: lineNum, key: k }
-              )
-            )
-          }
-        }
-        if (!Array.isArray(row.messages) || row.messages.length < 2) {
-          return fail(
-            t(
-              'OpenAI format error on line {{line}}: "messages" must be an array with at least 2 messages (e.g. user and assistant).',
-              { line: lineNum }
-            )
-          )
-        }
-        let hasAssistant = false
-        let hasNonAssistant = false
-        for (let m = 0; m < row.messages.length; m++) {
-          const r = validateOpenAIMessageItem(row.messages[m], lineNum, m, t)
-          if (r.error) return fail(r.error)
-          if (r.hasImages) hasImages = true
-          if (r.role === 'assistant') {
-            if (r.hasNonEmptyContent) hasAssistant = true
-          } else {
-            hasNonAssistant = true
-          }
-        }
-        if (!hasAssistant || !hasNonAssistant) {
-          return fail(
-            t(
-              'OpenAI format error on line {{line}}: "messages" must include at least one non-empty assistant response and one user/system message.',
-              { line: lineNum }
-            )
-          )
-        }
-      }
-
-      if (taskType === 'text' && hasImages) {
-        return fail(
-          t(
-            'Dataset contains multimodal image_url content, which is not compatible with Text / LLM task. Switch Task Type to Vision / Multimodal.'
-          )
-        )
-      }
+      const check = validateOpenAIRowObject(parsed, lineNum)
+      if (check.error) return fail(check.error)
+      if (check.hasImages) hasImages = true
 
       validSamples++
       if (validSamples >= 10000 && isTruncated) break
@@ -1137,7 +1356,10 @@ function estimateDurationSeconds(params: {
     params.taskType === 'image' ? samples * 320 : samples * 32
   const estTokensPerEpoch = Math.max(tokensFromBytes, tokensFromSamples)
 
-  const setupSec = Math.min(21600, 55 + modelGB * 14)
+  const setupSec = Math.min(
+    21600,
+    115 + modelGB * 22 + (method === 'qlora' ? 35 : 0)
+  )
 
   const compat = checkHardwareCompat(params)
   let spillPenalty = 1.0
@@ -1152,25 +1374,27 @@ function estimateDurationSeconds(params: {
     }
   }
 
+  const effMethodFactor = method === 'qlora' ? 1.45 : methodFactor
   const tokenComputePerEpoch =
-    ((estTokensPerEpoch / 650) *
+    ((estTokensPerEpoch / 340) *
       (modelB / 7) *
-      methodFactor *
+      effMethodFactor *
       taskFactor *
       spillPenalty) /
     speed
   const stepsPerEpoch = Math.ceil(samples / 16)
-  let perStepSec = ((0.28 + 0.09 * modelB) * taskFactor) / Math.sqrt(speed)
+  let perStepSec =
+    ((0.85 + 0.42 * modelB) * effMethodFactor * taskFactor) / Math.sqrt(speed)
   if (method === 'full') {
-    perStepSec += (modelGB * 0.45 * spillPenalty) / Math.max(0.5, speed)
+    perStepSec += (modelGB * 0.55 * spillPenalty) / Math.max(0.5, speed)
   }
   const stepOverheadPerEpoch = stepsPerEpoch * perStepSec
 
   const checkpointPerEpochSec =
-    method === 'full' ? 20 + modelGB * 8 : 10 + modelB * 0.4
+    method === 'full' ? 30 + modelGB * 8.5 : 18 + modelB * 1.2
   const exportSec = Math.min(
     18000,
-    method === 'full' ? 40 + modelGB * 16 : 25 + modelB * 2.5
+    method === 'full' ? 55 + modelGB * 16 : 45 + modelB * 4
   )
 
   const total = Math.round(
@@ -1396,11 +1620,16 @@ function formatBytesHuman(bytes: number): string {
 export function CustomModelsPage() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
+  const authUser = useAuthStore((s) => s.auth.user)
+  const isAuthed = Boolean(authUser?.id)
   const currencyConfig = useSystemConfigStore((s) => s.config.currency)
   void currencyConfig
 
   // Fine-tuning state
   const [ftCreateOpen, setFtCreateOpen] = useState(false)
+  const [qloraSelectOpen, setQloraSelectOpen] = useState(false)
+  const [downloadJob, setDownloadJob] = useState<FineTuningJobItem | null>(null)
+  const [selectedGgufQuant, setSelectedGgufQuant] = useState<string>('Q4_K_M')
   const [hfPickerOpen, setHfPickerOpen] = useState(false)
   const [ftTaskType, setFtTaskType] = useState<FineTuningTaskType>('text')
   const [ftBaseModel, setFtBaseModel] = useState('')
@@ -1499,7 +1728,73 @@ export function CustomModelsPage() {
         }
       )
     },
-    refetchInterval: 3000,
+    enabled: isAuthed,
+    refetchInterval: isAuthed ? 3000 : false,
+  })
+
+  const ggufExportsQuery = useQuery({
+    queryKey: ['user-fine-tuning-gguf-exports', downloadJob?.job_id],
+    queryFn: async () => {
+      if (!downloadJob) return [] as GgufExportItem[]
+      const res = await api.get<{
+        success: boolean
+        data?: GgufExportItem[]
+      }>(`/api/user/fine_tuning/jobs/${downloadJob.job_id}/export_gguf`)
+      return Array.isArray(res.data?.data) ? res.data.data : []
+    },
+    enabled: isAuthed && Boolean(downloadJob),
+    refetchInterval: (query) => {
+      const items = query.state.data ?? []
+      return items.some((it) => it.status === 'converting') ? 3000 : false
+    },
+  })
+
+  const exportGgufMutation = useMutation({
+    mutationFn: async (payload: { jobId: string; quantization: string }) => {
+      const res = await api.post<{
+        success: boolean
+        code?: string
+        message?: string
+        data?: GgufExportItem
+      }>(
+        `/api/user/fine_tuning/jobs/${payload.jobId}/export_gguf`,
+        { quantization: payload.quantization },
+        { skipBusinessError: true, skipErrorHandler: true }
+      )
+      if (!res.data?.success || !res.data.data) {
+        throw new Error(
+          resolveApiErrorMessage(res.data, 'Failed to export GGUF model', t)
+        )
+      }
+      return res.data.data
+    },
+    onSuccess: (data) => {
+      if (data.status === 'ready' && data.download_url) {
+        const a = document.createElement('a')
+        a.href = data.download_url
+        a.download = data.filename || `${selectedGgufQuant.toLowerCase()}.gguf`
+        document.body.appendChild(a)
+        a.click()
+        document.body.removeChild(a)
+        toast.success(
+          t('Downloading GGUF ({{quant}})...', { quant: data.quantization })
+        )
+      } else {
+        toast.success(
+          t('GGUF ({{quant}}) conversion started. Download will be ready automatically when finished.', {
+            quant: data.quantization,
+          })
+        )
+      }
+      void queryClient.invalidateQueries({
+        queryKey: ['user-fine-tuning-gguf-exports', downloadJob?.job_id],
+      })
+    },
+    onError: (err: Error) => {
+      toast.error(
+        resolveApiErrorMessage(err, 'Failed to export GGUF model', t)
+      )
+    },
   })
 
   const consoleLogsQuery = useQuery({
@@ -1643,6 +1938,7 @@ export function CustomModelsPage() {
       )
       return res.data?.data ?? []
     },
+    enabled: isAuthed,
   })
 
   const userModelsQuery = useQuery({
@@ -1653,6 +1949,7 @@ export function CustomModelsPage() {
       )
       return Array.isArray(res.data?.data) ? res.data.data : []
     },
+    enabled: isAuthed,
     staleTime: 60 * 1000,
   })
 
@@ -2613,10 +2910,8 @@ export function CustomModelsPage() {
                           <Button
                             variant='ghost'
                             size='icon'
-                            title={t('Download (.zip)')}
-                            onClick={() =>
-                              void handleDownloadModel(job.job_id)
-                            }
+                            title={t('Download / Export Model')}
+                            onClick={() => setDownloadJob(job)}
                           >
                             <Download className='h-4 w-4' />
                           </Button>
@@ -2686,6 +2981,9 @@ export function CustomModelsPage() {
         <DialogContent
           className='max-h-[90vh] overflow-y-auto sm:max-w-xl'
           showCloseButton={!uploadingModel}
+          onScroll={() => {
+            if (qloraSelectOpen) setQloraSelectOpen(false)
+          }}
         >
           <DialogHeader>
             <DialogTitle>{t('New Fine-Tuning Job')}</DialogTitle>
@@ -2700,17 +2998,20 @@ export function CustomModelsPage() {
             <div className='space-y-1.5'>
               <Label>{t('Task Type')}</Label>
               <Select
-                value={ftTaskType}
+                value={ftTaskType === 'vision' ? 'text' : ftTaskType}
                 disabled={uploadingModel}
                 onValueChange={(v) => setFtTaskType(v as FineTuningTaskType)}
               >
-                <SelectTrigger>
+                <SelectTrigger className='w-full'>
                   <SelectValue>{t(taskCfg.labelKey)}</SelectValue>
                 </SelectTrigger>
-                <SelectContent>
-                  {(
-                    Object.keys(TASK_TYPE_CONFIG) as FineTuningTaskType[]
-                  ).map((key) => (
+                <SelectContent
+                  alignItemWithTrigger={false}
+                  align='start'
+                  side='bottom'
+                  sideOffset={4}
+                >
+                  {TASK_TYPE_SELECTOR_OPTIONS.map((key) => (
                     <SelectItem key={key} value={key}>
                       {t(TASK_TYPE_CONFIG[key].labelKey)}
                     </SelectItem>
@@ -2898,7 +3199,7 @@ export function CustomModelsPage() {
                     if (v) setFtMethod(v)
                   }}
                 >
-                  <SelectTrigger>
+                  <SelectTrigger className='w-full'>
                     <SelectValue>
                       {t(
                         taskCfg.methods.find((m) => m.id === ftMethod)?.label ??
@@ -2906,7 +3207,12 @@ export function CustomModelsPage() {
                       )}
                     </SelectValue>
                   </SelectTrigger>
-                  <SelectContent>
+                  <SelectContent
+                    alignItemWithTrigger={false}
+                    align='start'
+                    side='bottom'
+                    sideOffset={4}
+                  >
                     {taskCfg.methods.map((m) => (
                       <SelectItem key={m.id} value={m.id}>
                         {t(m.label)}
@@ -2924,14 +3230,19 @@ export function CustomModelsPage() {
                     if (v) setFtGpu(v)
                   }}
                 >
-                  <SelectTrigger>
+                  <SelectTrigger className='w-full'>
                     <SelectValue>
                       {selectedGpuObj
                         ? selectedGpuObj.label
                         : formatHardwareLabel(ftGpu)}
                     </SelectValue>
                   </SelectTrigger>
-                  <SelectContent>
+                  <SelectContent
+                    alignItemWithTrigger={false}
+                    align='start'
+                    side='bottom'
+                    sideOffset={4}
+                  >
                     {enabledGpuOptions.map((g) => (
                       <SelectItem key={g.id} value={g.id}>
                         {g.label} (
@@ -2949,23 +3260,27 @@ export function CustomModelsPage() {
               <div className='space-y-1.5'>
                 <Label>{t('Quantization Precision')}</Label>
                 <Select
+                  open={qloraSelectOpen}
+                  onOpenChange={setQloraSelectOpen}
                   value={ftQuantization}
                   disabled={uploadingModel}
                   onValueChange={(v) => {
                     if (v) setFtQuantization(v)
                   }}
                 >
-                  <SelectTrigger>
-                    <SelectValue>
-                      {QLORA_QUANTIZATION_OPTIONS.find(
-                        (q) => q.id === ftQuantization
-                      )?.label ?? ftQuantization}
-                    </SelectValue>
+                  <SelectTrigger className='w-full'>
+                    <SelectValue>{ftQuantization}</SelectValue>
                   </SelectTrigger>
-                  <SelectContent className='max-h-72'>
+                  <SelectContent
+                    alignItemWithTrigger={false}
+                    align='start'
+                    side='bottom'
+                    sideOffset={4}
+                    className='max-h-64'
+                  >
                     {QLORA_QUANTIZATION_OPTIONS.map((q) => (
                       <SelectItem key={q.id} value={q.id}>
-                        {q.label}
+                        {q.id}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -2986,14 +3301,19 @@ export function CustomModelsPage() {
                   disabled={uploadingModel}
                   onValueChange={(v) => setFtRamTier(v as 'normal' | 'high')}
                 >
-                  <SelectTrigger>
+                  <SelectTrigger className='w-full'>
                     <SelectValue>
                       {ftRamTier === 'high'
                         ? `${t('High RAM')} (${colabHighMult}x)`
                         : `${t('Normal RAM')} (${colabNormalMult}x)`}
                     </SelectValue>
                   </SelectTrigger>
-                  <SelectContent>
+                  <SelectContent
+                    alignItemWithTrigger={false}
+                    align='start'
+                    side='bottom'
+                    sideOffset={4}
+                  >
                     <SelectItem value='normal'>
                       {t('Normal RAM')} ({colabNormalMult}x)
                     </SelectItem>
@@ -3160,6 +3480,192 @@ export function CustomModelsPage() {
                 <Loader2 className='mr-1.5 h-4 w-4 animate-spin' />
               )}
               {t('Start Fine-Tuning')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Download & 1-Click GGUF Export Dialog */}
+      <Dialog
+        open={Boolean(downloadJob)}
+        onOpenChange={(open) => {
+          if (!open) setDownloadJob(null)
+        }}
+      >
+        <DialogContent className='sm:max-w-lg'>
+          <DialogHeader>
+            <DialogTitle>{t('Download / Export Model')}</DialogTitle>
+            <DialogDescription className='font-mono text-xs'>
+              {downloadJob?.fine_tuned_model || downloadJob?.job_id}
+            </DialogDescription>
+          </DialogHeader>
+          <div className='space-y-4 py-2'>
+            {/* Original Archive (.zip) */}
+            <div className='bg-muted/30 flex items-center justify-between gap-3 rounded-lg border p-3.5'>
+              <div className='space-y-0.5'>
+                <div className='text-sm font-medium'>
+                  {t('Original Model Archive (.zip)')}
+                </div>
+                <p className='text-muted-foreground text-xs'>
+                  {t(
+                    'Full fine-tuned weights, adapter files, tokenizer, and training logs.'
+                  )}
+                </p>
+              </div>
+              <Button
+                size='sm'
+                variant='outline'
+                className='shrink-0'
+                onClick={() => {
+                  if (downloadJob) void handleDownloadModel(downloadJob.job_id)
+                }}
+              >
+                <Download className='mr-1.5 h-3.5 w-3.5' />
+                {t('Download (.zip)')}
+              </Button>
+            </div>
+
+            {/* 1-Click GGUF Export (Language & Multimodal models) */}
+            {downloadJob &&
+              downloadJob.task_type !== 'image' &&
+              downloadJob.task_type !== 'audio' && (
+                <div className='space-y-3 rounded-lg border p-3.5'>
+                  <div className='space-y-0.5'>
+                    <div className='text-sm font-medium'>
+                      {t('One-Click GGUF Export')}
+                    </div>
+                    <p className='text-muted-foreground text-xs'>
+                      {t(
+                        'Automatically merges adapter weights with the base model and exports a ready-to-run .gguf file (llama.cpp / Ollama / LM Studio).'
+                      )}
+                    </p>
+                  </div>
+                  <div className='flex items-center gap-2'>
+                    <Select
+                      value={selectedGgufQuant}
+                      onValueChange={(v) => {
+                        if (v) setSelectedGgufQuant(v)
+                      }}
+                    >
+                      <SelectTrigger className='flex-1'>
+                        <SelectValue>{selectedGgufQuant}</SelectValue>
+                      </SelectTrigger>
+                      <SelectContent
+                        alignItemWithTrigger={false}
+                        align='start'
+                        side='bottom'
+                        sideOffset={4}
+                        className='max-h-64'
+                      >
+                        {GGUF_EXPORT_PROFILES.map((p) => (
+                          <SelectItem key={p.id} value={p.id}>
+                            {p.id}{' '}
+                            {p.category === 'unquantized'
+                              ? `(${t('Unquantized')})`
+                              : `(${t('Quantized')})`}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <Button
+                      size='sm'
+                      disabled={exportGgufMutation.isPending}
+                      onClick={() => {
+                        if (!downloadJob) return
+                        exportGgufMutation.mutate({
+                          jobId: downloadJob.job_id,
+                          quantization: selectedGgufQuant,
+                        })
+                      }}
+                    >
+                      {exportGgufMutation.isPending ? (
+                        <Loader2 className='mr-1.5 h-3.5 w-3.5 animate-spin' />
+                      ) : (
+                        <Download className='mr-1.5 h-3.5 w-3.5' />
+                      )}
+                      {t('Export GGUF')}
+                    </Button>
+                  </div>
+
+                  {/* Cached & In-Progress GGUF Exports */}
+                  {(ggufExportsQuery.data ?? []).length > 0 && (
+                    <div className='space-y-2 pt-1'>
+                      <div className='text-muted-foreground text-xs font-medium'>
+                        {t('Available & In-Progress GGUF Files')}
+                      </div>
+                      <div className='space-y-1.5'>
+                        {(ggufExportsQuery.data ?? []).map((item) => (
+                          <div
+                            key={item.quantization}
+                            className='bg-muted/25 flex items-center justify-between gap-2 rounded-md border px-2.5 py-2 text-xs'
+                          >
+                            <div className='min-w-0 space-y-0.5'>
+                              <div className='flex items-center gap-2 font-mono font-medium'>
+                                <span>{item.quantization}</span>
+                                {item.status === 'ready' && (
+                                  <Badge
+                                    variant='secondary'
+                                    className='text-[10px] font-sans'
+                                  >
+                                    {t('Ready')}
+                                    {item.size_bytes
+                                      ? ` · ${formatBytesHuman(item.size_bytes)}`
+                                      : ''}
+                                  </Badge>
+                                )}
+                                {item.status === 'converting' && (
+                                  <Badge
+                                    variant='outline'
+                                    className='text-[10px] font-sans'
+                                  >
+                                    <Loader2 className='mr-1 h-2.5 w-2.5 animate-spin' />
+                                    {t('Converting')} ({item.progress}%)
+                                  </Badge>
+                                )}
+                                {item.status === 'failed' && (
+                                  <Badge
+                                    variant='destructive'
+                                    className='text-[10px] font-sans'
+                                  >
+                                    {t('Failed')}
+                                  </Badge>
+                                )}
+                              </div>
+                              {item.message && item.status !== 'ready' && (
+                                <div className='text-muted-foreground truncate text-[11px]'>
+                                  {item.message}
+                                </div>
+                              )}
+                            </div>
+                            {item.status === 'ready' && (
+                              <Button
+                                size='sm'
+                                variant='outline'
+                                className='h-7 shrink-0 px-2 text-xs'
+                                disabled={exportGgufMutation.isPending}
+                                onClick={() => {
+                                  if (!downloadJob) return
+                                  exportGgufMutation.mutate({
+                                    jobId: downloadJob.job_id,
+                                    quantization: item.quantization,
+                                  })
+                                }}
+                              >
+                                <Download className='mr-1 h-3 w-3' />
+                                {t('Download')}
+                              </Button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+          </div>
+          <DialogFooter>
+            <Button variant='outline' onClick={() => setDownloadJob(null)}>
+              {t('Close')}
             </Button>
           </DialogFooter>
         </DialogContent>

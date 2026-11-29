@@ -212,6 +212,8 @@ func SetApiRouter(router *gin.Engine) {
 				selfRoute.POST("/fine_tuning/jobs/:job_id/cancel", controller.UserCancelFineTuningJob)
 				selfRoute.GET("/fine_tuning/jobs/:job_id/logs", controller.UserGetFineTuningJobLogs)
 				selfRoute.POST("/fine_tuning/jobs/:job_id/download_ticket", controller.UserCreateFineTuningDownloadTicket)
+				selfRoute.GET("/fine_tuning/jobs/:job_id/export_gguf", controller.UserGetFineTuningGGUFExports)
+				selfRoute.POST("/fine_tuning/jobs/:job_id/export_gguf", controller.UserExportFineTuningGGUF)
 				selfRoute.GET("/fine_tuning/jobs/:job_id/download", controller.UserDownloadFineTuningModel)
 				selfRoute.POST("/fine_tuning/jobs/:job_id/serve/start", controller.UserStartFineTuningServing)
 				selfRoute.POST("/fine_tuning/jobs/:job_id/serve/stop", controller.UserStopFineTuningServing)

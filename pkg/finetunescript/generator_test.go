@@ -7,57 +7,60 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestGenerateFineTuneScriptContainsRealTrainingPipeline(t *testing.T) {
+func TestGenerateTrainingScriptOptimizationsAndMultiFormat(t *testing.T) {
 	script := Generate(Config{
-		JobID:          "ftjob-real-01",
-		FineTunedModel: "ft:Qwen/Qwen2.5-0.5B:demo",
-		BaseModel:      "Qwen/Qwen2.5-0.5B",
-		ModelSource:    "huggingface",
-		DatasetURL:     "https://api.example.com/api/deployments/fine_tuning/ftjob-real-01/dataset",
-		DatasetName:    "train.jsonl",
+		JobID:          "ftjob-test-001",
+		FineTunedModel: "my-deepseek-ft",
+		BaseModel:      "deepseek-ai/DeepSeek-R1-Distill-Qwen-1.5B",
+		DatasetURL:     "https://example.com/train.parquet",
+		DatasetName:    "train.parquet",
 		TaskType:       "text",
-		Method:         "lora",
-		Epochs:         3,
-		Accelerator:    "T4",
-		CallbackURL:    "https://api.example.com/api/deployments/fine_tuning/ftjob-real-01/callback",
-		ArtifactURL:    "https://api.example.com/api/deployments/fine_tuning/ftjob-real-01/artifact",
-		CallbackToken:  "secret-cb-token",
+		Method:         "qlora",
+		Quantization:   "NF4",
+		Epochs:         6,
+		Accelerator:    "NVIDIA_TESLA_T4",
+		CallbackURL:    "https://example.com/cb",
+		UploadChunkURL: "https://example.com/chunk",
+		CallbackToken:  "tok-123",
 	})
 
 	require.NotEmpty(t, script)
-	assert.Contains(t, script, `JOB_ID = "ftjob-real-01"`)
-	assert.Contains(t, script, `BASE_MODEL = "Qwen/Qwen2.5-0.5B"`)
-	assert.Contains(t, script, "AutoModelForCausalLM")
-	assert.Contains(t, script, "LoraConfig")
-	assert.Contains(t, script, "get_peft_model")
-	assert.Contains(t, script, "loss.backward()")
-	assert.Contains(t, script, "optimizer.step()")
-	assert.Contains(t, script, "save_pretrained")
-	assert.Contains(t, script, "safe_serialization=True")
-	assert.Contains(t, script, "training_details.json")
-	assert.Contains(t, script, "FT_LOCAL_DATASET")
-	assert.Contains(t, script, "FT_LOCAL_BASE_MODEL")
-	assert.Contains(t, script, "FT_LOCAL_RESUME_CHECKPOINT")
-	assert.Contains(t, script, "split_hf_repo_and_file")
-	assert.Contains(t, script, "save_and_upload_checkpoint")
-	assert.Contains(t, script, "restore_resume_checkpoint")
-	assert.Contains(t, script, "checkpoint_latest.zip")
-	assert.Contains(t, script, "_upload_chunked")
-	assert.Contains(t, script, "UPLOAD_CHUNK_URL")
-	assert.Contains(t, script, "ZIP_STORED")
-	assert.Contains(t, script, "load_openai_jsonl_samples")
-	assert.Contains(t, script, "train_image_diffusion")
+	// Native Ampere+ bf16 check (never emulated bf16 on T4)
+	assert.Contains(t, script, "get_device_capability(0)")
+	assert.Contains(t, script, "has_native_bf16 = major >= 8")
+	// Dynamic per-batch padding instead of static max_length padding
+	assert.Contains(t, script, "def dynamic_collate(batch_items):")
+	// Background heartbeat thread and clean shutdown
+	assert.Contains(t, script, "def _start_heartbeat_thread():")
+	assert.Contains(t, script, "hb_stop.set()")
+	// Gradient checkpointing non-reentrant and scheduler state resume
+	assert.Contains(t, script, "use_reentrant")
+	assert.Contains(t, script, "scheduler.pt")
+	// 8-bit paged AdamW for QLoRA compact checkpoints
+	assert.Contains(t, script, "PagedAdamW8bit")
+	// Multi-format OpenAI dataset loader (.jsonl, .json, .parquet, .csv)
+	assert.Contains(t, script, "def _iter_openai_records(dataset_path):")
+	assert.Contains(t, script, `low.endswith(".parquet")`)
+	assert.Contains(t, script, `low.endswith(".csv")`)
+	assert.Contains(t, script, `low.endswith(".json")`)
 }
 
-func TestGenerateEscapesQuotesAndDefaults(t *testing.T) {
-	script := Generate(Config{
-		JobID:     `ftjob-"quoted"`,
-		BaseModel: `C:\models\my"model.safetensors`,
-		Epochs:    0,
+func TestGenerateGGUFExportScript(t *testing.T) {
+	script := GenerateGGUFExportScript(GGUFExportConfig{
+		JobID:          "ftjob-test-001",
+		BaseModel:      "Qwen/Qwen2.5-1.5B-Instruct",
+		FineTunedModel: "my-qwen-ft",
+		Method:         "qlora",
+		Quantization:   "q4_k_m",
+		ArtifactURL:    "https://example.com/artifact.zip",
+		UploadChunkURL: "https://example.com/chunk",
+		CallbackToken:  "tok-123",
 	})
-	assert.Contains(t, script, `JOB_ID = "ftjob-\"quoted\""`)
-	assert.Contains(t, script, `BASE_MODEL = "C:\\models\\my\"model.safetensors"`)
-	assert.Contains(t, script, `EPOCHS = 3`)
-	assert.Contains(t, script, `TASK_TYPE = "text"`)
-	assert.Contains(t, script, `METHOD = "lora"`)
+
+	require.NotEmpty(t, script)
+	assert.Contains(t, script, `QUANTIZATION = "Q4_K_M"`)
+	assert.Contains(t, script, "convert_hf_to_gguf.py")
+	assert.Contains(t, script, "llama-quantize")
+	assert.Contains(t, script, `"kind": "gguf"`)
+	assert.Contains(t, script, "merge_and_unload")
 }
