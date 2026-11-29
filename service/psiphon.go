@@ -175,6 +175,7 @@ func writePsiphonConfig(dir string, socksPort int, region string) (string, error
 	}
 
 	cfgMap["LocalSocksProxyPort"] = socksPort
+	cfgMap["ListenInterface"] = "127.0.0.1"
 	cfgMap["DisableLocalHTTPProxy"] = true
 	cfgMap["DataRootDirectory"] = dir
 	cfgMap["TunnelPoolSize"] = 1
@@ -432,12 +433,25 @@ func StartPsiphonForChannel(channelID int) (PsiphonRuntimeStatus, error) {
 	return GetPsiphonStatus(channelID), nil
 }
 
-// StopPsiphonForChannel terminates the psiphon-tunnel-core process for a channel and clears DB state.
+// StopPsiphonForChannel terminates the psiphon-tunnel-core process for a channel and clears DB state immediately.
 func StopPsiphonForChannel(channelID int) {
-	psiphonMu.Lock()
-	stopPsiphonInstanceLocked(channelID)
-	psiphonMu.Unlock()
 	_ = model.DeleteChannelPsiphon(channelID)
+	psiphonMu.Lock()
+	inst, ok := psiphonInstances[channelID]
+	if ok {
+		delete(psiphonInstances, channelID)
+	}
+	psiphonMu.Unlock()
+	if inst != nil {
+		go func(i *psiphonTunnelInstance) {
+			if i.cancel != nil {
+				i.cancel()
+			}
+			if i.cmd != nil && i.cmd.Process != nil {
+				_ = i.cmd.Process.Kill()
+			}
+		}(inst)
+	}
 }
 
 // RotatePsiphonForChannel reconnects psiphon-tunnel-core to a fresh egress region/IP.

@@ -108,6 +108,8 @@ import {
   listChannels,
   listProxies,
   rebalanceAllChannels,
+  refreshVPNGateFeed,
+  refreshVPNGateSlot,
   rotateChannelPsiphon,
   testProxy,
   unassignProxy,
@@ -1174,12 +1176,25 @@ export function ProxyPool() {
                               <Badge
                                 variant='outline'
                                 className={cn(
-                                  channel.psiphon_status === 'connected' ||
-                                    (channel.vpngate_active_slots ?? 0) > 0
+                                  (channel.vpngate_active_slots ?? 0) > 0
                                     ? 'border-emerald-500/40 text-emerald-600'
-                                    : channel.psiphon_status === 'error'
-                                      ? 'border-destructive/40 text-destructive'
-                                      : 'text-amber-600'
+                                    : 'text-amber-600'
+                                )}
+                              >
+                                <Waypoints className='mr-1 h-3 w-3' />
+                                VPNGate {channel.vpngate_active_slots ?? 0}/
+                                {channel.vpngate_target_slots || 24}
+                              </Badge>
+                              <Badge
+                                variant='outline'
+                                className={cn(
+                                  channel.psiphon_status === 'connected'
+                                    ? 'border-emerald-500/40 text-emerald-600'
+                                    : channel.psiphon_status === 'vpngate_only'
+                                      ? 'text-muted-foreground'
+                                      : channel.psiphon_status === 'error'
+                                        ? 'border-destructive/40 text-destructive'
+                                        : 'text-amber-600'
                                 )}
                                 title={
                                   channel.psiphon_error ||
@@ -1188,15 +1203,15 @@ export function ProxyPool() {
                                 }
                               >
                                 <Shield className='mr-1 h-3 w-3' />
-                                VPNGate + Psiphon
-                                {(channel.vpngate_active_slots ?? 0) > 0
-                                  ? ` · ${channel.vpngate_active_slots}/${channel.vpngate_target_slots || 24} VPNGate`
-                                  : channel.psiphon_egress_ip
-                                    ? ` · ${channel.psiphon_egress_ip}`
-                                    : channel.psiphon_status === 'connected'
-                                      ? ` · ${t('Connected')}`
+                                Psiphon
+                                {channel.psiphon_egress_ip
+                                  ? ` · ${channel.psiphon_egress_ip}`
+                                  : channel.psiphon_status === 'connected'
+                                    ? ` · ${t('Connected')}`
+                                    : channel.psiphon_status === 'vpngate_only'
+                                      ? ` · ${t('Standby')}`
                                       : channel.psiphon_status === 'error'
-                                        ? ` · ${t('Failed')}`
+                                        ? ` · ${t('Unavailable')}`
                                         : ` · ${t('Connecting...')}`}
                               </Badge>
                             </div>
@@ -2145,77 +2160,244 @@ export function ProxyPool() {
                     {t('Assigned proxies')}
                   </h3>
                   {channelDetailData.psiphon?.enabled ? (
-                    <div className='flex flex-col gap-2 rounded-lg border border-border/60 bg-muted/20 p-4'>
-                      <div className='flex flex-wrap items-center justify-between gap-2'>
-                        <div className='flex items-center gap-2'>
-                          <Shield className='size-4 text-emerald-600' />
-                          <span className='text-sm font-medium'>
-                            {t('Psiphon assigned')}
-                          </span>
-                          <Badge
-                            variant='outline'
-                            className={cn(
-                              channelDetailData.psiphon.status === 'connected'
-                                ? 'border-emerald-500/40 text-emerald-600'
-                                : channelDetailData.psiphon.status === 'error'
-                                  ? 'border-destructive/40 text-destructive'
+                    <div className='space-y-3'>
+                      {/* Embedded Pure-Go VPNGate Multi-Tunnel Pool (Zero External Binaries, Zero Extra Ports) */}
+                      <div className='flex flex-col gap-3 rounded-lg border border-border/60 bg-muted/20 p-4'>
+                        <div className='flex flex-wrap items-center justify-between gap-2'>
+                          <div className='flex flex-wrap items-center gap-2'>
+                            <Waypoints className='size-4 text-emerald-600' />
+                            <span className='text-sm font-medium'>
+                              {t('VPNGate Embedded Multi-Tunnel Pool')}
+                            </span>
+                            <Badge
+                              variant='outline'
+                              className={cn(
+                                (channelDetailData.vpngate?.active_slots ?? 0) > 0
+                                  ? 'border-emerald-500/40 text-emerald-600'
                                   : 'text-amber-600'
+                              )}
+                            >
+                              {channelDetailData.vpngate?.active_slots ?? 0} /{' '}
+                              {channelDetailData.vpngate?.target_slots ?? 24}{' '}
+                              {t('Active')}
+                            </Badge>
+                            {(channelDetailData.vpngate?.warming_slots ?? 0) > 0 && (
+                              <Badge variant='secondary' className='text-[10px]'>
+                                {channelDetailData.vpngate?.warming_slots}{' '}
+                                {t('Warming')}
+                              </Badge>
                             )}
+                            <span className='text-muted-foreground text-xs'>
+                              ({channelDetailData.vpngate?.total_candidates ?? 0}{' '}
+                              {t('candidates')})
+                            </span>
+                          </div>
+                          <Button
+                            size='sm'
+                            variant='outline'
+                            onClick={async () => {
+                              try {
+                                const res = await refreshVPNGateFeed()
+                                if (res.success) {
+                                  toast.success(t('VPNGate server list refreshed'))
+                                  void channelDetailQuery.refetch()
+                                } else {
+                                  toast.error(res.message || t('Failed to refresh VPNGate'))
+                                }
+                              } catch {
+                                toast.error(t('Failed to refresh VPNGate'))
+                              }
+                            }}
                           >
-                            {channelDetailData.psiphon.status === 'connected'
-                              ? t('Connected')
-                              : channelDetailData.psiphon.status === 'error'
-                                ? t('Failed')
-                                : t('Connecting...')}
-                          </Badge>
-                        </div>
-                        <Button
-                          size='sm'
-                          variant='outline'
-                          disabled={psiphonRotateMutation.isPending}
-                          onClick={() =>
-                            psiphonRotateMutation.mutate(channelDetailData.channel.id)
-                          }
-                        >
-                          {psiphonRotateMutation.isPending ? (
-                            <Loader2 className='mr-1.5 h-3.5 w-3.5 animate-spin' />
-                          ) : (
                             <RefreshCw className='mr-1.5 h-3.5 w-3.5' />
+                            {t('Refresh Feed')}
+                          </Button>
+                        </div>
+
+                        {channelDetailData.vpngate?.last_error && (
+                          <p className='text-xs text-amber-600'>
+                            {channelDetailData.vpngate.last_error}
+                          </p>
+                        )}
+
+                        {channelDetailData.vpngate?.slots &&
+                        channelDetailData.vpngate.slots.length > 0 ? (
+                          <div className='max-h-64 overflow-y-auto rounded-md border bg-background/80'>
+                            <Table>
+                              <TableHeader>
+                                <TableRow>
+                                  <TableHead className='w-14'>#</TableHead>
+                                  <TableHead>{t('Country')}</TableHead>
+                                  <TableHead>{t('Exit IP')}</TableHead>
+                                  <TableHead className='text-right'>
+                                    {t('Sessions')}
+                                  </TableHead>
+                                  <TableHead className='text-right'>
+                                    {t('Latency')}
+                                  </TableHead>
+                                  <TableHead className='text-right'>
+                                    {t('Inflight')}
+                                  </TableHead>
+                                  <TableHead>{t('Status')}</TableHead>
+                                  <TableHead className='text-right'>
+                                    {t('Actions')}
+                                  </TableHead>
+                                </TableRow>
+                              </TableHeader>
+                              <TableBody>
+                                {channelDetailData.vpngate.slots.map((slot) => (
+                                  <TableRow key={slot.slot_index}>
+                                    <TableCell className='font-mono text-xs'>
+                                      #{slot.slot_index + 1}
+                                    </TableCell>
+                                    <TableCell className='text-xs font-medium'>
+                                      {slot.country || '-'}
+                                    </TableCell>
+                                    <TableCell className='font-mono text-xs'>
+                                      {slot.ip || '-'}
+                                    </TableCell>
+                                    <TableCell className='text-right font-mono text-xs'>
+                                      {slot.sessions}
+                                    </TableCell>
+                                    <TableCell className='text-right font-mono text-xs'>
+                                      {slot.latency_ms > 0
+                                        ? `${slot.latency_ms}ms`
+                                        : '-'}
+                                    </TableCell>
+                                    <TableCell className='text-right font-mono text-xs'>
+                                      {slot.inflight}
+                                    </TableCell>
+                                    <TableCell>
+                                      <Badge
+                                        variant='outline'
+                                        className={cn(
+                                          'text-[10px]',
+                                          slot.status === 'connected'
+                                            ? 'border-emerald-500/40 text-emerald-600'
+                                            : slot.status === 'warming'
+                                              ? 'text-amber-600'
+                                              : 'border-destructive/40 text-destructive'
+                                        )}
+                                        title={slot.last_error || slot.status}
+                                      >
+                                        {slot.status === 'connected'
+                                          ? t('Connected')
+                                          : slot.status === 'warming'
+                                            ? t('Warming')
+                                            : slot.status === 'degraded'
+                                              ? t('Degraded')
+                                              : t('Error')}
+                                      </Badge>
+                                      {slot.cooldown_sec > 0 && (
+                                        <span className='ml-1 text-[10px] text-amber-600'>
+                                          ({slot.cooldown_sec}s)
+                                        </span>
+                                      )}
+                                    </TableCell>
+                                    <TableCell className='text-right'>
+                                      <Button
+                                        size='icon'
+                                        variant='ghost'
+                                        className='h-6 w-6'
+                                        title={t('Replace slot')}
+                                        onClick={async () => {
+                                          try {
+                                            await refreshVPNGateSlot(slot.slot_index)
+                                            toast.success(
+                                              t('Replacing VPNGate slot #{{index}}', {
+                                                index: slot.slot_index + 1,
+                                              })
+                                            )
+                                            void channelDetailQuery.refetch()
+                                          } catch {
+                                            toast.error(t('Failed to refresh slot'))
+                                          }
+                                        }}
+                                      >
+                                        <RefreshCw className='h-3 w-3' />
+                                      </Button>
+                                    </TableCell>
+                                  </TableRow>
+                                ))}
+                              </TableBody>
+                            </Table>
+                          </div>
+                        ) : (
+                          <p className='text-muted-foreground text-xs'>
+                            {t('Warming embedded VPNGate tunnels in-process...')}
+                          </p>
+                        )}
+                      </div>
+
+                      {/* Psiphon Standby / Fallback Tunnel (kept strictly separate from VPNGate) */}
+                      <div className='flex flex-col gap-2 rounded-lg border border-border/60 bg-muted/15 p-4'>
+                        <div className='flex flex-wrap items-center justify-between gap-2'>
+                          <div className='flex items-center gap-2'>
+                            <Shield className='size-4 text-foreground' />
+                            <span className='text-sm font-medium'>
+                              {t('Psiphon Fallback Tunnel')}
+                            </span>
+                            <Badge
+                              variant='outline'
+                              className={cn(
+                                channelDetailData.psiphon.status === 'connected'
+                                  ? 'border-emerald-500/40 text-emerald-600'
+                                  : channelDetailData.psiphon.status === 'vpngate_only'
+                                    ? 'text-muted-foreground'
+                                    : channelDetailData.psiphon.status === 'error'
+                                      ? 'border-destructive/40 text-destructive'
+                                      : 'text-amber-600'
+                              )}
+                            >
+                              {channelDetailData.psiphon.status === 'connected'
+                                ? t('Connected')
+                                : channelDetailData.psiphon.status === 'vpngate_only'
+                                  ? t('Standby (VPNGate Active)')
+                                  : channelDetailData.psiphon.status === 'error'
+                                    ? t('Unavailable')
+                                    : t('Connecting...')}
+                            </Badge>
+                          </div>
+                          <Button
+                            size='sm'
+                            variant='outline'
+                            disabled={psiphonRotateMutation.isPending}
+                            onClick={() =>
+                              psiphonRotateMutation.mutate(channelDetailData.channel.id)
+                            }
+                          >
+                            {psiphonRotateMutation.isPending ? (
+                              <Loader2 className='mr-1.5 h-3.5 w-3.5 animate-spin' />
+                            ) : (
+                              <RefreshCw className='mr-1.5 h-3.5 w-3.5' />
+                            )}
+                            {t('Rotate Exit IP')}
+                          </Button>
+                        </div>
+                        <div className='flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground'>
+                          {channelDetailData.psiphon.egress_ip && (
+                            <span>
+                              {t('Psiphon Egress IP')}:{' '}
+                              <span className='font-mono text-foreground'>
+                                {channelDetailData.psiphon.egress_ip}
+                              </span>
+                            </span>
                           )}
-                          {t('Rotate Psiphon IP')}
-                        </Button>
-                      </div>
-                      <div className='flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground'>
-                        {channelDetailData.psiphon.egress_ip && (
-                          <span>
-                            {t('Egress')}:{' '}
-                            <span className='font-mono text-foreground'>
-                              {channelDetailData.psiphon.egress_ip}
+                          {channelDetailData.psiphon.region && (
+                            <span>
+                              {t('Region')}:{' '}
+                              <span className='font-mono text-foreground'>
+                                {channelDetailData.psiphon.region}
+                              </span>
                             </span>
-                          </span>
-                        )}
-                        {channelDetailData.psiphon.region && (
-                          <span>
-                            {t('Region')}:{' '}
-                            <span className='font-mono text-foreground'>
-                              {channelDetailData.psiphon.region}
-                            </span>
-                          </span>
-                        )}
-                        {channelDetailData.psiphon.proxy_url && (
-                          <span>
-                            SOCKS5:{' '}
-                            <span className='font-mono text-foreground'>
-                              {channelDetailData.psiphon.proxy_url}
-                            </span>
-                          </span>
+                          )}
+                        </div>
+                        {channelDetailData.psiphon.last_error && (
+                          <p className='text-xs text-muted-foreground'>
+                            {channelDetailData.psiphon.last_error}
+                          </p>
                         )}
                       </div>
-                      {channelDetailData.psiphon.last_error && (
-                        <p className='text-xs text-destructive'>
-                          {channelDetailData.psiphon.last_error}
-                        </p>
-                      )}
                     </div>
                   ) : channelDetailData.assignments.length === 0 ? (
                     <p className='rounded-lg border border-dashed border-border/70 p-4 text-center text-xs text-muted-foreground'>

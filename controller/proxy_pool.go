@@ -1146,6 +1146,25 @@ func RotateChannelPsiphon(c *gin.Context) {
 	})
 }
 
+func RefreshVPNGateFeed(c *gin.Context) {
+	status, err := service.RefreshVPNGatePoolFeed(c.Request.Context())
+	if err != nil {
+		common.ApiErrorMsg(c, err.Error())
+		return
+	}
+	common.ApiSuccess(c, status)
+}
+
+func RefreshVPNGateSlot(c *gin.Context) {
+	idx, err := strconv.Atoi(c.Param("index"))
+	if err != nil || idx < 0 {
+		common.ApiErrorMsg(c, "invalid slot index")
+		return
+	}
+	status := service.RefreshVPNGateSlot(idx)
+	common.ApiSuccess(c, status)
+}
+
 func splitKeyLines(raw string) []string {
 	lines := strings.Split(raw, "\n")
 	keys := make([]string, 0, len(lines))

@@ -170,7 +170,7 @@ func NewVPNGateManager() *VPNGateManager {
 		triedIPs:       map[string]time.Time{},
 		slots:          map[int]*vpngateTunnelSlot{},
 		fetcher:        fetchVPNGateServersFromAPI,
-		launcher:       launchVPNGateSlotProcess,
+		launcher:       launchEmbeddedVPNGateSlotCompat,
 		prober:         probeVPNGateSlotLatency,
 	}
 }
@@ -474,14 +474,20 @@ func (m *VPNGateManager) StopChannel(channelID int) {
 	if stopCh != nil {
 		close(stopCh)
 	}
-	for _, s := range slotsCopy {
-		stopVPNGateSlot(s)
-	}
+	// Close tunnels asynchronously so HTTP Clear/Stop returns immediately without waiting on remote handshakes.
+	go func(toStop []*vpngateTunnelSlot) {
+		for _, s := range toStop {
+			stopVPNGateSlot(s)
+		}
+	}(slotsCopy)
 }
 
 func stopVPNGateSlot(s *vpngateTunnelSlot) {
 	if s == nil {
 		return
+	}
+	if s.proxyURL != "" {
+		CloseEmbeddedVPNGateSlot(s.proxyURL)
 	}
 	if s.cancel != nil {
 		s.cancel()
@@ -933,20 +939,47 @@ func ReportVPNGateTunnelFailure(proxyURL string, reason string) {
 	defaultVPNGateManager.ReportFailure(proxyURL, reason)
 }
 
-// StartUnifiedTunnelForChannel enables the unified VPNGate + Psiphon pool for a channel.
-// Both VPNGate warm pool AND Psiphon standby/failover are started together.
+// RefreshVPNGateSlot forces an immediate isolated replacement of one slot index.
+func RefreshVPNGateSlot(slotIdx int) VPNGatePoolStatus {
+	if slotIdx >= 0 {
+		go defaultVPNGateManager.ReplaceSlot(slotIdx, "manual refresh")
+	}
+	return defaultVPNGateManager.Status()
+}
+
+// RefreshVPNGatePoolFeed immediately re-fetches the VPNGate server list and fills missing slots.
+func RefreshVPNGatePoolFeed(ctx context.Context) (VPNGatePoolStatus, error) {
+	err := defaultVPNGateManager.RefreshServerList(ctx)
+	defaultVPNGateManager.EnsureWarmSlots()
+	return defaultVPNGateManager.Status(), err
+}
+
+// StartUnifiedTunnelForChannel enables the unified embedded VPNGate + Psiphon pool for a channel.
+// Pure-Go embedded VPNGate starts immediately with zero external binaries; optional Psiphon warms in background.
 func StartUnifiedTunnelForChannel(channelID int) (PsiphonRuntimeStatus, VPNGatePoolStatus, error) {
 	defaultVPNGateManager.Start(channelID)
-	psStatus, psErr := StartPsiphonForChannel(channelID)
-	vgStatus := defaultVPNGateManager.Status()
+	_ = model.SetChannelPsiphon(channelID, true, "", "vpngate_active", "", "")
 
-	// Ensure DB reflects enabled even if one of the two transports is still warming or unavailable.
-	if psErr != nil && (vgStatus.ActiveSlots > 0 || vgStatus.Running) {
-		_ = model.SetChannelPsiphon(channelID, true, psStatus.Region, "vpngate_only", psStatus.EgressIP, psErr.Error())
+	// Warm optional Psiphon fallback asynchronously if psiphon-tunnel-core is available.
+	if _, binErr := findPsiphonBinary(); binErr == nil {
+		go func(chID int) {
+			_, _ = StartPsiphonForChannel(chID)
+		}(channelID)
+		psStatus := GetPsiphonStatus(channelID)
 		psStatus.Enabled = true
-		return psStatus, vgStatus, nil
+		if psStatus.Status == "stopped" || psStatus.Status == "" {
+			psStatus.Status = "starting"
+		}
+		return psStatus, defaultVPNGateManager.Status(), nil
 	}
-	return psStatus, vgStatus, psErr
+
+	psStatus := PsiphonRuntimeStatus{
+		Enabled:   true,
+		Status:    "vpngate_only",
+		LastError: "Optional psiphon-tunnel-core binary not installed; running embedded pure-Go VPNGate multi-tunnel pool",
+	}
+	_ = model.SetChannelPsiphon(channelID, true, "", "vpngate_only", "", psStatus.LastError)
+	return psStatus, defaultVPNGateManager.Status(), nil
 }
 
 // StopUnifiedTunnelForChannel disables both VPNGate and Psiphon for a channel.

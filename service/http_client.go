@@ -371,6 +371,26 @@ func GetHttpClientWithProxySettings(rawProxyURL string, settings dto.ChannelSett
 		return getOrCreateDirectClient(policy)
 	}
 
+	// Embedded pure-Go VPNGate in-memory tunnel (zero external binaries, zero extra host ports).
+	if strings.HasPrefix(trimmedProxyURL, "vpngate://") {
+		if client, ok := proxyClients.get(trimmedProxyURL, policy); ok {
+			return client, nil
+		}
+		dialFn, ok := GetEmbeddedVPNGateDialer(trimmedProxyURL)
+		if !ok || dialFn == nil {
+			return nil, fmt.Errorf("embedded vpngate tunnel %s is no longer active", trimmedProxyURL)
+		}
+		return proxyClients.getOrCreate(trimmedProxyURL, &proxyURLConfig{cacheKey: trimmedProxyURL}, policy, func() (*http.Client, error) {
+			factory := func() *http.Transport {
+				transport := newRelayHTTPTransport()
+				transport.Proxy = nil
+				transport.DialContext = dialFn
+				return transport
+			}
+			return newHTTPClientFromTransportFactory(policy, factory), nil
+		})
+	}
+
 	if client, ok := proxyClients.get(trimmedProxyURL, policy); ok {
 		return client, nil
 	}
@@ -409,6 +429,13 @@ func getOrCreateDirectClient(policy HTTPTransportPolicy) (*http.Client, error) {
 // InvalidateProxyClient removes every cached policy variant for one proxy and
 // closes their idle connections (including all HTTP/2 shards).
 func InvalidateProxyClient(rawProxyURL string) {
+	trimmed := strings.TrimSpace(rawProxyURL)
+	if strings.HasPrefix(trimmed, "vpngate://") {
+		for _, client := range proxyClients.removeProxy(trimmed) {
+			client.CloseIdleConnections()
+		}
+		return
+	}
 	parsedURL, legacySuffixStripped, err := common.ParseProxyURLRuntime(rawProxyURL)
 	if err != nil || parsedURL == nil {
 		return

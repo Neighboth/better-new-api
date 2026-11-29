@@ -192,6 +192,33 @@ export interface ProxyPoolEvent {
   created_at: number
 }
 
+export interface VPNGateSlotSummary {
+  slot_index: number
+  proxy_url: string
+  host_name: string
+  ip: string
+  country: string
+  sessions: number
+  latency_ms: number
+  inflight: number
+  status: string
+  cooldown_sec: number
+  last_error?: string
+}
+
+export interface VPNGatePoolStatus {
+  running: boolean
+  target_slots: number
+  active_slots: number
+  warming_slots: number
+  total_candidates: number
+  low_session_candidates: number
+  expanded_max_sessions: number
+  last_refreshed_at: number
+  last_error?: string
+  slots?: VPNGateSlotSummary[]
+}
+
 export interface ProxyChannelDetailData {
   channel: {
     id: number
@@ -218,6 +245,7 @@ export interface ProxyChannelDetailData {
     region?: string
     last_error?: string
   }
+  vpngate?: VPNGatePoolStatus | null
 }
 
 export async function getChannelDetail(
@@ -378,10 +406,31 @@ export async function rotateChannelPsiphon(channelId: number): Promise<
       region?: string
       last_error?: string
     }
+    vpngate?: VPNGatePoolStatus
   }>
 > {
   const res = await api.post(
     `/api/proxy-pool/channels/${channelId}/psiphon/rotate`,
+    {}
+  )
+  return res.data
+}
+
+export async function refreshVPNGateFeed(): Promise<
+  ApiEnvelope<VPNGatePoolStatus>
+> {
+  const res = await api.post<ApiEnvelope<VPNGatePoolStatus>>(
+    '/api/proxy-pool/vpngate/refresh',
+    {}
+  )
+  return res.data
+}
+
+export async function refreshVPNGateSlot(
+  slotIndex: number
+): Promise<ApiEnvelope<VPNGatePoolStatus>> {
+  const res = await api.post<ApiEnvelope<VPNGatePoolStatus>>(
+    `/api/proxy-pool/vpngate/slots/${slotIndex}/refresh`,
     {}
   )
   return res.data
