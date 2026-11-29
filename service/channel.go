@@ -17,7 +17,7 @@ import (
 // isAnonymousPoolChannelType reports whether the channel is an anonymous,
 // keyless lane that rides the proxy pool (OpenCode, Kilo Code, OHVCloud).
 // These lanes have no account to protect: an upstream 429 means the
-// per-route anonymous quota is exhausted — the proxy pool exists exactly
+// per-route anonymous quota is exhausted - the proxy pool exists exactly
 // for that and rotates exits per request. Auto-disabling the whole channel
 // on a single 429 would take the lane offline for every user while 65k
 // proxies sit idle, which is the opposite of the point.
@@ -93,7 +93,7 @@ func ShouldDisableChannel(err *types.NewAPIError, channelTypes ...int) bool {
 		// Anonymous lanes carry no account: keyword bans targeting account
 		// exhaustion ("credit balance too low", "exceeded your current quota",
 		// "sign up for free…") describe the free anonymous route, not a
-		// broken channel. Never let them take the channel offline either —
+		// broken channel. Never let them take the channel offline either -
 		// the pool's per-proxy cooldowns are the correct protection.
 		lower := strings.ToLower(err.Error())
 		if strings.Contains(lower, "quota") || strings.Contains(lower, "credit") || strings.Contains(lower, "sign up") ||

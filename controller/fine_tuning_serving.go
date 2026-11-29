@@ -529,7 +529,7 @@ func wakeFineTuningServingAndWait(ctx context.Context, jobID string) (*model.Fin
 		fresh, fErr := model.GetFineTuningJobByJobID(jobID)
 		if fErr == nil && fresh != nil && fresh.ServingStatus == "sleeping" && fresh.ServingAutoWake {
 			service.AppendFineTuningServingLog(fresh.UserId, fresh.JobID, "wake",
-				fmt.Sprintf("Incoming request received while sleeping — auto-waking %q...", fresh.FineTunedModel))
+				fmt.Sprintf("Incoming request received while sleeping - auto-waking %q...", fresh.FineTunedModel))
 			_, launchErr := launchFineTuningServingRuntime(
 				context.Background(),
 				nil,
@@ -678,7 +678,7 @@ func sleepFineTuningServingJob(jobID string) {
 	ftServingOpMu.Unlock()
 
 	service.AppendFineTuningServingLog(userID, jobID, "idle",
-		fmt.Sprintf("No requests for %ds — compute paused (sleeping; will auto-wake on next request)", idleSec))
+		fmt.Sprintf("No requests for %ds - compute paused (sleeping; will auto-wake on next request)", idleSec))
 
 	if depID > 0 {
 		if dep, dErr := model.GetNotebookDeploymentByID(depID); dErr == nil && dep != nil {

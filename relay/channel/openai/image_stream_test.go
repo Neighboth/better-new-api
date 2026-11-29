@@ -140,7 +140,7 @@ func TestOpenaiImageStreamHandlerUsesCompletedEventCount(t *testing.T) {
 }
 
 // blockingBody serves one SSE chunk, then blocks until Close (the scanner's
-// cleanup) and returns EOF — keeping the upstream "open" while the client-side
+// cleanup) and returns EOF - keeping the upstream "open" while the client-side
 // disconnect is simulated elsewhere.
 type blockingBody struct {
 	mu     sync.Mutex

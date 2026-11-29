@@ -846,8 +846,8 @@ func RelayTask(c *gin.Context) {
 	var result *relay.TaskSubmitResult
 	var taskErr *taskdto.TaskError
 	// The last non-local (upstream or infrastructure) error seen by RelayTaskSubmit.
-	// Kept so the final getChannel failure — which just means "the retry loop
-	// consumed every candidate" — reports the real reason instead of the generic
+	// Kept so the final getChannel failure - which just means "the retry loop
+	// consumed every candidate" - reports the real reason instead of the generic
 	// "model has no available channel (retry)" wrapper.
 	var previousTaskErr *taskdto.TaskError
 	defer func() {
@@ -1023,7 +1023,7 @@ func RelayTask(c *gin.Context) {
 // respondTaskError 统一输出 Task 错误响应（含 429 限流提示改写）
 func respondTaskError(c *gin.Context, taskErr *taskdto.TaskError) {
 	if taskErr.StatusCode == http.StatusTooManyRequests {
-		taskErr.Message = "The upstream for this group is saturated right now — please try again in a little while."
+		taskErr.Message = "The upstream for this group is saturated right now - please try again in a little while."
 	}
 	c.JSON(taskErr.StatusCode, taskErr)
 }

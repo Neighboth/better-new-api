@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as authRouteRouteImport } from './routes/(auth)/route'
 import { Route as AuthenticatedRouteRouteImport } from './routes/_authenticated/route'
 import { Route as ClientRouteImport } from './routes/client'
+import { Route as PlansRouteImport } from './routes/plans'
 import { Route as PrivacyPolicyRouteImport } from './routes/privacy-policy'
 import { Route as UserAgreementRouteImport } from './routes/user-agreement'
 import { Route as authForgotPasswordRouteImport } from './routes/(auth)/forgot-password'
@@ -28,10 +29,12 @@ import { Route as errors403RouteImport } from './routes/(errors)/403'
 import { Route as errors404RouteImport } from './routes/(errors)/404'
 import { Route as errors500RouteImport } from './routes/(errors)/500'
 import { Route as errors503RouteImport } from './routes/(errors)/503'
+import { Route as AuthenticatedBannedRouteImport } from './routes/_authenticated/banned'
 import { Route as AuthenticatedByogAdminRouteRouteImport } from './routes/_authenticated/byog-admin/route'
 import { Route as AuthenticatedChat2linkRouteImport } from './routes/_authenticated/chat2link'
 import { Route as AuthenticatedCustomModelsRouteImport } from './routes/_authenticated/custom-models'
 import { Route as AuthenticatedStudioRouteImport } from './routes/_authenticated/studio'
+import { Route as AuthenticatedSuspiciousEventsRouteImport } from './routes/_authenticated/suspicious-events'
 import { Route as AuthenticatedSystemSettingsRouteRouteImport } from './routes/_authenticated/system-settings/route'
 import { Route as AboutIndexRouteImport } from './routes/about/index'
 import { Route as BlogIndexRouteImport } from './routes/blog/index'
@@ -102,6 +105,11 @@ const AuthenticatedRouteRoute = AuthenticatedRouteRouteImport.update({
 const ClientRoute = ClientRouteImport.update({
   id: '/client',
   path: '/client',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PlansRoute = PlansRouteImport.update({
+  id: '/plans',
+  path: '/plans',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PrivacyPolicyRoute = PrivacyPolicyRouteImport.update({
@@ -179,6 +187,11 @@ const errors503Route = errors503RouteImport.update({
   path: '/503',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AuthenticatedBannedRoute = AuthenticatedBannedRouteImport.update({
+  id: '/banned',
+  path: '/banned',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
 const AuthenticatedByogAdminRouteRoute =
   AuthenticatedByogAdminRouteRouteImport.update({
     id: '/byog-admin',
@@ -201,6 +214,12 @@ const AuthenticatedStudioRoute = AuthenticatedStudioRouteImport.update({
   path: '/studio',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedSuspiciousEventsRoute =
+  AuthenticatedSuspiciousEventsRouteImport.update({
+    id: '/suspicious-events',
+    path: '/suspicious-events',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedSystemSettingsRouteRoute =
   AuthenticatedSystemSettingsRouteRouteImport.update({
     id: '/system-settings',
@@ -509,6 +528,7 @@ const AuthenticatedSystemSettingsSiteSectionRoute =
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/client': typeof ClientRoute
+  '/plans': typeof PlansRoute
   '/privacy-policy': typeof PrivacyPolicyRoute
   '/user-agreement': typeof UserAgreementRoute
   '/byog-admin': typeof AuthenticatedByogAdminRouteRouteWithChildren
@@ -526,9 +546,11 @@ export interface FileRoutesByFullPath {
   '/404': typeof errors404Route
   '/500': typeof errors500Route
   '/503': typeof errors503Route
+  '/banned': typeof AuthenticatedBannedRoute
   '/chat2link': typeof AuthenticatedChat2linkRoute
   '/custom-models': typeof AuthenticatedCustomModelsRoute
   '/studio': typeof AuthenticatedStudioRoute
+  '/suspicious-events': typeof AuthenticatedSuspiciousEventsRoute
   '/blog/$postId': typeof BlogPostIdRoute
   '/custom/$navId': typeof CustomNavIdRoute
   '/oauth/$provider': typeof OauthProviderRoute
@@ -585,6 +607,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/client': typeof ClientRoute
+  '/plans': typeof PlansRoute
   '/privacy-policy': typeof PrivacyPolicyRoute
   '/user-agreement': typeof UserAgreementRoute
   '/forgot-password': typeof authForgotPasswordRoute
@@ -600,9 +623,11 @@ export interface FileRoutesByTo {
   '/404': typeof errors404Route
   '/500': typeof errors500Route
   '/503': typeof errors503Route
+  '/banned': typeof AuthenticatedBannedRoute
   '/chat2link': typeof AuthenticatedChat2linkRoute
   '/custom-models': typeof AuthenticatedCustomModelsRoute
   '/studio': typeof AuthenticatedStudioRoute
+  '/suspicious-events': typeof AuthenticatedSuspiciousEventsRoute
   '/blog/$postId': typeof BlogPostIdRoute
   '/custom/$navId': typeof CustomNavIdRoute
   '/oauth/$provider': typeof OauthProviderRoute
@@ -662,6 +687,7 @@ export interface FileRoutesById {
   '/(auth)': typeof authRouteRouteWithChildren
   '/_authenticated': typeof AuthenticatedRouteRouteWithChildren
   '/client': typeof ClientRoute
+  '/plans': typeof PlansRoute
   '/privacy-policy': typeof PrivacyPolicyRoute
   '/user-agreement': typeof UserAgreementRoute
   '/_authenticated/byog-admin': typeof AuthenticatedByogAdminRouteRouteWithChildren
@@ -679,9 +705,11 @@ export interface FileRoutesById {
   '/(errors)/404': typeof errors404Route
   '/(errors)/500': typeof errors500Route
   '/(errors)/503': typeof errors503Route
+  '/_authenticated/banned': typeof AuthenticatedBannedRoute
   '/_authenticated/chat2link': typeof AuthenticatedChat2linkRoute
   '/_authenticated/custom-models': typeof AuthenticatedCustomModelsRoute
   '/_authenticated/studio': typeof AuthenticatedStudioRoute
+  '/_authenticated/suspicious-events': typeof AuthenticatedSuspiciousEventsRoute
   '/blog/$postId': typeof BlogPostIdRoute
   '/custom/$navId': typeof CustomNavIdRoute
   '/oauth/$provider': typeof OauthProviderRoute
@@ -740,6 +768,7 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/client'
+    | '/plans'
     | '/privacy-policy'
     | '/user-agreement'
     | '/byog-admin'
@@ -757,9 +786,11 @@ export interface FileRouteTypes {
     | '/404'
     | '/500'
     | '/503'
+    | '/banned'
     | '/chat2link'
     | '/custom-models'
     | '/studio'
+    | '/suspicious-events'
     | '/blog/$postId'
     | '/custom/$navId'
     | '/oauth/$provider'
@@ -816,6 +847,7 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/client'
+    | '/plans'
     | '/privacy-policy'
     | '/user-agreement'
     | '/forgot-password'
@@ -831,9 +863,11 @@ export interface FileRouteTypes {
     | '/404'
     | '/500'
     | '/503'
+    | '/banned'
     | '/chat2link'
     | '/custom-models'
     | '/studio'
+    | '/suspicious-events'
     | '/blog/$postId'
     | '/custom/$navId'
     | '/oauth/$provider'
@@ -892,6 +926,7 @@ export interface FileRouteTypes {
     | '/(auth)'
     | '/_authenticated'
     | '/client'
+    | '/plans'
     | '/privacy-policy'
     | '/user-agreement'
     | '/_authenticated/byog-admin'
@@ -909,9 +944,11 @@ export interface FileRouteTypes {
     | '/(errors)/404'
     | '/(errors)/500'
     | '/(errors)/503'
+    | '/_authenticated/banned'
     | '/_authenticated/chat2link'
     | '/_authenticated/custom-models'
     | '/_authenticated/studio'
+    | '/_authenticated/suspicious-events'
     | '/blog/$postId'
     | '/custom/$navId'
     | '/oauth/$provider'
@@ -971,6 +1008,7 @@ export interface RootRouteChildren {
   authRouteRoute: typeof authRouteRouteWithChildren
   AuthenticatedRouteRoute: typeof AuthenticatedRouteRouteWithChildren
   ClientRoute: typeof ClientRoute
+  PlansRoute: typeof PlansRoute
   PrivacyPolicyRoute: typeof PrivacyPolicyRoute
   UserAgreementRoute: typeof UserAgreementRoute
   errors401Route: typeof errors401Route
@@ -1017,6 +1055,13 @@ declare module '@tanstack/react-router' {
       path: '/client'
       fullPath: '/client'
       preLoaderRoute: typeof ClientRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/plans': {
+      id: '/plans'
+      path: '/plans'
+      fullPath: '/plans'
+      preLoaderRoute: typeof PlansRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/privacy-policy': {
@@ -1124,6 +1169,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof errors503RouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/_authenticated/banned': {
+      id: '/_authenticated/banned'
+      path: '/banned'
+      fullPath: '/banned'
+      preLoaderRoute: typeof AuthenticatedBannedRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/byog-admin': {
       id: '/_authenticated/byog-admin'
       path: '/byog-admin'
@@ -1150,6 +1202,13 @@ declare module '@tanstack/react-router' {
       path: '/studio'
       fullPath: '/studio'
       preLoaderRoute: typeof AuthenticatedStudioRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/suspicious-events': {
+      id: '/_authenticated/suspicious-events'
+      path: '/suspicious-events'
+      fullPath: '/suspicious-events'
+      preLoaderRoute: typeof AuthenticatedSuspiciousEventsRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/system-settings': {
@@ -1630,9 +1689,11 @@ const AuthenticatedSystemSettingsRouteRouteWithChildren =
 interface AuthenticatedRouteRouteChildren {
   AuthenticatedByogAdminRouteRoute: typeof AuthenticatedByogAdminRouteRouteWithChildren
   AuthenticatedSystemSettingsRouteRoute: typeof AuthenticatedSystemSettingsRouteRouteWithChildren
+  AuthenticatedBannedRoute: typeof AuthenticatedBannedRoute
   AuthenticatedChat2linkRoute: typeof AuthenticatedChat2linkRoute
   AuthenticatedCustomModelsRoute: typeof AuthenticatedCustomModelsRoute
   AuthenticatedStudioRoute: typeof AuthenticatedStudioRoute
+  AuthenticatedSuspiciousEventsRoute: typeof AuthenticatedSuspiciousEventsRoute
   AuthenticatedChatChatIdRoute: typeof AuthenticatedChatChatIdRoute
   AuthenticatedDashboardSectionRoute: typeof AuthenticatedDashboardSectionRoute
   AuthenticatedDashboardByogRoute: typeof AuthenticatedDashboardByogRoute
@@ -1665,9 +1726,11 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
     AuthenticatedByogAdminRouteRouteWithChildren,
   AuthenticatedSystemSettingsRouteRoute:
     AuthenticatedSystemSettingsRouteRouteWithChildren,
+  AuthenticatedBannedRoute: AuthenticatedBannedRoute,
   AuthenticatedChat2linkRoute: AuthenticatedChat2linkRoute,
   AuthenticatedCustomModelsRoute: AuthenticatedCustomModelsRoute,
   AuthenticatedStudioRoute: AuthenticatedStudioRoute,
+  AuthenticatedSuspiciousEventsRoute: AuthenticatedSuspiciousEventsRoute,
   AuthenticatedChatChatIdRoute: AuthenticatedChatChatIdRoute,
   AuthenticatedDashboardSectionRoute: AuthenticatedDashboardSectionRoute,
   AuthenticatedDashboardByogRoute: AuthenticatedDashboardByogRoute,
@@ -1704,6 +1767,7 @@ const rootRouteChildren: RootRouteChildren = {
   authRouteRoute: authRouteRouteWithChildren,
   AuthenticatedRouteRoute: AuthenticatedRouteRouteWithChildren,
   ClientRoute: ClientRoute,
+  PlansRoute: PlansRoute,
   PrivacyPolicyRoute: PrivacyPolicyRoute,
   UserAgreementRoute: UserAgreementRoute,
   errors401Route: errors401Route,

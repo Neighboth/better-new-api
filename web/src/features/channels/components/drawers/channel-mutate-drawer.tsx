@@ -3233,7 +3233,7 @@ export function ChannelMutateDrawer({
                                             readOnly
                                             value={channelKey ?? ''}
                                             placeholder={t(
-                                              'Hidden — verify to reveal'
+                                              'Hidden - verify to reveal'
                                             )}
                                             className='max-h-48 min-h-16 w-full overflow-y-auto font-mono text-xs'
                                           />
@@ -4482,11 +4482,11 @@ export function ChannelMutateDrawer({
                                       <code className='bg-muted rounded px-1 py-0.5'>
                                         {'{api_key}'}
                                       </code>{' '}
-                                      — {t('Channel key')},{' '}
+                                      - {t('Channel key')},{' '}
                                       <code className='bg-muted rounded px-1 py-0.5'>
                                         {'{client_header:NAME}'}
                                       </code>{' '}
-                                      — {t('Client header value')}
+                                      - {t('Client header value')}
                                     </FormDescription>
                                     <FormMessage />
                                   </FormItem>

@@ -265,7 +265,7 @@
   "Production (Live)": "Production (Live)",
   "Prompt Optimization": "Prompt İyileştirme",
   "Protocol / Type": "Protocol / Type",
-  "Proxy reachable — egress IP {{ip}} ({{latency}} ms)": "Proxy reachable — egress IP {{ip}} ({{latency}} ms)",
+  "Proxy reachable - egress IP {{ip}} ({{latency}} ms)": "Proxy reachable - egress IP {{ip}} ({{latency}} ms)",
   "Proxy unreachable: {{error}}": "Proxy unreachable: {{error}}",
   "Quick price multiplier": "Quick price multiplier",
   "Quota & balance": "Quota & balance",

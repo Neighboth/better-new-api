@@ -98,7 +98,7 @@ export function buildBlogAiSystemPrompt(
       '- NO "Not X, but Y" or "It\'s not just about X, it\'s about Y" formulas. State facts and observations directly.',
       '- NO dramatic one-line closers (e.g. "That is the real win", "Let that sink in", "The future is now").',
       '- NO staged clichés or empty openers. Start with a warm, authentic human hook, an engaging story, or an intriguing question.',
-      '- NO dash spam (excessive em-dashes —).',
+      '- NO dash spam (excessive em-dashes -).',
       '- Vary sentence lengths naturally. Use concrete real-world specifics instead of vague marketing hype.',
       'CRITICAL CASING & STYLE RULE: If the user prompt specifies casing rules (such as ALL UPPERCASE/tamamen büyük harf, all lowercase) or punctuation rules (no punctuation), you MUST strictly follow them for every character in the generated article from start to finish. Never truncate and never use ellipses (...) to skip content.',
       'Citation policy (this is mandatory): if web research notes are present in the user message, you may cite, and may only cite, the URLs that appear in those notes. If no web research notes are present, do NOT invent, guess or output any source, reference, link, URL, domain, or citation of any kind - the article must read as if it cites nothing.',

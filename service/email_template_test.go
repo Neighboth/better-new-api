@@ -42,7 +42,7 @@ func TestEmailTemplatesCleanDesignAndAllLocales(t *testing.T) {
 			assert.NotContains(t, tpl.Body, "<img", "no avatar/social images allowed in %s/%s", lang, typ)
 			assert.NotContains(t, tpl.Body, "linkedin.com", "no social icons in %s/%s", lang, typ)
 
-			// Verification email must NOT display raw {{code}} directly — user clicks {{link}} button or copies link
+			// Verification email must NOT display raw {{code}} directly - user clicks {{link}} button or copies link
 			if typ == "verification" {
 				assert.NotContains(t, tpl.Body, "{{code}}", "verification email must not expose raw {{code}} in %s", lang)
 				assert.Contains(t, tpl.Body, "{{link}}", "verification email must contain clickable/copyable {{link}} in %s", lang)

@@ -45,7 +45,7 @@ type CaptchaDialogProps = {
 /**
  * Human-verification dialog shown when the user submits an auth form.
  *
- * Solving the challenge never submits anything by itself — the user always
+ * Solving the challenge never submits anything by itself - the user always
  * confirms with the Continue button. The Refresh button stays disabled until
  * the server rejects a submission, then it regenerates the challenge. If a
  * provider widget fails to load, the dialog automatically falls back to the
@@ -71,7 +71,7 @@ export function CaptchaDialog({
     setProviderIndex(0)
     setToken('')
     setWidgetKey((current) => current + 1)
-    // Reopening after a submission means the server rejected us — only then
+    // Reopening after a submission means the server rejected us - only then
     // does the refresh button become available.
     setFailed(submittedRef.current)
     submittedRef.current = false

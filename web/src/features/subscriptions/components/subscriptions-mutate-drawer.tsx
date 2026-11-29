@@ -123,7 +123,7 @@ export function SubscriptionsMutateDrawer({
           if (res.success) setGroupOptions(res.data || [])
         })
         .catch(() => {})
-      // Best-effort — empty list still lets the operator use "+ Create".
+      // Best-effort - empty list still lets the operator use "+ Create".
       listWaffoPancakeSubscriptionProductOptions()
         .then((res) => {
           if (
@@ -179,7 +179,7 @@ export function SubscriptionsMutateDrawer({
     }
   }
 
-  // Mints a Pancake OnetimeProduct (not SubscriptionProduct — see
+  // Mints a Pancake OnetimeProduct (not SubscriptionProduct - see
   // controller) using persisted creds + the form's title/price, then
   // pins the returned PROD_ ID into the form field.
   const handleCreatePancakeProduct = async () => {
@@ -222,7 +222,7 @@ export function SubscriptionsMutateDrawer({
             )
           }
         } catch {
-          // Best-effort — form value already points at the new product;
+          // Best-effort - form value already points at the new product;
           // raw-ID fallback covers the missing label.
         }
         toast.success(

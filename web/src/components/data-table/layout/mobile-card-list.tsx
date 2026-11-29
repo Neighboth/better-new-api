@@ -106,7 +106,7 @@ function FallbackListSkeleton() {
 /**
  * Mobile-optimized list view for table data.
  *
- * Renders rows inside a single bordered container with dividers —
+ * Renders rows inside a single bordered container with dividers -
  * a Vercel/Stripe-style list rather than individual cards.
  *
  * Per-row content is shared with the desktop card view via

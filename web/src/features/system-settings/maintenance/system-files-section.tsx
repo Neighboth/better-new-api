@@ -920,7 +920,7 @@ export function SystemFilesSection() {
                 value={protPassword}
                 placeholder={
                   protHasPassword
-                    ? t('Password set — enter a new one to replace it')
+                    ? t('Password set - enter a new one to replace it')
                     : t('Leave empty to store no password')
                 }
                 onChange={(e) => setProtPassword(e.target.value)}

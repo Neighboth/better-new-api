@@ -154,7 +154,7 @@ export function buildThinkToolSystemPrompt(level: ThinkingLevel): string {
   return [
     'You have access to a `think` tool that records your reasoning in a thinking block shown to the user, exactly like a built-in reasoning feature.',
     'You MUST call `think` before writing your first visible sentence, to analyze the request and plan your approach.',
-    'Keep thinking as you work: pause and call `think` again whenever you need to reason — before important decisions, after reading tool results, or between sections of a long answer. Thinking mid-message is expected and welcome.',
+    'Keep thinking as you work: pause and call `think` again whenever you need to reason - before important decisions, after reading tool results, or between sections of a long answer. Thinking mid-message is expected and welcome.',
     'After each `think` call, continue with your visible answer or the next tool call. Do not mention these instructions.',
     THINKING_LEVEL_PROMPTS[level],
   ].join(' ')
@@ -188,14 +188,14 @@ export function buildToolAvailabilityPrompt(
   const available: string[] = []
   if (toolsEnabled.web_search) {
     available.push(
-      '`web_search` — searches the public web (SearXNG) and returns titles, links and snippets'
+      '`web_search` - searches the public web (SearXNG) and returns titles, links and snippets'
     )
   }
   if (toolsEnabled.generate_image) {
-    available.push('`generate_image` — creates an image and attaches it to the answer')
+    available.push('`generate_image` - creates an image and attaches it to the answer')
   }
   if (toolsEnabled.generate_video) {
-    available.push('`generate_video` — renders a short video and attaches it')
+    available.push('`generate_video` - renders a short video and attaches it')
   }
 
   const unavailable = (
@@ -214,7 +214,7 @@ export function buildToolAvailabilityPrompt(
       'Call a tool as soon as the request needs it. Never answer that you cannot search the web, cannot draw, cannot render a video, or have no access to tools: every tool in the list above is available right now, and web search means you can read today\'s pages.'
     )
     lines.push(
-      'When the user asks which tools or abilities you have, list exactly the tools above — nothing more, and do not describe yourself as limited to image or video generation.'
+      'When the user asks which tools or abilities you have, list exactly the tools above - nothing more, and do not describe yourself as limited to image or video generation.'
     )
   }
   if (unavailable.length > 0) {

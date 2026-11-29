@@ -778,7 +778,7 @@ func (info *RelayInfo) GetEstimatePromptTokens() int {
 }
 
 // ---------------------------------------------------------------------------
-// convmeta.Meta implementation — the view format converters see. Keep these
+// convmeta.Meta implementation - the view format converters see. Keep these
 // thin: they only expose protocol state, never billing/user fields.
 // ---------------------------------------------------------------------------
 

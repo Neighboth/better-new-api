@@ -96,7 +96,7 @@ function splitDraft(value: string): { completed: string[]; draft: string } {
 }
 
 /**
- * MultiSelect — tags/chips style multi-select built on Base UI Combobox.
+ * MultiSelect - tags/chips style multi-select built on Base UI Combobox.
  *
  * Behaviour:
  * - Search filters built-in options (Base UI handles fuzzy filtering).

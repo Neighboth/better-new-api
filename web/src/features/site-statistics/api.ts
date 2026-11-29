@@ -44,7 +44,7 @@ export interface SiteStatsQuery {
   /** Series granularity. The server picks one when omitted. */
   granularity?: SiteStatsGranularity
   /**
-   * Timezone offset of the browser in minutes — the value that
+   * Timezone offset of the browser in minutes - the value that
    * `new Date().getTimezoneOffset()` returns.
    */
   tz_offset?: number

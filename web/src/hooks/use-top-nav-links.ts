@@ -112,7 +112,7 @@ export function useTopNavLinks(): TopNavLink[] {
     links.push({ title: t('About'), href: '/about' })
   }
 
-  // Admin-configured custom entries — public header links open the page
+  // Admin-configured custom entries - public header links open the page
   // in the header-only layout, keeping the top nav visible.
   customNavItems.forEach((item) => {
     if (item.placement !== 'header' && item.placement !== 'both') return

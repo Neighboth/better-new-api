@@ -133,7 +133,7 @@ func MaintenanceMode() gin.HandlerFunc {
 
 // maintenanceAdminFromCookie maps the refresh cookie to a user row and
 // reports whether it belongs to an administrator. Anything that fails to
-// resolve — missing cookie, stale session, malformed payload, non-admin —
+// resolve - missing cookie, stale session, malformed payload, non-admin -
 // returns false so the visitor sees the maintenance screen.
 func maintenanceAdminFromCookie(c *gin.Context) bool {
 	raw, err := c.Cookie(service.RefreshCookieName)
@@ -194,7 +194,7 @@ func renderMaintenancePage(message string, eta int64) string {
 
 	siteName := strings.TrimSpace(common.OptionMap["SystemName"])
 	if siteName == "" {
-		siteName = "PixRouter"
+		siteName = common.SystemName
 	}
 	logoLight := strings.TrimSpace(common.OptionMap["Logo"])
 	logoDark := strings.TrimSpace(common.OptionMap["LogoDark"])
@@ -236,7 +236,7 @@ func renderMaintenancePage(message string, eta int64) string {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
-<title>` + htmlEscape(siteName) + ` — Bakım Modu</title>
+<title>` + htmlEscape(siteName) + ` - Bakım Modu</title>
 <style>
 :root {
   --bg: #09090b;
@@ -428,7 +428,7 @@ h1 {
     </svg>
     Admin Girişi
   </a>
-  <div class="foot">503 — Service Unavailable</div>
+  <div class="foot">503 - Service Unavailable</div>
 </main>
 <script>
 (function () {

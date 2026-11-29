@@ -265,7 +265,7 @@ export function ResourceSliders({
               <span className='text-foreground font-mono font-semibold'>
                 {t(
                   'byog.no_dedicated_vram',
-                  'Ayrık VRAM yok — model paylaşımlı sistem belleğinde çalışır'
+                  'Ayrık VRAM yok - model paylaşımlı sistem belleğinde çalışır'
                 )}
               </span>
             </div>

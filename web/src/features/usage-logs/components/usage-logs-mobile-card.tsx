@@ -232,7 +232,7 @@ function MobileTokensField({ log }: { log: UsageLog }) {
           </div>
         ) : (
           <span className='text-muted-foreground/50 text-[11px] leading-none'>
-            —
+            -
           </span>
         )}
       </div>

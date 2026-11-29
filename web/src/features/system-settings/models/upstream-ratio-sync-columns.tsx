@@ -301,7 +301,7 @@ function renderUpstreamValue(args: RenderUpstreamValueArgs) {
 
   if (!isAvailable) {
     return (
-      <StatusBadge label='—' variant='neutral' size='sm' copyable={false} />
+      <StatusBadge label='-' variant='neutral' size='sm' copyable={false} />
     )
   }
 

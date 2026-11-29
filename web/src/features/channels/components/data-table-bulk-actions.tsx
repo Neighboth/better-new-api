@@ -393,7 +393,7 @@ export function DataTableBulkActions<TData>({
               {t('Cancel')}
             </Button>
             <Button onClick={handleMergeAll} disabled={mergeBusy || (mergeDiffs !== null && mergeDiffs.length > 0)}>
-              {mergeBusy ? t('Merging…') : mergeDiffs !== null && mergeDiffs.length > 0 ? t('Cannot merge — fix the differences') : t('Merge')}
+              {mergeBusy ? t('Merging…') : mergeDiffs !== null && mergeDiffs.length > 0 ? t('Cannot merge - fix the differences') : t('Merge')}
             </Button>
           </>
         }

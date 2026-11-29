@@ -1171,7 +1171,7 @@ func ceilDiv(a, b int) int {
 
 // DeleteAllProxyPoolProxies removes the entire proxy pool in one operation:
 // every assignment is cleared and every proxy row is deleted. The caller is
-// expected to have confirmed with the user first — there is no undo.
+// expected to have confirmed with the user first - there is no undo.
 func DeleteAllProxyPoolProxies(c *gin.Context) {
 	var count int64
 	if err := model.DB.Model(&model.ProxyPoolProxy{}).Count(&count).Error; err != nil {

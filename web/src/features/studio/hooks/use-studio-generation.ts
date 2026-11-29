@@ -52,7 +52,7 @@ async function importVideoToIndexedDB(itemId: string, url: string): Promise<bool
       try {
         await api.delete('/api/media/file', { params: { url } })
       } catch {
-        // best effort — the file remains on the server but playback still works from IndexedDB
+        // best effort - the file remains on the server but playback still works from IndexedDB
       }
     }
     return true
@@ -95,7 +95,7 @@ type ImageParams = {
   size?: string
   quality?: string
   count?: number
-  /** Reference images attached by the user — they anchor the prompt rewrite. */
+  /** Reference images attached by the user - they anchor the prompt rewrite. */
   referenceImages?: string[]
   /** Effective cap for reference images (0 = disabled). */
   referenceCap?: number
@@ -114,11 +114,11 @@ type VideoParams = {
   imageUrl?: string
   startFrame?: string
   endFrame?: string
-  /** Image reference images (uploads) — capped by the model's rules. */
+  /** Image reference images (uploads) - capped by the model's rules. */
   referenceImages?: string[]
-  /** Audio reference clips — appended to the job's reference list after images. */
+  /** Audio reference clips - appended to the job's reference list after images. */
   audioReferences?: string[]
-  /** Video reference clips — appended after image and audio references. */
+  /** Video reference clips - appended after image and audio references. */
   videoReferences?: string[]
   /** Effective cap for image references from the model's option rules (0 = disabled). */
   referenceCap?: number
@@ -387,7 +387,7 @@ export function useStudioGeneration() {
         const remoteIds = new Set(remote.map((row) => row.item_id))
         setItems((prev) => {
           // Local items that were synced before but are absent from the server
-          // were deleted on another device — drop them here as well. Items
+          // were deleted on another device - drop them here as well. Items
           // never synced stay local.
           const doomed = prev.filter((item) => syncedIdsRef.current.has(item.id) && !remoteIds.has(item.id))
           for (const item of doomed) {
@@ -401,12 +401,12 @@ export function useStudioGeneration() {
           return mergeStudioItems(next, remote)
         })
       } catch {
-        // offline or endpoint unavailable — local history still works
+        // offline or endpoint unavailable - local history still works
       }
     })()
   }, [])
 
-  // Server-side quota sweeps dispatch this event with the removed URLs —
+  // Server-side quota sweeps dispatch this event with the removed URLs -
   // drop the matching local cards so the popup is consistent immediately.
   useEffect(() => {
     const handler = (event: Event) => {
@@ -454,13 +454,13 @@ export function useStudioGeneration() {
 
     pendingVideos.forEach((item) => {
       if (activePollingTasks.current.has(item.id)) return
-      // Items started in this tab are already tracked in controllersRef —
+      // Items started in this tab are already tracked in controllersRef -
       // their generation is in flight locally and a second poller would
       // fight the in-flight one over the progress value.
       if (controllersRef.current.has(item.id)) return
       activePollingTasks.current.add(item.id)
       // Stale items whose submit never reached the server would otherwise
-      // poll /api/task/self for 45 minutes — give them a clear error
+      // poll /api/task/self for 45 minutes - give them a clear error
       // immediately instead.
       const itemAgeMs = Date.now() - (item.createdAt ?? Date.now())
       if (!item.taskId && itemAgeMs > 2 * 60 * 60 * 1000) {
@@ -476,7 +476,7 @@ export function useStudioGeneration() {
         try {
           let currentTaskId = item.taskId
           if (!currentTaskId) {
-            // The task may take a long time to become visible — the network can
+            // The task may take a long time to become visible - the network can
             // be down for hours (airplane mode) and the submit may have
             // finished upstream while the id never reached this item. Keep the
             // card pending and watch for the task row instead of failing fast:
@@ -671,7 +671,7 @@ export function useStudioGeneration() {
 
       try {
         // The prompt optimization, web/image search and the reference upload
-        // wiring all happen server-side now — the browser only polls the
+        // wiring all happen server-side now - the browser only polls the
         // task. Cap the reference lists client-side too so we never POST
         // more than the model accepts; the server enforces the same caps.
         const referenceCap = Math.max(0, params.referenceCap ?? 5)
@@ -735,7 +735,7 @@ export function useStudioGeneration() {
 
   const stop = useCallback((id?: string) => {
     // Best-effort: ask the server to cancel the task if it never started.
-    // The endpoint only allows QUEUED (never admitted) tasks — jobs already
+    // The endpoint only allows QUEUED (never admitted) tasks - jobs already
     // running upstream return 409 and their result will still be stored,
     // which the caller sees as the final history item.
     const cancelTaskOnServer = (taskId?: string) => {

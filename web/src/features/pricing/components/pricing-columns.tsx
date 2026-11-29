@@ -379,7 +379,7 @@ export function usePricingColumns(
             (entry) => entry.field === 'cacheReadPrice'
           )
           if (!cacheEntry) {
-            return <span className='text-muted-foreground/30 text-xs'>—</span>
+            return <span className='text-muted-foreground/30 text-xs'>-</span>
           }
 
           return (
@@ -397,7 +397,7 @@ export function usePricingColumns(
         const isTokenBased = isTokenBasedModel(model)
 
         if (!isTokenBased || model.cache_ratio == null) {
-          return <span className='text-muted-foreground/30 text-xs'>—</span>
+          return <span className='text-muted-foreground/30 text-xs'>-</span>
         }
 
         const cachedPrice = stripTrailingZeros(
@@ -434,7 +434,7 @@ export function usePricingColumns(
       cell: ({ row }) => {
         const model = row.original
         if (!model.vendor_name) {
-          return <span className='text-muted-foreground/50 text-xs'>—</span>
+          return <span className='text-muted-foreground/50 text-xs'>-</span>
         }
         const vendorIcon = model.vendor_icon
           ? getLobeIcon(model.vendor_icon, 12)

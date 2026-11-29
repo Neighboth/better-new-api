@@ -178,6 +178,7 @@ export interface GuestTicketResponse {
   ticket: Ticket
   messages: TicketMessage[]
   is_typing?: boolean
+  tool_activity?: string
 }
 
 export async function createGuestTicket(data: {

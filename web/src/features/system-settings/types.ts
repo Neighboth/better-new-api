@@ -783,7 +783,7 @@ export type OperationsSettings = {
   // Discord Bot. These keys must be declared here as well: the options fetcher
   // only converts a stored value to its JavaScript type when the key exists in
   // the section defaults, so an undeclared boolean arrives as the string
-  // "false" — which is truthy and failed form validation.
+  // "false" - which is truthy and failed form validation.
   'discord_bot.enabled'?: boolean
   'discord_bot.token'?: string
   'discord_bot.bot_token'?: string

@@ -69,7 +69,7 @@ export function UptimeSparkline(props: UptimeSparklineProps) {
   if (props.series.length === 0) {
     return (
       <span className={cn('text-muted-foreground text-xs', props.className)}>
-        {props.emptyLabel ?? '—'}
+        {props.emptyLabel ?? '-'}
       </span>
     )
   }
@@ -149,7 +149,7 @@ export function UptimeSparkline(props: UptimeSparklineProps) {
               : getSuccessRateTextClass(overall)
           )}
         >
-          {measured.length === 0 ? '—' : `${overall.toFixed(1)}%`}
+          {measured.length === 0 ? '-' : `${overall.toFixed(1)}%`}
         </span>
       )}
     </div>
@@ -157,7 +157,7 @@ export function UptimeSparkline(props: UptimeSparklineProps) {
 }
 
 // ---------------------------------------------------------------------------
-// Uptime status row — sparkline + summary text + status icon
+// Uptime status row - sparkline + summary text + status icon
 // ---------------------------------------------------------------------------
 
 export function UptimeStatusRow(props: {
@@ -223,7 +223,7 @@ export function UptimeStatusRow(props: {
         )}
         <span className='text-muted-foreground hidden sm:inline'>
           {summary.days === 0
-            ? '—'
+            ? '-'
             : `${formatUptimePct(summary.uptime_pct)} ${t('overall')}`}
         </span>
       </div>

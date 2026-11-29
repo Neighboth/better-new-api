@@ -27,7 +27,7 @@ import (
 
 // ProxyPoolEvent is the audit log of the proxy pool, scoped per channel:
 // assignments, 429 cooldowns, proxy switches during 429 retries, auto-test
-// results and enable/disable transitions. Written fire-and-forget — a log
+// results and enable/disable transitions. Written fire-and-forget - a log
 // failure must never break a relay.
 type ProxyPoolEvent struct {
 	ID        int64  `json:"id" gorm:"primaryKey"`

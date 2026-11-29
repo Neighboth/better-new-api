@@ -83,12 +83,12 @@ export type DataTablePageProps<TData> = {
   columns: ColumnDef<TData, unknown>[]
 
   /**
-   * Initial loading state — renders {@link TableSkeleton} or mobile skeleton.
+   * Initial loading state - renders {@link TableSkeleton} or mobile skeleton.
    */
   isLoading?: boolean
 
   /**
-   * Refetch / background loading — dims the table without removing rows.
+   * Refetch / background loading - dims the table without removing rows.
    */
   isFetching?: boolean
 
@@ -108,12 +108,12 @@ export type DataTablePageProps<TData> = {
   emptyIcon?: React.ReactNode
 
   /**
-   * Empty-state extra content — e.g. a "Create" button below the message.
+   * Empty-state extra content - e.g. a "Create" button below the message.
    */
   emptyAction?: React.ReactNode
 
   /**
-   * Custom toolbar node — fully replaces the default {@link DataTableToolbar}.
+   * Custom toolbar node - fully replaces the default {@link DataTableToolbar}.
    * Useful for layouts like "primary buttons + toolbar" or feature-specific filter cards.
    * If provided, `toolbarProps` is ignored.
    */
@@ -126,13 +126,13 @@ export type DataTablePageProps<TData> = {
   toolbarProps?: DataTablePageToolbarProps<TData> | null
 
   /**
-   * Bulk action bar — typically a wrapped {@link DataTableBulkActions} component.
+   * Bulk action bar - typically a wrapped {@link DataTableBulkActions} component.
    * Rendered only on desktop (mobile selection is uncommon).
    */
   bulkActions?: React.ReactNode
 
   /**
-   * Custom mobile list node — fully replaces the default {@link MobileCardList}.
+   * Custom mobile list node - fully replaces the default {@link MobileCardList}.
    */
   mobile?: React.ReactNode
 
@@ -146,13 +146,13 @@ export type DataTablePageProps<TData> = {
   }
 
   /**
-   * Disable the mobile-specific layout entirely — always renders desktop table.
+   * Disable the mobile-specific layout entirely - always renders desktop table.
    * Useful for pages where the table is read-only and short.
    */
   hideMobile?: boolean
 
   /**
-   * Row className resolver — applied to both desktop `TableRow` and mobile card.
+   * Row className resolver - applied to both desktop `TableRow` and mobile card.
    * Composes with the default `data-state="selected"` styling on desktop.
    * The `ctx.isMobile` flag is provided so consumers can return the
    * appropriate variant (e.g. `DISABLED_ROW_DESKTOP` vs `DISABLED_ROW_MOBILE`)
@@ -164,7 +164,7 @@ export type DataTablePageProps<TData> = {
   ) => string | undefined
 
   /**
-   * Custom desktop row renderer — replaces the default `<TableRow>`/`<TableCell>` mapping.
+   * Custom desktop row renderer - replaces the default `<TableRow>`/`<TableCell>` mapping.
    * Use for expanded rows, aggregate rows, click-on-row navigation, etc.
    */
   renderRow?: (

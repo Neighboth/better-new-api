@@ -1191,7 +1191,7 @@ export function FineTuningSettingsSection({
                                 ? t('Expired')
                                 : job.expires_at
                                   ? formatTimestamp(job.expires_at)
-                                  : '—'}
+                                  : '-'}
                             </TableCell>
                             <TableCell className='text-right'>
                               <div className='flex items-center justify-end gap-1'>

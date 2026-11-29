@@ -184,11 +184,11 @@ func enforceStudioVideoRules(c *gin.Context, req *relaycommon.TaskSubmitReq) boo
 			return denyStudioRequest(c, "Model %s does not support video editing.", m.Model)
 		}
 		if !hasStudioEditSource(req) {
-			return denyStudioRequest(c, "Model %s edits an input video — attach one first.", m.Model)
+			return denyStudioRequest(c, "Model %s edits an input video - attach one first.", m.Model)
 		}
 	}
 	if m.EditMode == "only" && !hasStudioEditSource(req) {
-		return denyStudioRequest(c, "Model %s edits an input video — attach one before generating.", m.Model)
+		return denyStudioRequest(c, "Model %s edits an input video - attach one before generating.", m.Model)
 	}
 	return true
 }

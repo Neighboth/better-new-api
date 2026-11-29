@@ -376,7 +376,7 @@ export function PaymentMethodsVisualEditor({
                       </span>
                     </div>
                   ) : (
-                    <span className='text-muted-foreground text-sm'>—</span>
+                    <span className='text-muted-foreground text-sm'>-</span>
                   )
                 },
               },
@@ -389,7 +389,7 @@ export function PaymentMethodsVisualEditor({
                       {method.min_topup}
                     </span>
                   ) : (
-                    <span className='text-muted-foreground text-sm'>—</span>
+                    <span className='text-muted-foreground text-sm'>-</span>
                   ),
               },
               {
@@ -477,7 +477,7 @@ export function PaymentMethodsVisualEditor({
                           </span>
                         </div>
                       ) : (
-                        <span className='text-muted-foreground text-xs'>—</span>
+                        <span className='text-muted-foreground text-xs'>-</span>
                       )}
                     </div>
                     {method.min_topup && (

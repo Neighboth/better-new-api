@@ -536,7 +536,7 @@ export function HfModelPickerDialog({
                       <div className='text-xs text-muted-foreground font-medium'>
                         {t('File Size')}:{' '}
                         <strong className='text-foreground'>
-                          {file.size ? `${file.size_gb} GB` : '—'}
+                          {file.size ? `${file.size_gb} GB` : '-'}
                         </strong>
                       </div>
 

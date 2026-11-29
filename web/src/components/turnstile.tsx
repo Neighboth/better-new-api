@@ -97,7 +97,7 @@ export function Turnstile({
     const existing = document.querySelector(`#${scriptId}`)
     if (existing) {
       // Tag exists from an earlier mount: listen for completion, but never
-      // wait forever — on timeout drop the dead tag so a retry re-injects.
+      // wait forever - on timeout drop the dead tag so a retry re-injects.
       const giveUp = () => {
         window.clearInterval(pollTimer)
         existing.remove()

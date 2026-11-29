@@ -54,7 +54,7 @@ const PAGE_SIZE = 15
 export function UtmCampaignsSection() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const { copy } = useCopyToClipboard()
+  const { copyToClipboard } = useCopyToClipboard()
 
   const [baseUrl, setBaseUrl] = useState(() =>
     typeof window !== 'undefined' ? window.location.origin : ''
@@ -151,10 +151,9 @@ export function UtmCampaignsSection() {
 
   const handleCopyUrl = async () => {
     if (!generatedUrl) return
-    const ok = await copy(generatedUrl, {
-      successMessage: t('Campaign URL copied'),
-    })
+    const ok = await copyToClipboard(generatedUrl)
     if (ok) {
+      toast.success(t('Campaign URL copied'))
       setCopiedUrl(true)
       window.setTimeout(() => setCopiedUrl(false), 1500)
     }

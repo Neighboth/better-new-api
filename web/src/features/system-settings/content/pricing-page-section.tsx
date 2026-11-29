@@ -255,7 +255,7 @@ export function PricingPageSection({ config }: PricingPageSectionProps) {
                   }))
                 }
                 placeholder={t(
-                  'Pay-as-you-go API access\nAccess to standard models and playground'
+                  'One feature per line, e.g. Pay-as-you-go API access'
                 )}
               />
             </div>

@@ -91,8 +91,8 @@ func (c *ClaudeSettings) GetDefaultMaxTokens(model string) int {
 }
 
 // ValidateClaudeDefaultMaxTokens validates the JSON persisted by the option
-// API. Zero stays allowed — the current Messages API accepts max_tokens: 0 as
-// cache pre-warming — but negative values are rejected because they would
+// API. Zero stays allowed - the current Messages API accepts max_tokens: 0 as
+// cache pre-warming - but negative values are rejected because they would
 // wrap into huge unsigned values during request conversion.
 func ValidateClaudeDefaultMaxTokens(value string) error {
 	var settings map[string]int

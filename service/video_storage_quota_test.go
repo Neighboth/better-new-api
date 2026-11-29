@@ -70,7 +70,7 @@ func TestStoreVideoFromURLSkipsStorageWhenQuotaExhausted(t *testing.T) {
 }
 
 // Under quota, an invalid (SSRF-blocked) URL produces a fetch error rather
-// than the quota sentinel — proving the quota gate lets valid requests through.
+// than the quota sentinel - proving the quota gate lets valid requests through.
 func TestStoreVideoFromURLUnderQuotaAttemptsStore(t *testing.T) {
 	truncate(t)
 	seedUserWithRole(t, 4, common.RoleCommonUser)

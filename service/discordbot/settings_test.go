@@ -257,7 +257,7 @@ func TestDescribeHelpers(t *testing.T) {
 }
 
 func TestMaskSecretNeverLeaksFullValue(t *testing.T) {
-	assert.Equal(t, "—", maskSecret(""))
+	assert.Equal(t, "-", maskSecret(""))
 	assert.Equal(t, "••••", maskSecret("abcd"))
 	masked := maskSecret("super-secret-bot-token")
 	assert.NotContains(t, masked, "secret")

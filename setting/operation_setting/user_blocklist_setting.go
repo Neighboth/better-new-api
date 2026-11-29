@@ -8,7 +8,7 @@ import "github.com/QuantumNous/new-api/setting/config"
 // The blocklists themselves live in the profile settings of every user
 // (`setting.blocked_channels` / `setting.blocked_models`). The relay reads them
 // while it selects a channel and while it walks the fallback chain, so a
-// blocked channel is never tried — not even as a fallback — for that user.
+// blocked channel is never tried - not even as a fallback - for that user.
 type UserBlocklistSetting struct {
 	// Enabled turns the whole feature on or off for the installation.
 	Enabled bool `json:"enabled"`

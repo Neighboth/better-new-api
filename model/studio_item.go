@@ -16,7 +16,7 @@ import (
 // generation details (plan, settings) so they render on any device.
 //
 // The payload is the StudioItem JSON the client sends. It is capped server-side
-// and must never embed media bytes — blob references point at /uploads/... URLs
+// and must never embed media bytes - blob references point at /uploads/... URLs
 // or at browser-local IndexedDB entries instead.
 type StudioItem struct {
 	ID        int64  `json:"id" gorm:"primaryKey;autoIncrement"`
@@ -46,7 +46,7 @@ func ListStudioItems(userId int, limit int) ([]StudioItem, error) {
 // The client's payload is the source of truth for what it knows; the
 // server-side optimizer facts (optimizedPrompt, merged references and
 // negativePrompt in `details`, plus the taskId) are preserved when the client
-// did not carry them — the client never sees the optimizer's merged output.
+// did not carry them - the client never sees the optimizer's merged output.
 func UpsertStudioItem(userId int, itemId, payload string, now int64) error {
 	return DB.Transaction(func(tx *gorm.DB) error {
 		var item StudioItem
@@ -90,7 +90,7 @@ func mergeStudioPayloadPreservingServerFacts(stored, incoming string) (string, e
 	if len(incomingMap) == 0 {
 		return stored, nil
 	}
-	// taskId — the client learns it from submit/resume callbacks, but the
+	// taskId - the client learns it from submit/resume callbacks, but the
 	// server writes it down at submission time; prefer whichever is present,
 	// falling back to the stored one.
 	if _, ok := incomingMap["taskId"]; !ok {
@@ -98,7 +98,7 @@ func mergeStudioPayloadPreservingServerFacts(stored, incoming string) (string, e
 			incomingMap["taskId"] = taskId
 		}
 	}
-	// details — the client never carries the optimizer's output (it only
+	// details - the client never carries the optimizer's output (it only
 	// knows the user's raw brief and locally uploaded references): keep the
 	// server-known optimizer facts, never resurrect referenceImages the user
 	// may have pruned deliberately.
@@ -131,7 +131,7 @@ func mergeStudioPayloadPreservingServerFacts(stored, incoming string) (string, e
 }
 
 // OverlayStudioItem merges the server-side facts of a generation into the
-// studio_items row for the user — used when the prompt optimizer and the task
+// studio_items row for the user - used when the prompt optimizer and the task
 // submission run entirely server-side. It preserves the client's own fields
 // (prompt, settings, localOnly, createdAt, urls) and fills in what the server
 // knows: the task id, the optimized prompt, and the merged reference images.
@@ -151,7 +151,7 @@ func OverlayStudioItem(userId int, itemId string, overlay StudioItemOverlay, now
 				_ = common.UnmarshalJsonStr(row.Payload, &payload)
 			}
 		}
-		// Base fields the client owns — never invent them on the server side
+		// Base fields the client owns - never invent them on the server side
 		// when they are missing (the client supplies its own on first sync).
 		if _, ok := payload["id"]; !ok {
 			payload["id"] = itemId
@@ -201,7 +201,7 @@ func OverlayStudioItem(userId int, itemId string, overlay StudioItemOverlay, now
 		if len(overlay.References) > 0 {
 			kept := make([]string, 0, len(overlay.References))
 			for _, ref := range overlay.References {
-				// data: URLs are enormous — never persist media bytes in the
+				// data: URLs are enormous - never persist media bytes in the
 				// payload (same rule as the client's own sync).
 				if strings.HasPrefix(ref, "data:") {
 					continue

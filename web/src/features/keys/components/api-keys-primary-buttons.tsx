@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { Check, ChevronDown, Copy, Globe, Plus } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
 import {
@@ -44,7 +45,7 @@ export function ApiKeysPrimaryButtons() {
   const { setOpen } = useApiKeys()
   const { status } = useStatus()
   const { items: apiInfoItems } = useApiInfo()
-  const { copy } = useCopyToClipboard()
+  const { copyToClipboard } = useCopyToClipboard()
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
 
   const addresses = useMemo<AddressEntry[]>(() => {
@@ -71,7 +72,7 @@ export function ApiKeysPrimaryButtons() {
       if (!url || seen.has(url.toLowerCase())) return
       seen.add(url.toLowerCase())
       entries.push({
-        key: `api-info-${item.id ?? index}`,
+        key: `api-info-${index}`,
         label: item.route?.trim() || t('API Address'),
         url,
         description: item.description?.trim() || undefined,
@@ -82,10 +83,9 @@ export function ApiKeysPrimaryButtons() {
   }, [apiInfoItems, status?.server_address, t])
 
   const handleCopy = async (entry: AddressEntry) => {
-    const ok = await copy(entry.url, {
-      successMessage: t('API address copied'),
-    })
+    const ok = await copyToClipboard(entry.url)
     if (ok) {
+      toast.success(t('API address copied'))
       setCopiedKey(entry.key)
       window.setTimeout(() => {
         setCopiedKey((current) => (current === entry.key ? null : current))

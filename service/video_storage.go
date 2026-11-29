@@ -28,7 +28,7 @@ const (
 
 // ErrVideoStorageQuotaExceeded is returned by StoreVideoFromURL when the user
 // is over their per-user video storage cap. The caller records the upstream
-// URL instead — the frontend imports the video into the browser's IndexedDB,
+// URL instead - the frontend imports the video into the browser's IndexedDB,
 // and generation is never blocked by a full storage bucket.
 var ErrVideoStorageQuotaExceeded = errors.New("video storage quota exceeded")
 
@@ -54,7 +54,7 @@ func VideoStorageStats(userID int) (used int64, limit int64, count int64, err er
 
 // CheckVideoStorageQuota reports whether the user already sits on their storage
 // limit. Admins are exempt. Kept for callers that want the current state;
-// generation is never blocked by this now — the store path simply skips
+// generation is never blocked by this now - the store path simply skips
 // server-side storage and the frontend falls back to IndexedDB.
 func CheckVideoStorageQuota(userID int) *types.NewAPIError {
 	if model.IsAdmin(userID) {
@@ -94,7 +94,7 @@ func IsVideoStorageQuotaExhausted(userID int) bool {
 // StoreVideoFromURL downloads an upstream media URL to local disk and records it
 // against the user's quota. Returns the local public URL. When the user is on or
 // over their quota the store is skipped and ErrVideoStorageQuotaExceeded is
-// returned so the caller keeps the upstream URL instead — generation itself is
+// returned so the caller keeps the upstream URL instead - generation itself is
 // never blocked.
 func StoreVideoFromURL(ctx context.Context, userID int, taskID string, upstreamURL string, kind string) (string, error) {
 	if userID <= 0 || upstreamURL == "" {
@@ -179,7 +179,7 @@ func StoreVideoFromURL(ctx context.Context, userID int, taskID string, upstreamU
 
 // WouldDeleteAllError is returned when freeing minBytes would delete the
 // caller's entire stored library. The caller must confirm with the user
-// (allowAll) before proceeding — the sweep must never wipe everything
+// (allowAll) before proceeding - the sweep must never wipe everything
 // silently.
 type WouldDeleteAllError struct {
 	TotalBytes int64
@@ -194,10 +194,10 @@ func (e *WouldDeleteAllError) Error() string {
 // minBytes are freed (or none remain). It returns freed bytes, delete count and
 // the public URLs of every removed file so callers can purge matching studio
 // items from their lists. The stored video_assets rows and the studio_items rows
-// referencing the same file are removed together — storage, history and the
+// referencing the same file are removed together - storage, history and the
 // popup can never disagree again.
 //
-// It refuses to wipe the entire library unless allowAll is set — the caller is
+// It refuses to wipe the entire library unless allowAll is set - the caller is
 // expected to confirm with the user first (see WouldDeleteAllError).
 func DeleteOldestVideoAssets(userID int, minBytes int64, allowAll bool) (freed int64, deleted int, deletedURLs []string, err error) {
 	if minBytes <= 0 {
@@ -223,7 +223,7 @@ func DeleteOldestVideoAssets(userID int, minBytes int64, allowAll bool) (freed i
 			Order("expires_at ASC, id ASC").
 			First(&asset).Error
 		if err != nil {
-			// Nothing left to delete — report what was already removed.
+			// Nothing left to delete - report what was already removed.
 			return freed, deleted, deletedURLs, nil
 		}
 		// storedAssetLocation resolves a stored asset to disk path and public URL.
@@ -231,7 +231,7 @@ func DeleteOldestVideoAssets(userID int, minBytes int64, allowAll bool) (freed i
 		fileName := asset.FileName
 		if removeErr := removeStoredAssetFile(userID, asset); removeErr != nil {
 			// Do not mark the row deleted or bill the user for space that is
-			// still occupied — surface the failure instead.
+			// still occupied - surface the failure instead.
 			return freed, deleted, deletedURLs, fmt.Errorf("failed to delete the stored video %s: %w", fileName, removeErr)
 		}
 		if selectorErr := removeStudioItemsForFile(userID, fileName); selectorErr != nil {

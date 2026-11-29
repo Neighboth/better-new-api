@@ -536,7 +536,7 @@ func GetUserById(id int, selectAll bool) (*User, error) {
 }
 
 // generateUniqueAffCode issues a unique affiliate (invite) code. Existing
-// four-character codes are untouched and keep working — they were issued
+// four-character codes are untouched and keep working - they were issued
 // in the past and the admin asked that none of them break. New codes use
 // twelve characters from the same alphanumeric alphabet; on the extremely
 // unlikely event that even a 12-char candidate is taken, the generator

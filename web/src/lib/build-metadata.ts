@@ -27,11 +27,11 @@ For commercial licensing, please contact support@quantumnous.com
  * keeps it observable when one of them is stripped (CSP blocking inline
  * scripts, third-party DOM rewriters, storage disabled in private mode, …):
  *
- *   - `window.__APP_BUILD__`                   — global runtime descriptor
+ *   - `window.__APP_BUILD__`                   - global runtime descriptor
  *   - `<html data-build-rev>` / `data-app-channel`
- *   - `<meta name="build-id" content="…">`     — head metadata
- *   - `:root { --app-build-rev: '…' }`         — CSS custom property
- *   - `localStorage['app:rev']`                — cache-key derivation
+ *   - `<meta name="build-id" content="…">`     - head metadata
+ *   - `:root { --app-build-rev: '…' }`         - CSS custom property
+ *   - `localStorage['app:rev']`                - cache-key derivation
  *
  * Read by `getBuildRevision()` and surfaced in support bundles.
  */
@@ -82,7 +82,7 @@ function computeBuildRevision(): string {
 let installed = false
 
 /**
- * Apply build-metadata to the document. Safe to call multiple times — the
+ * Apply build-metadata to the document. Safe to call multiple times - the
  * second invocation is a no-op.
  */
 export function installBuildMetadata(): void {

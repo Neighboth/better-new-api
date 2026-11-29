@@ -78,7 +78,7 @@ type ThemeCustomizationContextType = {
 
 // Fallback used when a consumer renders outside the provider (e.g. an error
 // route mounted before providers are ready, or stale HMR boundaries). Keeping
-// it permissive prevents the whole tree from crashing — the UI just behaves
+// it permissive prevents the whole tree from crashing - the UI just behaves
 // like the defaults until the real provider re-mounts.
 const FALLBACK_CONTEXT: ThemeCustomizationContextType = {
   defaults: DEFAULT_THEME_CUSTOMIZATION,

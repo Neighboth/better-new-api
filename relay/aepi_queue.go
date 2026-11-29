@@ -10,7 +10,7 @@
 // submit with 429 (or 5xx / no response at all) after every inline retry is
 // exhausted, the submission is parked as QUEUED and retried by the dispatcher
 // for up to fifteen minutes. If the storm outlasts the window the task is marked
-// FAILURE with a clear reason instead of an opaque upstream error — the user
+// FAILURE with a clear reason instead of an opaque upstream error - the user
 // is never surprised by a task that disappears, and billing is never leaked
 // (the pre-consumption is refunded, and the admission replay bills fresh).
 //
@@ -18,7 +18,7 @@
 // in-flight count is read from the shared task table, so several nodes do not
 // admit the same task twice. A node that over-admits by a race window only
 // wastes one admission attempt, which the upstream then 429s back into the
-// queue — the five-minute window absorbs it.
+// queue - the five-minute window absorbs it.
 package relay
 
 import (
@@ -168,15 +168,15 @@ func queuedVideoResponse(publicTaskID string, now int64, modelName string) *rela
 
 // EnqueueAepiRelay parks the submission as a QUEUED task when the ten
 // concurrent upstream slots are exhausted. It returns (video, nil) when the
-// submission was enqueued — the caller should respond with HTTP 202 and
+// submission was enqueued - the caller should respond with HTTP 202 and
 // return. It returns (nil, nil) when a slot is free, the model is not
-// Aepi-limited, or the body cannot be replayed — the caller proceeds inline as
+// Aepi-limited, or the body cannot be replayed - the caller proceeds inline as
 // usual. On failure it returns a task error the caller should surface.
 func EnqueueAepiRelay(c *gin.Context, relayInfo *relaycommon.RelayInfo) (*relaydto.OpenAIVideo, *dto.TaskError) {
 	if !IsAepiConcurrentLimitedModel(relayInfo.OriginModelName) {
 		return nil, nil
 	}
-	// The admission replay already claimed a slot for this placeholder — it
+	// The admission replay already claimed a slot for this placeholder - it
 	// holds the slot. Never park it again.
 	if forced, ok := c.Get("aepi_queued_task_force_public"); ok && forced != nil {
 		return nil, nil
@@ -271,7 +271,7 @@ func TryParkAepiUpstreamFailure(c *gin.Context, relayInfo *relaycommon.RelayInfo
 			})
 		if res.RowsAffected != 1 {
 			// Someone else moved the row (multi-node); do not touch it. The
-			// losing node simply stops here — the shared DB decides.
+			// losing node simply stops here - the shared DB decides.
 			common.SysError(fmt.Sprintf("aepi queue: failed to re-queue %s (stale claim)", forced))
 			return nil
 		}
@@ -304,7 +304,7 @@ func TryParkAepiUpstreamFailure(c *gin.Context, relayInfo *relaycommon.RelayInfo
 
 // failExpiredQueuedAepiTasks marks QUEUED rows whose retry window has closed as
 // FAILURE, and Aepi rows stuck IN_PROGRESS for two hours (a node died mid-admission
-// — or the dispatcher crashed before recording the outcome) as FAILURE too, so a
+// - or the dispatcher crashed before recording the outcome) as FAILURE too, so a
 // leaked claim can never consume one of the ten upstream slots forever.
 func failExpiredQueuedAepiTasks(now int64) int {
 	if now <= 0 {
@@ -356,7 +356,7 @@ func failExpiredQueuedAepiTasks(now int64) int {
 		row := &stale[i]
 		// A row with an upstream task id is a real job the poller still owns.
 		// Only a placeholder that never reached the upstream after the claim
-		// (the admitting node died) is orphaned — fail it so the slot frees.
+		// (the admitting node died) is orphaned - fail it so the slot frees.
 		if row.PrivateData.UpstreamTaskID != "" {
 			continue
 		}

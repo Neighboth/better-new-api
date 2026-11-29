@@ -46,7 +46,7 @@ const ROOT_VIEW_KEY = '__root'
  *     · `useSidebarConfig` (admin `sidebar_modules` configuration).
  *
  * Nested views are intentionally NOT passed through `useSidebarConfig`
- * — those filters target known dashboard URLs only, and gating is
+ * - those filters target known dashboard URLs only, and gating is
  * already enforced at the route level (`beforeLoad` redirects).
  */
 export function useSidebarView(): ResolvedSidebarView {

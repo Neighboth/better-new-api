@@ -94,7 +94,7 @@ func cleanColabErrorBody(code int, raw []byte) string {
 	lower := strings.ToLower(msg)
 	if strings.HasPrefix(lower, "<!doctype html") || strings.HasPrefix(lower, "<html") {
 		if code == http.StatusBadRequest {
-			return "bad request — requested accelerator or machine shape is not available for this Colab account"
+			return "bad request - requested accelerator or machine shape is not available for this Colab account"
 		}
 		return fmt.Sprintf("HTTP %d error from Google Colab", code)
 	}

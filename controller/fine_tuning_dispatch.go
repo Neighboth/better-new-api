@@ -816,7 +816,7 @@ else:
 				}
 			} else {
 				// If HTTP callbacks or 25s background heartbeats updated the job within the last 90s,
-				// the training process is definitely still alive — NEVER falsely kill or failover!
+				// the training process is definitely still alive - NEVER falsely kill or failover!
 				if fresh != nil && time.Now().Unix()-fresh.UpdatedAt < 90 {
 					consecutiveReadFailures = 0
 				} else {

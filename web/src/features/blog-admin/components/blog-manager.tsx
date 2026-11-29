@@ -420,7 +420,7 @@ export function BlogManager() {
     setAiGenerating(true)
     const trimmed = prompt.trim()
 
-    // Phase 1 — ask the model to design its own research plan. The model
+    // Phase 1 - ask the model to design its own research plan. The model
     // chooses how many queries to run and which angles to cover; the harness
     // only enforces a hard cap so the research cannot run away.
     const year = new Date().getFullYear()
@@ -458,7 +458,7 @@ export function BlogManager() {
     }
     queries = queries.slice(0, 3)
 
-    // Phase 2 — search queries and gather candidate URLs.
+    // Phase 2 - search queries and gather candidate URLs.
     const candidates: Array<{ title: string; url: string; content: string }> = []
     const seen = new Set<string>()
     for (const query of queries) {
@@ -481,7 +481,7 @@ export function BlogManager() {
       }
     }
 
-    // Phase 3 — fetch qualifying pages concurrently with 6s timeout, capped at 4 pages.
+    // Phase 3 - fetch qualifying pages concurrently with 6s timeout, capped at 4 pages.
     const MAX_FETCH = 4
     const selectedHits = candidates.slice(0, MAX_FETCH)
     const pages: Array<{ title: string; url: string; markdown: string }> = []
@@ -512,7 +512,7 @@ export function BlogManager() {
       }
     }
 
-    // Phase 4 — compile the digest that every step of the draft receives.
+    // Phase 4 - compile the digest that every step of the draft receives.
     setAiGenerating(false)
     if (pages.length === 0) return ''
     const digest = pages

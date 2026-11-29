@@ -179,7 +179,7 @@ export const STATIC_I18N_KEYS = [
   'Enter quota in tokens',
   'Enter quota in {{currency}}',
 
-  // Setup wizard — steps
+  // Setup wizard - steps
   'Database check',
   'Verify your database connection',
   'Create credentials for the root user',
@@ -187,14 +187,14 @@ export const STATIC_I18N_KEYS = [
   'Review & initialize',
   'Confirm settings and finish setup',
 
-  // Setup wizard — database step
+  // Setup wizard - database step
   'SQLite stores all data in a single file. Make sure that file is persisted when running in containers.',
   'MySQL is a production-ready relational database. Keep your credentials secure.',
   'PostgreSQL offers advanced reliability and data integrity for production workloads.',
   'Custom database driver detected.',
   'The setup wizard will use this database during initialization.',
 
-  // Setup wizard — usage mode step
+  // Setup wizard - usage mode step
   'External operations',
   'Serve multiple users or teams with billing and quota control.',
   'Personal use',
@@ -202,7 +202,7 @@ export const STATIC_I18N_KEYS = [
   'Demo site',
   'Showcase core capabilities with demo credentials and limited access.',
 
-  // Setup wizard — complete step
+  // Setup wizard - complete step
   'External operations mode',
   'Personal use mode',
   'Demo site mode',

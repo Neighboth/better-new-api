@@ -237,7 +237,7 @@ function filterNavItems(
  * Filter sidebar navigation groups by the admin sidebar_modules config
  * (status.SidebarModulesAdmin). It is the only layer: it falls back to
  * DEFAULT_SIDEBAR_MODULES when empty/invalid, and disabling an entry there
- * hides it for everyone — users cannot restore it.
+ * hides it for everyone - users cannot restore it.
  */
 export function useSidebarConfig(navGroups: NavGroup[]): NavGroup[] {
   const { status } = useStatus()

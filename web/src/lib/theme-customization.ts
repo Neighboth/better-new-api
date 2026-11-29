@@ -87,13 +87,13 @@ export type ContentLayout = 'full' | 'centered'
 /**
  * Font axis for the theme.
  *
- * - `default` — resolve at runtime from the active preset
+ * - `default` - resolve at runtime from the active preset
  *   (see `PRESET_DEFAULT_FONT`). The shipped `default` and `anthropic`
  *   presets resolve to serif; other named color presets fall back to
  *   sans unless they list a different choice. Mirrors how
  *   `radius: 'default'` defers to a per-preset hint.
- * - `sans` — humanist sans (Public Sans), the project's UI fallback.
- * - `serif` — editorial serif (Lora + CJK fallbacks), the project's
+ * - `sans` - humanist sans (Public Sans), the project's UI fallback.
+ * - `serif` - editorial serif (Lora + CJK fallbacks), the project's
  *   "soul" typography. Inherits across the whole UI; monospace contexts
  *   keep their own family via Tailwind preflight and `.font-mono`.
  */

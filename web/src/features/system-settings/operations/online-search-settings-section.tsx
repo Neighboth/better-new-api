@@ -279,7 +279,7 @@ export function OnlineSearchSettingsSection({
                 <Label>{t('Studio')}</Label>
                 <SettingsDescription>
                   {t(
-                    'Lets the Studio prompt optimizer search the web and the image index before writing the scene. The assistant can look up unknown brands, characters and objects, and attach found images as reference images automatically — great for subjects the model does not know yet.'
+                    'Lets the Studio prompt optimizer search the web and the image index before writing the scene. The assistant can look up unknown brands, characters and objects, and attach found images as reference images automatically - great for subjects the model does not know yet.'
                   )}
                 </SettingsDescription>
               </SettingsSwitchContent>

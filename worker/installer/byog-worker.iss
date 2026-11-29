@@ -1406,17 +1406,11 @@ begin
 
   if CurUninstallStep = usPostUninstall then
   begin
-    DeleteFile(ExpandConstant('{commonprograms}\PixRouter BYOG Worker.lnk'));
     DeleteFile(ExpandConstant('{commonprograms}\BYOG Worker.lnk'));
-    DeleteFile(ExpandConstant('{commondesktop}\PixRouter BYOG Worker.lnk'));
     DeleteFile(ExpandConstant('{commondesktop}\BYOG Worker.lnk'));
-    DeleteFile(ExpandConstant('{userprograms}\PixRouter BYOG Worker.lnk'));
     DeleteFile(ExpandConstant('{userprograms}\BYOG Worker.lnk'));
-    DeleteFile(ExpandConstant('{userdesktop}\PixRouter BYOG Worker.lnk'));
     DeleteFile(ExpandConstant('{userdesktop}\BYOG Worker.lnk'));
-    RegDeleteValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', 'PixRouter BYOG Worker');
     RegDeleteValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', 'BYOG Worker');
-    RegDeleteValue(HKEY_LOCAL_MACHINE, 'Software\Microsoft\Windows\CurrentVersion\Run', 'PixRouter BYOG Worker');
     RegDeleteValue(HKEY_LOCAL_MACHINE, 'Software\Microsoft\Windows\CurrentVersion\Run', 'BYOG Worker');
     RegDeleteKeyIncludingSubkeys(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\BYOGWorker');
     RegDeleteKeyIncludingSubkeys(HKEY_LOCAL_MACHINE, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\BYOGWorker');
@@ -1424,7 +1418,6 @@ begin
     // Purge {app} directory completely
     DelTree(ExpandConstant('{app}'), True, True, True);
     DelTree(ExpandConstant('{%USERPROFILE}\.byog'), True, True, True);
-    DelTree(ExpandConstant('{localappdata}\Programs\PixRouter BYOG Worker'), True, True, True);
     DelTree(ExpandConstant('{localappdata}\Programs\BYOG Worker'), True, True, True);
     if BrandSystemName <> '' then
       DelTree(ExpandConstant('{localappdata}\Programs\' + BrandSystemName + ' BYOG Worker'), True, True, True);
@@ -1433,9 +1426,6 @@ begin
     for I := Ord('C') to Ord('Z') do
     begin
       DriveChar := Chr(I);
-      DrivePath := DriveChar + ':\PixRouter BYOG Models';
-      if DirExists(DrivePath) then
-        DelTree(DrivePath, True, True, True);
       DrivePath := DriveChar + ':\BYOG Models';
       if DirExists(DrivePath) then
         DelTree(DrivePath, True, True, True);

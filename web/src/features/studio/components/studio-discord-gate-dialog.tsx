@@ -341,8 +341,8 @@ export function StudioDiscordGateDialog({
               <Loader2 className='size-3.5 shrink-0 animate-spin' />
               <span>
                 {discordLinked
-                  ? t('Waiting for you to join the Discord server — checking every second...')
-                  : t('Waiting for Discord account connection — checking every second...')}
+                  ? t('Waiting for you to join the Discord server - checking every second...')
+                  : t('Waiting for Discord account connection - checking every second...')}
               </span>
             </div>
           )}

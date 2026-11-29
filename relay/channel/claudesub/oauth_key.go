@@ -195,7 +195,7 @@ func persistClaudeSubKey(channelID int, k *ClaudeSubKey) {
 // When a refresh succeeds, the updated credential is persisted back to the
 // channel row and the fresh credential JSON is returned so the caller can
 // update its context. It never fails a manual token just because the token
-// expired — a 401 will tell the admin to rotate it.
+// expired - a 401 will tell the admin to rotate it.
 func EnsureValidToken(channelID int, rawKey string) (token string, newRaw string, err error) {
 	key := ParseClaudeSubKey(rawKey)
 	if strings.TrimSpace(key.AccessToken) == "" && !key.IsRefreshable() {

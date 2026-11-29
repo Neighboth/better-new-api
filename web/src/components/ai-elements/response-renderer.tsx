@@ -114,7 +114,7 @@ function renderNode(
     return renderList(node, key, options)
   }
 
-  // Skip list: code / math / html / image — no fade wrapping, offset not advanced
+  // Skip list: code / math / html / image - no fade wrapping, offset not advanced
   if (isCodeBlockNode(node)) {
     return renderCodeBlock(node, key)
   }

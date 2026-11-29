@@ -70,7 +70,7 @@ function normalizeOptionValue(raw: string | boolean | number): string {
  *
  * The settings cards read their values from the `system-options` query, so a
  * save that only invalidates the query leaves the page showing the previous
- * response until the request comes back — the switch visually flipped back
+ * response until the request comes back - the switch visually flipped back
  * ("the save bounces"). Updating the cache first makes the saved value the
  * visible one immediately, and the refetch then confirms it.
  */

@@ -30,7 +30,7 @@ type cleanEmailSpec struct {
 
 // buildCleanEmailHTML renders a minimal, modern, anti-spam responsive HTML email
 // matching the clean solid-indigo card layout (periwinkle outer canvas, solid
-// #4D62E5 header with site name only — no header icon, no avatar, no social
+// #4D62E5 header with site name only - no header icon, no avatar, no social
 // icons, no gradients, no emojis, clean high-contrast typography).
 func buildCleanEmailHTML(spec cleanEmailSpec) string {
 	var b strings.Builder
@@ -225,7 +225,7 @@ func buildAllDefaultEmailTemplates() map[string]map[string]EmailTemplate {
 					Title:    "{{system_name}} - Destek Yanıtı",
 					Greeting: "Merhaba,",
 					Paragraphs: []string{
-						"<strong>#{{ticket_id}} — {{ticket_title}}</strong> numaralı destek talebinize yeni bir yanıt eklendi:",
+						"<strong>#{{ticket_id}} - {{ticket_title}}</strong> numaralı destek talebinize yeni bir yanıt eklendi:",
 					},
 					Details: [][2]string{
 						{"Yanıt", "{{reply_message}}"},
@@ -386,7 +386,7 @@ func buildAllDefaultEmailTemplates() map[string]map[string]EmailTemplate {
 					Title:    "{{system_name}} - Ticket Reply",
 					Greeting: "Hi,",
 					Paragraphs: []string{
-						"Our team posted a new reply to your support ticket <strong>#{{ticket_id}} — {{ticket_title}}</strong>:",
+						"Our team posted a new reply to your support ticket <strong>#{{ticket_id}} - {{ticket_title}}</strong>:",
 					},
 					Details: [][2]string{
 						{"Reply", "{{reply_message}}"},
@@ -547,7 +547,7 @@ func buildAllDefaultEmailTemplates() map[string]map[string]EmailTemplate {
 					Title:    "{{system_name}} - 工单回复",
 					Greeting: "您好，",
 					Paragraphs: []string{
-						"您的工单 <strong>#{{ticket_id}} — {{ticket_title}}</strong> 收到了新回复：",
+						"您的工单 <strong>#{{ticket_id}} - {{ticket_title}}</strong> 收到了新回复：",
 					},
 					Details: [][2]string{
 						{"回复内容", "{{reply_message}}"},
@@ -708,7 +708,7 @@ func buildAllDefaultEmailTemplates() map[string]map[string]EmailTemplate {
 					Title:    "{{system_name}} - 工單回覆",
 					Greeting: "您好，",
 					Paragraphs: []string{
-						"您的工單 <strong>#{{ticket_id}} — {{ticket_title}}</strong> 收到了新回覆：",
+						"您的工單 <strong>#{{ticket_id}} - {{ticket_title}}</strong> 收到了新回覆：",
 					},
 					Details: [][2]string{
 						{"回覆內容", "{{reply_message}}"},
@@ -869,7 +869,7 @@ func buildAllDefaultEmailTemplates() map[string]map[string]EmailTemplate {
 					Title:    "{{system_name}} - Réponse au ticket",
 					Greeting: "Bonjour,",
 					Paragraphs: []string{
-						"Une nouvelle réponse a été ajoutée à votre ticket <strong>#{{ticket_id}} — {{ticket_title}}</strong> :",
+						"Une nouvelle réponse a été ajoutée à votre ticket <strong>#{{ticket_id}} - {{ticket_title}}</strong> :",
 					},
 					Details: [][2]string{
 						{"Réponse", "{{reply_message}}"},
@@ -1030,7 +1030,7 @@ func buildAllDefaultEmailTemplates() map[string]map[string]EmailTemplate {
 					Title:    "{{system_name}} - Ответ поддержки",
 					Greeting: "Здравствуйте,",
 					Paragraphs: []string{
-						"По вашему обращению <strong>#{{ticket_id}} — {{ticket_title}}</strong> получен новый ответ:",
+						"По вашему обращению <strong>#{{ticket_id}} - {{ticket_title}}</strong> получен новый ответ:",
 					},
 					Details: [][2]string{
 						{"Ответ", "{{reply_message}}"},
@@ -1191,7 +1191,7 @@ func buildAllDefaultEmailTemplates() map[string]map[string]EmailTemplate {
 					Title:    "{{system_name}} - チケット返信",
 					Greeting: "こんにちは、",
 					Paragraphs: []string{
-						"サポートチケット <strong>#{{ticket_id}} — {{ticket_title}}</strong> に新しい返信が投稿されました。",
+						"サポートチケット <strong>#{{ticket_id}} - {{ticket_title}}</strong> に新しい返信が投稿されました。",
 					},
 					Details: [][2]string{
 						{"返信内容", "{{reply_message}}"},
@@ -1352,7 +1352,7 @@ func buildAllDefaultEmailTemplates() map[string]map[string]EmailTemplate {
 					Title:    "{{system_name}} - Phản hồi hỗ trợ",
 					Greeting: "Xin chào,",
 					Paragraphs: []string{
-						"Đội ngũ hỗ trợ đã phản hồi yêu cầu <strong>#{{ticket_id}} — {{ticket_title}}</strong> của bạn:",
+						"Đội ngũ hỗ trợ đã phản hồi yêu cầu <strong>#{{ticket_id}} - {{ticket_title}}</strong> của bạn:",
 					},
 					Details: [][2]string{
 						{"Phản hồi", "{{reply_message}}"},

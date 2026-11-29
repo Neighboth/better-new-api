@@ -68,7 +68,7 @@ function SheetContent({
   // Side-specific classes are emitted via JS conditionals (rather than
   // `data-[side=*]:` variants) so consumer-provided width overrides such as
   // `sm:max-w-2xl` can be correctly merged by `tailwind-merge` and the CSS
-  // cascade — the data-attribute variants would otherwise win on specificity
+  // cascade - the data-attribute variants would otherwise win on specificity
   // and trap the panel at the default `sm:max-w-sm` width.
   return (
     <SheetPortal>

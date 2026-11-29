@@ -263,7 +263,7 @@ function getHeaderSizeStyle<TData>(
 function renderHeaderContent<TData>(header: Header<TData, unknown>) {
   if (header.isPlaceholder) return null
   const { header: headerDef, meta } = header.column.columnDef
-  // A string header means the user wrote e.g. `header: t('Name')` — auto-render
+  // A string header means the user wrote e.g. `header: t('Name')` - auto-render
   // with DataTableColumnHeader so sorting works without boilerplate.
   // A function (including TanStack's default accessor-key fallback) is passed
   // through as-is. meta.label is kept as a fallback for legacy columns.

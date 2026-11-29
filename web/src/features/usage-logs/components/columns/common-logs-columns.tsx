@@ -740,7 +740,7 @@ export function useCommonLogsColumns(isAdmin: boolean): ColumnDef<UsageLog>[] {
         } else if (primary?.danger) {
           primaryTextClass = 'text-red-600 dark:text-red-400'
         }
-        let detailPreview = <span className='text-muted-foreground/40'>—</span>
+        let detailPreview = <span className='text-muted-foreground/40'>-</span>
         if (primary) {
           detailPreview = (
             <span

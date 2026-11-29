@@ -121,7 +121,7 @@ type createWaffoPancakePairRequest struct {
 }
 
 // SaveWaffoPancake atomically persists all five operator-controlled fields.
-// Catalog / pair endpoints are transient — only this one writes the OptionMap.
+// Catalog / pair endpoints are transient - only this one writes the OptionMap.
 func SaveWaffoPancake(c *gin.Context) {
 	var req saveWaffoPancakeRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -245,7 +245,7 @@ type createWaffoPancakeSubscriptionProductRequest struct {
 }
 
 // CreateWaffoPancakeSubscriptionProduct mints an OnetimeProduct (not
-// SubscriptionProduct — see service.CreateWaffoPancakeProductForPlan)
+// SubscriptionProduct - see service.CreateWaffoPancakeProductForPlan)
 // sized to a plan's `name` + `amount`, using persisted Pancake credentials
 // + StoreID. Reads from the form, not the plan row, so newly-typed unsaved
 // plans can mint a product too.
@@ -435,7 +435,7 @@ func WaffoPancakeWebhook(c *gin.Context) {
 		return
 	}
 
-	// :env splits test vs prod traffic at the routing layer — operator
+	// :env splits test vs prod traffic at the routing layer - operator
 	// registers each URL in the matching webhook slot in Pancake's dashboard.
 	// We then enforce event.mode == expectedEnv to catch mis-registrations.
 	expectedEnv := strings.TrimSpace(c.Param("env"))
@@ -510,7 +510,7 @@ func WaffoPancakeWebhook(c *gin.Context) {
 	tradeNo, err := service.ResolveWaffoPancakeTradeNo(event)
 	if err != nil {
 		// LogError (not LogWarn): covers order-not-found and buyer-identity
-		// mismatch — both warrant human attention. 200 OK so Waffo doesn't
+		// mismatch - both warrant human attention. 200 OK so Waffo doesn't
 		// retry a permanently-unresolvable webhook.
 		logger.LogError(c.Request.Context(), fmt.Sprintf(
 			"Waffo Pancake webhook 订单解析失败 event_id=%s order_id=%s buyer_identity=%q client_ip=%s error=%q",

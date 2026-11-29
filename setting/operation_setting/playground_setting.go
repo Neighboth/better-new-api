@@ -13,7 +13,7 @@ import (
 // All non-empty match dimensions must hold (AND). Effects apply on top of
 // the model's own option lists; multiple matching rules all apply, and a
 // later rule overrides an earlier one per field. The zero value of an effect
-// means "no effect" — with one exception: MaxReferenceImages -1 disables
+// means "no effect" - with one exception: MaxReferenceImages -1 disables
 // reference images for the matching combination.
 type MediaModelConstraint struct {
 	// Match conditions (empty = any value matches).

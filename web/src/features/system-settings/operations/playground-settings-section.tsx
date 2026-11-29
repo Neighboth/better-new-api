@@ -190,7 +190,7 @@ function normalizeVideoModels(
 }
 
 type TagFieldProps = {
-  /** Optional — omit when the parent already renders a label. */
+  /** Optional - omit when the parent already renders a label. */
   label?: string
   description?: string
   values: string[]
@@ -435,7 +435,7 @@ function OptionRulesBlock(props: MediaModelBlockProps) {
           <Label className='text-sm font-medium'>{t('Option rules')}</Label>
           <SettingsDescription>
             {t(
-              'Narrow this model’s options for specific selections — e.g. “at 15s there is no 1080p”, “at 10s references are disabled”, “at 1080p at most 2 references”. Rules apply in order; the last matching rule wins per field.'
+              'Narrow this model’s options for specific selections - e.g. “at 15s there is no 1080p”, “at 10s references are disabled”, “at 1080p at most 2 references”. Rules apply in order; the last matching rule wins per field.'
             )}
           </SettingsDescription>
         </div>
@@ -904,7 +904,7 @@ export function PlaygroundSettingsSection({
   const [promptOptimizerSystemPrompt, setPromptOptimizerSystemPrompt] =
     useState<string>(
       defaultValues.promptOptimizerSystemPrompt ??
-        'You are a professional video generation prompt optimizer and safety enhancer. Rewrite the given prompt into safe, detailed, cinematic English that generative video AI models accept without content violations. Describe camera movement, lighting, visual details, and style cleanly and vividly. CRITICAL REQUIREMENT: If the prompt contains any dialogue, spoken quotes, or speech lines, DO NOT translate the spoken dialogue — keep all spoken words/quotes in Turkish exactly as written. Output ONLY the optimized prompt text without any introductory text, explanation, or quotes around the prompt.'
+        'You are a professional video generation prompt optimizer and safety enhancer. Rewrite the given prompt into safe, detailed, cinematic English that generative video AI models accept without content violations. Describe camera movement, lighting, visual details, and style cleanly and vividly. CRITICAL REQUIREMENT: If the prompt contains any dialogue, spoken quotes, or speech lines, DO NOT translate the spoken dialogue - keep all spoken words/quotes in Turkish exactly as written. Output ONLY the optimized prompt text without any introductory text, explanation, or quotes around the prompt.'
     )
 
   // Whole-page JSON mode: the same options, edited as one document.
@@ -1303,7 +1303,7 @@ export function PlaygroundSettingsSection({
                   </Label>
                   <SettingsDescription>
                     {t(
-                      'Required — always on. Assists every generation in the Studio — it rewrites each prompt into an exhaustive, physics-consistent scene description before the job is submitted. Dialogue and quotes are preserved verbatim, in their original language. The model must support image (vision) input.'
+                      'Required - always on. Assists every generation in the Studio - it rewrites each prompt into an exhaustive, physics-consistent scene description before the job is submitted. Dialogue and quotes are preserved verbatim, in their original language. The model must support image (vision) input.'
                     )}
                   </SettingsDescription>
                 </SettingsSwitchContent>
@@ -1339,7 +1339,7 @@ export function PlaygroundSettingsSection({
                 />
                 <SettingsDescription>
                   {t(
-                    'Required. One or more vision-capable chat models. With several configured, the Studio shows a selector in the composer — the first model is the default.'
+                    'Required. One or more vision-capable chat models. With several configured, the Studio shows a selector in the composer - the first model is the default.'
                   )}
                 </SettingsDescription>
                 <div className='rounded-lg bg-amber-500/10 px-3 py-2 text-xs leading-relaxed text-amber-800 dark:text-amber-300'>

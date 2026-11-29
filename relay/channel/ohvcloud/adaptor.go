@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
-// OHVCloud (Anon) — the public, anonymous, OpenAI-compatible gateway of
+// OHVCloud (Anon) - the public, anonymous, OpenAI-compatible gateway of
 // OVHcloud's AI Endpoints (https://oai.endpoints.kepler.ai.cloud.ovh.net).
 // It needs no API key and exposes a /v1/models list where every pricing
 // field of the free models is "0".

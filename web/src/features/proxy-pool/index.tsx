@@ -544,7 +544,7 @@ export function ProxyPool() {
     },
     onSuccess: (deleted) => {
       toast.success(
-        t('Test completed — {{deleted}} broken proxies deleted', { deleted })
+        t('Test completed - {{deleted}} broken proxies deleted', { deleted })
       )
       setSelectedProxyIds([])
       invalidateAll()
@@ -671,7 +671,7 @@ export function ProxyPool() {
       const data = res.data
       if (data.ok) {
         toast.success(
-          t('Proxy reachable — egress IP {{ip}} ({{latency}} ms)', {
+          t('Proxy reachable - egress IP {{ip}} ({{latency}} ms)', {
             ip: data.egress_ip ?? '?',
             latency: data.latency_ms ?? 0,
           })
@@ -1619,7 +1619,7 @@ export function ProxyPool() {
                         value={bulkText}
                         onChange={(e) => {
                           const value = e.target.value
-                          // Very large pastes would freeze a controlled textarea —
+                          // Very large pastes would freeze a controlled textarea -
                           // parse them straight into the file-mode summary instead.
                           if (value.length > 100_000) {
                             const parsed = parseBulkLines(value)
@@ -2260,10 +2260,10 @@ export function ProxyPool() {
                                   )}
                                 </TableCell>
                                 <TableCell className='font-mono text-[10px]'>
-                                  {assignment.egress_ip || '—'}
+                                  {assignment.egress_ip || '-'}
                                 </TableCell>
                                 <TableCell className='font-mono text-[10px]'>
-                                  {assignment.latency_ms > 0 ? `${assignment.latency_ms} ms` : '—'}
+                                  {assignment.latency_ms > 0 ? `${assignment.latency_ms} ms` : '-'}
                                 </TableCell>
                                 <TableCell>
                                   {(() => {
@@ -2301,7 +2301,7 @@ export function ProxyPool() {
                                       })}
                                     </Badge>
                                   ) : (
-                                    <span className='text-[10px] text-muted-foreground'>—</span>
+                                    <span className='text-[10px] text-muted-foreground'>-</span>
                                   )}
                                 </TableCell>
                               </TableRow>
@@ -2573,7 +2573,7 @@ function ManualAssignDialog(props: {
       <DialogContent className='max-w-2xl'>
         <DialogHeader>
           <DialogTitle>
-            {t('Manual assignment — {{name}}', { name: props.channelName })}
+            {t('Manual assignment - {{name}}', { name: props.channelName })}
           </DialogTitle>
           <DialogDescription>
             {t('Choose the proxies to bind. This REPLACES all current assignments for this channel.')}

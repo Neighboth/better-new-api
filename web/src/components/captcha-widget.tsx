@@ -74,7 +74,7 @@ function useCaptchaScript(
       document.head.appendChild(script)
       return
     }
-    // Script tag exists but not loaded yet — poll briefly, then give up and
+    // Script tag exists but not loaded yet - poll briefly, then give up and
     // remove the dead tag so the next attempt re-injects a fresh one.
     const startedAt = Date.now()
     const timer = window.setInterval(() => {

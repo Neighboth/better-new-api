@@ -71,8 +71,8 @@ const studioSearchToolsInstruction = `You may call two tools that are available 
 - web_search(query: string): searches the public web. Use it when you do not know a brand, character, product, place or object mentioned in the brief (e.g. "Verity", a regional car model).
 - image_search(query: string): searches the public image index. The returned image URLs are attached to the video job as reference images automatically.
 How to call a tool: reply with ONLY the JSON object, nothing else: {"tool":"web_search","arguments":{"query":"your query"}} or {"tool":"image_search","arguments":{"query":"your query"}}.
-When you have enough information, reply with the final answer TEXT only — no JSON, no explanation, no preamble.
-Describe briefly inside the final text which references were added and what they show, e.g. "Reference 1: the exact yellow Verity ball design" — so the video model knows which reference is which.`
+When you have enough information, reply with the final answer TEXT only - no JSON, no explanation, no preamble.
+Describe briefly inside the final text which references were added and what they show, e.g. "Reference 1: the exact yellow Verity ball design" - so the video model knows which reference is which.`
 
 const studioToolMaxRounds = 4
 const studioSearchMaxReferences = 4
@@ -100,7 +100,7 @@ func metadataStudioFlag(metadata map[string]interface{}, key string) bool {
 	}
 }
 
-// firstOptimizerModel resolves the first configured optimizer model — the
+// firstOptimizerModel resolves the first configured optimizer model - the
 // default selector value when several are configured.
 func firstOptimizerModel(raw string) string {
 	models := parseOptimizerModels(raw)
@@ -304,19 +304,19 @@ func buildOptimizerMessages(brief string, referenceImages []string, startFrame s
 	}
 	for i, ref := range refs {
 		parts = append(parts,
-			map[string]interface{}{"type": "text", "text": fmt.Sprintf("USER REFERENCE IMAGE %d/%d — attached by the user; match this subject's appearance, colors, wardrobe, brand/livery and overall look exactly.", i+1, len(refs))},
+			map[string]interface{}{"type": "text", "text": fmt.Sprintf("USER REFERENCE IMAGE %d/%d - attached by the user; match this subject's appearance, colors, wardrobe, brand/livery and overall look exactly.", i+1, len(refs))},
 			map[string]interface{}{"type": "image_url", "image_url": map[string]interface{}{"url": ref, "detail": "high"}},
 		)
 	}
 	if sf := strings.TrimSpace(startFrame); sf != "" {
 		parts = append(parts,
-			map[string]interface{}{"type": "text", "text": "FIRST FRAME — the video must open exactly from this image: composition, subject pose, environment, lighting and framing must continue from it."},
+			map[string]interface{}{"type": "text", "text": "FIRST FRAME - the video must open exactly from this image: composition, subject pose, environment, lighting and framing must continue from it."},
 			map[string]interface{}{"type": "image_url", "image_url": map[string]interface{}{"url": sf, "detail": "high"}},
 		)
 	}
 	if ef := strings.TrimSpace(endFrame); ef != "" {
 		parts = append(parts,
-			map[string]interface{}{"type": "text", "text": "FINISH FRAME — the video must end exactly on this image: composition, subject pose, environment, lighting and framing must converge onto it."},
+			map[string]interface{}{"type": "text", "text": "FINISH FRAME - the video must end exactly on this image: composition, subject pose, environment, lighting and framing must converge onto it."},
 			map[string]interface{}{"type": "image_url", "image_url": map[string]interface{}{"url": ef, "detail": "high"}},
 		)
 	}
@@ -421,7 +421,7 @@ var contradictionRules = []struct {
 	{regexp.MustCompile(`(?i)\b(wet|rain-soaked|puddle|standing water|wet asphalt|wet ground|wet road)\b`), []*regexp.Regexp{regexp.MustCompile(`(?i)\b(dry (road|ground|asphalt|surface)|bone[- ]dry)\b`)}},
 }
 
-var negativeSplitPattern = regexp.MustCompile(`[\n;,•·|]+|\s+-\s+|\s—\s`)
+var negativeSplitPattern = regexp.MustCompile(`[\n;,•·|]+|\s+-\s+|\s-\s`)
 
 // removeNegativeContradictions drops negative-prompt clauses that contradict
 // the positive description. Deterministic; runs regardless of what any model
@@ -487,7 +487,7 @@ func RunStudioOptimization(parent *gin.Context, userID int, group string, req *r
 	)
 
 	// The reference list is a flat multimodal channel upstream, ordered by the
-	// client as image, audio, video — the explicit counters in the metadata
+	// client as image, audio, video - the explicit counters in the metadata
 	// split it deterministically. Image references are capped by the model's
 	// reference rules; audio and video references have their own caps and are
 	// never trimmed to the image cap.
@@ -533,7 +533,7 @@ func RunStudioOptimization(parent *gin.Context, userID int, group string, req *r
 		userVideoRefs = userVideoRefs[:videoCap]
 	}
 
-	// Vision only ever sees the image references — audio/video data URLs are
+	// Vision only ever sees the image references - audio/video data URLs are
 	// never valid image_url parts.
 	optimizerMessages := buildOptimizerMessages(req.Prompt, userImageRefs, metadataStringValue(req.Metadata, "start_frame"), metadataStringValue(req.Metadata, "end_frame"))
 
@@ -578,7 +578,7 @@ func RunStudioOptimization(parent *gin.Context, userID int, group string, req *r
 func effectiveModelFor(modelName string, kind string) operation_setting.MediaModel {
 	m := service.FindMediaModel(kind, modelName)
 	if m == nil {
-		// Unconfigured model — behave as an all-options-enabled model so no
+		// Unconfigured model - behave as an all-options-enabled model so no
 		// arbitrary rejections occur for custom channels and self-hosted models.
 		return operation_setting.MediaModel{Model: modelName, ReferenceImage: true, MaxReferenceImages: 5}
 	}

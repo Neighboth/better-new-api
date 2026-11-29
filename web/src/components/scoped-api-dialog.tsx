@@ -417,7 +417,7 @@ curl -X DELETE "${apiBase}?path=docs/changelog.md" -H "Authorization: Bearer ${s
                 <div className='space-y-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-3'>
                   <div className='text-xs font-medium text-emerald-700 dark:text-emerald-400'>
                     {t(
-                      'Copy your new API key now — it will not be shown again.'
+                      'Copy your new API key now - it will not be shown again.'
                     )}
                   </div>
                   <div className='bg-background flex min-w-0 items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 font-mono text-xs'>
@@ -560,7 +560,7 @@ curl -X DELETE "${apiBase}?path=docs/changelog.md" -H "Authorization: Bearer ${s
                     </div>
                     <p className='text-muted-foreground'>
                       {t(
-                        'Pass banner images via cover_image URL (or upload via File Manager API). Place media embeds on their own line inside Markdown — videos use the full Studio Video.js player.'
+                        'Pass banner images via cover_image URL (or upload via File Manager API). Place media embeds on their own line inside Markdown - videos use the full Studio Video.js player.'
                       )}
                     </p>
                     <div className='grid min-w-0 gap-1.5 font-mono text-[11px]'>

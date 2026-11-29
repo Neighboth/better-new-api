@@ -98,7 +98,7 @@ export function resolveSubmittedTaskId(response: unknown): string {
  *
  * The submission response carries the id of the upstream provider (or the
  * public id of this installation in `X-New-Api-Task-Id`), but `/api/task/self`
- * is read by the id of the task row this installation stored — the two are not
+ * is read by the id of the task row this installation stored - the two are not
  * always the same. The row is therefore the source of truth: it is looked up
  * right after the submit and only when it cannot be found yet the id of the
  * response is used as a fallback.

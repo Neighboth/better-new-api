@@ -154,7 +154,7 @@ interface WorkerState {
 // The parts that are zero are not shown, the time of a download is the time of
 // a transfer and not a number of minutes that the user has to divide.
 export function formatRemainingTime(seconds: number): string {
-  if (!Number.isFinite(seconds) || seconds <= 0) return '—'
+  if (!Number.isFinite(seconds) || seconds <= 0) return '-'
   const total = Math.round(seconds)
   const hours = Math.floor(total / 3600)
   const minutes = Math.floor((total % 3600) / 60)
@@ -1937,7 +1937,7 @@ export function ClientPage() {
 
             <div className='px-3 pt-2 text-xs text-muted-foreground border-t border-border/30'>
               <div className='font-mono font-medium truncate'>{effectiveSystemName}</div>
-              <div className='text-[10px] opacity-70 font-mono truncate'>Node: {nodeId || state?.node_id || '—'}</div>
+              <div className='text-[10px] opacity-70 font-mono truncate'>Node: {nodeId || state?.node_id || '-'}</div>
             </div>
           </SidebarFooter>
           <SidebarRail />
@@ -1998,7 +1998,7 @@ export function ClientPage() {
                       {cleanModel(state?.models) ||
                        cleanModel((state as unknown as Record<string, unknown>)?.installed_models) ||
                        cleanModel(state?.assigned_model) ||
-                       (state?.download_model_id ? `${state.download_model_id} (${t('byog.client_downloading', 'İndiriliyor')})` : '—')}
+                       (state?.download_model_id ? `${state.download_model_id} (${t('byog.client_downloading', 'İndiriliyor')})` : '-')}
                     </span>
                   </div>
 
@@ -2014,7 +2014,7 @@ export function ClientPage() {
                     <Activity className='text-muted-foreground h-4 w-4 shrink-0' />
                     <span className='text-muted-foreground w-24 sm:w-36 shrink-0'>{t('byog.client_ttft', 'TTFT')}:</span>
                     <span className='font-mono font-semibold truncate min-w-0 flex-1'>
-                      {state?.last_ttft_ms ? `${state.last_ttft_ms} ms` : '—'}
+                      {state?.last_ttft_ms ? `${state.last_ttft_ms} ms` : '-'}
                     </span>
                   </div>
 
@@ -2022,7 +2022,7 @@ export function ClientPage() {
                     <Activity className='text-muted-foreground h-4 w-4 shrink-0' />
                     <span className='text-muted-foreground w-24 sm:w-36 shrink-0'>{t('byog.client_ping', 'Gecikme (Ping)')}:</span>
                     <span className='font-mono font-semibold truncate min-w-0 flex-1'>
-                      {state?.ping_ms ? `${Math.round(state.ping_ms)} ms` : '—'}
+                      {state?.ping_ms ? `${Math.round(state.ping_ms)} ms` : '-'}
                     </span>
                   </div>
 
@@ -2030,7 +2030,7 @@ export function ClientPage() {
                     <Gauge className='text-muted-foreground h-4 w-4 shrink-0' />
                     <span className='text-muted-foreground w-24 sm:w-36 shrink-0'>{t('byog.client_bandwidth', 'Hız (İndir/Yükle)')}:</span>
                     <span className='font-mono font-semibold truncate min-w-0 flex-1'>
-                      ↓ {state?.bandwidth_down_mbps ? state.bandwidth_down_mbps.toFixed(1) : '—'} Mbps / ↑ {state?.bandwidth_up_mbps ? state.bandwidth_up_mbps.toFixed(1) : '—'} Mbps
+                      ↓ {state?.bandwidth_down_mbps ? state.bandwidth_down_mbps.toFixed(1) : '-'} Mbps / ↑ {state?.bandwidth_up_mbps ? state.bandwidth_up_mbps.toFixed(1) : '-'} Mbps
                     </span>
                   </div>
 
@@ -2074,7 +2074,7 @@ export function ClientPage() {
                             if (dl <= 0 && total <= 0) {
                               return `${state.download_progress}%`
                             }
-                            return `${formatMegabytes(dl)} / ${total > 0 ? formatMegabytes(total) : '—'}`
+                            return `${formatMegabytes(dl)} / ${total > 0 ? formatMegabytes(total) : '-'}`
                           })()}
                         </span>
                         {(() => {

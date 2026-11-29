@@ -4,7 +4,7 @@
 // the browser. This endpoint group mirrors the item payloads server-side so
 // the view is account-based: the same items (with their generation details)
 // follow the user across browsers and devices. Item media itself lives on
-// /uploads/... — the payload is metadata only and is size-capped.
+// /uploads/... - the payload is metadata only and is size-capped.
 package controller
 
 import (
@@ -25,7 +25,7 @@ const (
 	studioListLimit  = 200
 )
 
-// GetStudioItems handles GET /api/studio/items — the caller's stored items,
+// GetStudioItems handles GET /api/studio/items - the caller's stored items,
 // newest first.
 func GetStudioItems(c *gin.Context) {
 	userId := c.GetInt("id")
@@ -51,7 +51,7 @@ func GetStudioItems(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{"items": out}})
 }
 
-// PutStudioItems handles PUT /api/studio/items — upsert a batch of item
+// PutStudioItems handles PUT /api/studio/items - upsert a batch of item
 // payloads. The client derives the id from the payload's own `id` field;
 // anything else is rejected.
 func PutStudioItems(c *gin.Context) {

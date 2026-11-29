@@ -52,7 +52,7 @@ export type SafeNumberFieldProps = {
  *   sign or a trailing dot). Forwarding `NaN` to `field.onChange` makes Zod
  *   numeric validators (`z.number().min(...)`, `z.coerce.number()`, etc.)
  *   fail at submit time, so `form.handleSubmit` silently refuses to call
- *   `onSubmit` — the save button appears frozen with no toast and no error.
+ *   `onSubmit` - the save button appears frozen with no toast and no error.
  * - Numeric inputs should snap back to the previous valid number instead of
  *   keeping `NaN`. We preserve that behaviour by ignoring `NaN`
  *   updates: React's controlled-input reconciliation will restore the last

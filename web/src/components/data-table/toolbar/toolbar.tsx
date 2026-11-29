@@ -70,7 +70,7 @@ export type DataTableToolbarProps<TData> = {
   filters?: FilterDef[]
   /**
    * Replaces the default search input entirely. Use when the primary
-   * "search" is something custom — e.g. a date-time range picker.
+   * "search" is something custom - e.g. a date-time range picker.
    */
   customSearch?: ReactNode
   /**
@@ -138,17 +138,17 @@ export type DataTableToolbarProps<TData> = {
 }
 
 /**
- * Unified data-table filter panel — Ant Design Pro inspired.
+ * Unified data-table filter panel - Ant Design Pro inspired.
  *
  * Layout (single flex-wrap row):
  * - Filters (search input + additional inputs + filter chips + expandable
  *   inputs) flow horizontally and wrap as needed.
  * - The action cluster (Reset / Search / View / Expand) hugs the right
  *   edge via `ms-auto`. When filters fill a row, the cluster naturally
- *   wraps to the next line — still right-aligned — matching the
+ *   wraps to the next line - still right-aligned - matching the
  *   collapsed/expanded states from the user's reference design.
  *
- * No background panel, no row separators — relies on whitespace and the
+ * No background panel, no row separators - relies on whitespace and the
  * adjacent table border for visual hierarchy.
  */
 export function DataTableToolbar<TData>(props: DataTableToolbarProps<TData>) {

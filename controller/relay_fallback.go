@@ -375,7 +375,7 @@ func isPriceNotConfiguredError(err error) bool {
 // newTaskVideoFallbackState builds the fallback chain for video task
 // submissions. It contains ONLY the models configured in
 // System Settings → Relay Fallback → Video Fallback Models, in their
-// configured order — never the alphabetical sweep the chat fallback
+// configured order - never the alphabetical sweep the chat fallback
 // performs, because an arbitrary video model is not a drop-in replacement
 // for another. A candidate equal to the requested model, one the user may
 // not use, or one that is globally disabled is skipped (a candidate dead on
@@ -430,7 +430,7 @@ func newTaskVideoFallbackState(info *relaycommon.RelayInfo) *fallbackState {
 // move to the next configured fallback model. Eligible when no channel can
 // serve the CURRENT model (e.g. the Aepi channel was disabled) or every
 // attempt answered with a non-local upstream error. User-facing (local)
-// failures — 400s, quota holds, price errors — never switch models. A
+// failures - 400s, quota holds, price errors - never switch models. A
 // locked (remix) request is pinned to the origin task's channel and never
 // falls back. On success the relayInfo, retryParam and request body are
 // already pointed at the next model.

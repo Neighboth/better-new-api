@@ -99,7 +99,7 @@ export function markOAuthBindPopup(
  *
  * A bind requires all three pieces of evidence: our own stamp for this exact
  * provider and state, plus a live opener to hand the result back to. Anything
- * else is a login, which is also the safe default — a login callback recovers
+ * else is a login, which is also the safe default - a login callback recovers
  * on its own, while a wrongly assumed bind can only time out.
  */
 export function resolveOAuthCallbackMode(

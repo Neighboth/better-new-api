@@ -23,7 +23,7 @@ export const FADE_STAGGER_MS = 25
 export const FADE_STAGGER_MAX_MS = 250
 /**
  * Text already longer than this when animation starts is hydrated/resumed
- * content (reconnected stream, conversation switch), not a fresh delta —
+ * content (reconnected stream, conversation switch), not a fresh delta -
  * that content becomes the baseline instead of re-fading.
  */
 export const FADE_HYDRATION_THRESHOLD = 120
@@ -175,7 +175,7 @@ export function commitRun(state: FadeState): void {
   }
 }
 
-/** Stages and immediately commits — for callers without a commit phase. */
+/** Stages and immediately commits - for callers without a commit phase. */
 export function endRun(run: FadeRun): void {
   stageRun(run)
   commitRun(run.state)

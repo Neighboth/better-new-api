@@ -132,7 +132,7 @@ var (
 
 // RecordPoolExhausted logs (at most once per minute per channel) that every
 // assigned proxy for an anonymous channel is on 429 cooldown, or none are
-// assigned — i.e. there is no exit left to ride. This is the signal an
+// assigned - i.e. there is no exit left to ride. This is the signal an
 // administrator needs to see when an anonymous channel degrades to dead.
 func RecordPoolExhausted(channelID int) {
 	if channelID <= 0 {
@@ -145,7 +145,7 @@ func RecordPoolExhausted(channelID int) {
 		}
 	}
 	poolExhaustedMarks.Store(channelID, now)
-	model.RecordProxyPoolEvent(channelID, -1, 0, "", "pool_exhausted", "No proxy left to serve this anonymous channel — every assigned proxy is on 429 cooldown (or nothing is assigned)")
+	model.RecordProxyPoolEvent(channelID, -1, 0, "", "pool_exhausted", "No proxy left to serve this anonymous channel - every assigned proxy is on 429 cooldown (or nothing is assigned)")
 }
 
 // RecordProxyRateLimited places a proxy on cooldown following a 429 response.

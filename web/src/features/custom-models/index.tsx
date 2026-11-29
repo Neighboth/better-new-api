@@ -1834,7 +1834,7 @@ export function CustomModelsPage() {
   }, [allGpuOptions])
 
   const formatHardwareLabel = (id?: string) => {
-    if (!id) return '—'
+    if (!id) return '-'
     return gpuLabelMap[id] || id
   }
 
@@ -2649,7 +2649,7 @@ export function CustomModelsPage() {
                       </span>
                     </TableCell>
                     <TableCell className='text-muted-foreground text-sm'>
-                      {item.description || '—'}
+                      {item.description || '-'}
                     </TableCell>
                     <TableCell className='text-right'>
                       <div className='flex items-center justify-end gap-1'>
@@ -3952,7 +3952,7 @@ export function CustomModelsPage() {
                   <div className='font-mono text-sm font-semibold tabular-nums'>
                     {parsedEvalReport.initial_loss != null
                       ? parsedEvalReport.initial_loss.toFixed(4)
-                      : '—'}
+                      : '-'}
                   </div>
                 </div>
                 <div className='bg-muted/30 rounded-lg border px-3 py-2'>
@@ -3962,7 +3962,7 @@ export function CustomModelsPage() {
                   <div className='font-mono text-sm font-semibold tabular-nums'>
                     {parsedEvalReport.final_loss != null
                       ? parsedEvalReport.final_loss.toFixed(4)
-                      : '—'}
+                      : '-'}
                   </div>
                 </div>
                 <div className='bg-muted/30 rounded-lg border px-3 py-2'>
@@ -3972,7 +3972,7 @@ export function CustomModelsPage() {
                   <div className='font-mono text-sm font-semibold text-emerald-600 tabular-nums dark:text-emerald-400'>
                     {parsedEvalReport.loss_reduction_pct != null
                       ? `${parsedEvalReport.loss_reduction_pct > 0 ? '-' : ''}${Math.abs(parsedEvalReport.loss_reduction_pct).toFixed(1)}%`
-                      : '—'}
+                      : '-'}
                   </div>
                 </div>
                 <div className='bg-muted/30 rounded-lg border px-3 py-2'>
@@ -3982,7 +3982,7 @@ export function CustomModelsPage() {
                   <div className='font-mono text-sm font-semibold tabular-nums'>
                     {parsedEvalReport.samples && parsedEvalReport.samples.length > 0
                       ? `${(parsedEvalReport.avg_similarity_pct ?? 0).toFixed(1)}%`
-                      : '—'}
+                      : '-'}
                   </div>
                 </div>
               </div>
@@ -4074,7 +4074,7 @@ export function CustomModelsPage() {
                               {t('Fine-Tuned Model Output')}
                             </div>
                             <div className='bg-background rounded border px-2.5 py-1.5 whitespace-pre-wrap'>
-                              {sample.output || '—'}
+                              {sample.output || '-'}
                             </div>
                           </div>
                         </div>

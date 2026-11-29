@@ -28,7 +28,7 @@ func PlaygroundImages(c *gin.Context) {
 		return
 	}
 
-	// Parse the body once. Studio requests carry the studio_optimize flag —
+	// Parse the body once. Studio requests carry the studio_optimize flag -
 	// the prompt optimization then runs entirely on the server; the browser
 	// just waits for the image.
 	bodyBytes, readErr := io.ReadAll(c.Request.Body)
@@ -147,7 +147,7 @@ func PlaygroundVideo(c *gin.Context) {
 
 	// Parse the body once. When the request carries the studio_optimize flag,
 	// the prompt optimization and the web/image search run entirely on the
-	// server — the browser only polls the task afterwards, so a refresh can
+	// server - the browser only polls the task afterwards, so a refresh can
 	// never kill an in-flight optimization or orphan the generation.
 	bodyBytes, readErr := io.ReadAll(c.Request.Body)
 	if readErr != nil {
@@ -168,7 +168,7 @@ func PlaygroundVideo(c *gin.Context) {
 	}
 
 	if req != nil {
-		// Rule enforcement runs before anything else — an invalid combination
+		// Rule enforcement runs before anything else - an invalid combination
 		// never reaches the relay or burns optimizer tokens.
 		if !enforceStudioDiscordGate(c, req.Model) {
 			return

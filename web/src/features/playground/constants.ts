@@ -45,7 +45,7 @@ export const API_ENDPOINTS = {
   USER_GROUPS: '/api/user/self/groups',
 } as const
 
-// Default group — uses 'default' as the safe fallback; auto-group is
+// Default group - uses 'default' as the safe fallback; auto-group is
 // only selected when the backend confirms it is available for the user.
 export const DEFAULT_GROUP = 'default' as const
 
@@ -53,7 +53,7 @@ export const DEFAULT_GROUP = 'default' as const
 export const MAX_TOOL_ROUNDS = 5
 export const MAX_TOOL_RESULT_CHARS = 12_000
 
-// Default tool availability — these tools are always offered to the model,
+// Default tool availability - these tools are always offered to the model,
 // which decides on its own whether to call them. The `think` tool is offered
 // separately when the user forces thinking on a non-reasoning model.
 export const DEFAULT_TOOLS_ENABLED: PlaygroundToolsEnabled = {

@@ -10,7 +10,7 @@ import (
 )
 
 func TestReproTable(t *testing.T) {
-	md := "Kullanıcılarımız ve ilgili resmi kurumlar:\n| İletişim Amacı | E-Posta |\n| :--- | :--- |\n| Bilgi | info@pixrouter.com |\n\n---\n\n3. TANIMLAR"
+	md := "Kullanıcılarımız ve ilgili resmi kurumlar:\n| İletişim Amacı | E-Posta |\n| :--- | :--- |\n| Bilgi | info@example.com |\n\n---\n\n3. TANIMLAR"
 	doc := Convert(md)
 	t.Logf("Doc:\n%s\n", doc)
 	assert.NotContains(t, doc, `| :---`)
@@ -59,12 +59,12 @@ func TestConvertWritesLinks(t *testing.T) {
 // TestConvertWritesTheCharactersOfEveryLanguage checks the escapes of the
 // characters that the document carries.
 func TestConvertWritesTheCharactersOfEveryLanguage(t *testing.T) {
-	document := Convert("Gizlilik — ş, ğ, ü, ç, ö, ı\n")
+	document := Convert("Gizlilik - ş, ğ, ü, ç, ö, ı…\n")
 
 	assert.Contains(t, document, `\u351?`, "s of the Turkish alphabet")
 	assert.Contains(t, document, `\u287?`, "g of the Turkish alphabet")
-	assert.Contains(t, document, `\u8212?`, "the em dash")
-	assert.Contains(t, visibleText(document), "Gizlilik — ş, ğ, ü, ç, ö, ı")
+	assert.Contains(t, document, `\u8230?`, "the horizontal ellipsis")
+	assert.Contains(t, visibleText(document), "Gizlilik - ş, ğ, ü, ç, ö, ı…")
 }
 
 // TestConvertWritesTheInlineMarkup checks the emphasis and the code.

@@ -39,8 +39,8 @@ var aepiAdmitLock = make(chan struct{}, 1)
 // AdmitQueuedAepiTaskOnce claims the oldest queued Aepi task and submits it.
 // The placeholder row is removed in favour of a freshly inserted row carrying
 // the same public task id the user is already polling, re-queued when the
-// upstream keeps refusing with a retryable storm, or — when admission fails
-// for good — marked as FAILURE so the user sees an end state instead of an error.
+// upstream keeps refusing with a retryable storm, or - when admission fails
+// for good - marked as FAILURE so the user sees an end state instead of an error.
 func AdmitQueuedAepiTaskOnce() bool {
 	select {
 	case aepiAdmitLock <- struct{}{}:
@@ -98,8 +98,8 @@ func AdmitQueuedAepiTaskOnce() bool {
 	RelayTask(testCtx)
 
 	// The replay may have finished a few ways. Re-read the placeholder:
-	//   QUEUED  — the park logic put it back to wait for the next attempt
-	//   FAILURE — the park logic saw the 15-minute window close and failed it
+	//   QUEUED  - the park logic put it back to wait for the next attempt
+	//   FAILURE - the park logic saw the 15-minute window close and failed it
 	// Either way the row is in its final state and there is nothing more to do.
 	var placeholder model.Task
 	if err := model.DB.Select("id, status").Where("id = ?", task.ID).First(&placeholder).Error; err == nil {
@@ -110,7 +110,7 @@ func AdmitQueuedAepiTaskOnce() bool {
 
 	// RelayTask inserted a fresh row carrying the forced public id. If any row
 	// with the public id exists (inserted or duplicated failure), drop the
-	// placeholder — the insertion replaced it. Only when nothing was inserted at
+	// placeholder - the insertion replaced it. Only when nothing was inserted at
 	// all do we mark the placeholder FAILURE so the user sees an end state.
 	var anyRows int64
 	model.DB.Model(&model.Task{}).

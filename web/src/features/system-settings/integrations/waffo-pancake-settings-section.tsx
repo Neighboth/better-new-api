@@ -101,7 +101,7 @@ export function WaffoPancakeSettingsSection({
   const lastVerifiedSignature = React.useRef('')
   const fetchSerialRef = React.useRef(0)
 
-  // Mount-only — never re-sync from props after the first render. The
+  // Mount-only - never re-sync from props after the first render. The
   // backend strips PrivateKey from GET /api/option/, so a re-sync would
   // wipe whatever the operator just typed.
   const didMountRef = React.useRef(false)
@@ -170,7 +170,7 @@ export function WaffoPancakeSettingsSection({
             reason
               ? `${t('Credentials verification failed')}: ${reason}`
               : t(
-                  'Credentials verification failed — double-check Merchant ID and API private key.'
+                  'Credentials verification failed - double-check Merchant ID and API private key.'
                 )
           )
           setPhase('idle')
@@ -196,7 +196,7 @@ export function WaffoPancakeSettingsSection({
         })
       } else {
         // Default anchor: bound product if found, else first product of
-        // the first store with any — saves a click for new operators.
+        // the first store with any - saves a click for new operators.
         const boundStore = stores.find((s) =>
           s.onetimeProducts.some((p) => p.id === productID)
         )
@@ -241,7 +241,7 @@ export function WaffoPancakeSettingsSection({
   }, [watchedMerchantID, watchedPrivateKey, verifyAndFetchCatalog])
 
   // Initial-load verify: GET /api/option/ strips PrivateKey so a returning
-  // admin opens the page with empty key. Send blank creds in the body —
+  // admin opens the page with empty key. Send blank creds in the body -
   // the catalog controller falls back to the persisted OptionMap creds.
   const initialLoadRef = React.useRef(false)
   React.useEffect(() => {
@@ -366,7 +366,7 @@ export function WaffoPancakeSettingsSection({
     )
   } else if (hasCatalog) {
     bindStatusMessage = t(
-      'Mint a fresh pair below — or pick an existing one further down. Click Save when ready.'
+      'Mint a fresh pair below - or pick an existing one further down. Click Save when ready.'
     )
   } else {
     bindStatusMessage = t(
@@ -385,12 +385,12 @@ export function WaffoPancakeSettingsSection({
         </div>
         <p className='text-muted-foreground text-sm'>
           {t(
-            'Start collecting payments globally without registering a company. Built for indie developers, OPC sole proprietorships, and startups. Waffo Pancake acts as your Merchant of Record, taking on the compliance burden of global payment collection — consumption tax, invoicing, subscription management, refunds, and chargebacks. Solo developers can launch fast and stay focused on product instead of compliance. Onboard in minutes — one prompt to a full integration.'
+            'Start collecting payments globally without registering a company. Built for indie developers, OPC sole proprietorships, and startups. Waffo Pancake acts as your Merchant of Record, taking on the compliance burden of global payment collection - consumption tax, invoicing, subscription management, refunds, and chargebacks. Solo developers can launch fast and stay focused on product instead of compliance. Onboard in minutes - one prompt to a full integration.'
           )}
         </p>
       </div>
       <div className='grid min-w-0 gap-x-5 gap-y-4 lg:grid-cols-2'>
-        {/* Blue box — webhook configuration only. */}
+        {/* Blue box - webhook configuration only. */}
         <div className='rounded-md bg-blue-50 p-4 text-sm text-blue-900 lg:col-span-2 dark:bg-blue-950 dark:text-blue-100'>
           <p className='mb-2 font-medium'>{t('Webhook Configuration:')}</p>
           <ul className='list-inside list-disc space-y-1'>
@@ -451,17 +451,17 @@ export function WaffoPancakeSettingsSection({
           />
           <p className='text-muted-foreground text-xs'>
             {t(
-              'The environment (test vs production) is decided by the key you paste here — use the Test key while integrating, then swap to the Production key when going live.'
+              'The environment (test vs production) is decided by the key you paste here - use the Test key while integrating, then swap to the Production key when going live.'
             )}
           </p>
         </div>
 
         {/*
-          Binding section — split into two visually distinct paths:
-          (A) "Use existing" pair from the loaded catalog — only rendered when
+          Binding section - split into two visually distinct paths:
+          (A) "Use existing" pair from the loaded catalog - only rendered when
               the merchant actually has stores, so first-time setup isn't
               cluttered by dead dropdowns.
-          (B) "Create a fresh pair" — always available, paired with the
+          (B) "Create a fresh pair" - always available, paired with the
               return URL field that's only meaningful here.
           The two paths are split by an "or" divider so the operator never has
           to wonder which field belongs to which intent.
@@ -487,23 +487,23 @@ export function WaffoPancakeSettingsSection({
             <ul className='list-inside list-disc space-y-1'>
               <li>
                 {t(
-                  'The bound Store is the parent container for every Pancake product new-api creates from this admin — both the wallet top-up product and any subscription-plan products. One store is enough; pin a different one only if you genuinely run separate Pancake catalogs.'
+                  'The bound Store is the parent container for every Pancake product new-api creates from this admin - both the wallet top-up product and any subscription-plan products. One store is enough; pin a different one only if you genuinely run separate Pancake catalogs.'
                 )}
               </li>
               <li>
                 {t(
-                  'The bound Product powers wallet top-ups: when a user enters any amount, new-api runs the checkout against this single Pancake product and overrides the price per session — no need to pre-create $1 / $5 / $10 SKUs.'
+                  'The bound Product powers wallet top-ups: when a user enters any amount, new-api runs the checkout against this single Pancake product and overrides the price per session - no need to pre-create $1 / $5 / $10 SKUs.'
                 )}
               </li>
               <li>
                 {t(
-                  'Subscription plans do NOT use the bound Product — each plan has its own dedicated Pancake product, set in the Subscriptions admin (or auto-minted via the "+ Create" button there).'
+                  'Subscription plans do NOT use the bound Product - each plan has its own dedicated Pancake product, set in the Subscriptions admin (or auto-minted via the "+ Create" button there).'
                 )}
               </li>
             </ul>
           </div>
 
-          {/* Create section — first, since creating auto-fills the pick-existing dropdowns below. */}
+          {/* Create section - first, since creating auto-fills the pick-existing dropdowns below. */}
           <div className='space-y-1.5'>
             <Label>{t('Payment return URL')}</Label>
             <div className='flex gap-2'>

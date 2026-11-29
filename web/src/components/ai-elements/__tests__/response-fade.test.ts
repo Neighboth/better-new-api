@@ -181,7 +181,7 @@ describe('classifyValue', () => {
     const abandoned = beginRun(state)
     classifyValue(abandoned, 'keep extra')
     stageRun(abandoned)
-    // Never commit — simulate React discarding the render
+    // Never commit - simulate React discarding the render
     state.pending = null
 
     expect(state.prevCount).toBe(5)

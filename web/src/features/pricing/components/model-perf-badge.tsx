@@ -51,13 +51,13 @@ export interface ModelPerfBadgeProps extends React.HTMLAttributes<HTMLDivElement
 }
 
 function formatCompactLatency(ms: number): string {
-  if (!Number.isFinite(ms) || ms <= 0) return '—'
+  if (!Number.isFinite(ms) || ms <= 0) return '-'
   if (ms >= 1000) return `${(ms / 1000).toFixed(2)}s`
   return `${Math.round(ms)}ms`
 }
 
 function formatCompactThroughput(tps: number): string {
-  if (!Number.isFinite(tps) || tps <= 0) return '—'
+  if (!Number.isFinite(tps) || tps <= 0) return '-'
   return `${tps.toFixed(1)}t/s`
 }
 
@@ -139,8 +139,8 @@ export function useModelPerfData(
   channels?: PricingChannel[]
 ) {
   return useMemo(() => {
-    let lat = '—'
-    let tps = '—'
+    let lat = '-'
+    let tps = '-'
 
     if (perf) {
       lat = formatCompactLatency(perf.avg_latency_ms)
@@ -172,14 +172,14 @@ export function useModelPerfData(
         .map((c) => c.tps)
         .filter((s): s is number => s != null && s > 0)
 
-      if (lat === '—') {
+      if (lat === '-') {
         if (validTtfts.length > 0) {
           lat = `${Math.min(...validTtfts).toFixed(2)}s`
         } else if (validRespTimes.length > 0) {
           lat = `${Math.min(...validRespTimes)}ms`
         }
       }
-      if (tps === '—' && validTps.length > 0) {
+      if (tps === '-' && validTps.length > 0) {
         tps = `${Math.max(...validTps).toFixed(1)}t/s`
       }
     }

@@ -318,7 +318,7 @@ export interface MediaModelRuntime {
   default_duration?: number
 }
 
-/** One conditional option rule for a model — see MediaModelConstraint in the backend. */
+/** One conditional option rule for a model - see MediaModelConstraint in the backend. */
 export interface MediaModelConstraintRuntime {
   durations?: number[]
   qualities?: string[]
@@ -377,7 +377,7 @@ export interface PlaygroundRuntimeConfig {
     enabled: boolean
     default_model?: string
     prompt_optimizer_enabled?: boolean
-    /** First configured optimizer model — the default selector value. */
+    /** First configured optimizer model - the default selector value. */
     prompt_optimizer_model?: string
     /** Every configured optimizer model in order; the first is the default. */
     prompt_optimizer_models?: string[]

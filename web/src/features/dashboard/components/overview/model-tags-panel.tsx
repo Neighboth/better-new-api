@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { Check, Copy, Tags } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 
 import { IconBadge } from '@/components/ui/icon-badge'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
@@ -37,7 +38,7 @@ interface DisplayTag {
 export function ModelTagsPanel() {
   const { t } = useTranslation()
   const { status } = useStatus()
-  const { copy } = useCopyToClipboard()
+  const { copyToClipboard } = useCopyToClipboard()
   const [copiedId, setCopiedId] = useState<string | null>(null)
 
   const visibleTags = useMemo<DisplayTag[]>(() => {
@@ -88,10 +89,9 @@ export function ModelTagsPanel() {
   }
 
   const handleCopyTag = async (item: DisplayTag) => {
-    const ok = await copy(item.tag, {
-      successMessage: t('Copied tag {{tag}}', { tag: item.tag }),
-    })
+    const ok = await copyToClipboard(item.tag)
     if (ok) {
+      toast.success(t('Copied tag {{tag}}', { tag: item.tag }))
       setCopiedId(item.id)
       window.setTimeout(() => {
         setCopiedId((prev) => (prev === item.id ? null : prev))

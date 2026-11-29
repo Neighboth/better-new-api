@@ -46,13 +46,13 @@ function orderCardCells<TData>(
  * per-row content here guarantees the two stay visually consistent.
  *
  * Column meta extensions (see `card-cell-utils.ts`):
- * - `mobileTitle`  — card header (left, larger text)
- * - `mobileBadge`  — inline with title (right, e.g. status badge)
- * - `mobileHidden` — hidden in card content
+ * - `mobileTitle`  - card header (left, larger text)
+ * - `mobileBadge`  - inline with title (right, e.g. status badge)
+ * - `mobileHidden` - hidden in card content
  */
 
 /**
- * Compact content — structured layout with title header + side-by-side fields.
+ * Compact content - structured layout with title header + side-by-side fields.
  * Used when columns define mobileTitle or mobileBadge meta.
  *
  * Visual structure:
@@ -136,7 +136,7 @@ function CompactContent<TData>({ row }: { row: Row<TData> }) {
 }
 
 /**
- * Fallback content — condensed label:value pairs for tables without
+ * Fallback content - condensed label:value pairs for tables without
  * mobileTitle/mobileBadge. Still respects mobileHidden.
  */
 function FallbackContent<TData>({ row }: { row: Row<TData> }) {

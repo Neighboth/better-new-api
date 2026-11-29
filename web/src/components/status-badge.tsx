@@ -93,9 +93,9 @@ export const textColorMap = {
 export type StatusVariant = keyof typeof dotColorMap
 
 /** Controls the visual style of the badge.
- * - `badge`    — default pill with background and padding (default)
- * - `text`     — plain text, no background or padding, only color
- * - `underline`— plain text with a bottom border underline
+ * - `badge`    - default pill with background and padding (default)
+ * - `text`     - plain text, no background or padding, only color
+ * - `underline`- plain text with a bottom border underline
  */
 export type StatusBadgeType = 'badge' | 'text' | 'underline'
 

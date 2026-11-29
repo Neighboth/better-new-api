@@ -474,7 +474,6 @@ func pruneDriveModels(driveRoot string) {
 	candidates := []string{
 		filepath.Join(driveRoot, "models"),
 		filepath.Join(driveRoot, name),
-		filepath.Join(driveRoot, "PixRouter BYOG Models"),
 		filepath.Join(driveRoot, "BYOG Models"),
 	}
 	State.Mu.Lock()

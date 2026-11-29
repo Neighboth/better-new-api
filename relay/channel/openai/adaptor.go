@@ -174,7 +174,7 @@ func (a *Adaptor) GetRequestURL(info *relaycommon.RelayInfo) (string, error) {
 		// The OpenAI-compatible convention stores the base URL WITHOUT the
 		// /v1 suffix (the relay appends /v1/<endpoint> itself). A pasted
 		// "/v1" suffix would otherwise produce /v1/v1/<endpoint> and the
-		// upstream answers 404 — tolerate it defensively.
+		// upstream answers 404 - tolerate it defensively.
 		base := strings.TrimRight(strings.TrimSpace(info.ChannelBaseUrl), "/")
 		lowerBase := strings.ToLower(base)
 		for strings.HasSuffix(lowerBase, "/v1") {

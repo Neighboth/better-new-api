@@ -64,7 +64,7 @@ function BlogAdRow(props: {
     <div className={`grid grid-cols-2 gap-2 ${props.isBottom ? 'mt-6' : ''}`}>
       {props.slots.map((slot, slotIndex) => {
         // Slots are fixed (2 per row) and positions are stable, so index keys
-        // are safe here — but use a data-derived key anyway to satisfy lint.
+        // are safe here - but use a data-derived key anyway to satisfy lint.
         const rowPrefix = props.isBottom ? 'bottom' : 'top'
         const key =
           slot.kind === 'adsense'

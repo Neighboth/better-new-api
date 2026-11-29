@@ -1084,7 +1084,7 @@ export function ByogModelsTab() {
                             <strong>{repo.likes?.toLocaleString() || 0}</strong>
                           </span>
                           <span>
-                            {t('byog.admin.param_size')}: <strong>{repo.parameter_size || '—'}</strong>
+                            {t('byog.admin.param_size')}: <strong>{repo.parameter_size || '-'}</strong>
                           </span>
                           {repo.gated ? (
                             <Badge variant='outline' className='text-[10px] border-amber-500/50 text-amber-500 bg-amber-500/10'>
@@ -1166,7 +1166,7 @@ export function ByogModelsTab() {
 
                         <div className='text-xs text-muted-foreground font-medium'>
                           {t('byog.admin.hf_file_size', 'Dosya Boyutu')}:{' '}
-                          <strong className='text-foreground'>{file.size ? `${file.size_gb} GB` : '—'}</strong>
+                          <strong className='text-foreground'>{file.size ? `${file.size_gb} GB` : '-'}</strong>
                         </div>
 
                         <p className='text-xs text-muted-foreground'>{t('Estimates depend on context, quantization and runtime. VRAM assumes full GPU offload; CPU-only use may need no VRAM.')}</p>
@@ -1177,19 +1177,19 @@ export function ByogModelsTab() {
                             <span className='text-[10px] text-muted-foreground/80'>
                               {t('Estimated RAM')}
                             </span>
-                            <strong className='text-foreground'>{file.recommended_ram_gb ? `${file.recommended_ram_gb} GB` : '—'}</strong>
+                            <strong className='text-foreground'>{file.recommended_ram_gb ? `${file.recommended_ram_gb} GB` : '-'}</strong>
                           </div>
                           <div className='flex flex-col'>
                             <span className='text-[10px] text-muted-foreground/80'>
                               {t('Estimated VRAM')}
                             </span>
-                            <strong className='text-emerald-500'>{file.recommended_vram_gb ? `${file.recommended_vram_gb} GB` : '—'}</strong>
+                            <strong className='text-emerald-500'>{file.recommended_vram_gb ? `${file.recommended_vram_gb} GB` : '-'}</strong>
                           </div>
                           <div className='flex flex-col'>
                             <span className='text-[10px] text-muted-foreground/80'>
                               {t('byog.admin.cores', 'Çekirdek')}
                             </span>
-                            <strong className='text-foreground'>{file.recommended_cores || '—'}</strong>
+                            <strong className='text-foreground'>{file.recommended_cores || '-'}</strong>
                           </div>
                         </div>
 

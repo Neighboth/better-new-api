@@ -22,6 +22,8 @@ import { useSuppressSettingsSectionHeader } from './settings-page-context'
 
 type SettingsSectionProps = {
   title: string
+  description?: React.ReactNode
+  actions?: React.ReactNode
   titleProps?: React.HTMLAttributes<HTMLHeadingElement>
   children: React.ReactNode
   className?: string
@@ -29,6 +31,8 @@ type SettingsSectionProps = {
 
 export function SettingsSection({
   title,
+  description,
+  actions,
   titleProps,
   children,
   className,
@@ -37,14 +41,22 @@ export function SettingsSection({
 
   return (
     <section className={cn('flex flex-col gap-4', className)}>
-      {!suppressHeader && (
-        <div className='flex flex-col gap-1'>
-          <h3
-            {...titleProps}
-            className={cn('text-base font-semibold', titleProps?.className)}
-          >
-            {title}
-          </h3>
+      {(!suppressHeader || description || actions) && (
+        <div className='flex flex-wrap items-start justify-between gap-3'>
+          <div className='flex min-w-0 flex-1 flex-col gap-1'>
+            {!suppressHeader && (
+              <h3
+                {...titleProps}
+                className={cn('text-base font-semibold', titleProps?.className)}
+              >
+                {title}
+              </h3>
+            )}
+            {description && (
+              <p className='text-muted-foreground text-sm'>{description}</p>
+            )}
+          </div>
+          {actions && <div className='shrink-0'>{actions}</div>}
         </div>
       )}
       {children}

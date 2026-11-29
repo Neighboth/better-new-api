@@ -17,7 +17,7 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// BillingSession — 统一计费会话
+// BillingSession - 统一计费会话
 // ---------------------------------------------------------------------------
 
 // BillingSession 封装单次请求的预扣费/结算/退款生命周期。
@@ -225,7 +225,7 @@ func (s *BillingSession) Reserve(targetQuota int) error {
 }
 
 // ---------------------------------------------------------------------------
-// PreConsume — 统一预扣费入口（含信任额度旁路）
+// PreConsume - 统一预扣费入口（含信任额度旁路）
 // ---------------------------------------------------------------------------
 
 // preConsume 执行预扣费：信任检查 -> 令牌预扣 -> 资金来源预扣。
@@ -355,7 +355,7 @@ func (s *BillingSession) rollbackFundingReserve(delta int) {
 	switch funding := s.funding.(type) {
 	case *WalletFunding:
 		// The referral reward balance is spent before the plain wallet, so a
-		// rollback gives it back first — the wallet only receives its own share.
+		// rollback gives it back first - the wallet only receives its own share.
 		referralPart := funding.referralConsumed
 		if referralPart > delta {
 			referralPart = delta
@@ -479,7 +479,7 @@ func (s *BillingSession) syncRelayInfo() {
 }
 
 // ---------------------------------------------------------------------------
-// NewBillingSession 工厂 — 根据计费偏好创建会话并处理回退
+// NewBillingSession 工厂 - 根据计费偏好创建会话并处理回退
 // ---------------------------------------------------------------------------
 
 // NewBillingSession 根据用户计费优先级配置创建 BillingSession，支持 4'lü Harcama Havuzu (İstek, Abonelik, Token, Bakiye).

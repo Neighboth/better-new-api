@@ -24,7 +24,7 @@ For commercial licensing, please contact support@quantumnous.com
  * on up to three dimensions (selected duration, selected quality, selected
  * aspect ratio); all non-empty dimensions must hold. Effects narrow the
  * offered durations/qualities/ratios and/or override the reference-image cap.
- * Multiple matching rules all apply — a later rule overrides an earlier one
+ * Multiple matching rules all apply - a later rule overrides an earlier one
  * per field. `max_reference_images` uses a sentinel: 0 = no override,
  * -1 = reference images disabled, >=1 = override the cap.
  */

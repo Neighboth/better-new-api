@@ -9,7 +9,7 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// FundingSource — 资金来源接口（钱包 or 订阅）
+// FundingSource - 资金来源接口（钱包 or 订阅）
 // ---------------------------------------------------------------------------
 
 // FundingSource 抽象了预扣费的资金来源。
@@ -25,7 +25,7 @@ type FundingSource interface {
 }
 
 // ---------------------------------------------------------------------------
-// WalletFunding — 钱包资金来源实现
+// WalletFunding - 钱包资金来源实现
 // ---------------------------------------------------------------------------
 
 // ErrInsufficientWalletQuota 钱包原子预扣失败（余额不足），未发生任何扣减。
@@ -166,7 +166,7 @@ func (w *WalletFunding) Refund() error {
 }
 
 // ---------------------------------------------------------------------------
-// SubscriptionFunding — 订阅资金来源实现
+// SubscriptionFunding - 订阅资金来源实现
 // ---------------------------------------------------------------------------
 
 type SubscriptionFunding struct {
@@ -241,7 +241,7 @@ func refundWithRetry(fn func() error) error {
 }
 
 // ---------------------------------------------------------------------------
-// RequestsFunding — 按请求次数计费资金来源
+// RequestsFunding - 按请求次数计费资金来源
 // ---------------------------------------------------------------------------
 
 var ErrInsufficientRequests = errors.New("requests balance insufficient")
@@ -277,7 +277,7 @@ func (r *RequestsFunding) Refund() error {
 }
 
 // ---------------------------------------------------------------------------
-// TokensFunding — 按 Token 余额计费资金来源
+// TokensFunding - 按 Token 余额计费资金来源
 // ---------------------------------------------------------------------------
 
 var ErrInsufficientTokens = errors.New("tokens balance insufficient")

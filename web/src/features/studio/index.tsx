@@ -150,7 +150,7 @@ function useLocalOnlyUrls(
           }
           setLocalUrls((prev) => ({ ...prev, [item.id]: objectUrl }))
         } catch {
-          // blob missing or unreadable — notify caller so it does not hang indefinitely
+          // blob missing or unreadable - notify caller so it does not hang indefinitely
           onMissingBlob?.(item.id)
         }
       }
@@ -327,7 +327,7 @@ function VideoStorageQuota({ onConfirmOldest, deleting }: VideoStorageQuotaProps
         </div>
         {over && (
           <p className='mt-0.5 text-[9px] leading-tight text-amber-600 dark:text-amber-400'>
-            {t('Server storage is full — new videos will be kept only in this browser (IndexedDB). Existing videos are not affected.')}
+            {t('Server storage is full - new videos will be kept only in this browser (IndexedDB). Existing videos are not affected.')}
           </p>
         )}
       </div>
@@ -346,7 +346,7 @@ function VideoStorageQuota({ onConfirmOldest, deleting }: VideoStorageQuotaProps
 }
 
 /** Reference-image chip strip: cap + source from the model's option rules. */
-// Deterministic 48-bit-ish hash of a URL/data-URL string — used for React
+// Deterministic 48-bit-ish hash of a URL/data-URL string - used for React
 // keys on unique reference entries.
 function referenceKey(url: string): string {
   let hash = 0
@@ -502,7 +502,7 @@ export function Studio() {
     try {
       localStorage.setItem('studio_optimizer_model', optimizerModel)
     } catch {
-      // quota — best effort
+      // quota - best effort
     }
   }, [optimizerModel])
 
@@ -928,7 +928,7 @@ export function Studio() {
     }
 
     const text = prompt.trim()
-    // The rules may have switched a modality off after the files were picked —
+    // The rules may have switched a modality off after the files were picked -
     // gate each list again at submission time.
     const imageRefs = referencesAllowed ? referenceImages : []
     const audioRefs = audioReferenceCap > 0 ? audioReferences : []
@@ -1101,7 +1101,7 @@ export function Studio() {
     if (videos.length > 0) void handleReferenceFiles(videos, 'video')
   }
 
-  // Paste files (Ctrl+V / Cmd+V) straight into the composer textarea —
+  // Paste files (Ctrl+V / Cmd+V) straight into the composer textarea -
   // images become image references, audios/videos land in their own lists.
   const handlePromptPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
     const files = [...e.clipboardData.items]
@@ -1236,12 +1236,12 @@ export function Studio() {
                         <div className='inline-flex flex-col items-center gap-1 rounded-full border border-border/60 bg-background/85 px-4 py-1.5 text-[11px] font-medium text-muted-foreground shadow-sm backdrop-blur'>
                           <span className='inline-flex items-center gap-2'>
                             <Loader2Icon className='size-3 animate-spin' />
-                            {t('In queue — you are in line')}
+                            {t('In queue - you are in line')}
                           </span>
                           <span className='text-[10px] text-muted-foreground/80'>
                             {activeItem.queuePosition <= 1
-                              ? t('In queue — you are next')
-                              : t('In queue — you are #{{position}} in line', {
+                              ? t('In queue - you are next')
+                              : t('In queue - you are #{{position}} in line', {
                                   position: activeItem.queuePosition,
                                 })}
                           </span>
@@ -1277,7 +1277,7 @@ export function Studio() {
                       {activeItem.mode === 'video' ? (
                         (() => {
                           if (activeItem.localOnly && !singleVideoUrl) {
-                            // The video is opening from this browser's IndexedDB — a
+                            // The video is opening from this browser's IndexedDB - a
                             // brief local read.
                             return (
                               <div className='flex flex-col items-center justify-center gap-3 p-10 text-center'>
@@ -1742,12 +1742,12 @@ export function Studio() {
                           {selectedVideoModel?.edit_mode && selectedVideoModel.edit_mode !== 'none' && (
                             <p className='rounded-lg border border-border/60 bg-muted/30 px-2 py-1.5 text-[10px] leading-snug text-muted-foreground'>
                               {selectedVideoModel.edit_mode === 'only'
-                                ? t('This model edits an input video — attach the video to edit with the + button before generating.')
-                                : t('This model can edit an input video — attach a video with the + button to edit it, or generate from text or image as usual.')}
+                                ? t('This model edits an input video - attach the video to edit with the + button before generating.')
+                                : t('This model can edit an input video - attach a video with the + button to edit it, or generate from text or image as usual.')}
                             </p>
                           )}
 
-                          {/* Generate audio — disabled with reason when the model can't */}
+                          {/* Generate audio - disabled with reason when the model can't */}
                           <div className='flex items-center justify-between gap-2 px-1 py-1.5'>
                             <div className='min-w-0'>
                               <Label
@@ -1929,7 +1929,7 @@ export function Studio() {
                 </PopoverContent>
               </Popover>
 
-              {/* Prompt optimizer model picker — only when several models are configured */}
+              {/* Prompt optimizer model picker - only when several models are configured */}
               {optimizerModels.length > 1 && (
                 <Popover open={optimizerPickerOpen} onOpenChange={setOptimizerPickerOpen}>
                   <PopoverTrigger

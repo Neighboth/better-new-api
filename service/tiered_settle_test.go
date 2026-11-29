@@ -295,7 +295,7 @@ func TestTryTieredSettle_RequestProbeInfluencesBilling(t *testing.T) {
 
 func TestTryTieredSettle_NoRequestInput_FallsBackToDefault(t *testing.T) {
 	info := makeRelayInfo(probeExpr, 1.0, 1000, 500)
-	// No BillingRequestInput set — param("service_tier") returns nil, not "fast"
+	// No BillingRequestInput set - param("service_tier") returns nil, not "fast"
 
 	ok, quota, result := TryTieredSettle(info, billingexpr.TokenParams{P: 1000, C: 500})
 	if !ok {
@@ -582,7 +582,7 @@ func TestTryTieredSettle_GroupRatioZero(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// Ratio mode (negative tests) — TryTieredSettle must return false
+// Ratio mode (negative tests) - TryTieredSettle must return false
 // ---------------------------------------------------------------------------
 
 func TestTryTieredSettle_RatioMode_NilSnapshot(t *testing.T) {

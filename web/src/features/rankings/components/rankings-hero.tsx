@@ -35,7 +35,7 @@ type RankingsHeroProps = {
 }
 
 /**
- * Hero strip for the rankings page. Intentionally minimal — title +
+ * Hero strip for the rankings page. Intentionally minimal - title +
  * subtitle + period tabs only.
  */
 export function RankingsHero(props: RankingsHeroProps) {
@@ -54,7 +54,7 @@ export function RankingsHero(props: RankingsHeroProps) {
         </p>
       </div>
 
-      {/* Underline tabs for period — clean and unobtrusive. */}
+      {/* Underline tabs for period - clean and unobtrusive. */}
       <div
         role='tablist'
         aria-label={t('Period')}

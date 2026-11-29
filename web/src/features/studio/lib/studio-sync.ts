@@ -96,7 +96,7 @@ export function mergeStudioItems(local: StudioItem[], remoteRows: StudioItemRow[
   for (const row of remoteRows) {
     if (!isStudioItem(row.payload)) continue
     const remoteItem: StudioItem = row.payload
-    // The server stores the payload with the client's own createdAt — the
+    // The server stores the payload with the client's own createdAt - the
     // server's row timestamps shadow it as the freshness signal.
     byId.set(remoteItem.id, remoteItem)
   }

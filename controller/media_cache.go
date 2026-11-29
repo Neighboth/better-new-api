@@ -109,7 +109,7 @@ func resolveMediaInput(rawURL string) (source string, isLocalFile bool, err erro
 		}
 	}
 
-	// 3. Remote HTTP/HTTPS URL — validated against SSRF, never cached to disk
+	// 3. Remote HTTP/HTTPS URL - validated against SSRF, never cached to disk
 	if !strings.HasPrefix(rawURL, "http://") && !strings.HasPrefix(rawURL, "https://") {
 		return "", false, fmt.Errorf("invalid URL format: %s", rawURL)
 	}

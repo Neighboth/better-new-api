@@ -163,7 +163,7 @@ export function StreamTpsCell(props: StreamTpsCellProps) {
   const tpsLabel =
     props.tokensPerSecond != null
       ? `${Math.round(props.tokensPerSecond)} t/s`
-      : '—'
+      : '-'
   const streamLabel = props.isStream ? t('Stream') : t('Non-stream')
 
   return (

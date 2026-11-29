@@ -357,7 +357,7 @@ export function BillingPriorityCard({
                           : 'bg-muted text-muted-foreground'
                       )}
                     >
-                      {isActive ? `#${activeIndex + 1}` : '—'}
+                      {isActive ? `#${activeIndex + 1}` : '-'}
                     </div>
 
                     {/* Icon & Details */}

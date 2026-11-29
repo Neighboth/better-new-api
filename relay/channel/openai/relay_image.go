@@ -149,7 +149,7 @@ func OpenaiImageStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp 
 	// Only trust completedImages when upstream finished the stream (done/eof).
 	// On client-side aborts (client_gone, or handler_stop from a failed client
 	// write) the counter undercounts what upstream actually generated and
-	// charged, so keep the requested n — otherwise a client could pay for one
+	// charged, so keep the requested n - otherwise a client could pay for one
 	// image by disconnecting right after the first completed event. The abort
 	// guard only blocks lowering the charge: if completed events already
 	// exceed the recorded n, bill the higher actual count regardless.
@@ -239,7 +239,7 @@ func openaiImageJSONAsStreamHandler(c *gin.Context, info *relaycommon.RelayInfo,
 		return nil, types.NewOpenAIError(err, types.ErrorCodeReadResponseBodyFailed, http.StatusInternalServerError)
 	}
 
-	// Only decode usage/error. Do not Unmarshal data[] into dto.ImageResponse —
+	// Only decode usage/error. Do not Unmarshal data[] into dto.ImageResponse -
 	// b64_json values are large and would be copied into Go strings then
 	// re-marshaled for each SSE event.
 	var usageResp dto.SimpleResponse

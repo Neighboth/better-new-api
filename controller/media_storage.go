@@ -31,7 +31,7 @@ func GetVideoStorageStats(c *gin.Context) {
 	})
 }
 
-// DeleteOldestVideoAssets handles DELETE /api/media/storage?bytes=N — it frees
+// DeleteOldestVideoAssets handles DELETE /api/media/storage?bytes=N - it frees
 // at least N bytes by deleting the oldest stored videos of the caller.
 func DeleteOldestVideoAssets(c *gin.Context) {
 	userId := c.GetInt("id")

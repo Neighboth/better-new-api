@@ -292,7 +292,7 @@ func textInput(customID, label, placeholder string, required bool, style discord
 // field renders a "**Label**\nvalue" block for panels.
 func field(label, value string) string {
 	if value == "" {
-		value = "—"
+		value = "-"
 	}
 	return fmt.Sprintf("**%s**\n%s", label, value)
 }
@@ -325,7 +325,7 @@ func inlineCode(value string) string {
 // panel never prints a token or password in full.
 func maskSecret(value string) string {
 	if value == "" {
-		return "—"
+		return "-"
 	}
 	runes := []rune(value)
 	if len(runes) <= 8 {

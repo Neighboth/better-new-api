@@ -49,6 +49,12 @@ export interface UserProfile {
   group: string
   /** Current quota balance */
   quota: number
+  /** Promotional referral quota (display-scaled) */
+  referral_display?: number
+  /** Promotional referral quota (raw) */
+  referral_quota?: number
+  /** Promotional referral quota used (display-scaled) */
+  referral_used_display?: number
   /** Total used quota */
   used_quota: number
   /** Total request count */
@@ -124,7 +130,7 @@ export interface UserSettings {
   marketing_email_opt_out?: boolean
   /**
    * Personal blocklists: the relay never routes a request of this user
-   * through one of these channels nor asks for one of these models — not even
+   * through one of these channels nor asks for one of these models - not even
    * while it walks the fallback chain.
    */
   blocked_channels?: number[]
@@ -161,7 +167,7 @@ export interface UpdateUserSettingsRequest {
   marketing_email_opt_out?: boolean
   /**
    * Personal blocklists: the relay never routes a request of this user
-   * through one of these channels nor asks for one of these models — not even
+   * through one of these channels nor asks for one of these models - not even
    * while it walks the fallback chain.
    */
   blocked_channels?: number[]

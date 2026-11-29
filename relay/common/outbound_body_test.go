@@ -25,7 +25,7 @@ func TestNewOutboundJSONBody_GetBodyReplaysFullBody(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, payload, first)
 
-	// GetBody must hand out the complete body again — and repeatedly, since the
+	// GetBody must hand out the complete body again - and repeatedly, since the
 	// transport may need more than one retry.
 	for i := 0; i < 2; i++ {
 		rc, err := body.NewReader()

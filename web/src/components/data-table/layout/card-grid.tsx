@@ -123,7 +123,7 @@ function CardGridSkeleton(props: {
 }
 
 /**
- * Desktop card view for table data — a responsive grid of bordered cards.
+ * Desktop card view for table data - a responsive grid of bordered cards.
  *
  * Renders the same per-row content as {@link MobileCardList} (via
  * {@link CardRowContent}) unless a custom `renderCard` is supplied. This keeps

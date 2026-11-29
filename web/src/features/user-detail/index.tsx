@@ -351,10 +351,10 @@ export function UserDetail() {
             </div>
             <div className='flex shrink-0 flex-col items-end gap-1 text-xs'>
               <span className='text-muted-foreground'>{t('Created At')}</span>
-              <span>{user.created_at ? formatTimestamp(user.created_at) : '—'}</span>
+              <span>{user.created_at ? formatTimestamp(user.created_at) : '-'}</span>
               <span className='text-muted-foreground mt-1'>{t('Last Login')}</span>
               <span>
-                {user.last_login_at ? formatTimestampRelative(user.last_login_at) : '—'}
+                {user.last_login_at ? formatTimestampRelative(user.last_login_at) : '-'}
               </span>
             </div>
           </div>
@@ -406,8 +406,8 @@ export function UserDetail() {
               <dl className='divide-border divide-y'>
                 <DetailRow label={t('ID')} value={<span className='font-mono'>{user.id}</span>} />
                 <DetailRow label={t('Username')} value={<span className='font-mono'>{user.username}</span>} />
-                <DetailRow label={t('Display name')} value={user.display_name || '—'} />
-                <DetailRow label={t('Email')} value={user.email || '—'} />
+                <DetailRow label={t('Display name')} value={user.display_name || '-'} />
+                <DetailRow label={t('Email')} value={user.email || '-'} />
                 <DetailRow label={t('Group')} value={<span className='font-mono'>{user.group || 'default'}</span>} />
                 <DetailRow
                   label={t('Role')}
@@ -415,19 +415,19 @@ export function UserDetail() {
                 />
                 <DetailRow
                   label={t('Created At')}
-                  value={user.created_at ? formatTimestamp(user.created_at) : '—'}
+                  value={user.created_at ? formatTimestamp(user.created_at) : '-'}
                 />
                 <DetailRow
                   label={t('Last Login')}
-                  value={user.last_login_at ? formatTimestamp(user.last_login_at) : '—'}
+                  value={user.last_login_at ? formatTimestamp(user.last_login_at) : '-'}
                 />
                 <DetailRow
                   label={t('Affiliate code')}
-                  value={<span className='font-mono'>{user.aff_code || '—'}</span>}
+                  value={<span className='font-mono'>{user.aff_code || '-'}</span>}
                 />
                 <DetailRow
                   label={t('Stripe customer')}
-                  value={<span className='font-mono'>{user.stripe_customer || '—'}</span>}
+                  value={<span className='font-mono'>{user.stripe_customer || '-'}</span>}
                 />
                 {user.github_id && <DetailRow label={t('GitHub')} value={<span className='font-mono'>{user.github_id}</span>} />}
                 {user.oidc_id && <DetailRow label={t('OIDC')} value={<span className='font-mono'>{user.oidc_id}</span>} />}
@@ -546,7 +546,7 @@ export function UserDetail() {
                       <li key={session.sid} className='px-3 py-2 text-xs'>
                         <div className='flex flex-wrap items-center justify-between gap-2'>
                           <span className='font-mono'>{session.sid.slice(0, 8)}…</span>
-                          <span className='text-muted-foreground'>{session.ip || '—'}</span>
+                          <span className='text-muted-foreground'>{session.ip || '-'}</span>
                         </div>
                         <div className='mt-0.5 line-clamp-1 font-mono text-[11px] text-muted-foreground'>
                           {session.login_method} · {session.user_agent}
@@ -576,7 +576,7 @@ export function UserDetail() {
                           {binding.provider_user_id}
                         </span>
                         <span className='text-muted-foreground text-[11px]'>
-                          {binding.created_at ? formatTimestamp(Date.parse(binding.created_at) / 1000) : '—'}
+                          {binding.created_at ? formatTimestamp(Date.parse(binding.created_at) / 1000) : '-'}
                         </span>
                       </li>
                     ))}

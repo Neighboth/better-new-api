@@ -658,7 +658,7 @@ function ParamRangeCell(props: { param: SupportedParameter }) {
       </div>
     )
   }
-  return <span className='text-muted-foreground/60 text-sm'>—</span>
+  return <span className='text-muted-foreground/60 text-sm'>-</span>
 }
 
 // ---------------------------------------------------------------------------

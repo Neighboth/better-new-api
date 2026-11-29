@@ -361,7 +361,7 @@ type WaffoPancakePairResult struct {
 }
 
 // CreateWaffoPancakePrimaryPair mints a Store + OnetimeProduct in one
-// round-trip — the canonical "+ Create" entry point. Nothing is persisted
+// round-trip - the canonical "+ Create" entry point. Nothing is persisted
 // to settings; the operator's final Save commits the chosen IDs.
 func CreateWaffoPancakePrimaryPair(ctx context.Context, merchantID, privateKey, returnURL string) (*WaffoPancakePairResult, error) {
 	storeID, err := CreateWaffoPancakePrimaryStore(ctx, merchantID, privateKey)

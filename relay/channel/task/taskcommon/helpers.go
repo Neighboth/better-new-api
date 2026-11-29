@@ -75,7 +75,7 @@ const (
 )
 
 // ---------------------------------------------------------------------------
-// BaseBilling — embeddable no-op implementations for TaskAdaptor billing methods.
+// BaseBilling - embeddable no-op implementations for TaskAdaptor billing methods.
 // Adaptors that do not need custom billing can embed this struct directly.
 // ---------------------------------------------------------------------------
 

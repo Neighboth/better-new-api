@@ -153,7 +153,7 @@ export function WaffoSettingsSection({
           </div>
           <p className='text-muted-foreground text-sm'>
             {t(
-              'Payment aggregator mode — onboard with your own registered company (offshore entity). Built for Enterprise.'
+              'Payment aggregator mode - onboard with your own registered company (offshore entity). Built for Enterprise.'
             )}
           </p>
         </div>

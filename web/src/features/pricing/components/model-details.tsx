@@ -686,7 +686,7 @@ function ModelProvidersTable(props: {
                   <td className='text-muted-foreground p-2.5'>
                     {ch.cache_price != null
                       ? `$${ch.cache_price.toFixed(2)}`
-                      : '—'}
+                      : '-'}
                   </td>
                   <td className='text-muted-foreground p-2.5'>
                     <span
@@ -696,11 +696,11 @@ function ModelProvidersTable(props: {
                           : 'text-amber-500'
                       }
                     >
-                      {ch.ttft ? `${ch.ttft.toFixed(2)}s` : '—'}
+                      {ch.ttft ? `${ch.ttft.toFixed(2)}s` : '-'}
                     </span>
                   </td>
                   <td className='text-foreground p-2.5 font-medium'>
-                    {ch.tps ? `${ch.tps.toFixed(1)} t/s` : '—'}
+                    {ch.tps ? `${ch.tps.toFixed(1)} t/s` : '-'}
                   </td>
                   <td className='p-2.5'>
                     <div className='flex items-center gap-1.5'>

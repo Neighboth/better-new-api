@@ -9,7 +9,7 @@ import (
 
 // The bundler can inject its own favicon link on top of the one in the
 // template; browsers honor the last rel=icon, so RenderIndexPage must rewrite
-// every occurrence — otherwise the default icon wins over the site's.
+// every occurrence - otherwise the default icon wins over the site's.
 func TestReplaceAllLinkHrefsRewritesEveryIconLink(t *testing.T) {
 	page := `<head>` +
 		`<link rel="icon" type="image/png" href="/logo.png" />` +

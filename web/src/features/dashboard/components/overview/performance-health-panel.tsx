@@ -242,7 +242,7 @@ export function PerformanceHealthPanel() {
         onOpenChange={setAllModelsOpen}
         title={t('All models uptime')}
         description={t('Performance metrics for the last 24 hours')}
-        size='lg'
+        contentClassName='sm:max-w-2xl'
       >
         <div className='space-y-3'>
           <div className='relative'>

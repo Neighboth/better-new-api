@@ -41,7 +41,7 @@ func startInterface() {
 		nodeId := State.Config.NodeId
 		State.Mu.Unlock()
 		if server == "" {
-			server = "https://pixrouter.com"
+			server = "http://localhost:3000"
 		}
 		if !strings.HasPrefix(server, "http://") && !strings.HasPrefix(server, "https://") {
 			server = "https://" + server
@@ -78,7 +78,7 @@ func openInterface(address string) {
 	nodeId := State.Config.NodeId
 	State.Mu.Unlock()
 	if server == "" {
-		server = "https://pixrouter.com"
+		server = "http://localhost:3000"
 	}
 	if !strings.HasPrefix(server, "http://") && !strings.HasPrefix(server, "https://") {
 		server = "https://" + server

@@ -71,8 +71,8 @@ const FIELD_LABELS: Record<string, string> = {
 const PAGE_SIZE_OPTIONS = [5, 10, 20, 50] as const
 
 const formatValue = (value: unknown) => {
-  if (value === null || value === undefined) return '—'
-  if (typeof value === 'string') return value || '—'
+  if (value === null || value === undefined) return '-'
+  if (typeof value === 'string') return value || '-'
   if (typeof value === 'number' || typeof value === 'boolean') {
     return String(value)
   }
