@@ -60,11 +60,31 @@ export interface TicketMessage {
   user_role?: number
 }
 
+export interface TicketAttachmentItem {
+  id: string
+  filename: string
+  url: string
+  mime_type: string
+  size: number
+  kind: 'image' | 'video' | 'audio' | 'file'
+}
+
+export interface TicketReplyTemplate {
+  id: number
+  admin_user_id: number
+  title: string
+  content: string
+  created_at: number
+  updated_at: number
+}
+
 export interface TicketConfig {
   enabled: boolean
   live_support_enabled: boolean
   notify_admin_on_new_ticket: boolean
   notify_user_on_reply: boolean
+  media_max_global_gb?: number
+  media_max_per_ticket_mb?: number
 }
 
 export interface CreateTicketInput {

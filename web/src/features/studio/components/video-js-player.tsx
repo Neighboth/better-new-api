@@ -269,8 +269,13 @@ export function VideoJsPlayer({
       if (video) {
         const handleRestore = () => {
           video.removeEventListener('loadeddata', handleRestore)
+          video.removeEventListener('error', handleFallback)
           try {
-            if (currentTime > 0 && currentTime < (video.duration || Infinity)) {
+            const maxSeekable =
+              video.seekable && video.seekable.length > 0
+                ? video.seekable.end(video.seekable.length - 1)
+                : 0
+            if (currentTime > 0 && maxSeekable > 0 && currentTime <= maxSeekable) {
               video.currentTime = currentTime
             }
           } catch {}
@@ -278,7 +283,21 @@ export function VideoJsPlayer({
             video.play().catch(() => {})
           }
         }
+        const handleFallback = () => {
+          video.removeEventListener('loadeddata', handleRestore)
+          video.removeEventListener('error', handleFallback)
+          if (nextUrl !== rawUrl) {
+            setSelectedQuality(null)
+            setSelectedFps(null)
+            qualityRef.current = null
+            fpsRef.current = null
+            setCurrentSrc(rawUrl)
+            video.src = rawUrl
+            video.load()
+          }
+        }
         video.addEventListener('loadeddata', handleRestore)
+        video.addEventListener('error', handleFallback)
         video.src = nextUrl
         video.load()
       }

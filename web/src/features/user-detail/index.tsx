@@ -92,6 +92,7 @@ import {
   type UserDetailPayload,
   type UserDetailResponse,
 } from './api'
+import { UserApiKeysCard } from './components/user-api-keys-card'
 
 const LOG_TYPE_LABEL: Record<number, string> = Object.fromEntries(
   LOG_TYPES.map((entry) => [entry.value, entry.label])
@@ -998,6 +999,8 @@ export function UserDetail() {
           </CardContent>
         </Card>
       </div>
+
+      <UserApiKeysCard userId={user.id} />
 
       <UserGovernanceActionDialog
         open={Boolean(govMode)}

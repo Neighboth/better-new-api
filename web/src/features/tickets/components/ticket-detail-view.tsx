@@ -23,6 +23,7 @@ import {
   Download,
   Headphones,
   Loader2,
+  Paperclip,
   Send,
   ShieldCheck,
   User,
@@ -41,18 +42,27 @@ import {
   addTicketMessage,
   adminAddTicketMessage,
   adminSetTicketTyping,
+  claimTicket,
   closeTicket,
+  connectHumanSupport,
   downloadTicketTranscript,
   getTicketDetail,
-  claimTicket,
-  connectHumanSupport,
+  uploadTicketMedia,
 } from '../api'
 import type { Ticket, TicketMessage } from '../types'
+import {
+  classifyLocalFile,
+  TICKET_MAX_MESSAGE_BYTES,
+  TicketAttachmentPreviewBar,
+  TicketMessageAttachments,
+  type PendingTicketFile,
+} from './ticket-attachments'
 import {
   TicketCategoryBadge,
   TicketPriorityBadge,
   TicketStatusBadge,
 } from './ticket-badges'
+import { TicketTemplatesPopover } from './ticket-templates-popover'
 
 interface TicketDetailViewProps {
   ticketId: number
@@ -71,8 +81,10 @@ export function TicketDetailView({
   const [messages, setMessages] = useState<TicketMessage[]>([])
   const [loading, setLoading] = useState(true)
   const [replyText, setReplyText] = useState('')
+  const [pendingFiles, setPendingFiles] = useState<PendingTicketFile[]>([])
   const [sending, setSending] = useState(false)
   const [closing, setClosing] = useState(false)
+  const fileInputRef = useRef<HTMLInputElement>(null)
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const wsRef = useRef<WebSocket | null>(null)
   const lastTypingSentRef = useRef(0)
@@ -106,6 +118,15 @@ export function TicketDetailView({
   useEffect(() => {
     scrollToBottom()
   }, [messages])
+
+  useEffect(() => {
+    return () => {
+      pendingFiles.forEach((f) => {
+        if (f.previewUrl) URL.revokeObjectURL(f.previewUrl)
+      })
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   // WebSocket for real-time live support chat with auto-reconnect
   useEffect(() => {
@@ -197,8 +218,51 @@ export function TicketDetailView({
     }
   }
 
+  const handleFilesSelected = (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return
+    const existingTotal = pendingFiles.reduce((acc, f) => acc + f.file.size, 0)
+    let nextTotal = existingTotal
+    const added: PendingTicketFile[] = []
+    for (const file of Array.from(fileList)) {
+      if (nextTotal + file.size > TICKET_MAX_MESSAGE_BYTES) {
+        toast.error(t('Total attachment size per message cannot exceed 100 MB'))
+        break
+      }
+      nextTotal += file.size
+      const kind = classifyLocalFile(file)
+      const previewUrl =
+        kind === 'image' || kind === 'video' ? URL.createObjectURL(file) : undefined
+      added.push({
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        file,
+        kind,
+        previewUrl,
+      })
+    }
+    if (added.length > 0) {
+      setPendingFiles((prev) => [...prev, ...added])
+    }
+  }
+
+  const removePendingFile = (id: string) => {
+    setPendingFiles((prev) => {
+      const target = prev.find((f) => f.id === id)
+      if (target?.previewUrl) URL.revokeObjectURL(target.previewUrl)
+      return prev.filter((f) => f.id !== id)
+    })
+  }
+
+  const clearPendingFiles = () => {
+    setPendingFiles((prev) => {
+      prev.forEach((f) => {
+        if (f.previewUrl) URL.revokeObjectURL(f.previewUrl)
+      })
+      return []
+    })
+  }
+
   const handleSendReply = async () => {
-    if (!replyText.trim()) return
+    if (!replyText.trim() && pendingFiles.length === 0) return
     if (isAdminView && ticketId) {
       if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current)
       lastTypingSentRef.current = 0
@@ -207,11 +271,25 @@ export function TicketDetailView({
 
     try {
       setSending(true)
+      let attachmentsJSON = ''
+      if (pendingFiles.length > 0) {
+        const uploadRes = await uploadTicketMedia(
+          ticketId,
+          pendingFiles.map((p) => p.file)
+        )
+        if (!uploadRes.success || !uploadRes.data) {
+          toast.error(uploadRes.message || t('Failed to upload attachments'))
+          return
+        }
+        attachmentsJSON = JSON.stringify(uploadRes.data)
+      }
+
       const res = isAdminView
-        ? await adminAddTicketMessage(ticketId, replyText.trim())
-        : await addTicketMessage(ticketId, replyText.trim())
+        ? await adminAddTicketMessage(ticketId, replyText.trim(), attachmentsJSON)
+        : await addTicketMessage(ticketId, replyText.trim(), attachmentsJSON)
       if (res.success && res.data) {
         setReplyText('')
+        clearPendingFiles()
         setMessages((prev) => {
           if (prev.some((m) => m.id === res.data.id)) return prev
           return [...prev, res.data]
@@ -314,16 +392,16 @@ export function TicketDetailView({
                 try {
                   const res = await claimTicket(ticket.id)
                   if (res.success) {
-                    toast.success(t('Talebi başarıyla üstlendiniz'))
+                    toast.success(t('Ticket claimed successfully'))
                     setTicket((prev) => (prev ? { ...prev, is_claimed: true } : prev))
                   }
                 } catch {
-                  toast.error(t('Talebi üstlenme başarısız oldu'))
+                  toast.error(t('Failed to claim ticket'))
                 }
               }}
             >
               <Headphones className='mr-1.5 h-3.5 w-3.5' />
-              {t('Talebi Üstlen')}
+              {t('Claim Ticket')}
             </Button>
           )}
 
@@ -345,7 +423,7 @@ export function TicketDetailView({
         </div>
       </div>
 
-      {/* Info card for admin or user */}
+      {/* Info card for admin */}
       {isAdminView && ticket.user_name && (
         <div className='flex items-center gap-4 rounded-none border border-border bg-muted/30 px-4 py-2 text-sm'>
           <span className='font-medium text-muted-foreground'>{t('User')}:</span>
@@ -375,25 +453,35 @@ export function TicketDetailView({
           {!isAdminView && ticket.is_claimed && !ticket.human_connected && (
             <div className='rounded-none border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-foreground flex items-center justify-between gap-3'>
               <div>
-                <span className='font-bold text-amber-800 dark:text-amber-300'>{t('Destek yetkilisi talebinizi üstlendi!')}</span>
-                <p className='text-muted-foreground text-[11px]'>{t('İsterseniz canlı desteğe bağlanabilir veya yapay zeka ile görüşmeye devam edebilirsiniz.')}</p>
+                <span className='font-bold text-amber-800 dark:text-amber-300'>
+                  {t('Support representative is ready!')}
+                </span>
+                <p className='text-muted-foreground text-[11px]'>
+                  {t(
+                    'A representative has joined this ticket. You can switch to human support or continue with AI.'
+                  )}
+                </p>
               </div>
               <Button
                 size='sm'
                 className='rounded-none bg-emerald-600 hover:bg-emerald-700 text-white font-medium shrink-0'
                 onClick={async () => {
                   try {
-                    const res = await connectHumanSupport(ticket.id)
+                    const res = await connectHumanSupport(ticket.id, { silent: false })
                     if (res.success) {
-                      toast.success(t('Canlı desteğe bağlandınız'))
-                      setTicket((prev) => (prev ? { ...prev, human_connected: true } : prev))
+                      toast.success(t('Connected to human support'))
+                      setTicket((prev) =>
+                        prev ? { ...prev, human_connected: true } : prev
+                      )
+                    } else {
+                      toast.error(res.message || t('Failed to connect to human support'))
                     }
                   } catch {
-                    toast.error(t('Bağlantı hatası'))
+                    toast.error(t('Failed to connect to human support'))
                   }
                 }}
               >
-                {t('Canlı Desteğe Bağlan')}
+                {t('Connect to Human Support')}
               </Button>
             </div>
           )}
@@ -406,7 +494,7 @@ export function TicketDetailView({
                 key={msg.id}
                 className='rounded-none border border-border bg-card shadow-sm transition-all overflow-hidden'
               >
-                {/* XenForo Post Header Bar */}
+                {/* Post Header Bar */}
                 <div className='flex items-center justify-between border-b border-border px-4 py-2 bg-muted/50 text-xs text-muted-foreground rounded-none'>
                   <div className='flex items-center gap-2'>
                     <span className='font-medium text-foreground'>
@@ -420,7 +508,7 @@ export function TicketDetailView({
                   </div>
                 </div>
 
-                {/* XenForo Post Body with Author Sidebar */}
+                {/* Post Body with Author Sidebar */}
                 <div className='flex flex-col sm:flex-row'>
                   {/* Left: Author Block */}
                   <div className='flex sm:flex-col items-center sm:items-center justify-between sm:justify-start gap-3 p-4 border-b sm:border-b-0 sm:border-r border-border sm:w-44 bg-muted/20 shrink-0 text-center rounded-none'>
@@ -457,11 +545,14 @@ export function TicketDetailView({
                     </div>
                   </div>
 
-                  {/* Right: Message Content */}
+                  {/* Right: Message Content + Media Attachments */}
                   <div className='flex-1 p-5 min-w-0 flex flex-col justify-between'>
-                    <div className='text-sm whitespace-pre-wrap leading-relaxed text-foreground select-text'>
-                      {msg.content}
-                    </div>
+                    {msg.content && (
+                      <div className='text-sm whitespace-pre-wrap leading-relaxed text-foreground select-text'>
+                        {msg.content}
+                      </div>
+                    )}
+                    <TicketMessageAttachments rawAttachments={msg.attachments} />
                   </div>
                 </div>
               </div>
@@ -477,7 +568,13 @@ export function TicketDetailView({
               {t('This ticket is closed. To ask more questions, please create a new ticket.')}
             </div>
           ) : (
-            <div className='space-y-3'>
+            <div className='space-y-2.5'>
+              {/* Pending Attachment Preview Directly Above Textarea */}
+              <TicketAttachmentPreviewBar
+                files={pendingFiles}
+                onRemove={removePendingFile}
+              />
+
               <Textarea
                 placeholder={
                   isAdminView
@@ -495,22 +592,59 @@ export function TicketDetailView({
                 rows={3}
                 disabled={sending}
               />
-              <div className='flex items-center justify-between'>
-                <span className='text-xs text-muted-foreground'>
-                  {t('Press Ctrl + Enter to send')}
-                </span>
-                <Button
-                  onClick={handleSendReply}
-                  disabled={sending || !replyText.trim()}
-                  size='sm'
-                >
-                  {sending ? (
-                    <Loader2 className='mr-1.5 h-3.5 w-3.5 animate-spin' />
-                  ) : (
-                    <Send className='mr-1.5 h-3.5 w-3.5' />
+              <div className='flex flex-wrap items-center justify-between gap-2'>
+                <div className='flex items-center gap-2'>
+                  <input
+                    ref={fileInputRef}
+                    type='file'
+                    multiple
+                    className='hidden'
+                    onChange={(e) => {
+                      handleFilesSelected(e.target.files)
+                      e.target.value = ''
+                    }}
+                  />
+                  <Button
+                    type='button'
+                    variant='outline'
+                    size='sm'
+                    disabled={sending}
+                    onClick={() => fileInputRef.current?.click()}
+                  >
+                    <Paperclip className='mr-1.5 h-3.5 w-3.5' />
+                    {t('Attach Files')}
+                  </Button>
+                  <span className='text-xs text-muted-foreground hidden sm:inline'>
+                    {t('Press Ctrl + Enter to send')} · {t('Max 100 MB')}
+                  </span>
+                </div>
+                <div className='flex items-center gap-2'>
+                  {isAdminView && (
+                    <TicketTemplatesPopover
+                      onSelectTemplate={(tplContent) => {
+                        handleReplyChange(
+                          replyText.trim()
+                            ? `${replyText.trimEnd()}\n${tplContent}`
+                            : tplContent
+                        )
+                      }}
+                    />
                   )}
-                  {t('Send Reply')}
-                </Button>
+                  <Button
+                    onClick={handleSendReply}
+                    disabled={
+                      sending || (!replyText.trim() && pendingFiles.length === 0)
+                    }
+                    size='sm'
+                  >
+                    {sending ? (
+                      <Loader2 className='mr-1.5 h-3.5 w-3.5 animate-spin' />
+                    ) : (
+                      <Send className='mr-1.5 h-3.5 w-3.5' />
+                    )}
+                    {t('Send Reply')}
+                  </Button>
+                </div>
               </div>
             </div>
           )}

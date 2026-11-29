@@ -14,6 +14,25 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+func captureTicketClientTimezone(c *gin.Context, ticketId int) {
+	if c == nil || ticketId <= 0 {
+		return
+	}
+	tz := strings.TrimSpace(c.GetHeader("X-Client-Timezone"))
+	offStr := strings.TrimSpace(c.GetHeader("X-Client-Tz-Offset"))
+	offsetMin := 0
+	hasOffset := false
+	if offStr != "" {
+		if parsed, err := strconv.Atoi(offStr); err == nil && parsed >= -840 && parsed <= 840 {
+			offsetMin = parsed
+			hasOffset = true
+		}
+	}
+	if tz != "" || hasOffset {
+		service.GlobalTicketHub.SetTicketTimezone(ticketId, tz, offsetMin, hasOffset)
+	}
+}
+
 func GetTicketConfig(c *gin.Context) {
 	setting := operation_setting.GetTicketSetting()
 	c.JSON(http.StatusOK, gin.H{
@@ -23,6 +42,8 @@ func GetTicketConfig(c *gin.Context) {
 			"live_support_enabled":       setting.LiveSupportEnabled,
 			"notify_admin_on_new_ticket": setting.NotifyAdminOnNewTicket,
 			"notify_user_on_reply":       setting.NotifyUserOnReply,
+			"media_max_global_gb":        setting.MediaMaxGlobalGB,
+			"media_max_per_ticket_mb":    setting.MediaMaxPerTicketMB,
 		},
 	})
 }
@@ -108,7 +129,7 @@ func CreateTicket(c *gin.Context) {
 		})
 		return
 	}
-	if req.Content == "" {
+	if req.Content == "" && strings.TrimSpace(req.Attachments) == "" {
 		c.JSON(http.StatusOK, gin.H{
 			"success": false,
 			"message": "Message content cannot be empty",
@@ -131,6 +152,8 @@ func CreateTicket(c *gin.Context) {
 		})
 		return
 	}
+
+	captureTicketClientTimezone(c, ticket.Id)
 
 	loadedTicket, err := model.GetTicketById(ticket.Id)
 	if err == nil {
@@ -188,6 +211,9 @@ func GetTicketDetail(c *gin.Context) {
 			"message": "Permission denied",
 		})
 		return
+	}
+	if ticket.UserId == userId {
+		captureTicketClientTimezone(c, ticket.Id)
 	}
 
 	messages, err := model.GetTicketMessages(ticketId)
@@ -276,12 +302,16 @@ func AddTicketMessage(c *gin.Context) {
 	}
 
 	req.Content = strings.TrimSpace(req.Content)
-	if req.Content == "" {
+	req.Attachments = strings.TrimSpace(req.Attachments)
+	if req.Content == "" && req.Attachments == "" {
 		c.JSON(http.StatusOK, gin.H{
 			"success": false,
 			"message": "Content cannot be empty",
 		})
 		return
+	}
+	if !isAdmin {
+		captureTicketClientTimezone(c, ticketId)
 	}
 
 	msg, err := model.AddTicketMessage(ticketId, userId, isAdmin, req.Content, req.Attachments)
@@ -582,6 +612,7 @@ func CreateGuestTicket(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"success": false, "message": err.Error()})
 		return
 	}
+	captureTicketClientTimezone(c, ticket.Id)
 	service.GlobalTicketHub.BroadcastToAdmins("new_ticket", ticket)
 	service.NotifyAdminNewTicketEmail(ticket, req.Content)
 	if !ticket.HumanConnected {
@@ -604,6 +635,7 @@ func GetGuestTicket(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"success": false, "message": "Ticket not found"})
 		return
 	}
+	captureTicketClientTimezone(c, ticket.Id)
 	messages, _ := model.GetTicketMessages(ticket.Id)
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
@@ -617,7 +649,8 @@ func GetGuestTicket(c *gin.Context) {
 }
 
 type AddGuestMessageRequest struct {
-	Content string `json:"content"`
+	Content     string `json:"content"`
+	Attachments string `json:"attachments"`
 }
 
 func AddGuestTicketMessage(c *gin.Context) {
@@ -632,15 +665,17 @@ func AddGuestTicketMessage(c *gin.Context) {
 		return
 	}
 	req.Content = strings.TrimSpace(req.Content)
-	if req.Content == "" {
+	req.Attachments = strings.TrimSpace(req.Attachments)
+	if req.Content == "" && req.Attachments == "" {
 		c.JSON(http.StatusOK, gin.H{"success": false, "message": "Message content cannot be empty"})
 		return
 	}
-	msg, err := model.AddGuestTicketMessage(sessionKey, req.Content, "")
+	msg, err := model.AddGuestTicketMessage(sessionKey, req.Content, req.Attachments)
 	if err != nil {
 		c.JSON(http.StatusOK, gin.H{"success": false, "message": err.Error()})
 		return
 	}
+	captureTicketClientTimezone(c, msg.TicketId)
 	service.GlobalTicketHub.BroadcastToTicket(msg.TicketId, "new_message", msg)
 	if ticket, tErr := model.GetTicketById(msg.TicketId); tErr == nil && ticket != nil && !ticket.HumanConnected {
 		go service.InvokeAiAssistant(ticket.Id)
@@ -703,11 +738,70 @@ func ClaimTicket(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": ticket})
 }
 
+func markTicketHumanConnected(c *gin.Context, ticket *model.Ticket) {
+	ticket.HumanConnected = true
+	if err := model.DB.Model(&model.Ticket{}).Where("id = ?", ticket.Id).Updates(map[string]any{
+		"human_connected": true,
+		"updated_at":      common.GetTimestamp(),
+	}).Error; err != nil {
+		c.JSON(http.StatusOK, gin.H{"success": false, "message": err.Error()})
+		return
+	}
+
+	systemMsg, _ := model.AddTicketMessage(ticket.Id, 0, true, "You are now connected to human support. A support representative has joined the conversation.", "")
+	if systemMsg != nil {
+		service.GlobalTicketHub.BroadcastToTicket(ticket.Id, "new_message", systemMsg)
+	}
+	service.GlobalTicketHub.BroadcastToTicket(ticket.Id, "human_connected", ticket)
+
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": ticket})
+}
+
+func ConnectHumanGuest(c *gin.Context) {
+	sessionKey := strings.TrimSpace(c.Param("sessionKey"))
+	if sessionKey == "" {
+		c.JSON(http.StatusOK, gin.H{"success": false, "message": "Missing session key"})
+		return
+	}
+	ticket, err := model.GetTicketBySessionKey(sessionKey)
+	if err != nil || ticket == nil {
+		c.JSON(http.StatusOK, gin.H{"success": false, "message": "Ticket not found"})
+		return
+	}
+	markTicketHumanConnected(c, ticket)
+}
+
 func ConnectHuman(c *gin.Context) {
 	userId := c.GetInt("id")
 	role := c.GetInt("role")
-	ticketId, err := strconv.Atoi(c.Param("id"))
-	if err != nil {
+	rawID := strings.TrimSpace(c.Param("id"))
+	ticketId, err := strconv.Atoi(rawID)
+	if err != nil || ticketId <= 0 {
+		// Support fallback if session key was passed in path or ticket_id in JSON body
+		if rawID != "" {
+			if guestTicket, gErr := model.GetTicketBySessionKey(rawID); gErr == nil && guestTicket != nil {
+				markTicketHumanConnected(c, guestTicket)
+				return
+			}
+		}
+		var body struct {
+			TicketID   int    `json:"ticket_id"`
+			SessionKey string `json:"session_key"`
+		}
+		if decErr := common.DecodeJson(c.Request.Body, &body); decErr == nil {
+			if body.SessionKey != "" {
+				if guestTicket, gErr := model.GetTicketBySessionKey(strings.TrimSpace(body.SessionKey)); gErr == nil && guestTicket != nil {
+					markTicketHumanConnected(c, guestTicket)
+					return
+				}
+			}
+			if body.TicketID > 0 {
+				ticketId = body.TicketID
+				err = nil
+			}
+		}
+	}
+	if err != nil || ticketId <= 0 {
 		c.JSON(http.StatusOK, gin.H{"success": false, "message": "Invalid ticket ID"})
 		return
 	}
@@ -720,22 +814,7 @@ func ConnectHuman(c *gin.Context) {
 		c.JSON(http.StatusForbidden, gin.H{"success": false, "message": "Permission denied"})
 		return
 	}
-	ticket.HumanConnected = true
-	if err := model.DB.Model(&model.Ticket{}).Where("id = ?", ticketId).Updates(map[string]any{
-		"human_connected": true,
-		"updated_at":      common.GetTimestamp(),
-	}).Error; err != nil {
-		c.JSON(http.StatusOK, gin.H{"success": false, "message": err.Error()})
-		return
-	}
-
-	systemMsg, _ := model.AddTicketMessage(ticketId, 0, true, "Canlı desteğe bağlandınız. Destek yetkilisi görüşmeye dahil oldu, size yardımcı olmaktan memnuniyet duyarız.", "")
-	if systemMsg != nil {
-		service.GlobalTicketHub.BroadcastToTicket(ticketId, "new_message", systemMsg)
-	}
-	service.GlobalTicketHub.BroadcastToTicket(ticketId, "human_connected", ticket)
-
-	c.JSON(http.StatusOK, gin.H{"success": true, "data": ticket})
+	markTicketHumanConnected(c, ticket)
 }
 
 type SetTicketTypingRequest struct {

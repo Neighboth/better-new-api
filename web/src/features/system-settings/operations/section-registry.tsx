@@ -140,6 +140,12 @@ const OPERATIONS_SECTIONS = [
           aiAssistantSystemPrompt:
             settings['ticket_setting.ai_assistant_system_prompt'] ??
             'You are a helpful customer support agent for our API platform. Use markdown and BUTTON[Text](url) when directing users to external links.',
+          mediaMaxGlobalGB: Number(
+            settings['ticket_setting.media_max_global_gb'] ?? 50
+          ),
+          mediaMaxPerTicketMB: Number(
+            settings['ticket_setting.media_max_per_ticket_mb'] ?? 500
+          ),
         }}
       />
     ),

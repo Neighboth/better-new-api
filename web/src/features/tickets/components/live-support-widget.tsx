@@ -23,13 +23,13 @@ import {
   Headphones,
   Loader2,
   MessageCircle,
+  Paperclip,
   PlusCircle,
   Send,
   X,
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardFooter, CardHeader } from '@/components/ui/card'
@@ -43,6 +43,7 @@ import {
   addGuestTicketMessage,
   addTicketMessage,
   connectHumanSupport,
+  connectHumanSupportGuest,
   createGuestTicket,
   createTicket,
   downloadGuestTicketTranscript,
@@ -50,7 +51,16 @@ import {
   getTicketConfig,
   getTicketDetail,
   getUserTickets,
+  uploadGuestTicketMedia,
+  uploadTicketMedia,
 } from '../api'
+import {
+  classifyLocalFile,
+  TICKET_MAX_MESSAGE_BYTES,
+  TicketAttachmentPreviewBar,
+  TicketMessageAttachments,
+  type PendingTicketFile,
+} from './ticket-attachments'
 
 const DISMISS_KEY = 'live_support_dismissed_until'
 const GUEST_SESSION_KEY = 'guest_ticket_session'
@@ -63,12 +73,14 @@ const stripThinkTags = (text: string) =>
 
 const MessageContent = ({
   content,
+  attachments,
   isAdmin,
 }: {
   content: string
+  attachments?: string
   isAdmin?: boolean
 }) => {
-  const withoutThink = stripThinkTags(content)
+  const withoutThink = stripThinkTags(content || '')
   const buttonRegex = /BUTTON\[(.*?)\]\((.*?)\)/g
   const match = buttonRegex.exec(withoutThink)
   let cleanContent = withoutThink
@@ -82,15 +94,18 @@ const MessageContent = ({
   const normalized = cleanContent.replace(/\s+$/, '').trim()
   return (
     <div className='flex w-full flex-col gap-1.5'>
-      <div
-        className={`prose max-w-none break-words text-xs leading-relaxed [&>*:first-child]:mt-0 [&>*:last-child]:mb-0 [&_p]:my-1 [&_p:first-child]:mt-0 [&_p:last-child]:mb-0 [&_ul]:my-1 [&_ol]:my-1 [&_pre]:my-1.5 ${
-          !isAdmin
-            ? 'prose-invert prose-p:text-primary-foreground prose-a:text-primary-foreground prose-strong:text-primary-foreground'
-            : 'prose-sm dark:prose-invert'
-        }`}
-      >
-        <Markdown breaks content={normalized} />
-      </div>
+      {normalized && (
+        <div
+          className={`prose max-w-none break-words text-xs leading-relaxed [&>*:first-child]:mt-0 [&>*:last-child]:mb-0 [&_p]:my-1 [&_p:first-child]:mt-0 [&_p:last-child]:mb-0 [&_ul]:my-1 [&_ol]:my-1 [&_pre]:my-1.5 ${
+            !isAdmin
+              ? 'prose-invert prose-p:text-primary-foreground prose-a:text-primary-foreground prose-strong:text-primary-foreground'
+              : 'prose-sm dark:prose-invert'
+          }`}
+        >
+          <Markdown breaks content={normalized} />
+        </div>
+      )}
+      <TicketMessageAttachments rawAttachments={attachments} compact />
       {btnUrl && (
         <Button
           size='sm'
@@ -111,8 +126,12 @@ export function LiveSupportWidget() {
   const { auth } = useAuthStore()
   const [open, setOpen] = useState(false)
   const [quickMessage, setQuickMessage] = useState('')
+  const [pendingUserFiles, setPendingUserFiles] = useState<PendingTicketFile[]>([])
+  const [pendingGuestFiles, setPendingGuestFiles] = useState<PendingTicketFile[]>([])
   const [sending, setSending] = useState(false)
   const [widgetError, setWidgetError] = useState<string | null>(null)
+  const userFileInputRef = useRef<HTMLInputElement>(null)
+  const guestFileInputRef = useRef<HTMLInputElement>(null)
 
   const resolveSupportError = (errOrRes: unknown, fallbackKey: string): string => {
     const codeKey = getServerErrorMessageKey(errOrRes)
@@ -162,6 +181,7 @@ export function LiveSupportWidget() {
     queryKey: ['ticket-config'],
     queryFn: getTicketConfig,
     staleTime: 60 * 1000,
+    retry: false,
   })
 
   const isEnabled = Boolean(
@@ -173,34 +193,56 @@ export function LiveSupportWidget() {
     queryFn: () => getUserTickets({ page: 1, pageSize: 20, liveSupport: true }),
     enabled: Boolean(isEnabled && auth.user && open),
     refetchInterval: open && Boolean(auth.user) ? 4000 : false,
+    retry: false,
   })
   const activeLiveTicket = userTicketsResp?.data?.items?.find(
     (ticket) => ticket.status !== 'closed'
   )
   const { data: liveTicketDetail, isLoading: loadingLiveTicket } = useQuery({
     queryKey: ['live-support-detail', activeLiveTicket?.id],
-    queryFn: () => getTicketDetail(activeLiveTicket!.id),
+    queryFn: () => getTicketDetail(activeLiveTicket!.id, { silent: true }),
     enabled: Boolean(isEnabled && auth.user && open && activeLiveTicket),
     refetchInterval: (query) => {
       if (!open || !activeLiveTicket) return false
       return query.state.data?.data?.is_typing ? 1500 : 3000
     },
+    retry: false,
   })
 
-  // Guest ticket query
+  // Guest ticket query (never fires global toast; auto-resets if admin deleted ticket)
   const {
     data: guestTicketResp,
     refetch: refetchGuestTicket,
     isLoading: loadingGuestTicket,
+    error: guestTicketError,
   } = useQuery({
     queryKey: ['guest-ticket', guestSession],
     queryFn: () => getGuestTicket(guestSession),
     enabled: Boolean(isEnabled && !auth.user && open && guestSession),
     refetchInterval: (query) => {
-      if (!open || !guestSession) return false
+      if (!open || !guestSession || query.state.error) return false
       return query.state.data?.data?.is_typing ? 1500 : 4000
     },
+    retry: false,
   })
+
+  // If guest session ticket was deleted on server (404 / Ticket not found), reset session silently inside chat box
+  useEffect(() => {
+    if (!guestSession) return
+    const status = (guestTicketError as any)?.response?.status
+    const msg =
+      (guestTicketError as any)?.response?.data?.message ||
+      (guestTicketResp && !guestTicketResp.success ? guestTicketResp.message : '')
+    if (status === 404 || String(msg).toLowerCase().includes('not found')) {
+      try {
+        localStorage.removeItem(GUEST_SESSION_KEY)
+      } catch {}
+      setGuestSession('')
+      setWidgetError(
+        t('Previous support conversation ended or was removed. You can start a new chat below.')
+      )
+    }
+  }, [guestTicketError, guestTicketResp, guestSession, t])
 
   const [connectingHuman, setConnectingHuman] = useState(false)
   const guestMessagesEndRef = useRef<HTMLDivElement>(null)
@@ -226,6 +268,58 @@ export function LiveSupportWidget() {
     return null
   }
 
+  const appendFiles = (
+    fileList: FileList | null,
+    current: PendingTicketFile[],
+    setter: React.Dispatch<React.SetStateAction<PendingTicketFile[]>>
+  ) => {
+    if (!fileList || fileList.length === 0) return
+    setWidgetError(null)
+    let total = current.reduce((sum, f) => sum + f.file.size, 0)
+    const added: PendingTicketFile[] = []
+    for (const file of Array.from(fileList)) {
+      if (total + file.size > TICKET_MAX_MESSAGE_BYTES) {
+        setWidgetError(t('Total attachment size per message cannot exceed 100 MB'))
+        break
+      }
+      total += file.size
+      const kind = classifyLocalFile(file)
+      const previewUrl =
+        kind === 'image' || kind === 'video' ? URL.createObjectURL(file) : undefined
+      added.push({
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        file,
+        kind,
+        previewUrl,
+      })
+    }
+    if (added.length > 0) {
+      setter((prev) => [...prev, ...added])
+    }
+  }
+
+  const removeFileFrom = (
+    id: string,
+    setter: React.Dispatch<React.SetStateAction<PendingTicketFile[]>>
+  ) => {
+    setter((prev) => {
+      const target = prev.find((f) => f.id === id)
+      if (target?.previewUrl) URL.revokeObjectURL(target.previewUrl)
+      return prev.filter((f) => f.id !== id)
+    })
+  }
+
+  const clearFiles = (
+    setter: React.Dispatch<React.SetStateAction<PendingTicketFile[]>>
+  ) => {
+    setter((prev) => {
+      prev.forEach((f) => {
+        if (f.previewUrl) URL.revokeObjectURL(f.previewUrl)
+      })
+      return []
+    })
+  }
+
   const handleDismiss = (e: React.MouseEvent) => {
     e.stopPropagation()
     const until = Date.now() + 24 * 60 * 60 * 1000
@@ -234,14 +328,18 @@ export function LiveSupportWidget() {
     } catch {}
     setIsDismissed(true)
     setOpen(false)
-    toast.info(t('Live support widget dismissed for 24 hours'))
   }
 
-  const handleConnectHuman = async (ticketId: number) => {
+  const handleConnectHuman = async (ticketId?: number, guestKey?: string) => {
     setWidgetError(null)
     try {
       setConnectingHuman(true)
-      const res = await connectHumanSupport(ticketId)
+      const res = guestKey
+        ? await connectHumanSupportGuest(guestKey)
+        : typeof ticketId === 'number' && Number.isFinite(ticketId) && ticketId > 0
+          ? await connectHumanSupport(ticketId, { silent: true })
+          : { success: false, message: 'Invalid ticket ID' }
+
       if (res.success) {
         await Promise.all([refetchTickets(), refetchGuestTicket()])
       } else {
@@ -260,24 +358,79 @@ export function LiveSupportWidget() {
 
   const handleSendQuickMessage = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!quickMessage.trim()) return
+    if (!quickMessage.trim() && pendingUserFiles.length === 0) return
     if (!auth.user) return
 
     setWidgetError(null)
     try {
       setSending(true)
-      const res = activeLiveTicket
-        ? await addTicketMessage(activeLiveTicket.id, quickMessage.trim())
-        : await createTicket({
+      let targetTicketId = activeLiveTicket?.id
+      if (!targetTicketId) {
+        const created = await createTicket(
+          {
             title: 'Live Support',
             category: 'technical',
             priority: 'normal',
-            content: quickMessage.trim(),
+            content: quickMessage.trim() || t('Attachment'),
             live_support: true,
-          } as any)
+          } as any,
+          { silent: true }
+        )
+        if (!created.success || !created.data) {
+          setWidgetError(resolveSupportError(created, 'Failed to send message'))
+          return
+        }
+        targetTicketId = created.data.id
+        if (pendingUserFiles.length > 0 && targetTicketId) {
+          const upRes = await uploadTicketMedia(
+            targetTicketId,
+            pendingUserFiles.map((f) => f.file),
+            { silent: true }
+          )
+          if (upRes.success && upRes.data) {
+            await addTicketMessage(
+              targetTicketId,
+              '',
+              JSON.stringify(upRes.data),
+              { silent: true }
+            )
+          } else {
+            setWidgetError(
+              resolveSupportError(upRes, 'Failed to upload attachments')
+            )
+          }
+        }
+        setQuickMessage('')
+        clearFiles(setPendingUserFiles)
+        await refetchTickets()
+        return
+      }
 
+      let attachmentsJSON = ''
+      if (pendingUserFiles.length > 0) {
+        const upRes = await uploadTicketMedia(
+          targetTicketId,
+          pendingUserFiles.map((f) => f.file),
+          { silent: true }
+        )
+        if (!upRes.success || !upRes.data) {
+          setWidgetError(
+            resolveSupportError(upRes, 'Failed to upload attachments')
+          )
+          return
+        }
+        attachmentsJSON = JSON.stringify(upRes.data)
+      }
+
+      const res = await addTicketMessage(
+        targetTicketId,
+        quickMessage.trim(),
+        attachmentsJSON,
+        { silent: true }
+      )
       if (res.success) {
         setQuickMessage('')
+        clearFiles(setPendingUserFiles)
         await refetchTickets()
       } else {
         setWidgetError(resolveSupportError(res, 'Failed to send message'))
@@ -326,14 +479,35 @@ export function LiveSupportWidget() {
 
   const handleGuestReply = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!guestReply.trim() || !guestSession) return
+    if ((!guestReply.trim() && pendingGuestFiles.length === 0) || !guestSession)
+      return
 
     setWidgetError(null)
     try {
       setSending(true)
-      const res = await addGuestTicketMessage(guestSession, guestReply.trim())
+      let attachmentsJSON = ''
+      if (pendingGuestFiles.length > 0) {
+        const upRes = await uploadGuestTicketMedia(
+          guestSession,
+          pendingGuestFiles.map((f) => f.file)
+        )
+        if (!upRes.success || !upRes.data) {
+          setWidgetError(
+            resolveSupportError(upRes, 'Failed to upload attachments')
+          )
+          return
+        }
+        attachmentsJSON = JSON.stringify(upRes.data)
+      }
+
+      const res = await addGuestTicketMessage(
+        guestSession,
+        guestReply.trim(),
+        attachmentsJSON
+      )
       if (res.success) {
         setGuestReply('')
+        clearFiles(setPendingGuestFiles)
         void refetchGuestTicket()
       } else {
         setWidgetError(resolveSupportError(res, 'Failed to send reply'))
@@ -353,6 +527,7 @@ export function LiveSupportWidget() {
     setGuestSession('')
     setGuestContact('')
     setGuestMessage('')
+    clearFiles(setPendingGuestFiles)
   }
 
   const handleDownloadTranscript = async () => {
@@ -368,6 +543,9 @@ export function LiveSupportWidget() {
   if (isDismissed && !open) {
     return null
   }
+
+  const resolvedUserTicketId =
+    liveTicketDetail?.data?.ticket?.id ?? activeLiveTicket?.id
 
   return (
     <div className='fixed right-4 bottom-4 z-50 max-w-[calc(100vw-2rem)] sm:right-5 sm:bottom-5'>
@@ -463,7 +641,7 @@ export function LiveSupportWidget() {
                     {guestTicketResp.data.messages.map((m) => (
                       <div
                         key={m.id}
-                        className={`max-w-[85%] rounded-xl px-3 py-2 text-xs shadow-xs ${
+                        className={`max-w-[88%] rounded-xl px-3 py-2 text-xs shadow-xs ${
                           m.is_admin
                             ? 'bg-muted/80 mr-auto rounded-bl-xs border'
                             : 'bg-primary text-primary-foreground ml-auto rounded-br-xs'
@@ -472,7 +650,11 @@ export function LiveSupportWidget() {
                         <div className='mb-0.5 text-[10px] font-semibold opacity-75'>
                           {m.is_admin ? t('Support Agent') : t('You')}
                         </div>
-                        <MessageContent content={m.content} isAdmin={m.is_admin} />
+                        <MessageContent
+                          content={m.content}
+                          attachments={m.attachments}
+                          isAdmin={m.is_admin}
+                        />
                       </div>
                     ))}
                     {guestIsTyping && (
@@ -503,7 +685,10 @@ export function LiveSupportWidget() {
                           size='sm'
                           className='w-full bg-emerald-600 font-medium text-white hover:bg-emerald-700'
                           onClick={() =>
-                            handleConnectHuman(guestTicketResp.data.ticket.id)
+                            handleConnectHuman(
+                              guestTicketResp.data.ticket.id,
+                              guestSession
+                            )
                           }
                           disabled={connectingHuman}
                         >
@@ -595,6 +780,7 @@ export function LiveSupportWidget() {
                             </div>
                             <MessageContent
                               content={message.content}
+                              attachments={message.attachments}
                               isAdmin={message.is_admin}
                             />
                           </div>
@@ -627,7 +813,7 @@ export function LiveSupportWidget() {
                           <Button
                             size='sm'
                             className='w-full bg-emerald-600 font-medium text-white hover:bg-emerald-700'
-                            onClick={() => handleConnectHuman(activeLiveTicket.id)}
+                            onClick={() => handleConnectHuman(resolvedUserTicketId)}
                             disabled={connectingHuman}
                           >
                             {connectingHuman && (
@@ -649,13 +835,39 @@ export function LiveSupportWidget() {
             )}
           </CardContent>
 
-          {/* Footer Input Area */}
+          {/* Footer Input Area with Attachment Preview Directly Above Input */}
           {!auth.user && guestSession && guestTicketResp?.data ? (
-            <CardFooter className='bg-card border-t p-3'>
+            <CardFooter className='bg-card flex flex-col items-stretch border-t p-3'>
+              <TicketAttachmentPreviewBar
+                files={pendingGuestFiles}
+                onRemove={(id) => removeFileFrom(id, setPendingGuestFiles)}
+                compact
+              />
               <form
                 onSubmit={handleGuestReply}
-                className='flex w-full items-center gap-2'
+                className='flex w-full items-center gap-1.5'
               >
+                <input
+                  ref={guestFileInputRef}
+                  type='file'
+                  multiple
+                  className='hidden'
+                  onChange={(e) => {
+                    appendFiles(e.target.files, pendingGuestFiles, setPendingGuestFiles)
+                    e.target.value = ''
+                  }}
+                />
+                <Button
+                  type='button'
+                  variant='ghost'
+                  size='icon'
+                  className='h-9 w-9 shrink-0'
+                  title={t('Attach Files')}
+                  disabled={sending}
+                  onClick={() => guestFileInputRef.current?.click()}
+                >
+                  <Paperclip className='h-4 w-4' />
+                </Button>
                 <Input
                   placeholder={t('Type a reply...')}
                   value={guestReply}
@@ -667,7 +879,10 @@ export function LiveSupportWidget() {
                   type='submit'
                   size='icon'
                   className='h-9 w-9 shrink-0'
-                  disabled={sending || !guestReply.trim()}
+                  disabled={
+                    sending ||
+                    (!guestReply.trim() && pendingGuestFiles.length === 0)
+                  }
                 >
                   {sending ? (
                     <Loader2 className='h-4 w-4 animate-spin' />
@@ -678,11 +893,37 @@ export function LiveSupportWidget() {
               </form>
             </CardFooter>
           ) : auth.user ? (
-            <CardFooter className='bg-card border-t p-3'>
+            <CardFooter className='bg-card flex flex-col items-stretch border-t p-3'>
+              <TicketAttachmentPreviewBar
+                files={pendingUserFiles}
+                onRemove={(id) => removeFileFrom(id, setPendingUserFiles)}
+                compact
+              />
               <form
                 onSubmit={handleSendQuickMessage}
-                className='flex w-full items-center gap-2'
+                className='flex w-full items-center gap-1.5'
               >
+                <input
+                  ref={userFileInputRef}
+                  type='file'
+                  multiple
+                  className='hidden'
+                  onChange={(e) => {
+                    appendFiles(e.target.files, pendingUserFiles, setPendingUserFiles)
+                    e.target.value = ''
+                  }}
+                />
+                <Button
+                  type='button'
+                  variant='ghost'
+                  size='icon'
+                  className='h-9 w-9 shrink-0'
+                  title={t('Attach Files')}
+                  disabled={sending}
+                  onClick={() => userFileInputRef.current?.click()}
+                >
+                  <Paperclip className='h-4 w-4' />
+                </Button>
                 <Input
                   placeholder={t('Type a message to support...')}
                   value={quickMessage}
@@ -694,7 +935,10 @@ export function LiveSupportWidget() {
                   type='submit'
                   size='icon'
                   className='h-9 w-9 shrink-0'
-                  disabled={sending || !quickMessage.trim()}
+                  disabled={
+                    sending ||
+                    (!quickMessage.trim() && pendingUserFiles.length === 0)
+                  }
                 >
                   {sending ? (
                     <Loader2 className='h-4 w-4 animate-spin' />

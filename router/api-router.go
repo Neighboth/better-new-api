@@ -260,6 +260,9 @@ func SetApiRouter(router *gin.Engine) {
 				adminRoute.PUT("/:id/blocklist", middleware.RequirePermission(authz.UserWrite), controller.UpdateUserBlocklist)
 				adminRoute.GET("/:id/detail", middleware.RequirePermission(authz.UserRead), controller.GetUserDetail)
 				adminRoute.GET("/:id/logs", middleware.RequirePermission(authz.UserRead), controller.GetUserDetailLogs)
+				adminRoute.GET("/:id/tokens", middleware.RequirePermission(authz.UserRead), controller.GetUserDetailTokens)
+				adminRoute.PUT("/:id/tokens/:token_id", middleware.RequirePermission(authz.UserWrite), controller.UpdateUserDetailToken)
+				adminRoute.DELETE("/:id/tokens/:token_id", middleware.RequirePermission(authz.UserWrite), controller.DeleteUserDetailToken)
 				adminRoute.GET("/:id/warnings", middleware.RequirePermission(authz.UserRead), controller.GetUserWarnings)
 				adminRoute.POST("/:id/ban", middleware.RequirePermission(authz.UserWrite), controller.BanUser)
 				adminRoute.POST("/:id/unban", middleware.RequirePermission(authz.UserWrite), controller.UnbanUser)
@@ -544,10 +547,13 @@ func SetApiRouter(router *gin.Engine) {
 		{
 			ticketPublicRoute.GET("/config", controller.GetTicketConfig)
 			ticketPublicRoute.GET("/ws", controller.TicketWebSocket)
+			ticketPublicRoute.GET("/media/:ticketId/:filename", controller.ServeTicketMedia)
 			ticketPublicRoute.GET("/", middleware.TryUserAuth(), controller.GetUserTickets)
 			ticketPublicRoute.POST("/guest", controller.CreateGuestTicket)
 			ticketPublicRoute.GET("/guest/:sessionKey", controller.GetGuestTicket)
 			ticketPublicRoute.POST("/guest/:sessionKey/message", controller.AddGuestTicketMessage)
+			ticketPublicRoute.POST("/guest/:sessionKey/upload", controller.UploadGuestTicketMedia)
+			ticketPublicRoute.POST("/guest/:sessionKey/connect-human", controller.ConnectHumanGuest)
 			ticketPublicRoute.GET("/guest/:sessionKey/transcript", controller.DownloadGuestTicketTranscript)
 			ticketPublicRoute.POST("/:id/connect-human", middleware.TryUserAuth(), controller.ConnectHuman)
 		}
@@ -558,6 +564,7 @@ func SetApiRouter(router *gin.Engine) {
 			ticketRoute.POST("/", controller.CreateTicket)
 			ticketRoute.GET("/:id", controller.GetTicketDetail)
 			ticketRoute.POST("/:id/message", controller.AddTicketMessage)
+			ticketRoute.POST("/:id/upload", controller.UploadTicketMedia)
 			ticketRoute.PUT("/:id/close", controller.CloseTicket)
 			ticketRoute.GET("/:id/transcript", controller.DownloadTicketTranscript)
 			ticketRoute.POST("/:id/claim", controller.ClaimTicket)
@@ -573,6 +580,15 @@ func SetApiRouter(router *gin.Engine) {
 			adminTicketRoute.POST("/:id/typing", middleware.RequirePermission(authz.TicketWrite), controller.SetTicketTyping)
 			adminTicketRoute.DELETE("/:id", middleware.RequirePermission(authz.TicketDelete), controller.AdminDeleteTicket)
 			adminTicketRoute.DELETE("/:id/permanent", middleware.RequirePermission(authz.TicketDelete), controller.AdminDeleteTicketPermanently)
+		}
+
+		adminTicketTemplatesRoute := apiRouter.Group("/admin/ticket-templates")
+		adminTicketTemplatesRoute.Use(middleware.AdminAuth())
+		{
+			adminTicketTemplatesRoute.GET("/", middleware.RequirePermission(authz.TicketRead), controller.ListMyTicketTemplates)
+			adminTicketTemplatesRoute.POST("/", middleware.RequirePermission(authz.TicketWrite), controller.CreateMyTicketTemplate)
+			adminTicketTemplatesRoute.PUT("/:id", middleware.RequirePermission(authz.TicketWrite), controller.UpdateMyTicketTemplate)
+			adminTicketTemplatesRoute.DELETE("/:id", middleware.RequirePermission(authz.TicketWrite), controller.DeleteMyTicketTemplate)
 		}
 
 		vendorRoute := apiRouter.Group("/vendors")

@@ -53,6 +53,8 @@ const schema = z.object({
   aiAssistantEnabled: z.boolean(),
   aiAssistantModel: z.string(),
   aiAssistantSystemPrompt: z.string(),
+  mediaMaxGlobalGB: z.coerce.number().min(0),
+  mediaMaxPerTicketMB: z.coerce.number().min(0),
 })
 
 type Values = z.infer<typeof schema>
@@ -68,6 +70,8 @@ export function TicketSettingsSection({
     aiAssistantEnabled?: boolean
     aiAssistantModel?: string
     aiAssistantSystemPrompt?: string
+    mediaMaxGlobalGB?: number
+    mediaMaxPerTicketMB?: number
   }
 }) {
   const { t } = useTranslation()
@@ -85,6 +89,8 @@ export function TicketSettingsSection({
       aiAssistantSystemPrompt:
         defaultValues.aiAssistantSystemPrompt ??
         'You are a helpful customer support agent for our API platform. Use markdown and BUTTON[Text](url) when directing users to external links.',
+      mediaMaxGlobalGB: defaultValues.mediaMaxGlobalGB ?? 50,
+      mediaMaxPerTicketMB: defaultValues.mediaMaxPerTicketMB ?? 500,
     },
   })
 
@@ -117,6 +123,14 @@ export function TicketSettingsSection({
       await updateOption.mutateAsync({
         key: 'ticket_setting.ai_assistant_system_prompt',
         value: values.aiAssistantSystemPrompt,
+      })
+      await updateOption.mutateAsync({
+        key: 'ticket_setting.media_max_global_gb',
+        value: values.mediaMaxGlobalGB,
+      })
+      await updateOption.mutateAsync({
+        key: 'ticket_setting.media_max_per_ticket_mb',
+        value: values.mediaMaxPerTicketMB,
       })
 
       form.reset(values)
@@ -250,6 +264,50 @@ export function TicketSettingsSection({
                   </FormControl>
                   <FormDescription>
                     {t('Model used by the AI support assistant (e.g. gemini-1.5-flash, gpt-4o-mini).')}
+                  </FormDescription>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            <FormField
+              control={form.control}
+              name='mediaMaxGlobalGB'
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>{t('Global Ticket Media Storage Limit (GB)')}</FormLabel>
+                  <FormControl>
+                    <Input
+                      type='number'
+                      min={0}
+                      step='0.5'
+                      placeholder='50'
+                      {...field}
+                    />
+                  </FormControl>
+                  <FormDescription>
+                    {t('Maximum total disk space across all tickets (0 = unlimited). Files are removed automatically when a ticket is deleted.')}
+                  </FormDescription>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            <FormField
+              control={form.control}
+              name='mediaMaxPerTicketMB'
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>{t('Per-Ticket Media Storage Limit (MB)')}</FormLabel>
+                  <FormControl>
+                    <Input
+                      type='number'
+                      min={0}
+                      step='10'
+                      placeholder='500'
+                      {...field}
+                    />
+                  </FormControl>
+                  <FormDescription>
+                    {t('Maximum cumulative attachment size allowed per single ticket (0 = unlimited). Each message is capped at 100 MB.')}
                   </FormDescription>
                   <FormMessage />
                 </FormItem>

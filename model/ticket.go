@@ -3,6 +3,9 @@ package model
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -364,7 +367,7 @@ func AddGuestTicketMessage(sessionKey string, content string, attachments string
 }
 
 func AddTicketMessage(ticketId int, userId int, isAdmin bool, content string, attachments string) (*TicketMessage, error) {
-	if strings.TrimSpace(content) == "" {
+	if strings.TrimSpace(content) == "" && strings.TrimSpace(attachments) == "" {
 		return nil, errors.New("content cannot be empty")
 	}
 
@@ -401,9 +404,9 @@ func AddTicketMessage(ticketId int, userId int, isAdmin bool, content string, at
 
 	if userId == 0 {
 		if isAdmin {
-			msg.UserName = "Destek Yetkilisi"
+			msg.UserName = "Support Agent"
 		} else {
-			msg.UserName = "Misafir"
+			msg.UserName = "Guest"
 		}
 	} else {
 		var user User
@@ -436,13 +439,24 @@ func UpdateTicketPriority(ticketId int, priority string) error {
 	}).Error
 }
 
+func removeTicketMediaDir(ticketId int) {
+	if ticketId <= 0 {
+		return
+	}
+	_ = os.RemoveAll(filepath.Join("uploads", "ticket_medias", strconv.Itoa(ticketId)))
+}
+
 func DeleteTicket(ticketId int) error {
-	return DB.Transaction(func(tx *gorm.DB) error {
+	err := DB.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("ticket_id = ?", ticketId).Delete(&TicketMessage{}).Error; err != nil {
 			return err
 		}
 		return tx.Where("id = ?", ticketId).Delete(&Ticket{}).Error
 	})
+	if err == nil {
+		removeTicketMediaDir(ticketId)
+	}
+	return err
 }
 
 func DeleteTicketPermanently(ticketId int) error {
@@ -465,6 +479,9 @@ func DeleteLiveSupportTicketIfInactive(ticketId int, cutoff int64) (bool, error)
 		deleted = true
 		return nil
 	})
+	if err == nil && deleted {
+		removeTicketMediaDir(ticketId)
+	}
 	return deleted, err
 }
 

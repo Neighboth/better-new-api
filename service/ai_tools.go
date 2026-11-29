@@ -216,12 +216,45 @@ func LiveSupportWebSearchEnabled() bool {
 	return search != nil && strings.TrimSpace(search.SearXNGURL) != ""
 }
 
+func resolveVisitorTime(ticket *model.Ticket) (time.Time, string) {
+	nowUTC := time.Now().UTC()
+	if ticket != nil && ticket.Id > 0 {
+		if tz, ok := GlobalTicketHub.GetTicketTimezone(ticket.Id); ok {
+			iana := strings.TrimSpace(tz.IANA)
+			if iana != "" {
+				if loc, err := time.LoadLocation(iana); err == nil && loc != nil {
+					return nowUTC.In(loc), iana
+				}
+			}
+			if tz.HasOffset && tz.OffsetMin >= -840 && tz.OffsetMin <= 840 {
+				offsetSec := -tz.OffsetMin * 60
+				sign := "+"
+				absMin := -tz.OffsetMin
+				if absMin < 0 {
+					sign = "-"
+					absMin = -absMin
+				}
+				label := fmt.Sprintf("UTC%s%02d:%02d", sign, absMin/60, absMin%60)
+				if iana != "" {
+					label = fmt.Sprintf("%s (%s)", iana, label)
+				}
+				return nowUTC.In(time.FixedZone(label, offsetSec)), label
+			}
+		}
+	}
+	localNow := time.Now()
+	return localNow, localNow.Location().String()
+}
+
 // LiveSupportToolPrompt explains the assistant's live tools and data-first rules.
 func LiveSupportToolPrompt(ticket *model.Ticket) string {
 	var parts []string
 	parts = append(parts, "AGENTIC SUPPORT TOOL GUIDELINES:")
 	parts = append(parts, "- Always inspect real platform/account data with your tools BEFORE answering questions about balances, usage, logs, billing discrepancies, API keys, models, pricing, fine-tuning jobs, or tickets. Never guess or fabricate numbers.")
 	parts = append(parts, "- You may call up to 30 tools per message and paginate through logs/models/jobs until you have the exact answer.")
+	visitorNow, visitorTZ := resolveVisitorTime(ticket)
+	parts = append(parts, fmt.Sprintf("- Visitor local date/time: %s (%s, %s). Always state dates and times in the visitor's local timezone (%s) unless they specifically request UTC.",
+		visitorNow.Format("2006-01-02 15:04:05"), visitorNow.Weekday().String(), visitorTZ, visitorTZ))
 	if ticket != nil && ticket.UserId > 0 {
 		parts = append(parts, fmt.Sprintf("- The user is signed in (user_id=%d). Use `get_user_profile`, `get_user_usage_logs`, `get_user_tokens`, `get_user_fine_tuning_jobs`, `get_user_topups_and_redemptions`, and `get_user_tickets` to investigate their account accurately.", ticket.UserId))
 	} else {
@@ -302,9 +335,10 @@ func ExecuteLiveSupportTool(ticket *model.Ticket, name string, arguments string)
 		return sb.String()
 
 	case "get_current_time":
-		now := time.Now()
-		return fmt.Sprintf("Live Time: %s, Year: %d, Date: %s, Day: %s, Timezone: %s, Unix: %d",
-			now.Format("15:04:05"), now.Year(), now.Format("2006-01-02"), now.Weekday().String(), now.Location().String(), now.Unix())
+		visitorNow, visitorTZ := resolveVisitorTime(ticket)
+		utcNow := time.Now().UTC()
+		return fmt.Sprintf("Visitor Local Time: %s, Date: %s, Year: %d, Day: %s, Timezone: %s | UTC Time: %s, Unix: %d",
+			visitorNow.Format("15:04:05"), visitorNow.Format("2006-01-02"), visitorNow.Year(), visitorNow.Weekday().String(), visitorTZ, utcNow.Format("15:04:05 UTC"), utcNow.Unix())
 
 	case "get_user_profile":
 		if ticket == nil || ticket.UserId <= 0 {

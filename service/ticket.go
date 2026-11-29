@@ -32,12 +32,19 @@ type TicketClient struct {
 	Send     chan []byte
 }
 
+type TicketClientTimezone struct {
+	IANA      string
+	OffsetMin int // JS getTimezoneOffset(): UTC - local in minutes (e.g. UTC+3 => -180)
+	HasOffset bool
+}
+
 type TicketHub struct {
 	clients    map[*TicketClient]bool
 	register   chan *TicketClient
 	unregister chan *TicketClient
 	typing     map[int]time.Time
 	activity   map[int]string
+	timezones  map[int]TicketClientTimezone
 	mu         sync.RWMutex
 }
 
@@ -114,9 +121,36 @@ func NewTicketHub() *TicketHub {
 		unregister: make(chan *TicketClient),
 		typing:     make(map[int]time.Time),
 		activity:   make(map[int]string),
+		timezones:  make(map[int]TicketClientTimezone),
 	}
 	go hub.run()
 	return hub
+}
+
+func (h *TicketHub) SetTicketTimezone(ticketId int, iana string, offsetMin int, hasOffset bool) {
+	if ticketId <= 0 || (iana == "" && !hasOffset) {
+		return
+	}
+	h.mu.Lock()
+	if h.timezones == nil {
+		h.timezones = make(map[int]TicketClientTimezone)
+	}
+	h.timezones[ticketId] = TicketClientTimezone{
+		IANA:      iana,
+		OffsetMin: offsetMin,
+		HasOffset: hasOffset,
+	}
+	h.mu.Unlock()
+}
+
+func (h *TicketHub) GetTicketTimezone(ticketId int) (TicketClientTimezone, bool) {
+	if ticketId <= 0 {
+		return TicketClientTimezone{}, false
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	tz, ok := h.timezones[ticketId]
+	return tz, ok
 }
 
 const ticketTypingTTL = 90 * time.Second

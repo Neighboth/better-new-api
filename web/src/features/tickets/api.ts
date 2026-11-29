@@ -21,10 +21,12 @@ import { api } from '@/lib/api'
 import type {
   CreateTicketInput,
   Ticket,
+  TicketAttachmentItem,
   TicketConfig,
   TicketDetailResponse,
   TicketListResponse,
   TicketMessage,
+  TicketReplyTemplate,
 } from './types'
 
 export interface ApiResponse<T = unknown> {
@@ -33,8 +35,22 @@ export interface ApiResponse<T = unknown> {
   data: T
 }
 
+function getClientTimezoneHeaders(): Record<string, string> {
+  const headers: Record<string, string> = {}
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone
+    if (tz) headers['X-Client-Timezone'] = tz
+    headers['X-Client-Tz-Offset'] = String(new Date().getTimezoneOffset())
+  } catch {
+    // ignore
+  }
+  return headers
+}
+
 export async function getTicketConfig(): Promise<ApiResponse<TicketConfig>> {
-  const res = await api.get<ApiResponse<TicketConfig>>('/api/ticket/config')
+  const res = await api.get<ApiResponse<TicketConfig>>('/api/ticket/config', {
+    skipErrorHandler: true,
+  })
   return res.data
 }
 
@@ -53,35 +69,72 @@ export async function getUserTickets(params: {
       search: params.search,
       live_support: params.liveSupport ? 'true' : undefined,
     },
+    headers: getClientTimezoneHeaders(),
     skipErrorHandler: true,
   })
   return res.data
 }
 
 export async function createTicket(
-  data: CreateTicketInput
+  data: CreateTicketInput,
+  options?: { silent?: boolean }
 ): Promise<ApiResponse<Ticket>> {
-  const res = await api.post<ApiResponse<Ticket>>('/api/ticket', data)
+  const res = await api.post<ApiResponse<Ticket>>('/api/ticket', data, {
+    headers: getClientTimezoneHeaders(),
+    skipErrorHandler: options?.silent,
+  })
   return res.data
 }
 
 export async function getTicketDetail(
-  id: number
+  id: number,
+  options?: { silent?: boolean }
 ): Promise<ApiResponse<TicketDetailResponse>> {
-  const res = await api.get<ApiResponse<TicketDetailResponse>>(`/api/ticket/${id}`)
+  const res = await api.get<ApiResponse<TicketDetailResponse>>(`/api/ticket/${id}`, {
+    headers: getClientTimezoneHeaders(),
+    skipErrorHandler: options?.silent,
+  })
   return res.data
 }
 
 export async function addTicketMessage(
   ticketId: number,
   content: string,
-  attachments?: string
+  attachments?: string,
+  options?: { silent?: boolean }
 ): Promise<ApiResponse<TicketMessage>> {
   const res = await api.post<ApiResponse<TicketMessage>>(
     `/api/ticket/${ticketId}/message`,
     {
       content,
       attachments,
+    },
+    {
+      headers: getClientTimezoneHeaders(),
+      skipErrorHandler: options?.silent,
+    }
+  )
+  return res.data
+}
+
+export async function uploadTicketMedia(
+  ticketId: number,
+  files: File[],
+  options?: { silent?: boolean }
+): Promise<ApiResponse<TicketAttachmentItem[]>> {
+  const form = new FormData()
+  for (const file of files) {
+    form.append('files', file)
+  }
+  const res = await api.post<ApiResponse<TicketAttachmentItem[]>>(
+    `/api/ticket/${ticketId}/upload`,
+    form,
+    {
+      headers: {
+        'Content-Type': 'multipart/form-data',
+        ...getClientTimezoneHeaders(),
+      },
+      skipErrorHandler: options?.silent,
     }
   )
   return res.data
@@ -160,6 +213,47 @@ export async function adminPermanentDeleteTicket(id: number): Promise<ApiRespons
   return res.data
 }
 
+export async function adminListTicketTemplates(): Promise<
+  ApiResponse<TicketReplyTemplate[]>
+> {
+  const res = await api.get<ApiResponse<TicketReplyTemplate[]>>(
+    '/api/admin/ticket-templates'
+  )
+  return res.data
+}
+
+export async function adminCreateTicketTemplate(
+  title: string,
+  content: string
+): Promise<ApiResponse<TicketReplyTemplate>> {
+  const res = await api.post<ApiResponse<TicketReplyTemplate>>(
+    '/api/admin/ticket-templates',
+    { title, content }
+  )
+  return res.data
+}
+
+export async function adminUpdateTicketTemplate(
+  id: number,
+  title: string,
+  content: string
+): Promise<ApiResponse<TicketReplyTemplate>> {
+  const res = await api.put<ApiResponse<TicketReplyTemplate>>(
+    `/api/admin/ticket-templates/${id}`,
+    { title, content }
+  )
+  return res.data
+}
+
+export async function adminDeleteTicketTemplate(
+  id: number
+): Promise<ApiResponse<void>> {
+  const res = await api.delete<ApiResponse<void>>(
+    `/api/admin/ticket-templates/${id}`
+  )
+  return res.data
+}
+
 export async function downloadTicketTranscript(id: number): Promise<void> {
   const res = await api.get(`/api/ticket/${id}/transcript`, { responseType: 'blob' })
   const blob = new Blob([res.data], { type: 'text/markdown;charset=utf-8' })
@@ -173,7 +267,7 @@ export async function downloadTicketTranscript(id: number): Promise<void> {
   window.URL.revokeObjectURL(url)
 }
 
-// Guest Ticket APIs
+// Guest Ticket APIs (always skipErrorHandler so live support renders errors inline only)
 export interface GuestTicketResponse {
   ticket: Ticket
   messages: TicketMessage[]
@@ -185,30 +279,72 @@ export async function createGuestTicket(data: {
   contact: string
   content: string
 }): Promise<ApiResponse<Ticket>> {
-  const res = await api.post<ApiResponse<Ticket>>('/api/ticket/guest', data)
+  const res = await api.post<ApiResponse<Ticket>>('/api/ticket/guest', data, {
+    headers: getClientTimezoneHeaders(),
+    skipErrorHandler: true,
+  })
   return res.data
 }
 
 export async function getGuestTicket(
   sessionKey: string
 ): Promise<ApiResponse<GuestTicketResponse>> {
-  const res = await api.get<ApiResponse<GuestTicketResponse>>(`/api/ticket/guest/${sessionKey}`)
+  const res = await api.get<ApiResponse<GuestTicketResponse>>(
+    `/api/ticket/guest/${encodeURIComponent(sessionKey)}`,
+    {
+      headers: getClientTimezoneHeaders(),
+      skipErrorHandler: true,
+    }
+  )
   return res.data
 }
 
 export async function addGuestTicketMessage(
   sessionKey: string,
-  content: string
+  content: string,
+  attachments?: string
 ): Promise<ApiResponse<TicketMessage>> {
   const res = await api.post<ApiResponse<TicketMessage>>(
-    `/api/ticket/guest/${sessionKey}/message`,
-    { content }
+    `/api/ticket/guest/${encodeURIComponent(sessionKey)}/message`,
+    { content, attachments },
+    {
+      headers: getClientTimezoneHeaders(),
+      skipErrorHandler: true,
+    }
+  )
+  return res.data
+}
+
+export async function uploadGuestTicketMedia(
+  sessionKey: string,
+  files: File[]
+): Promise<ApiResponse<TicketAttachmentItem[]>> {
+  const form = new FormData()
+  for (const file of files) {
+    form.append('files', file)
+  }
+  const res = await api.post<ApiResponse<TicketAttachmentItem[]>>(
+    `/api/ticket/guest/${encodeURIComponent(sessionKey)}/upload`,
+    form,
+    {
+      headers: {
+        'Content-Type': 'multipart/form-data',
+        ...getClientTimezoneHeaders(),
+      },
+      skipErrorHandler: true,
+    }
   )
   return res.data
 }
 
 export async function downloadGuestTicketTranscript(sessionKey: string): Promise<void> {
-  const res = await api.get(`/api/ticket/guest/${sessionKey}/transcript`, { responseType: 'blob' })
+  const res = await api.get(
+    `/api/ticket/guest/${encodeURIComponent(sessionKey)}/transcript`,
+    {
+      responseType: 'blob',
+      skipErrorHandler: true,
+    }
+  )
   const blob = new Blob([res.data], { type: 'text/markdown;charset=utf-8' })
   const url = window.URL.createObjectURL(blob)
   const a = document.createElement('a')
@@ -220,13 +356,38 @@ export async function downloadGuestTicketTranscript(sessionKey: string): Promise
   window.URL.revokeObjectURL(url)
 }
 
-export async function claimTicket(ticketId: number): Promise<{ success: boolean; data?: Ticket; message?: string }> {
+export async function claimTicket(
+  ticketId: number
+): Promise<{ success: boolean; data?: Ticket; message?: string }> {
   const res = await api.post(`/api/ticket/${ticketId}/claim`)
   return res.data
 }
 
-export async function connectHumanSupport(ticketId: number): Promise<{ success: boolean; data?: Ticket; message?: string }> {
-  const res = await api.post(`/api/ticket/${ticketId}/connect-human`)
+export async function connectHumanSupport(
+  ticketId: number,
+  options?: { silent?: boolean }
+): Promise<{ success: boolean; data?: Ticket; message?: string }> {
+  const res = await api.post(
+    `/api/ticket/${ticketId}/connect-human`,
+    { ticket_id: ticketId },
+    {
+      headers: getClientTimezoneHeaders(),
+      skipErrorHandler: options?.silent ?? true,
+    }
+  )
   return res.data
 }
 
+export async function connectHumanSupportGuest(
+  sessionKey: string
+): Promise<{ success: boolean; data?: Ticket; message?: string }> {
+  const res = await api.post(
+    `/api/ticket/guest/${encodeURIComponent(sessionKey)}/connect-human`,
+    { session_key: sessionKey },
+    {
+      headers: getClientTimezoneHeaders(),
+      skipErrorHandler: true,
+    }
+  )
+  return res.data
+}

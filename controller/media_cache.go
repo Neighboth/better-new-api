@@ -52,6 +52,9 @@ func setMediaCacheHeaders(c *gin.Context) {
 // resolveLocalUploadPath returns the cleaned path under uploads/ if rawPath
 // points to an existing non-empty file strictly within uploads/.
 func resolveLocalUploadPath(rawPath string) (string, bool) {
+	if unescaped, err := url.PathUnescape(rawPath); err == nil && unescaped != "" {
+		rawPath = unescaped
+	}
 	cleaned := filepath.Clean(strings.TrimPrefix(rawPath, "/"))
 	absUploads, err1 := filepath.Abs("uploads")
 	absTarget, err2 := filepath.Abs(cleaned)
@@ -67,6 +70,28 @@ func resolveLocalUploadPath(rawPath string) (string, bool) {
 	return "", false
 }
 
+// resolveTicketMediaPath resolves /api/ticket/media/:ticketId/:filename to uploads/ticket_medias/:ticketId/:filename.
+func resolveTicketMediaPath(pathStr string) (string, bool) {
+	trimmed := strings.TrimPrefix(strings.TrimSpace(pathStr), "/")
+	if !strings.HasPrefix(trimmed, "api/ticket/media/") {
+		return "", false
+	}
+	rest := strings.TrimPrefix(trimmed, "api/ticket/media/")
+	parts := strings.SplitN(rest, "/", 2)
+	if len(parts) != 2 {
+		return "", false
+	}
+	if _, err := strconv.Atoi(parts[0]); err != nil {
+		return "", false
+	}
+	filename := parts[1]
+	if unescaped, err := url.PathUnescape(filename); err == nil && unescaped != "" {
+		filename = unescaped
+	}
+	filename = filepath.Base(filename)
+	return resolveLocalUploadPath(filepath.Join("uploads", "ticket_medias", parts[0], filename))
+}
+
 // resolveMediaInput resolves a relative URL, video proxy route, local upload or
 // validated remote URL to an input source for serving or live ffmpeg streaming
 // WITHOUT writing any extra cached copies to disk.
@@ -76,19 +101,27 @@ func resolveMediaInput(rawURL string) (source string, isLocalFile bool, err erro
 		return "", false, fmt.Errorf("url is empty")
 	}
 
-	// 1. Direct local upload (e.g. /uploads/videos/...)
+	// 1. Direct local upload (e.g. /uploads/videos/..., /uploads/blog/...)
 	if strings.HasPrefix(rawURL, "/uploads/") || strings.HasPrefix(rawURL, "uploads/") {
 		if localFile, ok := resolveLocalUploadPath(rawURL); ok {
 			return localFile, true, nil
 		}
 	}
 
-	// 2. Full URL pointing to local /uploads/ or /v1/videos/:id/content
+	// 1b. Direct ticket media route (/api/ticket/media/:ticketId/:filename)
+	if localFile, ok := resolveTicketMediaPath(rawURL); ok {
+		return localFile, true, nil
+	}
+
+	// 2. Full URL pointing to local /uploads/, /api/ticket/media/, or /v1/videos/:id/content
 	if parsed, parseErr := url.Parse(rawURL); parseErr == nil {
 		if strings.HasPrefix(parsed.Path, "/uploads/") {
 			if localFile, ok := resolveLocalUploadPath(parsed.Path); ok {
 				return localFile, true, nil
 			}
+		}
+		if localFile, ok := resolveTicketMediaPath(parsed.Path); ok {
+			return localFile, true, nil
 		}
 
 		if strings.Contains(parsed.Path, "/v1/videos/") && strings.Contains(parsed.Path, "/content") {
@@ -199,7 +232,10 @@ func streamTranscodedMedia(c *gin.Context, inputSource string, height int, fps i
 
 	var vfParts []string
 	if height > 0 {
-		vfParts = append(vfParts, fmt.Sprintf("scale=trunc(oh*a/2)*2:%d", height))
+		if height%2 != 0 {
+			height++
+		}
+		vfParts = append(vfParts, fmt.Sprintf("scale=-2:%d", height))
 	}
 	if fps > 0 {
 		vfParts = append(vfParts, fmt.Sprintf("fps=%d", fps))
@@ -209,7 +245,7 @@ func streamTranscodedMedia(c *gin.Context, inputSource string, height int, fps i
 	if strings.HasPrefix(inputSource, "http://") || strings.HasPrefix(inputSource, "https://") {
 		args = append(args, "-user-agent", "curl/8.4.0")
 	}
-	args = append(args, "-i", inputSource)
+	args = append(args, "-i", inputSource, "-map", "0:v:0", "-map", "0:a:0?")
 	if len(vfParts) > 0 {
 		args = append(args, "-vf", strings.Join(vfParts, ","))
 	}
@@ -220,7 +256,7 @@ func streamTranscodedMedia(c *gin.Context, inputSource string, height int, fps i
 		"-tune", "zerolatency",
 		"-crf", "26",
 		"-c:a", "aac",
-		"-strict", "experimental",
+		"-b:a", "128k",
 		"-movflags", "frag_keyframe+empty_moov+default_base_moof",
 		"-f", "mp4",
 		"pipe:1",

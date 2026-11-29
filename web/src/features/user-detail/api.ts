@@ -183,6 +183,23 @@ export async function getUserDetail(id: number): Promise<UserDetailResponse> {
   return res.data
 }
 
+export interface UserDetailToken {
+  id: number
+  user_id: number
+  masked_key: string
+  status: number
+  name: string
+  created_time: number
+  accessed_time: number
+  expired_time: number
+  remain_quota: number
+  used_quota: number
+  unlimited_quota: boolean
+  group: string
+  model_limits_enabled: boolean
+  model_limits: string
+}
+
 export async function getUserDetailLogs(
   id: number,
   page: number,
@@ -191,5 +208,36 @@ export async function getUserDetailLogs(
   const res = await api.get<UserDetailLogsPageResponse>(`/api/user/${id}/logs`, {
     params: { p: page, page_size: pageSize },
   })
+  return res.data
+}
+
+export async function getUserDetailTokens(
+  userId: number
+): Promise<{ success: boolean; message?: string; data?: UserDetailToken[] }> {
+  const res = await api.get(`/api/user/${userId}/tokens`)
+  return res.data
+}
+
+export async function updateUserDetailToken(
+  userId: number,
+  tokenId: number,
+  payload: {
+    name?: string
+    status?: number
+    remain_quota?: number
+    unlimited_quota?: boolean
+    expired_time?: number
+    group?: string
+  }
+): Promise<{ success: boolean; message?: string; data?: UserDetailToken }> {
+  const res = await api.put(`/api/user/${userId}/tokens/${tokenId}`, payload)
+  return res.data
+}
+
+export async function deleteUserDetailToken(
+  userId: number,
+  tokenId: number
+): Promise<{ success: boolean; message?: string }> {
+  const res = await api.delete(`/api/user/${userId}/tokens/${tokenId}`)
   return res.data
 }
