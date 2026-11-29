@@ -3,14 +3,17 @@ package controller
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/gin-gonic/gin"
 )
@@ -51,16 +54,35 @@ func parseCommaSeparatedModels(raw string) []string {
 // GetStudioDiscordGateConfig resolves current Studio Discord gate settings along with
 // live prerequisite validation (BOTH Discord Bot enabled+token AND Discord OAuth login enabled).
 func GetStudioDiscordGateConfig() StudioDiscordGateConfig {
+	pg := operation_setting.GetPlaygroundSetting()
 	common.OptionMapRWMutex.RLock()
 	botEnabledFlag := strings.EqualFold(strings.TrimSpace(common.OptionMap["discord_bot.enabled"]), "true")
 	botToken := strings.TrimSpace(common.OptionMap["discord_bot.token"])
 	if botToken == "" {
 		botToken = strings.TrimSpace(common.OptionMap["discord_bot.bot_token"])
 	}
-	rawModels := strings.TrimSpace(common.OptionMap["playground_setting.studio_discord_gate_models"])
-	inviteURL := strings.TrimSpace(common.OptionMap["playground_setting.studio_discord_gate_invite_url"])
-	guildID := strings.TrimSpace(common.OptionMap["playground_setting.studio_discord_gate_guild_id"])
+	optModels := strings.TrimSpace(common.OptionMap["playground_setting.studio_discord_gate_models"])
+	optInvite := strings.TrimSpace(common.OptionMap["playground_setting.studio_discord_gate_invite_url"])
+	optGuild := strings.TrimSpace(common.OptionMap["playground_setting.studio_discord_gate_guild_id"])
 	common.OptionMapRWMutex.RUnlock()
+
+	rawModels := ""
+	inviteURL := ""
+	guildID := ""
+	if pg != nil {
+		rawModels = strings.TrimSpace(pg.StudioDiscordGateModels)
+		inviteURL = strings.TrimSpace(pg.StudioDiscordGateInviteURL)
+		guildID = strings.TrimSpace(pg.StudioDiscordGateGuildID)
+	}
+	if rawModels == "" {
+		rawModels = optModels
+	}
+	if inviteURL == "" {
+		inviteURL = optInvite
+	}
+	if guildID == "" {
+		guildID = optGuild
+	}
 
 	discordOAuth := system_setting.GetDiscordSettings()
 	oauthEnabled := discordOAuth.Enabled && strings.TrimSpace(discordOAuth.ClientId) != ""
@@ -80,6 +102,127 @@ func GetStudioDiscordGateConfig() StudioDiscordGateConfig {
 		DiscordClientID:    strings.TrimSpace(discordOAuth.ClientId),
 		BotToken:           botToken,
 	}
+}
+
+var (
+	discordSnowflakeRegex  = regexp.MustCompile(`^[0-9]{17,20}$`)
+	discordInviteCodeRegex = regexp.MustCompile(`^[A-Za-z0-9\-]{2,32}$`)
+)
+
+func extractDiscordInviteCode(rawURL string) (string, error) {
+	trimmed := strings.TrimSpace(rawURL)
+	if trimmed == "" {
+		return "", fmt.Errorf("Discord Invite URL is required when conditional Studio models are configured")
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") {
+		return "", fmt.Errorf("Invalid Discord Invite URL. Use a valid link such as https://discord.gg/your-code")
+	}
+	host := strings.ToLower(strings.TrimPrefix(parsed.Hostname(), "www."))
+	segments := strings.Split(strings.Trim(parsed.Path, "/"), "/")
+	code := ""
+	switch host {
+	case "discord.gg":
+		if len(segments) == 1 {
+			code = segments[0]
+		}
+	case "discord.com", "discordapp.com":
+		if len(segments) == 2 && strings.EqualFold(segments[0], "invite") {
+			code = segments[1]
+		}
+	default:
+		return "", fmt.Errorf("Invalid Discord Invite URL host %q. Must be discord.gg or discord.com/invite", host)
+	}
+	if !discordInviteCodeRegex.MatchString(code) {
+		return "", fmt.Errorf("Invalid Discord Invite code in URL %q", trimmed)
+	}
+	return code, nil
+}
+
+// ValidateStudioDiscordGateSettings validates conditional Studio model gate settings
+// before saving: checks prerequisites, verifies Guild ID is a real Discord server
+// accessible by the configured Discord Bot, and verifies the Invite URL resolves to
+// that exact Discord server.
+func ValidateStudioDiscordGateSettings(ctx context.Context, rawModels, inviteURL, guildID string) error {
+	gatedModels := parseCommaSeparatedModels(rawModels)
+	if len(gatedModels) == 0 {
+		return nil
+	}
+
+	cfg := GetStudioDiscordGateConfig()
+	if !cfg.BotEnabled {
+		return fmt.Errorf("Discord Bot must be enabled with a valid Bot Token before configuring conditional Studio models")
+	}
+	if !cfg.OAuthEnabled {
+		return fmt.Errorf("Discord OAuth Login must be enabled before configuring conditional Studio models")
+	}
+
+	guildID = strings.TrimSpace(guildID)
+	if !discordSnowflakeRegex.MatchString(guildID) {
+		return fmt.Errorf("Invalid Discord Server (Guild) ID %q. It must be a 17-20 digit numeric Discord Server ID", guildID)
+	}
+
+	inviteCode, err := extractDiscordInviteCode(inviteURL)
+	if err != nil {
+		return err
+	}
+
+	client := &http.Client{Timeout: 5 * time.Second}
+	base := strings.TrimRight(discordAPIBaseURL, "/")
+
+	// 1) Verify the Discord Bot can access this Guild ID
+	guildReq, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/guilds/%s", base, url.PathEscape(guildID)), nil)
+	if err != nil {
+		return err
+	}
+	guildReq.Header.Set("Authorization", "Bot "+cfg.BotToken)
+	guildReq.Header.Set("User-Agent", "BetterNewAPI-StudioGate/1.0")
+	guildResp, err := client.Do(guildReq)
+	if err != nil {
+		return fmt.Errorf("Failed to reach Discord API to verify Server ID: %v", err)
+	}
+	_, _ = io.Copy(io.Discard, guildResp.Body)
+	_ = guildResp.Body.Close()
+	if guildResp.StatusCode == http.StatusUnauthorized {
+		return fmt.Errorf("Discord Bot Token is invalid or unauthorized (HTTP 401)")
+	}
+	if guildResp.StatusCode == http.StatusNotFound || guildResp.StatusCode == http.StatusForbidden {
+		return fmt.Errorf("Discord Server ID %q was not found or the Discord Bot has not joined that server (HTTP %d)", guildID, guildResp.StatusCode)
+	}
+	if guildResp.StatusCode != http.StatusOK {
+		return fmt.Errorf("Discord API rejected Server ID %q (HTTP %d)", guildID, guildResp.StatusCode)
+	}
+
+	// 2) Verify the Discord Invite URL is real and points to the same Guild ID
+	invReq, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/invites/%s", base, url.PathEscape(inviteCode)), nil)
+	if err != nil {
+		return err
+	}
+	invReq.Header.Set("Authorization", "Bot "+cfg.BotToken)
+	invReq.Header.Set("User-Agent", "BetterNewAPI-StudioGate/1.0")
+	invResp, err := client.Do(invReq)
+	if err != nil {
+		return fmt.Errorf("Failed to reach Discord API to verify Invite URL: %v", err)
+	}
+	invBody, _ := io.ReadAll(io.LimitReader(invResp.Body, 1<<20))
+	_ = invResp.Body.Close()
+	if invResp.StatusCode == http.StatusNotFound {
+		return fmt.Errorf("Discord Invite URL %q is invalid or expired (HTTP 404)", inviteURL)
+	}
+	if invResp.StatusCode != http.StatusOK {
+		return fmt.Errorf("Discord API rejected Invite URL %q (HTTP %d)", inviteURL, invResp.StatusCode)
+	}
+	var invPayload struct {
+		Guild *struct {
+			ID string `json:"id"`
+		} `json:"guild"`
+	}
+	if uErr := common.Unmarshal(invBody, &invPayload); uErr == nil && invPayload.Guild != nil && invPayload.Guild.ID != "" {
+		if invPayload.Guild.ID != guildID {
+			return fmt.Errorf("Discord Invite URL belongs to server %q, which does not match Server ID %q", invPayload.Guild.ID, guildID)
+		}
+	}
+	return nil
 }
 
 // IsModelInStudioDiscordGate checks if modelName matches any configured gated Studio model.

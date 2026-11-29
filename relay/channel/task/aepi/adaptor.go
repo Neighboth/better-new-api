@@ -181,12 +181,18 @@ func (a *TaskAdaptor) EstimateBilling(c *gin.Context, info *relaycommon.RelayInf
 					seconds = s
 				}
 			}
-			if seconds > 0 {
-				if seconds <= 5 {
-					ratios["duration"] = 1.0
-				} else {
-					ratios["duration"] = float64(seconds) / 5.0
+			if seconds <= 0 && req.Metadata != nil {
+				if d, ok := req.Metadata["duration"].(float64); ok && d > 0 {
+					seconds = int(d)
+				} else if d, ok := req.Metadata["duration"].(int); ok && d > 0 {
+					seconds = d
 				}
+			}
+			if seconds > 0 {
+				if seconds > relaycommon.MaxTaskDurationSeconds {
+					seconds = relaycommon.MaxTaskDurationSeconds
+				}
+				ratios["seconds"] = float64(seconds)
 			}
 			if req.Size == "1920x1080" || req.Size == "1080x1920" || strings.Contains(req.Size, "1080p") {
 				ratios["size"] = 1.5

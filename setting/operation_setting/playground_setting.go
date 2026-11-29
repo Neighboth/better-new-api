@@ -99,8 +99,11 @@ type PlaygroundSetting struct {
 	VideoModels  []MediaModel `json:"video_models"`
 
 	// Studio page availability and defaults.
-	StudioEnabled      bool   `json:"studio_enabled"`
-	StudioDefaultModel string `json:"studio_default_model"`
+	StudioEnabled              bool   `json:"studio_enabled"`
+	StudioDefaultModel         string `json:"studio_default_model"`
+	StudioDiscordGateModels    string `json:"studio_discord_gate_models"`
+	StudioDiscordGateInviteURL string `json:"studio_discord_gate_invite_url"`
+	StudioDiscordGateGuildID   string `json:"studio_discord_gate_guild_id"`
 
 	// Playground model selector defaults and hidden models.
 	PlaygroundDefaultModel string   `json:"playground_default_model"`

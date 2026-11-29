@@ -100,12 +100,18 @@ func ReserveReferralQuota(userID int, amount int64) (taken int64, displayTaken i
 		if take > amount {
 			take = amount
 		}
-		deltaDisplay := referralDisplayDelta(user.ReferralQuota, user.ReferralDisplay, take)
+		var deltaDisplay int64
+		if take >= user.ReferralQuota {
+			deltaDisplay = user.ReferralDisplay
+		} else {
+			deltaDisplay = referralDisplayDelta(user.ReferralQuota, user.ReferralDisplay, take)
+		}
 		result := tx.Model(&User{}).
 			Where("id = ? AND referral_quota >= ?", userID, take).
 			Updates(map[string]interface{}{
-				"referral_quota":   gorm.Expr("referral_quota - ?", take),
-				"referral_display": gorm.Expr("referral_display - ?", deltaDisplay),
+				"referral_quota":        gorm.Expr("referral_quota - ?", take),
+				"referral_display":      gorm.Expr("referral_display - ?", deltaDisplay),
+				"referral_used_display": gorm.Expr("referral_used_display + ?", deltaDisplay),
 			})
 		if result.Error != nil {
 			return result.Error
@@ -133,8 +139,9 @@ func RefundReferralQuota(userID int, amount int64) error {
 		}
 		addDisplay := referralDisplayAdd(user.ReferralQuota, user.ReferralDisplay, amount)
 		result := tx.Model(&User{}).Where("id = ?", userID).Updates(map[string]interface{}{
-			"referral_quota":   gorm.Expr("referral_quota + ?", amount),
-			"referral_display": gorm.Expr("referral_display + ?", addDisplay),
+			"referral_quota":        gorm.Expr("referral_quota + ?", amount),
+			"referral_display":      gorm.Expr("referral_display + ?", addDisplay),
+			"referral_used_display": gorm.Expr("CASE WHEN referral_used_display >= ? THEN referral_used_display - ? ELSE 0 END", addDisplay, addDisplay),
 		})
 		if result.Error != nil {
 			return result.Error

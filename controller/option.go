@@ -454,6 +454,28 @@ func UpdateOption(c *gin.Context) {
 		}
 	case "CustomAds":
 		CleanupUnusedAdImages(option.Value.(string))
+	case "playground_setting.studio_discord_gate_models",
+		"playground_setting.studio_discord_gate_invite_url",
+		"playground_setting.studio_discord_gate_guild_id":
+		cur := GetStudioDiscordGateConfig()
+		nextModels := strings.Join(cur.GatedModels, ",")
+		nextInvite := cur.InviteURL
+		nextGuild := cur.GuildID
+		switch option.Key {
+		case "playground_setting.studio_discord_gate_models":
+			nextModels = option.Value.(string)
+		case "playground_setting.studio_discord_gate_invite_url":
+			nextInvite = option.Value.(string)
+		case "playground_setting.studio_discord_gate_guild_id":
+			nextGuild = option.Value.(string)
+		}
+		if vErr := ValidateStudioDiscordGateSettings(c.Request.Context(), nextModels, nextInvite, nextGuild); vErr != nil {
+			c.JSON(http.StatusOK, gin.H{
+				"success": false,
+				"message": vErr.Error(),
+			})
+			return
+		}
 	}
 	err = model.UpdateOption(option.Key, option.Value.(string))
 	if err != nil {
@@ -523,6 +545,31 @@ func UpdateOptionsBulk(c *gin.Context) {
 			return
 		}
 		values[key] = optionValueToString(raw)
+	}
+	_, hasGateModels := values["playground_setting.studio_discord_gate_models"]
+	_, hasGateInvite := values["playground_setting.studio_discord_gate_invite_url"]
+	_, hasGateGuild := values["playground_setting.studio_discord_gate_guild_id"]
+	if hasGateModels || hasGateInvite || hasGateGuild {
+		cur := GetStudioDiscordGateConfig()
+		nextModels := strings.Join(cur.GatedModels, ",")
+		nextInvite := cur.InviteURL
+		nextGuild := cur.GuildID
+		if hasGateModels {
+			nextModels = values["playground_setting.studio_discord_gate_models"]
+		}
+		if hasGateInvite {
+			nextInvite = values["playground_setting.studio_discord_gate_invite_url"]
+		}
+		if hasGateGuild {
+			nextGuild = values["playground_setting.studio_discord_gate_guild_id"]
+		}
+		if vErr := ValidateStudioDiscordGateSettings(c.Request.Context(), nextModels, nextInvite, nextGuild); vErr != nil {
+			c.JSON(http.StatusOK, gin.H{
+				"success": false,
+				"message": vErr.Error(),
+			})
+			return
+		}
 	}
 	if err := model.UpdateOptionsBulk(values); err != nil {
 		common.ApiError(c, err)

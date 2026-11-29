@@ -898,6 +898,13 @@ func (info *RelayInfo) SetFirstResponseTime() {
 	}
 }
 
+// ResetFirstResponseTime clears any stale first-response marker before a retry
+// or fallback attempt so the winning attempt always records an accurate FRT.
+func (info *RelayInfo) ResetFirstResponseTime() {
+	info.isFirstResponse = true
+	info.FirstResponseTime = info.StartTime.Add(-time.Second)
+}
+
 func (info *RelayInfo) HasSendResponse() bool {
 	return info.FirstResponseTime.After(info.StartTime)
 }

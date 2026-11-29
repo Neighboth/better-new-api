@@ -2,7 +2,9 @@ package service
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -41,9 +43,25 @@ func DisableChannel(channelError types.ChannelError, reason string) {
 
 	success := model.UpdateChannelStatus(channelError.ChannelId, channelError.UsingKey, common.ChannelStatusAutoDisabled, reason)
 	if success {
-		subject := fmt.Sprintf("通道「%s」（#%d）已被禁用", channelError.ChannelName, channelError.ChannelId)
-		content := fmt.Sprintf("通道「%s」（#%d）已被禁用，原因：%s", channelError.ChannelName, channelError.ChannelId, reason)
-		NotifyRootUser(formatNotifyType(channelError.ChannelId, common.ChannelStatusAutoDisabled), subject, content)
+		common.OptionMapRWMutex.RLock()
+		lang := strings.TrimSpace(common.OptionMap["DefaultLanguage"])
+		common.OptionMapRWMutex.RUnlock()
+		if lang == "" {
+			lang = "en"
+		}
+		subject, body := RenderEmail("channel_disabled", lang, map[string]string{
+			"channel_name": channelError.ChannelName,
+			"channel_id":   strconv.Itoa(channelError.ChannelId),
+			"reason":       reason,
+			"time":         time.Now().Format("2006-01-02 15:04:05 MST"),
+		})
+		if strings.TrimSpace(subject) == "" {
+			subject = fmt.Sprintf("Channel %s (#%d) disabled", channelError.ChannelName, channelError.ChannelId)
+		}
+		if strings.TrimSpace(body) == "" {
+			body = fmt.Sprintf("Channel %s (#%d) was automatically disabled. Reason: %s", channelError.ChannelName, channelError.ChannelId, reason)
+		}
+		NotifyRootUser(formatNotifyType(channelError.ChannelId, common.ChannelStatusAutoDisabled), subject, body)
 	}
 }
 

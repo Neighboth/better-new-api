@@ -1989,9 +1989,16 @@ func TestChannel(c *gin.Context) {
 	go channel.UpdateResponseTime(milliseconds)
 	consumedTime := float64(milliseconds) / 1000.0
 	if result.newAPIError != nil {
+		errMsg := result.newAPIError.Error()
+		if raw := result.newAPIError.Unwrap(); raw != nil {
+			rawMsg := strings.TrimSpace(raw.Error())
+			if rawMsg != "" && !strings.Contains(errMsg, rawMsg) {
+				errMsg = fmt.Sprintf("%s: %s", errMsg, rawMsg)
+			}
+		}
 		c.JSON(http.StatusOK, gin.H{
 			"success":    false,
-			"message":    result.newAPIError.Error(),
+			"message":    errMsg,
 			"time":       consumedTime,
 			"error_code": result.newAPIError.GetErrorCode(),
 		})

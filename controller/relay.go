@@ -304,6 +304,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			break
 		}
 		c.Request.Body = io.NopCloser(bodyStorage)
+		relayInfo.ResetFirstResponseTime()
 
 		switch relayFormat {
 		case types.RelayFormatOpenAIRealtime:

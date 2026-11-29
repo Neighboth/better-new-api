@@ -336,7 +336,10 @@ export function BalanceCell({ channel }: { channel: Channel }) {
   const usedQuota = channel.used_quota || 0
   const [isUpdating, setIsUpdating] = useState(false)
   const [unsupportedBalance, setUnsupportedBalance] = useState(
-    Boolean(channel.channel_info?.is_multi_key)
+    Boolean(
+      channel.channel_info?.is_multi_key ||
+        channel.channel_info?.balance_unsupported
+    )
   )
   const [rawBalanceResponse, setRawBalanceResponse] = useState<string | null>(
     null

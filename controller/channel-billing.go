@@ -527,6 +527,19 @@ func updateStandardChannelBalance(channel *model.Channel) (float64, error) {
 	return balance, nil
 }
 
+func isBalanceQueryUnsupportedError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(strings.TrimSpace(err.Error()))
+	return msg == "尚未实现" ||
+		strings.Contains(msg, "status code: 404") ||
+		strings.Contains(msg, "status code: 405") ||
+		strings.Contains(msg, "status code: 501") ||
+		strings.Contains(msg, "404 not found") ||
+		strings.Contains(msg, "not implemented")
+}
+
 func UpdateChannelBalance(c *gin.Context) {
 	id, err := strconv.Atoi(c.Param("id"))
 	if err != nil {
@@ -548,7 +561,11 @@ func UpdateChannelBalance(c *gin.Context) {
 	}
 	result, err := updateChannelBalance(channel)
 	if err != nil {
-		if err.Error() == "尚未实现" {
+		if isBalanceQueryUnsupportedError(err) {
+			if !channel.ChannelInfo.BalanceUnsupported {
+				channel.ChannelInfo.BalanceUnsupported = true
+				_ = channel.SaveChannelInfo()
+			}
 			c.JSON(http.StatusOK, gin.H{
 				"success":     true,
 				"unsupported": true,
@@ -558,6 +575,10 @@ func UpdateChannelBalance(c *gin.Context) {
 		}
 		common.ApiError(c, err)
 		return
+	}
+	if channel.ChannelInfo.BalanceUnsupported {
+		channel.ChannelInfo.BalanceUnsupported = false
+		_ = channel.SaveChannelInfo()
 	}
 	response := gin.H{
 		"success": true,
@@ -583,14 +604,18 @@ func updateAllChannelsBalance() error {
 		if channel.ChannelInfo.IsMultiKey {
 			continue // skip multi-key channels
 		}
-		// TODO: support Azure
-		//if channel.Type != common.ChannelTypeOpenAI && channel.Type != common.ChannelTypeCustom {
-		//	continue
-		//}
 		result, err := updateChannelBalance(channel)
 		if err != nil {
+			if isBalanceQueryUnsupportedError(err) && !channel.ChannelInfo.BalanceUnsupported {
+				channel.ChannelInfo.BalanceUnsupported = true
+				_ = channel.SaveChannelInfo()
+			}
 			continue
 		} else if result.RawResponse == "" {
+			if channel.ChannelInfo.BalanceUnsupported {
+				channel.ChannelInfo.BalanceUnsupported = false
+				_ = channel.SaveChannelInfo()
+			}
 			// err is nil & balance <= 0 means quota is used up
 			if result.Balance <= 0 {
 				service.DisableChannel(*types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, "", channel.GetAutoBan()), "余额不足")

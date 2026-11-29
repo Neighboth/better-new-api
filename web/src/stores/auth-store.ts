@@ -44,6 +44,7 @@ export interface AuthUser {
   aff_history_quota?: number
   referral_quota?: number
   referral_display?: number
+  referral_used_display?: number
   inviter_id?: number
   github_id?: string
   discord_id?: string

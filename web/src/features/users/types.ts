@@ -53,6 +53,7 @@ export const userSchema = z.object({
   inviter_id: z.number().optional(),
   referral_quota: z.number().optional(),
   referral_display: z.number().optional(),
+  referral_used_display: z.number().optional(),
   linux_do_id: z.string().optional(),
   status: userStatusSchema,
   role: userRoleSchema,

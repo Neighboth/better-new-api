@@ -36,7 +36,6 @@ export function WalletBreakdownCard({ user, packages }: WalletBreakdownCardProps
   const referralQuota = user?.referral_quota ?? 0
   const referralDisplay = user?.referral_display ?? 0
   const totalDisplay = quota + referralDisplay
-  const excluded = user?.referral_excluded_channels ?? []
 
   return (
     <TitledCard
@@ -87,29 +86,6 @@ export function WalletBreakdownCard({ user, packages }: WalletBreakdownCardProps
           </div>
         </div>
       </dl>
-
-      <div className='mt-3 border-t pt-3'>
-        <div className='flex items-center justify-between gap-2'>
-          <div className='text-muted-foreground text-[11px] font-medium uppercase tracking-wider'>
-            {t('Channels unusable for invitation rewards')}
-          </div>
-        </div>
-        <div className='mt-1 flex flex-wrap gap-1.5'>
-          {excluded.length > 0 ? (
-            excluded.map((ch) => (
-              <Badge
-                key={ch.id}
-                variant='secondary'
-                className='text-[11px] font-normal'
-              >
-                {ch.name}
-              </Badge>
-            ))
-          ) : (
-            <span className='text-muted-foreground text-xs'>{t('None')}</span>
-          )}
-        </div>
-      </div>
 
       <div className='mt-3 border-t pt-3'>
         <div className='flex items-center justify-between gap-2'>

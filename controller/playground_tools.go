@@ -209,12 +209,29 @@ func chargeSearchQuota(c *gin.Context, userId int, group string, query string) (
 		return 0, nil
 	}
 	quotaFloat := search.PricePerSearch * common.QuotaPerUnit * ratio_setting.GetGroupRatio(group)
-	charged := int(math.Round(quotaFloat))
+	charged := common.QuotaRound(quotaFloat)
 	if charged <= 0 {
 		return 0, nil
 	}
-	if err := model.DecreaseUserQuota(userId, charged, false); err != nil {
-		return 0, err
+	// Spend promotional referral balance before plain wallet quota so referral-funded
+	// searches never pollute paid quota or paid used_quota.
+	refTaken, _, refErr := model.ReserveReferralQuota(userId, int64(charged))
+	if refErr != nil {
+		return 0, refErr
+	}
+	remaining := charged - int(refTaken)
+	if remaining > 0 {
+		if err := model.DecreaseUserQuota(userId, remaining, false); err != nil {
+			if refTaken > 0 {
+				_ = model.RefundReferralQuota(userId, refTaken)
+			}
+			return 0, err
+		}
+	}
+	model.UpdateUserUsedQuotaAndRequestCount(userId, remaining)
+	other := map[string]interface{}{}
+	if refTaken > 0 && remaining == 0 {
+		other["billing_source"] = "referral"
 	}
 	model.RecordConsumeLog(c, userId, model.RecordConsumeLogParams{
 		ModelName: "web_search",
@@ -222,6 +239,7 @@ func chargeSearchQuota(c *gin.Context, userId int, group string, query string) (
 		Content:   query,
 		TokenName: "playground-web-search",
 		Group:     group,
+		Other:     other,
 	})
 	return charged, nil
 }

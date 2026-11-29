@@ -59,9 +59,12 @@ function RootComponent() {
   // 15-second admin heartbeat to mark admin active
   useEffect(() => {
     const sendHeartbeat = () => {
-      const user = useAuthStore.getState().auth.user
-      if (user && (user.role ?? 0) >= 10) {
-        api.post('/api/user/heartbeat').catch(() => {})
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        return
+      }
+      const { user, session, accessToken } = useAuthStore.getState().auth
+      if (user && session && accessToken && (user.role ?? 0) >= 10) {
+        api.post('/api/user/heartbeat', undefined, { skipErrorHandler: true }).catch(() => {})
       }
     }
 
@@ -115,14 +118,13 @@ function RootComponent() {
     <ThemeCustomizationProvider>
       <NavigationProgress />
       <Outlet />
-      {/* The page of the client of the installation has no support button, it
-          is the interface of a program and not a page of the site. */}
-      {!location.pathname.startsWith('/client') && <LiveSupportWidget />}
-      {/* The popup campaign opens over any page of the site except the blog:
-          the blog sells its own banners above and below the post and a banner
-          over the article would hide the text the reader came for. */}
+      {/* The page of the client of the installation and initial site setup have no support button. */}
+      {!location.pathname.startsWith('/client') &&
+        !location.pathname.startsWith('/setup') && <LiveSupportWidget />}
+      {/* The popup campaign opens over any page of the site except the blog and setup. */}
       {!location.pathname.startsWith('/blog') &&
-        !location.pathname.startsWith('/client') && <PopupAd />}
+        !location.pathname.startsWith('/client') &&
+        !location.pathname.startsWith('/setup') && <PopupAd />}
       <Toaster closeButton duration={5000} position='top-center' richColors />
       {import.meta.env.MODE === 'development' && (
         <>

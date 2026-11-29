@@ -166,7 +166,19 @@ api.interceptors.response.use(
   }
 )
 
-api.interceptors.request.use((config) => {
+api.interceptors.request.use(async (config) => {
+  const auth = useAuthStore.getState().auth
+  const nowSec = Math.floor(Date.now() / 1000)
+  if (
+    !config.skipAuthRefresh &&
+    auth.session &&
+    auth.accessToken &&
+    auth.accessExpiresAt &&
+    auth.accessExpiresAt <= nowSec + 60
+  ) {
+    await refreshAuthentication().catch(() => {})
+  }
+
   const accessToken = useAuthStore.getState().auth.accessToken
   if (accessToken) {
     config.headers.Authorization = `Bearer ${accessToken}`

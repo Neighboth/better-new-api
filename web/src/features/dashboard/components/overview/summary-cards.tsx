@@ -147,7 +147,8 @@ export function SummaryCards() {
   const remainQuota =
     Number(user?.quota ?? 0) +
     Number(user?.referral_display ?? user?.referral_quota ?? 0)
-  const usedQuota = Number(user?.used_quota ?? 0)
+  const usedQuota =
+    Number(user?.used_quota ?? 0) + Number(user?.referral_used_display ?? 0)
   const requestCount = Number(user?.request_count ?? 0)
 
   const usageTrendQuery = useQuery({

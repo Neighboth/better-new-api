@@ -114,6 +114,10 @@ type User struct {
 	// ReferralDisplay is the balance shown to the user for the same reward in
 	// display quota units. Wallet screens add it on top of the plain quota.
 	ReferralDisplay int64 `json:"referral_display" gorm:"type:bigint;default:0;column:referral_display"`
+	// ReferralUsedDisplay tracks cumulative spent display-equivalent referral
+	// quota so user-facing Total Usage matches displayed balance decreases 1:1
+	// without polluting paid UsedQuota.
+	ReferralUsedDisplay int64 `json:"referral_used_display" gorm:"type:bigint;default:0;column:referral_used_display"`
 	DeletedAt        gorm.DeletedAt             `gorm:"index"`
 	LinuxDOId        string                     `json:"linux_do_id" gorm:"column:linux_do_id;index"`
 	Setting          string                     `json:"setting" gorm:"type:text;column:setting"`
