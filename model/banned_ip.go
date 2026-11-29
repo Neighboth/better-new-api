@@ -1,0 +1,115 @@
+package model
+
+import (
+	"errors"
+	"net"
+	"strings"
+	"time"
+)
+
+type BannedIP struct {
+	Id           int    `json:"id" gorm:"primaryKey;autoIncrement"`
+	IP           string `json:"ip" gorm:"type:varchar(64);uniqueIndex;not null"`
+	Reason       string `json:"reason" gorm:"type:varchar(512)"`
+	BannedBy     int    `json:"banned_by" gorm:"default:0"`
+	BannedByName string `json:"banned_by_name" gorm:"type:varchar(64)"`
+	CreatedAt    int64  `json:"created_at" gorm:"type:bigint;index"`
+}
+
+func NormalizeBannedIP(raw string) string {
+	ip := strings.TrimSpace(raw)
+	if parsed := net.ParseIP(ip); parsed != nil {
+		return parsed.String()
+	}
+	return ip
+}
+
+func GetBannedIP(rawIP string) (*BannedIP, error) {
+	if DB == nil {
+		return nil, nil
+	}
+	ip := NormalizeBannedIP(rawIP)
+	if ip == "" {
+		return nil, nil
+	}
+	var rec BannedIP
+	if err := DB.Where("ip = ?", ip).First(&rec).Error; err != nil {
+		return nil, err
+	}
+	return &rec, nil
+}
+
+func IsIPBanned(rawIP string) bool {
+	rec, err := GetBannedIP(rawIP)
+	return err == nil && rec != nil && rec.Id > 0
+}
+
+func BanIP(rawIP string, reason string, adminId int, adminName string) (*BannedIP, error) {
+	ip := NormalizeBannedIP(rawIP)
+	if ip == "" || net.ParseIP(ip) == nil {
+		return nil, errors.New("invalid IP address")
+	}
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		reason = "Blocked by administrator"
+	}
+	var existing BannedIP
+	if err := DB.Where("ip = ?", ip).First(&existing).Error; err == nil && existing.Id > 0 {
+		existing.Reason = reason
+		existing.BannedBy = adminId
+		existing.BannedByName = adminName
+		existing.CreatedAt = time.Now().Unix()
+		if err := DB.Save(&existing).Error; err != nil {
+			return nil, err
+		}
+		return &existing, nil
+	}
+	rec := &BannedIP{
+		IP:           ip,
+		Reason:       reason,
+		BannedBy:     adminId,
+		BannedByName: adminName,
+		CreatedAt:    time.Now().Unix(),
+	}
+	if err := DB.Create(rec).Error; err != nil {
+		return nil, err
+	}
+	return rec, nil
+}
+
+func UnbanIPByID(id int) error {
+	if id <= 0 {
+		return errors.New("invalid banned IP id")
+	}
+	res := DB.Where("id = ?", id).Delete(&BannedIP{})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return errors.New("banned IP not found")
+	}
+	return nil
+}
+
+func ListBannedIPs(search string, page int, pageSize int) ([]*BannedIP, int64, error) {
+	if page < 1 {
+		page = 1
+	}
+	if pageSize <= 0 || pageSize > 100 {
+		pageSize = 20
+	}
+	q := DB.Model(&BannedIP{})
+	if s := strings.TrimSpace(search); s != "" {
+		like := "%" + s + "%"
+		q = q.Where("ip LIKE ? OR reason LIKE ? OR banned_by_name LIKE ?", like, like, like)
+	}
+	var total int64
+	if err := q.Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	var items []*BannedIP
+	if err := q.Order("id DESC").Offset((page - 1) * pageSize).Limit(pageSize).Find(&items).Error; err != nil {
+		return nil, 0, err
+	}
+	return items, total, nil
+}

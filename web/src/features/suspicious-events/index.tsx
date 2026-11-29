@@ -22,15 +22,18 @@ import {
   AlertTriangle,
   ArrowLeft,
   Ban,
-  CheckCircle2,
+  Check,
   Clock,
   Eye,
   Loader2,
   Network,
+  Plus,
   RefreshCw,
   Search,
   ShieldAlert,
-  XCircle,
+  ShieldBan,
+  Trash2,
+  X,
 } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -40,7 +43,16 @@ import { SectionPageLayout } from '@/components/layout'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
 import {
   Select,
   SelectContent,
@@ -57,6 +69,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Textarea } from '@/components/ui/textarea'
 import {
   UserGovernanceActionDialog,
   type GovernanceActionMode,
@@ -64,13 +77,17 @@ import {
 import { USER_STATUS } from '@/features/users/constants'
 import { api } from '@/lib/api'
 import { formatTimestamp } from '@/lib/format'
+import { cn } from '@/lib/utils'
 
 interface SuspiciousEventItem {
   id: number
   user_id: number
   username: string
+  user_email?: string
   event_type: string
   severity: 'low' | 'medium' | 'high' | 'critical'
+  risk_score?: number
+  risk_factors?: string
   ip: string
   related_user_ids: string
   related_usernames: string
@@ -89,6 +106,7 @@ interface SuspiciousSummary {
 interface IPClusterAccount {
   user_id: number
   username: string
+  email?: string
   status: number
   role: number
   last_seen_at: number
@@ -99,16 +117,27 @@ interface IPClusterItem {
   ip: string
   account_count: number
   has_banned: boolean
+  is_ip_banned?: boolean
   last_seen_at: number
   accounts: IPClusterAccount[]
+}
+
+interface BannedIPItem {
+  id: number
+  ip: string
+  reason: string
+  banned_by: number
+  banned_by_name: string
+  created_at: number
 }
 
 export function SuspiciousEventsPage() {
   const { t } = useTranslation()
   const navigate = useNavigate()
-  const [tab, setTab] = useState<'events' | 'clusters'>('events')
+  const [tab, setTab] = useState<'events' | 'clusters' | 'banned_ips'>('events')
   const [page, setPage] = useState(1)
   const [clusterPage, setClusterPage] = useState(1)
+  const [bannedIPPage, setBannedIPPage] = useState(1)
   const [search, setSearch] = useState('')
   const [eventType, setEventType] = useState('all')
   const [severity, setSeverity] = useState('all')
@@ -119,6 +148,10 @@ export function SuspiciousEventsPage() {
     username: string
     mode: GovernanceActionMode
   } | null>(null)
+
+  const [banIPDialogOpen, setBanIPDialogOpen] = useState(false)
+  const [banIPInput, setBanIPInput] = useState('')
+  const [banIPReason, setBanIPReason] = useState('')
 
   const eventsQuery = useQuery({
     queryKey: ['admin-suspicious-events', page, search, eventType, severity, status],
@@ -189,6 +222,36 @@ export function SuspiciousEventsPage() {
     enabled: tab === 'clusters',
   })
 
+  const bannedIPsQuery = useQuery({
+    queryKey: ['admin-banned-ips', bannedIPPage, search],
+    queryFn: async () => {
+      const res = await api.get<{
+        success: boolean
+        data?: {
+          items: BannedIPItem[]
+          total: number
+          page: number
+          page_size: number
+        }
+      }>('/api/admin/banned-ips', {
+        params: {
+          p: bannedIPPage,
+          page_size: 20,
+          search: search.trim() || undefined,
+        },
+      })
+      return (
+        res.data?.data ?? {
+          items: [],
+          total: 0,
+          page: 1,
+          page_size: 20,
+        }
+      )
+    },
+    enabled: tab === 'banned_ips',
+  })
+
   const updateStatusMutation = useMutation({
     mutationFn: async (payload: { id: number; status: 'reviewed' | 'dismissed' | 'open' }) => {
       const res = await api.put(`/api/admin/suspicious_events/${payload.id}/status`, {
@@ -202,10 +265,54 @@ export function SuspiciousEventsPage() {
       toast.success(t('Event status updated'))
       void eventsQuery.refetch()
     },
-    onError: () => {
-      toast.error(t('Failed to update status'))
+    onError: (err: any) => {
+      toast.error(err?.message || t('Failed to update status'))
     },
   })
+
+  const banIPMutation = useMutation({
+    mutationFn: async (payload: { ip: string; reason: string }) => {
+      const res = await api.post('/api/admin/banned-ips', payload)
+      if (!res.data?.success) {
+        throw new Error(res.data?.message || 'Failed to ban IP')
+      }
+    },
+    onSuccess: () => {
+      toast.success(t('IP address banned'))
+      setBanIPDialogOpen(false)
+      setBanIPInput('')
+      setBanIPReason('')
+      void bannedIPsQuery.refetch()
+      void clustersQuery.refetch()
+      void eventsQuery.refetch()
+    },
+    onError: (err: any) => {
+      toast.error(err?.message || t('Failed to ban IP'))
+    },
+  })
+
+  const unbanIPMutation = useMutation({
+    mutationFn: async (id: number) => {
+      const res = await api.delete(`/api/admin/banned-ips/${id}`)
+      if (!res.data?.success) {
+        throw new Error(res.data?.message || 'Failed to remove IP ban')
+      }
+    },
+    onSuccess: () => {
+      toast.success(t('IP ban removed'))
+      void bannedIPsQuery.refetch()
+      void clustersQuery.refetch()
+    },
+    onError: (err: any) => {
+      toast.error(err?.message || t('Failed to remove IP ban'))
+    },
+  })
+
+  const openBanIPModal = (presetIP = '') => {
+    setBanIPInput(presetIP)
+    setBanIPReason('')
+    setBanIPDialogOpen(true)
+  }
 
   const summary = eventsQuery.data?.summary ?? {
     open_count: 0,
@@ -221,6 +328,10 @@ export function SuspiciousEventsPage() {
   const totalClusters = clustersQuery.data?.total ?? 0
   const totalClusterPages = Math.max(1, Math.ceil(totalClusters / 15))
 
+  const bannedIPs = bannedIPsQuery.data?.items ?? []
+  const totalBannedIPs = bannedIPsQuery.data?.total ?? 0
+  const totalBannedIPPages = Math.max(1, Math.ceil(totalBannedIPs / 20))
+
   const eventTypeLabel = (typ: string) => {
     switch (typ) {
       case 'banned_ip_evasion':
@@ -229,6 +340,10 @@ export function SuspiciousEventsPage() {
         return t('Multi-Account Shared IP')
       case 'rapid_signup_ip':
         return t('Rapid Multi-Signup')
+      case 'quota_exhaustion_hopping':
+        return t('Quota-Exhaustion Account Hopping')
+      case 'similar_prompt_pattern':
+        return t('Repeated Prompt Pattern')
       case 'violation_burst':
         return t('Policy Violation Burst')
       default:
@@ -236,255 +351,301 @@ export function SuspiciousEventsPage() {
     }
   }
 
-  const severityBadge = (sev: string) => {
+  const getRiskRowClass = (sev: string) => {
+    switch (sev) {
+      case 'critical':
+      case 'high':
+        return 'bg-red-50/75 hover:bg-red-100/60 dark:bg-red-950/25 dark:hover:bg-red-950/40'
+      case 'medium':
+        return 'bg-amber-50/75 hover:bg-amber-100/60 dark:bg-amber-950/20 dark:hover:bg-amber-950/35'
+      default:
+        return 'bg-background'
+    }
+  }
+
+  const severityBadge = (sev: string, score?: number) => {
+    const scoreSuffix = score && score > 0 ? ` (${score})` : ''
     switch (sev) {
       case 'critical':
         return (
-          <Badge variant='destructive' className='bg-red-600 text-white'>
-            {t('Critical')}
+          <Badge variant='destructive' className='bg-red-600 text-white whitespace-nowrap'>
+            {t('Critical')}{scoreSuffix}
           </Badge>
         )
       case 'high':
         return (
           <Badge
             variant='outline'
-            className='border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-400'
+            className='border-red-500/50 bg-red-500/10 text-red-700 dark:text-red-400 whitespace-nowrap'
           >
-            {t('High')}
+            {t('High')}{scoreSuffix}
           </Badge>
         )
       case 'medium':
-        return <Badge variant='secondary'>{t('Medium')}</Badge>
+        return (
+          <Badge
+            variant='outline'
+            className='border-amber-500/50 bg-amber-500/10 text-amber-800 dark:text-amber-300 whitespace-nowrap'
+          >
+            {t('Medium')}{scoreSuffix}
+          </Badge>
+        )
       default:
-        return <Badge variant='outline'>{t('Low')}</Badge>
+        return (
+          <Badge variant='secondary' className='whitespace-nowrap'>
+            {t('Low')}{scoreSuffix}
+          </Badge>
+        )
     }
   }
 
   const accountStatusBadge = (st: number) => {
     if (st === USER_STATUS.BANNED) {
-      return <Badge variant='destructive'>{t('Banned')}</Badge>
+      return (
+        <Badge variant='destructive' className='text-[10px]'>
+          {t('Banned')}
+        </Badge>
+      )
     }
     if (st === USER_STATUS.SUSPENDED) {
       return (
-        <Badge
-          variant='outline'
-          className='border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-400'
-        >
+        <Badge variant='outline' className='text-[10px]'>
           {t('Suspended')}
         </Badge>
       )
     }
-    if (st === USER_STATUS.DISABLED) {
-      return <Badge variant='secondary'>{t('Disabled')}</Badge>
+    if (st === USER_STATUS.ENABLED) {
+      return (
+        <Badge variant='secondary' className='text-[10px]'>
+          {t('Active')}
+        </Badge>
+      )
     }
     return (
-      <Badge
-        variant='outline'
-        className='border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
-      >
-        {t('Active')}
+      <Badge variant='secondary' className='text-[10px]'>
+        {t('Disabled')}
       </Badge>
     )
   }
 
   return (
     <SectionPageLayout>
-      <SectionPageLayout.Title>
-        <div className='flex items-center gap-2'>
-          <Button
-            variant='ghost'
-            size='sm'
-            className='-ms-2'
-            onClick={() => void navigate({ to: '/users' })}
-          >
-            <ArrowLeft className='h-4 w-4' />
-          </Button>
-          <span className='truncate'>{t('Suspicious Events')}</span>
-        </div>
-      </SectionPageLayout.Title>
+      <SectionPageLayout.Header
+        title={t('Suspicious Events')}
+        description={t(
+          'Multi-factor risk monitoring for account hopping, shared prompt patterns, banned IP evasion, and IP bans.'
+        )}
+        actions={
+          <div className='flex items-center gap-2'>
+            <Button
+              size='sm'
+              variant='outline'
+              onClick={() => openBanIPModal('')}
+            >
+              <ShieldBan className='mr-1.5 h-4 w-4' />
+              {t('Ban IP')}
+            </Button>
+            <Button
+              size='sm'
+              variant='outline'
+              onClick={() => void navigate({ to: '/users' })}
+            >
+              <ArrowLeft className='mr-1.5 h-4 w-4' />
+              {t('Back to Users')}
+            </Button>
+            <Button
+              size='sm'
+              variant='outline'
+              onClick={() => {
+                void eventsQuery.refetch()
+                if (tab === 'clusters') void clustersQuery.refetch()
+                if (tab === 'banned_ips') void bannedIPsQuery.refetch()
+              }}
+            >
+              <RefreshCw className='mr-1.5 h-4 w-4' />
+              {t('Refresh')}
+            </Button>
+          </div>
+        }
+      />
 
       <SectionPageLayout.Content>
-        <div className='mx-auto flex w-full max-w-6xl flex-col gap-5'>
-          {/* KPI Strip */}
-          <div className='grid grid-cols-2 gap-3 sm:grid-cols-4'>
+        <div className='space-y-4'>
+          {/* Summary KPI Strip */}
+          <div className='grid grid-cols-2 gap-3 lg:grid-cols-4'>
             <Card>
-              <CardHeader className='pb-2'>
-                <CardTitle className='text-muted-foreground text-xs font-medium'>
+              <CardHeader className='pb-1.5'>
+                <CardTitle className='text-muted-foreground flex items-center gap-1.5 text-xs font-medium'>
+                  <ShieldAlert className='h-3.5 w-3.5 text-foreground' />
                   {t('Open Alerts')}
                 </CardTitle>
               </CardHeader>
-              <CardContent className='pt-0'>
-                <div className='text-2xl font-semibold tabular-nums'>
-                  {summary.open_count}
-                </div>
+              <CardContent className='text-2xl font-bold tabular-nums'>
+                {summary.open_count}
               </CardContent>
             </Card>
             <Card>
-              <CardHeader className='pb-2'>
-                <CardTitle className='text-xs font-medium text-red-600 dark:text-red-400'>
-                  {t('Critical Alerts')}
+              <CardHeader className='pb-1.5'>
+                <CardTitle className='text-muted-foreground flex items-center gap-1.5 text-xs font-medium'>
+                  <Ban className='h-3.5 w-3.5 text-foreground' />
+                  {t('High / Critical Alerts')}
                 </CardTitle>
               </CardHeader>
-              <CardContent className='pt-0'>
-                <div className='text-2xl font-semibold text-red-600 tabular-nums dark:text-red-400'>
-                  {summary.critical_count}
-                </div>
+              <CardContent className='text-2xl font-bold tabular-nums'>
+                {summary.critical_count}
               </CardContent>
             </Card>
             <Card>
-              <CardHeader className='pb-2'>
-                <CardTitle className='text-muted-foreground text-xs font-medium'>
-                  {t('Shared Multi-Account IPs')}
-                </CardTitle>
-              </CardHeader>
-              <CardContent className='pt-0'>
-                <div className='text-2xl font-semibold tabular-nums'>
-                  {summary.multi_account_ip_count}
-                </div>
-              </CardContent>
-            </Card>
-            <Card>
-              <CardHeader className='pb-2'>
-                <CardTitle className='text-muted-foreground text-xs font-medium'>
+              <CardHeader className='pb-1.5'>
+                <CardTitle className='text-muted-foreground flex items-center gap-1.5 text-xs font-medium'>
+                  <AlertTriangle className='h-3.5 w-3.5 text-foreground' />
                   {t('Banned IP Evasions')}
                 </CardTitle>
               </CardHeader>
-              <CardContent className='pt-0'>
-                <div className='text-2xl font-semibold text-amber-600 tabular-nums dark:text-amber-400'>
-                  {summary.banned_evasion_count}
-                </div>
+              <CardContent className='text-2xl font-bold tabular-nums'>
+                {summary.banned_evasion_count}
+              </CardContent>
+            </Card>
+            <Card>
+              <CardHeader className='pb-1.5'>
+                <CardTitle className='text-muted-foreground flex items-center gap-1.5 text-xs font-medium'>
+                  <Network className='h-3.5 w-3.5 text-foreground' />
+                  {t('Multi-Account IPs')}
+                </CardTitle>
+              </CardHeader>
+              <CardContent className='text-2xl font-bold tabular-nums'>
+                {summary.multi_account_ip_count}
               </CardContent>
             </Card>
           </div>
 
           <Tabs
             value={tab}
-            onValueChange={(v) => setTab(v as 'events' | 'clusters')}
+            onValueChange={(v) =>
+              setTab(v as 'events' | 'clusters' | 'banned_ips')
+            }
             className='space-y-4'
           >
             <div className='flex flex-wrap items-center justify-between gap-3'>
               <TabsList>
                 <TabsTrigger value='events'>
-                  <ShieldAlert className='mr-1.5 h-3.5 w-3.5' />
-                  {t('Security Events')}
+                  {t('Security Events')} ({summary.open_count})
                 </TabsTrigger>
                 <TabsTrigger value='clusters'>
-                  <Network className='mr-1.5 h-3.5 w-3.5' />
-                  {t('Multi-Account IP Clusters')}
+                  {t('Multi-Account IP Clusters')} ({summary.multi_account_ip_count})
+                </TabsTrigger>
+                <TabsTrigger value='banned_ips'>
+                  {t('Banned IPs')}
                 </TabsTrigger>
               </TabsList>
 
-              <div className='flex flex-wrap items-center gap-2'>
-                <div className='relative'>
-                  <Search className='text-muted-foreground absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2' />
-                  <Input
-                    className='h-8 w-52 pl-8 text-xs'
-                    placeholder={t('Search username or IP...')}
-                    value={search}
-                    onChange={(e) => {
-                      setSearch(e.target.value)
-                      setPage(1)
-                      setClusterPage(1)
-                    }}
-                  />
-                </div>
-                <Button
-                  size='sm'
-                  variant='outline'
-                  onClick={() => {
-                    void eventsQuery.refetch()
-                    if (tab === 'clusters') void clustersQuery.refetch()
+              <div className='relative w-full sm:w-72'>
+                <Search className='text-muted-foreground pointer-events-none absolute top-2.5 left-2.5 h-4 w-4' />
+                <Input
+                  placeholder={t('Search username, email, IP...')}
+                  className='h-9 pl-8 text-xs'
+                  value={search}
+                  onChange={(e) => {
+                    setSearch(e.target.value)
+                    setPage(1)
+                    setClusterPage(1)
+                    setBannedIPPage(1)
                   }}
-                >
-                  <RefreshCw className='h-3.5 w-3.5' />
-                </Button>
+                />
               </div>
             </div>
 
             <TabsContent value='events' className='space-y-4'>
+              {/* Filters */}
+              <div className='flex flex-wrap items-center gap-2'>
+                <Select
+                  value={status}
+                  onValueChange={(v) => {
+                    setStatus(v ?? 'open')
+                    setPage(1)
+                  }}
+                >
+                  <SelectTrigger className='h-8 w-36 text-xs'>
+                    <SelectValue placeholder={t('Status')} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value='open'>{t('Open')}</SelectItem>
+                    <SelectItem value='reviewed'>{t('Reviewed')}</SelectItem>
+                    <SelectItem value='dismissed'>{t('Dismissed')}</SelectItem>
+                    <SelectItem value='all'>{t('All Statuses')}</SelectItem>
+                  </SelectContent>
+                </Select>
+
+                <Select
+                  value={severity}
+                  onValueChange={(v) => {
+                    setSeverity(v ?? 'all')
+                    setPage(1)
+                  }}
+                >
+                  <SelectTrigger className='h-8 w-36 text-xs'>
+                    <SelectValue placeholder={t('Severity')} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value='all'>{t('All Severities')}</SelectItem>
+                    <SelectItem value='critical'>{t('Critical')}</SelectItem>
+                    <SelectItem value='high'>{t('High')}</SelectItem>
+                    <SelectItem value='medium'>{t('Medium')}</SelectItem>
+                    <SelectItem value='low'>{t('Low')}</SelectItem>
+                  </SelectContent>
+                </Select>
+
+                <Select
+                  value={eventType}
+                  onValueChange={(v) => {
+                    setEventType(v ?? 'all')
+                    setPage(1)
+                  }}
+                >
+                  <SelectTrigger className='h-8 w-52 text-xs'>
+                    <SelectValue placeholder={t('Event Type')} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value='all'>{t('All Event Types')}</SelectItem>
+                    <SelectItem value='banned_ip_evasion'>
+                      {t('Banned IP Evasion')}
+                    </SelectItem>
+                    <SelectItem value='quota_exhaustion_hopping'>
+                      {t('Quota-Exhaustion Account Hopping')}
+                    </SelectItem>
+                    <SelectItem value='similar_prompt_pattern'>
+                      {t('Repeated Prompt Pattern')}
+                    </SelectItem>
+                    <SelectItem value='multi_account_ip'>
+                      {t('Multi-Account Shared IP')}
+                    </SelectItem>
+                    <SelectItem value='rapid_signup_ip'>
+                      {t('Rapid Multi-Signup')}
+                    </SelectItem>
+                    <SelectItem value='violation_burst'>
+                      {t('Policy Violation Burst')}
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
               <Card>
-                <CardHeader className='flex flex-col gap-3 pb-3 sm:flex-row sm:items-center sm:justify-between'>
-                  <CardTitle className='text-sm font-semibold'>
-                    {t('Suspicious Activity Feed')}
-                  </CardTitle>
-                  <div className='flex flex-wrap items-center gap-2'>
-                    <Select
-                      value={eventType}
-                      onValueChange={(v) => {
-                        setEventType(v ?? 'all')
-                        setPage(1)
-                      }}
-                    >
-                      <SelectTrigger className='h-8 w-44 text-xs'>
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value='all'>{t('All Event Types')}</SelectItem>
-                        <SelectItem value='banned_ip_evasion'>
-                          {t('Banned IP Evasion')}
-                        </SelectItem>
-                        <SelectItem value='multi_account_ip'>
-                          {t('Multi-Account Shared IP')}
-                        </SelectItem>
-                        <SelectItem value='rapid_signup_ip'>
-                          {t('Rapid Multi-Signup')}
-                        </SelectItem>
-                        <SelectItem value='violation_burst'>
-                          {t('Policy Violation Burst')}
-                        </SelectItem>
-                      </SelectContent>
-                    </Select>
-
-                    <Select
-                      value={severity}
-                      onValueChange={(v) => {
-                        setSeverity(v ?? 'all')
-                        setPage(1)
-                      }}
-                    >
-                      <SelectTrigger className='h-8 w-32 text-xs'>
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value='all'>{t('All Severities')}</SelectItem>
-                        <SelectItem value='critical'>{t('Critical')}</SelectItem>
-                        <SelectItem value='high'>{t('High')}</SelectItem>
-                        <SelectItem value='medium'>{t('Medium')}</SelectItem>
-                        <SelectItem value='low'>{t('Low')}</SelectItem>
-                      </SelectContent>
-                    </Select>
-
-                    <Select
-                      value={status}
-                      onValueChange={(v) => {
-                        setStatus(v ?? 'open')
-                        setPage(1)
-                      }}
-                    >
-                      <SelectTrigger className='h-8 w-32 text-xs'>
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value='all'>{t('All Statuses')}</SelectItem>
-                        <SelectItem value='open'>{t('Open')}</SelectItem>
-                        <SelectItem value='reviewed'>{t('Reviewed')}</SelectItem>
-                        <SelectItem value='dismissed'>{t('Dismissed')}</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-                </CardHeader>
-                <CardContent>
+                <CardContent className='pt-4'>
                   <div className='overflow-x-auto'>
                     <Table>
                       <TableHeader>
                         <TableRow>
                           <TableHead>{t('Time')}</TableHead>
-                          <TableHead>{t('Severity')}</TableHead>
+                          <TableHead>{t('Risk')}</TableHead>
                           <TableHead>{t('Event')}</TableHead>
                           <TableHead>{t('User')}</TableHead>
                           <TableHead>{t('IP Address')}</TableHead>
-                          <TableHead>{t('Details & Linked Accounts')}</TableHead>
-                          <TableHead className='text-right'>{t('Actions')}</TableHead>
+                          <TableHead className='min-w-[260px]'>
+                            {t('Details & Linked Accounts')}
+                          </TableHead>
+                          <TableHead className='min-w-[250px] text-right'>
+                            {t('Actions')}
+                          </TableHead>
                         </TableRow>
                       </TableHeader>
                       <TableBody>
@@ -505,18 +666,23 @@ export function SuspiciousEventsPage() {
                           </TableRow>
                         ) : (
                           events.map((ev) => (
-                            <TableRow key={ev.id}>
-                              <TableCell className='text-xs whitespace-nowrap'>
+                            <TableRow
+                              key={ev.id}
+                              className={getRiskRowClass(ev.severity)}
+                            >
+                              <TableCell className='text-xs whitespace-nowrap align-top'>
                                 {formatTimestamp(ev.created_at)}
                               </TableCell>
-                              <TableCell>{severityBadge(ev.severity)}</TableCell>
-                              <TableCell className='text-xs font-medium whitespace-nowrap'>
+                              <TableCell className='align-top'>
+                                {severityBadge(ev.severity, ev.risk_score)}
+                              </TableCell>
+                              <TableCell className='text-xs font-medium whitespace-nowrap align-top'>
                                 {eventTypeLabel(ev.event_type)}
                               </TableCell>
-                              <TableCell className='font-mono text-xs'>
+                              <TableCell className='align-top text-xs'>
                                 <button
                                   type='button'
-                                  className='text-primary hover:underline'
+                                  className='text-primary font-mono font-medium hover:underline block text-left'
                                   onClick={() =>
                                     void navigate({
                                       to: '/users/$id',
@@ -526,24 +692,30 @@ export function SuspiciousEventsPage() {
                                 >
                                   {ev.username} (#{ev.user_id})
                                 </button>
+                                {ev.user_email && (
+                                  <div className='text-muted-foreground mt-0.5 text-[11px] break-all'>
+                                    {ev.user_email}
+                                  </div>
+                                )}
                               </TableCell>
-                              <TableCell className='font-mono text-xs'>
+                              <TableCell className='font-mono text-xs whitespace-nowrap align-top'>
                                 {ev.ip || '-'}
                               </TableCell>
-                              <TableCell className='max-w-sm text-xs'>
+                              <TableCell className='max-w-md whitespace-normal break-words align-top text-xs'>
                                 <div className='leading-snug'>{ev.details}</div>
                                 {ev.related_usernames && (
-                                  <div className='text-muted-foreground mt-0.5 text-[11px]'>
+                                  <div className='text-muted-foreground mt-1 text-[11px]'>
                                     {t('Linked')}: {ev.related_usernames}
                                   </div>
                                 )}
                               </TableCell>
-                              <TableCell className='text-right'>
-                                <div className='flex items-center justify-end gap-1'>
+                              <TableCell className='align-top text-right whitespace-normal'>
+                                <div className='flex flex-wrap items-center justify-end gap-1'>
                                   <Button
-                                    variant='ghost'
-                                    size='icon'
-                                    className='h-7 w-7'
+                                    type='button'
+                                    variant='outline'
+                                    size='sm'
+                                    className='h-7 px-2 text-[11px] text-foreground'
                                     title={t('User details')}
                                     onClick={() =>
                                       void navigate({
@@ -555,9 +727,10 @@ export function SuspiciousEventsPage() {
                                     <Eye className='h-3.5 w-3.5' />
                                   </Button>
                                   <Button
-                                    variant='ghost'
-                                    size='icon'
-                                    className='h-7 w-7 text-amber-600'
+                                    type='button'
+                                    variant='outline'
+                                    size='sm'
+                                    className='h-7 px-2 text-[11px] text-foreground'
                                     title={t('Send Warning')}
                                     onClick={() =>
                                       setGovTarget({
@@ -570,9 +743,10 @@ export function SuspiciousEventsPage() {
                                     <AlertTriangle className='h-3.5 w-3.5' />
                                   </Button>
                                   <Button
-                                    variant='ghost'
-                                    size='icon'
-                                    className='h-7 w-7 text-amber-600'
+                                    type='button'
+                                    variant='outline'
+                                    size='sm'
+                                    className='h-7 px-2 text-[11px] text-foreground'
                                     title={t('Suspend User')}
                                     onClick={() =>
                                       setGovTarget({
@@ -585,9 +759,10 @@ export function SuspiciousEventsPage() {
                                     <Clock className='h-3.5 w-3.5' />
                                   </Button>
                                   <Button
-                                    variant='ghost'
-                                    size='icon'
-                                    className='text-destructive h-7 w-7'
+                                    type='button'
+                                    variant='outline'
+                                    size='sm'
+                                    className='h-7 px-2 text-[11px] text-foreground'
                                     title={t('Ban User')}
                                     onClick={() =>
                                       setGovTarget({
@@ -599,13 +774,26 @@ export function SuspiciousEventsPage() {
                                   >
                                     <Ban className='h-3.5 w-3.5' />
                                   </Button>
+                                  {ev.ip && (
+                                    <Button
+                                      type='button'
+                                      variant='outline'
+                                      size='sm'
+                                      className='h-7 px-2 text-[11px] text-foreground'
+                                      title={t('Ban IP')}
+                                      onClick={() => openBanIPModal(ev.ip)}
+                                    >
+                                      <ShieldBan className='h-3.5 w-3.5' />
+                                    </Button>
+                                  )}
                                   {ev.status === 'open' && (
                                     <>
                                       <Button
-                                        variant='ghost'
-                                        size='icon'
-                                        className='h-7 w-7 text-emerald-600'
-                                        title={t('Mark Reviewed')}
+                                        type='button'
+                                        variant='outline'
+                                        size='sm'
+                                        className='h-7 px-2 text-[11px] text-foreground'
+                                        disabled={updateStatusMutation.isPending}
                                         onClick={() =>
                                           updateStatusMutation.mutate({
                                             id: ev.id,
@@ -613,13 +801,15 @@ export function SuspiciousEventsPage() {
                                           })
                                         }
                                       >
-                                        <CheckCircle2 className='h-3.5 w-3.5' />
+                                        <Check className='mr-1 h-3 w-3' />
+                                        {t('Review')}
                                       </Button>
                                       <Button
-                                        variant='ghost'
-                                        size='icon'
-                                        className='text-muted-foreground h-7 w-7'
-                                        title={t('Dismiss')}
+                                        type='button'
+                                        variant='outline'
+                                        size='sm'
+                                        className='h-7 px-2 text-[11px] text-foreground'
+                                        disabled={updateStatusMutation.isPending}
                                         onClick={() =>
                                           updateStatusMutation.mutate({
                                             id: ev.id,
@@ -627,7 +817,8 @@ export function SuspiciousEventsPage() {
                                           })
                                         }
                                       >
-                                        <XCircle className='h-3.5 w-3.5' />
+                                        <X className='mr-1 h-3 w-3' />
+                                        {t('Dismiss')}
                                       </Button>
                                     </>
                                   )}
@@ -693,10 +884,15 @@ export function SuspiciousEventsPage() {
                       {clusters.map((cluster) => (
                         <div
                           key={cluster.ip}
-                          className='bg-muted/20 space-y-2.5 rounded-lg border p-3.5'
+                          className={cn(
+                            'space-y-2.5 rounded-lg border p-3.5',
+                            cluster.has_banned || cluster.is_ip_banned
+                              ? 'border-red-300 bg-red-50/50 dark:border-red-900 dark:bg-red-950/20'
+                              : 'bg-muted/20'
+                          )}
                         >
                           <div className='flex flex-wrap items-center justify-between gap-2'>
-                            <div className='flex items-center gap-2'>
+                            <div className='flex flex-wrap items-center gap-2'>
                               <span className='font-mono text-sm font-semibold'>
                                 {cluster.ip}
                               </span>
@@ -705,18 +901,34 @@ export function SuspiciousEventsPage() {
                                   count: cluster.account_count,
                                 })}
                               </Badge>
+                              {cluster.is_ip_banned && (
+                                <Badge variant='destructive' className='bg-red-600 text-white'>
+                                  {t('IP Banned')}
+                                </Badge>
+                              )}
                               {cluster.has_banned && (
-                                <Badge
-                                  variant='destructive'
-                                  className='bg-red-600 text-white'
-                                >
+                                <Badge variant='outline' className='border-red-500/40 text-red-700 dark:text-red-400'>
                                   {t('Includes Banned / Suspended')}
                                 </Badge>
                               )}
                             </div>
-                            <span className='text-muted-foreground text-xs'>
-                              {t('Last seen')}: {formatTimestamp(cluster.last_seen_at)}
-                            </span>
+                            <div className='flex items-center gap-2'>
+                              <span className='text-muted-foreground text-xs'>
+                                {t('Last seen')}: {formatTimestamp(cluster.last_seen_at)}
+                              </span>
+                              {!cluster.is_ip_banned && (
+                                <Button
+                                  type='button'
+                                  variant='outline'
+                                  size='sm'
+                                  className='h-7 px-2 text-xs text-foreground'
+                                  onClick={() => openBanIPModal(cluster.ip)}
+                                >
+                                  <ShieldBan className='mr-1 h-3.5 w-3.5' />
+                                  {t('Ban IP')}
+                                </Button>
+                              )}
+                            </div>
                           </div>
                           <div className='grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3'>
                             {cluster.accounts.map((acc) => (
@@ -737,16 +949,54 @@ export function SuspiciousEventsPage() {
                                   >
                                     {acc.username} (#{acc.user_id})
                                   </button>
+                                  {acc.email && (
+                                    <div className='text-muted-foreground truncate text-[10px]'>
+                                      {acc.email}
+                                    </div>
+                                  )}
                                   <div className='text-muted-foreground text-[10px]'>
                                     {t('Seen {{count}}x', { count: acc.seen_count })}
                                   </div>
                                 </div>
-                                <div className='flex shrink-0 items-center gap-1'>
+                                <div className='flex shrink-0 items-center gap-0.5'>
                                   {accountStatusBadge(acc.status)}
                                   <Button
+                                    type='button'
                                     variant='ghost'
                                     size='icon'
-                                    className='text-destructive h-6 w-6'
+                                    className='h-6 w-6 text-foreground'
+                                    title={t('Send Warning')}
+                                    onClick={() =>
+                                      setGovTarget({
+                                        userId: acc.user_id,
+                                        username: acc.username,
+                                        mode: 'warn',
+                                      })
+                                    }
+                                  >
+                                    <AlertTriangle className='h-3 w-3' />
+                                  </Button>
+                                  <Button
+                                    type='button'
+                                    variant='ghost'
+                                    size='icon'
+                                    className='h-6 w-6 text-foreground'
+                                    title={t('Suspend User')}
+                                    onClick={() =>
+                                      setGovTarget({
+                                        userId: acc.user_id,
+                                        username: acc.username,
+                                        mode: 'suspend',
+                                      })
+                                    }
+                                  >
+                                    <Clock className='h-3 w-3' />
+                                  </Button>
+                                  <Button
+                                    type='button'
+                                    variant='ghost'
+                                    size='icon'
+                                    className='h-6 w-6 text-foreground'
                                     title={t('Ban User')}
                                     onClick={() =>
                                       setGovTarget({
@@ -799,6 +1049,117 @@ export function SuspiciousEventsPage() {
                 </CardContent>
               </Card>
             </TabsContent>
+
+            <TabsContent value='banned_ips' className='space-y-4'>
+              <Card>
+                <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-3'>
+                  <CardTitle className='text-sm font-semibold'>
+                    {t('Banned IP Addresses')}
+                  </CardTitle>
+                  <Button
+                    size='sm'
+                    variant='outline'
+                    onClick={() => openBanIPModal('')}
+                  >
+                    <Plus className='mr-1 h-3.5 w-3.5' />
+                    {t('Add Banned IP')}
+                  </Button>
+                </CardHeader>
+                <CardContent>
+                  <p className='text-muted-foreground mb-3 text-xs'>
+                    {t(
+                      'New accounts registered from any banned IP are automatically suspended indefinitely and notified via email with the ban reason.'
+                    )}
+                  </p>
+                  {bannedIPsQuery.isLoading ? (
+                    <div className='flex justify-center py-8'>
+                      <Loader2 className='text-muted-foreground h-5 w-5 animate-spin' />
+                    </div>
+                  ) : bannedIPs.length === 0 ? (
+                    <p className='text-muted-foreground py-8 text-center text-sm'>
+                      {t('No banned IP addresses yet.')}
+                    </p>
+                  ) : (
+                    <div className='overflow-x-auto'>
+                      <Table>
+                        <TableHeader>
+                          <TableRow>
+                            <TableHead>{t('IP Address')}</TableHead>
+                            <TableHead>{t('Reason')}</TableHead>
+                            <TableHead>{t('Banned By')}</TableHead>
+                            <TableHead>{t('Created at')}</TableHead>
+                            <TableHead className='text-right'>
+                              {t('Actions')}
+                            </TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {bannedIPs.map((item) => (
+                            <TableRow key={item.id}>
+                              <TableCell className='font-mono text-xs font-medium'>
+                                {item.ip}
+                              </TableCell>
+                              <TableCell className='max-w-md whitespace-normal break-words text-xs'>
+                                {item.reason}
+                              </TableCell>
+                              <TableCell className='text-xs'>
+                                {item.banned_by_name || `#${item.banned_by}`}
+                              </TableCell>
+                              <TableCell className='text-xs whitespace-nowrap'>
+                                {formatTimestamp(item.created_at)}
+                              </TableCell>
+                              <TableCell className='text-right'>
+                                <Button
+                                  type='button'
+                                  variant='outline'
+                                  size='sm'
+                                  className='h-7 px-2 text-xs text-foreground'
+                                  disabled={unbanIPMutation.isPending}
+                                  onClick={() => unbanIPMutation.mutate(item.id)}
+                                >
+                                  <Trash2 className='mr-1 h-3 w-3' />
+                                  {t('Unban IP')}
+                                </Button>
+                              </TableCell>
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
+                    </div>
+                  )}
+
+                  <div className='mt-4 flex items-center justify-between text-xs'>
+                    <span className='text-muted-foreground'>
+                      {t('Page {{page}} of {{total}} ({{count}} IPs)', {
+                        page: bannedIPPage,
+                        total: totalBannedIPPages,
+                        count: totalBannedIPs,
+                      })}
+                    </span>
+                    <div className='flex items-center gap-2'>
+                      <Button
+                        size='sm'
+                        variant='outline'
+                        disabled={bannedIPPage <= 1}
+                        onClick={() => setBannedIPPage((p) => Math.max(1, p - 1))}
+                      >
+                        {t('Previous')}
+                      </Button>
+                      <Button
+                        size='sm'
+                        variant='outline'
+                        disabled={bannedIPPage >= totalBannedIPPages}
+                        onClick={() =>
+                          setBannedIPPage((p) => Math.min(totalBannedIPPages, p + 1))
+                        }
+                      >
+                        {t('Next')}
+                      </Button>
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+            </TabsContent>
           </Tabs>
         </div>
       </SectionPageLayout.Content>
@@ -818,6 +1179,66 @@ export function SuspiciousEventsPage() {
           }}
         />
       )}
+
+      {/* Ban IP Dialog */}
+      <Dialog open={banIPDialogOpen} onOpenChange={setBanIPDialogOpen}>
+        <DialogContent contentClassName='sm:max-w-md'>
+          <DialogHeader>
+            <DialogTitle className='flex items-center gap-2'>
+              <ShieldBan className='h-4 w-4' />
+              {t('Ban IP Address')}
+            </DialogTitle>
+            <DialogDescription>
+              {t(
+                'Any new account registered from this IP will be automatically suspended indefinitely and notified via email.'
+              )}
+            </DialogDescription>
+          </DialogHeader>
+          <div className='space-y-3 py-2'>
+            <div className='space-y-1.5'>
+              <Label>{t('IP Address')} *</Label>
+              <Input
+                placeholder='203.0.113.10'
+                value={banIPInput}
+                onChange={(e) => setBanIPInput(e.target.value)}
+                className='font-mono text-xs'
+              />
+            </div>
+            <div className='space-y-1.5'>
+              <Label>{t('Reason')} *</Label>
+              <Textarea
+                rows={3}
+                placeholder={t('Describe why this IP is banned...')}
+                value={banIPReason}
+                onChange={(e) => setBanIPReason(e.target.value)}
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant='outline' onClick={() => setBanIPDialogOpen(false)}>
+              {t('Cancel')}
+            </Button>
+            <Button
+              disabled={
+                banIPMutation.isPending ||
+                !banIPInput.trim() ||
+                !banIPReason.trim()
+              }
+              onClick={() =>
+                banIPMutation.mutate({
+                  ip: banIPInput.trim(),
+                  reason: banIPReason.trim(),
+                })
+              }
+            >
+              {banIPMutation.isPending && (
+                <Loader2 className='mr-1.5 h-3.5 w-3.5 animate-spin' />
+              )}
+              {t('Ban IP')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </SectionPageLayout>
   )
 }

@@ -296,6 +296,7 @@ func Register(c *gin.Context) {
 		common.ApiErrorI18n(c, i18n.MsgUserRegisterFailed)
 		return
 	}
+	EnforceBannedIPOnNewUser(&insertedUser, c.ClientIP())
 	go model.RecordUserIPAndDetect(insertedUser.Id, insertedUser.Username, c.ClientIP(), c.Request.UserAgent(), "register")
 	// 生成默认令牌
 	if constant.GenerateDefaultToken {

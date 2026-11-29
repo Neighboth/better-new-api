@@ -423,6 +423,8 @@ export interface UserInfo {
   display_name?: string
   quota: number
   used_quota: number
+  referral_quota?: number
+  referral_display?: number
   request_count: number
   group?: string
   aff_code?: string

@@ -2,6 +2,8 @@ package model
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -14,6 +16,8 @@ const (
 	SuspiciousEventBannedIPEvasion  = "banned_ip_evasion"
 	SuspiciousEventRapidSignupIP    = "rapid_signup_ip"
 	SuspiciousEventViolationBurst   = "violation_burst"
+	SuspiciousEventQuotaHopping     = "quota_exhaustion_hopping"
+	SuspiciousEventPromptSimilarity = "similar_prompt_pattern"
 
 	SuspiciousSeverityLow      = "low"
 	SuspiciousSeverityMedium   = "medium"
@@ -41,8 +45,11 @@ type SuspiciousEvent struct {
 	Id               int    `json:"id" gorm:"primaryKey;autoIncrement"`
 	UserId           int    `json:"user_id" gorm:"index;not null"`
 	Username         string `json:"username" gorm:"type:varchar(64);index"`
+	UserEmail        string `json:"user_email,omitempty" gorm:"-"`
 	EventType        string `json:"event_type" gorm:"type:varchar(48);index"`
 	Severity         string `json:"severity" gorm:"type:varchar(16);index"`
+	RiskScore        int    `json:"risk_score" gorm:"default:0;index"`
+	RiskFactors      string `json:"risk_factors" gorm:"type:text"`
 	IP               string `json:"ip" gorm:"type:varchar(64);index"`
 	RelatedUserIds   string `json:"related_user_ids" gorm:"type:varchar(512)"`
 	RelatedUsernames string `json:"related_usernames" gorm:"type:text"`
@@ -56,6 +63,7 @@ type SuspiciousEvent struct {
 type SuspiciousIPClusterAccount struct {
 	UserId     int    `json:"user_id"`
 	Username   string `json:"username"`
+	Email      string `json:"email,omitempty"`
 	Status     int    `json:"status"`
 	Role       int    `json:"role"`
 	LastSeenAt int64  `json:"last_seen_at"`
@@ -66,6 +74,7 @@ type SuspiciousIPCluster struct {
 	IP           string                       `json:"ip"`
 	AccountCount int                          `json:"account_count"`
 	HasBanned    bool                         `json:"has_banned"`
+	IsIPBanned   bool                         `json:"is_ip_banned"`
 	LastSeenAt   int64                        `json:"last_seen_at"`
 	Accounts     []SuspiciousIPClusterAccount `json:"accounts"`
 }
@@ -86,8 +95,107 @@ func truncateUA(ua string) string {
 	return ua
 }
 
-// RecordUserIPAndDetect records a user's IP activity and creates deduplicated
-// suspicious events for multi-account IP overlap, banned-IP evasion, and rapid signups.
+func severityFromRiskScore(score int) string {
+	switch {
+	case score >= 85:
+		return SuspiciousSeverityCritical
+	case score >= 70:
+		return SuspiciousSeverityHigh
+	case score >= 35:
+		return SuspiciousSeverityMedium
+	default:
+		return SuspiciousSeverityLow
+	}
+}
+
+// extractRecentPromptFingerprints inspects up to 3 recent log payload files for a user
+// to detect copy-pasted/repeated prompt continuation across accounts on the same IP.
+func extractRecentPromptFingerprints(userId int, sinceUnix int64) (models map[string]bool, promptPrefixes map[string]bool) {
+	models = map[string]bool{}
+	promptPrefixes = map[string]bool{}
+	if DB == nil || userId <= 0 {
+		return
+	}
+	var logs []struct {
+		ModelName string
+		RequestId string
+	}
+	_ = DB.Table("logs").
+		Select("model_name, request_id").
+		Where("user_id = ? AND type = ? AND created_at >= ?", userId, LogTypeConsume, sinceUnix).
+		Order("id DESC").
+		Limit(5).
+		Scan(&logs).Error
+	checkedFiles := 0
+	for _, row := range logs {
+		if m := strings.TrimSpace(row.ModelName); m != "" {
+			models[m] = true
+		}
+		reqID := strings.TrimSpace(row.RequestId)
+		if reqID == "" || checkedFiles >= 3 {
+			continue
+		}
+		checkedFiles++
+		p := filepath.Join("uploads", "log_payloads", reqID+".json")
+		raw, err := os.ReadFile(p)
+		if err != nil || len(raw) == 0 {
+			continue
+		}
+		var payload struct {
+			Prompt   string `json:"prompt"`
+			Messages []struct {
+				Role    string `json:"role"`
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		if common.Unmarshal(raw, &payload) != nil {
+			continue
+		}
+		txt := strings.TrimSpace(payload.Prompt)
+		if txt == "" {
+			for i := len(payload.Messages) - 1; i >= 0; i-- {
+				if strings.EqualFold(payload.Messages[i].Role, "user") && strings.TrimSpace(payload.Messages[i].Content) != "" {
+					txt = strings.TrimSpace(payload.Messages[i].Content)
+					break
+				}
+			}
+		}
+		norm := strings.ToLower(strings.Join(strings.Fields(txt), " "))
+		if len(norm) >= 24 {
+			if len(norm) > 80 {
+				norm = norm[:80]
+			}
+			promptPrefixes[norm] = true
+		}
+	}
+	return
+}
+
+// RecordBannedIPRegistrationEvent logs a critical alert when a new user registers from a banned IP.
+func RecordBannedIPRegistrationEvent(userId int, username string, ip string, banReason string) {
+	if DB == nil || userId <= 0 {
+		return
+	}
+	now := time.Now().Unix()
+	recordSuspiciousEventDedup(SuspiciousEvent{
+		UserId:      userId,
+		Username:    username,
+		EventType:   SuspiciousEventBannedIPEvasion,
+		Severity:    SuspiciousSeverityCritical,
+		RiskScore:   95,
+		RiskFactors: "banned_ip_registration",
+		IP:          normalizeTrackingIP(ip),
+		Details:     fmt.Sprintf("Account registered from banned IP %s (%s) and was automatically suspended indefinitely.", ip, banReason),
+		Status:      SuspiciousStatusOpen,
+		CreatedAt:   now,
+	}, now-3600)
+}
+
+// RecordUserIPAndDetect records a user's IP activity and evaluates multi-factor
+// risk signals (banned/suspended peer evasion, quota-exhaustion account hopping,
+// shared prompt/model burst handoff, self-referral on same IP, rapid signup
+// velocity, and identical User-Agent fingerprint) so benign shared IPs (family/office)
+// remain low-risk instead of flooding high-severity alerts.
 func RecordUserIPAndDetect(userId int, username string, rawIP string, userAgent string, action string) {
 	if DB == nil || userId <= 0 {
 		return
@@ -133,20 +241,41 @@ func RecordUserIPAndDetect(userId int, username string, rawIP string, userAgent 
 	}
 
 	peerIDs := make([]int, 0, len(peers))
+	sameUA := false
 	for _, p := range peers {
 		peerIDs = append(peerIDs, p.UserId)
+		if ua != "" && p.UserAgent != "" && ua == p.UserAgent {
+			sameUA = true
+		}
 	}
+	var curUser User
+	_ = DB.Unscoped().Select("id, username, email, status, quota, used_quota, inviter_id").Where("id = ?", userId).First(&curUser).Error
+
 	var peerUsers []User
-	_ = DB.Unscoped().Select("id, username, status").Where("id IN ?", peerIDs).Find(&peerUsers).Error
+	_ = DB.Unscoped().Select("id, username, email, status, quota, used_quota, inviter_id").Where("id IN ?", peerIDs).Find(&peerUsers).Error
 
 	bannedPeers := make([]string, 0)
+	exhaustedPeers := make([]string, 0)
+	selfReferral := false
 	allPeerNames := make([]string, 0, len(peers))
 	allPeerIDStrs := make([]string, 0, len(peers))
 	seenName := map[int]string{}
+	peerActivityByUser := map[int]UserIPActivity{}
+	for _, p := range peers {
+		peerActivityByUser[p.UserId] = p
+	}
 	for _, pu := range peerUsers {
 		seenName[pu.Id] = pu.Username
 		if pu.Status == common.UserStatusBanned || pu.Status == common.UserStatusSuspended {
 			bannedPeers = append(bannedPeers, fmt.Sprintf("%s (#%d)", pu.Username, pu.Id))
+		}
+		if pu.Quota <= 0 && pu.UsedQuota > 0 {
+			if actRow, ok := peerActivityByUser[pu.Id]; ok && now-actRow.LastSeenAt <= 48*3600 {
+				exhaustedPeers = append(exhaustedPeers, fmt.Sprintf("%s (#%d)", pu.Username, pu.Id))
+			}
+		}
+		if (curUser.InviterId > 0 && curUser.InviterId == pu.Id) || (pu.InviterId > 0 && pu.InviterId == userId) {
+			selfReferral = true
 		}
 	}
 	for _, p := range peers {
@@ -158,54 +287,127 @@ func RecordUserIPAndDetect(userId int, username string, rawIP string, userAgent 
 		allPeerNames = append(allPeerNames, fmt.Sprintf("%s (#%d)", name, p.UserId))
 	}
 
-	dedupCutoff := now - 6*3600
-	if len(bannedPeers) > 0 {
-		recordSuspiciousEventDedup(SuspiciousEvent{
-			UserId:           userId,
-			Username:         username,
-			EventType:        SuspiciousEventBannedIPEvasion,
-			Severity:         SuspiciousSeverityCritical,
-			IP:               ip,
-			RelatedUserIds:   strings.Join(allPeerIDStrs, ","),
-			RelatedUsernames: strings.Join(allPeerNames, ", "),
-			Details:          fmt.Sprintf("Activity (%s) from IP %s shared with restricted account(s): %s", act, ip, strings.Join(bannedPeers, ", ")),
-			Status:           SuspiciousStatusOpen,
-			CreatedAt:        now,
-		}, dedupCutoff)
-	} else {
-		recordSuspiciousEventDedup(SuspiciousEvent{
-			UserId:           userId,
-			Username:         username,
-			EventType:        SuspiciousEventMultiAccountIP,
-			Severity:         SuspiciousSeverityHigh,
-			IP:               ip,
-			RelatedUserIds:   strings.Join(allPeerIDStrs, ","),
-			RelatedUsernames: strings.Join(allPeerNames, ", "),
-			Details:          fmt.Sprintf("Multiple accounts (%d) detected sharing IP %s during %s: %s", len(peers)+1, ip, act, strings.Join(allPeerNames, ", ")),
-			Status:           SuspiciousStatusOpen,
-			CreatedAt:        now,
-		}, dedupCutoff)
-	}
+	// Evaluate multi-factor risk score
+	riskScore := 20 // baseline for shared IP alone => LOW risk
+	factors := make([]string, 0, 6)
+	detailNotes := make([]string, 0, 6)
+	eventType := SuspiciousEventMultiAccountIP
 
-	if act == "register" {
-		dayCutoff := now - 24*3600
-		var recentSignups int64
-		_ = DB.Model(&UserIPActivity{}).Where("ip = ? AND action = ? AND first_seen_at >= ?", ip, "register", dayCutoff).Count(&recentSignups).Error
-		if recentSignups >= 2 {
-			recordSuspiciousEventDedup(SuspiciousEvent{
-				UserId:           userId,
-				Username:         username,
-				EventType:        SuspiciousEventRapidSignupIP,
-				Severity:         SuspiciousSeverityHigh,
-				IP:               ip,
-				RelatedUserIds:   strings.Join(allPeerIDStrs, ","),
-				RelatedUsernames: strings.Join(allPeerNames, ", "),
-				Details:          fmt.Sprintf("%d accounts registered from IP %s within 24 hours", recentSignups, ip),
-				Status:           SuspiciousStatusOpen,
-				CreatedAt:        now,
-			}, dedupCutoff)
+	ipBanned := IsIPBanned(ip)
+	if ipBanned {
+		riskScore += 60
+		factors = append(factors, "banned_ip")
+		detailNotes = append(detailNotes, "IP is on banned IP list")
+		eventType = SuspiciousEventBannedIPEvasion
+	}
+	if len(bannedPeers) > 0 {
+		riskScore += 55
+		factors = append(factors, "restricted_peer_on_ip")
+		detailNotes = append(detailNotes, fmt.Sprintf("shares IP with restricted account(s): %s", strings.Join(bannedPeers, ", ")))
+		eventType = SuspiciousEventBannedIPEvasion
+	}
+	if len(exhaustedPeers) > 0 {
+		riskScore += 40
+		factors = append(factors, "quota_exhaustion_hopping")
+		detailNotes = append(detailNotes, fmt.Sprintf("active right after quota-exhausted peer(s): %s", strings.Join(exhaustedPeers, ", ")))
+		if eventType == SuspiciousEventMultiAccountIP {
+			eventType = SuspiciousEventQuotaHopping
 		}
 	}
+	if selfReferral {
+		riskScore += 30
+		factors = append(factors, "same_ip_referral_loop")
+		detailNotes = append(detailNotes, "inviter/invitee relationship on the same IP")
+	}
+
+	// Check prompt / model handoff similarity across same-IP peers (last 6h)
+	recentSince := now - 6*3600
+	curModels, curPrompts := extractRecentPromptFingerprints(userId, recentSince)
+	matchedPrompt := false
+	matchedModelHandoff := false
+	if len(curPrompts) > 0 || len(curModels) > 0 {
+		for _, pid := range peerIDs {
+			pModels, pPrompts := extractRecentPromptFingerprints(pid, recentSince)
+			for pf := range curPrompts {
+				if pPrompts[pf] {
+					matchedPrompt = true
+					break
+				}
+			}
+			if !matchedPrompt && len(exhaustedPeers) > 0 {
+				for m := range curModels {
+					if pModels[m] {
+						matchedModelHandoff = true
+						break
+					}
+				}
+			}
+			if matchedPrompt {
+				break
+			}
+		}
+	}
+	if matchedPrompt {
+		riskScore += 35
+		factors = append(factors, "similar_prompt_pattern")
+		detailNotes = append(detailNotes, "identical/similar prompts detected across accounts on this IP")
+		if eventType == SuspiciousEventMultiAccountIP {
+			eventType = SuspiciousEventPromptSimilarity
+		}
+	} else if matchedModelHandoff {
+		riskScore += 20
+		factors = append(factors, "model_handoff_pattern")
+		detailNotes = append(detailNotes, "continued using same model immediately after peer exhausted quota")
+	}
+
+	if sameUA {
+		riskScore += 15
+		factors = append(factors, "identical_user_agent")
+		detailNotes = append(detailNotes, "identical browser/client User-Agent")
+	}
+	if len(peers) >= 3 {
+		riskScore += 15
+		factors = append(factors, "high_account_density")
+		detailNotes = append(detailNotes, fmt.Sprintf("%d accounts on same IP", len(peers)+1))
+	}
+
+	// Rapid multi-signup velocity within 24h
+	dayCutoff := now - 24*3600
+	var recentSignups int64
+	_ = DB.Model(&UserIPActivity{}).Where("ip = ? AND action = ? AND first_seen_at >= ?", ip, "register", dayCutoff).Count(&recentSignups).Error
+	if act == "register" && recentSignups >= 2 {
+		riskScore += 25
+		factors = append(factors, "rapid_signup_24h")
+		detailNotes = append(detailNotes, fmt.Sprintf("%d registrations from this IP in 24h", recentSignups))
+		if eventType == SuspiciousEventMultiAccountIP {
+			eventType = SuspiciousEventRapidSignupIP
+		}
+	}
+
+	if riskScore > 100 {
+		riskScore = 100
+	}
+	severity := severityFromRiskScore(riskScore)
+	detailsText := fmt.Sprintf("Shared IP %s (%d accounts, action=%s, risk=%d/100)", ip, len(peers)+1, act, riskScore)
+	if len(detailNotes) > 0 {
+		detailsText += " | Signals: " + strings.Join(detailNotes, "; ")
+	}
+
+	dedupCutoff := now - 6*3600
+	recordSuspiciousEventDedup(SuspiciousEvent{
+		UserId:           userId,
+		Username:         username,
+		EventType:        eventType,
+		Severity:         severity,
+		RiskScore:        riskScore,
+		RiskFactors:      strings.Join(factors, ","),
+		IP:               ip,
+		RelatedUserIds:   strings.Join(allPeerIDStrs, ","),
+		RelatedUsernames: strings.Join(allPeerNames, ", "),
+		Details:          detailsText,
+		Status:           SuspiciousStatusOpen,
+		CreatedAt:        now,
+	}, dedupCutoff)
 }
 
 func RecordSuspiciousViolationEvent(userId int, username string, rawIP string, details string) {
@@ -214,23 +416,36 @@ func RecordSuspiciousViolationEvent(userId int, username string, rawIP string, d
 	}
 	now := time.Now().Unix()
 	recordSuspiciousEventDedup(SuspiciousEvent{
-		UserId:    userId,
-		Username:  username,
-		EventType: SuspiciousEventViolationBurst,
-		Severity:  SuspiciousSeverityMedium,
-		IP:        normalizeTrackingIP(rawIP),
-		Details:   strings.TrimSpace(details),
-		Status:    SuspiciousStatusOpen,
-		CreatedAt: now,
+		UserId:      userId,
+		Username:    username,
+		EventType:   SuspiciousEventViolationBurst,
+		Severity:    SuspiciousSeverityMedium,
+		RiskScore:   50,
+		RiskFactors: "policy_violation",
+		IP:          normalizeTrackingIP(rawIP),
+		Details:     strings.TrimSpace(details),
+		Status:      SuspiciousStatusOpen,
+		CreatedAt:   now,
 	}, now-3600)
 }
 
 func recordSuspiciousEventDedup(ev SuspiciousEvent, since int64) {
-	var count int64
-	_ = DB.Model(&SuspiciousEvent{}).
-		Where("user_id = ? AND ip = ? AND event_type = ? AND created_at >= ?", ev.UserId, ev.IP, ev.EventType, since).
-		Count(&count).Error
-	if count > 0 {
+	var existing SuspiciousEvent
+	err := DB.Where("user_id = ? AND ip = ? AND event_type = ? AND created_at >= ?", ev.UserId, ev.IP, ev.EventType, since).
+		Order("id DESC").
+		First(&existing).Error
+	if err == nil && existing.Id > 0 {
+		// Upgrade existing recent event if new risk score is higher
+		if ev.RiskScore > existing.RiskScore {
+			_ = DB.Model(&SuspiciousEvent{}).Where("id = ?", existing.Id).Updates(map[string]interface{}{
+				"severity":          ev.Severity,
+				"risk_score":        ev.RiskScore,
+				"risk_factors":      ev.RiskFactors,
+				"details":           ev.Details,
+				"related_user_ids":  ev.RelatedUserIds,
+				"related_usernames": ev.RelatedUsernames,
+			}).Error
+		}
 		return
 	}
 	_ = DB.Create(&ev).Error
@@ -247,10 +462,10 @@ type SuspiciousEventFilter struct {
 }
 
 type SuspiciousEventSummary struct {
-	OpenCount            int64 `json:"open_count"`
-	CriticalCount        int64 `json:"critical_count"`
-	MultiAccountIPCount  int64 `json:"multi_account_ip_count"`
-	BannedEvasionCount   int64 `json:"banned_evasion_count"`
+	OpenCount           int64 `json:"open_count"`
+	CriticalCount       int64 `json:"critical_count"`
+	MultiAccountIPCount int64 `json:"multi_account_ip_count"`
+	BannedEvasionCount  int64 `json:"banned_evasion_count"`
 }
 
 func ListSuspiciousEvents(f SuspiciousEventFilter) ([]*SuspiciousEvent, int64, SuspiciousEventSummary, error) {
@@ -283,16 +498,40 @@ func ListSuspiciousEvents(f SuspiciousEventFilter) ([]*SuspiciousEvent, int64, S
 		return nil, 0, SuspiciousEventSummary{}, err
 	}
 	var items []*SuspiciousEvent
-	if err := q.Order("id DESC").Offset((f.Page - 1) * f.PageSize).Limit(f.PageSize).Find(&items).Error; err != nil {
+	// Order strictly by risk tier: critical/high (top) -> medium (middle) -> low (bottom), then newest first.
+	orderClause := "CASE severity WHEN 'critical' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 ELSE 1 END DESC, risk_score DESC, id DESC"
+	if err := q.Order(orderClause).Offset((f.Page - 1) * f.PageSize).Limit(f.PageSize).Find(&items).Error; err != nil {
 		return nil, 0, SuspiciousEventSummary{}, err
+	}
+
+	// Populate user emails for every event
+	if len(items) > 0 {
+		uids := make([]int, 0, len(items))
+		seen := map[int]bool{}
+		for _, ev := range items {
+			if ev.UserId > 0 && !seen[ev.UserId] {
+				seen[ev.UserId] = true
+				uids = append(uids, ev.UserId)
+			}
+		}
+		if len(uids) > 0 {
+			var users []User
+			_ = DB.Unscoped().Select("id, email").Where("id IN ?", uids).Find(&users).Error
+			emailMap := map[int]string{}
+			for _, u := range users {
+				emailMap[u.Id] = u.Email
+			}
+			for _, ev := range items {
+				ev.UserEmail = emailMap[ev.UserId]
+			}
+		}
 	}
 
 	var summary SuspiciousEventSummary
 	_ = DB.Model(&SuspiciousEvent{}).Where("status = ?", SuspiciousStatusOpen).Count(&summary.OpenCount).Error
-	_ = DB.Model(&SuspiciousEvent{}).Where("status = ? AND severity = ?", SuspiciousStatusOpen, SuspiciousSeverityCritical).Count(&summary.CriticalCount).Error
+	_ = DB.Model(&SuspiciousEvent{}).Where("status = ? AND severity IN ?", SuspiciousStatusOpen, []string{SuspiciousSeverityCritical, SuspiciousSeverityHigh}).Count(&summary.CriticalCount).Error
 	_ = DB.Model(&SuspiciousEvent{}).Where("status = ? AND event_type = ?", SuspiciousStatusOpen, SuspiciousEventBannedIPEvasion).Count(&summary.BannedEvasionCount).Error
 
-	// Count IPs shared by >= 2 distinct accounts (works identically on SQLite, MySQL, PostgreSQL)
 	var sharedIPRows []struct {
 		IP string
 	}
@@ -351,7 +590,7 @@ func ListSuspiciousIPClusters(search string, page int, pageSize int) ([]Suspicio
 		userMap := map[int]User{}
 		if len(uids) > 0 {
 			var users []User
-			_ = DB.Unscoped().Select("id, username, status, role").Where("id IN ?", uids).Find(&users).Error
+			_ = DB.Unscoped().Select("id, username, email, status, role").Where("id IN ?", uids).Find(&users).Error
 			for _, u := range users {
 				userMap[u.Id] = u
 			}
@@ -359,6 +598,7 @@ func ListSuspiciousIPClusters(search string, page int, pageSize int) ([]Suspicio
 		cluster := SuspiciousIPCluster{
 			IP:           r.IP,
 			AccountCount: int(r.AccountCount),
+			IsIPBanned:   IsIPBanned(r.IP),
 			LastSeenAt:   r.LastSeenAt,
 			Accounts:     make([]SuspiciousIPClusterAccount, 0, len(acts)),
 		}
@@ -374,6 +614,7 @@ func ListSuspiciousIPClusters(search string, page int, pageSize int) ([]Suspicio
 			cluster.Accounts = append(cluster.Accounts, SuspiciousIPClusterAccount{
 				UserId:     a.UserId,
 				Username:   name,
+				Email:      u.Email,
 				Status:     u.Status,
 				Role:       u.Role,
 				LastSeenAt: a.LastSeenAt,

@@ -44,51 +44,9 @@ function getQuotaProgressColor(percentage: number): string {
 export function UserQuotaCell(props: UserQuotaCellProps) {
   const { t } = useTranslation()
   const total = props.used + props.remaining
-  const refRemain = props.referralRemaining ?? 0
-  const refUsed = props.referralUsed ?? 0
-  const refTotal = refRemain + refUsed
   const percentage = total > 0 ? (props.remaining / total) * 100 : 0
   const formattedRemaining = formatQuota(props.remaining)
   const formattedTotal = formatQuota(total)
-
-  if (total === 0 && refTotal > 0) {
-    const refPct = refTotal > 0 ? (refRemain / refTotal) * 100 : 0
-    return (
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <div className='w-full min-w-0 cursor-help space-y-1.5 overflow-hidden' />
-          }
-        >
-          <div className='grid min-w-0 grid-cols-2 gap-x-4 text-xs'>
-            <span className='min-w-0 truncate font-medium tabular-nums text-violet-600 dark:text-violet-400'>
-              {formatQuota(refRemain)}
-            </span>
-            <span className='text-muted-foreground min-w-0 truncate text-right tabular-nums'>
-              {formatQuota(refTotal)} ({t('Referral')})
-            </span>
-          </div>
-          <Progress
-            value={refPct}
-            className='h-1.5 [&_[data-slot=progress-indicator]]:bg-violet-500'
-          />
-        </TooltipTrigger>
-        <TooltipContent>
-          <div className='space-y-1 text-xs'>
-            <div>
-              {t('Referral Used:')} {formatQuota(refUsed)}
-            </div>
-            <div>
-              {t('Referral Remaining:')} {formatQuota(refRemain)}
-            </div>
-            <div>
-              {t('Paid Quota:')} {formatQuota(0)}
-            </div>
-          </div>
-        </TooltipContent>
-      </Tooltip>
-    )
-  }
 
   if (total === 0) {
     return (
@@ -135,12 +93,6 @@ export function UserQuotaCell(props: UserQuotaCellProps) {
           <div>
             {t('Percentage:')} {percentage.toFixed(1)}%
           </div>
-          {refTotal > 0 && (
-            <div>
-              {t('Referral Balance:')} {formatQuota(refRemain)} /{' '}
-              {formatQuota(refTotal)}
-            </div>
-          )}
         </div>
       </TooltipContent>
     </Tooltip>

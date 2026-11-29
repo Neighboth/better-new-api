@@ -284,7 +284,7 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
             >
               {t('Send Warning')}
               <DropdownMenuShortcut>
-                <AlertTriangle size={16} className='text-amber-500' />
+                <AlertTriangle size={16} />
               </DropdownMenuShortcut>
             </DropdownMenuItem>
 
@@ -292,7 +292,7 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
               <DropdownMenuItem onClick={() => void handleLiftRestriction('unsuspend')}>
                 {t('Unsuspend')}
                 <DropdownMenuShortcut>
-                  <CheckCircle2 size={16} className='text-emerald-600' />
+                  <CheckCircle2 size={16} />
                 </DropdownMenuShortcut>
               </DropdownMenuItem>
             ) : (
@@ -304,7 +304,7 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
               >
                 {t('Suspend')}
                 <DropdownMenuShortcut>
-                  <Clock size={16} className='text-amber-600' />
+                  <Clock size={16} />
                 </DropdownMenuShortcut>
               </DropdownMenuItem>
             )}
@@ -313,7 +313,7 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
               <DropdownMenuItem onClick={() => void handleLiftRestriction('unban')}>
                 {t('Unban')}
                 <DropdownMenuShortcut>
-                  <CheckCircle2 size={16} className='text-emerald-600' />
+                  <CheckCircle2 size={16} />
                 </DropdownMenuShortcut>
               </DropdownMenuItem>
             ) : (
@@ -322,7 +322,6 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
                   event.preventDefault()
                   setGovMode('ban')
                 }}
-                className='text-destructive focus:text-destructive'
               >
                 {t('Ban')}
                 <DropdownMenuShortcut>

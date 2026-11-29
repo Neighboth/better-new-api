@@ -58,7 +58,7 @@ export function UsersPrimaryButtons() {
           variant='outline'
           onClick={() => void navigate({ to: '/suspicious-events' })}
         >
-          <ShieldAlert className='h-4 w-4 text-amber-600 dark:text-amber-400' />
+          <ShieldAlert className='h-4 w-4' />
           {t('Suspicious Events')}
         </Button>
       )}

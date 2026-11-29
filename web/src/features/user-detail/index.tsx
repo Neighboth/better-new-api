@@ -785,7 +785,7 @@ export function UserDetail() {
           <Card>
             <CardHeader className='flex flex-col gap-3 pb-3 sm:flex-row sm:items-center sm:justify-between'>
               <CardTitle className='flex items-center gap-2 text-sm'>
-                <AlertTriangle className='h-4 w-4 text-amber-500' />
+                <AlertTriangle className='h-4 w-4' />
                 {t('Moderation & Warnings')} ({data.warnings_total ?? user.warning_count ?? 0})
               </CardTitle>
               <div className='flex flex-wrap items-center gap-2'>
@@ -794,7 +794,7 @@ export function UserDetail() {
                   variant='outline'
                   onClick={() => setGovMode('warn')}
                 >
-                  <AlertTriangle className='mr-1.5 h-3.5 w-3.5 text-amber-500' />
+                  <AlertTriangle className='mr-1.5 h-3.5 w-3.5' />
                   {t('Send Warning')}
                 </Button>
                 {user.status === USER_STATUS.SUSPENDED ? (
@@ -803,7 +803,7 @@ export function UserDetail() {
                     variant='outline'
                     onClick={() => void handleLiftRestriction('unsuspend')}
                   >
-                    <CheckCircle2 className='mr-1.5 h-3.5 w-3.5 text-emerald-600' />
+                    <CheckCircle2 className='mr-1.5 h-3.5 w-3.5' />
                     {t('Unsuspend')}
                   </Button>
                 ) : (
@@ -812,7 +812,7 @@ export function UserDetail() {
                     variant='outline'
                     onClick={() => setGovMode('suspend')}
                   >
-                    <Clock className='mr-1.5 h-3.5 w-3.5 text-amber-600' />
+                    <Clock className='mr-1.5 h-3.5 w-3.5' />
                     {t('Suspend')}
                   </Button>
                 )}
@@ -822,13 +822,13 @@ export function UserDetail() {
                     variant='outline'
                     onClick={() => void handleLiftRestriction('unban')}
                   >
-                    <CheckCircle2 className='mr-1.5 h-3.5 w-3.5 text-emerald-600' />
+                    <CheckCircle2 className='mr-1.5 h-3.5 w-3.5' />
                     {t('Unban')}
                   </Button>
                 ) : (
                   <Button
                     size='sm'
-                    variant='destructive'
+                    variant='outline'
                     onClick={() => setGovMode('ban')}
                   >
                     <Ban className='mr-1.5 h-3.5 w-3.5' />
