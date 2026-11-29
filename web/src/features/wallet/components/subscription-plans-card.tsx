@@ -57,6 +57,8 @@ import type {
   UserSubscriptionRecord,
 } from '@/features/subscriptions/types'
 import { formatQuota } from '@/lib/format'
+import { parsePricingPageConfig } from '@/lib/console-content-config'
+import { useStatus } from '@/hooks/use-status'
 import { cn } from '@/lib/utils'
 
 import type { PaymentMethod, TopupInfo } from '../types'
@@ -99,6 +101,16 @@ export function SubscriptionPlansCard({
   onPurchaseSuccess,
 }: SubscriptionPlansCardProps) {
   const { t } = useTranslation()
+  const { status } = useStatus()
+  const pricingConfig = useMemo(
+    () =>
+      parsePricingPageConfig(
+        typeof status?.pricing_page_config === 'string'
+          ? status.pricing_page_config
+          : ''
+      ),
+    [status?.pricing_page_config]
+  )
 
   const [plans, setPlans] = useState<PlanRecord[]>([])
   const [activeSubscriptions, setActiveSubscriptions] = useState<
@@ -529,12 +541,16 @@ export function SubscriptionPlansCard({
               if (!plan) return null
               const totalAmount = Number(plan.total_amount || 0)
               const price = Number(plan.price_amount || 0).toFixed(2)
-              const isPopular = index === 0 && plans.length > 1
+              const isPopular = pricingConfig.popular_plan_id
+                ? plan.id === pricingConfig.popular_plan_id
+                : index === 0 && plans.length > 1
               const limit = Number(plan.max_purchase_per_user || 0)
               const count = planPurchaseCountMap.get(plan.id) || 0
               const reached = limit > 0 && count >= limit
 
-              const benefits = [
+              const customFeatures =
+                pricingConfig.plan_features[String(plan.id)] ?? []
+              const defaultBenefits = [
                 `${t('Validity Period')}: ${formatDuration(plan, t)}`,
                 formatResetPeriod(plan, t) !== t('No Reset')
                   ? `${t('Quota Reset')}: ${formatResetPeriod(plan, t)}`
@@ -547,6 +563,8 @@ export function SubscriptionPlansCard({
                   ? `${t('Upgrade Group')}: ${plan.upgrade_group}`
                   : null,
               ].filter(Boolean) as string[]
+              const benefits =
+                customFeatures.length > 0 ? customFeatures : defaultBenefits
 
               return (
                 <Card
@@ -584,13 +602,13 @@ export function SubscriptionPlansCard({
                       </span>
                     </div>
 
-                    <div className='flex-1 space-y-1.5 pb-3'>
+                    <div className='flex-1 space-y-2 pb-3'>
                       {benefits.map((label) => (
                         <div
                           key={label}
-                          className='text-muted-foreground flex items-center gap-2 text-xs'
+                          className='text-foreground/90 flex items-start gap-2 text-xs leading-snug'
                         >
-                          <Check className='text-primary h-3 w-3 shrink-0' />
+                          <Check className='mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-500' />
                           <span>{label}</span>
                         </div>
                       ))}

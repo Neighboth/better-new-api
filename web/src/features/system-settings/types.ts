@@ -330,6 +330,10 @@ export type ContentSettings = {
   'console_setting.announcements_enabled': boolean
   'console_setting.faq_enabled': boolean
   'console_setting.uptime_kuma_enabled': boolean
+  'console_setting.group_rate_limit_box_enabled': boolean
+  'console_setting.model_tags_box_enabled': boolean
+  'console_setting.model_tags_config': string
+  'console_setting.pricing_page_config': string
   DataExportEnabled: boolean
   DataExportDefaultTime: string
   DataExportInterval: number

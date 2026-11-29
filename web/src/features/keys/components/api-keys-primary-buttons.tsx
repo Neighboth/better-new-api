@@ -16,18 +16,151 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Plus } from 'lucide-react'
+import { Check, ChevronDown, Copy, Globe, Plus } from 'lucide-react'
+import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover'
+import { useApiInfo } from '@/features/dashboard/hooks/use-status-data'
+import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
+import { useStatus } from '@/hooks/use-status'
 
 import { useApiKeys } from './api-keys-provider'
+
+interface AddressEntry {
+  key: string
+  label: string
+  url: string
+  description?: string
+}
 
 export function ApiKeysPrimaryButtons() {
   const { t } = useTranslation()
   const { setOpen } = useApiKeys()
+  const { status } = useStatus()
+  const { items: apiInfoItems } = useApiInfo()
+  const { copy } = useCopyToClipboard()
+  const [copiedKey, setCopiedKey] = useState<string | null>(null)
+
+  const addresses = useMemo<AddressEntry[]>(() => {
+    const entries: AddressEntry[] = []
+    const seen = new Set<string>()
+
+    const rawDefault =
+      (typeof status?.server_address === 'string' &&
+        status.server_address.trim()) ||
+      (typeof window !== 'undefined' ? window.location.origin : '')
+
+    if (rawDefault) {
+      const normalized = rawDefault.replace(/\/+$/, '')
+      seen.add(normalized.toLowerCase())
+      entries.push({
+        key: 'default',
+        label: t('Default API address'),
+        url: normalized,
+      })
+    }
+
+    apiInfoItems.forEach((item, index) => {
+      const url = item.url?.trim().replace(/\/+$/, '')
+      if (!url || seen.has(url.toLowerCase())) return
+      seen.add(url.toLowerCase())
+      entries.push({
+        key: `api-info-${item.id ?? index}`,
+        label: item.route?.trim() || t('API Address'),
+        url,
+        description: item.description?.trim() || undefined,
+      })
+    })
+
+    return entries
+  }, [apiInfoItems, status?.server_address, t])
+
+  const handleCopy = async (entry: AddressEntry) => {
+    const ok = await copy(entry.url, {
+      successMessage: t('API address copied'),
+    })
+    if (ok) {
+      setCopiedKey(entry.key)
+      window.setTimeout(() => {
+        setCopiedKey((current) => (current === entry.key ? null : current))
+      }, 1500)
+    }
+  }
+
   return (
-    <div className='flex gap-2'>
+    <div className='flex flex-wrap items-center gap-2'>
+      {addresses.length > 0 && (
+        <Popover>
+          <PopoverTrigger
+            render={
+              <Button
+                type='button'
+                variant='outline'
+                size='sm'
+                className='rounded-full px-3.5'
+              />
+            }
+          >
+            <Globe className='h-4 w-4' />
+            <span>{t('API Addresses')}</span>
+            <ChevronDown className='h-3.5 w-3.5 opacity-70' />
+          </PopoverTrigger>
+          <PopoverContent
+            align='end'
+            sideOffset={8}
+            className='w-80 rounded-xl p-3.5 sm:w-96'
+          >
+            <div className='mb-2.5 text-sm font-semibold'>
+              {t('API Addresses')}
+            </div>
+            <div className='max-h-72 space-y-2 overflow-y-auto'>
+              {addresses.map((entry) => {
+                const isCopied = copiedKey === entry.key
+                return (
+                  <div
+                    key={entry.key}
+                    className='bg-muted/45 flex items-center justify-between gap-2.5 rounded-xl border px-3 py-2.5'
+                  >
+                    <div className='min-w-0 flex-1'>
+                      <div className='truncate text-sm font-medium'>
+                        {entry.label}
+                      </div>
+                      <div className='text-muted-foreground truncate font-mono text-xs'>
+                        {entry.url}
+                      </div>
+                      {entry.description && (
+                        <div className='text-muted-foreground mt-0.5 truncate text-[11px]'>
+                          {entry.description}
+                        </div>
+                      )}
+                    </div>
+                    <Button
+                      type='button'
+                      variant='ghost'
+                      size='icon'
+                      className='size-8 shrink-0'
+                      onClick={() => handleCopy(entry)}
+                      aria-label={t('Copy')}
+                    >
+                      {isCopied ? (
+                        <Check className='text-success size-4' />
+                      ) : (
+                        <Copy className='size-4' />
+                      )}
+                    </Button>
+                  </div>
+                )
+              })}
+            </div>
+          </PopoverContent>
+        </Popover>
+      )}
       <Button size='sm' onClick={() => setOpen('create')}>
         <Plus className='h-4 w-4' />
         {t('Create API Key')}

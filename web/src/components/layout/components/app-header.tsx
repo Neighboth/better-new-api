@@ -127,7 +127,11 @@ export function AppHeader({
                 <TopNav links={links} />
               </div>
             )}
-            {showSearch && <Search />}
+            {showSearch && (
+              <div className='hidden md:block'>
+                <Search />
+              </div>
+            )}
             {showNotifications && (
               <NotificationPopover
                 open={notifications.popoverOpen}

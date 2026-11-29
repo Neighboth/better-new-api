@@ -74,9 +74,34 @@ function RootComponent() {
   }, [])
 
   useEffect(() => {
-    const aff = new URLSearchParams(window.location.search).get('aff')?.trim()
+    const params = new URLSearchParams(window.location.search)
+    const aff = params.get('aff')?.trim()
     if (aff) {
       saveAffiliateCode(aff)
+    }
+
+    const utmPayload = {
+      utm_source: params.get('utm_source')?.trim() || '',
+      utm_medium: params.get('utm_medium')?.trim() || '',
+      utm_campaign: params.get('utm_campaign')?.trim() || '',
+      utm_term: params.get('utm_term')?.trim() || '',
+      utm_content: params.get('utm_content')?.trim() || '',
+    }
+    const hasUtm = Object.values(utmPayload).some((v) => v.length > 0)
+    if (hasUtm) {
+      const dedupeKey = `utm_tracked_${JSON.stringify(utmPayload)}`
+      try {
+        if (!window.sessionStorage.getItem(dedupeKey)) {
+          window.sessionStorage.setItem(dedupeKey, '1')
+          api
+            .post('/api/public/utm/track', utmPayload, { skipErrorHandler: true })
+            .catch(() => {})
+        }
+      } catch {
+        api
+          .post('/api/public/utm/track', utmPayload, { skipErrorHandler: true })
+          .catch(() => {})
+      }
     }
   }, [])
 

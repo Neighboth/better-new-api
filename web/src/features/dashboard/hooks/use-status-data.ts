@@ -70,5 +70,7 @@ export function useDashboardContentVisibility() {
     announcements: hasStatus && status?.announcements_enabled !== false,
     faq: hasStatus && status?.faq_enabled !== false,
     uptimeKuma: hasStatus && status?.uptime_kuma_enabled !== false,
+    groupRateLimitBox: hasStatus && status?.group_rate_limit_box_enabled !== false,
+    modelTagsBox: hasStatus && status?.model_tags_box_enabled !== false,
   }
 }

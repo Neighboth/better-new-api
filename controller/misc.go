@@ -159,11 +159,17 @@ func GetStatus(c *gin.Context) {
 		"stripe_unit_price": setting.StripeUnitPrice,
 
 		// 面板启用开关
-		"api_info_enabled":      cs.ApiInfoEnabled,
-		"uptime_kuma_enabled":   cs.UptimeKumaEnabled,
-		"announcements_enabled": cs.AnnouncementsEnabled,
-		"faq_enabled":           cs.FAQEnabled,
-		"byog_enabled":          model.IsByogGloballyEnabled(),
+		"api_info_enabled":             cs.ApiInfoEnabled,
+		"uptime_kuma_enabled":          cs.UptimeKumaEnabled,
+		"announcements_enabled":        cs.AnnouncementsEnabled,
+		"faq_enabled":                  cs.FAQEnabled,
+		"group_rate_limit_box_enabled": cs.GroupRateLimitBoxEnabled,
+		"model_tags_box_enabled":       cs.ModelTagsBoxEnabled,
+		"model_tags_config":            cs.ModelTagsConfig,
+		"pricing_page_config":          cs.PricingPageConfig,
+		"web_search_enabled":           strings.TrimSpace(operation_setting.GetOnlineSearchSetting().SearXNGURL) != "",
+		"subscriptions_enabled":        hasEnabledSubscriptionPlans(),
+		"byog_enabled":                 model.IsByogGloballyEnabled(),
 
 		// 模块管理配置
 		"HeaderNavModules":    common.OptionMap["HeaderNavModules"],
@@ -233,6 +239,17 @@ func GetStatus(c *gin.Context) {
 		"data":    data,
 	})
 	return
+}
+
+func hasEnabledSubscriptionPlans() bool {
+	if model.DB == nil {
+		return false
+	}
+	var count int64
+	if err := model.DB.Model(&model.SubscriptionPlan{}).Where("enabled = ?", true).Count(&count).Error; err != nil {
+		return false
+	}
+	return count > 0
 }
 
 func GetNotice(c *gin.Context) {

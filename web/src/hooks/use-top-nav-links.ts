@@ -81,6 +81,11 @@ export function useTopNavLinks(): TopNavLink[] {
     links.push({ title: t('Model Square'), href: '/pricing', requiresAuth })
   }
 
+  // Subscriptions (auto-shown when at least one enabled subscription plan exists)
+  if (status?.subscriptions_enabled) {
+    links.push({ title: t('Subscriptions'), href: '/plans' })
+  }
+
   // Rankings
   const rankings = modules?.rankings
   if (rankings && typeof rankings === 'object' && rankings.enabled) {

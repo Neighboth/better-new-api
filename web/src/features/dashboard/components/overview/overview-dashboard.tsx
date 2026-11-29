@@ -65,6 +65,7 @@ import {
 import { AnnouncementsPanel } from './announcements-panel'
 import { ApiInfoPanel } from './api-info-panel'
 import { FAQPanel } from './faq-panel'
+import { ModelTagsPanel } from './model-tags-panel'
 import { PerformanceHealthPanel } from './performance-health-panel'
 import { SummaryCards } from './summary-cards'
 import { UptimePanel } from './uptime-panel'
@@ -466,6 +467,8 @@ export function OverviewDashboard() {
     announcements: showAnnouncementsPanel,
     faq: showFAQPanel,
     uptimeKuma: showUptimePanel,
+    groupRateLimitBox: showGroupRateLimitBox,
+    modelTagsBox: showModelTagsBox,
   } = useDashboardContentVisibility()
   const [manualSetupGuideExpanded, setManualSetupGuideExpanded] = useState<
     boolean | null
@@ -756,7 +759,9 @@ export function OverviewDashboard() {
 
       <SummaryCards />
 
-      <GroupRateLimitCard />
+      {showGroupRateLimitBox && <GroupRateLimitCard />}
+
+      {showModelTagsBox && <ModelTagsPanel />}
 
       {/* The row of the ads of the console sits between the cards of the
           overview and the panels of the work of the day: the reader meets the

@@ -25,7 +25,11 @@ import { ChatSettingsSection } from './chat-settings-section'
 import { DashboardSection } from './dashboard-section'
 import { DrawingSettingsSection } from './drawing-settings-section'
 import { FAQSection } from './faq-section'
+import { GroupRateLimitSection } from './group-rate-limit-section'
+import { ModelTagsSection } from './model-tags-section'
+import { PricingPageSection } from './pricing-page-section'
 import { UptimeKumaSection } from './uptime-kuma-section'
+import { UtmCampaignsSection } from './utm-campaigns-section'
 
 /**
  * Validate and coerce DataExportDefaultTime to a safe value
@@ -107,6 +111,39 @@ const CONTENT_SECTIONS = [
     build: (settings: ContentSettings) => (
       <ChatSettingsSection defaultValue={settings.Chats} />
     ),
+  },
+  {
+    id: 'group-rate-limit',
+    titleKey: 'Group Request Rate Limit Box',
+    build: (settings: ContentSettings) => (
+      <GroupRateLimitSection
+        enabled={settings['console_setting.group_rate_limit_box_enabled']}
+      />
+    ),
+  },
+  {
+    id: 'model-tags',
+    titleKey: 'Model Tags Box',
+    build: (settings: ContentSettings) => (
+      <ModelTagsSection
+        enabled={settings['console_setting.model_tags_box_enabled']}
+        config={settings['console_setting.model_tags_config']}
+      />
+    ),
+  },
+  {
+    id: 'pricing-page',
+    titleKey: 'Subscriptions Pricing Page',
+    build: (settings: ContentSettings) => (
+      <PricingPageSection
+        config={settings['console_setting.pricing_page_config']}
+      />
+    ),
+  },
+  {
+    id: 'utm-campaigns',
+    titleKey: 'UTM Campaigns',
+    build: () => <UtmCampaignsSection />,
   },
   {
     id: 'drawing',

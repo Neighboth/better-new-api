@@ -60,6 +60,8 @@ func SetApiRouter(router *gin.Engine) {
 		apiRouter.GET("/captcha/image", middleware.CriticalRateLimit(), middleware.DisableCache(), middleware.TryUserAuth(), controller.GetImageCaptcha)
 		apiRouter.GET("/captcha/altcha", middleware.CriticalRateLimit(), middleware.DisableCache(), controller.GetAltchaChallenge)
 		apiRouter.GET("/legal", controller.GetLegalContent)
+		apiRouter.POST("/public/utm/track", anonymousRequestBodyLimit, controller.PublicTrackUTMCampaign)
+		apiRouter.GET("/public/subscription/plans", controller.GetPublicSubscriptionPlans)
 
 		// Public blog (read) + member interactions + admin management
 		blogRoute := apiRouter.Group("/blog")
@@ -297,6 +299,9 @@ func SetApiRouter(router *gin.Engine) {
 			cryptoAdminRoute.GET("/suspicious_events", middleware.RequirePermission(authz.UserRead), controller.GetSuspiciousEvents)
 			cryptoAdminRoute.GET("/suspicious_events/ip_clusters", middleware.RequirePermission(authz.UserRead), controller.GetSuspiciousIPClusters)
 			cryptoAdminRoute.PUT("/suspicious_events/:id/status", middleware.RequirePermission(authz.UserWrite), controller.UpdateSuspiciousEventStatus)
+			cryptoAdminRoute.GET("/utm/campaigns", controller.AdminListUTMCampaigns)
+			cryptoAdminRoute.DELETE("/utm/campaigns/:id", controller.AdminDeleteUTMCampaign)
+			cryptoAdminRoute.DELETE("/utm/campaigns", controller.AdminClearUTMCampaigns)
 		}
 
 		// Subscription billing (plans, purchase, admin management)

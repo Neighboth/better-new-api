@@ -127,6 +127,13 @@ export interface SystemStatus {
     recaptcha_site_key?: string
     hcaptcha_site_key?: string
     blog_enabled?: boolean
+    subscriptions_enabled?: boolean
+    web_search_enabled?: boolean
+    group_rate_limit_box_enabled?: boolean
+    model_tags_box_enabled?: boolean
+    model_tags_config?: string
+    pricing_page_config?: string
+    server_address?: string
     email_verification?: boolean
     self_use_mode_enabled?: boolean
     display_in_currency?: boolean
@@ -176,6 +183,13 @@ export interface SystemStatus {
   recaptcha_site_key?: string
   hcaptcha_site_key?: string
   blog_enabled?: boolean
+  subscriptions_enabled?: boolean
+  web_search_enabled?: boolean
+  group_rate_limit_box_enabled?: boolean
+  model_tags_box_enabled?: boolean
+  model_tags_config?: string
+  pricing_page_config?: string
+  server_address?: string
   email_verification?: boolean
   self_use_mode_enabled?: boolean
   display_in_currency?: boolean

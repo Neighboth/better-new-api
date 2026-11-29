@@ -342,45 +342,88 @@ func GetPricing(c *gin.Context) {
 	}
 
 	// Append the logged-in user's own active (or auto-wake sleeping) private fine-tuned
-	// models to Model Plaza ONLY when logged in as that owning user.
-	if exists && service.IsFineTuningServingEnabled() {
+	// models and personal Auto Models to Model Plaza ONLY when logged in as that owning user.
+	if exists {
 		if uid, ok := userId.(int); ok && uid > 0 {
-			if ftJobs, ftErr := model.ListUserActiveServingFineTuningJobs(uid); ftErr == nil && len(ftJobs) > 0 {
-				seenFT := make(map[string]bool, len(pricing))
-				for _, item := range pricing {
-					seenFT[strings.ToLower(strings.TrimSpace(item.ModelName))] = true
+			seenPrivate := make(map[string]bool, len(pricing))
+			byName := make(map[string]model.Pricing, len(pricing))
+			for _, item := range pricing {
+				key := strings.ToLower(strings.TrimSpace(item.ModelName))
+				seenPrivate[key] = true
+				byName[key] = item
+			}
+			if service.IsFineTuningServingEnabled() {
+				if ftJobs, ftErr := model.ListUserActiveServingFineTuningJobs(uid); ftErr == nil && len(ftJobs) > 0 {
+					for _, job := range ftJobs {
+						mID := strings.TrimSpace(job.FineTunedModel)
+						if mID == "" || seenPrivate[strings.ToLower(mID)] {
+							continue
+						}
+						seenPrivate[strings.ToLower(mID)] = true
+						epTypes := []constant.EndpointType{constant.EndpointTypeOpenAI}
+						switch strings.ToLower(strings.TrimSpace(job.TaskType)) {
+						case "image":
+							epTypes = []constant.EndpointType{constant.EndpointTypeImageGeneration}
+						case "audio":
+							epTypes = []constant.EndpointType{constant.EndpointTypeAudioSpeech, constant.EndpointTypeAudioTranscription}
+						}
+						desc := fmt.Sprintf("Private fine-tuned model (base: %s)", job.Model)
+						if job.ServingStatus == "sleeping" {
+							desc = fmt.Sprintf("Private fine-tuned model (sleeping, auto-wakes on request; base: %s)", job.Model)
+						}
+						pricing = append(pricing, model.Pricing{
+							ModelName:              mID,
+							DisplayName:            mID,
+							Description:            desc,
+							Icon:                   "sparkles",
+							Tags:                   "fine-tuned,private",
+							QuotaType:              0,
+							ModelRatio:             0,
+							ModelPrice:             0,
+							OwnerBy:                "Fine-Tuned",
+							CompletionRatio:        1.0,
+							EnableGroup:            []string{"all"},
+							SupportedEndpointTypes: epTypes,
+						})
+					}
 				}
-				for _, job := range ftJobs {
-					mID := strings.TrimSpace(job.FineTunedModel)
-					if mID == "" || seenFT[strings.ToLower(mID)] {
+			}
+			if aliases, aliasErr := model.ListUserModelAliases(uid); aliasErr == nil && len(aliases) > 0 {
+				for _, a := range aliases {
+					aliasID := strings.TrimSpace(a.Alias)
+					if aliasID == "" || seenPrivate[strings.ToLower(aliasID)] {
 						continue
 					}
-					seenFT[strings.ToLower(mID)] = true
-					epTypes := []constant.EndpointType{constant.EndpointTypeOpenAI}
-					switch strings.ToLower(strings.TrimSpace(job.TaskType)) {
-					case "image":
-						epTypes = []constant.EndpointType{constant.EndpointTypeImageGeneration}
-					case "audio":
-						epTypes = []constant.EndpointType{constant.EndpointTypeAudioSpeech, constant.EndpointTypeAudioTranscription}
+					seenPrivate[strings.ToLower(aliasID)] = true
+					desc := strings.TrimSpace(a.Description)
+					if desc == "" {
+						desc = fmt.Sprintf("Personal Auto Model routing to %s", a.TargetModel)
 					}
-					desc := fmt.Sprintf("Private fine-tuned model (base: %s)", job.Model)
-					if job.ServingStatus == "sleeping" {
-						desc = fmt.Sprintf("Private fine-tuned model — sleeping, auto-wakes on request (base: %s)", job.Model)
-					}
-					pricing = append(pricing, model.Pricing{
-						ModelName:              mID,
-						DisplayName:            mID,
+					entry := model.Pricing{
+						ModelName:              aliasID,
+						DisplayName:            aliasID,
 						Description:            desc,
 						Icon:                   "sparkles",
-						Tags:                   "fine-tuned,private",
+						Tags:                   "auto-model,private",
 						QuotaType:              0,
 						ModelRatio:             0,
 						ModelPrice:             0,
-						OwnerBy:                "Fine-Tuned",
+						OwnerBy:                "Auto Model",
 						CompletionRatio:        1.0,
 						EnableGroup:            []string{"all"},
-						SupportedEndpointTypes: epTypes,
-					})
+						SupportedEndpointTypes: []constant.EndpointType{constant.EndpointTypeOpenAI},
+						AutoModel:              true,
+					}
+					if target, found := byName[strings.ToLower(strings.TrimSpace(a.TargetModel))]; found {
+						entry.QuotaType = target.QuotaType
+						entry.ModelRatio = target.ModelRatio
+						entry.ModelPrice = target.ModelPrice
+						entry.CompletionRatio = target.CompletionRatio
+						if len(target.SupportedEndpointTypes) > 0 {
+							entry.SupportedEndpointTypes = target.SupportedEndpointTypes
+						}
+					}
+					pricing = append(pricing, entry)
 				}
 			}
 		}
