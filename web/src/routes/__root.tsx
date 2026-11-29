@@ -56,21 +56,53 @@ function RootComponent() {
   // Load system configuration (logo, system name, etc.) from backend
   useSystemConfig({ autoLoad: true })
 
-  // 15-second admin heartbeat to mark admin active
+  // 20-second presence heartbeat for all authenticated users and guests.
+  // Uses a persistent localStorage visitor ID so multiple browser tabs map to 1 active online user.
   useEffect(() => {
+    const VISITOR_KEY = 'site_visitor_id'
+    const getVisitorId = (): string => {
+      try {
+        let vid = window.localStorage.getItem(VISITOR_KEY)
+        if (!vid) {
+          vid =
+            typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+              ? crypto.randomUUID()
+              : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+          window.localStorage.setItem(VISITOR_KEY, vid)
+        }
+        return vid
+      } catch {
+        return ''
+      }
+    }
+
     const sendHeartbeat = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
         return
       }
       const { user, session, accessToken } = useAuthStore.getState().auth
-      if (user && session && accessToken && (user.role ?? 0) >= 10) {
+      if (user && session && accessToken) {
         api.post('/api/user/heartbeat', undefined, { skipErrorHandler: true }).catch(() => {})
+      } else {
+        const visitorId = getVisitorId()
+        api
+          .post('/api/public/heartbeat', { visitor_id: visitorId }, { skipErrorHandler: true })
+          .catch(() => {})
       }
     }
 
     sendHeartbeat()
-    const interval = setInterval(sendHeartbeat, 15000)
-    return () => clearInterval(interval)
+    const interval = setInterval(sendHeartbeat, 20000)
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        sendHeartbeat()
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      clearInterval(interval)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
   }, [])
 
   useEffect(() => {

@@ -855,6 +855,17 @@ export function SiteStatistics() {
             {summary ? (
               <div className={SITE_STATS_KPI_GRID_CLASS}>
                 <StatCard
+                  icon={
+                    <span className='relative flex size-2.5'>
+                      <span className='absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75' />
+                      <span className='relative inline-flex size-2.5 rounded-full bg-emerald-500' />
+                    </span>
+                  }
+                  label={t('Active Online Users')}
+                  value={formatNumber(counters?.active_online_users ?? 0)}
+                  description={t('Live unique visitors & accounts')}
+                />
+                <StatCard
                   icon={<Activity className='size-4 text-blue-500' />}
                   label={t('Requests')}
                   value={formatNumber(summary.requests)}

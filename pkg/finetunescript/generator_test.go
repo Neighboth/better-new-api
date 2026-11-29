@@ -43,6 +43,11 @@ func TestGenerateTrainingScriptOptimizationsAndMultiFormat(t *testing.T) {
 	assert.Contains(t, script, `low.endswith(".parquet")`)
 	assert.Contains(t, script, `low.endswith(".csv")`)
 	assert.Contains(t, script, `low.endswith(".json")`)
+	// Vision-Language / multimodal architecture fallback (Qwen2_5_VLConfig, AutoModelForImageTextToText, AutoProcessor)
+	assert.Contains(t, script, "def _load_language_or_vl_model(source_ref):")
+	assert.Contains(t, script, "AutoModelForImageTextToText")
+	assert.Contains(t, script, "AutoModelForVision2Seq")
+	assert.Contains(t, script, "AutoProcessor")
 }
 
 func TestGenerateGGUFExportScript(t *testing.T) {

@@ -708,6 +708,9 @@ export interface DeploymentAccountSummary {
   project_id?: string
   region?: string
   eligible_gpus?: string[]
+  compute_units_balance?: number
+  subscription_tier?: string
+  balance_checked_at?: number
   has_token_id?: boolean
   has_token_secret?: boolean
   has_api_key?: boolean

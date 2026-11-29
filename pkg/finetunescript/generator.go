@@ -691,7 +691,8 @@ def _build_qlora_bnb_config(dtype):
 def train_text_or_vision(dataset_path, base_model_ref, resume_state=None):
     import torch
     from torch.utils.data import Dataset, DataLoader
-    from transformers import AutoTokenizer, AutoModelForCausalLM, get_cosine_schedule_with_warmup
+    import transformers
+    from transformers import AutoConfig, AutoTokenizer, AutoModelForCausalLM, get_cosine_schedule_with_warmup
     from peft import LoraConfig, PeftModel, get_peft_model, prepare_model_for_kbit_training
 
     samples, eval_pairs = load_openai_jsonl_samples(dataset_path)
@@ -705,7 +706,12 @@ def train_text_or_vision(dataset_path, base_model_ref, resume_state=None):
     if HF_TOKEN:
         tok_kwargs["token"] = HF_TOKEN
     log("model", f"Loading tokenizer & base model: {repo_id}", progress=20)
-    tokenizer = AutoTokenizer.from_pretrained(repo_id, **tok_kwargs)
+    try:
+        tokenizer = AutoTokenizer.from_pretrained(repo_id, **tok_kwargs)
+    except Exception:
+        from transformers import AutoProcessor
+        proc = AutoProcessor.from_pretrained(repo_id, **tok_kwargs)
+        tokenizer = getattr(proc, "tokenizer", proc)
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
 
@@ -730,23 +736,95 @@ def train_text_or_vision(dataset_path, base_model_ref, resume_state=None):
         if use_cuda:
             model_kwargs["device_map"] = "auto"
 
-    def _load_causal_lm(source_ref):
+    def _from_pretrained_with_dtype_fallback(cls, source_ref):
         try:
-            return AutoModelForCausalLM.from_pretrained(source_ref, **model_kwargs)
+            return cls.from_pretrained(source_ref, **model_kwargs)
         except TypeError:
             if "dtype" in model_kwargs:
                 fb = dict(model_kwargs)
                 fb["torch_dtype"] = fb.pop("dtype")
-                return AutoModelForCausalLM.from_pretrained(source_ref, **fb)
+                return cls.from_pretrained(source_ref, **fb)
             raise
+
+    def _load_language_or_vl_model(source_ref):
+        cfg_kwargs = {"trust_remote_code": True}
+        if HF_TOKEN:
+            cfg_kwargs["token"] = HF_TOKEN
+        cfg = None
+        try:
+            cfg = AutoConfig.from_pretrained(source_ref, **cfg_kwargs)
+        except Exception:
+            cfg = None
+
+        archs = list(getattr(cfg, "architectures", None) or []) if cfg is not None else []
+        model_type = str(getattr(cfg, "model_type", "") or "").lower() if cfg is not None else ""
+        is_vl = False
+        if cfg is not None:
+            if (
+                hasattr(cfg, "vision_config")
+                or hasattr(cfg, "visual")
+                or hasattr(cfg, "image_token_id")
+                or "vl" in model_type
+                or "vision" in model_type
+                or any(
+                    a.endswith("ForConditionalGeneration") or "VL" in a or "Vision" in a
+                    for a in archs
+                )
+            ):
+                is_vl = True
+
+        candidates = []
+        if is_vl:
+            for arch_name in archs:
+                cls = getattr(transformers, arch_name, None)
+                if cls is not None and cls not in candidates:
+                    candidates.append(cls)
+            for auto_name in ("AutoModelForImageTextToText", "AutoModelForVision2Seq"):
+                cls = getattr(transformers, auto_name, None)
+                if cls is not None and cls not in candidates:
+                    candidates.append(cls)
+            if AutoModelForCausalLM not in candidates:
+                candidates.append(AutoModelForCausalLM)
+        else:
+            candidates.append(AutoModelForCausalLM)
+            for arch_name in archs:
+                cls = getattr(transformers, arch_name, None)
+                if cls is not None and cls not in candidates:
+                    candidates.append(cls)
+            for auto_name in ("AutoModelForImageTextToText", "AutoModelForVision2Seq"):
+                cls = getattr(transformers, auto_name, None)
+                if cls is not None and cls not in candidates:
+                    candidates.append(cls)
+
+        last_err = None
+        for cls in candidates:
+            try:
+                loaded = _from_pretrained_with_dtype_fallback(cls, source_ref)
+                log("model", f"Loaded base model with {cls.__name__} (arch={archs or [model_type or 'auto']})", progress=23)
+                return loaded
+            except (ValueError, KeyError, NotImplementedError, AttributeError) as exc:
+                last_err = exc
+                continue
+        if last_err is not None:
+            raise last_err
+        return _from_pretrained_with_dtype_fallback(AutoModelForCausalLM, source_ref)
 
     resumed_model_dir = Path(resume_state["_dir"]) / "checkpoint_model" if resume_state else None
     if METHOD == "full" and resumed_model_dir and resumed_model_dir.exists():
         log("resume", "Loading full fine-tuned weights from saved checkpoint...", progress=24)
-        model = _load_causal_lm(str(resumed_model_dir))
+        model = _load_language_or_vl_model(str(resumed_model_dir))
     else:
-        model = _load_causal_lm(repo_id)
-    model.config.use_cache = False
+        model = _load_language_or_vl_model(repo_id)
+    try:
+        model.config.use_cache = False
+    except Exception:
+        pass
+    text_cfg = getattr(model.config, "text_config", None)
+    if text_cfg is not None:
+        try:
+            text_cfg.use_cache = False
+        except Exception:
+            pass
 
     if METHOD in ("lora", "qlora", "sft", "dpo"):
         if METHOD == "qlora" and use_cuda:

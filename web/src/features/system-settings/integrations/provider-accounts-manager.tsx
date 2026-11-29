@@ -1,8 +1,10 @@
 import {
   CheckCircle2,
+  Cpu,
   Loader2,
   LogOut,
   Plus,
+  RefreshCw,
   Trash2,
   Wand2,
   XCircle,
@@ -37,6 +39,9 @@ interface EditableAccount extends DeploymentAccountInput {
   configured?: boolean
   email?: string
   eligible_gpus?: string[]
+  compute_units_balance?: number
+  subscription_tier?: string
+  balance_checked_at?: number
 }
 
 const MASK = '••••••••'
@@ -66,6 +71,9 @@ export function ProviderAccountsManager({
       configured: a.configured,
       email: a.email,
       eligible_gpus: a.eligible_gpus,
+      compute_units_balance: a.compute_units_balance,
+      subscription_tier: a.subscription_tier,
+      balance_checked_at: a.balance_checked_at,
       username: a.username ?? '',
       org: a.org ?? '',
       project_id: a.project_id ?? '',
@@ -81,6 +89,9 @@ export function ProviderAccountsManager({
   )
   const [saving, setSaving] = useState(false)
   const [testingId, setTestingId] = useState<string | null>(null)
+  const [refreshingBalanceId, setRefreshingBalanceId] = useState<string | null>(
+    null
+  )
   const [testResults, setTestResults] = useState<
     Record<string, { ok: boolean; msg: string }>
   >({})
@@ -190,15 +201,23 @@ export function ProviderAccountsManager({
           account_id: acc.id,
         })
         if (res.data?.success) {
+          if (res.data?.data?.accounts) {
+            onAccountsUpdated(provider, res.data.data.accounts)
+          }
           const gpus: string[] = res.data?.data?.eligible_gpus ?? []
+          const ccu: number | undefined = res.data?.data?.compute_units_balance
+          const ccuSuffix =
+            typeof ccu === 'number'
+              ? ` | ${ccu.toFixed(2)} ${t('Compute Units')}`
+              : ''
           setTestResults((p) => ({
             ...p,
             [acc.id]: {
               ok: true,
               msg:
                 gpus.length > 0
-                  ? `${t('Connected')} (${gpus.join(', ')})`
-                  : t('Connected to Google Colab'),
+                  ? `${t('Connected')} (${gpus.join(', ')})${ccuSuffix}`
+                  : `${t('Connected to Google Colab')}${ccuSuffix}`,
             },
           }))
         } else {
@@ -341,6 +360,25 @@ export function ProviderAccountsManager({
     }
   }
 
+  const handleRefreshColabBalance = async (accountId: string) => {
+    setRefreshingBalanceId(accountId)
+    try {
+      const res = await api.post('/api/deployments/colab/refresh-balance', {
+        account_id: accountId,
+      })
+      if (res.data?.success && res.data?.data?.accounts) {
+        onAccountsUpdated(provider, res.data.data.accounts)
+        toast.success(t('Compute units refreshed'))
+      } else {
+        toast.error(res.data?.message || t('Failed to refresh compute units'))
+      }
+    } catch (e: any) {
+      toast.error(e?.message || t('Failed to refresh compute units'))
+    } finally {
+      setRefreshingBalanceId(null)
+    }
+  }
+
   return (
     <div className='rounded-lg border border-border/60 bg-muted/15 p-3 space-y-3'>
       <div className='flex flex-wrap items-center justify-between gap-2'>
@@ -411,6 +449,18 @@ export function ProviderAccountsManager({
                         {t('Configured')}
                       </Badge>
                     )}
+                    {provider === 'colab' &&
+                      acc.configured &&
+                      typeof acc.compute_units_balance === 'number' && (
+                        <Badge
+                          variant='outline'
+                          className='text-[10px] gap-1 border-blue-500/40 text-blue-600 dark:text-blue-400 bg-blue-500/10 font-mono'
+                        >
+                          <Cpu className='h-3 w-3' />
+                          {acc.compute_units_balance.toFixed(2)}{' '}
+                          {t('Compute Units')}
+                        </Badge>
+                      )}
                     {acc.email && (
                       <span className='text-xs text-muted-foreground'>
                         {acc.email}
@@ -617,6 +667,23 @@ export function ProviderAccountsManager({
                               <Loader2 className='h-3 w-3 mr-1 animate-spin' />
                             )}
                             {t('Test')}
+                          </Button>
+                          <Button
+                            type='button'
+                            variant='outline'
+                            size='sm'
+                            className='h-7 text-xs'
+                            disabled={refreshingBalanceId === acc.id}
+                            onClick={() => handleRefreshColabBalance(acc.id)}
+                          >
+                            <RefreshCw
+                              className={`h-3 w-3 mr-1 ${
+                                refreshingBalanceId === acc.id
+                                  ? 'animate-spin'
+                                  : ''
+                              }`}
+                            />
+                            {t('Refresh Units')}
                           </Button>
                           <Button
                             type='button'

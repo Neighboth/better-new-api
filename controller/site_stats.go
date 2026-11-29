@@ -10,6 +10,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 )
 
@@ -320,7 +321,15 @@ func GetSiteStatistics(c *gin.Context) {
 	)
 	if !bypassCache {
 		if cached, ok := getCachedSiteStats(cacheKey); ok {
-			common.ApiSuccess(c, cached)
+			out := make(gin.H, len(cached))
+			for k, v := range cached {
+				out[k] = v
+			}
+			if cachedCounters, ok := cached["counters"].(model.SiteStatsGlobalCounters); ok {
+				cachedCounters.ActiveOnlineUsers = service.CountActiveOnlineUsers()
+				out["counters"] = cachedCounters
+			}
+			common.ApiSuccess(c, out)
 			return
 		}
 	}
@@ -663,6 +672,7 @@ func GetSiteStatistics(c *gin.Context) {
 		counters = *globalCounters
 	}
 	counters.ByogNodesOnline = byogOnlineCount
+	counters.ActiveOnlineUsers = service.CountActiveOnlineUsers()
 
 	payload := gin.H{
 		"range": siteStatsRangeInfo{

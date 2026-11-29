@@ -537,7 +537,15 @@ func isBalanceQueryUnsupportedError(err error) bool {
 		strings.Contains(msg, "status code: 405") ||
 		strings.Contains(msg, "status code: 501") ||
 		strings.Contains(msg, "404 not found") ||
-		strings.Contains(msg, "not implemented")
+		strings.Contains(msg, "not implemented") ||
+		strings.Contains(msg, "i/o timeout") ||
+		strings.Contains(msg, "dial tcp") ||
+		strings.Contains(msg, "context deadline exceeded") ||
+		strings.Contains(msg, "client.timeout exceeded") ||
+		strings.Contains(msg, "connection refused") ||
+		strings.Contains(msg, "no such host") ||
+		strings.Contains(msg, "unexpected eof") ||
+		strings.Contains(msg, "tls handshake timeout")
 }
 
 func UpdateChannelBalance(c *gin.Context) {

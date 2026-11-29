@@ -226,10 +226,17 @@ func ExchangeColabOAuth(c *gin.Context) {
 	}
 
 	var eligibleGPUs []string
+	var computeBalance *float64
+	var subscriptionTier string
+	var balanceCheckedAt int64
 	detectedTier := strings.TrimSpace(req.Tier)
 	if info, infoErr := newColabClient(cred.AccessToken).GetAccountInfo(); infoErr == nil && info != nil {
 		eligibleGPUs = append(eligibleGPUs, info.EligibleGPUs...)
 		eligibleGPUs = append(eligibleGPUs, info.EligibleTPUs...)
+		bal := info.CurrentBalance
+		computeBalance = &bal
+		subscriptionTier = strings.TrimSpace(info.SubscriptionTier)
+		balanceCheckedAt = time.Now().Unix()
 		if detectedTier == "" {
 			detectedTier = inferColabTierFromInfo(info)
 		}
@@ -252,6 +259,13 @@ func ExchangeColabOAuth(c *gin.Context) {
 			if len(eligibleGPUs) > 0 {
 				accounts[i].EligibleGPUs = eligibleGPUs
 			}
+			if computeBalance != nil {
+				accounts[i].ComputeUnitsBalance = computeBalance
+				accounts[i].BalanceCheckedAt = balanceCheckedAt
+			}
+			if subscriptionTier != "" {
+				accounts[i].SubscriptionTier = subscriptionTier
+			}
 			if detectedTier != "" {
 				accounts[i].Tier = detectedTier
 			}
@@ -273,30 +287,35 @@ func ExchangeColabOAuth(c *gin.Context) {
 			detectedTier = defaultTierForProvider("colab")
 		}
 		accounts = append(accounts, DeploymentAccount{
-			ID:           targetID,
-			Label:        label,
-			Tier:         detectedTier,
-			Enabled:      true,
-			AccessToken:  cred.AccessToken,
-			RefreshToken: cred.RefreshToken,
-			ExpiresAt:    cred.Expired,
-			AccountEmail: cred.Email,
-			ProjectID:    cred.ProjectID,
-			Region:       "us-central1",
-			EligibleGPUs: eligibleGPUs,
+			ID:                  targetID,
+			Label:               label,
+			Tier:                detectedTier,
+			Enabled:             true,
+			AccessToken:         cred.AccessToken,
+			RefreshToken:        cred.RefreshToken,
+			ExpiresAt:           cred.Expired,
+			AccountEmail:        cred.Email,
+			ProjectID:           cred.ProjectID,
+			Region:              "us-central1",
+			EligibleGPUs:        eligibleGPUs,
+			ComputeUnitsBalance: computeBalance,
+			SubscriptionTier:    subscriptionTier,
+			BalanceCheckedAt:    balanceCheckedAt,
 		})
 	}
 	_ = SaveProviderAccounts("colab", accounts)
 	StartColabTokenRefresher()
 
 	common.ApiSuccess(c, gin.H{
-		"account_id":    targetID,
-		"email":         cred.Email,
-		"expires_at":    cred.Expired,
-		"project_id":    cred.ProjectID,
-		"eligible_gpus": eligibleGPUs,
-		"tier":          detectedTier,
-		"accounts":      SummarizeProviderAccounts("colab"),
+		"account_id":            targetID,
+		"email":                 cred.Email,
+		"expires_at":            cred.Expired,
+		"project_id":            cred.ProjectID,
+		"eligible_gpus":         eligibleGPUs,
+		"compute_units_balance": computeBalance,
+		"subscription_tier":     subscriptionTier,
+		"tier":                  detectedTier,
+		"accounts":              SummarizeProviderAccounts("colab"),
 	})
 }
 
@@ -318,6 +337,9 @@ func DisconnectColabOAuth(c *gin.Context) {
 				accounts[i].ExpiresAt = ""
 				accounts[i].AccountEmail = ""
 				accounts[i].EligibleGPUs = nil
+				accounts[i].ComputeUnitsBalance = nil
+				accounts[i].SubscriptionTier = ""
+				accounts[i].BalanceCheckedAt = 0
 				break
 			}
 		}
@@ -329,6 +351,9 @@ func DisconnectColabOAuth(c *gin.Context) {
 			accounts[0].ExpiresAt = ""
 			accounts[0].AccountEmail = ""
 			accounts[0].EligibleGPUs = nil
+			accounts[0].ComputeUnitsBalance = nil
+			accounts[0].SubscriptionTier = ""
+			accounts[0].BalanceCheckedAt = 0
 			_ = SaveProviderAccounts("colab", accounts)
 		}
 		persistColabOption("model_deployment.colab.access_token", "")
@@ -374,8 +399,137 @@ func TestColabConnection(c *gin.Context) {
 		res["eligible_gpus"] = info.EligibleGPUs
 		res["eligible_tpus"] = info.EligibleTPUs
 		res["subscription_tier"] = info.SubscriptionTier
+		res["compute_units_balance"] = info.CurrentBalance
+		// Persist fresh compute balance + eligible GPUs onto the tested account
+		if targetID := strings.TrimSpace(req.AccountID); targetID != "" {
+			accounts := GetProviderAccounts("colab")
+			changed := false
+			for i := range accounts {
+				if accounts[i].ID == targetID {
+					bal := info.CurrentBalance
+					accounts[i].ComputeUnitsBalance = &bal
+					accounts[i].SubscriptionTier = strings.TrimSpace(info.SubscriptionTier)
+					accounts[i].BalanceCheckedAt = time.Now().Unix()
+					if len(info.EligibleGPUs) > 0 || len(info.EligibleTPUs) > 0 {
+						merged := append([]string{}, info.EligibleGPUs...)
+						merged = append(merged, info.EligibleTPUs...)
+						accounts[i].EligibleGPUs = merged
+					}
+					changed = true
+					break
+				}
+			}
+			if changed {
+				_ = SaveProviderAccounts("colab", accounts)
+			}
+		}
 	}
+	res["accounts"] = SummarizeProviderAccounts("colab")
 	common.ApiSuccess(c, res)
+}
+
+// RefreshColabBalance refreshes live compute units (CCU) for one or all connected Colab accounts.
+func RefreshColabBalance(c *gin.Context) {
+	var req struct {
+		AccountID string `json:"account_id"`
+	}
+	rawBody, _ := c.GetRawData()
+	if len(bytes.TrimSpace(rawBody)) > 0 {
+		_ = common.Unmarshal(rawBody, &req)
+	}
+	refreshColabAccountBalances(c.Request.Context(), strings.TrimSpace(req.AccountID), true)
+	common.ApiSuccess(c, gin.H{
+		"accounts": SummarizeProviderAccounts("colab"),
+	})
+}
+
+func refreshColabAccountBalances(parentCtx context.Context, onlyAccountID string, force bool) {
+	accounts := GetProviderAccounts("colab")
+	if len(accounts) == 0 {
+		return
+	}
+	now := time.Now().Unix()
+	type update struct {
+		idx      int
+		balance  float64
+		tier     string
+		gpus     []string
+		checked  int64
+		hasValue bool
+	}
+	var (
+		wg      sync.WaitGroup
+		mu      sync.Mutex
+		updates []update
+	)
+	for i := range accounts {
+		acc := accounts[i]
+		if onlyAccountID != "" && acc.ID != onlyAccountID {
+			continue
+		}
+		if !isAccountConfigured("colab", acc) {
+			continue
+		}
+		if !force && acc.ComputeUnitsBalance != nil && now-acc.BalanceCheckedAt < 120 {
+			continue
+		}
+		wg.Add(1)
+		go func(idx int, accountID string) {
+			defer wg.Done()
+			ctx, cancel := context.WithTimeout(parentCtx, 4*time.Second)
+			defer cancel()
+			tok, err := getValidColabAccessTokenForAccount(ctx, accountID)
+			if err != nil || strings.TrimSpace(tok) == "" {
+				return
+			}
+			info, err := newColabClient(tok).GetAccountInfo()
+			if err != nil || info == nil {
+				return
+			}
+			merged := append([]string{}, info.EligibleGPUs...)
+			merged = append(merged, info.EligibleTPUs...)
+			mu.Lock()
+			updates = append(updates, update{
+				idx:      idx,
+				balance:  info.CurrentBalance,
+				tier:     strings.TrimSpace(info.SubscriptionTier),
+				gpus:     merged,
+				checked:  time.Now().Unix(),
+				hasValue: true,
+			})
+			mu.Unlock()
+		}(i, acc.ID)
+	}
+	wg.Wait()
+	if len(updates) == 0 {
+		return
+	}
+	// Reload latest accounts before saving to avoid clobbering concurrent token refreshes
+	latest := GetProviderAccounts("colab")
+	idToUpdate := make(map[string]update, len(updates))
+	for _, u := range updates {
+		if u.idx >= 0 && u.idx < len(accounts) {
+			idToUpdate[accounts[u.idx].ID] = u
+		}
+	}
+	changed := false
+	for i := range latest {
+		if u, ok := idToUpdate[latest[i].ID]; ok && u.hasValue {
+			bal := u.balance
+			latest[i].ComputeUnitsBalance = &bal
+			if u.tier != "" {
+				latest[i].SubscriptionTier = u.tier
+			}
+			if len(u.gpus) > 0 {
+				latest[i].EligibleGPUs = u.gpus
+			}
+			latest[i].BalanceCheckedAt = u.checked
+			changed = true
+		}
+	}
+	if changed {
+		_ = SaveProviderAccounts("colab", latest)
+	}
 }
 
 func TestKaggleConnection(c *gin.Context) {

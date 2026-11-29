@@ -155,6 +155,24 @@ func TestHugeSafetensorsFullFineTuningRealisticCostAndCompatWarning(t *testing.T
 	})
 	assert.True(t, smallCompat.Compatible, "SmolLM2-135M LoRA on 1x T4 must be compatible with no warning")
 	assert.Empty(t, smallCompat.Reason)
+
+	// 3B Full FT on 1x T4 High RAM must flag VRAM spill and estimate realistic duration/cost (> $6, not ~$3)
+	full3B := FineTuningEstimateInput{
+		GPU:            "NVIDIA_TESLA_T4",
+		RamTier:        "high",
+		TaskType:       "text",
+		Method:         "full",
+		Epochs:         3,
+		DatasetBytes:   512 * 1024,
+		DatasetSamples: 500,
+		ModelName:      "Qwen/Qwen2.5-VL-3B-Instruct",
+	}
+	full3BCompat := CheckFineTuningHardwareCompat(full3B)
+	assert.False(t, full3BCompat.Compatible, "3B Full FT exceeds 16GB T4 VRAM and must warn")
+	full3BDur := EstimateFineTuningDurationRealistic(full3B)
+	assert.Greater(t, full3BDur, int64(2400), "3B Full FT on T4 must estimate >40 minutes")
+	full3BCost := EstimateFineTuningCostUSDWithRAM("NVIDIA_TESLA_T4", "high", full3BDur)
+	assert.Greater(t, full3BCost, 6.0, "3B Full FT on T4 High RAM must estimate realistic cost above $6")
 }
 
 func TestValidateFineTuningDatasetFileStrict(t *testing.T) {

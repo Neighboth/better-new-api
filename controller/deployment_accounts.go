@@ -1,9 +1,11 @@
 package controller
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
@@ -14,43 +16,49 @@ const maskedAccountSecret = "••••••••"
 
 // DeploymentAccount represents a single configured account/credential set for a deployment provider.
 type DeploymentAccount struct {
-	ID           string   `json:"id"`
-	Label        string   `json:"label"`
-	Tier         string   `json:"tier"`
-	Enabled      bool     `json:"enabled"`
-	TokenID      string   `json:"token_id,omitempty"`
-	TokenSecret  string   `json:"token_secret,omitempty"`
-	Username     string   `json:"username,omitempty"`
-	APIKey       string   `json:"api_key,omitempty"`
-	Token        string   `json:"token,omitempty"`
-	Org          string   `json:"org,omitempty"`
-	AccessToken  string   `json:"access_token,omitempty"`
-	RefreshToken string   `json:"refresh_token,omitempty"`
-	ExpiresAt    string   `json:"expires_at,omitempty"`
-	AccountEmail string   `json:"account_email,omitempty"`
-	ProjectID    string   `json:"project_id,omitempty"`
-	Region       string   `json:"region,omitempty"`
-	EligibleGPUs []string `json:"eligible_gpus,omitempty"`
+	ID                  string   `json:"id"`
+	Label               string   `json:"label"`
+	Tier                string   `json:"tier"`
+	Enabled             bool     `json:"enabled"`
+	TokenID             string   `json:"token_id,omitempty"`
+	TokenSecret         string   `json:"token_secret,omitempty"`
+	Username            string   `json:"username,omitempty"`
+	APIKey              string   `json:"api_key,omitempty"`
+	Token               string   `json:"token,omitempty"`
+	Org                 string   `json:"org,omitempty"`
+	AccessToken         string   `json:"access_token,omitempty"`
+	RefreshToken        string   `json:"refresh_token,omitempty"`
+	ExpiresAt           string   `json:"expires_at,omitempty"`
+	AccountEmail        string   `json:"account_email,omitempty"`
+	ProjectID           string   `json:"project_id,omitempty"`
+	Region              string   `json:"region,omitempty"`
+	EligibleGPUs        []string `json:"eligible_gpus,omitempty"`
+	ComputeUnitsBalance *float64 `json:"compute_units_balance,omitempty"`
+	SubscriptionTier    string   `json:"subscription_tier,omitempty"`
+	BalanceCheckedAt    int64    `json:"balance_checked_at,omitempty"`
 }
 
 // DeploymentAccountSummary is the secret-free view sent to the frontend.
 type DeploymentAccountSummary struct {
-	ID             string   `json:"id"`
-	Index          int      `json:"index"`
-	Label          string   `json:"label"`
-	Tier           string   `json:"tier"`
-	Enabled        bool     `json:"enabled"`
-	Configured     bool     `json:"configured"`
-	Email          string   `json:"email,omitempty"`
-	Username       string   `json:"username,omitempty"`
-	Org            string   `json:"org,omitempty"`
-	ProjectID      string   `json:"project_id,omitempty"`
-	Region         string   `json:"region,omitempty"`
-	EligibleGPUs   []string `json:"eligible_gpus,omitempty"`
-	HasTokenID     bool     `json:"has_token_id,omitempty"`
-	HasTokenSecret bool     `json:"has_token_secret,omitempty"`
-	HasAPIKey      bool     `json:"has_api_key,omitempty"`
-	HasToken       bool     `json:"has_token,omitempty"`
+	ID                  string   `json:"id"`
+	Index               int      `json:"index"`
+	Label               string   `json:"label"`
+	Tier                string   `json:"tier"`
+	Enabled             bool     `json:"enabled"`
+	Configured          bool     `json:"configured"`
+	Email               string   `json:"email,omitempty"`
+	Username            string   `json:"username,omitempty"`
+	Org                 string   `json:"org,omitempty"`
+	ProjectID           string   `json:"project_id,omitempty"`
+	Region              string   `json:"region,omitempty"`
+	EligibleGPUs        []string `json:"eligible_gpus,omitempty"`
+	ComputeUnitsBalance *float64 `json:"compute_units_balance,omitempty"`
+	SubscriptionTier    string   `json:"subscription_tier,omitempty"`
+	BalanceCheckedAt    int64    `json:"balance_checked_at,omitempty"`
+	HasTokenID          bool     `json:"has_token_id,omitempty"`
+	HasTokenSecret      bool     `json:"has_token_secret,omitempty"`
+	HasAPIKey           bool     `json:"has_api_key,omitempty"`
+	HasToken            bool     `json:"has_token,omitempty"`
 }
 
 var deploymentAccountsMu sync.Mutex
@@ -222,6 +230,16 @@ func SaveProviderAccounts(provider string, incoming []DeploymentAccount) error {
 			if len(acc.EligibleGPUs) == 0 {
 				acc.EligibleGPUs = prev.EligibleGPUs
 			}
+			if acc.ComputeUnitsBalance == nil && prev.ComputeUnitsBalance != nil {
+				bal := *prev.ComputeUnitsBalance
+				acc.ComputeUnitsBalance = &bal
+			}
+			if acc.SubscriptionTier == "" {
+				acc.SubscriptionTier = prev.SubscriptionTier
+			}
+			if acc.BalanceCheckedAt == 0 {
+				acc.BalanceCheckedAt = prev.BalanceCheckedAt
+			}
 		}
 		cleaned = append(cleaned, acc)
 	}
@@ -294,28 +312,35 @@ func SummarizeProviderAccounts(provider string) []DeploymentAccountSummary {
 	out := make([]DeploymentAccountSummary, 0, len(accounts))
 	for i, acc := range accounts {
 		out = append(out, DeploymentAccountSummary{
-			ID:             acc.ID,
-			Index:          i + 1,
-			Label:          acc.Label,
-			Tier:           acc.Tier,
-			Enabled:        acc.Enabled,
-			Configured:     isAccountConfigured(provider, acc),
-			Email:          acc.AccountEmail,
-			Username:       acc.Username,
-			Org:            acc.Org,
-			ProjectID:      acc.ProjectID,
-			Region:         acc.Region,
-			EligibleGPUs:   acc.EligibleGPUs,
-			HasTokenID:     strings.TrimSpace(acc.TokenID) != "",
-			HasTokenSecret: strings.TrimSpace(acc.TokenSecret) != "",
-			HasAPIKey:      strings.TrimSpace(acc.APIKey) != "",
-			HasToken:       strings.TrimSpace(acc.Token) != "",
+			ID:                  acc.ID,
+			Index:               i + 1,
+			Label:               acc.Label,
+			Tier:                acc.Tier,
+			Enabled:             acc.Enabled,
+			Configured:          isAccountConfigured(provider, acc),
+			Email:               acc.AccountEmail,
+			Username:            acc.Username,
+			Org:                 acc.Org,
+			ProjectID:           acc.ProjectID,
+			Region:              acc.Region,
+			EligibleGPUs:        acc.EligibleGPUs,
+			ComputeUnitsBalance: acc.ComputeUnitsBalance,
+			SubscriptionTier:    acc.SubscriptionTier,
+			BalanceCheckedAt:    acc.BalanceCheckedAt,
+			HasTokenID:          strings.TrimSpace(acc.TokenID) != "",
+			HasTokenSecret:      strings.TrimSpace(acc.TokenSecret) != "",
+			HasAPIKey:           strings.TrimSpace(acc.APIKey) != "",
+			HasToken:            strings.TrimSpace(acc.Token) != "",
 		})
 	}
 	return out
 }
 
 func GetAllDeploymentAccounts(c *gin.Context) {
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
+	defer cancel()
+	refreshColabAccountBalances(ctx, "", false)
+
 	providers := []string{"modal", "colab", "kaggle", "huggingface", "runpod", "hostinger", "ionet"}
 	result := make(map[string][]DeploymentAccountSummary, len(providers))
 	for _, p := range providers {

@@ -493,6 +493,7 @@ func GetSiteStatsChannelNames(ids []int) (map[int]string, error) {
 type SiteStatsGlobalCounters struct {
 	TotalUsers        int64 `json:"total_users"`
 	ActiveUsers       int64 `json:"active_users"`
+	ActiveOnlineUsers int64 `json:"active_online_users"`
 	TotalChannels     int64 `json:"total_channels"`
 	ActiveChannels    int64 `json:"active_channels"`
 	TotalApiTokens    int64 `json:"total_api_tokens"`

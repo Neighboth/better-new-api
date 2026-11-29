@@ -656,7 +656,14 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 	}
 	if err != nil {
 		logger.LogError(c, "do request failed: "+err.Error())
-		return nil, types.NewError(err, types.ErrorCodeDoRequestFailed, types.ErrOptionWithHideErrMsg("upstream error: do request failed"))
+		sanitized := regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)([^/@\s]+)@`).ReplaceAllString(strings.TrimSpace(err.Error()), "${1}***@")
+		if len(sanitized) > 360 {
+			sanitized = sanitized[:360] + "..."
+		}
+		if sanitized == "" {
+			sanitized = "network or proxy connection failed"
+		}
+		return nil, types.NewError(err, types.ErrorCodeDoRequestFailed, types.ErrOptionWithHideErrMsg("upstream request failed: "+sanitized))
 	}
 	if resp == nil {
 		return nil, errors.New("resp is nil")

@@ -61,6 +61,7 @@ func SetApiRouter(router *gin.Engine) {
 		apiRouter.GET("/captcha/altcha", middleware.CriticalRateLimit(), middleware.DisableCache(), controller.GetAltchaChallenge)
 		apiRouter.GET("/legal", controller.GetLegalContent)
 		apiRouter.POST("/public/utm/track", anonymousRequestBodyLimit, controller.PublicTrackUTMCampaign)
+		apiRouter.POST("/public/heartbeat", anonymousRequestBodyLimit, middleware.TryUserAuth(), controller.PublicHeartbeat)
 		apiRouter.GET("/public/subscription/plans", controller.GetPublicSubscriptionPlans)
 
 		// Public blog (read) + member interactions + admin management
@@ -645,6 +646,7 @@ func SetApiRouter(router *gin.Engine) {
 			deploymentsRoute.POST("/hostinger/test-connection", controller.TestHostingerConnection)
 			deploymentsRoute.POST("/runpod/test-connection", controller.TestRunPodConnection)
 			deploymentsRoute.POST("/colab/test-connection", controller.TestColabConnection)
+			deploymentsRoute.POST("/colab/refresh-balance", controller.RefreshColabBalance)
 			deploymentsRoute.POST("/colab/oauth/start", controller.StartColabOAuth)
 			deploymentsRoute.POST("/colab/oauth/exchange", controller.ExchangeColabOAuth)
 			deploymentsRoute.POST("/colab/oauth/disconnect", controller.DisconnectColabOAuth)

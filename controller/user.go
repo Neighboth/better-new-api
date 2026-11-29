@@ -1975,9 +1975,38 @@ func GetUserBalancePackages(c *gin.Context) {
 func UserHeartbeat(c *gin.Context) {
 	userId := c.GetInt("id")
 	role := c.GetInt("role")
+	if userId > 0 {
+		service.RecordOnlinePresence(fmt.Sprintf("user:%d", userId))
+	}
 	if role >= common.RoleAdminUser && userId > 0 {
 		model.RecordAdminActivity(userId)
 	}
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+	})
+}
+
+func PublicHeartbeat(c *gin.Context) {
+	if userId := c.GetInt("id"); userId > 0 {
+		service.RecordOnlinePresence(fmt.Sprintf("user:%d", userId))
+		if c.GetInt("role") >= common.RoleAdminUser {
+			model.RecordAdminActivity(userId)
+		}
+		c.JSON(http.StatusOK, gin.H{"success": true})
+		return
+	}
+	var req struct {
+		VisitorID string `json:"visitor_id"`
+	}
+	_ = common.DecodeJson(c.Request.Body, &req)
+	vid := strings.TrimSpace(req.VisitorID)
+	if len(vid) > 64 {
+		vid = vid[:64]
+	}
+	if vid == "" {
+		vid = fmt.Sprintf("%s|%s", strings.TrimSpace(c.ClientIP()), strings.TrimSpace(c.GetHeader("User-Agent")))
+	}
+	service.RecordOnlinePresence("guest:" + vid)
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 	})

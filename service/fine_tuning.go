@@ -996,7 +996,7 @@ func EstimateFineTuningDurationRealistic(in FineTuningEstimateInput) int64 {
 	estTokensPerEpoch := math.Max(tokensFromBytes, tokensFromSamples)
 
 	// Setup/download/model load + pip dependency install + runtime boot time scales with weight size (GB)
-	setupSec := 115.0 + modelGB*22.0
+	setupSec := 115.0 + modelGB*28.0
 	if method == "qlora" {
 		setupSec += 35.0 // bitsandbytes install + 4-bit quantization pass
 	}
@@ -1004,13 +1004,19 @@ func EstimateFineTuningDurationRealistic(in FineTuningEstimateInput) int64 {
 		setupSec = 21600.0
 	}
 
-	// Memory spill penalty when required VRAM exceeds selected accelerator capacity
+	// Memory spill penalty when required VRAM exceeds selected accelerator capacity.
+	// Full fine-tuning requires weights + gradients + FP32 optimizer states; offloading to host RAM
+	// degrades throughput super-linearly over PCIe.
 	compat := CheckFineTuningHardwareCompat(in)
 	spillPenalty := 1.0
 	if !compat.Compatible && compat.AvailableVRAMGB > 0 && compat.RequiredVRAMGB > compat.AvailableVRAMGB {
 		ratio := compat.RequiredVRAMGB / compat.AvailableVRAMGB
 		if ratio > 1.0 {
-			spillPenalty = math.Min(12.0, math.Pow(ratio, 0.85))
+			if method == "full" {
+				spillPenalty = math.Min(24.0, math.Pow(ratio, 2.2))
+			} else {
+				spillPenalty = math.Min(16.0, math.Pow(ratio, 1.35))
+			}
 		}
 	}
 
@@ -1027,7 +1033,7 @@ func EstimateFineTuningDurationRealistic(in FineTuningEstimateInput) int64 {
 	perStepSec := (0.85 + 0.42*modelB) * methodFactor * taskFactor / math.Sqrt(speed)
 	if method == "full" {
 		// Full fine-tuning updates all model parameters + FP32 optimizer states every step
-		perStepSec += (modelGB * 0.55 * spillPenalty) / math.Max(0.5, speed)
+		perStepSec += (modelGB * 0.95 * spillPenalty) / math.Max(0.5, speed)
 	}
 	stepOverheadPerEpoch := stepsPerEpoch * perStepSec
 
@@ -1035,9 +1041,9 @@ func EstimateFineTuningDurationRealistic(in FineTuningEstimateInput) int64 {
 	checkpointPerEpochSec := 18.0 + modelB*1.2
 	exportSec := 45.0 + modelB*4.0
 	if method == "full" {
-		// Full fine-tuning writes & packages full model weights every epoch + final .zip archive
-		checkpointPerEpochSec = 30.0 + modelGB*8.5
-		exportSec = 55.0 + modelGB*16.0
+		// Full fine-tuning serializes & uploads full multi-GB weights per epoch + final .zip archive
+		checkpointPerEpochSec = 45.0 + modelGB*28.0
+		exportSec = 120.0 + modelGB*85.0
 	}
 	if exportSec > 18000.0 {
 		exportSec = 18000.0

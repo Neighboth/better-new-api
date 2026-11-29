@@ -1358,7 +1358,7 @@ function estimateDurationSeconds(params: {
 
   const setupSec = Math.min(
     21600,
-    115 + modelGB * 22 + (method === 'qlora' ? 35 : 0)
+    115 + modelGB * 28 + (method === 'qlora' ? 35 : 0)
   )
 
   const compat = checkHardwareCompat(params)
@@ -1370,7 +1370,10 @@ function estimateDurationSeconds(params: {
   ) {
     const ratio = compat.requiredVRAMGB / compat.availableVRAMGB
     if (ratio > 1) {
-      spillPenalty = Math.min(12.0, Math.pow(ratio, 0.85))
+      spillPenalty =
+        method === 'full'
+          ? Math.min(24.0, Math.pow(ratio, 2.2))
+          : Math.min(16.0, Math.pow(ratio, 1.35))
     }
   }
 
@@ -1386,15 +1389,15 @@ function estimateDurationSeconds(params: {
   let perStepSec =
     ((0.85 + 0.42 * modelB) * effMethodFactor * taskFactor) / Math.sqrt(speed)
   if (method === 'full') {
-    perStepSec += (modelGB * 0.55 * spillPenalty) / Math.max(0.5, speed)
+    perStepSec += (modelGB * 0.95 * spillPenalty) / Math.max(0.5, speed)
   }
   const stepOverheadPerEpoch = stepsPerEpoch * perStepSec
 
   const checkpointPerEpochSec =
-    method === 'full' ? 30 + modelGB * 8.5 : 18 + modelB * 1.2
+    method === 'full' ? 45 + modelGB * 28 : 18 + modelB * 1.2
   const exportSec = Math.min(
     18000,
-    method === 'full' ? 55 + modelGB * 16 : 45 + modelB * 4
+    method === 'full' ? 120 + modelGB * 85 : 45 + modelB * 4
   )
 
   const total = Math.round(
