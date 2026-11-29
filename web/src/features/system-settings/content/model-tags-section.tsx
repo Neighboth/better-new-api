@@ -1,4 +1,4 @@
-import { Plus, Save, Trash2 } from 'lucide-react'
+import { Globe, Plus, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -10,12 +10,18 @@ import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import {
   BUILTIN_MODEL_TAGS,
+  CONTENT_LOCALE_LABELS,
+  SUPPORTED_CONTENT_LOCALES,
+  normalizeContentLocale,
   parseModelTagsConfig,
+  type ContentLocale,
   type CustomModelTag,
   type ModelTagsConfig,
 } from '@/lib/console-content-config'
+import { cn } from '@/lib/utils'
 
 import { SettingsSwitchField } from '../components/settings-form-layout'
+import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOption } from '../hooks/use-update-option'
 
@@ -25,33 +31,24 @@ interface ModelTagsSectionProps {
 }
 
 export function ModelTagsSection({ enabled, config }: ModelTagsSectionProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const updateOption = useUpdateOption()
   const parsed = useMemo(() => parseModelTagsConfig(config), [config])
   const [draftEnabled, setDraftEnabled] = useState<boolean | null>(null)
   const [draftConfig, setDraftConfig] = useState<ModelTagsConfig | null>(null)
+  const [activeLocale, setActiveLocale] = useState<ContentLocale>(() =>
+    normalizeContentLocale(i18n.language)
+  )
   const [newTag, setNewTag] = useState('')
   const [newDesc, setNewDesc] = useState('')
 
   const isEnabled = draftEnabled ?? enabled
   const current = draftConfig ?? parsed
-  const hasUnsaved = draftConfig !== null
+  const hasUnsaved =
+    draftConfig !== null || (draftEnabled !== null && draftEnabled !== enabled)
 
   const updateDraft = (updater: (prev: ModelTagsConfig) => ModelTagsConfig) => {
     setDraftConfig((prev) => updater(prev ?? parsed))
-  }
-
-  const handleToggleBox = async (checked: boolean) => {
-    try {
-      await updateOption.mutateAsync({
-        key: 'console_setting.model_tags_box_enabled',
-        value: checked,
-      })
-      setDraftEnabled(checked)
-      toast.success(t('Setting saved'))
-    } catch {
-      toast.error(t('Failed to save setting'))
-    }
   }
 
   const handleToggleBuiltin = (tag: string, checked: boolean) => {
@@ -69,13 +66,68 @@ export function ModelTagsSection({ enabled, config }: ModelTagsSectionProps) {
     })
   }
 
+  const getBuiltinDescription = (tag: string): string => {
+    const map = current.builtin_descriptions_i18n[tag]
+    if (map && typeof map[activeLocale] === 'string') {
+      return map[activeLocale]
+    }
+    if (activeLocale === 'en') {
+      return current.builtin_descriptions[tag] ?? ''
+    }
+    return ''
+  }
+
   const handleBuiltinDescriptionChange = (tag: string, description: string) => {
+    updateDraft((prev) => {
+      const existingTagMap = { ...(prev.builtin_descriptions_i18n[tag] ?? {}) }
+      if (description.trim()) {
+        existingTagMap[activeLocale] = description
+      } else {
+        delete existingTagMap[activeLocale]
+      }
+      const nextFallback = { ...prev.builtin_descriptions }
+      if (activeLocale === 'en') {
+        nextFallback[tag] = description
+      }
+      return {
+        ...prev,
+        builtin_descriptions: nextFallback,
+        builtin_descriptions_i18n: {
+          ...prev.builtin_descriptions_i18n,
+          [tag]: existingTagMap,
+        },
+      }
+    })
+  }
+
+  const getCustomDescription = (item: CustomModelTag): string => {
+    const map = item.descriptions_i18n
+    if (map && typeof map[activeLocale] === 'string') {
+      return map[activeLocale]
+    }
+    if (activeLocale === 'en') {
+      return item.description ?? ''
+    }
+    return ''
+  }
+
+  const handleCustomDescriptionChange = (id: string, description: string) => {
     updateDraft((prev) => ({
       ...prev,
-      builtin_descriptions: {
-        ...prev.builtin_descriptions,
-        [tag]: description,
-      },
+      custom_tags: prev.custom_tags.map((item) => {
+        if (item.id !== id) return item
+        const nextMap = { ...(item.descriptions_i18n ?? {}) }
+        if (description.trim()) {
+          nextMap[activeLocale] = description
+        } else {
+          delete nextMap[activeLocale]
+        }
+        return {
+          ...item,
+          description: activeLocale === 'en' ? description : item.description,
+          descriptions_i18n: nextMap,
+        }
+      }),
     }))
   }
 
@@ -88,10 +140,12 @@ export function ModelTagsSection({ enabled, config }: ModelTagsSectionProps) {
     const normalizedTag = cleanedTag.startsWith(':')
       ? cleanedTag
       : `:${cleanedTag}`
+    const trimmedDesc = newDesc.trim()
     const item: CustomModelTag = {
       id: `custom-${Date.now()}`,
       tag: normalizedTag,
-      description: newDesc.trim(),
+      description: activeLocale === 'en' ? trimmedDesc : '',
+      descriptions_i18n: trimmedDesc ? { [activeLocale]: trimmedDesc } : {},
       enabled: true,
     }
     updateDraft((prev) => ({
@@ -121,12 +175,21 @@ export function ModelTagsSection({ enabled, config }: ModelTagsSectionProps) {
     }))
   }
 
-  const handleSaveConfig = async () => {
+  const handleSave = async () => {
     try {
-      await updateOption.mutateAsync({
-        key: 'console_setting.model_tags_config',
-        value: JSON.stringify(current),
-      })
+      if (draftEnabled !== null && draftEnabled !== enabled) {
+        await updateOption.mutateAsync({
+          key: 'console_setting.model_tags_box_enabled',
+          value: isEnabled,
+        })
+      }
+      if (draftConfig !== null) {
+        await updateOption.mutateAsync({
+          key: 'console_setting.model_tags_config',
+          value: JSON.stringify(current),
+        })
+      }
+      setDraftEnabled(null)
       setDraftConfig(null)
       toast.success(t('Setting saved'))
     } catch {
@@ -136,33 +199,48 @@ export function ModelTagsSection({ enabled, config }: ModelTagsSectionProps) {
 
   return (
     <div className='space-y-6'>
-      <SettingsSection
-        title={t('Model Tags Box')}
-        description={t(
-          'Configure the Model Suffix Tags box shown on the Overview dashboard. Built-in :online automatically hides when web search is disabled.'
-        )}
-        actions={
-          <Button
-            size='sm'
-            onClick={handleSaveConfig}
-            disabled={!hasUnsaved || updateOption.isPending}
-          >
-            <Save className='mr-1.5 size-4' />
-            {t('Save')}
-          </Button>
-        }
-      >
+      <SettingsSection title={t('Model Tags Box')}>
+        <SettingsPageFormActions
+          onSave={handleSave}
+          isSaving={updateOption.isPending}
+          isSaveDisabled={!hasUnsaved}
+        />
+
         <SettingsSwitchField
           label={t('Enable Model Tags Box')}
           description={t(
             'Display available model suffix tags and descriptions on the user Overview dashboard.'
           )}
           checked={isEnabled}
-          onCheckedChange={handleToggleBox}
+          onCheckedChange={(checked) => setDraftEnabled(checked)}
           disabled={updateOption.isPending}
         />
 
-        <div className='space-y-3 pt-2'>
+        <div className='bg-muted/30 flex flex-wrap items-center gap-2 rounded-xl border p-2.5'>
+          <span className='text-muted-foreground inline-flex items-center gap-1.5 px-1.5 text-xs font-medium'>
+            <Globe className='size-3.5' />
+            {t('Editing language')}:
+          </span>
+          <div className='flex flex-wrap items-center gap-1'>
+            {SUPPORTED_CONTENT_LOCALES.map((loc) => (
+              <button
+                key={loc}
+                type='button'
+                onClick={() => setActiveLocale(loc)}
+                className={cn(
+                  'cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
+                  activeLocale === loc
+                    ? 'bg-primary text-primary-foreground shadow-xs'
+                    : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+                )}
+              >
+                {CONTENT_LOCALE_LABELS[loc]}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className='space-y-3 pt-1'>
           <Label className='text-sm font-medium'>{t('Built-in tags')}</Label>
           <div className='space-y-2.5'>
             {BUILTIN_MODEL_TAGS.map((spec) => {
@@ -172,14 +250,14 @@ export function ModelTagsSection({ enabled, config }: ModelTagsSectionProps) {
                   key={spec.tag}
                   className='bg-muted/25 flex flex-col gap-2.5 rounded-xl border p-3.5 sm:flex-row sm:items-center'
                 >
-                  <div className='flex items-center gap-2.5 sm:w-44 shrink-0'>
+                  <div className='flex shrink-0 items-center gap-2.5 sm:w-44'>
                     <Switch
                       checked={enabledTag}
                       onCheckedChange={(checked) =>
                         handleToggleBuiltin(spec.tag, checked)
                       }
                     />
-                    <span className='bg-primary/10 text-primary rounded-md px-2 py-0.5 font-mono text-xs font-semibold'>
+                    <span className='rounded-md bg-red-600 px-2 py-0.5 font-mono text-xs font-semibold text-white dark:bg-red-500'>
                       {spec.tag}
                     </span>
                     {spec.requiresWebSearch && (
@@ -189,11 +267,11 @@ export function ModelTagsSection({ enabled, config }: ModelTagsSectionProps) {
                     )}
                   </div>
                   <Input
-                    value={current.builtin_descriptions[spec.tag] ?? ''}
+                    value={getBuiltinDescription(spec.tag)}
                     onChange={(e) =>
                       handleBuiltinDescriptionChange(spec.tag, e.target.value)
                     }
-                    placeholder={t(spec.defaultDescriptionKey)}
+                    placeholder={`${CONTENT_LOCALE_LABELS[activeLocale]}: ${t(spec.defaultDescriptionKey)}`}
                     className='flex-1'
                   />
                 </div>
@@ -202,7 +280,7 @@ export function ModelTagsSection({ enabled, config }: ModelTagsSectionProps) {
           </div>
         </div>
 
-        <div className='space-y-3 pt-3'>
+        <div className='space-y-3 pt-2'>
           <Label className='text-sm font-medium'>{t('Custom tags')}</Label>
           {current.custom_tags.length > 0 && (
             <div className='space-y-2.5'>
@@ -211,7 +289,7 @@ export function ModelTagsSection({ enabled, config }: ModelTagsSectionProps) {
                   key={item.id}
                   className='bg-muted/25 flex flex-col gap-2.5 rounded-xl border p-3.5 sm:flex-row sm:items-center'
                 >
-                  <div className='flex items-center gap-2.5 sm:w-44 shrink-0'>
+                  <div className='flex shrink-0 items-center gap-2.5 sm:w-44'>
                     <Switch
                       checked={item.enabled}
                       onCheckedChange={(checked) =>
@@ -227,13 +305,11 @@ export function ModelTagsSection({ enabled, config }: ModelTagsSectionProps) {
                     />
                   </div>
                   <Input
-                    value={item.description}
+                    value={getCustomDescription(item)}
                     onChange={(e) =>
-                      handleUpdateCustomTag(item.id, {
-                        description: e.target.value,
-                      })
+                      handleCustomDescriptionChange(item.id, e.target.value)
                     }
-                    placeholder={t('Description')}
+                    placeholder={`${CONTENT_LOCALE_LABELS[activeLocale]}: ${t('Description')}`}
                     className='flex-1'
                   />
                   <Button
@@ -261,7 +337,7 @@ export function ModelTagsSection({ enabled, config }: ModelTagsSectionProps) {
             <Input
               value={newDesc}
               onChange={(e) => setNewDesc(e.target.value)}
-              placeholder={t('Describe what this model tag does')}
+              placeholder={`${CONTENT_LOCALE_LABELS[activeLocale]}: ${t('Describe what this model tag does')}`}
             />
             <Button type='button' variant='outline' onClick={handleAddCustomTag}>
               <Plus className='mr-1.5 size-4' />

@@ -1,10 +1,9 @@
 import { useQuery } from '@tanstack/react-query'
-import { Check, Save } from 'lucide-react'
+import { Check, Globe } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
-import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
@@ -18,11 +17,17 @@ import {
 import { Textarea } from '@/components/ui/textarea'
 import { api } from '@/lib/api'
 import {
+  CONTENT_LOCALE_LABELS,
+  SUPPORTED_CONTENT_LOCALES,
+  normalizeContentLocale,
   parsePricingPageConfig,
+  type ContentLocale,
   type PricingPageConfig,
 } from '@/lib/console-content-config'
+import { cn } from '@/lib/utils'
 
 import { SettingsSwitchField } from '../components/settings-form-layout'
+import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOption } from '../hooks/use-update-option'
 
@@ -43,14 +48,34 @@ interface PricingPageSectionProps {
   config: string
 }
 
+function splitCleanLines(raw: string): string[] {
+  return raw
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+}
+
 export function PricingPageSection({ config }: PricingPageSectionProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const updateOption = useUpdateOption()
   const parsed = useMemo(() => parsePricingPageConfig(config), [config])
   const [draft, setDraft] = useState<PricingPageConfig | null>(null)
+  const [activeLocale, setActiveLocale] = useState<ContentLocale>(() =>
+    normalizeContentLocale(i18n.language)
+  )
+  // Raw textarea text buffers keep trailing newlines & blank lines intact while typing (fixes Enter key)
+  const [freeFeaturesText, setFreeFeaturesText] = useState<
+    Record<string, string>
+  >({})
+  const [planFeaturesText, setPlanFeaturesText] = useState<
+    Record<string, string>
+  >({})
 
   const current = draft ?? parsed
-  const hasUnsaved = draft !== null
+  const hasUnsaved =
+    draft !== null ||
+    Object.keys(freeFeaturesText).length > 0 ||
+    Object.keys(planFeaturesText).length > 0
 
   const plansQuery = useQuery({
     queryKey: ['admin-subscription-plans-pricing-config'],
@@ -81,13 +106,125 @@ export function PricingPageSection({ config }: PricingPageSectionProps) {
     setDraft((prev) => updater(prev ?? parsed))
   }
 
+  const getLocaleText = (
+    i18nMap: Record<string, string>,
+    fallback: string
+  ): string => {
+    if (typeof i18nMap[activeLocale] === 'string') {
+      return i18nMap[activeLocale]
+    }
+    return activeLocale === 'en' ? fallback : ''
+  }
+
+  const setLocaleTextField = (
+    field:
+      | 'headline'
+      | 'subtitle'
+      | 'free_plan_title'
+      | 'free_plan_subtitle'
+      | 'free_plan_cta',
+    value: string
+  ) => {
+    const i18nField = `${field}_i18n` as const
+    updateDraft((prev) => {
+      const nextMap = { ...prev[i18nField] }
+      if (value.trim()) {
+        nextMap[activeLocale] = value
+      } else {
+        delete nextMap[activeLocale]
+      }
+      return {
+        ...prev,
+        [field]: activeLocale === 'en' ? value : prev[field],
+        [i18nField]: nextMap,
+      }
+    })
+  }
+
+  const getFreeFeaturesValue = (): string => {
+    if (typeof freeFeaturesText[activeLocale] === 'string') {
+      return freeFeaturesText[activeLocale]
+    }
+    const existing = current.free_plan_features_i18n[activeLocale]
+    if (Array.isArray(existing) && existing.length > 0) {
+      return existing.join('\n')
+    }
+    if (activeLocale === 'en') {
+      return current.free_plan_features.join('\n')
+    }
+    return ''
+  }
+
+  const getPlanFeaturesValue = (planId: number): string => {
+    const bufKey = `${planId}:${activeLocale}`
+    if (typeof planFeaturesText[bufKey] === 'string') {
+      return planFeaturesText[bufKey]
+    }
+    const existing = current.plan_features_i18n[String(planId)]?.[activeLocale]
+    if (Array.isArray(existing) && existing.length > 0) {
+      return existing.join('\n')
+    }
+    if (activeLocale === 'en') {
+      return (current.plan_features[String(planId)] ?? []).join('\n')
+    }
+    return ''
+  }
+
   const handleSave = async () => {
     try {
+      // Materialize all raw textarea drafts cleanly on save
+      const nextConfig: PricingPageConfig = {
+        ...current,
+        free_plan_features_i18n: { ...current.free_plan_features_i18n },
+        plan_features: { ...current.plan_features },
+        plan_features_i18n: { ...current.plan_features_i18n },
+      }
+
+      for (const [loc, rawText] of Object.entries(freeFeaturesText)) {
+        const lines = splitCleanLines(rawText)
+        if (lines.length > 0) {
+          nextConfig.free_plan_features_i18n[loc] = lines
+        } else {
+          delete nextConfig.free_plan_features_i18n[loc]
+        }
+        if (loc === 'en') {
+          nextConfig.free_plan_features = lines
+        }
+      }
+
+      for (const [bufKey, rawText] of Object.entries(planFeaturesText)) {
+        const sepIdx = bufKey.indexOf(':')
+        if (sepIdx <= 0) continue
+        const planIdKey = bufKey.slice(0, sepIdx)
+        const loc = bufKey.slice(sepIdx + 1)
+        const lines = splitCleanLines(rawText)
+        const perPlanMap = { ...(nextConfig.plan_features_i18n[planIdKey] ?? {}) }
+        if (lines.length > 0) {
+          perPlanMap[loc] = lines
+        } else {
+          delete perPlanMap[loc]
+        }
+        if (Object.keys(perPlanMap).length > 0) {
+          nextConfig.plan_features_i18n[planIdKey] = perPlanMap
+        } else {
+          delete nextConfig.plan_features_i18n[planIdKey]
+        }
+        if (loc === 'en') {
+          if (lines.length > 0) {
+            nextConfig.plan_features[planIdKey] = lines
+          } else {
+            delete nextConfig.plan_features[planIdKey]
+          }
+        }
+      }
+
       await updateOption.mutateAsync({
         key: 'console_setting.pricing_page_config',
-        value: JSON.stringify(current),
+        value: JSON.stringify(nextConfig),
       })
       setDraft(null)
+      setFreeFeaturesText({})
+      setPlanFeaturesText({})
       toast.success(t('Setting saved'))
     } catch {
       toast.error(t('Failed to save setting'))
@@ -96,31 +233,44 @@ export function PricingPageSection({ config }: PricingPageSectionProps) {
 
   return (
     <div className='space-y-6'>
-      <SettingsSection
-        title={t('Subscriptions Pricing Page')}
-        description={t(
-          'Customize the public /plans page, optional Free Plan card, and per-plan feature checkmarks shown on both /plans and Wallet.'
-        )}
-        actions={
-          <Button
-            size='sm'
-            onClick={handleSave}
-            disabled={!hasUnsaved || updateOption.isPending}
-          >
-            <Save className='mr-1.5 size-4' />
-            {t('Save')}
-          </Button>
-        }
-      >
+      <SettingsSection title={t('Subscriptions Pricing Page')}>
+        <SettingsPageFormActions
+          onSave={handleSave}
+          isSaving={updateOption.isPending}
+          isSaveDisabled={!hasUnsaved}
+        />
+
+        <div className='bg-muted/30 flex flex-wrap items-center gap-2 rounded-xl border p-2.5'>
+          <span className='text-muted-foreground inline-flex items-center gap-1.5 px-1.5 text-xs font-medium'>
+            <Globe className='size-3.5' />
+            {t('Editing language')}:
+          </span>
+          <div className='flex flex-wrap items-center gap-1'>
+            {SUPPORTED_CONTENT_LOCALES.map((loc) => (
+              <button
+                key={loc}
+                type='button'
+                onClick={() => setActiveLocale(loc)}
+                className={cn(
+                  'cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
+                  activeLocale === loc
+                    ? 'bg-primary text-primary-foreground shadow-xs'
+                    : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+                )}
+              >
+                {CONTENT_LOCALE_LABELS[loc]}
+              </button>
+            ))}
+          </div>
+        </div>
+
         <div className='grid grid-cols-1 gap-4 sm:grid-cols-2'>
           <div className='space-y-1.5'>
             <Label>{t('Page headline')}</Label>
             <Input
-              value={current.headline}
-              onChange={(e) =>
-                updateDraft((prev) => ({ ...prev, headline: e.target.value }))
-              }
-              placeholder={t('Simple, transparent pricing')}
+              value={getLocaleText(current.headline_i18n, current.headline)}
+              onChange={(e) => setLocaleTextField('headline', e.target.value)}
+              placeholder={`${CONTENT_LOCALE_LABELS[activeLocale]}: ${t('Choose your pricing plan')}`}
             />
           </div>
           <div className='space-y-1.5'>
@@ -138,12 +288,12 @@ export function PricingPageSection({ config }: PricingPageSectionProps) {
               }
             >
               <SelectTrigger>
-                <SelectValue placeholder={t('Automatic (first plan)')} />
+                <SelectValue placeholder={t('Automatic (middle plan)')} />
               </SelectTrigger>
               <SelectContent>
                 <SelectGroup>
                   <SelectItem value='auto'>
-                    {t('Automatic (first plan)')}
+                    {t('Automatic (middle plan)')}
                   </SelectItem>
                   {plans.map((p) => (
                     <SelectItem key={p.id} value={String(p.id)}>
@@ -159,13 +309,9 @@ export function PricingPageSection({ config }: PricingPageSectionProps) {
         <div className='space-y-1.5'>
           <Label>{t('Page subtitle')}</Label>
           <Input
-            value={current.subtitle}
-            onChange={(e) =>
-              updateDraft((prev) => ({ ...prev, subtitle: e.target.value }))
-            }
-            placeholder={t(
-              'Choose the plan that fits your API usage and scale anytime.'
-            )}
+            value={getLocaleText(current.subtitle_i18n, current.subtitle)}
+            onChange={(e) => setLocaleTextField('subtitle', e.target.value)}
+            placeholder={`${CONTENT_LOCALE_LABELS[activeLocale]}: ${t('Choose the plan that fits your API usage and scale anytime.')}`}
           />
         </div>
 
@@ -186,14 +332,14 @@ export function PricingPageSection({ config }: PricingPageSectionProps) {
               <div className='space-y-1.5'>
                 <Label>{t('Free plan title')}</Label>
                 <Input
-                  value={current.free_plan_title}
+                  value={getLocaleText(
+                    current.free_plan_title_i18n,
+                    current.free_plan_title
+                  )}
                   onChange={(e) =>
-                    updateDraft((prev) => ({
-                      ...prev,
-                      free_plan_title: e.target.value,
-                    }))
+                    setLocaleTextField('free_plan_title', e.target.value)
                   }
-                  placeholder={t('Free Plan')}
+                  placeholder={`${CONTENT_LOCALE_LABELS[activeLocale]}: ${t('Free Plan')}`}
                 />
               </div>
               <div className='space-y-1.5'>
@@ -212,14 +358,14 @@ export function PricingPageSection({ config }: PricingPageSectionProps) {
               <div className='space-y-1.5'>
                 <Label>{t('Button label')}</Label>
                 <Input
-                  value={current.free_plan_cta}
+                  value={getLocaleText(
+                    current.free_plan_cta_i18n,
+                    current.free_plan_cta
+                  )}
                   onChange={(e) =>
-                    updateDraft((prev) => ({
-                      ...prev,
-                      free_plan_cta: e.target.value,
-                    }))
+                    setLocaleTextField('free_plan_cta', e.target.value)
                   }
-                  placeholder={t('Get Started')}
+                  placeholder={`${CONTENT_LOCALE_LABELS[activeLocale]}: ${t('Get Started')}`}
                 />
               </div>
             </div>
@@ -227,16 +373,14 @@ export function PricingPageSection({ config }: PricingPageSectionProps) {
             <div className='space-y-1.5'>
               <Label>{t('Free plan subtitle')}</Label>
               <Input
-                value={current.free_plan_subtitle}
-                onChange={(e) =>
-                  updateDraft((prev) => ({
-                    ...prev,
-                    free_plan_subtitle: e.target.value,
-                  }))
-                }
-                placeholder={t(
-                  'Get started with pay-as-you-go access and core models.'
+                value={getLocaleText(
+                  current.free_plan_subtitle_i18n,
+                  current.free_plan_subtitle
                 )}
+                onChange={(e) =>
+                  setLocaleTextField('free_plan_subtitle', e.target.value)
+                }
+                placeholder={`${CONTENT_LOCALE_LABELS[activeLocale]}: ${t('Get started with pay-as-you-go access and core models.')}`}
               />
             </div>
 
@@ -244,16 +388,14 @@ export function PricingPageSection({ config }: PricingPageSectionProps) {
               <Label>{t('Free plan features (one per line)')}</Label>
               <Textarea
                 rows={4}
-                value={current.free_plan_features.join('\n')}
-                onChange={(e) =>
-                  updateDraft((prev) => ({
+                value={getFreeFeaturesValue()}
+                onChange={(e) => {
+                  const rawValue = e.target.value
+                  setFreeFeaturesText((prev) => ({
                     ...prev,
-                    free_plan_features: e.target.value
-                      .split('\n')
-                      .map((line) => line.trim())
-                      .filter(Boolean),
+                    [activeLocale]: rawValue,
                   }))
-                }
+                }}
                 placeholder={t(
                   'One feature per line, e.g. Pay-as-you-go API access'
                 )}
@@ -275,7 +417,8 @@ export function PricingPageSection({ config }: PricingPageSectionProps) {
           ) : (
             <div className='space-y-3'>
               {plans.map((p) => {
-                const lines = current.plan_features[String(p.id)] ?? []
+                const rawVal = getPlanFeaturesValue(p.id)
+                const lineCount = splitCleanLines(rawVal).length
                 return (
                   <div
                     key={p.id}
@@ -289,24 +432,19 @@ export function PricingPageSection({ config }: PricingPageSectionProps) {
                         </span>
                       </span>
                       <span className='text-muted-foreground inline-flex items-center gap-1 text-xs'>
-                        <Check className='size-3.5 text-sky-500' />
-                        {lines.length} {t('items')}
+                        <Check className='size-3.5 text-emerald-500' />
+                        {lineCount} {t('items')} ({CONTENT_LOCALE_LABELS[activeLocale]})
                       </span>
                     </div>
                     <Textarea
-                      rows={3}
-                      value={lines.join('\n')}
+                      rows={4}
+                      value={rawVal}
                       onChange={(e) => {
-                        const nextLines = e.target.value
-                          .split('\n')
-                          .map((line) => line.trim())
-                          .filter(Boolean)
-                        updateDraft((prev) => ({
+                        const rawValue = e.target.value
+                        const bufKey = `${p.id}:${activeLocale}`
+                        setPlanFeaturesText((prev) => ({
                           ...prev,
-                          plan_features: {
-                            ...prev.plan_features,
-                            [String(p.id)]: nextLines,
-                          },
+                          [bufKey]: rawValue,
                         }))
                       }}
                       placeholder={t(

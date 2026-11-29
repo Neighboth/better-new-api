@@ -4,6 +4,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Copy,
+  HelpCircle,
   Link2,
   Search,
   Trash2,
@@ -24,6 +25,11 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/components/ui/tooltip'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { api } from '@/lib/api'
 
@@ -292,7 +298,29 @@ export function UtmCampaignsSection() {
                   <TableHead>utm_term</TableHead>
                   <TableHead>utm_content</TableHead>
                   <TableHead className='text-right'>{t('Clicks')}</TableHead>
-                  <TableHead>{t('Last seen')}</TableHead>
+                  <TableHead>
+                    <div className='inline-flex items-center gap-1'>
+                      <span>{t('Last seen')}</span>
+                      <Tooltip>
+                        <TooltipTrigger
+                          render={
+                            <button
+                              type='button'
+                              className='text-muted-foreground hover:text-foreground inline-flex cursor-help items-center'
+                              aria-label={t('What is Last seen?')}
+                            />
+                          }
+                        >
+                          <HelpCircle className='size-3.5' />
+                        </TooltipTrigger>
+                        <TooltipContent className='max-w-xs text-xs leading-relaxed'>
+                          {t(
+                            'Timestamp of the most recent visit recorded with this exact set of UTM parameters. Helps you verify whether a campaign link is still actively driving traffic.'
+                          )}
+                        </TooltipContent>
+                      </Tooltip>
+                    </div>
+                  </TableHead>
                   <TableHead className='w-12' />
                 </TableRow>
               </TableHeader>

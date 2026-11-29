@@ -58,7 +58,8 @@ export function ApiKeysPrimaryButtons() {
       (typeof window !== 'undefined' ? window.location.origin : '')
 
     if (rawDefault) {
-      const normalized = rawDefault.replace(/\/+$/, '')
+      const stripped = rawDefault.replace(/\/+$/, '')
+      const normalized = /\/v1$/i.test(stripped) ? stripped : `${stripped}/v1`
       seen.add(normalized.toLowerCase())
       entries.push({
         key: 'default',

@@ -17,11 +17,21 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
-import { Gauge, HeartPulse, Timer } from 'lucide-react'
-import { useMemo } from 'react'
+import {
+  ChevronLeft,
+  ChevronRight,
+  Gauge,
+  HeartPulse,
+  Search,
+  Timer,
+} from 'lucide-react'
+import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { Dialog } from '@/components/dialog'
+import { Button } from '@/components/ui/button'
 import { IconBadge, type IconBadgeTone } from '@/components/ui/icon-badge'
+import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { getPerfMetricsSummary } from '@/features/performance-metrics/api'
 import {
@@ -36,6 +46,7 @@ import { cn } from '@/lib/utils'
 
 const PERFORMANCE_WINDOW_HOURS = 24
 const TOP_MODEL_LIMIT = 6
+const MODAL_PAGE_SIZE = 12
 
 type WeightedMetric = 'avg_latency_ms' | 'avg_tps' | 'success_rate'
 
@@ -85,6 +96,10 @@ function buildPerformanceSummary(rows: PerfModelSummary[]): PerformanceSummary {
 
 export function PerformanceOverview() {
   const { t } = useTranslation()
+  const [allModelsOpen, setAllModelsOpen] = useState(false)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [page, setPage] = useState(1)
+
   const metricsQuery = useQuery({
     queryKey: ['perf-metrics-summary', PERFORMANCE_WINDOW_HOURS],
     queryFn: () => getPerfMetricsSummary(PERFORMANCE_WINDOW_HOURS),
@@ -98,6 +113,27 @@ export function PerformanceOverview() {
   )
   const summary = useMemo(() => buildPerformanceSummary(models), [models])
   const topModels = useMemo(() => models.slice(0, TOP_MODEL_LIMIT), [models])
+
+  const filteredModels = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase()
+    if (!q) return models
+    return models.filter(
+      (item) =>
+        item.model_name.toLowerCase().includes(q) ||
+        (item.display_name && item.display_name.toLowerCase().includes(q))
+    )
+  }, [models, searchQuery])
+
+  const totalPages = Math.max(
+    1,
+    Math.ceil(filteredModels.length / MODAL_PAGE_SIZE)
+  )
+  const safePage = Math.min(page, totalPages)
+  const paginatedModels = useMemo(() => {
+    const start = (safePage - 1) * MODAL_PAGE_SIZE
+    return filteredModels.slice(start, start + MODAL_PAGE_SIZE)
+  }, [filteredModels, safePage])
+
   const loading = metricsQuery.isLoading
   const hasData = models.length > 0
 
@@ -110,68 +146,200 @@ export function PerformanceOverview() {
   }
 
   return (
-    <div className='overflow-hidden rounded-lg border'>
-      <div className='flex flex-wrap items-center gap-x-5 gap-y-2.5 px-4 py-2.5 sm:px-5 sm:py-3'>
-        {/* Title */}
-        <div className='flex items-center gap-1.5'>
-          <IconBadge tone='success' size='xs'>
-            <HeartPulse />
-          </IconBadge>
-          <span className='text-xs font-semibold whitespace-nowrap'>
-            {t('Performance health')}
-          </span>
+    <>
+      <div className='overflow-hidden rounded-lg border'>
+        <div className='flex flex-wrap items-center gap-x-5 gap-y-2.5 px-4 py-2.5 sm:px-5 sm:py-3'>
+          {/* Title */}
+          <div className='flex items-center gap-1.5'>
+            <IconBadge tone='success' size='xs'>
+              <HeartPulse />
+            </IconBadge>
+            <span className='text-xs font-semibold whitespace-nowrap'>
+              {t('Performance health')}
+            </span>
+          </div>
+
+          {/* Separator */}
+          <div className='bg-border hidden h-4 w-px sm:block' />
+
+          {/* 3 KPI inline metrics */}
+          {loading ? (
+            <div className='flex flex-wrap items-center gap-x-5 gap-y-2'>
+              {['success', 'latency', 'throughput'].map((key) => (
+                <div key={key} className='flex items-center gap-1.5'>
+                  <Skeleton className='h-3 w-14' />
+                  <Skeleton className='h-4 w-16' />
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className='flex flex-wrap items-center gap-x-5 gap-y-2'>
+              <InlineMetric
+                icon={HeartPulse}
+                label={t('Success rate')}
+                value={formatUptimePct(summary.successRate)}
+                valueClassName={getSuccessRateTextClass(summary.successRate)}
+                tone='success'
+              />
+              <InlineMetric
+                icon={Timer}
+                label={t('Average latency')}
+                value={formatLatency(summary.avgLatencyMs)}
+                tone='warning'
+              />
+              <InlineMetric
+                icon={Gauge}
+                label={t('Throughput')}
+                value={formatThroughput(summary.avgTps)}
+                tone='info'
+              />
+            </div>
+          )}
+
+          {/* Separator */}
+          <div className='bg-border hidden h-4 w-px lg:block' />
+
+          {/* Top models inline badges + Other models clickable tag */}
+          {!loading && hasData && (
+            <div className='flex flex-wrap items-center gap-1.5'>
+              {topModels.map((model) => (
+                <ModelBadge key={model.model_name} model={model} />
+              ))}
+              <button
+                type='button'
+                onClick={() => {
+                  setSearchQuery('')
+                  setPage(1)
+                  setAllModelsOpen(true)
+                }}
+                className='bg-muted/50 hover:bg-muted inline-flex cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1 transition-colors'
+              >
+                <span className='text-[11px] font-medium'>
+                  {t('Other models')}
+                </span>
+                <span className='text-muted-foreground inline-flex items-center gap-0.5 font-mono text-[11px] font-semibold tabular-nums'>
+                  <span>{models.length}</span>
+                  <ChevronRight className='size-3.5' />
+                </span>
+              </button>
+            </div>
+          )}
         </div>
-
-        {/* Separator */}
-        <div className='bg-border hidden h-4 w-px sm:block' />
-
-        {/* 3 KPI inline metrics */}
-        {loading ? (
-          <div className='flex flex-wrap items-center gap-x-5 gap-y-2'>
-            {['success', 'latency', 'throughput'].map((key) => (
-              <div key={key} className='flex items-center gap-1.5'>
-                <Skeleton className='h-3 w-14' />
-                <Skeleton className='h-4 w-16' />
-              </div>
-            ))}
-          </div>
-        ) : (
-          <div className='flex flex-wrap items-center gap-x-5 gap-y-2'>
-            <InlineMetric
-              icon={HeartPulse}
-              label={t('Success rate')}
-              value={formatUptimePct(summary.successRate)}
-              valueClassName={getSuccessRateTextClass(summary.successRate)}
-              tone='success'
-            />
-            <InlineMetric
-              icon={Timer}
-              label={t('Average latency')}
-              value={formatLatency(summary.avgLatencyMs)}
-              tone='warning'
-            />
-            <InlineMetric
-              icon={Gauge}
-              label={t('Throughput')}
-              value={formatThroughput(summary.avgTps)}
-              tone='info'
-            />
-          </div>
-        )}
-
-        {/* Separator */}
-        <div className='bg-border hidden h-4 w-px lg:block' />
-
-        {/* Top models inline badges */}
-        {!loading && hasData && (
-          <div className='flex flex-wrap items-center gap-1.5'>
-            {topModels.map((model) => (
-              <ModelBadge key={model.model_name} model={model} />
-            ))}
-          </div>
-        )}
       </div>
-    </div>
+
+      <Dialog
+        open={allModelsOpen}
+        onOpenChange={setAllModelsOpen}
+        title={t('All models uptime')}
+        description={t('Performance metrics for the last 24 hours')}
+        contentClassName='sm:max-w-2xl'
+      >
+        <div className='space-y-3'>
+          <div className='relative'>
+            <Search className='text-muted-foreground pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2' />
+            <Input
+              value={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value)
+                setPage(1)
+              }}
+              placeholder={t('Search models...')}
+              className='pl-9'
+            />
+          </div>
+
+          {paginatedModels.length === 0 ? (
+            <p className='text-muted-foreground py-8 text-center text-sm'>
+              {t('No matching models found')}
+            </p>
+          ) : (
+            <div className='space-y-1.5'>
+              {paginatedModels.map((model) => (
+                <div
+                  key={model.model_name}
+                  className='bg-muted/30 flex items-center justify-between gap-3 rounded-lg border border-border/50 px-3 py-2'
+                >
+                  <div className='min-w-0 flex-1'>
+                    <div
+                      className={cn(
+                        'truncate text-xs',
+                        model.display_name ? 'font-medium' : 'font-mono'
+                      )}
+                    >
+                      {model.display_name || model.model_name}
+                    </div>
+                    {model.display_name &&
+                      model.display_name !== model.model_name && (
+                        <div className='text-muted-foreground truncate font-mono text-[11px]'>
+                          {model.model_name}
+                        </div>
+                      )}
+                  </div>
+                  <div className='flex shrink-0 items-center gap-3 text-xs'>
+                    <span className='text-muted-foreground hidden font-mono tabular-nums sm:inline'>
+                      {formatLatency(model.avg_latency_ms)}
+                    </span>
+                    <span className='text-muted-foreground hidden font-mono tabular-nums md:inline'>
+                      {formatThroughput(model.avg_tps)}
+                    </span>
+                    <span className='inline-flex items-center gap-1.5'>
+                      <span
+                        className={cn(
+                          'size-2 rounded-full',
+                          getSuccessRateDotClass(model.success_rate)
+                        )}
+                        aria-hidden='true'
+                      />
+                      <span
+                        className={cn(
+                          'font-mono font-semibold tabular-nums',
+                          getSuccessRateTextClass(model.success_rate)
+                        )}
+                      >
+                        {formatUptimePct(model.success_rate)}
+                      </span>
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {totalPages > 1 && (
+            <div className='flex items-center justify-between border-t pt-3 text-xs'>
+              <span className='text-muted-foreground'>
+                {t('Page {{page}} of {{total}}', {
+                  page: safePage,
+                  total: totalPages,
+                })}
+              </span>
+              <div className='flex items-center gap-1.5'>
+                <Button
+                  type='button'
+                  variant='outline'
+                  size='sm'
+                  disabled={safePage <= 1}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                >
+                  <ChevronLeft className='size-3.5' />
+                  {t('Previous')}
+                </Button>
+                <Button
+                  type='button'
+                  variant='outline'
+                  size='sm'
+                  disabled={safePage >= totalPages}
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                >
+                  {t('Next')}
+                  <ChevronRight className='size-3.5' />
+                </Button>
+              </div>
+            </div>
+          )}
+        </div>
+      </Dialog>
+    </>
   )
 }
 
