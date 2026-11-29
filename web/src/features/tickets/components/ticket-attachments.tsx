@@ -228,7 +228,7 @@ export function TicketMessageAttachments({
       })}
 
       <Dialog open={Boolean(lightboxUrl)} onOpenChange={(o) => !o && setLightboxUrl(null)}>
-        <DialogContent contentClassName='max-w-4xl p-2 bg-black/90 border-border/30'>
+        <DialogContent className='max-w-4xl p-2 bg-black/90 border-border/30'>
           {lightboxUrl && (
             <img
               src={lightboxUrl}

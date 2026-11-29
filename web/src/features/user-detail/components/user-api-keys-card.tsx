@@ -241,7 +241,7 @@ export function UserApiKeysCard({ userId }: { userId: number }) {
         open={Boolean(editTarget)}
         onOpenChange={(open) => !open && setEditTarget(null)}
       >
-        <DialogContent contentClassName='sm:max-w-md'>
+        <DialogContent className='sm:max-w-md'>
           <DialogHeader>
             <DialogTitle>{t('Edit API Key')}</DialogTitle>
           </DialogHeader>

@@ -430,44 +430,41 @@ export function SuspiciousEventsPage() {
 
   return (
     <SectionPageLayout>
-      <SectionPageLayout.Header
-        title={t('Suspicious Events')}
-        description={t(
-          'Multi-factor risk monitoring for account hopping, shared prompt patterns, banned IP evasion, and IP bans.'
-        )}
-        actions={
-          <div className='flex items-center gap-2'>
-            <Button
-              size='sm'
-              variant='outline'
-              onClick={() => openBanIPModal('')}
-            >
-              <ShieldBan className='mr-1.5 h-4 w-4' />
-              {t('Ban IP')}
-            </Button>
-            <Button
-              size='sm'
-              variant='outline'
-              onClick={() => void navigate({ to: '/users' })}
-            >
-              <ArrowLeft className='mr-1.5 h-4 w-4' />
-              {t('Back to Users')}
-            </Button>
-            <Button
-              size='sm'
-              variant='outline'
-              onClick={() => {
-                void eventsQuery.refetch()
-                if (tab === 'clusters') void clustersQuery.refetch()
-                if (tab === 'banned_ips') void bannedIPsQuery.refetch()
-              }}
-            >
-              <RefreshCw className='mr-1.5 h-4 w-4' />
-              {t('Refresh')}
-            </Button>
-          </div>
-        }
-      />
+      <SectionPageLayout.Title>
+        {t('Suspicious Events')}
+      </SectionPageLayout.Title>
+      <SectionPageLayout.Actions>
+        <div className='flex items-center gap-2'>
+          <Button
+            size='sm'
+            variant='outline'
+            onClick={() => openBanIPModal('')}
+          >
+            <ShieldBan className='mr-1.5 h-4 w-4' />
+            {t('Ban IP')}
+          </Button>
+          <Button
+            size='sm'
+            variant='outline'
+            onClick={() => void navigate({ to: '/users' })}
+          >
+            <ArrowLeft className='mr-1.5 h-4 w-4' />
+            {t('Back to Users')}
+          </Button>
+          <Button
+            size='sm'
+            variant='outline'
+            onClick={() => {
+              void eventsQuery.refetch()
+              if (tab === 'clusters') void clustersQuery.refetch()
+              if (tab === 'banned_ips') void bannedIPsQuery.refetch()
+            }}
+          >
+            <RefreshCw className='mr-1.5 h-4 w-4' />
+            {t('Refresh')}
+          </Button>
+        </div>
+      </SectionPageLayout.Actions>
 
       <SectionPageLayout.Content>
         <div className='space-y-4'>
@@ -1182,7 +1179,7 @@ export function SuspiciousEventsPage() {
 
       {/* Ban IP Dialog */}
       <Dialog open={banIPDialogOpen} onOpenChange={setBanIPDialogOpen}>
-        <DialogContent contentClassName='sm:max-w-md'>
+        <DialogContent className='sm:max-w-md'>
           <DialogHeader>
             <DialogTitle className='flex items-center gap-2'>
               <ShieldBan className='h-4 w-4' />

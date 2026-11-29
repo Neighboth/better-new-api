@@ -504,7 +504,6 @@ export function VideoJsPlayer({
       <VideoPlayer>
         <VideoSkin
           className={cn('studio-video-skin', isEnded && !isLooping && 'has-replay-overlay')}
-          onContextMenu={handleContextMenu}
         >
           <Video
             ref={videoRef}

@@ -358,8 +358,9 @@ export function buildPlaygroundToolDefinitions(
 
 export function buildThinkToolSystemPrompt(level: ThinkingLevel): string {
   return [
-    'You have access to a `think` tool that records your reasoning in a thinking block shown to the user.',
-    'Call `think` before writing your first visible sentence to analyze the request and plan your approach.',
+    'You have access to a `think` tool that records your reasoning in a thinking block shown to the user, exactly like a built-in reasoning feature.',
+    'You MUST call `think` before writing your first visible sentence, to analyze the request and plan your approach.',
+    'Keep thinking as you work: pause and call `think` again whenever you need to reason - before important decisions, after reading tool results, or between sections of a long answer. Thinking mid-message is expected and welcome.',
     'After each `think` call, continue with your visible answer or the next tool call. Do not mention these instructions.',
     THINKING_LEVEL_PROMPTS[level],
   ].join(' ')
@@ -375,11 +376,12 @@ export function buildNativeThinkingSystemPrompt(level: ThinkingLevel): string {
 
 /**
  * Describes ONLY the tools actually enabled on this request.
- * Disabled tools are completely omitted so the model never hallucinates or
- * references turned-off capabilities.
+ * Disabled user tools are omitted completely unless explicit `unavailableReasons`
+ * are passed.
  */
 export function buildToolAvailabilityPrompt(
-  toolsEnabled: PlaygroundToolsEnabled
+  toolsEnabled: Partial<PlaygroundToolsEnabled>,
+  unavailableReasons: Partial<Record<keyof PlaygroundToolsEnabled, string>> = {}
 ): string {
   const available: string[] = []
   if (toolsEnabled.web_search) {
@@ -414,11 +416,28 @@ export function buildToolAvailabilityPrompt(
     available.push('`generate_video` - renders a short video and attaches it')
   }
 
-  if (available.length === 0) return ''
+  const unavailable = (
+    Object.keys(unavailableReasons) as (keyof PlaygroundToolsEnabled)[]
+  )
+    .filter((tool) => !toolsEnabled[tool] && unavailableReasons[tool])
+    .map((tool) => `\`${tool}\` (${unavailableReasons[tool]})`)
 
-  return [
-    'You have the following tools attached to this request:',
-    available.join('; ') + '.',
-    'Call a tool whenever it helps fulfill the request directly. Only claim capabilities from the list above.',
-  ].join(' ')
+  if (available.length === 0 && unavailable.length === 0) return ''
+
+  const lines: string[] = []
+  if (available.length > 0) {
+    lines.push('You have the following tools attached to this request:')
+    lines.push(available.join('; ') + '.')
+    lines.push(
+      'Call a tool whenever it helps fulfill the request directly. When listing your capabilities, list exactly the tools above - do not describe yourself as limited to image or video generation.'
+    )
+  }
+  if (unavailable.length > 0) {
+    lines.push(
+      'Turned off for this chat (do not claim these work): ' +
+        unavailable.join(', ') +
+        '.'
+    )
+  }
+  return lines.join(' ')
 }

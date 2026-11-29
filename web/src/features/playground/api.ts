@@ -151,6 +151,11 @@ export async function getPlaygroundRuntimeConfig(
       code_execution: {
         ...EMPTY_PLAYGROUND_RUNTIME_CONFIG.code_execution,
         ...(data.code_execution ?? {}),
+        enabled: Boolean(
+          data.code_execution?.enabled ??
+            EMPTY_PLAYGROUND_RUNTIME_CONFIG.code_execution?.enabled ??
+            true
+        ),
       },
     }
   } catch {

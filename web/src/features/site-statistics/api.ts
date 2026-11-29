@@ -95,7 +95,7 @@ export interface SiteStatsSummary {
 export interface SiteStatsCounters {
   total_users: number
   active_users: number
-  active_online_users: number
+  active_online_users?: number
   total_channels: number
   active_channels: number
   total_api_tokens: number

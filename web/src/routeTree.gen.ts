@@ -37,6 +37,7 @@ import { Route as AuthenticatedStudioRouteImport } from './routes/_authenticated
 import { Route as AuthenticatedSuspiciousEventsRouteImport } from './routes/_authenticated/suspicious-events'
 import { Route as AuthenticatedSystemSettingsRouteRouteImport } from './routes/_authenticated/system-settings/route'
 import { Route as AboutIndexRouteImport } from './routes/about/index'
+import { Route as ArtifactsShareIdRouteImport } from './routes/artifacts/$shareId'
 import { Route as BlogIndexRouteImport } from './routes/blog/index'
 import { Route as BlogPostIdRouteImport } from './routes/blog/$postId'
 import { Route as CustomNavIdRouteImport } from './routes/custom/$navId'
@@ -229,6 +230,11 @@ const AuthenticatedSystemSettingsRouteRoute =
 const AboutIndexRoute = AboutIndexRouteImport.update({
   id: '/about/',
   path: '/about/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ArtifactsShareIdRoute = ArtifactsShareIdRouteImport.update({
+  id: '/artifacts/$shareId',
+  path: '/artifacts/$shareId',
   getParentRoute: () => rootRouteImport,
 } as any)
 const BlogIndexRoute = BlogIndexRouteImport.update({
@@ -551,6 +557,7 @@ export interface FileRoutesByFullPath {
   '/custom-models': typeof AuthenticatedCustomModelsRoute
   '/studio': typeof AuthenticatedStudioRoute
   '/suspicious-events': typeof AuthenticatedSuspiciousEventsRoute
+  '/artifacts/$shareId': typeof ArtifactsShareIdRoute
   '/blog/$postId': typeof BlogPostIdRoute
   '/custom/$navId': typeof CustomNavIdRoute
   '/oauth/$provider': typeof OauthProviderRoute
@@ -628,6 +635,7 @@ export interface FileRoutesByTo {
   '/custom-models': typeof AuthenticatedCustomModelsRoute
   '/studio': typeof AuthenticatedStudioRoute
   '/suspicious-events': typeof AuthenticatedSuspiciousEventsRoute
+  '/artifacts/$shareId': typeof ArtifactsShareIdRoute
   '/blog/$postId': typeof BlogPostIdRoute
   '/custom/$navId': typeof CustomNavIdRoute
   '/oauth/$provider': typeof OauthProviderRoute
@@ -710,6 +718,7 @@ export interface FileRoutesById {
   '/_authenticated/custom-models': typeof AuthenticatedCustomModelsRoute
   '/_authenticated/studio': typeof AuthenticatedStudioRoute
   '/_authenticated/suspicious-events': typeof AuthenticatedSuspiciousEventsRoute
+  '/artifacts/$shareId': typeof ArtifactsShareIdRoute
   '/blog/$postId': typeof BlogPostIdRoute
   '/custom/$navId': typeof CustomNavIdRoute
   '/oauth/$provider': typeof OauthProviderRoute
@@ -791,6 +800,7 @@ export interface FileRouteTypes {
     | '/custom-models'
     | '/studio'
     | '/suspicious-events'
+    | '/artifacts/$shareId'
     | '/blog/$postId'
     | '/custom/$navId'
     | '/oauth/$provider'
@@ -868,6 +878,7 @@ export interface FileRouteTypes {
     | '/custom-models'
     | '/studio'
     | '/suspicious-events'
+    | '/artifacts/$shareId'
     | '/blog/$postId'
     | '/custom/$navId'
     | '/oauth/$provider'
@@ -949,6 +960,7 @@ export interface FileRouteTypes {
     | '/_authenticated/custom-models'
     | '/_authenticated/studio'
     | '/_authenticated/suspicious-events'
+    | '/artifacts/$shareId'
     | '/blog/$postId'
     | '/custom/$navId'
     | '/oauth/$provider'
@@ -1016,6 +1028,7 @@ export interface RootRouteChildren {
   errors404Route: typeof errors404Route
   errors500Route: typeof errors500Route
   errors503Route: typeof errors503Route
+  ArtifactsShareIdRoute: typeof ArtifactsShareIdRoute
   BlogPostIdRoute: typeof BlogPostIdRoute
   CustomNavIdRoute: typeof CustomNavIdRoute
   OauthProviderRoute: typeof OauthProviderRoute
@@ -1223,6 +1236,13 @@ declare module '@tanstack/react-router' {
       path: '/about'
       fullPath: '/about/'
       preLoaderRoute: typeof AboutIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/artifacts/$shareId': {
+      id: '/artifacts/$shareId'
+      path: '/artifacts/$shareId'
+      fullPath: '/artifacts/$shareId'
+      preLoaderRoute: typeof ArtifactsShareIdRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/blog/': {
@@ -1775,6 +1795,7 @@ const rootRouteChildren: RootRouteChildren = {
   errors404Route: errors404Route,
   errors500Route: errors500Route,
   errors503Route: errors503Route,
+  ArtifactsShareIdRoute: ArtifactsShareIdRoute,
   BlogPostIdRoute: BlogPostIdRoute,
   CustomNavIdRoute: CustomNavIdRoute,
   OauthProviderRoute: OauthProviderRoute,
