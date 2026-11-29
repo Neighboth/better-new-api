@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { DownloadIcon, FileArchiveIcon, FileTextIcon } from 'lucide-react'
 import { useMemo, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -172,6 +173,47 @@ export function PlaygroundMessageContent({
             (ev) => ev.name === 'generate_video' && ev.status === 'error'
           )}
         />
+      )}
+
+      {!isError && (message.downloads?.length ?? 0) > 0 && (
+        <div className='my-2 flex flex-wrap gap-2'>
+          {message.downloads!.map((dl) => {
+            const isZip = dl.filename.toLowerCase().endsWith('.zip')
+            const sizeLabel =
+              dl.size_bytes >= 1024 * 1024
+                ? `${(dl.size_bytes / (1024 * 1024)).toFixed(2)} MB`
+                : dl.size_bytes >= 1024
+                  ? `${(dl.size_bytes / 1024).toFixed(1)} KB`
+                  : `${dl.size_bytes} B`
+            return (
+              <a
+                key={dl.file_uuid}
+                href={dl.download_url}
+                download={dl.filename}
+                className='bg-card hover:bg-muted/60 group flex min-w-[220px] max-w-sm items-center gap-3 rounded-xl border px-3.5 py-2.5 shadow-xs transition-colors'
+              >
+                <div className='bg-primary/10 text-primary flex size-9 shrink-0 items-center justify-center rounded-lg'>
+                  {isZip ? (
+                    <FileArchiveIcon className='size-4' />
+                  ) : (
+                    <FileTextIcon className='size-4' />
+                  )}
+                </div>
+                <div className='min-w-0 flex-1'>
+                  <div className='truncate text-xs font-semibold'>
+                    {dl.filename}
+                  </div>
+                  <div className='text-muted-foreground text-[11px]'>
+                    {sizeLabel}
+                  </div>
+                </div>
+                <span className='bg-muted text-foreground group-hover:bg-primary group-hover:text-primary-foreground inline-flex size-7 shrink-0 items-center justify-center rounded-md transition-colors'>
+                  <DownloadIcon className='size-3.5' />
+                </span>
+              </a>
+            )
+          })}
+        </div>
       )}
 
       {!isError &&

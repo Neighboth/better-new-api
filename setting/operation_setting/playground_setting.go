@@ -4,6 +4,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/QuantumNous/new-api/setting/config"
 )
@@ -114,6 +115,19 @@ type PlaygroundSetting struct {
 	PromptOptimizerModel        string `json:"prompt_optimizer_model"`
 	PromptOptimizerSystemPrompt string `json:"prompt_optimizer_system_prompt"`
 
+	// Embedded pure-Go Wazero & multi-language Code Execution Sandbox limits
+	CodeExecutionEnabled           bool    `json:"code_execution_enabled"`
+	CodeExecPerContainerRAMMB      int     `json:"code_exec_per_container_ram_mb"`
+	CodeExecPerContainerStorageMB  int     `json:"code_exec_per_container_storage_mb"`
+	CodeExecPerContainerCPUPercent int     `json:"code_exec_per_container_cpu_percent"`
+	CodeExecTimeoutValue           int     `json:"code_exec_timeout_value"`
+	CodeExecTimeoutUnit            string  `json:"code_exec_timeout_unit"`
+	CodeExecGlobalMaxRAMMB         int     `json:"code_exec_global_max_ram_mb"`
+	CodeExecGlobalMaxStorageMB     int     `json:"code_exec_global_max_storage_mb"`
+	CodeExecGlobalMaxCPUPercent    int     `json:"code_exec_global_max_cpu_percent"`
+	PlaygroundDownloadsMaxGlobalGB float64 `json:"playground_downloads_max_global_gb"`
+	PlaygroundDownloadsRetentionHr int     `json:"playground_downloads_retention_hours"`
+
 	// ── Legacy single-model fields ──────────────────────────────────────────
 	// They are kept so an installation that configured the studio before the
 	// per-model options existed keeps working: when the model lists are empty
@@ -171,6 +185,41 @@ var playgroundSetting = PlaygroundSetting{
 	PromptOptimizerEnabled:      false,
 	PromptOptimizerModel:        "",
 	PromptOptimizerSystemPrompt: "You are a professional media generation prompt optimizer and copyright/safety enhancer. Rewrite the given prompt into safe, detailed, cinematic English that generative video and image AI models accept without copyright, trademark, or policy violations. STRICT COPYRIGHT & IP RULE: Never output copyrighted/trademarked characters, franchises, superhero names, studio logos, celebrity likenesses, or disguised visual proxies/costume-power combinations that evoke iconic copyrighted characters (e.g., red cape + blue suit + chest emblem + laser eyes evoking Superman, webbed spider costumes, lightsabers). Automatically transform any such references into 100% original, legally distinct character designs and attire while keeping the intended action and atmosphere. Describe camera movement, lighting, visual details, and style cleanly and vividly. CRITICAL REQUIREMENT: If the prompt contains any dialogue, spoken quotes, or speech lines, DO NOT translate the spoken dialogue; keep all spoken words/quotes exactly as written, in their original language. Output ONLY the optimized prompt text without any introductory text, explanation, or quotes around the prompt.",
+
+	CodeExecutionEnabled:           true,
+	CodeExecPerContainerRAMMB:      256,
+	CodeExecPerContainerStorageMB:  128,
+	CodeExecPerContainerCPUPercent: 50,
+	CodeExecTimeoutValue:           30,
+	CodeExecTimeoutUnit:            "seconds",
+	CodeExecGlobalMaxRAMMB:         2048,
+	CodeExecGlobalMaxStorageMB:     2048,
+	CodeExecGlobalMaxCPUPercent:    80,
+	PlaygroundDownloadsMaxGlobalGB: 20,
+	PlaygroundDownloadsRetentionHr: 72,
+}
+
+func (s *PlaygroundSetting) CodeExecTimeoutDuration() time.Duration {
+	val := s.CodeExecTimeoutValue
+	if val <= 0 {
+		val = 30
+	}
+	var d time.Duration
+	switch strings.ToLower(strings.TrimSpace(s.CodeExecTimeoutUnit)) {
+	case "minutes", "minute", "min", "m":
+		d = time.Duration(val) * time.Minute
+	case "hours", "hour", "hr", "h":
+		d = time.Duration(val) * time.Hour
+	default:
+		d = time.Duration(val) * time.Second
+	}
+	if d < 2*time.Second {
+		return 2 * time.Second
+	}
+	if d > 24*time.Hour {
+		return 24 * time.Hour
+	}
+	return d
 }
 
 func init() {

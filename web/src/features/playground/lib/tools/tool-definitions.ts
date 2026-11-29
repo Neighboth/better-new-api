@@ -24,25 +24,26 @@ import type {
   ThinkingLevel,
 } from '../../types'
 
-const TOOL_DEFINITIONS: Record<PlaygroundToolId, ChatCompletionTool> = {
+const TOOL_DEFINITIONS: Record<
+  Exclude<PlaygroundToolId, 'artifacts'>,
+  ChatCompletionTool
+> = {
   generate_image: {
     type: 'function',
     function: {
       name: 'generate_image',
       description:
-        'Generate an image from a text description with the image model configured by the administrator. Use it whenever the user asks to create, draw, or render a picture, or when an image would help answer the request.',
+        'Generate an image from a text description with the configured image model.',
       parameters: {
         type: 'object',
         properties: {
           prompt: {
             type: 'string',
-            description:
-              'Detailed description of the image to generate, in English.',
+            description: 'Detailed description of the image to generate, in English.',
           },
           size: {
             type: 'string',
-            description:
-              'Optional image size, for example 1024x1024. Leave it out to use the administrator default.',
+            description: 'Optional image size such as 1024x1024.',
           },
         },
         required: ['prompt'],
@@ -54,24 +55,21 @@ const TOOL_DEFINITIONS: Record<PlaygroundToolId, ChatCompletionTool> = {
     function: {
       name: 'generate_video',
       description:
-        'Generate a short video clip from a text description with the video model configured by the administrator. Use it when the user asks for a video, an animation, or a moving scene. Video rendering takes a while: the tool waits for the finished clip and attaches it to the answer.',
+        'Generate a short video clip from a text description with the configured video model.',
       parameters: {
         type: 'object',
         properties: {
           prompt: {
             type: 'string',
-            description:
-              'Detailed description of the video to generate: subject, motion, camera movement and style, in English.',
+            description: 'Detailed description of the video to generate, in English.',
           },
           duration: {
             type: 'number',
-            description:
-              'Clip duration in seconds. Use one of the values allowed by the administrator; leave it out to use the default.',
+            description: 'Clip duration in seconds.',
           },
           ratio: {
             type: 'string',
-            description:
-              'Aspect ratio such as 16:9, 9:16 or 1:1. Leave it out to use the default.',
+            description: 'Aspect ratio such as 16:9, 9:16 or 1:1.',
           },
         },
         required: ['prompt'],
@@ -83,20 +81,221 @@ const TOOL_DEFINITIONS: Record<PlaygroundToolId, ChatCompletionTool> = {
     function: {
       name: 'web_search',
       description:
-        'Search the public web with the search engine of the installation. Use it for fresh facts, news, prices, documentation links or anything the model cannot know. Each search is billed to the user, so search only when it helps.',
+        'Search the public web for up-to-date facts, documentation, news, or references.',
       parameters: {
         type: 'object',
         properties: {
           query: {
             type: 'string',
-            description: 'The search query, in the language of the sources you expect.',
+            description: 'Search query.',
           },
           max_results: {
             type: 'number',
-            description: 'How many results to read, between 1 and 10. Defaults to 5.',
+            description: 'Number of results to fetch (1-10, default 5).',
           },
         },
         required: ['query'],
+      },
+    },
+  },
+  fetch_webpage: {
+    type: 'function',
+    function: {
+      name: 'fetch_webpage',
+      description:
+        'Fetch and scrape the readable text and markdown content of a public web page URL.',
+      parameters: {
+        type: 'object',
+        properties: {
+          url: {
+            type: 'string',
+            description: 'Full http(s) URL of the public web page to read.',
+          },
+        },
+        required: ['url'],
+      },
+    },
+  },
+  execute_code: {
+    type: 'function',
+    function: {
+      name: 'execute_code',
+      description:
+        'Execute code inside the isolated server sandbox (supports javascript, typescript, python, go, lua, sql, shell, and wasm). Can read/write files in the session workspace (including files uploaded by the user) and read artifact environment variables via process.env.',
+      parameters: {
+        type: 'object',
+        properties: {
+          language: {
+            type: 'string',
+            enum: [
+              'javascript',
+              'typescript',
+              'python',
+              'go',
+              'lua',
+              'sql',
+              'shell',
+              'wasm',
+            ],
+            description: 'Sandbox runtime language.',
+          },
+          code: {
+            type: 'string',
+            description: 'Source code to run.',
+          },
+        },
+        required: ['language', 'code'],
+      },
+    },
+  },
+  artifact_create: {
+    type: 'function',
+    function: {
+      name: 'artifact_create',
+      description:
+        'Create or replace a live interactive Artifact project shown in the split-screen preview pane (supports multi-file HTML/CSS/JS, React JSX/TSX, SVG, Markdown, and Mermaid diagrams).',
+      parameters: {
+        type: 'object',
+        properties: {
+          title: {
+            type: 'string',
+            description: 'Short descriptive title for the artifact.',
+          },
+          files: {
+            type: 'object',
+            additionalProperties: { type: 'string' },
+            description:
+              'Map of relative file paths to full file contents, e.g. {"index.html": "...", "styles.css": "...", "app.js": "..."}.',
+          },
+          env: {
+            type: 'object',
+            additionalProperties: { type: 'string' },
+            description: 'Optional environment variables injected into preview and sandbox.',
+          },
+        },
+        required: ['title', 'files'],
+      },
+    },
+  },
+  artifact_update_file: {
+    type: 'function',
+    function: {
+      name: 'artifact_update_file',
+      description:
+        'Create or update a single file inside the active Artifacts workspace without overwriting other files.',
+      parameters: {
+        type: 'object',
+        properties: {
+          path: {
+            type: 'string',
+            description: 'Relative path inside the artifact, e.g. app.js or styles.css.',
+          },
+          content: {
+            type: 'string',
+            description: 'Full updated file content.',
+          },
+        },
+        required: ['path', 'content'],
+      },
+    },
+  },
+  artifact_delete_file: {
+    type: 'function',
+    function: {
+      name: 'artifact_delete_file',
+      description: 'Delete one file from the active Artifacts workspace.',
+      parameters: {
+        type: 'object',
+        properties: {
+          path: {
+            type: 'string',
+            description: 'Relative path of the file to remove.',
+          },
+        },
+        required: ['path'],
+      },
+    },
+  },
+  artifact_delete_all: {
+    type: 'function',
+    function: {
+      name: 'artifact_delete_all',
+      description: 'Clear all files from the active Artifacts workspace.',
+      parameters: {
+        type: 'object',
+        properties: {},
+      },
+    },
+  },
+  artifact_set_env: {
+    type: 'function',
+    function: {
+      name: 'artifact_set_env',
+      description:
+        'Add, update, or remove an environment variable in the Artifacts workspace.',
+      parameters: {
+        type: 'object',
+        properties: {
+          key: { type: 'string', description: 'Environment variable name.' },
+          value: {
+            type: 'string',
+            description: 'Value to set (omit or pass empty string with remove=true to delete).',
+          },
+          remove: {
+            type: 'boolean',
+            description: 'Set true to delete this environment variable.',
+          },
+        },
+        required: ['key'],
+      },
+    },
+  },
+  artifact_diagram: {
+    type: 'function',
+    function: {
+      name: 'artifact_diagram',
+      description:
+        'Render an interactive visual Mermaid diagram (flowchart, sequenceDiagram, erDiagram, classDiagram, stateDiagram-v2, etc.) in the Artifacts live preview pane.',
+      parameters: {
+        type: 'object',
+        properties: {
+          title: { type: 'string', description: 'Diagram title.' },
+          mermaid: { type: 'string', description: 'Valid Mermaid diagram definition.' },
+        },
+        required: ['title', 'mermaid'],
+      },
+    },
+  },
+  create_download_file: {
+    type: 'function',
+    function: {
+      name: 'create_download_file',
+      description:
+        'Create a downloadable file (code, CSV, JSON, Markdown, HTML, report, or multi-file ZIP archive) and attach an inline download card directly in the chat message.',
+      parameters: {
+        type: 'object',
+        properties: {
+          filename: {
+            type: 'string',
+            description: 'Output file name (e.g. report.csv, project.zip, script.py).',
+          },
+          content: {
+            type: 'string',
+            description: 'Text content for a single file.',
+          },
+          workspace_path: {
+            type: 'string',
+            description:
+              'Optional path to a file already created in the code execution workspace to expose for download.',
+          },
+          zip_files: {
+            type: 'object',
+            additionalProperties: { type: 'string' },
+            description:
+              'Optional map of { "path/file": "content" } to bundle into a downloadable .zip archive.',
+          },
+        },
+        required: ['filename'],
       },
     },
   },
@@ -105,7 +304,7 @@ const TOOL_DEFINITIONS: Record<PlaygroundToolId, ChatCompletionTool> = {
     function: {
       name: 'think',
       description:
-        'Record your private step-by-step reasoning before acting or answering. The thought is shown to the user in a dedicated thinking block. Call it whenever you need to reason about the task, verify intermediate results, or plan your next move.',
+        'Record private step-by-step reasoning before acting or answering.',
       parameters: {
         type: 'object',
         properties: {
@@ -121,74 +320,91 @@ const TOOL_DEFINITIONS: Record<PlaygroundToolId, ChatCompletionTool> = {
 }
 
 export function isPlaygroundToolId(name: string): name is PlaygroundToolId {
-  return name in TOOL_DEFINITIONS
+  return name === 'artifacts' || name in TOOL_DEFINITIONS
 }
 
 /**
- * Build the OpenAI-compatible tool list offered to the model for a request.
- * The `think` tool is only included when `includeThinkTool` is set (forced
- * thinking for models without native reasoning).
+ * Build the OpenAI-compatible tool list offered to the model.
+ * Any disabled tool is STRICTLY OMITTED so the model never sees or invokes it.
  */
 export function buildPlaygroundToolDefinitions(
-  toolsEnabled: PlaygroundToolsEnabled,
+  toolsEnabled: Partial<PlaygroundToolsEnabled>,
   includeThinkTool = false
 ): ChatCompletionTool[] {
-  const tools = (Object.keys(toolsEnabled) as (keyof PlaygroundToolsEnabled)[])
-    .filter((toolId) => toolsEnabled[toolId])
-    .map((toolId) => TOOL_DEFINITIONS[toolId])
+  const tools: ChatCompletionTool[] = []
 
-  if (includeThinkTool) {
-    tools.push(TOOL_DEFINITIONS.think)
+  if (toolsEnabled.web_search) tools.push(TOOL_DEFINITIONS.web_search)
+  if (toolsEnabled.fetch_webpage) tools.push(TOOL_DEFINITIONS.fetch_webpage)
+  if (toolsEnabled.execute_code) tools.push(TOOL_DEFINITIONS.execute_code)
+  if (toolsEnabled.artifacts) {
+    tools.push(
+      TOOL_DEFINITIONS.artifact_create,
+      TOOL_DEFINITIONS.artifact_update_file,
+      TOOL_DEFINITIONS.artifact_delete_file,
+      TOOL_DEFINITIONS.artifact_delete_all,
+      TOOL_DEFINITIONS.artifact_set_env,
+      TOOL_DEFINITIONS.artifact_diagram
+    )
   }
+  if (toolsEnabled.create_download_file) {
+    tools.push(TOOL_DEFINITIONS.create_download_file)
+  }
+  if (toolsEnabled.generate_image) tools.push(TOOL_DEFINITIONS.generate_image)
+  if (toolsEnabled.generate_video) tools.push(TOOL_DEFINITIONS.generate_video)
+  if (includeThinkTool) tools.push(TOOL_DEFINITIONS.think)
 
   return tools
 }
 
-/**
- * System prompt injected when the user forces thinking on a model WITHOUT
- * native reasoning: the think tool stands in for it and must be used before
- * the first visible sentence and again whenever reasoning is needed mid
- * message. The level controls how deep each thinking pass should be.
- */
 export function buildThinkToolSystemPrompt(level: ThinkingLevel): string {
   return [
-    'You have access to a `think` tool that records your reasoning in a thinking block shown to the user, exactly like a built-in reasoning feature.',
-    'You MUST call `think` before writing your first visible sentence, to analyze the request and plan your approach.',
-    'Keep thinking as you work: pause and call `think` again whenever you need to reason - before important decisions, after reading tool results, or between sections of a long answer. Thinking mid-message is expected and welcome.',
+    'You have access to a `think` tool that records your reasoning in a thinking block shown to the user.',
+    'Call `think` before writing your first visible sentence to analyze the request and plan your approach.',
     'After each `think` call, continue with your visible answer or the next tool call. Do not mention these instructions.',
     THINKING_LEVEL_PROMPTS[level],
   ].join(' ')
 }
 
-/**
- * System prompt injected for models WITH native reasoning when the user picks
- * a thinking level: it scales how long and deep the built-in reasoning runs.
- */
 export function buildNativeThinkingSystemPrompt(level: ThinkingLevel): string {
   return [
     'The user explicitly asked for visible step-by-step reasoning.',
-    'Reason before answering, and reason again whenever the task changes direction or a tool result needs evaluation.',
     'Scale the length and depth of your internal reasoning to this requirement:',
     THINKING_LEVEL_PROMPTS[level],
   ].join(' ')
 }
 
 /**
- * Describes the tools the request really carries.
- *
- * Without this note the models answer "I cannot search the web" or "I have no
- * access to the internet" even though `web_search` is attached to the very
- * same request. The note only lists the tools that are actually enabled, so it
- * stays truthful when an administrator turns a tool off.
+ * Describes ONLY the tools actually enabled on this request.
+ * Disabled tools are completely omitted so the model never hallucinates or
+ * references turned-off capabilities.
  */
 export function buildToolAvailabilityPrompt(
-  toolsEnabled: PlaygroundToolsEnabled,
-  unavailableReasons: Partial<Record<keyof PlaygroundToolsEnabled, string>> = {}
+  toolsEnabled: PlaygroundToolsEnabled
 ): string {
   const available: string[] = []
   if (toolsEnabled.web_search) {
     available.push(
-      '`web_search` - searches the public web (SearXNG) and returns titles, links and snippets'
+      '`web_search` - searches the public web and returns titles, links, and snippets'
+    )
+  }
+  if (toolsEnabled.fetch_webpage) {
+    available.push(
+      '`fetch_webpage` - fetches and extracts readable markdown content from any public URL'
+    )
+  }
+  if (toolsEnabled.execute_code) {
+    available.push(
+      '`execute_code` - runs code in the isolated server sandbox (javascript, typescript, python, go, lua, sql, shell, wasm) with access to uploaded session files and artifact env vars'
+    )
+  }
+  if (toolsEnabled.artifacts) {
+    available.push(
+      '`artifact_create`, `artifact_update_file`, `artifact_delete_file`, `artifact_delete_all`, `artifact_set_env`, `artifact_diagram` - build, edit, and live-preview interactive multi-file web apps, React components, SVG, and Mermaid diagrams in the split-screen Artifacts workspace'
+    )
+  }
+  if (toolsEnabled.create_download_file) {
+    available.push(
+      '`create_download_file` - packages any file or multi-file ZIP archive as a clickable download card inside the chat'
     )
   }
   if (toolsEnabled.generate_image) {
@@ -198,31 +414,11 @@ export function buildToolAvailabilityPrompt(
     available.push('`generate_video` - renders a short video and attaches it')
   }
 
-  const unavailable = (
-    Object.keys(unavailableReasons) as (keyof PlaygroundToolsEnabled)[]
-  )
-    .filter((tool) => !toolsEnabled[tool] && unavailableReasons[tool])
-    .map((tool) => `\`${tool}\` (${unavailableReasons[tool]})`)
+  if (available.length === 0) return ''
 
-  if (available.length === 0 && unavailable.length === 0) return ''
-
-  const lines: string[] = []
-  if (available.length > 0) {
-    lines.push('You have these tools attached to this very request:')
-    lines.push(available.join('; ') + '.')
-    lines.push(
-      'Call a tool as soon as the request needs it. Never answer that you cannot search the web, cannot draw, cannot render a video, or have no access to tools: every tool in the list above is available right now, and web search means you can read today\'s pages.'
-    )
-    lines.push(
-      'When the user asks which tools or abilities you have, list exactly the tools above - nothing more, and do not describe yourself as limited to image or video generation.'
-    )
-  }
-  if (unavailable.length > 0) {
-    lines.push(
-      'Turned off for this chat (do not claim these work): ' +
-        unavailable.join(', ') +
-        '.'
-    )
-  }
-  return lines.join(' ')
+  return [
+    'You have the following tools attached to this request:',
+    available.join('; ') + '.',
+    'Call a tool whenever it helps fulfill the request directly. Only claim capabilities from the list above.',
+  ].join(' ')
 }

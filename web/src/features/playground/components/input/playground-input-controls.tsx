@@ -87,42 +87,37 @@ export function PlaygroundInputControls({
   const renderSubmitButton = () =>
     shouldShowStop ? (
       <PromptInputButton
-        className='border-destructive/25 bg-destructive/10 text-destructive hover:bg-destructive/15 font-medium'
+        className='border-destructive/25 bg-destructive/10 text-destructive hover:bg-destructive/15 h-9 shrink-0 px-3 font-medium'
         onClick={onStop}
         variant='secondary'
       >
-        <SquareIcon className='fill-current' size={16} />
+        <SquareIcon className='fill-current' size={15} />
         <span className='hidden sm:inline'>{t('Stop')}</span>
         <span className='sr-only sm:hidden'>{t('Stop')}</span>
       </PromptInputButton>
     ) : (
       <PromptInputButton
-        className='bg-primary text-primary-foreground hover:bg-primary/90 disabled:bg-muted disabled:text-muted-foreground h-8 px-3 font-medium shadow-sm'
+        className='bg-primary text-primary-foreground hover:bg-primary/90 disabled:bg-muted disabled:text-muted-foreground h-9 shrink-0 px-3 font-medium shadow-sm'
         disabled={!canSubmit}
         type='submit'
         variant='default'
       >
-        <SendIcon size={16} />
+        <SendIcon size={15} />
         <span className='hidden sm:inline'>{t('Send')}</span>
         <span className='sr-only sm:hidden'>{t('Send')}</span>
       </PromptInputButton>
     )
 
   return (
-    <div className='flex w-full flex-col gap-2.5 md:flex-row md:items-center md:justify-between'>
-      <div className='flex min-w-0 items-center justify-end md:hidden'>
-        {renderSelector()}
-      </div>
-
-      <div className='flex items-center justify-between gap-2 md:justify-start'>
+    <div className='flex w-full min-w-0 items-center justify-between gap-2'>
+      <div className='flex min-w-0 items-center gap-1.5 overflow-x-auto'>
         {tools}
-        <div className='flex items-center gap-1.5 md:hidden'>
-          {renderSubmitButton()}
-        </div>
       </div>
 
-      <div className='hidden min-w-0 items-center gap-2 md:flex'>
-        {renderSelector()}
+      <div className='flex min-w-0 shrink-0 items-center gap-1.5 sm:gap-2'>
+        <div className='max-w-[140px] min-w-0 sm:max-w-none'>
+          {renderSelector()}
+        </div>
         {renderSubmitButton()}
       </div>
     </div>

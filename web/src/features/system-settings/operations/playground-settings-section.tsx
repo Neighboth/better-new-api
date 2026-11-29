@@ -104,6 +104,17 @@ export type PlaygroundSettingsDefaults = {
   studioDiscordGateModels?: string
   studioDiscordGateInviteUrl?: string
   studioDiscordGateGuildId?: string
+  codeExecutionEnabled?: boolean
+  codeExecPerContainerRAMMB?: number
+  codeExecPerContainerStorageMB?: number
+  codeExecPerContainerCPUPercent?: number
+  codeExecTimeoutValue?: number
+  codeExecTimeoutUnit?: 'seconds' | 'minutes' | 'hours'
+  codeExecGlobalMaxRAMMB?: number
+  codeExecGlobalMaxStorageMB?: number
+  codeExecGlobalMaxCPUPercent?: number
+  playgroundDownloadsMaxGlobalGB?: number
+  playgroundDownloadsRetentionHours?: number
   discordBotEnabled?: boolean
   imageDefaultCount?: number
   imageModel?: string
@@ -892,6 +903,38 @@ export function PlaygroundSettingsSection({
   )
   const [playgroundHiddenModelsText, setPlaygroundHiddenModelsText] =
     useState<string>((defaultValues.playgroundHiddenModels ?? []).join(', '))
+  const [codeExecutionEnabled, setCodeExecutionEnabled] = useState<boolean>(
+    defaultValues.codeExecutionEnabled ?? true
+  )
+  const [codeExecPerRAM, setCodeExecPerRAM] = useState<number>(
+    defaultValues.codeExecPerContainerRAMMB ?? 256
+  )
+  const [codeExecPerStorage, setCodeExecPerStorage] = useState<number>(
+    defaultValues.codeExecPerContainerStorageMB ?? 128
+  )
+  const [codeExecPerCPU, setCodeExecPerCPU] = useState<number>(
+    defaultValues.codeExecPerContainerCPUPercent ?? 50
+  )
+  const [codeExecTimeoutVal, setCodeExecTimeoutVal] = useState<number>(
+    defaultValues.codeExecTimeoutValue ?? 30
+  )
+  const [codeExecTimeoutUnit, setCodeExecTimeoutUnit] = useState<
+    'seconds' | 'minutes' | 'hours'
+  >(defaultValues.codeExecTimeoutUnit ?? 'seconds')
+  const [codeExecGlobalRAM, setCodeExecGlobalRAM] = useState<number>(
+    defaultValues.codeExecGlobalMaxRAMMB ?? 2048
+  )
+  const [codeExecGlobalStorage, setCodeExecGlobalStorage] = useState<number>(
+    defaultValues.codeExecGlobalMaxStorageMB ?? 2048
+  )
+  const [codeExecGlobalCPU, setCodeExecGlobalCPU] = useState<number>(
+    defaultValues.codeExecGlobalMaxCPUPercent ?? 80
+  )
+  const [downloadsMaxGlobalGB, setDownloadsMaxGlobalGB] = useState<number>(
+    defaultValues.playgroundDownloadsMaxGlobalGB ?? 20
+  )
+  const [downloadsRetentionHours, setDownloadsRetentionHours] =
+    useState<number>(defaultValues.playgroundDownloadsRetentionHours ?? 72)
   const [imageModels, setImageModels] = useState<MediaModelConfig[]>(() =>
     ensureRowIds(normalizeImageModels(defaultValues))
   )
@@ -938,6 +981,17 @@ export function PlaygroundSettingsSection({
     prompt_optimizer_system_prompt: promptOptimizerSystemPrompt,
     image_model: imageModels[0]?.model ?? '',
     video_model: videoModels[0]?.model ?? '',
+    code_execution_enabled: codeExecutionEnabled,
+    code_exec_per_container_ram_mb: codeExecPerRAM,
+    code_exec_per_container_storage_mb: codeExecPerStorage,
+    code_exec_per_container_cpu_percent: codeExecPerCPU,
+    code_exec_timeout_value: codeExecTimeoutVal,
+    code_exec_timeout_unit: codeExecTimeoutUnit,
+    code_exec_global_max_ram_mb: codeExecGlobalRAM,
+    code_exec_global_max_storage_mb: codeExecGlobalStorage,
+    code_exec_global_max_cpu_percent: codeExecGlobalCPU,
+    playground_downloads_max_global_gb: downloadsMaxGlobalGB,
+    playground_downloads_retention_hours: downloadsRetentionHours,
   })
 
   const openJsonMode = () => {
@@ -1046,6 +1100,29 @@ export function PlaygroundSettingsSection({
           promptOptimizerSystemPrompt,
         'playground_setting.image_model': imageModels[0]?.model ?? '',
         'playground_setting.video_model': videoModels[0]?.model ?? '',
+        'playground_setting.code_execution_enabled':
+          String(codeExecutionEnabled),
+        'playground_setting.code_exec_per_container_ram_mb':
+          String(codeExecPerRAM),
+        'playground_setting.code_exec_per_container_storage_mb':
+          String(codeExecPerStorage),
+        'playground_setting.code_exec_per_container_cpu_percent':
+          String(codeExecPerCPU),
+        'playground_setting.code_exec_timeout_value':
+          String(codeExecTimeoutVal),
+        'playground_setting.code_exec_timeout_unit': codeExecTimeoutUnit,
+        'playground_setting.code_exec_global_max_ram_mb':
+          String(codeExecGlobalRAM),
+        'playground_setting.code_exec_global_max_storage_mb': String(
+          codeExecGlobalStorage
+        ),
+        'playground_setting.code_exec_global_max_cpu_percent':
+          String(codeExecGlobalCPU),
+        'playground_setting.playground_downloads_max_global_gb':
+          String(downloadsMaxGlobalGB),
+        'playground_setting.playground_downloads_retention_hours': String(
+          downloadsRetentionHours
+        ),
       })
       toast.success(t('Playground settings saved successfully'))
     } catch {
@@ -1556,6 +1633,238 @@ export function PlaygroundSettingsSection({
                 </SettingsDescription>
               </div>
             </SettingsFormGrid>
+
+            <Separator />
+
+            {/* Code Execution Sandbox (Embedded Pure-Go Wazero) & Downloads Storage */}
+            <div className='space-y-4'>
+              <SettingsSwitchItem>
+                <SettingsSwitchContent>
+                  <Label className='text-sm font-medium'>
+                    {t('Code Execution Sandbox (Wazero)')}
+                  </Label>
+                  <SettingsDescription>
+                    {t(
+                      'Allow Playground models to execute code in an embedded pure-Go sandbox (WebAssembly/WASI, JavaScript, TypeScript, Python, Go, Lua, SQL, virtual shell) with zero external dependencies.'
+                    )}
+                  </SettingsDescription>
+                </SettingsSwitchContent>
+                <Switch
+                  checked={codeExecutionEnabled}
+                  onCheckedChange={setCodeExecutionEnabled}
+                />
+              </SettingsSwitchItem>
+
+              {codeExecutionEnabled && (
+                <div className='bg-muted/20 space-y-5 rounded-xl border p-4'>
+                  <div className='space-y-3'>
+                    <Label className='text-xs font-semibold uppercase tracking-wide text-muted-foreground'>
+                      {t('Per-container resource limits')}
+                    </Label>
+                    <SettingsFormGrid>
+                      <div className='space-y-1.5'>
+                        <Label className='text-sm font-medium'>
+                          {t('RAM Limit per Container (MB)')}
+                        </Label>
+                        <Input
+                          type='number'
+                          min={32}
+                          max={8192}
+                          value={codeExecPerRAM}
+                          onChange={(e) =>
+                            setCodeExecPerRAM(
+                              clampInt(e.target.value, 32, 8192, 256)
+                            )
+                          }
+                        />
+                      </div>
+                      <div className='space-y-1.5'>
+                        <Label className='text-sm font-medium'>
+                          {t('Storage Limit per Container (MB)')}
+                        </Label>
+                        <Input
+                          type='number'
+                          min={16}
+                          max={4096}
+                          value={codeExecPerStorage}
+                          onChange={(e) =>
+                            setCodeExecPerStorage(
+                              clampInt(e.target.value, 16, 4096, 128)
+                            )
+                          }
+                        />
+                      </div>
+                      <div className='space-y-1.5'>
+                        <Label className='text-sm font-medium'>
+                          {t('CPU Limit per Container (%)')}
+                        </Label>
+                        <Input
+                          type='number'
+                          min={5}
+                          max={100}
+                          value={codeExecPerCPU}
+                          onChange={(e) =>
+                            setCodeExecPerCPU(
+                              clampInt(e.target.value, 5, 100, 50)
+                            )
+                          }
+                        />
+                      </div>
+                      <div className='space-y-1.5'>
+                        <Label className='text-sm font-medium'>
+                          {t('Execution Timeout')}
+                        </Label>
+                        <div className='flex items-center gap-2'>
+                          <Input
+                            type='number'
+                            min={2}
+                            max={3600}
+                            value={codeExecTimeoutVal}
+                            onChange={(e) =>
+                              setCodeExecTimeoutVal(
+                                clampInt(e.target.value, 2, 3600, 30)
+                              )
+                            }
+                            className='flex-1'
+                          />
+                          <Select
+                            value={codeExecTimeoutUnit}
+                            onValueChange={(v) => {
+                              if (
+                                v === 'seconds' ||
+                                v === 'minutes' ||
+                                v === 'hours'
+                              ) {
+                                setCodeExecTimeoutUnit(v)
+                              }
+                            }}
+                          >
+                            <SelectTrigger className='w-32'>
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value='seconds'>
+                                {t('Seconds')}
+                              </SelectItem>
+                              <SelectItem value='minutes'>
+                                {t('Minutes')}
+                              </SelectItem>
+                              <SelectItem value='hours'>
+                                {t('Hours')}
+                              </SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      </div>
+                    </SettingsFormGrid>
+                  </div>
+
+                  <Separator />
+
+                  <div className='space-y-3'>
+                    <Label className='text-xs font-semibold uppercase tracking-wide text-muted-foreground'>
+                      {t('Global server resource caps')}
+                    </Label>
+                    <SettingsFormGrid>
+                      <div className='space-y-1.5'>
+                        <Label className='text-sm font-medium'>
+                          {t('Global Max RAM (MB)')}
+                        </Label>
+                        <Input
+                          type='number'
+                          min={128}
+                          max={65536}
+                          value={codeExecGlobalRAM}
+                          onChange={(e) =>
+                            setCodeExecGlobalRAM(
+                              clampInt(e.target.value, 128, 65536, 2048)
+                            )
+                          }
+                        />
+                      </div>
+                      <div className='space-y-1.5'>
+                        <Label className='text-sm font-medium'>
+                          {t('Global Max Storage (MB)')}
+                        </Label>
+                        <Input
+                          type='number'
+                          min={128}
+                          max={102400}
+                          value={codeExecGlobalStorage}
+                          onChange={(e) =>
+                            setCodeExecGlobalStorage(
+                              clampInt(e.target.value, 128, 102400, 2048)
+                            )
+                          }
+                        />
+                      </div>
+                      <div className='space-y-1.5'>
+                        <Label className='text-sm font-medium'>
+                          {t('Global Max CPU (%)')}
+                        </Label>
+                        <Input
+                          type='number'
+                          min={10}
+                          max={100}
+                          value={codeExecGlobalCPU}
+                          onChange={(e) =>
+                            setCodeExecGlobalCPU(
+                              clampInt(e.target.value, 10, 100, 80)
+                            )
+                          }
+                        />
+                      </div>
+                    </SettingsFormGrid>
+                  </div>
+                </div>
+              )}
+
+              <SettingsFormGrid>
+                <div className='space-y-1.5'>
+                  <Label className='text-sm font-medium'>
+                    {t('Max Playground Downloads Storage (GB)')}
+                  </Label>
+                  <Input
+                    type='number'
+                    min={1}
+                    max={10000}
+                    step={1}
+                    value={downloadsMaxGlobalGB}
+                    onChange={(e) =>
+                      setDownloadsMaxGlobalGB(
+                        clampInt(e.target.value, 1, 10000, 20)
+                      )
+                    }
+                  />
+                  <SettingsDescription>
+                    {t(
+                      'Global disk quota for downloadable files and ZIP archives generated in Playground chats.'
+                    )}
+                  </SettingsDescription>
+                </div>
+                <div className='space-y-1.5'>
+                  <Label className='text-sm font-medium'>
+                    {t('Download Retention Period (Hours)')}
+                  </Label>
+                  <Input
+                    type='number'
+                    min={1}
+                    max={8760}
+                    value={downloadsRetentionHours}
+                    onChange={(e) =>
+                      setDownloadsRetentionHours(
+                        clampInt(e.target.value, 1, 8760, 72)
+                      )
+                    }
+                  />
+                  <SettingsDescription>
+                    {t(
+                      'Generated download files expire and are automatically removed after this duration without notification.'
+                    )}
+                  </SettingsDescription>
+                </div>
+              </SettingsFormGrid>
+            </div>
           </div>
         )}
       </SettingsForm>

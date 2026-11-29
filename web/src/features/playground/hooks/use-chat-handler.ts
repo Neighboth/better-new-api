@@ -20,12 +20,17 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import {
+  buildReasoningRequestParams,
+  normalizeReasoningSliderLevel,
+  type ReasoningSliderLevel,
+} from '@/components/reasoning-effort-slider'
+
 import { sendChatCompletion } from '../api'
 import {
   ERROR_MESSAGES,
   FINAL_ANSWER_NUDGE,
   MAX_TOOL_ROUNDS,
-  THINKING_LEVEL_REASONING_EFFORT,
 } from '../constants'
 import {
   applyStreamingChunk,
@@ -51,6 +56,7 @@ import {
   hasChatCompletionChoice,
   isAssistantMessageFinal,
   isAssistantMessagePending,
+  type ArtifactToolActions,
 } from '../lib'
 import type {
   ChatCompletionMessage,
@@ -69,16 +75,17 @@ import { useStreamRequest } from './use-stream-request'
 
 interface UseChatHandlerOptions {
   config: PlaygroundConfig
+  chatUUID?: string
   parameterEnabled: ParameterEnabled
   toolsEnabled: PlaygroundToolsEnabled
-  /** Why a tool is missing, so the model does not confuse "off" with "absent". */
-  toolUnavailableReasons?: Partial<Record<keyof PlaygroundToolsEnabled, string>>
   /** Available chat models for silent error fallback. */
   models: ModelOption[]
   thinkingEnabled: boolean
   thinkingLevel: ThinkingLevel
   /** Administrator configuration of the media models and tool toggles. */
   runtime?: PlaygroundRuntimeConfig
+  /** Live mutators for the split-screen Artifacts workspace. */
+  artifactActions?: ArtifactToolActions
   onMessageUpdate: (updater: (prev: Message[]) => Message[]) => void
 }
 
@@ -114,13 +121,14 @@ function mergePendingStreamChunk(
  */
 export function useChatHandler({
   config,
+  chatUUID,
   parameterEnabled,
   toolsEnabled,
-  toolUnavailableReasons,
   models,
   thinkingEnabled,
   thinkingLevel,
   runtime,
+  artifactActions,
   onMessageUpdate,
 }: UseChatHandlerOptions) {
   const { t } = useTranslation()
@@ -130,10 +138,15 @@ export function useChatHandler({
   const requestGenerationRef = useRef(0)
   const transcriptRef = useRef<ChatCompletionMessage[] | null>(null)
   const toolsRef = useRef<ChatCompletionTool[]>([])
-  // Kept in a ref so the tool loop reads the latest administrator config
-  // without re-creating the callbacks on every config refresh.
+  // Kept in refs so the tool loop reads the latest config & artifact callbacks
   const runtimeRef = useRef<PlaygroundRuntimeConfig | undefined>(runtime)
   runtimeRef.current = runtime
+  const chatUUIDRef = useRef<string | undefined>(chatUUID)
+  chatUUIDRef.current = chatUUID
+  const artifactActionsRef = useRef<ArtifactToolActions | undefined>(
+    artifactActions
+  )
+  artifactActionsRef.current = artifactActions
   const roundStateRef = useRef<RoundState>({ content: '', toolCalls: [] })
   // Silent error fallback: same-model retry first, then every other model.
   const modelOverrideRef = useRef<string | null>(null)
@@ -149,9 +162,7 @@ export function useChatHandler({
   // triggers a forced-answer round instead of completing silently.
   const producedTextRef = useRef(false)
   const forcedAnswerRoundRef = useRef(false)
-  const reasoningEffortRef = useRef<
-    'minimal' | 'low' | 'medium' | 'high' | null
-  >(null)
+  const reasoningLevelRef = useRef<ReasoningSliderLevel>('off')
   const modelsRef = useRef<ModelOption[]>(models)
   useEffect(() => {
     modelsRef.current = models
@@ -439,8 +450,10 @@ export function useChatHandler({
             call.function.arguments,
             {
               config,
+              chatUUID: chatUUIDRef.current,
               models: modelsRef.current,
               runtime: runtimeRef.current,
+              artifactActions: artifactActionsRef.current,
               signal: abortController.signal,
             }
           )
@@ -459,6 +472,7 @@ export function useChatHandler({
                 status: 'done',
                 summary: outcome.summary,
                 attachments: outcome.attachments,
+                downloads: outcome.downloads,
                 sources: outcome.sources,
                 thought: outcome.thought,
                 result: outcome.content,
@@ -589,9 +603,11 @@ export function useChatHandler({
         parameterEnabled,
         forcedAnswerRoundRef.current ? [] : toolsRef.current
       )
-      if (reasoningEffortRef.current) {
-        payload.reasoning_effort = reasoningEffortRef.current
-      }
+      const reasoningParams = buildReasoningRequestParams(
+        reasoningLevelRef.current,
+        effectiveConfig.model
+      )
+      Object.assign(payload, reasoningParams)
       void sendStreamRequest(
         payload,
         (type, chunk) => handleStreamUpdate(generation, type, chunk),
@@ -627,9 +643,11 @@ export function useChatHandler({
         parameterEnabled,
         forcedAnswerRoundRef.current ? [] : toolsRef.current
       )
-      if (reasoningEffortRef.current) {
-        payload.reasoning_effort = reasoningEffortRef.current
-      }
+      const reasoningParams = buildReasoningRequestParams(
+        reasoningLevelRef.current,
+        effectiveConfig.model
+      )
+      Object.assign(payload, reasoningParams)
       const abortController = new AbortController()
       abortControllerRef.current?.abort()
       abortControllerRef.current = abortController
@@ -781,20 +799,18 @@ export function useChatHandler({
       // plus reasoning_effort; other models get the think tool instead, with
       // the same depth requirement, so the result looks identical.
       const hasNativeThinking = supportsNativeThinking(config.model)
-      const useThinkTool = thinkingEnabled && !hasNativeThinking
+      const sliderLevel = normalizeReasoningSliderLevel(
+        thinkingEnabled,
+        thinkingLevel
+      )
+      const useThinkTool = sliderLevel !== 'off' && !hasNativeThinking
 
       transcriptRef.current = buildApiTranscript(messages)
-      // Models regularly answer "I cannot browse the web" / "I have no tools"
-      // even when the tools are attached to the request. A short system note
-      // listing the real tools keeps the answer honest.
-      const toolsNote = buildToolAvailabilityPrompt(
-        toolsEnabled,
-        toolUnavailableReasons
-      )
+      const toolsNote = buildToolAvailabilityPrompt(toolsEnabled)
       if (toolsNote) {
         transcriptRef.current.unshift({ role: 'system', content: toolsNote })
       }
-      if (thinkingEnabled) {
+      if (sliderLevel !== 'off') {
         transcriptRef.current.unshift({
           role: 'system',
           content: hasNativeThinking
@@ -802,10 +818,7 @@ export function useChatHandler({
             : buildThinkToolSystemPrompt(thinkingLevel),
         })
       }
-      reasoningEffortRef.current =
-        thinkingEnabled && hasNativeThinking
-          ? THINKING_LEVEL_REASONING_EFFORT[thinkingLevel]
-          : null
+      reasoningLevelRef.current = sliderLevel
       toolsRef.current = buildPlaygroundToolDefinitions(
         toolsEnabled,
         useThinkTool
@@ -827,7 +840,6 @@ export function useChatHandler({
       thinkingEnabled,
       thinkingLevel,
       toolsEnabled,
-      toolUnavailableReasons,
       stopStream,
       discardPendingStreamUpdates,
     ]

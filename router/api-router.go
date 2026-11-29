@@ -532,11 +532,22 @@ func SetApiRouter(router *gin.Engine) {
 		mjRoute.GET("/self", middleware.UserAuth(), controller.GetUserMidjourney)
 		mjRoute.GET("/", middleware.AdminAuth(), controller.GetAllMidjourney)
 
-		// Playground and studio runtime configuration (media models, tool toggles)
+		// Playground and studio runtime configuration (media models, tool toggles, cloud chats, sandbox, uploads, downloads)
 		playgroundConfigRoute := apiRouter.Group("/playground")
 		{
 			playgroundConfigRoute.GET("/config", middleware.UserAuth(), controller.GetPlaygroundConfig)
+			playgroundConfigRoute.POST("/fetch-webpage", middleware.UserAuth(), controller.PlaygroundFetchWebpage)
+			playgroundConfigRoute.GET("/chats", middleware.UserAuth(), controller.ListPlaygroundChats)
+			playgroundConfigRoute.GET("/chats/:chat_uuid", middleware.UserAuth(), controller.GetPlaygroundChat)
+			playgroundConfigRoute.POST("/chats", middleware.UserAuth(), controller.SavePlaygroundChat)
+			playgroundConfigRoute.DELETE("/chats/:chat_uuid", middleware.UserAuth(), controller.DeletePlaygroundChat)
+			playgroundConfigRoute.GET("/chats/:chat_uuid/artifact.zip", middleware.UserAuth(), controller.DownloadPlaygroundArtifactZip)
+			playgroundConfigRoute.POST("/upload", middleware.UserAuth(), controller.UploadPlaygroundWorkspaceFile)
+			playgroundConfigRoute.POST("/execute", middleware.UserAuth(), controller.ExecutePlaygroundCode)
+			playgroundConfigRoute.POST("/downloads/create", middleware.UserAuth(), controller.CreatePlaygroundDownloadFile)
+			playgroundConfigRoute.GET("/downloads/:file_uuid", controller.DownloadPlaygroundFile)
 		}
+		apiRouter.GET("/public/artifacts/:share_id", controller.GetPublicPlaygroundArtifact)
 
 		taskRoute := apiRouter.Group("/task")
 		{

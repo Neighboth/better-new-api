@@ -843,6 +843,17 @@ export type OperationsSettings = {
   'playground_setting.prompt_optimizer_enabled'?: boolean
   'playground_setting.prompt_optimizer_model'?: string
   'playground_setting.prompt_optimizer_system_prompt'?: string
+  'playground_setting.code_execution_enabled'?: boolean
+  'playground_setting.code_exec_per_container_ram_mb'?: number
+  'playground_setting.code_exec_per_container_storage_mb'?: number
+  'playground_setting.code_exec_per_container_cpu_percent'?: number
+  'playground_setting.code_exec_timeout_value'?: number
+  'playground_setting.code_exec_timeout_unit'?: string
+  'playground_setting.code_exec_global_max_ram_mb'?: number
+  'playground_setting.code_exec_global_max_storage_mb'?: number
+  'playground_setting.code_exec_global_max_cpu_percent'?: number
+  'playground_setting.playground_downloads_max_global_gb'?: number
+  'playground_setting.playground_downloads_retention_hours'?: number
   // Server-side video storage quota, retention and expiry warning.
   'video_storage_setting.max_video_quota_bytes'?: number
   'video_storage_setting.retention_days'?: number

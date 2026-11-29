@@ -181,6 +181,19 @@ func GetPlaygroundConfig(c *gin.Context) {
 			"hidden_models":       setting.PlaygroundHiddenModels,
 			"model_display_names": modelDisplayNames,
 		},
+		"code_execution": gin.H{
+			"enabled":                     setting.CodeExecutionEnabled,
+			"per_container_ram_mb":        setting.CodeExecPerContainerRAMMB,
+			"per_container_storage_mb":    setting.CodeExecPerContainerStorageMB,
+			"per_container_cpu_percent":   setting.CodeExecPerContainerCPUPercent,
+			"timeout_value":               setting.CodeExecTimeoutValue,
+			"timeout_unit":                setting.CodeExecTimeoutUnit,
+			"global_max_ram_mb":           setting.CodeExecGlobalMaxRAMMB,
+			"global_max_storage_mb":       setting.CodeExecGlobalMaxStorageMB,
+			"global_max_cpu_percent":      setting.CodeExecGlobalMaxCPUPercent,
+			"downloads_max_global_gb":     setting.PlaygroundDownloadsMaxGlobalGB,
+			"downloads_retention_hours":   setting.PlaygroundDownloadsRetentionHr,
+		},
 	})
 }
 

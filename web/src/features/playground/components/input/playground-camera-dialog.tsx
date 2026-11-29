@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { CameraIcon, Loader2 } from 'lucide-react'
+import { CameraIcon, Loader2, RefreshCw } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -29,6 +29,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 
 import { captureStreamFrame, stopMediaStream } from '../../lib'
 
@@ -38,8 +45,14 @@ type PlaygroundCameraDialogProps = {
   open: boolean
 }
 
+interface CameraDeviceOption {
+  deviceId: string
+  label: string
+}
+
 /**
- * Live camera preview that turns the current frame into an image attachment.
+ * Live camera preview with multi-camera selection that turns the current frame
+ * into an image attachment.
  */
 export function PlaygroundCameraDialog(props: PlaygroundCameraDialogProps) {
   const { t } = useTranslation()
@@ -48,6 +61,8 @@ export function PlaygroundCameraDialog(props: PlaygroundCameraDialogProps) {
   const [error, setError] = useState<string | null>(null)
   const [ready, setReady] = useState(false)
   const [capturing, setCapturing] = useState(false)
+  const [cameras, setCameras] = useState<CameraDeviceOption[]>([])
+  const [selectedDeviceId, setSelectedDeviceId] = useState<string>('')
 
   const releaseStream = useCallback(() => {
     stopMediaStream(streamRef.current)
@@ -58,6 +73,34 @@ export function PlaygroundCameraDialog(props: PlaygroundCameraDialogProps) {
     setReady(false)
   }, [])
 
+  const refreshCameraList = useCallback(
+    async (activeTrackDeviceId?: string) => {
+      try {
+        if (!navigator.mediaDevices?.enumerateDevices) return
+        const devices = await navigator.mediaDevices.enumerateDevices()
+        const videoInputs = devices
+          .filter((d) => d.kind === 'videoinput')
+          .map((d, idx) => ({
+            deviceId: d.deviceId,
+            label: d.label?.trim() || `${t('Camera')} ${idx + 1}`,
+          }))
+        setCameras(videoInputs)
+        if (activeTrackDeviceId) {
+          setSelectedDeviceId((prev) => prev || activeTrackDeviceId)
+        } else if (videoInputs.length > 0) {
+          setSelectedDeviceId((prev) =>
+            prev && videoInputs.some((c) => c.deviceId === prev)
+              ? prev
+              : videoInputs[0].deviceId
+          )
+        }
+      } catch {
+        // ignore enumeration errors
+      }
+    },
+    [t]
+  )
+
   useEffect(() => {
     if (!props.open) {
       releaseStream()
@@ -66,9 +109,16 @@ export function PlaygroundCameraDialog(props: PlaygroundCameraDialogProps) {
 
     let cancelled = false
     setError(null)
+    releaseStream()
+
+    const constraints: MediaStreamConstraints = {
+      video: selectedDeviceId
+        ? { deviceId: { exact: selectedDeviceId } }
+        : true,
+    }
 
     navigator.mediaDevices
-      .getUserMedia({ video: true })
+      .getUserMedia(constraints)
       .then((stream) => {
         if (cancelled) {
           stopMediaStream(stream)
@@ -79,6 +129,10 @@ export function PlaygroundCameraDialog(props: PlaygroundCameraDialogProps) {
           videoRef.current.srcObject = stream
         }
         setReady(true)
+        const trackDeviceId = stream
+          .getVideoTracks()[0]
+          ?.getSettings?.().deviceId
+        void refreshCameraList(trackDeviceId)
       })
       .catch(() => {
         if (!cancelled) {
@@ -90,7 +144,7 @@ export function PlaygroundCameraDialog(props: PlaygroundCameraDialogProps) {
       cancelled = true
       releaseStream()
     }
-  }, [props.open, releaseStream, t])
+  }, [props.open, selectedDeviceId, releaseStream, refreshCameraList, t])
 
   const handleCapture = async () => {
     const stream = streamRef.current
@@ -118,6 +172,38 @@ export function PlaygroundCameraDialog(props: PlaygroundCameraDialogProps) {
           </DialogDescription>
         </DialogHeader>
 
+        {cameras.length > 1 && (
+          <div className='flex items-center gap-2'>
+            <Select
+              value={selectedDeviceId}
+              onValueChange={(val) => {
+                if (val) setSelectedDeviceId(val)
+              }}
+            >
+              <SelectTrigger className='h-8 flex-1 text-xs'>
+                <SelectValue placeholder={t('Select camera')} />
+              </SelectTrigger>
+              <SelectContent>
+                {cameras.map((cam) => (
+                  <SelectItem key={cam.deviceId} value={cam.deviceId}>
+                    {cam.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Button
+              type='button'
+              variant='outline'
+              size='icon'
+              className='size-8 shrink-0'
+              onClick={() => void refreshCameraList()}
+              aria-label={t('Refresh cameras')}
+            >
+              <RefreshCw className='size-3.5' />
+            </Button>
+          </div>
+        )}
+
         {error ? (
           <p className='text-destructive text-sm'>{error}</p>
         ) : (
@@ -131,7 +217,7 @@ export function PlaygroundCameraDialog(props: PlaygroundCameraDialogProps) {
               ref={videoRef}
             />
             {!ready && (
-              <div className='absolute inset-0 flex items-center justify-center'>
+              <div className='absolute inset-0 flex min-h-48 items-center justify-center'>
                 <Loader2 className='text-muted-foreground size-5 animate-spin' />
               </div>
             )}

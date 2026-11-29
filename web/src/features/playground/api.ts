@@ -148,6 +148,10 @@ export async function getPlaygroundRuntimeConfig(
             ? data.playground.model_display_names
             : {},
       },
+      code_execution: {
+        ...EMPTY_PLAYGROUND_RUNTIME_CONFIG.code_execution,
+        ...(data.code_execution ?? {}),
+      },
     }
   } catch {
     return EMPTY_PLAYGROUND_RUNTIME_CONFIG
@@ -284,7 +288,7 @@ export async function fetchWebpage(
   signal?: AbortSignal
 ): Promise<WebpageFetchResult> {
   const res = await api.post(
-    '/pg/fetch-webpage',
+    '/api/playground/fetch-webpage',
     { url },
     { signal, skipErrorHandler: true } as Record<string, unknown>
   )
@@ -293,4 +297,185 @@ export async function fetchWebpage(
   }
   const data = res.data?.data as WebpageFetchResult
   return data
+}
+
+export interface PlaygroundChatSummary {
+  id: number
+  chat_uuid: string
+  title: string
+  model: string
+  share_id?: string
+  last_accessed_at?: number
+  created_at?: number
+  updated_at?: number
+}
+
+export interface PlaygroundChatRecord extends PlaygroundChatSummary {
+  messages_json: string
+  artifact_files_json: string
+  artifact_env_json: string
+}
+
+export async function listPlaygroundChats(): Promise<PlaygroundChatSummary[]> {
+  try {
+    const res = await api.get<{
+      success?: boolean
+      data?: PlaygroundChatSummary[]
+    }>('/api/playground/chats', { skipErrorHandler: true } as Record<string, unknown>)
+    return Array.isArray(res.data?.data) ? res.data.data : []
+  } catch {
+    return []
+  }
+}
+
+export async function getPlaygroundChat(
+  chatUUID: string
+): Promise<PlaygroundChatRecord | null> {
+  try {
+    const res = await api.get<{
+      success?: boolean
+      data?: PlaygroundChatRecord
+    }>(`/api/playground/chats/${encodeURIComponent(chatUUID)}`, {
+      skipErrorHandler: true,
+    } as Record<string, unknown>)
+    return res.data?.data ?? null
+  } catch {
+    return null
+  }
+}
+
+export async function savePlaygroundChat(payload: {
+  chat_uuid: string
+  title: string
+  model: string
+  messages_json: string
+  artifact_files_json: string
+  artifact_env_json: string
+}): Promise<{ chat_uuid: string; share_id?: string; share_url?: string } | null> {
+  try {
+    const res = await api.post<{
+      success?: boolean
+      data?: { chat_uuid: string; share_id?: string; share_url?: string }
+    }>('/api/playground/chats', payload, {
+      skipErrorHandler: true,
+    } as Record<string, unknown>)
+    return res.data?.data ?? null
+  } catch {
+    return null
+  }
+}
+
+export async function deletePlaygroundChat(chatUUID: string): Promise<boolean> {
+  try {
+    const res = await api.delete<{ success?: boolean }>(
+      `/api/playground/chats/${encodeURIComponent(chatUUID)}`,
+      { skipErrorHandler: true } as Record<string, unknown>
+    )
+    return Boolean(res.data?.success)
+  } catch {
+    return false
+  }
+}
+
+export interface PlaygroundUploadedFile {
+  filename: string
+  size: number
+  kind: string
+  workspace_path: string
+  extracted_text: string
+  truncated?: boolean
+}
+
+export async function uploadPlaygroundFile(
+  file: File,
+  chatUUID: string
+): Promise<PlaygroundUploadedFile> {
+  const form = new FormData()
+  form.append('file', file)
+  form.append('chat_uuid', chatUUID)
+  const res = await api.post<{
+    success?: boolean
+    message?: string
+    data?: PlaygroundUploadedFile
+  }>('/api/playground/upload', form, {
+    skipErrorHandler: true,
+  } as Record<string, unknown>)
+  if (!res.data?.success || !res.data.data) {
+    throw new Error(res.data?.message || 'File upload failed')
+  }
+  return res.data.data
+}
+
+export interface SandboxExecutionResponse {
+  language: string
+  stdout: string
+  stderr: string
+  exit_code: number
+  duration_ms: number
+  files_created?: string[]
+  truncated?: boolean
+}
+
+export async function executePlaygroundCode(
+  payload: {
+    chat_uuid: string
+    language: string
+    code: string
+    wasm_base64?: string
+    env?: Record<string, string>
+  },
+  signal?: AbortSignal
+): Promise<SandboxExecutionResponse> {
+  const res = await api.post<{
+    success?: boolean
+    message?: string
+    data?: SandboxExecutionResponse
+  }>('/api/playground/execute', payload, {
+    signal,
+    skipErrorHandler: true,
+  } as Record<string, unknown>)
+  if (!res.data?.success || !res.data.data) {
+    throw new Error(res.data?.message || 'Code execution failed')
+  }
+  return res.data.data
+}
+
+export async function createPlaygroundDownloadFile(
+  payload: {
+    chat_uuid: string
+    filename: string
+    content?: string
+    content_base64?: string
+    workspace_path?: string
+    zip_files?: Record<string, string>
+    mime_type?: string
+  },
+  signal?: AbortSignal
+): Promise<{
+  file_uuid: string
+  filename: string
+  size_bytes: number
+  mime_type?: string
+  download_url: string
+  expires_at?: number
+}> {
+  const res = await api.post<{
+    success?: boolean
+    message?: string
+    data?: {
+      file_uuid: string
+      filename: string
+      size_bytes: number
+      mime_type?: string
+      download_url: string
+      expires_at?: number
+    }
+  }>('/api/playground/downloads/create', payload, {
+    signal,
+    skipErrorHandler: true,
+  } as Record<string, unknown>)
+  if (!res.data?.success || !res.data.data) {
+    throw new Error(res.data?.message || 'Failed to create downloadable file')
+  }
+  return res.data.data
 }

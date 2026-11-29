@@ -50,16 +50,19 @@ export const API_ENDPOINTS = {
 export const DEFAULT_GROUP = 'default' as const
 
 // Playground tool loop limits
-export const MAX_TOOL_ROUNDS = 5
-export const MAX_TOOL_RESULT_CHARS = 12_000
+export const MAX_TOOL_ROUNDS = 10
+export const MAX_TOOL_RESULT_CHARS = 16_000
 
-// Default tool availability - these tools are always offered to the model,
-// which decides on its own whether to call them. The `think` tool is offered
-// separately when the user forces thinking on a non-reasoning model.
+// Default tool availability - users can toggle each tool individually inside
+// the unified Playground Tools popover.
 export const DEFAULT_TOOLS_ENABLED: PlaygroundToolsEnabled = {
   generate_image: true,
   generate_video: true,
   web_search: true,
+  fetch_webpage: true,
+  execute_code: true,
+  artifacts: true,
+  create_download_file: true,
 }
 
 // Forced-thinking defaults. The level text is injected into the system prompt
@@ -106,6 +109,16 @@ export const TOOL_LABEL_KEYS: Record<string, string> = {
   generate_image: 'Image generation',
   generate_video: 'Video generation',
   web_search: 'Web search',
+  fetch_webpage: 'Web scraper',
+  execute_code: 'Code execution',
+  artifacts: 'Artifacts workspace',
+  artifact_create: 'Create artifact',
+  artifact_update_file: 'Update artifact file',
+  artifact_delete_file: 'Delete artifact file',
+  artifact_delete_all: 'Clear artifact',
+  artifact_set_env: 'Set artifact env',
+  artifact_diagram: 'Create diagram',
+  create_download_file: 'Create downloadable file',
   think: 'Thinking',
 }
 

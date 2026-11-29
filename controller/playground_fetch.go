@@ -21,7 +21,6 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/service"
-	"github.com/QuantumNous/new-api/setting/operation_setting"
 
 	"github.com/gin-gonic/gin"
 )
@@ -109,17 +108,9 @@ func htmlToMarkdown(htmlText string) string {
 }
 
 // PlaygroundFetchWebpage fetches one public web page and returns readable
-// markdown. The endpoint exists for the `fetch_webpage` tool of the blog AI
-// assistant so the model can read many pages in one session. It is available
-// only when the installation enables the blog research toggle.
+// markdown. Used by both the Playground `fetch_webpage` tool and the Blog AI
+// assistant so models can read public web pages safely behind SSRF protection.
 func PlaygroundFetchWebpage(c *gin.Context) {
-	setting := operation_setting.GetPlaygroundSetting()
-	blogEnabled := setting != nil && setting.WebSearchBlogEnabled
-	if !blogEnabled {
-		c.JSON(http.StatusForbidden, gin.H{"success": false, "message": "fetch_webpage is disabled on this installation"})
-		return
-	}
-
 	var req fetchWebpageRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "url is required"})

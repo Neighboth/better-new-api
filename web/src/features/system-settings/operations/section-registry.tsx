@@ -459,6 +459,40 @@ function playgroundDefaults(settings: OperationsSettings) {
       settings['playground_setting.studio_discord_gate_invite_url'] ?? '',
     studioDiscordGateGuildId:
       settings['playground_setting.studio_discord_gate_guild_id'] ?? '',
+    codeExecutionEnabled:
+      settings['playground_setting.code_execution_enabled'] ?? true,
+    codeExecPerContainerRAMMB: Number(
+      settings['playground_setting.code_exec_per_container_ram_mb'] ?? 256
+    ),
+    codeExecPerContainerStorageMB: Number(
+      settings['playground_setting.code_exec_per_container_storage_mb'] ?? 128
+    ),
+    codeExecPerContainerCPUPercent: Number(
+      settings['playground_setting.code_exec_per_container_cpu_percent'] ?? 50
+    ),
+    codeExecTimeoutValue: Number(
+      settings['playground_setting.code_exec_timeout_value'] ?? 30
+    ),
+    codeExecTimeoutUnit:
+      (settings['playground_setting.code_exec_timeout_unit'] as
+        | 'seconds'
+        | 'minutes'
+        | 'hours') ?? 'seconds',
+    codeExecGlobalMaxRAMMB: Number(
+      settings['playground_setting.code_exec_global_max_ram_mb'] ?? 2048
+    ),
+    codeExecGlobalMaxStorageMB: Number(
+      settings['playground_setting.code_exec_global_max_storage_mb'] ?? 2048
+    ),
+    codeExecGlobalMaxCPUPercent: Number(
+      settings['playground_setting.code_exec_global_max_cpu_percent'] ?? 80
+    ),
+    playgroundDownloadsMaxGlobalGB: Number(
+      settings['playground_setting.playground_downloads_max_global_gb'] ?? 20
+    ),
+    playgroundDownloadsRetentionHours: Number(
+      settings['playground_setting.playground_downloads_retention_hours'] ?? 72
+    ),
     discordBotEnabled:
       Boolean(settings['discord_bot.enabled']) &&
       Boolean(

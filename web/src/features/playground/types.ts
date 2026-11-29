@@ -34,16 +34,41 @@ export interface MessageAttachment {
   filename?: string
 }
 
+export interface DownloadCardItem {
+  file_uuid: string
+  filename: string
+  size_bytes: number
+  mime_type?: string
+  download_url: string
+  expires_at?: number
+}
+
 // Playground tool types
 export type PlaygroundToolId =
   | 'generate_image'
   | 'generate_video'
   | 'web_search'
+  | 'fetch_webpage'
+  | 'execute_code'
+  | 'artifacts'
+  | 'create_download_file'
+  | 'artifact_create'
+  | 'artifact_update_file'
+  | 'artifact_delete_file'
+  | 'artifact_delete_all'
+  | 'artifact_set_env'
+  | 'artifact_diagram'
   | 'think'
 
-// Tools that are always offered to the model. `think` is added dynamically
-// when the user forces thinking on a model without native reasoning.
-export type AlwaysOnToolId = Exclude<PlaygroundToolId, 'think'>
+// Toggleable user-facing Playground tools in the unified Tools popover.
+export type AlwaysOnToolId =
+  | 'generate_image'
+  | 'generate_video'
+  | 'web_search'
+  | 'fetch_webpage'
+  | 'execute_code'
+  | 'artifacts'
+  | 'create_download_file'
 
 export type PlaygroundToolsEnabled = Record<AlwaysOnToolId, boolean>
 
@@ -86,6 +111,7 @@ export interface Message {
   from: MessageRole
   versions: MessageVersion[]
   attachments?: MessageAttachment[]
+  downloads?: DownloadCardItem[]
   createdAt?: number
   startedAt?: number
   completedAt?: number
@@ -158,7 +184,11 @@ export interface ChatCompletionRequest {
   seed?: number
   tools?: ChatCompletionTool[]
   tool_choice?: 'auto'
-  reasoning_effort?: 'minimal' | 'low' | 'medium' | 'high'
+  reasoning_effort?: 'none' | 'minimal' | 'low' | 'medium' | 'high'
+  enable_thinking?: boolean
+  thinking?: { type: 'enabled' | 'disabled'; budget_tokens?: number }
+  chat_template_kwargs?: Record<string, unknown>
+  think?: boolean
   response_format?: { type: 'json_object' | 'text' }
 }
 
@@ -398,6 +428,19 @@ export interface PlaygroundRuntimeConfig {
     hidden_models?: string[]
     model_display_names?: Record<string, string>
   }
+  code_execution?: {
+    enabled: boolean
+    per_container_ram_mb?: number
+    per_container_storage_mb?: number
+    per_container_cpu_percent?: number
+    timeout_value?: number
+    timeout_unit?: string
+    global_max_ram_mb?: number
+    global_max_storage_mb?: number
+    global_max_cpu_percent?: number
+    downloads_max_global_gb?: number
+    downloads_retention_hours?: number
+  }
 }
 
 export const EMPTY_PLAYGROUND_RUNTIME_CONFIG: PlaygroundRuntimeConfig = {
@@ -451,6 +494,9 @@ export const EMPTY_PLAYGROUND_RUNTIME_CONFIG: PlaygroundRuntimeConfig = {
     default_model: '',
     hidden_models: [],
     model_display_names: {},
+  },
+  code_execution: {
+    enabled: true,
   },
 }
 

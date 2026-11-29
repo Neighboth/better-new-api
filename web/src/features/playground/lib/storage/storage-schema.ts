@@ -43,6 +43,10 @@ export const toolsEnabledSchema = z.object({
   generate_image: z.boolean().optional(),
   generate_video: z.boolean().optional(),
   web_search: z.boolean().optional(),
+  fetch_webpage: z.boolean().optional(),
+  execute_code: z.boolean().optional(),
+  artifacts: z.boolean().optional(),
+  create_download_file: z.boolean().optional(),
 })
 
 export const thinkingSettingsSchema = z.object({
@@ -112,11 +116,21 @@ const thoughtBlockSchema = z.object({
   completedAt: z.number().optional(),
 })
 
+const downloadCardSchema = z.object({
+  file_uuid: z.string(),
+  filename: z.string(),
+  size_bytes: z.number(),
+  mime_type: z.string().optional(),
+  download_url: z.string(),
+  expires_at: z.number().optional(),
+})
+
 const messageSchema = z.object({
   key: z.string(),
   from: messageRoleSchema,
   versions: z.array(messageVersionSchema).min(1),
   attachments: z.array(attachmentSchema).optional(),
+  downloads: z.array(downloadCardSchema).optional(),
   createdAt: z.number().optional(),
   startedAt: z.number().optional(),
   completedAt: z.number().optional(),

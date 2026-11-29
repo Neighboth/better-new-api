@@ -24,6 +24,11 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { Dialog } from '@/components/dialog'
+import {
+  ReasoningEffortSlider,
+  buildReasoningRequestParams,
+  type ReasoningSliderLevel,
+} from '@/components/reasoning-effort-slider'
 import { ScopedApiDialog } from '@/components/scoped-api-dialog'
 import { BlogMarkdown } from '@/features/blog/components/blog-markdown'
 import { Badge } from '@/components/ui/badge'
@@ -118,8 +123,8 @@ export function BlogManager() {
   const [aiGenerationStep, setAiGenerationStep] = useState(0)
   const [aiGenerationError, setAiGenerationError] = useState(false)
   const [aiErrorMessage, setAiErrorMessage] = useState('')
-  const [aiThinkingEnabled, setAiThinkingEnabled] = useState(false)
-  const [aiReasoningEffort, setAiReasoningEffort] = useState<'low' | 'medium' | 'high'>('medium')
+  const [aiReasoningEffort, setAiReasoningEffort] =
+    useState<ReasoningSliderLevel>('off')
   const [webResearch, setWebResearch] = useState(false)
   const [researchLogs, setResearchLogs] = useState<Array<{ id: string; kind: 'search' | 'fetch'; detail: string; ts: number }>>([])
 
@@ -298,9 +303,10 @@ export function BlogManager() {
   const getBlogModelLabel = (modelId: string) =>
     modelDisplayNames[modelId] || modelId
 
-  const blogReasoningPayload = aiThinkingEnabled
-    ? { reasoning_effort: aiReasoningEffort }
-    : {}
+  const blogReasoningPayload = buildReasoningRequestParams(
+    aiReasoningEffort,
+    aiModel
+  )
 
   /** Run the AI generator: full generate for a brand-new post, refined edit
   * when a draft already exists. */
@@ -1599,49 +1605,12 @@ CRITICAL RULES:
             </SelectContent>
           </Select>
         </div>
-        <div className='grid gap-2 rounded-lg border p-3 bg-muted/20'>
-          <div className='flex items-center justify-between gap-3'>
-            <div className='min-w-0'>
-              <Label>{t('Thinking Mode')}</Label>
-              <p className='text-muted-foreground text-xs'>
-                {t('Enable extended reasoning before writing for deeper structure and analysis.')}
-              </p>
-            </div>
-            <Switch
-              checked={aiThinkingEnabled}
-              onCheckedChange={setAiThinkingEnabled}
-              disabled={aiGenerating}
-            />
-          </div>
-          {aiThinkingEnabled && (
-            <div className='grid gap-1.5 pt-1'>
-              <Label className='text-xs'>{t('Reasoning Effort')}</Label>
-              <Select
-                value={aiReasoningEffort}
-                onValueChange={(v) => {
-                  if (v === 'low' || v === 'medium' || v === 'high') {
-                    setAiReasoningEffort(v)
-                  }
-                }}
-                disabled={aiGenerating}
-              >
-                <SelectTrigger className='h-8 w-full text-xs'>
-                  <SelectValue>
-                    {aiReasoningEffort === 'low'
-                      ? t('Low')
-                      : aiReasoningEffort === 'high'
-                        ? t('High')
-                        : t('Medium')}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectContent alignItemWithTrigger={false} align='start' side='bottom' sideOffset={4}>
-                  <SelectItem value='low'>{t('Low')}</SelectItem>
-                  <SelectItem value='medium'>{t('Medium')}</SelectItem>
-                  <SelectItem value='high'>{t('High')}</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-          )}
+        <div className='bg-muted/20 rounded-lg border p-3.5'>
+          <ReasoningEffortSlider
+            value={aiReasoningEffort}
+            onChange={setAiReasoningEffort}
+            disabled={aiGenerating}
+          />
         </div>
         <div className='grid gap-2'>
           <Label>{t('Prompt')}</Label>

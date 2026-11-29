@@ -16,8 +16,17 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { nanoid } from 'nanoid'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+import {
+  deletePlaygroundChat,
+  getPlaygroundChat,
+  listPlaygroundChats,
+  savePlaygroundChat,
+  type PlaygroundChatSummary,
+} from '../api'
+import type { ArtifactWorkspaceState } from '../components/artifacts/playground-artifacts-pane'
 import {
   DEFAULT_CONFIG,
   DEFAULT_PARAMETER_ENABLED,
@@ -40,35 +49,50 @@ import {
   type MessageStateUpdater,
 } from '../lib'
 import type {
+  AlwaysOnToolId,
   Message,
   PlaygroundConfig,
   ParameterEnabled,
-  PlaygroundToolId,
   PlaygroundToolsEnabled,
   ModelOption,
   GroupOption,
   ThinkingLevel,
 } from '../types'
 
-const MESSAGE_SAVE_DEBOUNCE_MS = 500
+const MESSAGE_SAVE_DEBOUNCE_MS = 600
+
+const EMPTY_ARTIFACT_WORKSPACE: ArtifactWorkspaceState = {
+  title: '',
+  files: {},
+  env: {},
+  shareId: undefined,
+}
+
+function deriveChatTitle(messages: Message[]): string {
+  const firstUser = messages.find((m) => m.from === 'user')
+  const raw = firstUser?.versions?.[0]?.content?.trim() ?? ''
+  if (!raw) return 'New chat'
+  const firstLine = raw.split('\n')[0]?.trim() || raw
+  return firstLine.length > 72 ? `${firstLine.slice(0, 72)}...` : firstLine
+}
 
 /**
- * Main state management hook for playground
+ * Main state management hook for playground with account-synced cloud
+ * conversations, artifacts workspace, and environment variables.
  */
 export function usePlaygroundState() {
-  // Load initial state from localStorage
   const [config, setConfig] = useState<PlaygroundConfig>(
     getInitialPlaygroundConfig
   )
-
   const [parameterEnabled, setParameterEnabled] = useState<ParameterEnabled>(
     getInitialParameterEnabled
   )
-
   const [toolsEnabled, setToolsEnabled] = useState<PlaygroundToolsEnabled>(
-    getInitialToolsEnabled
+    () => ({
+      ...DEFAULT_TOOLS_ENABLED,
+      ...getInitialToolsEnabled(),
+    })
   )
-
   const [thinking, setThinking] = useState<{
     enabled: boolean
     level: ThinkingLevel
@@ -80,46 +104,123 @@ export function usePlaygroundState() {
     }
   })
 
+  const [chatUUID, setChatUUID] = useState<string>(() => nanoid(16))
+  const [chatList, setChatList] = useState<PlaygroundChatSummary[]>([])
   const [messages, setMessages] = useState<Message[]>([])
+  const [artifactWorkspace, setArtifactWorkspace] =
+    useState<ArtifactWorkspaceState>(EMPTY_ARTIFACT_WORKSPACE)
+  const [artifactsOpen, setArtifactsOpen] = useState(false)
   const [isLoadingMessages, setIsLoadingMessages] = useState(true)
+
   const messagesSaveTimerRef = useRef<number | null>(null)
   const latestMessagesRef = useRef<Message[]>(messages)
+  const latestArtifactRef = useRef<ArtifactWorkspaceState>(artifactWorkspace)
+  const latestChatUUIDRef = useRef<string>(chatUUID)
+  const latestModelRef = useRef<string>(config.model)
   const hasLoadedMessagesRef = useRef(false)
+
+  latestArtifactRef.current = artifactWorkspace
+  latestChatUUIDRef.current = chatUUID
+  latestModelRef.current = config.model
 
   const [models, setModels] = useState<ModelOption[]>([])
   const [groups, setGroups] = useState<GroupOption[]>([])
 
-  const persistMessages = useCallback((messagesToSave: Message[]) => {
-    latestMessagesRef.current = messagesToSave
+  const flushCloudSave = useCallback(async () => {
+    const msgs = latestMessagesRef.current
+    const art = latestArtifactRef.current
+    const currentId = latestChatUUIDRef.current
+    saveMessages(msgs)
 
-    if (!hasLoadedMessagesRef.current) {
-      return
+    const hasContent =
+      msgs.length > 0 || Object.keys(art.files).length > 0
+    if (!hasContent) return
+
+    const saved = await savePlaygroundChat({
+      chat_uuid: currentId,
+      title: art.title || deriveChatTitle(msgs),
+      model: latestModelRef.current,
+      messages_json: JSON.stringify(msgs),
+      artifact_files_json: JSON.stringify(art.files),
+      artifact_env_json: JSON.stringify(art.env),
+    })
+
+    if (saved?.share_id && saved.share_id !== art.shareId) {
+      setArtifactWorkspace((prev) => ({
+        ...prev,
+        shareId: saved.share_id,
+      }))
     }
+    const refreshed = await listPlaygroundChats()
+    setChatList(refreshed)
+  }, [])
 
+  const schedulePersist = useCallback(() => {
+    if (!hasLoadedMessagesRef.current) return
     if (messagesSaveTimerRef.current !== null) {
       window.clearTimeout(messagesSaveTimerRef.current)
     }
-
     messagesSaveTimerRef.current = window.setTimeout(() => {
       messagesSaveTimerRef.current = null
-      saveMessages(latestMessagesRef.current)
+      void flushCloudSave()
     }, MESSAGE_SAVE_DEBOUNCE_MS)
-  }, [])
+  }, [flushCloudSave])
 
+  // Load account-synced cloud conversations on mount (falling back to local storage)
   useEffect(() => {
     let cancelled = false
+    void (async () => {
+      const list = await listPlaygroundChats()
+      if (cancelled) return
+      setChatList(list)
 
-    window.setTimeout(() => {
-      const loadedMessages = loadMessages() ?? []
-      if (cancelled) {
-        return
+      if (list.length > 0) {
+        const latest = await getPlaygroundChat(list[0].chat_uuid)
+        if (cancelled) return
+        if (latest) {
+          let parsedMsgs: Message[] = []
+          let parsedFiles: Record<string, string> = {}
+          let parsedEnv: Record<string, string> = {}
+          try {
+            if (latest.messages_json) parsedMsgs = JSON.parse(latest.messages_json)
+          } catch {
+            // ignore
+          }
+          try {
+            if (latest.artifact_files_json)
+              parsedFiles = JSON.parse(latest.artifact_files_json)
+          } catch {
+            // ignore
+          }
+          try {
+            if (latest.artifact_env_json)
+              parsedEnv = JSON.parse(latest.artifact_env_json)
+          } catch {
+            // ignore
+          }
+          setChatUUID(latest.chat_uuid)
+          latestChatUUIDRef.current = latest.chat_uuid
+          latestMessagesRef.current = parsedMsgs
+          setMessages(parsedMsgs)
+          setArtifactWorkspace({
+            title: latest.title || '',
+            files: parsedFiles,
+            env: parsedEnv,
+            shareId: latest.share_id,
+          })
+          hasLoadedMessagesRef.current = true
+          setIsLoadingMessages(false)
+          return
+        }
       }
 
-      latestMessagesRef.current = loadedMessages
+      const localMessages = loadMessages() ?? []
+      if (cancelled) return
+      latestMessagesRef.current = localMessages
+      setMessages(localMessages)
       hasLoadedMessagesRef.current = true
-      setMessages(loadedMessages)
       setIsLoadingMessages(false)
-    }, 0)
+    })()
 
     return () => {
       cancelled = true
@@ -130,13 +231,74 @@ export function usePlaygroundState() {
     () => () => {
       if (messagesSaveTimerRef.current !== null) {
         window.clearTimeout(messagesSaveTimerRef.current)
-        saveMessages(latestMessagesRef.current)
+        void flushCloudSave()
       }
     },
-    []
+    [flushCloudSave]
   )
 
-  // Update config with automatic save
+  const switchChat = useCallback(async (targetUUID: string) => {
+    const rec = await getPlaygroundChat(targetUUID)
+    if (!rec) return
+    let parsedMsgs: Message[] = []
+    let parsedFiles: Record<string, string> = {}
+    let parsedEnv: Record<string, string> = {}
+    try {
+      if (rec.messages_json) parsedMsgs = JSON.parse(rec.messages_json)
+    } catch {
+      // ignore
+    }
+    try {
+      if (rec.artifact_files_json) parsedFiles = JSON.parse(rec.artifact_files_json)
+    } catch {
+      // ignore
+    }
+    try {
+      if (rec.artifact_env_json) parsedEnv = JSON.parse(rec.artifact_env_json)
+    } catch {
+      // ignore
+    }
+    setChatUUID(rec.chat_uuid)
+    latestChatUUIDRef.current = rec.chat_uuid
+    latestMessagesRef.current = parsedMsgs
+    setMessages(parsedMsgs)
+    setArtifactWorkspace({
+      title: rec.title || '',
+      files: parsedFiles,
+      env: parsedEnv,
+      shareId: rec.share_id,
+    })
+    setArtifactsOpen(Object.keys(parsedFiles).length > 0)
+  }, [])
+
+  const createNewChat = useCallback(() => {
+    const nextId = nanoid(16)
+    setChatUUID(nextId)
+    latestChatUUIDRef.current = nextId
+    latestMessagesRef.current = []
+    setMessages([])
+    setArtifactWorkspace(EMPTY_ARTIFACT_WORKSPACE)
+    setArtifactsOpen(false)
+    saveMessages([])
+  }, [])
+
+  const deleteChatPermanently = useCallback(
+    async (targetUUID?: string) => {
+      const idToDelete = targetUUID || latestChatUUIDRef.current
+      await deletePlaygroundChat(idToDelete)
+      const remaining = await listPlaygroundChats()
+      setChatList(remaining)
+      if (idToDelete === latestChatUUIDRef.current) {
+        if (remaining.length > 0) {
+          await switchChat(remaining[0].chat_uuid)
+        } else {
+          createNewChat()
+        }
+      }
+    },
+    [createNewChat, switchChat]
+  )
+
   const updateConfig = useCallback(
     <K extends keyof PlaygroundConfig>(key: K, value: PlaygroundConfig[K]) => {
       setConfig((prev) => {
@@ -148,7 +310,6 @@ export function usePlaygroundState() {
     []
   )
 
-  // Update parameter enabled with automatic save
   const updateParameterEnabled = useCallback(
     (key: keyof ParameterEnabled, value: boolean) => {
       setParameterEnabled((prev) => {
@@ -160,9 +321,8 @@ export function usePlaygroundState() {
     []
   )
 
-  // Update tool availability with automatic save
   const updateToolsEnabled = useCallback(
-    (key: PlaygroundToolId, value: boolean) => {
+    (key: AlwaysOnToolId, value: boolean) => {
       setToolsEnabled((prev) => {
         const updated = { ...prev, [key]: value }
         saveToolsEnabled(updated)
@@ -172,7 +332,6 @@ export function usePlaygroundState() {
     []
   )
 
-  // Update forced-thinking settings with automatic save
   const updateThinking = useCallback(
     (patch: Partial<{ enabled: boolean; level: ThinkingLevel }>) => {
       setThinking((prev) => {
@@ -184,24 +343,34 @@ export function usePlaygroundState() {
     []
   )
 
-  // Update messages with automatic save
   const updateMessages = useCallback(
     (updater: MessageStateUpdater) => {
       setMessages((prev) => {
         const newMessages = applyMessageStateUpdate(prev, updater)
-        persistMessages(newMessages)
+        latestMessagesRef.current = newMessages
+        schedulePersist()
         return newMessages
       })
     },
-    [persistMessages]
+    [schedulePersist]
   )
 
-  // Clear all messages
-  const clearMessages = useCallback(() => {
-    updateMessages([])
-  }, [updateMessages])
+  const updateArtifacts = useCallback(
+    (updater: (prev: ArtifactWorkspaceState) => ArtifactWorkspaceState) => {
+      setArtifactWorkspace((prev) => {
+        const next = updater(prev)
+        latestArtifactRef.current = next
+        schedulePersist()
+        return next
+      })
+    },
+    [schedulePersist]
+  )
 
-  // Reset config to defaults
+  const clearMessages = useCallback(() => {
+    void deleteChatPermanently(latestChatUUIDRef.current)
+  }, [deleteChatPermanently])
+
   const resetConfig = useCallback(() => {
     setConfig(DEFAULT_CONFIG)
     setParameterEnabled(DEFAULT_PARAMETER_ENABLED)
@@ -212,26 +381,30 @@ export function usePlaygroundState() {
   }, [])
 
   return {
-    // State
     config,
     parameterEnabled,
     toolsEnabled,
     thinking,
+    chatUUID,
+    chatList,
     messages,
+    artifactWorkspace,
+    artifactsOpen,
+    setArtifactsOpen,
     isLoadingMessages,
     models,
     groups,
-
-    // Setters
     setModels,
     setGroups,
-
-    // Actions
     updateConfig,
     updateParameterEnabled,
     updateToolsEnabled,
     updateThinking,
     updateMessages,
+    updateArtifacts,
+    switchChat,
+    createNewChat,
+    deleteChatPermanently,
     clearMessages,
     resetConfig,
   }

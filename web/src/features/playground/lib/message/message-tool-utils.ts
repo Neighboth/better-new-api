@@ -18,7 +18,12 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { nanoid } from 'nanoid'
 
-import type { Message, MessageAttachment, ToolEvent } from '../../types'
+import type {
+  DownloadCardItem,
+  Message,
+  MessageAttachment,
+  ToolEvent,
+} from '../../types'
 import { getCurrentVersion } from './message-utils'
 
 /**
@@ -46,6 +51,7 @@ export type ToolEventFinish = {
   summary?: string
   error?: string
   attachments?: MessageAttachment[]
+  downloads?: DownloadCardItem[]
   sources?: { href: string; title: string }[]
   thought?: string
   /** Result payload sent to the model, kept for transcript replay. */
@@ -53,8 +59,8 @@ export type ToolEventFinish = {
 }
 
 /**
- * Resolve a running tool event with its outcome. Generated media and search
- * sources are folded into the message here.
+ * Resolve a running tool event with its outcome. Generated media, download
+ * cards, and search sources are folded into the message here.
  */
 export function applyToolEventFinish(
   message: Message,
@@ -93,6 +99,15 @@ export function applyToolEventFinish(
     updated.attachments = [
       ...(message.attachments ?? []),
       ...finish.attachments,
+    ]
+  }
+  if (finish.downloads?.length) {
+    const existingIds = new Set(
+      (message.downloads ?? []).map((item) => item.file_uuid)
+    )
+    updated.downloads = [
+      ...(message.downloads ?? []),
+      ...finish.downloads.filter((item) => !existingIds.has(item.file_uuid)),
     ]
   }
   if (finish.sources?.length) {

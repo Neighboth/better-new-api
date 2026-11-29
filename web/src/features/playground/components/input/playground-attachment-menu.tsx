@@ -20,6 +20,7 @@ import {
   CameraIcon,
   FileIcon,
   ImageIcon,
+  Loader2Icon,
   MonitorUpIcon,
   PaperclipIcon,
 } from 'lucide-react'
@@ -43,6 +44,7 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 
+import { uploadPlaygroundFile } from '../../api'
 import {
   buildTextFileSnippet,
   capturePageSnapshotFile,
@@ -55,11 +57,15 @@ import {
 } from '../../lib'
 import { PlaygroundCameraDialog } from './playground-camera-dialog'
 
+const RICH_FILE_ACCEPT =
+  'image/*,.pdf,.docx,.doc,.pptx,.ppt,.xlsx,.xls,.odt,.ods,.odp,.psd,.rtf,.epub,.csv,.tsv,.json,.jsonl,.log,.md,.markdown,.sql,.txt,.xml,.yaml,.yml,.html,.htm,.css,.js,.ts,.tsx,.jsx,.py,.go,.rs,.java,.c,.cpp,.sh,.wasm'
+
 type PlaygroundAttachmentMenuProps = {
   disabled?: boolean
+  chatUUID?: string
   /**
-   * Inlines the content of a text document into the prompt. Playground models
-   * only consume images as binary parts, so text files are appended as text.
+   * Appends extracted document/code content and workspace path reference into
+   * the prompt so both the LLM and code execution sandbox can use the file.
    */
   onAppendText: (snippet: string) => void
 }
@@ -69,11 +75,10 @@ export function PlaygroundAttachmentMenu(props: PlaygroundAttachmentMenuProps) {
   const attachments = usePromptInputAttachments()
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const [cameraOpen, setCameraOpen] = useState(false)
+  const [uploading, setUploading] = useState(false)
 
   const handleScreenshot = async () => {
     try {
-      // getDisplayMedia needs a secure context; fall back to a snapshot of the
-      // current page so the button works over plain HTTP too.
       const file = isScreenCaptureSupported()
         ? await captureScreenshotFile()
         : await capturePageSnapshotFile()
@@ -103,24 +108,51 @@ export function PlaygroundAttachmentMenu(props: PlaygroundAttachmentMenuProps) {
       attachments.add(images)
     }
 
-    const textFiles = files.filter(
-      (file) => !isImageFile(file) && isTextLikeFile(file)
-    )
-    for (const file of textFiles) {
-      const content = await readTextFile(file)
-      props.onAppendText(buildTextFileSnippet(file.name, content))
-    }
+    const docs = files.filter((file) => !isImageFile(file))
+    if (docs.length === 0) return
 
-    const rejected = files.length - images.length - textFiles.length
-    if (rejected > 0) {
-      toast.error(t('Only images and text documents are supported'))
+    setUploading(true)
+    try {
+      for (const file of docs) {
+        try {
+          const uploaded = await uploadPlaygroundFile(
+            file,
+            props.chatUUID || 'default'
+          )
+          const header = `[Uploaded file: ${uploaded.filename} | workspace path: ${uploaded.workspace_path} | type: ${uploaded.kind} | size: ${uploaded.size} bytes]`
+          props.onAppendText(
+            `${header}\n\`\`\`\n${uploaded.extracted_text.trim()}\n\`\`\``
+          )
+          toast.success(
+            t('Uploaded and parsed {{filename}}', {
+              filename: uploaded.filename,
+            })
+          )
+        } catch (err) {
+          // Graceful client-side fallback for plain text files if server upload is unavailable
+          if (isTextLikeFile(file)) {
+            const content = await readTextFile(file)
+            props.onAppendText(buildTextFileSnippet(file.name, content))
+          } else {
+            toast.error(
+              err instanceof Error
+                ? err.message
+                : t('Failed to process file {{filename}}', {
+                    filename: file.name,
+                  })
+            )
+          }
+        }
+      }
+    } finally {
+      setUploading(false)
     }
   }
 
   return (
     <>
       <input
-        accept='image/*,text/*,.csv,.json,.log,.md,.markdown,.sql,.txt,.xml,.yaml,.yml'
+        accept={RICH_FILE_ACCEPT}
         aria-label={t('Upload file')}
         className='hidden'
         multiple
@@ -140,13 +172,17 @@ export function PlaygroundAttachmentMenu(props: PlaygroundAttachmentMenuProps) {
                 render={
                   <PromptInputButton
                     aria-label={t('Add attachment')}
-                    className='text-muted-foreground hover:text-foreground hover:bg-muted/70 font-medium'
-                    disabled={props.disabled}
+                    className='text-muted-foreground hover:text-foreground hover:bg-muted/70 shrink-0 font-medium'
+                    disabled={props.disabled || uploading}
                     variant='ghost'
                   />
                 }
               >
-                <PaperclipIcon size={16} />
+                {uploading ? (
+                  <Loader2Icon size={16} className='animate-spin' />
+                ) : (
+                  <PaperclipIcon size={16} />
+                )}
               </DropdownMenuTrigger>
             }
           />
@@ -161,7 +197,7 @@ export function PlaygroundAttachmentMenu(props: PlaygroundAttachmentMenuProps) {
           </DropdownMenuItem>
           <DropdownMenuItem onClick={() => fileInputRef.current?.click()}>
             <FileIcon className='size-4' />
-            {t('Upload file')}
+            {t('Upload document / file')}
           </DropdownMenuItem>
           <DropdownMenuItem onClick={() => void handleScreenshot()}>
             <MonitorUpIcon className='size-4' />

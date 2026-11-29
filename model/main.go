@@ -335,6 +335,8 @@ func migrateDB() error {
 		&ProxyPoolProxy{},
 		&ProxyPoolAssignment{},
 		&ProxyPoolDailyUsage{},
+		&PlaygroundChat{},
+		&PlaygroundDownloadFile{},
 	)
 	if err != nil {
 		return err

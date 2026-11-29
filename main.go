@@ -168,6 +168,7 @@ func main() {
 	controller.RegisterScheduledSystemTasks()
 	controller.InitFineTuningDispatcher()
 	controller.StartFineTuningServingBillingWorker()
+	controller.StartPlaygroundCleanupWorker()
 	service.StartSystemTaskRunner()
 	discordbot.RestartBot()
 
