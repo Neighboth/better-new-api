@@ -369,7 +369,7 @@ func migrateNewColumns() {
 	if DB == nil {
 		return
 	}
-	_ = DB.AutoMigrate(&Ticket{}, &TicketMessage{}, &ProxyPoolProxy{}, &ProxyPoolAssignment{}, &ProxyPoolDailyUsage{}, &ProxyPoolChannelPsiphon{})
+	_ = DB.AutoMigrate(&Ticket{}, &TicketMessage{}, &ProxyPoolProxy{}, &ProxyPoolAssignment{}, &ProxyPoolDailyUsage{}, &ProxyPoolChannelPsiphon{}, &UserWarning{}, &UserIPActivity{}, &SuspiciousEvent{})
 	if DB.Migrator().HasTable(&ProxyPoolProxy{}) {
 		for _, col := range []string{"country_code", "country_name", "city", "isp"} {
 			if !DB.Migrator().HasColumn(&ProxyPoolProxy{}, col) {
@@ -378,8 +378,10 @@ func migrateNewColumns() {
 		}
 	}
 	if DB.Migrator().HasTable(&User{}) {
-		if !DB.Migrator().HasColumn(&User{}, "shift_ends_at") {
-			_ = DB.Migrator().AddColumn(&User{}, "shift_ends_at")
+		for _, col := range []string{"shift_ends_at", "ban_reason", "ban_until", "banned_at", "suspend_reason", "suspended_until", "suspended_at", "warning_count", "referral_used_display"} {
+			if !DB.Migrator().HasColumn(&User{}, col) {
+				_ = DB.Migrator().AddColumn(&User{}, col)
+			}
 		}
 	}
 	if DB.Migrator().HasTable(&Ticket{}) {

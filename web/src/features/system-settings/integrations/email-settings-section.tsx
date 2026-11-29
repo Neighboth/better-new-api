@@ -69,6 +69,9 @@ const emailTemplateTypes = [
   'channel_disabled',
   'video_expiry',
   'fine_tuning_expiry',
+  'user_banned',
+  'user_suspended',
+  'user_warning',
 ] as const
 
 const emailLocaleKeys = [
@@ -646,6 +649,9 @@ export function EmailSettingsSection({
                         channel_disabled: 'Channel Disabled Alert',
                         video_expiry: 'Video Expiry Reminder',
                         fine_tuning_expiry: 'Fine-Tuning Expiry Reminder',
+                        user_banned: 'Account Banned Notice',
+                        user_suspended: 'Account Suspended Notice',
+                        user_warning: 'Account Warning Notice',
                       }[type]
                     )}
                   </TabsTrigger>
@@ -756,6 +762,30 @@ export function EmailSettingsSection({
                           'expires_at',
                           'download_url',
                         ],
+                        user_banned: [
+                          'system_name',
+                          'year',
+                          'username',
+                          'reason',
+                          'until',
+                          'support_url',
+                        ],
+                        user_suspended: [
+                          'system_name',
+                          'year',
+                          'username',
+                          'reason',
+                          'until',
+                          'support_url',
+                        ],
+                        user_warning: [
+                          'system_name',
+                          'year',
+                          'username',
+                          'reason',
+                          'warning_count',
+                          'support_url',
+                        ],
                       }
                       const variables = templateVariables[type] || [
                         'system_name',
@@ -846,7 +876,7 @@ export function EmailSettingsSection({
                                 className='h-7 gap-1 text-xs'
                                 onClick={() => {
                                   setPreviewModal({
-                                    title: `${t('Preview')}: ${lang.label} - ${t({ verification: 'Verification Code Email', password_reset: 'Password Reset Email', system_error: 'System Error Alert', quota_warning: 'Quota Warning', ticket_created: 'New Ticket Notification', ticket_replied: 'Ticket Reply Notification', channel_disabled: 'Channel Disabled Alert', video_expiry: 'Video Expiry Reminder', fine_tuning_expiry: 'Fine-Tuning Expiry Reminder' }[type])}`,
+                                    title: `${t('Preview')}: ${lang.label} - ${t({ verification: 'Verification Code Email', password_reset: 'Password Reset Email', system_error: 'System Error Alert', quota_warning: 'Quota Warning', ticket_created: 'New Ticket Notification', ticket_replied: 'Ticket Reply Notification', channel_disabled: 'Channel Disabled Alert', video_expiry: 'Video Expiry Reminder', fine_tuning_expiry: 'Fine-Tuning Expiry Reminder', user_banned: 'Account Banned Notice', user_suspended: 'Account Suspended Notice', user_warning: 'Account Warning Notice' }[type])}`,
                                     subject: renderPreviewSubject(
                                       currentSubject,
                                       lang.key,

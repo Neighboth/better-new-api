@@ -128,6 +128,13 @@ export interface UserDetailPayload {
     wechat_id?: string
     telegram_id?: string
     linux_do_id?: string
+    ban_reason?: string
+    ban_until?: number
+    banned_at?: number
+    suspend_reason?: string
+    suspended_until?: number
+    suspended_at?: number
+    warning_count?: number
     DeletedAt?: { Time?: string } | null
     [key: string]: unknown
   }
@@ -140,7 +147,18 @@ export interface UserDetailPayload {
   subscriptions: UserDetailSubscriptionSummary[]
   tickets_count: number
   fine_tuning_jobs?: UserDetailFineTuningJob[]
+  warnings?: UserDetailWarning[]
+  warnings_total?: number
   server_time: number
+}
+
+export interface UserDetailWarning {
+  id: number
+  user_id: number
+  admin_id: number
+  admin_name: string
+  reason: string
+  created_at: number
 }
 
 export interface UserDetailResponse {
@@ -149,7 +167,29 @@ export interface UserDetailResponse {
   data?: UserDetailPayload
 }
 
+export interface UserDetailLogsPageResponse {
+  success: boolean
+  message?: string
+  data?: {
+    items: UserDetailLog[]
+    total: number
+    page: number
+    page_size: number
+  }
+}
+
 export async function getUserDetail(id: number): Promise<UserDetailResponse> {
   const res = await api.get<UserDetailResponse>(`/api/user/${id}/detail`)
+  return res.data
+}
+
+export async function getUserDetailLogs(
+  id: number,
+  page: number,
+  pageSize: number
+): Promise<UserDetailLogsPageResponse> {
+  const res = await api.get<UserDetailLogsPageResponse>(`/api/user/${id}/logs`, {
+    params: { p: page, page_size: pageSize },
+  })
   return res.data
 }

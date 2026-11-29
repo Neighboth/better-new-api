@@ -30,6 +30,10 @@ import {
   ShieldAlert,
   Link2,
   CreditCard,
+  AlertTriangle,
+  Ban,
+  Clock,
+  CheckCircle2,
 } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -50,6 +54,7 @@ import {
 } from '@/components/ui/tooltip'
 import { UserSubscriptionsDialog } from '@/features/subscriptions/components/dialogs/user-subscriptions-dialog'
 import { ADMIN_PERMISSION_RESOURCES, hasPermission } from '@/lib/admin-permissions'
+import { api } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { manageUser, resetUserPasskey, resetUserTwoFA } from '../api'
@@ -62,6 +67,10 @@ import {
 import { getUserActionMessage } from '../lib'
 import type { User, ManageUserAction } from '../types'
 import { UserBindingDialog } from './dialogs/user-binding-dialog'
+import {
+  UserGovernanceActionDialog,
+  type GovernanceActionMode,
+} from './user-governance-dialogs'
 import { useUsers } from './users-provider'
 
 interface DataTableRowActionsProps {
@@ -80,6 +89,25 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
   const [resetTwoFAOpen, setResetTwoFAOpen] = useState(false)
   const [bindingDialogOpen, setBindingDialogOpen] = useState(false)
   const [subscriptionsDialogOpen, setSubscriptionsDialogOpen] = useState(false)
+  const [govMode, setGovMode] = useState<GovernanceActionMode>(null)
+
+  const handleLiftRestriction = async (kind: 'unban' | 'unsuspend') => {
+    try {
+      const res = await api.post<{ success: boolean; message?: string }>(
+        `/api/user/${user.id}/${kind}`
+      )
+      if (res.data?.success) {
+        toast.success(
+          kind === 'unban' ? t('User unbanned') : t('User unsuspended')
+        )
+        triggerRefresh()
+      } else {
+        toast.error(res.data?.message || t('Operation failed'))
+      }
+    } catch {
+      toast.error(t(ERROR_MESSAGES.UNEXPECTED))
+    }
+  }
 
   const handleEdit = () => {
     setCurrentRow(user)
@@ -246,6 +274,67 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
 
         <DropdownMenuSeparator />
 
+        {canWrite && !isRoot && (
+          <>
+            <DropdownMenuItem
+              onSelect={(event) => {
+                event.preventDefault()
+                setGovMode('warn')
+              }}
+            >
+              {t('Send Warning')}
+              <DropdownMenuShortcut>
+                <AlertTriangle size={16} className='text-amber-500' />
+              </DropdownMenuShortcut>
+            </DropdownMenuItem>
+
+            {user.status === USER_STATUS.SUSPENDED ? (
+              <DropdownMenuItem onClick={() => void handleLiftRestriction('unsuspend')}>
+                {t('Unsuspend')}
+                <DropdownMenuShortcut>
+                  <CheckCircle2 size={16} className='text-emerald-600' />
+                </DropdownMenuShortcut>
+              </DropdownMenuItem>
+            ) : (
+              <DropdownMenuItem
+                onSelect={(event) => {
+                  event.preventDefault()
+                  setGovMode('suspend')
+                }}
+              >
+                {t('Suspend')}
+                <DropdownMenuShortcut>
+                  <Clock size={16} className='text-amber-600' />
+                </DropdownMenuShortcut>
+              </DropdownMenuItem>
+            )}
+
+            {user.status === USER_STATUS.BANNED ? (
+              <DropdownMenuItem onClick={() => void handleLiftRestriction('unban')}>
+                {t('Unban')}
+                <DropdownMenuShortcut>
+                  <CheckCircle2 size={16} className='text-emerald-600' />
+                </DropdownMenuShortcut>
+              </DropdownMenuItem>
+            ) : (
+              <DropdownMenuItem
+                onSelect={(event) => {
+                  event.preventDefault()
+                  setGovMode('ban')
+                }}
+                className='text-destructive focus:text-destructive'
+              >
+                {t('Ban')}
+                <DropdownMenuShortcut>
+                  <Ban size={16} />
+                </DropdownMenuShortcut>
+              </DropdownMenuItem>
+            )}
+
+            <DropdownMenuSeparator />
+          </>
+        )}
+
         <DropdownMenuItem
           onSelect={(event) => {
             event.preventDefault()
@@ -324,6 +413,17 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
         open={subscriptionsDialogOpen}
         onOpenChange={setSubscriptionsDialogOpen}
         user={{ id: user.id, username: user.username }}
+        onSuccess={triggerRefresh}
+      />
+
+      <UserGovernanceActionDialog
+        open={Boolean(govMode)}
+        mode={govMode}
+        userId={user.id}
+        username={user.username}
+        onOpenChange={(open) => {
+          if (!open) setGovMode(null)
+        }}
         onSuccess={triggerRefresh}
       />
 

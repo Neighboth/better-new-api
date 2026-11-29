@@ -311,9 +311,19 @@ var (
 var RateLimitKeyExpirationDuration = 20 * time.Minute
 
 const (
-	UserStatusEnabled  = 1 // don't use 0, 0 is the default value!
-	UserStatusDisabled = 2 // also don't use 0
+	UserStatusEnabled   = 1 // don't use 0, 0 is the default value!
+	UserStatusDisabled  = 2 // also don't use 0
+	UserStatusSuspended = 3
+	UserStatusBanned    = 4
 )
+
+func IsUserRestrictedStatus(status int) bool {
+	return status == UserStatusSuspended || status == UserStatusBanned
+}
+
+func CanUserSignInDashboard(status int) bool {
+	return status == UserStatusEnabled || status == UserStatusSuspended || status == UserStatusBanned
+}
 
 const (
 	TokenStatusEnabled   = 1 // don't use 0, 0 is the default value!

@@ -18,11 +18,16 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQuery } from '@tanstack/react-query'
 import {
+  AlertTriangle,
   ArrowLeft,
   BadgeCheck,
+  Ban,
+  CheckCircle2,
+  Clock,
   Coins,
   Download,
   Headphones,
+  Loader2,
   MonitorSmartphone,
   RefreshCw,
   ShieldCheck,
@@ -49,6 +54,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { Separator } from '@/components/ui/separator'
 import {
   Table,
@@ -59,7 +71,11 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { LOG_TYPES, LOG_TYPE_ENUM } from '@/features/usage-logs/constants'
-import { USER_ROLES, USER_STATUS } from '@/features/users/constants'
+import {
+  UserGovernanceActionDialog,
+  type GovernanceActionMode,
+} from '@/features/users/components/user-governance-dialogs'
+import { USER_ROLE, USER_ROLES, USER_STATUS } from '@/features/users/constants'
 import { api } from '@/lib/api'
 import { formatCurrencyFromUSD } from '@/lib/currency'
 import {
@@ -71,6 +87,7 @@ import { cn } from '@/lib/utils'
 
 import {
   getUserDetail,
+  getUserDetailLogs,
   type UserDetailFineTuningJob,
   type UserDetailPayload,
   type UserDetailResponse,
@@ -115,6 +132,9 @@ export function UserDetail() {
   )
   const [ftDeleteTarget, setFtDeleteTarget] =
     useState<UserDetailFineTuningJob | null>(null)
+  const [govMode, setGovMode] = useState<GovernanceActionMode>(null)
+  const [logsPage, setLogsPage] = useState(1)
+  const [logsPageSize, setLogsPageSize] = useState(15)
 
   const { data, isLoading, isError, refetch, isFetching } = useQuery({
     queryKey: ['user-detail', userId],
@@ -128,6 +148,35 @@ export function UserDetail() {
     enabled: Number.isFinite(userId) && userId > 0,
     staleTime: 15_000,
   })
+
+  const logsPageQuery = useQuery({
+    queryKey: ['user-detail-logs', userId, logsPage, logsPageSize],
+    queryFn: async () => {
+      const res = await getUserDetailLogs(userId, logsPage, logsPageSize)
+      if (!res.success || !res.data) {
+        return { items: [], total: 0, page: logsPage, page_size: logsPageSize }
+      }
+      return res.data
+    },
+    enabled: Number.isFinite(userId) && userId > 0,
+    staleTime: 10_000,
+  })
+
+  const handleLiftRestriction = async (kind: 'unban' | 'unsuspend') => {
+    try {
+      const res = await api.post<{ success: boolean; message?: string }>(
+        `/api/user/${userId}/${kind}`
+      )
+      if (res.data?.success) {
+        toast.success(kind === 'unban' ? t('User unbanned') : t('User unsuspended'))
+        void refetch()
+      } else {
+        toast.error(res.data?.message || t('Operation failed'))
+      }
+    } catch {
+      toast.error(t('Operation failed'))
+    }
+  }
 
   const ftLogsQuery = useQuery({
     queryKey: ['user-detail-ft-logs', ftLogTarget?.job_id],
@@ -255,19 +304,34 @@ export function UserDetail() {
                 <Badge
                   variant='outline'
                   className={cn(
-                    isDeleted
+                    isDeleted || user.status === USER_STATUS.BANNED
                       ? 'text-destructive border-destructive/40'
-                      : user.status === USER_STATUS.ENABLED
-                        ? 'text-emerald-600'
-                        : 'text-muted-foreground'
+                      : user.status === USER_STATUS.SUSPENDED
+                        ? 'border-amber-500/40 text-amber-600 dark:text-amber-400'
+                        : user.status === USER_STATUS.ENABLED
+                          ? 'text-emerald-600'
+                          : 'text-muted-foreground'
                   )}
                 >
                   {isDeleted
                     ? t('Deleted')
-                    : user.status === USER_STATUS.ENABLED
-                      ? t('Enabled')
-                      : t('Disabled')}
+                    : user.status === USER_STATUS.BANNED
+                      ? t('Banned')
+                      : user.status === USER_STATUS.SUSPENDED
+                        ? t('Suspended')
+                        : user.status === USER_STATUS.ENABLED
+                          ? t('Enabled')
+                          : t('Disabled')}
                 </Badge>
+                {(user.warning_count ?? 0) > 0 && (
+                  <Badge
+                    variant='outline'
+                    className='gap-1 border-amber-500/40 text-amber-700 dark:text-amber-400'
+                  >
+                    <AlertTriangle className='size-3' />
+                    {t('{{count}} warnings', { count: user.warning_count })}
+                  </Badge>
+                )}
                 {data.two_fa_enabled && (
                   <Badge variant='outline' className='gap-1 text-emerald-600'>
                     <ShieldCheck className='size-3' />
@@ -715,62 +779,236 @@ export function UserDetail() {
           </CardContent>
         </Card>
 
-        {/* Recent usage logs */}
+        {/* Moderation & Warnings History */}
+        {!isDeleted && user.role < USER_ROLE.ROOT && (
+          <Card>
+            <CardHeader className='flex flex-col gap-3 pb-3 sm:flex-row sm:items-center sm:justify-between'>
+              <CardTitle className='flex items-center gap-2 text-sm'>
+                <AlertTriangle className='h-4 w-4 text-amber-500' />
+                {t('Moderation & Warnings')} ({data.warnings_total ?? user.warning_count ?? 0})
+              </CardTitle>
+              <div className='flex flex-wrap items-center gap-2'>
+                <Button
+                  size='sm'
+                  variant='outline'
+                  onClick={() => setGovMode('warn')}
+                >
+                  <AlertTriangle className='mr-1.5 h-3.5 w-3.5 text-amber-500' />
+                  {t('Send Warning')}
+                </Button>
+                {user.status === USER_STATUS.SUSPENDED ? (
+                  <Button
+                    size='sm'
+                    variant='outline'
+                    onClick={() => void handleLiftRestriction('unsuspend')}
+                  >
+                    <CheckCircle2 className='mr-1.5 h-3.5 w-3.5 text-emerald-600' />
+                    {t('Unsuspend')}
+                  </Button>
+                ) : (
+                  <Button
+                    size='sm'
+                    variant='outline'
+                    onClick={() => setGovMode('suspend')}
+                  >
+                    <Clock className='mr-1.5 h-3.5 w-3.5 text-amber-600' />
+                    {t('Suspend')}
+                  </Button>
+                )}
+                {user.status === USER_STATUS.BANNED ? (
+                  <Button
+                    size='sm'
+                    variant='outline'
+                    onClick={() => void handleLiftRestriction('unban')}
+                  >
+                    <CheckCircle2 className='mr-1.5 h-3.5 w-3.5 text-emerald-600' />
+                    {t('Unban')}
+                  </Button>
+                ) : (
+                  <Button
+                    size='sm'
+                    variant='destructive'
+                    onClick={() => setGovMode('ban')}
+                  >
+                    <Ban className='mr-1.5 h-3.5 w-3.5' />
+                    {t('Ban')}
+                  </Button>
+                )}
+              </div>
+            </CardHeader>
+            <CardContent className='space-y-3 pt-0'>
+              {(user.status === USER_STATUS.BANNED || user.status === USER_STATUS.SUSPENDED) && (
+                <div className='rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-xs'>
+                  <div className='font-semibold text-red-700 dark:text-red-400'>
+                    {user.status === USER_STATUS.BANNED
+                      ? t('Active Ban')
+                      : t('Active Suspension')}
+                    {((user.status === USER_STATUS.BANNED ? user.ban_until : user.suspended_until) ?? 0) > 0
+                      ? ` · ${t('Until')} ${formatTimestamp((user.status === USER_STATUS.BANNED ? user.ban_until : user.suspended_until) ?? 0)}`
+                      : ` · ${t('Permanent / Indefinite')}`}
+                  </div>
+                  <p className='text-foreground mt-1 whitespace-pre-wrap'>
+                    {(user.status === USER_STATUS.BANNED ? user.ban_reason : user.suspend_reason) || '-'}
+                  </p>
+                </div>
+              )}
+
+              {(data.warnings ?? []).length === 0 ? (
+                <p className='text-muted-foreground text-sm'>
+                  {t('No warnings recorded for this account.')}
+                </p>
+              ) : (
+                <div className='space-y-2'>
+                  {(data.warnings ?? []).map((w) => (
+                    <div
+                      key={w.id}
+                      className='bg-muted/25 flex flex-col gap-1 rounded-lg border px-3 py-2 text-xs sm:flex-row sm:items-center sm:justify-between'
+                    >
+                      <div className='space-y-0.5'>
+                        <div className='font-medium'>{w.reason}</div>
+                        <div className='text-muted-foreground text-[11px]'>
+                          {t('Issued by')} {w.admin_name || `#${w.admin_id}`}
+                        </div>
+                      </div>
+                      <span className='text-muted-foreground shrink-0 font-mono text-[11px]'>
+                        {formatTimestamp(w.created_at)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        )}
+
+        {/* Paginated usage logs */}
         <Card>
-          <CardHeader className='flex-row items-center justify-between gap-2 pb-3'>
+          <CardHeader className='flex flex-col gap-2 pb-3 sm:flex-row sm:items-center sm:justify-between'>
             <CardTitle className='text-sm'>
-              {t('Recent usage')}
+              {t('Usage Logs')}
             </CardTitle>
-            <span className='text-muted-foreground text-xs tabular-nums'>
-              {t('Last {{count}} of {{total}}', { count: data.recent_logs.length, total: data.recent_logs_total })}
-            </span>
+            <div className='flex items-center gap-2'>
+              <span className='text-muted-foreground text-xs tabular-nums'>
+                {t('Total {{total}} records', {
+                  total: logsPageQuery.data?.total ?? data.recent_logs_total,
+                })}
+              </span>
+              <Select
+                value={String(logsPageSize)}
+                onValueChange={(v) => {
+                  const nextSize = Number(v) || 15
+                  setLogsPageSize(nextSize)
+                  setLogsPage(1)
+                }}
+              >
+                <SelectTrigger className='h-7 w-24 text-xs'>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value='15'>15 / {t('page')}</SelectItem>
+                  <SelectItem value='25'>25 / {t('page')}</SelectItem>
+                  <SelectItem value='50'>50 / {t('page')}</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
           </CardHeader>
-          <CardContent className='pt-0'>
-            {data.recent_logs.length === 0 ? (
+          <CardContent className='space-y-3 pt-0'>
+            {logsPageQuery.isLoading ? (
+              <div className='flex justify-center py-6'>
+                <Loader2 className='text-muted-foreground h-5 w-5 animate-spin' />
+              </div>
+            ) : (logsPageQuery.data?.items ?? data.recent_logs).length === 0 ? (
               <p className='text-muted-foreground text-sm'>{t('No usage logs yet.')}</p>
             ) : (
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>{t('Time')}</TableHead>
-                    <TableHead>{t('Type')}</TableHead>
-                    <TableHead>{t('Model')}</TableHead>
-                    <TableHead>{t('Channel')}</TableHead>
-                    <TableHead className='text-right'>{t('Quota')}</TableHead>
-                    <TableHead className='text-right'>{t('Tokens')}</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {data.recent_logs.map((log) => (
-                    <TableRow key={log.id}>
-                      <TableCell className='text-xs whitespace-nowrap'>
-                        {formatTimestamp(log.created_at)}
-                      </TableCell>
-                      <TableCell>
-                        <Badge variant='outline' className='text-[10px]'>
-                          {LOG_TYPE_LABEL[log.type] ?? LOG_TYPE_ENUM.UNKNOWN}
-                        </Badge>
-                      </TableCell>
-                      <TableCell className='max-w-[180px] truncate font-mono text-xs' title={log.model_name}>
-                        {log.model_name || '—'}
-                      </TableCell>
-                      <TableCell className='max-w-[140px] truncate font-mono text-xs'>
-                        {log.channel_name || log.token_name || '—'}
-                      </TableCell>
-                      <TableCell className='text-right font-mono text-xs'>
-                        {formatQuota(log.quota)}
-                      </TableCell>
-                      <TableCell className='text-right font-mono text-xs'>
-                        {(log.prompt_tokens ?? 0) + (log.completion_tokens ?? 0)}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
+              <>
+                <div className='overflow-x-auto'>
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>{t('Time')}</TableHead>
+                        <TableHead>{t('Type')}</TableHead>
+                        <TableHead>{t('Model')}</TableHead>
+                        <TableHead>{t('Channel')}</TableHead>
+                        <TableHead className='text-right'>{t('Quota')}</TableHead>
+                        <TableHead className='text-right'>{t('Tokens')}</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {(logsPageQuery.data?.items ?? data.recent_logs).map((log) => (
+                        <TableRow key={log.id}>
+                          <TableCell className='text-xs whitespace-nowrap'>
+                            {formatTimestamp(log.created_at)}
+                          </TableCell>
+                          <TableCell>
+                            <Badge variant='outline' className='text-[10px]'>
+                              {LOG_TYPE_LABEL[log.type] ?? LOG_TYPE_ENUM.UNKNOWN}
+                            </Badge>
+                          </TableCell>
+                          <TableCell className='max-w-[180px] truncate font-mono text-xs' title={log.model_name}>
+                            {log.model_name || '-'}
+                          </TableCell>
+                          <TableCell className='max-w-[140px] truncate font-mono text-xs'>
+                            {log.channel_name || log.token_name || '-'}
+                          </TableCell>
+                          <TableCell className='text-right font-mono text-xs'>
+                            {formatQuota(log.quota)}
+                          </TableCell>
+                          <TableCell className='text-right font-mono text-xs'>
+                            {(log.prompt_tokens ?? 0) + (log.completion_tokens ?? 0)}
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+                {(() => {
+                  const total = logsPageQuery.data?.total ?? data.recent_logs_total
+                  const totalPages = Math.max(1, Math.ceil(total / logsPageSize))
+                  return (
+                    <div className='flex items-center justify-between pt-1 text-xs'>
+                      <span className='text-muted-foreground'>
+                        {t('Page {{page}} of {{total}}', {
+                          page: logsPage,
+                          total: totalPages,
+                        })}
+                      </span>
+                      <div className='flex items-center gap-2'>
+                        <Button
+                          size='sm'
+                          variant='outline'
+                          disabled={logsPage <= 1 || logsPageQuery.isFetching}
+                          onClick={() => setLogsPage((p) => Math.max(1, p - 1))}
+                        >
+                          {t('Previous')}
+                        </Button>
+                        <Button
+                          size='sm'
+                          variant='outline'
+                          disabled={logsPage >= totalPages || logsPageQuery.isFetching}
+                          onClick={() => setLogsPage((p) => Math.min(totalPages, p + 1))}
+                        >
+                          {t('Next')}
+                        </Button>
+                      </div>
+                    </div>
+                  )
+                })()}
+              </>
             )}
           </CardContent>
         </Card>
       </div>
+
+      <UserGovernanceActionDialog
+        open={Boolean(govMode)}
+        mode={govMode}
+        userId={user.id}
+        username={user.username}
+        onOpenChange={(open) => {
+          if (!open) setGovMode(null)
+        }}
+        onSuccess={() => void refetch()}
+      />
 
       {/* Fine-Tuning Logs Dialog */}
       <Dialog

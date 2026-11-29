@@ -158,7 +158,12 @@ func setupLogin(user *model.User, c *gin.Context) {
 }
 
 func setupLoginAtAuthVersion(user *model.User, expectedAuthVersion int64, c *gin.Context) {
-	if user == nil || user.Id <= 0 || user.Status != common.UserStatusEnabled {
+	if user == nil || user.Id <= 0 {
+		common.ApiErrorI18n(c, i18n.MsgAuthUserBanned)
+		return
+	}
+	model.ResolveExpiredRestriction(user)
+	if !common.CanUserSignInDashboard(user.Status) {
 		common.ApiErrorI18n(c, i18n.MsgAuthUserBanned)
 		return
 	}
@@ -167,6 +172,7 @@ func setupLoginAtAuthVersion(user *model.User, expectedAuthVersion int64, c *gin
 		common.ApiError(c, err)
 		return
 	}
+	model.ResolveExpiredRestriction(currentUser)
 	var bundle *service.AuthBundle
 	if expectedAuthVersion > 0 {
 		bundle, err = service.CreateLoginSessionAtAuthVersion(
@@ -189,6 +195,7 @@ func setupLoginAtAuthVersion(user *model.User, expectedAuthVersion int64, c *gin
 		return
 	}
 	model.UpdateUserLastLoginAt(user.Id)
+	go model.RecordUserIPAndDetect(user.Id, currentUser.Username, c.ClientIP(), c.Request.UserAgent(), "login")
 	service.WriteRefreshCookie(c, bundle.RefreshToken)
 	setAuthNoStore(c)
 	recordLoginAudit(user, c)
@@ -289,6 +296,7 @@ func Register(c *gin.Context) {
 		common.ApiErrorI18n(c, i18n.MsgUserRegisterFailed)
 		return
 	}
+	go model.RecordUserIPAndDetect(insertedUser.Id, insertedUser.Username, c.ClientIP(), c.Request.UserAgent(), "register")
 	// 生成默认令牌
 	if constant.GenerateDefaultToken {
 		key, err := common.GenerateKey()
@@ -537,6 +545,13 @@ func buildSelfUserData(user *model.User) map[string]interface{} {
 		"avatar_url":        user.AvatarUrl,
 		"role":              user.Role,
 		"status":            user.Status,
+		"ban_reason":        user.BanReason,
+		"ban_until":         user.BanUntil,
+		"banned_at":         user.BannedAt,
+		"suspend_reason":    user.SuspendReason,
+		"suspended_until":   user.SuspendedUntil,
+		"suspended_at":      user.SuspendedAt,
+		"warning_count":     user.WarningCount,
 		"email":             user.Email,
 		"github_id":         user.GitHubId,
 		"discord_id":        user.DiscordId,

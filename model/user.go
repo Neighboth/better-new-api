@@ -86,7 +86,14 @@ type User struct {
 	DisplayName      string                     `json:"display_name" gorm:"index" validate:"max=20"`
 	AvatarUrl        string                     `json:"avatar_url" gorm:"type:varchar(512)" validate:"omitempty,max=512"`
 	Role             int                        `json:"role" gorm:"type:int;default:1"`   // admin, common
-	Status           int                        `json:"status" gorm:"type:int;default:1"` // enabled, disabled
+	Status           int                        `json:"status" gorm:"type:int;default:1"` // enabled, disabled, suspended, banned
+	BanReason        string                     `json:"ban_reason,omitempty" gorm:"type:text;column:ban_reason"`
+	BanUntil         int64                      `json:"ban_until,omitempty" gorm:"type:bigint;default:0;column:ban_until"`
+	BannedAt         int64                      `json:"banned_at,omitempty" gorm:"type:bigint;default:0;column:banned_at"`
+	SuspendReason    string                     `json:"suspend_reason,omitempty" gorm:"type:text;column:suspend_reason"`
+	SuspendedUntil   int64                      `json:"suspended_until,omitempty" gorm:"type:bigint;default:0;column:suspended_until"`
+	SuspendedAt      int64                      `json:"suspended_at,omitempty" gorm:"type:bigint;default:0;column:suspended_at"`
+	WarningCount     int                        `json:"warning_count" gorm:"type:int;default:0;column:warning_count"`
 	Email            string                     `json:"email" gorm:"index" validate:"max=50"`
 	GitHubId         string                     `json:"github_id" gorm:"column:github_id;index"`
 	DiscordId        string                     `json:"discord_id" gorm:"column:discord_id;index"`

@@ -78,6 +78,12 @@ func GetUserDetail(c *gin.Context) {
 		populateFineTuningFileFlags(ftJobs)
 	}
 
+	warnings, warningsTotal, warnErr := model.ListUserWarnings(id, 1, 20)
+	if warnErr != nil {
+		warnings = []*model.UserWarning{}
+		warningsTotal = 0
+	}
+
 	common.ApiSuccess(c, gin.H{
 		"user":                  user,
 		"recent_logs":           recentLogs,
@@ -89,6 +95,38 @@ func GetUserDetail(c *gin.Context) {
 		"subscriptions":         subscriptions,
 		"tickets_count":         ticketsTotal,
 		"fine_tuning_jobs":      ftJobs,
+		"warnings":              warnings,
+		"warnings_total":        warningsTotal,
 		"server_time":           now,
 	})
+}
+
+// GetUserDetailLogs returns server-paginated usage logs for a single user on the User Detail page.
+func GetUserDetailLogs(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		common.ApiErrorMsg(c, "invalid user id")
+		return
+	}
+	myRole := c.GetInt("role")
+	user, err := model.GetUserById(id, false)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	if !canManageTargetRole(myRole, user.Role) {
+		common.ApiErrorI18n(c, i18n.MsgUserNoPermissionSameLevel)
+		return
+	}
+	pageInfo := common.GetPageQuery(c)
+	logType, _ := strconv.Atoi(c.Query("type"))
+	modelName := c.Query("model_name")
+	logs, total, err := model.GetUserLogs(id, logType, 0, 0, modelName, "", pageInfo.GetStartIdx(), pageInfo.GetPageSize(), "", "", "")
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	pageInfo.SetTotal(int(total))
+	pageInfo.SetItems(logs)
+	common.ApiSuccess(c, pageInfo)
 }

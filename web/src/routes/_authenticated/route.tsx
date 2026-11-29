@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { createFileRoute, redirect } from '@tanstack/react-router'
 
 import { AuthenticatedLayout } from '@/components/layout'
+import { USER_STATUS } from '@/features/users/constants'
 import { useAuthStore } from '@/stores/auth-store'
 
 export const Route = createFileRoute('/_authenticated')({
@@ -30,6 +31,17 @@ export const Route = createFileRoute('/_authenticated')({
         to: '/sign-in',
         search: { redirect: location.href },
       })
+    }
+
+    const isRestricted =
+      auth.user.status === USER_STATUS.BANNED ||
+      auth.user.status === USER_STATUS.SUSPENDED
+    if (isRestricted) {
+      const p = location.pathname
+      const allowed = p === '/banned' || p === '/tickets' || p.startsWith('/tickets/')
+      if (!allowed) {
+        throw redirect({ to: '/banned' })
+      }
     }
   },
   component: AuthenticatedLayout,

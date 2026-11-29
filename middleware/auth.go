@@ -43,15 +43,48 @@ func validUserInfo(username string, role int) bool {
 	return true
 }
 
+func isAllowedPathForRestrictedUser(c *gin.Context) bool {
+	path := c.Request.URL.Path
+	switch path {
+	case "/api/user/self", "/api/user/logout", "/api/user/auth/refresh", "/api/user/heartbeat", "/api/ticket/config":
+		return true
+	}
+	if strings.HasPrefix(path, "/api/ticket") && operation_setting.IsTicketEnabled() {
+		return true
+	}
+	return false
+}
+
 func authHelper(c *gin.Context, minRole int) {
 	user, identity, useAccessToken, err := authenticateDashboardRequest(c)
 	if err != nil {
 		writeDashboardAuthError(c, err)
 		return
 	}
+	if common.IsUserRestrictedStatus(user.Status) {
+		if fullUser, uErr := model.GetUserById(user.Id, false); uErr == nil && fullUser != nil {
+			if model.ResolveExpiredRestriction(fullUser) {
+				user.Status = common.UserStatusEnabled
+			}
+		}
+	}
 	if user.Status != common.UserStatusEnabled {
-		c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"success": false, "code": "AUTH_USER_DISABLED", "message": common.TranslateMessage(c, i18n.MsgAuthUserBanned)})
-		return
+		if common.IsUserRestrictedStatus(user.Status) && minRole <= common.RoleCommonUser && isAllowedPathForRestrictedUser(c) {
+			// Allow restricted (banned/suspended) user to access self profile, logout, heartbeat, and appeal tickets only.
+		} else {
+			code := "AUTH_USER_DISABLED"
+			if user.Status == common.UserStatusBanned {
+				code = "AUTH_USER_BANNED"
+			} else if user.Status == common.UserStatusSuspended {
+				code = "AUTH_USER_SUSPENDED"
+			}
+			status := http.StatusUnauthorized
+			if common.IsUserRestrictedStatus(user.Status) {
+				status = http.StatusForbidden
+			}
+			c.AbortWithStatusJSON(status, gin.H{"success": false, "code": code, "message": common.TranslateMessage(c, i18n.MsgAuthUserBanned)})
+			return
+		}
 	}
 	if user.Role < minRole {
 		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"success": false, "code": "AUTH_INSUFFICIENT_PRIVILEGE", "message": common.TranslateMessage(c, i18n.MsgAuthInsufficientPrivilege)})

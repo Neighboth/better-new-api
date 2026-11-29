@@ -75,9 +75,23 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	//originalModel := common.GetContextKeyString(c, constant.ContextKeyOriginalModel)
 
 	var (
-		newAPIError *types.NewAPIError
-		ws          *websocket.Conn
+		newAPIError    *types.NewAPIError
+		ws             *websocket.Conn
+		payloadCapture *service.LogPayloadResponseWriter
+		capturedModel  string
 	)
+
+	if relayFormat != types.RelayFormatOpenAIRealtime {
+		payloadCapture = service.NewLogPayloadResponseWriter(c.Writer)
+		c.Writer = payloadCapture
+	}
+
+	if uid := c.GetInt("id"); uid > 0 {
+		uname := c.GetString("username")
+		clientIP := c.ClientIP()
+		ua := c.Request.UserAgent()
+		go model.RecordUserIPAndDetect(uid, uname, clientIP, ua, "api")
+	}
 
 	if relayFormat == types.RelayFormatOpenAIRealtime {
 		// The connection of a realtime conversation may be opened before the
@@ -114,6 +128,28 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 				})
 			}
 		}
+		if payloadCapture != nil && requestId != "" {
+			var reqCopy []byte
+			if rawReq, exists := c.Get(common.KeyRequestBody); exists {
+				if b, ok := rawReq.([]byte); ok && len(b) > 0 {
+					capLen := len(b)
+					if capLen > 512*1024 {
+						capLen = 512 * 1024
+					}
+					reqCopy = make([]byte, capLen)
+					copy(reqCopy, b[:capLen])
+				}
+			}
+			respBytes := payloadCapture.CapturedBytes()
+			respCopy := make([]byte, len(respBytes))
+			copy(respCopy, respBytes)
+			statusCode := payloadCapture.Status()
+			modelCopy := capturedModel
+			if modelCopy == "" {
+				modelCopy = c.GetString("client_requested_model")
+			}
+			go service.SaveRelayLogPayload(requestId, modelCopy, reqCopy, respCopy, statusCode)
+		}
 	}()
 
 	request, err := helper.GetAndValidateRequest(c, relayFormat)
@@ -147,6 +183,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	if relayInfo.RequestedModelName == "" {
 		relayInfo.RequestedModelName = relayInfo.OriginModelName
 	}
+	capturedModel = relayInfo.RequestedModelName
 	common.SetContextKey(c, constant.ContextKeyOriginalModel, relayInfo.RequestedModelName)
 	c.Set("client_requested_model", relayInfo.RequestedModelName)
 

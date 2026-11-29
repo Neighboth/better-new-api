@@ -16,12 +16,16 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useQuery } from '@tanstack/react-query'
 import { useLocation } from '@tanstack/react-router'
+import { Ban, Headphones } from 'lucide-react'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { resolveSidebarView } from '@/components/layout/lib/sidebar-view-registry'
 import type { NavGroup, ResolvedSidebarView } from '@/components/layout/types'
+import { getTicketConfig } from '@/features/tickets/api'
+import { USER_STATUS } from '@/features/users/constants'
 import { hasPermission } from '@/lib/admin-permissions'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
@@ -51,8 +55,44 @@ export function useSidebarView(): ResolvedSidebarView {
   const user = useAuthStore((s) => s.auth.user)
   const rootSidebarData = useSidebarData()
   const configFilteredRoot = useSidebarConfig(rootSidebarData.navGroups)
+  const isRestricted =
+    user?.status === USER_STATUS.BANNED ||
+    user?.status === USER_STATUS.SUSPENDED
+
+  const { data: ticketConfig } = useQuery({
+    queryKey: ['ticket-config'],
+    queryFn: getTicketConfig,
+    enabled: isRestricted,
+    staleTime: 60_000,
+  })
 
   const rootNavGroups = useMemo<NavGroup[]>(() => {
+    if (isRestricted) {
+      const items: NavGroup['items'] = [
+        {
+          title:
+            user?.status === USER_STATUS.BANNED
+              ? t('Account Banned')
+              : t('Account Suspended'),
+          url: '/banned',
+          icon: Ban,
+        },
+      ]
+      if (ticketConfig?.data?.enabled) {
+        items.push({
+          title: t('Support Tickets'),
+          url: '/tickets',
+          icon: Headphones,
+        })
+      }
+      return [
+        {
+          id: 'restricted',
+          title: t('Account Status'),
+          items,
+        },
+      ]
+    }
     const role = user?.role ?? ROLE.GUEST
     const isReseller = role === ROLE.RESELLER
     const isAdmin = role >= ROLE.ADMIN || isReseller
@@ -93,7 +133,15 @@ export function useSidebarView(): ResolvedSidebarView {
         return items.length === group.items.length ? group : { ...group, items }
       })
       .filter((group) => group.items.length > 0)
-  }, [configFilteredRoot, user])
+  }, [configFilteredRoot, isRestricted, t, ticketConfig?.data?.enabled, user])
+
+  if (isRestricted) {
+    return {
+      key: '__restricted',
+      view: null,
+      navGroups: rootNavGroups,
+    }
+  }
 
   const view = resolveSidebarView(pathname)
 

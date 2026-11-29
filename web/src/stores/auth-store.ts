@@ -34,6 +34,13 @@ export interface AuthUser {
   email?: string
   role: number
   status?: number
+  ban_reason?: string
+  ban_until?: number
+  banned_at?: number
+  suspend_reason?: string
+  suspended_until?: number
+  suspended_at?: number
+  warning_count?: number
   group?: string
   quota?: number
   used_quota?: number

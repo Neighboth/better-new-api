@@ -256,6 +256,13 @@ func SetApiRouter(router *gin.Engine) {
 				adminRoute.GET("/:id/blocklist", middleware.RequirePermission(authz.UserRead), controller.GetUserBlocklist)
 				adminRoute.PUT("/:id/blocklist", middleware.RequirePermission(authz.UserWrite), controller.UpdateUserBlocklist)
 				adminRoute.GET("/:id/detail", middleware.RequirePermission(authz.UserRead), controller.GetUserDetail)
+				adminRoute.GET("/:id/logs", middleware.RequirePermission(authz.UserRead), controller.GetUserDetailLogs)
+				adminRoute.GET("/:id/warnings", middleware.RequirePermission(authz.UserRead), controller.GetUserWarnings)
+				adminRoute.POST("/:id/ban", middleware.RequirePermission(authz.UserWrite), controller.BanUser)
+				adminRoute.POST("/:id/unban", middleware.RequirePermission(authz.UserWrite), controller.UnbanUser)
+				adminRoute.POST("/:id/suspend", middleware.RequirePermission(authz.UserWrite), controller.SuspendUser)
+				adminRoute.POST("/:id/unsuspend", middleware.RequirePermission(authz.UserWrite), controller.UnsuspendUser)
+				adminRoute.POST("/:id/warn", middleware.RequirePermission(authz.UserWrite), controller.WarnUser)
 				adminRoute.GET("/:id", middleware.RequirePermission(authz.UserRead), controller.GetUser)
 				adminRoute.POST("/", middleware.RequirePermission(authz.UserWrite), controller.CreateUser)
 				adminRoute.POST("/manage", controller.ManageUser)
@@ -287,6 +294,9 @@ func SetApiRouter(router *gin.Engine) {
 			cryptoAdminRoute.GET("/crypto/deposits", controller.GetAdminCryptoDeposits)
 			cryptoAdminRoute.POST("/crypto/deposit/:id/approve", controller.ApproveCryptoDeposit)
 			cryptoAdminRoute.POST("/crypto/deposit/:id/reject", controller.RejectCryptoDeposit)
+			cryptoAdminRoute.GET("/suspicious_events", middleware.RequirePermission(authz.UserRead), controller.GetSuspiciousEvents)
+			cryptoAdminRoute.GET("/suspicious_events/ip_clusters", middleware.RequirePermission(authz.UserRead), controller.GetSuspiciousIPClusters)
+			cryptoAdminRoute.PUT("/suspicious_events/:id/status", middleware.RequirePermission(authz.UserWrite), controller.UpdateSuspiciousEventStatus)
 		}
 
 		// Subscription billing (plans, purchase, admin management)
@@ -446,6 +456,8 @@ func SetApiRouter(router *gin.Engine) {
 		// by the panel from the rows this endpoint returns.
 		logRoute.GET("/export", middleware.AdminAuth(), middleware.TurnstileCheck(), controller.GetLogsExport)
 		logRoute.GET("/self/export", middleware.UserAuth(), middleware.TurnstileCheck(), controller.GetLogsSelfExport)
+		logRoute.GET("/:id/payload", middleware.UserAuth(), controller.GetLogPayload)
+		logRoute.GET("/:id/payload/download", middleware.UserAuth(), controller.DownloadLogPayload)
 
 		systemTaskRoute := apiRouter.Group("/system-task")
 		systemTaskRoute.Use(middleware.RootAuth())

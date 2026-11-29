@@ -83,6 +83,7 @@ import {
   isTimingLogType,
 } from '../../lib/utils'
 import { USAGE_BILLING_PATH, type LogOtherData } from '../../types'
+import { LogPayloadSection } from './log-payload-section'
 
 // Maps a channel-update changed-field token (as recorded by the backend audit)
 // to its i18n label key for display in the audit details.
@@ -1299,6 +1300,15 @@ export function DetailsDialog(props: DetailsDialogProps) {
               )
             })}
           </DetailSection>
+        )}
+
+        {/* Prompt & Response Payload Inspection */}
+        {isDisplayableType(props.log.type) && (
+          <LogPayloadSection
+            logId={props.log.id}
+            requestId={props.log.request_id}
+            enabled={props.open}
+          />
         )}
 
         {/* Content */}

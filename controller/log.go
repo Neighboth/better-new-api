@@ -1,13 +1,16 @@
 package controller
 
 import (
+	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 
 	"github.com/gin-gonic/gin"
 )
@@ -283,4 +286,101 @@ func GetLogsSelfStat(c *gin.Context) {
 		},
 	})
 	return
+}
+
+func resolveAuthorizedLogForPayload(c *gin.Context) (*model.Log, bool) {
+	logID, err := strconv.Atoi(c.Param("id"))
+	if err != nil || logID <= 0 {
+		common.ApiErrorMsg(c, "invalid log id")
+		return nil, false
+	}
+	var logEntry model.Log
+	if err := model.LOG_DB.Where("id = ?", logID).First(&logEntry).Error; err != nil {
+		common.ApiErrorMsg(c, "log not found")
+		return nil, false
+	}
+	role := c.GetInt("role")
+	userId := c.GetInt("id")
+	if role < common.RoleAdminUser && logEntry.UserId != userId {
+		c.JSON(http.StatusForbidden, gin.H{"success": false, "message": "Permission denied"})
+		return nil, false
+	}
+	return &logEntry, true
+}
+
+func GetLogPayload(c *gin.Context) {
+	logEntry, ok := resolveAuthorizedLogForPayload(c)
+	if !ok {
+		return
+	}
+	if strings.TrimSpace(logEntry.RequestId) == "" {
+		common.ApiSuccess(c, gin.H{"available": false})
+		return
+	}
+	payload, err := service.LoadRelayLogPayload(logEntry.RequestId)
+	if err != nil || payload == nil {
+		common.ApiSuccess(c, gin.H{"available": false, "request_id": logEntry.RequestId})
+		return
+	}
+	totalChars, totalLines, inlineAllowed := service.ComputeLogPayloadMetrics(payload)
+	resp := gin.H{
+		"available":      true,
+		"request_id":     payload.RequestID,
+		"model":          payload.Model,
+		"parameters":     payload.Parameters,
+		"status_code":    payload.StatusCode,
+		"captured_at":    payload.CapturedAt,
+		"total_chars":    totalChars,
+		"total_lines":    totalLines,
+		"inline_allowed": inlineAllowed,
+	}
+	if inlineAllowed {
+		resp["system_prompt"] = payload.SystemPrompt
+		resp["messages"] = payload.Messages
+		resp["prompt"] = payload.Prompt
+		resp["reasoning"] = payload.Reasoning
+		resp["response"] = payload.Response
+	} else {
+		preview := service.FormatLogPayloadAsText(payload)
+		if len(preview) > 1200 {
+			preview = preview[:1200] + "\n..."
+		}
+		resp["preview"] = preview
+	}
+	common.ApiSuccess(c, resp)
+}
+
+func DownloadLogPayload(c *gin.Context) {
+	logEntry, ok := resolveAuthorizedLogForPayload(c)
+	if !ok {
+		return
+	}
+	payload, err := service.LoadRelayLogPayload(logEntry.RequestId)
+	if err != nil || payload == nil {
+		c.JSON(http.StatusNotFound, gin.H{"success": false, "message": "Payload not available for this log entry"})
+		return
+	}
+	format := strings.ToLower(strings.TrimSpace(c.DefaultQuery("format", "txt")))
+	var (
+		ext         string
+		contentType string
+		body        []byte
+	)
+	switch format {
+	case "json":
+		ext = "json"
+		contentType = "application/json; charset=utf-8"
+		body, _ = common.Marshal(payload)
+	case "log":
+		ext = "log"
+		contentType = "text/plain; charset=utf-8"
+		body = []byte(service.FormatLogPayloadAsText(payload))
+	default:
+		ext = "txt"
+		contentType = "text/plain; charset=utf-8"
+		body = []byte(service.FormatLogPayloadAsText(payload))
+	}
+	filename := fmt.Sprintf("log-%d-%s.%s", logEntry.Id, payload.RequestID, ext)
+	c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
+	c.Data(http.StatusOK, contentType, body)
 }
