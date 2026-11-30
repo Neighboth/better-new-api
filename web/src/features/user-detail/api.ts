@@ -138,6 +138,16 @@ export interface UserDetailPayload {
     DeletedAt?: { Time?: string } | null
     [key: string]: unknown
   }
+  rate_limit?: {
+    enabled: boolean
+    group: string
+    limit: number
+    used: number
+    remaining: number
+    window_minutes: number
+    reset_at: number
+    reset_in_seconds: number
+  }
   recent_logs: UserDetailLog[]
   recent_logs_total: number
   active_sessions: UserDetailSession[]

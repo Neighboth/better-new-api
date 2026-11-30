@@ -1192,7 +1192,7 @@ export function SiteStatistics() {
 
             {/* Distributions + BYOG bar charts share one grid so same-type charts sit together */}
             <div className='grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3'>
-              <Card>
+              <Card className='order-2'>
                 <CardHeader className='pb-2'>
                   <CardTitle className='text-base'>
                     {t('Hour of Day')}
@@ -1239,7 +1239,7 @@ export function SiteStatistics() {
                   </div>
                 </CardContent>
               </Card>
-              <Card>
+              <Card className='order-2'>
                 <CardHeader className='pb-2'>
                   <CardTitle className='text-base'>{t('Weekday')}</CardTitle>
                   <CardDescription>{t('Requests')}</CardDescription>
@@ -1283,7 +1283,7 @@ export function SiteStatistics() {
                   </div>
                 </CardContent>
               </Card>
-              <Card>
+              <Card className='order-2'>
                 <CardHeader className='pb-2'>
                   <CardTitle className='text-base'>{t('Log Types')}</CardTitle>
                   <CardDescription>{t('Count')}</CardDescription>
@@ -1345,7 +1345,7 @@ export function SiteStatistics() {
                   rows: data?.distributions.byog_countries ?? [],
                 },
               ].map((chart) => (
-                <Card key={chart.title}>
+                <Card key={chart.title} className='order-1'>
                   <CardHeader>
                     <CardTitle className='text-base'>{chart.title}</CardTitle>
                     <CardDescription>

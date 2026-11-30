@@ -6879,6 +6879,7 @@
     "Ranking data is currently simulated for preview purposes and will be replaced with live analytics once the backend integration ships.": "Dữ liệu xếp hạng hiện đang được mô phỏng để xem trước và sẽ được thay bằng dữ liệu thực sau khi tích hợp backend.",
     "Rankings": "Bảng xếp hạng",
     "Rapid Multi-Signup": "Đăng ký hàng loạt nhanh",
+    "Rate limit exceeded. Please try again in {{seconds}} seconds.": "Đã vượt quá giới hạn yêu cầu. Vui lòng thử lại sau {{seconds}} giây.",
     "Rate Limit Windows": "Cửa sổ giới hạn tốc độ",
     "Rate Limited": "Giới hạn tốc độ",
     "Rate Limiting": "Rate limit",

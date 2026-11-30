@@ -6879,6 +6879,7 @@
     "Ranking data is currently simulated for preview purposes and will be replaced with live analytics once the backend integration ships.": "Sıralama verileri şu anda önizleme amacıyla simüle ediliyor ve arka uç entegrasyonu yayınlandığında canlı analizlerle değiştirilecek.",
     "Rankings": "Sıralamalar",
     "Rapid Multi-Signup": "Hızlı Çoklu Kayıt",
+    "Rate limit exceeded. Please try again in {{seconds}} seconds.": "İstek sınırı aşıldı. Lütfen {{seconds}} saniye sonra tekrar deneyin.",
     "Rate Limit Windows": "Hız Sınırı Pencereleri",
     "Rate Limited": "Hız Sınırlı",
     "Rate Limiting": "Hız Sınırlama",

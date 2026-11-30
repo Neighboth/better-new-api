@@ -289,13 +289,22 @@ func GetLogsSelfStat(c *gin.Context) {
 }
 
 func resolveAuthorizedLogForPayload(c *gin.Context) (*model.Log, bool) {
-	logID, err := strconv.Atoi(c.Param("id"))
-	if err != nil || logID <= 0 {
+	logID, _ := strconv.Atoi(c.Param("id"))
+	requestID := strings.TrimSpace(c.Query("request_id"))
+	if requestID == "" && logID <= 0 {
 		common.ApiErrorMsg(c, "invalid log id")
 		return nil, false
 	}
 	var logEntry model.Log
-	if err := model.LOG_DB.Where("id = ?", logID).First(&logEntry).Error; err != nil {
+	query := model.LOG_DB
+	if requestID != "" {
+		// ClickHouse rows and paginated lists may not expose a database id;
+		// the request id is the durable, unique handle of the payload.
+		query = query.Where("request_id = ?", requestID)
+	} else {
+		query = query.Where("id = ?", logID)
+	}
+	if err := query.Order("id desc").First(&logEntry).Error; err != nil {
 		common.ApiErrorMsg(c, "log not found")
 		return nil, false
 	}

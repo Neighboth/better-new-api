@@ -207,6 +207,17 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 		noteTaskQuotaClamp(info, clamp)
 	}
 
+	// A priced task with a zero pre-consumption would skip the balance check
+	// and reach the provider without any funding. Refuse it before the
+	// upstream call instead of discovering the missing price afterwards.
+	if !info.PriceData.FreeModel && info.PriceData.Quota <= 0 {
+		return nil, service.TaskErrorWrapperLocal(
+			fmt.Errorf("model %s has no usable task price", modelName),
+			"model_price_not_configured",
+			http.StatusBadRequest,
+		)
+	}
+
 	// 7. 预扣费（仅首次 - 重试时 info.Billing 已存在，跳过）
 	if info.Billing == nil && !info.PriceData.FreeModel {
 		info.ForcePreConsume = true

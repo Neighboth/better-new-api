@@ -217,7 +217,7 @@ export function CryptoPaymentDialog({
       <DialogContent className='max-w-xl max-h-[90vh] overflow-y-auto sm:max-w-2xl'>
         <DialogHeader>
           <div className='flex items-center gap-2'>
-            <div className='p-2 rounded-lg bg-amber-500/10 text-amber-500'>
+            <div className='bg-primary/10 text-primary rounded-lg p-2'>
               <Coins className='h-5 w-5' />
             </div>
             <div>
@@ -442,7 +442,7 @@ export function CryptoPaymentDialog({
                     type='button'
                     onClick={handleSubmit}
                     disabled={submitting || !txHash.trim()}
-                    className='gap-2 bg-amber-600 hover:bg-amber-700 text-white'
+                    className='gap-2'
                   >
                     {submitting ? (
                       <>
@@ -494,7 +494,7 @@ export function CryptoPaymentDialog({
                             ${item.amount}
                           </span>
                           {item.status === 'pending' && (
-                            <Badge variant='secondary' className='gap-1 text-amber-600 dark:text-amber-400 bg-amber-500/10'>
+                            <Badge variant='secondary' className='bg-primary/10 text-primary gap-1'>
                               <Clock className='h-3 w-3' />
                               {t('Pending')}
                             </Badge>

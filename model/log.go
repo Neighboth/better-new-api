@@ -110,7 +110,12 @@ func clickHouseLogOrder(prefix string) string {
 
 func assignDisplayLogIds(logs []*Log, startIdx int) {
 	for i := range logs {
-		logs[i].Id = startIdx + i + 1
+		// Keep the real database id: the payload endpoint resolves a log by it.
+		// Only fill a synthetic key when the log backend does not expose one
+		// (ClickHouse rows), so list rendering still has a stable key.
+		if logs[i].Id <= 0 {
+			logs[i].Id = startIdx + i + 1
+		}
 	}
 }
 

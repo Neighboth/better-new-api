@@ -6,6 +6,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/i18n"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service/authz"
 
@@ -87,6 +88,7 @@ func GetUserDetail(c *gin.Context) {
 
 	common.ApiSuccess(c, gin.H{
 		"user":                  user,
+		"rate_limit":            middleware.GetUserRateLimitStatus(user.Id, user.Group),
 		"recent_logs":           recentLogs,
 		"recent_logs_total":     logsTotal,
 		"active_sessions":       sessions,

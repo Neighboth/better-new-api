@@ -3,6 +3,7 @@ package colab
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -274,23 +275,49 @@ type AccountInfo struct {
 	EligibleTPUs     []string `json:"eligibleTpus"`
 	SubscriptionTier string   `json:"subscriptionTier"`
 	CurrentBalance   float64  `json:"currentBalance"`
+	// BalanceKnown separates a real zero balance from "the endpoint did not
+	// report a balance at all". Colab Pro accounts frequently omit the paid
+	// CCU field, and showing "0.00 Compute Units" for them is misleading.
+	BalanceKnown bool `json:"-"`
 }
 
 func parseColabFloat(v any) (float64, bool) {
 	switch val := v.(type) {
 	case float64:
 		return val, true
+	case float32:
+		return float64(val), true
 	case int:
 		return float64(val), true
 	case int64:
 		return float64(val), true
+	case json.Number:
+		parsed, err := val.Float64()
+		return parsed, err == nil
+	case map[string]any:
+		// Some Colab responses wrap the amount: {"value": 100} or
+		// {"amount": {"units": 100}}.
+		for _, key := range []string{"value", "amount", "units", "balance"} {
+			if parsed, ok := parseColabFloat(val[key]); ok {
+				return parsed, true
+			}
+		}
+	case []any:
+		for _, item := range val {
+			if parsed, ok := parseColabFloat(item); ok {
+				return parsed, true
+			}
+		}
 	case string:
 		trimmed := strings.TrimSpace(val)
 		if trimmed == "" {
 			return 0, false
 		}
+		// Accept "1,234.50", "$12.00" and "12 CCU".
+		cleaned := strings.TrimSpace(strings.Trim(trimmed, "$€£₺"))
+		cleaned = strings.ReplaceAll(cleaned, ",", "")
 		var parsed float64
-		if _, err := fmt.Sscanf(trimmed, "%f", &parsed); err == nil {
+		if _, err := fmt.Sscanf(cleaned, "%f", &parsed); err == nil {
 			return parsed, true
 		}
 	}
@@ -394,8 +421,11 @@ func extractColabAccountInfoFromMap(raw map[string]any, target *AccountInfo) {
 		"totalBalance",
 	}
 	for _, key := range balanceKeys {
-		if val, ok := parseColabFloat(raw[key]); ok && val > target.CurrentBalance {
-			target.CurrentBalance = val
+		if val, ok := parseColabFloat(raw[key]); ok {
+			target.BalanceKnown = true
+			if val > target.CurrentBalance {
+				target.CurrentBalance = val
+			}
 		}
 	}
 
@@ -404,8 +434,11 @@ func extractColabAccountInfoFromMap(raw map[string]any, target *AccountInfo) {
 	for _, blockKey := range []string{"paidCcuQuotaInfo", "freeCcuQuotaInfo", "ccuQuotaInfo", "computeUnitsQuota"} {
 		if block, ok := raw[blockKey].(map[string]any); ok {
 			for _, subKey := range []string{"remainingTokens", "remainingCcu", "remainingBalance", "currentBalance", "balance", "paidComputeUnitsBalance"} {
-				if val, ok := parseColabFloat(block[subKey]); ok && val > 0 {
-					nestedSum += val
+				if val, ok := parseColabFloat(block[subKey]); ok {
+					target.BalanceKnown = true
+					if val > 0 {
+						nestedSum += val
+					}
 					break
 				}
 			}
@@ -420,8 +453,11 @@ func extractColabAccountInfoFromMap(raw map[string]any, target *AccountInfo) {
 	// still found instead of rendering "0.00 Compute Units" for Google AI Pro
 	// and Colab Pro accounts.
 	if target.CurrentBalance <= 0 {
-		if val, ok := findColabBalanceDeep(raw, 0); ok && val > target.CurrentBalance {
-			target.CurrentBalance = val
+		if val, ok := findColabBalanceDeep(raw, 0); ok {
+			target.BalanceKnown = true
+			if val > target.CurrentBalance {
+				target.CurrentBalance = val
+			}
 		}
 	}
 	if target.SubscriptionTier == "" || strings.EqualFold(target.SubscriptionTier, "SUBSCRIPTION_TIER_NONE") {
@@ -479,26 +515,36 @@ func findColabStringListDeep(node any, key string, depth int) []string {
 
 var colabBalanceKeys = map[string]bool{
 	"paidcomputeunitsbalance": true,
+	"paidcomputeunits":        true,
 	"currentbalance":          true,
 	"remainingbalance":        true,
 	"computeunitsbalance":     true,
+	"computeunits":            true,
 	"computebalance":          true,
 	"ccubalance":              true,
 	"totalbalance":            true,
 	"remainingccu":            true,
 	"remainingtokens":         true,
+	"paidccu":                 true,
+	"freeccu":                 true,
 	"balance":                 true,
 }
 
 func findColabBalanceDeep(node any, depth int) (float64, bool) {
-	if depth > 4 {
+	if depth > 6 {
 		return 0, false
 	}
 	switch v := node.(type) {
 	case map[string]any:
 		for key, value := range v {
 			if colabBalanceKeys[strings.ToLower(strings.TrimSpace(key))] {
-				if val, ok := parseColabFloat(value); ok && val > 0 {
+				if val, ok := parseColabFloat(value); ok {
+					return val, true
+				}
+				// The key can wrap another object ({"paidComputeUnitsBalance":
+				// {"value": 100}}); parseColabFloat already handles that, but
+				// keep walking for unusual shapes.
+				if val, ok := findColabBalanceDeep(value, depth+1); ok {
 					return val, true
 				}
 			}

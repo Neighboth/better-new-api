@@ -19,6 +19,9 @@ type BillingSettler interface {
 	// GetPreConsumedQuota 返回实际预扣的额度值（信任用户可能为 0）。
 	GetPreConsumedQuota() int
 
+	// ReferralConsumedQuota 返回预扣额度中由推广奖励余额承担的部分。
+	ReferralConsumedQuota() int
+
 	// Reserve 将预扣额度补到目标值；若目标值不高于当前预扣额度则不做任何事。
 	Reserve(targetQuota int) error
 }

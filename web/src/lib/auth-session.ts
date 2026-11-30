@@ -360,6 +360,19 @@ function currentValidAuthBundle(): AuthBundle | null {
   }
 }
 
+/**
+ * The refresh cookie is HttpOnly, so the browser cannot inspect it directly.
+ * The server writes a readable companion cookie next to it; without that hint
+ * an anonymous visit must not probe /api/user/auth/refresh (a guaranteed 401
+ * on every cold page load).
+ */
+export function hasSessionHint(): boolean {
+  if (typeof document === 'undefined') return false
+  return document.cookie
+    .split(';')
+    .some((part) => part.trim().startsWith('new_api_session_hint='))
+}
+
 export async function bootstrapAuthentication(): Promise<RefreshOutcome> {
   const bundle = currentValidAuthBundle()
   if (bundle) {
@@ -370,6 +383,10 @@ export async function bootstrapAuthentication(): Promise<RefreshOutcome> {
   const auth = useAuthStore.getState().auth
   const hasStaleSession = Boolean(auth.user && auth.session)
   if (auth.bootstrapState === 'complete' && !hasStaleSession) {
+    return { kind: 'anonymous' }
+  }
+  if (!hasStaleSession && !hasSessionHint()) {
+    auth.setBootstrapState('complete')
     return { kind: 'anonymous' }
   }
 

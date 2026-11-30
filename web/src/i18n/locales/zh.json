@@ -6879,6 +6879,7 @@
     "Ranking data is currently simulated for preview purposes and will be replaced with live analytics once the backend integration ships.": "当前排行榜数据为预览用模拟数据，后端集成完成后将替换为真实分析数据。",
     "Rankings": "排行榜",
     "Rapid Multi-Signup": "短时批量注册",
+    "Rate limit exceeded. Please try again in {{seconds}} seconds.": "请求频率超限，请在 {{seconds}} 秒后重试。",
     "Rate Limit Windows": "速率限制窗口",
     "Rate Limited": "限流",
     "Rate Limiting": "速率限制",

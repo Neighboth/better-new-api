@@ -241,8 +241,8 @@ func SetApiRouter(router *gin.Engine) {
 				selfRoute.GET("/oauth/bindings", controller.GetUserOAuthBindings)
 				selfRoute.DELETE("/oauth/bindings/:provider_id", controller.UnbindCustomOAuth)
 				selfRoute.POST("/heartbeat", controller.UserHeartbeat)
-				selfRoute.GET("/warnings", controller.GetSelfWarnings)
-				selfRoute.POST("/warnings/:id/acknowledge", controller.AcknowledgeSelfWarning)
+				selfRoute.GET("/self/warnings", controller.GetSelfWarnings)
+				selfRoute.POST("/self/warnings/:id/acknowledge", controller.AcknowledgeSelfWarning)
 			}
 
 			adminRoute := userRoute.Group("/")

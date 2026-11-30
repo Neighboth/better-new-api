@@ -91,10 +91,58 @@ func taskIsSubscription(task *model.Task) bool {
 	return task.PrivateData.BillingSource == BillingSourceSubscription && task.PrivateData.SubscriptionId > 0
 }
 
+// refundTaskReferral restores the promotional referral share that funded the
+// task. The wallet and the referral balance are separate buckets: a failed
+// task must not turn promotional money into withdrawable wallet quota.
+func refundTaskReferral(task *model.Task, amount int) (int, error) {
+	if task == nil || amount <= 0 || task.PrivateData.ReferralQuota <= 0 {
+		return 0, nil
+	}
+	part := amount
+	if part > task.PrivateData.ReferralQuota {
+		part = task.PrivateData.ReferralQuota
+	}
+	if err := model.RefundReferralQuota(task.UserId, int64(part)); err != nil {
+		return 0, err
+	}
+	task.PrivateData.ReferralQuota -= part
+	if err := task.UpdatePrivateData(); err != nil {
+		// The money is back in the referral bucket; the persisted marker is
+		// only a double-refund guard, so a write failure is logged loudly.
+		logger.LogError(context.Background(), fmt.Sprintf("restored task %s referral refund but could not persist the marker: %v", task.TaskID, err))
+	}
+	return part, nil
+}
+
 // taskAdjustFunding 调整任务的资金来源（钱包或订阅），delta > 0 表示扣费，delta < 0 表示退还。
 func taskAdjustFunding(task *model.Task, delta int) error {
 	if taskIsSubscription(task) {
 		return model.PostConsumeUserSubscriptionDelta(task.PrivateData.SubscriptionId, int64(delta))
+	}
+	if delta < 0 {
+		refunded, err := refundTaskReferral(task, -delta)
+		if err != nil {
+			return err
+		}
+		delta += refunded
+		if delta == 0 {
+			return nil
+		}
+	}
+	if delta > 0 {
+		// An extra settlement charge also spends the referral balance first.
+		if reserved, _, err := model.ReserveReferralQuota(task.UserId, int64(delta)); err != nil {
+			return err
+		} else if reserved > 0 {
+			task.PrivateData.ReferralQuota += int(reserved)
+			if err := task.UpdatePrivateData(); err != nil {
+				logger.LogError(context.Background(), fmt.Sprintf("could not persist task %s referral charge: %v", task.TaskID, err))
+			}
+			delta -= int(reserved)
+			if delta <= 0 {
+				return nil
+			}
+		}
 	}
 	if task.PrivateData.WalletHoldID != "" && !common.BatchUpdateEnabled {
 		eventKey := "task-settlement"
@@ -190,6 +238,12 @@ func RefundTaskQuota(ctx context.Context, task *model.Task, reason string) bool 
 		return false
 	}
 	if task.RefundPending && task.PrivateData.WalletHoldID != "" && task.PrivateData.BillingSource == BillingSourceWallet && !common.BatchUpdateEnabled {
+		// The referral share was spent before the wallet hold was created, so
+		// it is not part of the hold and has to be restored separately.
+		if _, err := refundTaskReferral(task, quota); err != nil {
+			logger.LogWarn(ctx, fmt.Sprintf("task %s referral refund failed: %v", task.TaskID, err))
+			return false
+		}
 		refunded, err := model.RefundHeldTaskWalletOnce(task.UserId, task.ID, task.PrivateData.WalletHoldID)
 		if err != nil {
 			logger.LogWarn(ctx, fmt.Sprintf("task %s atomic refund failed: %v", task.TaskID, err))

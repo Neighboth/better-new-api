@@ -125,6 +125,7 @@ export function LogPayloadSection(props: {
         success: boolean
         data?: LogPayloadResponse
       }>(`/api/log/${props.logId}/payload`, {
+        params: props.requestId ? { request_id: props.requestId } : undefined,
         skipErrorHandler: true,
       })
       return res.data?.data ?? { available: false }

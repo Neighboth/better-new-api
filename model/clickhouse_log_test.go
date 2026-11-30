@@ -147,8 +147,16 @@ func TestAssignDisplayLogIds(t *testing.T) {
 	assignDisplayLogIds(logs, 0)
 	assert.Equal(t, []int{1, 2, 3}, []int{logs[0].Id, logs[1].Id, logs[2].Id})
 
-	assignDisplayLogIds(logs, 20)
-	assert.Equal(t, []int{21, 22, 23}, []int{logs[0].Id, logs[1].Id, logs[2].Id})
+	// A fresh page (ClickHouse rows carry no id) continues the display sequence.
+	page := []*Log{{}, {}, {}}
+	assignDisplayLogIds(page, 20)
+	assert.Equal(t, []int{21, 22, 23}, []int{page[0].Id, page[1].Id, page[2].Id})
+
+	// Real database ids are never overwritten: the payload endpoint resolves a
+	// log by its id, so a synthetic list index would point at another row.
+	realIds := []*Log{{Id: 501}, {Id: 502}}
+	assignDisplayLogIds(realIds, 20)
+	assert.Equal(t, []int{501, 502}, []int{realIds[0].Id, realIds[1].Id})
 
 	assert.NotPanics(t, func() { assignDisplayLogIds(nil, 0) })
 }

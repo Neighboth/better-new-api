@@ -28,7 +28,9 @@ func TestModelRedisRateLimitUsesUTCRegardlessOfLocalTimezone(t *testing.T) {
 	withinWindow := time.Now().UTC().Add(-30 * time.Second).Format(modelRateLimitTimeFormat)
 	_, err = redisServer.Push(checkKey, withinWindow, withinWindow)
 	require.NoError(t, err)
-	allowed, err := checkRedisRateLimit(ctx, redisClient, checkKey, 2, 60)
+	allowed, retryAfter, err := checkRedisRateLimit(ctx, redisClient, checkKey, 2, 60)
 	require.NoError(t, err)
 	assert.False(t, allowed, "an existing UTC timestamp inside the window must remain limited on a non-UTC host")
+	assert.Greater(t, retryAfter, int64(0), "a limited request must report the remaining window")
+	assert.LessOrEqual(t, retryAfter, int64(60))
 }

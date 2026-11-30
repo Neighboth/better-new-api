@@ -6879,6 +6879,7 @@
     "Ranking data is currently simulated for preview purposes and will be replaced with live analytics once the backend integration ships.": "Les données de classement sont actuellement simulées à des fins d'aperçu et seront remplacées par des analyses en direct une fois l'intégration backend livrée.",
     "Rankings": "Classements",
     "Rapid Multi-Signup": "Inscriptions multiples rapides",
+    "Rate limit exceeded. Please try again in {{seconds}} seconds.": "Limite de requêtes dépassée. Veuillez réessayer dans {{seconds}} secondes.",
     "Rate Limit Windows": "Fenêtres de limitation",
     "Rate Limited": "Limitation de débit",
     "Rate Limiting": "Limitation du débit",

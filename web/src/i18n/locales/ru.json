@@ -6879,6 +6879,7 @@
     "Ranking data is currently simulated for preview purposes and will be replaced with live analytics once the backend integration ships.": "Сейчас данные рейтинга смоделированы для превью; после внедрения бэкенда они будут заменены реальной аналитикой.",
     "Rankings": "Рейтинги",
     "Rapid Multi-Signup": "Массовые быстрые регистрации",
+    "Rate limit exceeded. Please try again in {{seconds}} seconds.": "Превышен лимит запросов. Повторите попытку через {{seconds}} секунд.",
     "Rate Limit Windows": "Окна ограничения скорости",
     "Rate Limited": "Ограничение частоты",
     "Rate Limiting": "Ограничение скорости",

@@ -6879,6 +6879,7 @@
     "Ranking data is currently simulated for preview purposes and will be replaced with live analytics once the backend integration ships.": "Ranking data is currently simulated for preview purposes and will be replaced with live analytics once the backend integration ships.",
     "Rankings": "Rankings",
     "Rapid Multi-Signup": "Rapid Multi-Signup",
+    "Rate limit exceeded. Please try again in {{seconds}} seconds.": "Rate limit exceeded. Please try again in {{seconds}} seconds.",
     "Rate Limit Windows": "Rate Limit Windows",
     "Rate Limited": "Rate Limited",
     "Rate Limiting": "Rate Limiting",

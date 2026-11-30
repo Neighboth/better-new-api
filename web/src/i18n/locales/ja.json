@@ -6879,6 +6879,7 @@
     "Ranking data is currently simulated for preview purposes and will be replaced with live analytics once the backend integration ships.": "現在のランキングデータはプレビュー用のシミュレーションです。バックエンド連携が完了次第、リアルタイム分析データに置き換わります。",
     "Rankings": "ランキング",
     "Rapid Multi-Signup": "短時間での連続登録",
+    "Rate limit exceeded. Please try again in {{seconds}} seconds.": "レート制限を超えました。{{seconds}} 秒後に再試行してください。",
     "Rate Limit Windows": "レート制限ウィンドウ",
     "Rate Limited": "レート制限",
     "Rate Limiting": "レート制限",

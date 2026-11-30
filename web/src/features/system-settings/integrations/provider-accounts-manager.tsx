@@ -451,14 +451,19 @@ export function ProviderAccountsManager({
                     )}
                     {provider === 'colab' &&
                       acc.configured &&
-                      typeof acc.compute_units_balance === 'number' && (
+                      (typeof acc.compute_units_balance === 'number' ||
+                        Boolean(acc.subscription_tier)) && (
                         <Badge
                           variant='outline'
                           className='text-[10px] gap-1 border-blue-500/40 text-blue-600 dark:text-blue-400 bg-blue-500/10 font-mono'
                         >
                           <Cpu className='h-3 w-3' />
-                          {acc.compute_units_balance.toFixed(2)}{' '}
-                          {t('Compute Units')}
+                          {(acc.compute_units_balance ?? 0) > 0
+                            ? `${(acc.compute_units_balance ?? 0).toFixed(2)} ${t('Compute Units')}`
+                            : acc.subscription_tier &&
+                                !/none/i.test(acc.subscription_tier)
+                              ? t('Included with subscription')
+                              : `0.00 ${t('Compute Units')}`}
                         </Badge>
                       )}
                     {acc.email && (

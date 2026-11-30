@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/common/limiter"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/setting"
 
 	"github.com/gin-gonic/gin"
@@ -22,44 +22,40 @@ const (
 	modelRateLimitTimeFormat              = "2006-01-02T15:04:05.000Z"
 )
 
-// 检查Redis中的请求限制
-func checkRedisRateLimit(ctx context.Context, rdb *redis.Client, key string, maxCount int, duration int64) (bool, error) {
+// checkRedisRateLimit checks a sliding window stored as a Redis list of
+// timestamps (newest first). It returns the number of seconds the caller has
+// to wait before the oldest entry leaves the window, so the HTTP layer can
+// send a meaningful Retry-After header.
+func checkRedisRateLimit(ctx context.Context, rdb *redis.Client, key string, maxCount int, duration int64) (bool, int64, error) {
 	// 如果maxCount为0，表示不限制
-	if maxCount == 0 {
-		return true, nil
+	if maxCount <= 0 {
+		return true, 0, nil
 	}
 
-	// 获取当前计数
 	length, err := rdb.LLen(ctx, key).Result()
 	if err != nil {
-		return false, err
+		return false, 0, err
 	}
-
-	// 如果未达到限制，允许请求
 	if length < int64(maxCount) {
-		return true, nil
+		return true, 0, nil
 	}
 
-	// 检查时间窗口
-	oldTimeStr, _ := rdb.LIndex(ctx, key, -1).Result()
+	oldTimeStr, err := rdb.LIndex(ctx, key, -1).Result()
+	if err != nil || oldTimeStr == "" {
+		// A malformed/empty window must not lock the user out permanently;
+		// the next recorded request trims the list back to its capacity.
+		return true, 0, nil
+	}
 	oldTime, err := time.Parse(modelRateLimitTimeFormat, oldTimeStr)
 	if err != nil {
-		return false, err
+		return true, 0, nil
 	}
-
-	nowTimeStr := time.Now().UTC().Format(modelRateLimitTimeFormat)
-	nowTime, err := time.Parse(modelRateLimitTimeFormat, nowTimeStr)
-	if err != nil {
-		return false, err
+	retryAfter := int64(oldTime.Add(time.Duration(duration) * time.Second).Sub(time.Now().UTC()).Seconds())
+	if retryAfter <= 0 {
+		return true, 0, nil
 	}
-	// 如果在时间窗口内已达到限制，拒绝请求
-	subTime := nowTime.Sub(oldTime).Seconds()
-	if int64(subTime) < duration {
-		rdb.Expire(ctx, key, time.Duration(setting.ModelRequestRateLimitDurationMinutes)*time.Minute)
-		return false, nil
-	}
-
-	return true, nil
+	rdb.Expire(ctx, key, time.Duration(setting.ModelRequestRateLimitDurationMinutes)*time.Minute)
+	return false, retryAfter, nil
 }
 
 // 记录Redis请求
@@ -82,50 +78,45 @@ func redisRateLimitHandler(duration int64, totalMaxCount, successMaxCount int) g
 		ctx := context.Background()
 		rdb := common.RDB
 
-		// 1. 检查成功请求数限制
+		// 1. 检查成功请求数限制（只统计成功请求，失败请求不占用成功额度）
 		successKey := fmt.Sprintf("rateLimit:%s:%s", ModelRequestRateLimitSuccessCountMark, userId)
-		allowed, err := checkRedisRateLimit(ctx, rdb, successKey, successMaxCount, duration)
+		allowed, retryAfter, err := checkRedisRateLimit(ctx, rdb, successKey, successMaxCount, duration)
 		if err != nil {
 			fmt.Println("检查成功请求数限制失败:", err.Error())
 			abortWithOpenAiMessage(c, http.StatusInternalServerError, "rate_limit_check_failed")
 			return
 		}
 		if !allowed {
-			abortWithOpenAiMessage(c, http.StatusTooManyRequests, fmt.Sprintf("您已达到请求数限制：%d分钟内最多请求%d次", setting.ModelRequestRateLimitDurationMinutes, successMaxCount))
+			c.Header("Retry-After", strconv.FormatInt(retryAfter, 10))
+			abortWithOpenAiMessage(c, http.StatusTooManyRequests, common.TranslateMessage(c, i18n.MsgRateLimitReached, map[string]any{
+				"Max":     successMaxCount,
+				"Minutes": setting.ModelRequestRateLimitDurationMinutes,
+			}))
 			return
 		}
 
 		// 2. 检查总请求数限制（当totalMaxCount为0时自动跳过）。
-		// The bucket holds one window's worth of requests and refills at
-		// totalMaxCount/duration requests per second, so the sustained rate is
-		// exactly the configured limit instead of totalMaxCount per second.
+		// A sliding window list is used instead of a token bucket: the bucket
+		// refilled at max(1, totalMaxCount/duration) requests per second, so a
+		// "60 per hour" rule silently allowed one request per second (3600/h).
 		if totalMaxCount > 0 {
-			totalKey := fmt.Sprintf("rateLimit:%s", userId)
-			capacity := int64(totalMaxCount)
-			rate := capacity / duration
-			if rate < 1 {
-				rate = 1
-			}
-			// 初始化
-			tb := limiter.New(ctx, rdb)
-			allowed, err = tb.Allow(
-				ctx,
-				totalKey,
-				limiter.WithCapacity(capacity),
-				limiter.WithRate(rate),
-				limiter.WithRequested(1),
-			)
-
+			totalKey := fmt.Sprintf("rateLimit:%s:%s", ModelRequestRateLimitCountMark, userId)
+			allowed, retryAfter, err = checkRedisRateLimit(ctx, rdb, totalKey, totalMaxCount, duration)
 			if err != nil {
 				fmt.Println("检查总请求数限制失败:", err.Error())
 				abortWithOpenAiMessage(c, http.StatusInternalServerError, "rate_limit_check_failed")
 				return
 			}
-
 			if !allowed {
-				abortWithOpenAiMessage(c, http.StatusTooManyRequests, fmt.Sprintf("您已达到总请求数限制：%d分钟内最多请求%d次，包括失败次数，请检查您的请求是否正确", setting.ModelRequestRateLimitDurationMinutes, totalMaxCount))
+				c.Header("Retry-After", strconv.FormatInt(retryAfter, 10))
+				abortWithOpenAiMessage(c, http.StatusTooManyRequests, common.TranslateMessage(c, i18n.MsgRateLimitTotalReached, map[string]any{
+					"Max":     totalMaxCount,
+					"Minutes": setting.ModelRequestRateLimitDurationMinutes,
+				}))
 				return
 			}
+			// The total window counts every attempt, including failures.
+			recordRedisRequest(ctx, rdb, totalKey, totalMaxCount)
 		}
 
 		// 4. 处理请求
@@ -149,18 +140,19 @@ func memoryRateLimitHandler(duration int64, totalMaxCount, successMaxCount int) 
 
 		// 1. 检查总请求数限制（当totalMaxCount为0时跳过）
 		if totalMaxCount > 0 && !inMemoryRateLimiter.Request(totalKey, totalMaxCount, duration) {
-			c.Status(http.StatusTooManyRequests)
-			c.Abort()
+			_, resetAt := inMemoryRateLimiter.GetUsage(totalKey, duration)
+			writeRateLimitResponse(c, resetAt, totalMaxCount, true)
 			return
 		}
 
-		// 2. 检查成功请求数限制（0 表示不限制）
-		// 使用一个临时key来检查限制，这样可以避免实际记录
-		checkKey := successKey + "_check"
-		if successMaxCount > 0 && !inMemoryRateLimiter.Request(checkKey, successMaxCount, duration) {
-			c.Status(http.StatusTooManyRequests)
-			c.Abort()
-			return
+		// 2. 检查成功请求数限制（0 表示不限制）。The success window is only
+		// read here; a request is recorded after it finishes successfully.
+		if successMaxCount > 0 {
+			used, resetAt := inMemoryRateLimiter.GetUsage(successKey, duration)
+			if used >= successMaxCount {
+				writeRateLimitResponse(c, resetAt, successMaxCount, false)
+				return
+			}
 		}
 
 		// 3. 处理请求
@@ -171,6 +163,22 @@ func memoryRateLimitHandler(duration int64, totalMaxCount, successMaxCount int) 
 			inMemoryRateLimiter.Request(successKey, successMaxCount, duration)
 		}
 	}
+}
+
+func writeRateLimitResponse(c *gin.Context, resetAt int64, maxCount int, total bool) {
+	retryAfter := resetAt - time.Now().Unix()
+	if retryAfter < 1 {
+		retryAfter = 1
+	}
+	key := i18n.MsgRateLimitReached
+	if total {
+		key = i18n.MsgRateLimitTotalReached
+	}
+	c.Header("Retry-After", strconv.FormatInt(retryAfter, 10))
+	abortWithOpenAiMessage(c, http.StatusTooManyRequests, common.TranslateMessage(c, key, map[string]any{
+		"Max":     maxCount,
+		"Minutes": setting.ModelRequestRateLimitDurationMinutes,
+	}))
 }
 
 // ModelRequestRateLimit 模型请求限流中间件

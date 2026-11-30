@@ -387,53 +387,32 @@ func GetSiteStatistics(c *gin.Context) {
 	run(func() { globalCounters, _ = model.GetSiteStatsGlobalCounters() })
 	run(func() { byogOnlineCount, _ = model.CountSiteStatsByogOnlineNodes(time.Now().Unix() - 180) })
 
-	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
-		run(func() {
-			if granularity == "hour" || granularity == "day" {
-				seriesRows, seriesErr = model.GetSiteStatsSeries(filter, bucketSize)
-			} else {
-				seriesPairs, seriesErr = model.GetSiteStatsDayUserPairs(filter)
-			}
-		})
-		run(func() { errorRows, _ = model.GetSiteStatsErrorSeries(filter, errorDiv) })
-		run(func() { hourRows, _ = model.GetSiteStatsHourOfDay(filter) })
-		if granularity != "day" {
-			run(func() { dayRows, _ = model.GetSiteStatsDayCounts(filter) })
+	// Every log database gets SQL-side aggregation. The previous fallback
+	// streamed every row of the range into Go and aggregated there, which on a
+	// 100M-row logs table meant transferring millions of rows before the first
+	// byte of the statistics page could be rendered. The bucket expressions use
+	// only portable integer arithmetic and an index on created_at.
+	run(func() {
+		if granularity == "hour" || granularity == "day" {
+			seriesRows, seriesErr = model.GetSiteStatsSeries(filter, bucketSize)
+		} else {
+			seriesPairs, seriesErr = model.GetSiteStatsDayUserPairs(filter)
 		}
-		run(func() { topUsers, _ = model.GetSiteStatsTopUsers(filter, sortKey, order, limit) })
-		run(func() { topModels, _ = model.GetSiteStatsTopModels(filter, sortKey, order, limit) })
-		run(func() { topChannels, _ = model.GetSiteStatsTopChannels(filter, sortKey, order, limit) })
-		run(func() { topClients, _ = model.GetSiteStatsTopClients(filter, sortKey, order, limit) })
-		run(func() { topTokens, _ = model.GetSiteStatsTopTokens(filter, sortKey, order, limit) })
-		run(func() { topGroups, _ = model.GetSiteStatsTopGroups(filter, sortKey, order, limit) })
-		run(func() { topIps, _ = model.GetSiteStatsTopIps(filter, limit) })
-		run(func() { logTypes, _ = model.GetSiteStatsLogTypeCounts(filter) })
-		run(func() { summaryRow, _ = model.GetSiteStatsSummary(filter) })
-	} else {
-		// Single-pass sequential scan over logs (replaces 12 full-table scans & GROUP BY sorts)
-		run(func() {
-			sp, err := model.AggregateSiteStatsSinglePass(filter, granularity, bucketSize, errorDiv, sortKey, order, limit)
-			if err != nil {
-				seriesErr = err
-				return
-			}
-			seriesRows = sp.Series
-			seriesPairs = sp.DayUserPairs
-			errorRows = sp.ErrorRows
-			hourRows = sp.HourRows
-			dayRows = sp.DayRows
-			logTypes = sp.LogTypes
-			sumCopy := sp.Summary
-			summaryRow = &sumCopy
-			topUsers = sp.TopUsers
-			topModels = sp.TopModels
-			topChannels = sp.TopChannels
-			topClients = sp.TopClients
-			topTokens = sp.TopTokens
-			topGroups = sp.TopGroups
-			topIps = sp.TopIps
-		})
+	})
+	run(func() { errorRows, _ = model.GetSiteStatsErrorSeries(filter, errorDiv) })
+	run(func() { hourRows, _ = model.GetSiteStatsHourOfDay(filter) })
+	if granularity != "day" {
+		run(func() { dayRows, _ = model.GetSiteStatsDayCounts(filter) })
 	}
+	run(func() { topUsers, _ = model.GetSiteStatsTopUsers(filter, sortKey, order, limit) })
+	run(func() { topModels, _ = model.GetSiteStatsTopModels(filter, sortKey, order, limit) })
+	run(func() { topChannels, _ = model.GetSiteStatsTopChannels(filter, sortKey, order, limit) })
+	run(func() { topClients, _ = model.GetSiteStatsTopClients(filter, sortKey, order, limit) })
+	run(func() { topTokens, _ = model.GetSiteStatsTopTokens(filter, sortKey, order, limit) })
+	run(func() { topGroups, _ = model.GetSiteStatsTopGroups(filter, sortKey, order, limit) })
+	run(func() { topIps, _ = model.GetSiteStatsTopIps(filter, limit) })
+	run(func() { logTypes, _ = model.GetSiteStatsLogTypeCounts(filter) })
+	run(func() { summaryRow, _ = model.GetSiteStatsSummary(filter) })
 
 	wg.Wait()
 

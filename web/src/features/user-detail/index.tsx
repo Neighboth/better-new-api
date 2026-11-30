@@ -359,6 +359,28 @@ export function UserDetail() {
               <span>
                 {user.last_login_at ? formatTimestampRelative(user.last_login_at) : '-'}
               </span>
+              {data.rate_limit?.enabled && (
+                <>
+                  <span className='text-muted-foreground mt-1'>
+                    {t('Rate limit')}
+                  </span>
+                  <span className='font-mono'>
+                    {data.rate_limit.limit > 0
+                      ? t('{{remaining}} / {{limit}} remaining', {
+                          remaining: data.rate_limit.remaining,
+                          limit: data.rate_limit.limit,
+                        })
+                      : t('Unlimited')}
+                  </span>
+                  {data.rate_limit.reset_at > 0 && (
+                    <span className='text-muted-foreground'>
+                      {t('Resets at {{time}}', {
+                        time: formatTimestamp(data.rate_limit.reset_at),
+                      })}
+                    </span>
+                  )}
+                </>
+              )}
             </div>
           </div>
         </div>
