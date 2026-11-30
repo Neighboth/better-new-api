@@ -101,6 +101,7 @@ interface SuspiciousSummary {
   critical_count: number
   multi_account_ip_count: number
   banned_evasion_count: number
+  pending_appeals_count?: number
 }
 
 interface IPClusterAccount {
@@ -111,10 +112,20 @@ interface IPClusterAccount {
   role: number
   last_seen_at: number
   seen_count: number
+  ips?: string[]
+}
+
+interface IPClusterIPEntry {
+  ip: string
+  is_ip_banned: boolean
+  account_count: number
+  last_seen_at: number
 }
 
 interface IPClusterItem {
+  cluster_id?: string
   ip: string
+  ips?: IPClusterIPEntry[]
   account_count: number
   has_banned: boolean
   is_ip_banned?: boolean
@@ -131,13 +142,28 @@ interface BannedIPItem {
   created_at: number
 }
 
+interface IPBanAppealItem {
+  id: number
+  ip: string
+  email: string
+  message: string
+  ban_reason: string
+  status: 'pending' | 'approved' | 'rejected'
+  reviewed_by: number
+  reviewed_by_name: string
+  reviewed_at: number
+  created_at: number
+}
+
 export function SuspiciousEventsPage() {
   const { t } = useTranslation()
   const navigate = useNavigate()
-  const [tab, setTab] = useState<'events' | 'clusters' | 'banned_ips'>('events')
+  const [tab, setTab] = useState<'events' | 'clusters' | 'banned_ips' | 'appeals'>('events')
   const [page, setPage] = useState(1)
   const [clusterPage, setClusterPage] = useState(1)
   const [bannedIPPage, setBannedIPPage] = useState(1)
+  const [appealPage, setAppealPage] = useState(1)
+  const [appealStatus, setAppealStatus] = useState('pending')
   const [search, setSearch] = useState('')
   const [eventType, setEventType] = useState('all')
   const [severity, setSeverity] = useState('all')
@@ -308,6 +334,75 @@ export function SuspiciousEventsPage() {
     },
   })
 
+  const appealsQuery = useQuery({
+    queryKey: ['admin-banned-ip-appeals', appealPage, appealStatus, search],
+    queryFn: async () => {
+      const res = await api.get<{
+        success: boolean
+        data?: {
+          items: IPBanAppealItem[]
+          total: number
+          pending_count: number
+          page: number
+          page_size: number
+        }
+      }>('/api/admin/banned-ips/appeals', {
+        params: {
+          p: appealPage,
+          page_size: 20,
+          status: appealStatus !== 'all' ? appealStatus : undefined,
+          search: search.trim() || undefined,
+        },
+      })
+      return (
+        res.data?.data ?? {
+          items: [],
+          total: 0,
+          pending_count: 0,
+          page: 1,
+          page_size: 20,
+        }
+      )
+    },
+    enabled: tab === 'appeals',
+  })
+
+  const approveAppealMutation = useMutation({
+    mutationFn: async (id: number) => {
+      const res = await api.post(`/api/admin/banned-ips/appeals/${id}/approve`)
+      if (!res.data?.success) {
+        throw new Error(res.data?.message || 'Failed to approve appeal')
+      }
+    },
+    onSuccess: () => {
+      toast.success(t('Appeal approved and IP unbanned'))
+      void appealsQuery.refetch()
+      void bannedIPsQuery.refetch()
+      void clustersQuery.refetch()
+      void eventsQuery.refetch()
+    },
+    onError: (err: any) => {
+      toast.error(err?.message || t('Failed to approve appeal'))
+    },
+  })
+
+  const rejectAppealMutation = useMutation({
+    mutationFn: async (id: number) => {
+      const res = await api.post(`/api/admin/banned-ips/appeals/${id}/reject`)
+      if (!res.data?.success) {
+        throw new Error(res.data?.message || 'Failed to reject appeal')
+      }
+    },
+    onSuccess: () => {
+      toast.success(t('Appeal rejected'))
+      void appealsQuery.refetch()
+      void eventsQuery.refetch()
+    },
+    onError: (err: any) => {
+      toast.error(err?.message || t('Failed to reject appeal'))
+    },
+  })
+
   const openBanIPModal = (presetIP = '') => {
     setBanIPInput(presetIP)
     setBanIPReason('')
@@ -319,6 +414,7 @@ export function SuspiciousEventsPage() {
     critical_count: 0,
     multi_account_ip_count: 0,
     banned_evasion_count: 0,
+    pending_appeals_count: 0,
   }
   const events = eventsQuery.data?.items ?? []
   const totalEvents = eventsQuery.data?.total ?? 0
@@ -332,10 +428,18 @@ export function SuspiciousEventsPage() {
   const totalBannedIPs = bannedIPsQuery.data?.total ?? 0
   const totalBannedIPPages = Math.max(1, Math.ceil(totalBannedIPs / 20))
 
+  const appeals = appealsQuery.data?.items ?? []
+  const totalAppeals = appealsQuery.data?.total ?? 0
+  const totalAppealPages = Math.max(1, Math.ceil(totalAppeals / 20))
+  const pendingAppealsBadge =
+    appealsQuery.data?.pending_count ?? summary.pending_appeals_count ?? 0
+
   const eventTypeLabel = (typ: string) => {
     switch (typ) {
       case 'banned_ip_evasion':
         return t('Banned IP Evasion')
+      case 'cross_ip_conversation_hopping':
+        return t('Cross-IP Conversation Hopping')
       case 'multi_account_ip':
         return t('Multi-Account Shared IP')
       case 'rapid_signup_ip':
@@ -429,6 +533,7 @@ export function SuspiciousEventsPage() {
   }
 
   return (
+    <>
     <SectionPageLayout>
       <SectionPageLayout.Title>
         {t('Suspicious Events')}
@@ -458,6 +563,7 @@ export function SuspiciousEventsPage() {
               void eventsQuery.refetch()
               if (tab === 'clusters') void clustersQuery.refetch()
               if (tab === 'banned_ips') void bannedIPsQuery.refetch()
+              if (tab === 'appeals') void appealsQuery.refetch()
             }}
           >
             <RefreshCw className='mr-1.5 h-4 w-4' />
@@ -507,7 +613,7 @@ export function SuspiciousEventsPage() {
               <CardHeader className='pb-1.5'>
                 <CardTitle className='text-muted-foreground flex items-center gap-1.5 text-xs font-medium'>
                   <Network className='h-3.5 w-3.5 text-foreground' />
-                  {t('Multi-Account IPs')}
+                  {t('Linked Account Clusters')}
                 </CardTitle>
               </CardHeader>
               <CardContent className='text-2xl font-bold tabular-nums'>
@@ -519,7 +625,7 @@ export function SuspiciousEventsPage() {
           <Tabs
             value={tab}
             onValueChange={(v) =>
-              setTab(v as 'events' | 'clusters' | 'banned_ips')
+              setTab(v as 'events' | 'clusters' | 'banned_ips' | 'appeals')
             }
             className='space-y-4'
           >
@@ -534,6 +640,10 @@ export function SuspiciousEventsPage() {
                 <TabsTrigger value='banned_ips'>
                   {t('Banned IPs')}
                 </TabsTrigger>
+                <TabsTrigger value='appeals'>
+                  {t('IP Appeals')}
+                  {pendingAppealsBadge > 0 ? ` (${pendingAppealsBadge})` : ''}
+                </TabsTrigger>
               </TabsList>
 
               <div className='relative w-full sm:w-72'>
@@ -547,6 +657,7 @@ export function SuspiciousEventsPage() {
                     setPage(1)
                     setClusterPage(1)
                     setBannedIPPage(1)
+                    setAppealPage(1)
                   }}
                 />
               </div>
@@ -599,13 +710,16 @@ export function SuspiciousEventsPage() {
                     setPage(1)
                   }}
                 >
-                  <SelectTrigger className='h-8 w-52 text-xs'>
+                  <SelectTrigger className='h-8 w-56 text-xs'>
                     <SelectValue placeholder={t('Event Type')} />
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value='all'>{t('All Event Types')}</SelectItem>
                     <SelectItem value='banned_ip_evasion'>
                       {t('Banned IP Evasion')}
+                    </SelectItem>
+                    <SelectItem value='cross_ip_conversation_hopping'>
+                      {t('Cross-IP Conversation Hopping')}
                     </SelectItem>
                     <SelectItem value='quota_exhaustion_hopping'>
                       {t('Quota-Exhaustion Account Hopping')}
@@ -864,7 +978,7 @@ export function SuspiciousEventsPage() {
               <Card>
                 <CardHeader className='pb-3'>
                   <CardTitle className='text-sm font-semibold'>
-                    {t('IP Addresses Shared by Multiple Accounts')}
+                    {t('Linked Multi-Account Clusters (Merged Across Shared IPs)')}
                   </CardTitle>
                 </CardHeader>
                 <CardContent>
@@ -878,139 +992,177 @@ export function SuspiciousEventsPage() {
                     </p>
                   ) : (
                     <div className='space-y-3'>
-                      {clusters.map((cluster) => (
-                        <div
-                          key={cluster.ip}
-                          className={cn(
-                            'space-y-2.5 rounded-lg border p-3.5',
-                            cluster.has_banned || cluster.is_ip_banned
-                              ? 'border-red-300 bg-red-50/50 dark:border-red-900 dark:bg-red-950/20'
-                              : 'bg-muted/20'
-                          )}
-                        >
-                          <div className='flex flex-wrap items-center justify-between gap-2'>
-                            <div className='flex flex-wrap items-center gap-2'>
-                              <span className='font-mono text-sm font-semibold'>
-                                {cluster.ip}
-                              </span>
-                              <Badge variant='secondary'>
-                                {t('{{count}} accounts', {
-                                  count: cluster.account_count,
-                                })}
-                              </Badge>
-                              {cluster.is_ip_banned && (
-                                <Badge variant='destructive' className='bg-red-600 text-white'>
-                                  {t('IP Banned')}
+                      {clusters.map((cluster) => {
+                        const clusterIPs =
+                          cluster.ips && cluster.ips.length > 0
+                            ? cluster.ips
+                            : [
+                                {
+                                  ip: cluster.ip,
+                                  is_ip_banned: Boolean(cluster.is_ip_banned),
+                                  account_count: cluster.account_count,
+                                  last_seen_at: cluster.last_seen_at,
+                                },
+                              ]
+                        return (
+                          <div
+                            key={cluster.cluster_id || cluster.ip}
+                            className={cn(
+                              'space-y-3 rounded-lg border p-3.5',
+                              cluster.has_banned || cluster.is_ip_banned
+                                ? 'border-red-300 bg-red-50/50 dark:border-red-900 dark:bg-red-950/20'
+                                : 'bg-muted/20'
+                            )}
+                          >
+                            <div className='flex flex-wrap items-center justify-between gap-2'>
+                              <div className='flex flex-wrap items-center gap-1.5'>
+                                <Badge variant='secondary' className='font-semibold'>
+                                  {t('{{count}} accounts', {
+                                    count: cluster.account_count,
+                                  })}
                                 </Badge>
-                              )}
-                              {cluster.has_banned && (
-                                <Badge variant='outline' className='border-red-500/40 text-red-700 dark:text-red-400'>
-                                  {t('Includes Banned / Suspended')}
+                                <Badge variant='outline'>
+                                  {t('{{count}} shared IPs', {
+                                    count: clusterIPs.length,
+                                  })}
                                 </Badge>
-                              )}
-                            </div>
-                            <div className='flex items-center gap-2'>
+                                {cluster.has_banned && (
+                                  <Badge
+                                    variant='outline'
+                                    className='border-red-500/40 text-red-700 dark:text-red-400'
+                                  >
+                                    {t('Includes Banned / Suspended')}
+                                  </Badge>
+                                )}
+                              </div>
                               <span className='text-muted-foreground text-xs'>
                                 {t('Last seen')}: {formatTimestamp(cluster.last_seen_at)}
                               </span>
-                              {!cluster.is_ip_banned && (
-                                <Button
-                                  type='button'
-                                  variant='outline'
-                                  size='sm'
-                                  className='h-7 px-2 text-xs text-foreground'
-                                  onClick={() => openBanIPModal(cluster.ip)}
-                                >
-                                  <ShieldBan className='mr-1 h-3.5 w-3.5' />
-                                  {t('Ban IP')}
-                                </Button>
-                              )}
                             </div>
-                          </div>
-                          <div className='grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3'>
-                            {cluster.accounts.map((acc) => (
-                              <div
-                                key={`${cluster.ip}-${acc.user_id}`}
-                                className='bg-background flex items-center justify-between gap-2 rounded-md border px-2.5 py-2 text-xs'
-                              >
-                                <div className='min-w-0 space-y-0.5'>
-                                  <button
-                                    type='button'
-                                    className='text-primary block truncate font-mono font-medium hover:underline'
-                                    onClick={() =>
-                                      void navigate({
-                                        to: '/users/$id',
-                                        params: { id: String(acc.user_id) },
-                                      })
-                                    }
-                                  >
-                                    {acc.username} (#{acc.user_id})
-                                  </button>
-                                  {acc.email && (
-                                    <div className='text-muted-foreground truncate text-[10px]'>
-                                      {acc.email}
-                                    </div>
+
+                            {/* All merged IP chips with per-IP Ban action */}
+                            <div className='flex flex-wrap items-center gap-1.5'>
+                              {clusterIPs.map((ipEntry) => (
+                                <div
+                                  key={ipEntry.ip}
+                                  className='bg-background inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs'
+                                >
+                                  <span className='font-mono font-medium'>
+                                    {ipEntry.ip}
+                                  </span>
+                                  {ipEntry.is_ip_banned ? (
+                                    <Badge
+                                      variant='destructive'
+                                      className='h-4 bg-red-600 px-1.5 text-[10px] text-white'
+                                    >
+                                      {t('IP Banned')}
+                                    </Badge>
+                                  ) : (
+                                    <button
+                                      type='button'
+                                      className='text-muted-foreground hover:text-destructive inline-flex items-center gap-0.5 text-[11px] font-medium transition-colors'
+                                      onClick={() => openBanIPModal(ipEntry.ip)}
+                                      title={t('Ban IP')}
+                                    >
+                                      <ShieldBan className='h-3 w-3' />
+                                      {t('Ban IP')}
+                                    </button>
                                   )}
-                                  <div className='text-muted-foreground text-[10px]'>
-                                    {t('Seen {{count}}x', { count: acc.seen_count })}
+                                </div>
+                              ))}
+                            </div>
+
+                            {/* Deduplicated Accounts Grid */}
+                            <div className='grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3'>
+                              {cluster.accounts.map((acc) => (
+                                <div
+                                  key={`${cluster.cluster_id || cluster.ip}-${acc.user_id}`}
+                                  className='bg-background flex items-center justify-between gap-2 rounded-md border px-2.5 py-2 text-xs'
+                                >
+                                  <div className='min-w-0 space-y-0.5'>
+                                    <button
+                                      type='button'
+                                      className='text-primary block truncate font-mono font-medium hover:underline'
+                                      onClick={() =>
+                                        void navigate({
+                                          to: '/users/$id',
+                                          params: { id: String(acc.user_id) },
+                                        })
+                                      }
+                                    >
+                                      {acc.username} (#{acc.user_id})
+                                    </button>
+                                    {acc.email && (
+                                      <div className='text-muted-foreground truncate text-[10px]'>
+                                        {acc.email}
+                                      </div>
+                                    )}
+                                    <div className='text-muted-foreground text-[10px]'>
+                                      {t('Seen {{count}}x', { count: acc.seen_count })}
+                                      {acc.ips && acc.ips.length > 0 && (
+                                        <span className='ml-1.5 font-mono'>
+                                          · {acc.ips.join(', ')}
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
+                                  <div className='flex shrink-0 items-center gap-0.5'>
+                                    {accountStatusBadge(acc.status)}
+                                    <Button
+                                      type='button'
+                                      variant='ghost'
+                                      size='icon'
+                                      className='h-6 w-6 text-foreground'
+                                      title={t('Send Warning')}
+                                      onClick={() =>
+                                        setGovTarget({
+                                          userId: acc.user_id,
+                                          username: acc.username,
+                                          mode: 'warn',
+                                        })
+                                      }
+                                    >
+                                      <AlertTriangle className='h-3 w-3' />
+                                    </Button>
+                                    <Button
+                                      type='button'
+                                      variant='ghost'
+                                      size='icon'
+                                      className='h-6 w-6 text-foreground'
+                                      title={t('Suspend User')}
+                                      onClick={() =>
+                                        setGovTarget({
+                                          userId: acc.user_id,
+                                          username: acc.username,
+                                          mode: 'suspend',
+                                        })
+                                      }
+                                    >
+                                      <Clock className='h-3 w-3' />
+                                    </Button>
+                                    <Button
+                                      type='button'
+                                      variant='ghost'
+                                      size='icon'
+                                      className='h-6 w-6 text-foreground'
+                                      title={t('Ban User')}
+                                      onClick={() =>
+                                        setGovTarget({
+                                          userId: acc.user_id,
+                                          username: acc.username,
+                                          mode: 'ban',
+                                        })
+                                      }
+                                    >
+                                      <Ban className='h-3 w-3' />
+                                    </Button>
                                   </div>
                                 </div>
-                                <div className='flex shrink-0 items-center gap-0.5'>
-                                  {accountStatusBadge(acc.status)}
-                                  <Button
-                                    type='button'
-                                    variant='ghost'
-                                    size='icon'
-                                    className='h-6 w-6 text-foreground'
-                                    title={t('Send Warning')}
-                                    onClick={() =>
-                                      setGovTarget({
-                                        userId: acc.user_id,
-                                        username: acc.username,
-                                        mode: 'warn',
-                                      })
-                                    }
-                                  >
-                                    <AlertTriangle className='h-3 w-3' />
-                                  </Button>
-                                  <Button
-                                    type='button'
-                                    variant='ghost'
-                                    size='icon'
-                                    className='h-6 w-6 text-foreground'
-                                    title={t('Suspend User')}
-                                    onClick={() =>
-                                      setGovTarget({
-                                        userId: acc.user_id,
-                                        username: acc.username,
-                                        mode: 'suspend',
-                                      })
-                                    }
-                                  >
-                                    <Clock className='h-3 w-3' />
-                                  </Button>
-                                  <Button
-                                    type='button'
-                                    variant='ghost'
-                                    size='icon'
-                                    className='h-6 w-6 text-foreground'
-                                    title={t('Ban User')}
-                                    onClick={() =>
-                                      setGovTarget({
-                                        userId: acc.user_id,
-                                        username: acc.username,
-                                        mode: 'ban',
-                                      })
-                                    }
-                                  >
-                                    <Ban className='h-3 w-3' />
-                                  </Button>
-                                </div>
-                              </div>
-                            ))}
+                              ))}
+                            </div>
                           </div>
-                        </div>
-                      ))}
+                        )
+                      })}
                     </div>
                   )}
 
@@ -1065,7 +1217,7 @@ export function SuspiciousEventsPage() {
                 <CardContent>
                   <p className='text-muted-foreground mb-3 text-xs'>
                     {t(
-                      'New accounts registered from any banned IP are automatically suspended indefinitely and notified via email with the ban reason.'
+                      'Banned IPs are immediately blocked from the entire site with a 403 Forbidden page displaying the ban reason and a once-daily appeal form.'
                     )}
                   </p>
                   {bannedIPsQuery.isLoading ? (
@@ -1157,9 +1309,168 @@ export function SuspiciousEventsPage() {
                 </CardContent>
               </Card>
             </TabsContent>
+
+            <TabsContent value='appeals' className='space-y-4'>
+              <div className='flex items-center gap-2'>
+                <Select
+                  value={appealStatus}
+                  onValueChange={(v) => {
+                    setAppealStatus(v ?? 'pending')
+                    setAppealPage(1)
+                  }}
+                >
+                  <SelectTrigger className='h-8 w-40 text-xs'>
+                    <SelectValue placeholder={t('Status')} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value='pending'>{t('Pending')}</SelectItem>
+                    <SelectItem value='approved'>{t('Approved')}</SelectItem>
+                    <SelectItem value='rejected'>{t('Rejected')}</SelectItem>
+                    <SelectItem value='all'>{t('All Statuses')}</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <Card>
+                <CardHeader className='pb-3'>
+                  <CardTitle className='text-sm font-semibold'>
+                    {t('Banned IP Appeals')}
+                  </CardTitle>
+                </CardHeader>
+                <CardContent>
+                  {appealsQuery.isLoading ? (
+                    <div className='flex justify-center py-8'>
+                      <Loader2 className='text-muted-foreground h-5 w-5 animate-spin' />
+                    </div>
+                  ) : appeals.length === 0 ? (
+                    <p className='text-muted-foreground py-8 text-center text-sm'>
+                      {t('No IP ban appeals found.')}
+                    </p>
+                  ) : (
+                    <div className='overflow-x-auto'>
+                      <Table>
+                        <TableHeader>
+                          <TableRow>
+                            <TableHead>{t('Time')}</TableHead>
+                            <TableHead>{t('IP Address')}</TableHead>
+                            <TableHead>{t('Email')}</TableHead>
+                            <TableHead className='min-w-[240px]'>{t('Appeal Message')}</TableHead>
+                            <TableHead>{t('Status')}</TableHead>
+                            <TableHead className='text-right'>{t('Actions')}</TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {appeals.map((ap) => (
+                            <TableRow key={ap.id}>
+                              <TableCell className='text-xs whitespace-nowrap align-top'>
+                                {formatTimestamp(ap.created_at)}
+                              </TableCell>
+                              <TableCell className='font-mono text-xs font-medium align-top whitespace-nowrap'>
+                                <div>{ap.ip}</div>
+                                {ap.ban_reason && (
+                                  <div className='text-muted-foreground mt-0.5 max-w-[180px] truncate text-[10px]' title={ap.ban_reason}>
+                                    {ap.ban_reason}
+                                  </div>
+                                )}
+                              </TableCell>
+                              <TableCell className='text-xs align-top break-all'>
+                                {ap.email}
+                              </TableCell>
+                              <TableCell className='max-w-md whitespace-pre-wrap break-words text-xs align-top'>
+                                {ap.message}
+                              </TableCell>
+                              <TableCell className='align-top'>
+                                <Badge
+                                  variant={
+                                    ap.status === 'approved'
+                                      ? 'secondary'
+                                      : ap.status === 'rejected'
+                                        ? 'destructive'
+                                        : 'outline'
+                                  }
+                                  className='text-[11px]'
+                                >
+                                  {ap.status === 'approved'
+                                    ? t('Approved')
+                                    : ap.status === 'rejected'
+                                      ? t('Rejected')
+                                      : t('Pending')}
+                                </Badge>
+                              </TableCell>
+                              <TableCell className='text-right align-top whitespace-nowrap'>
+                                {ap.status === 'pending' ? (
+                                  <div className='flex items-center justify-end gap-1.5'>
+                                    <Button
+                                      type='button'
+                                      size='sm'
+                                      variant='outline'
+                                      className='h-7 px-2 text-xs text-emerald-700 border-emerald-500/40 hover:bg-emerald-500/10 dark:text-emerald-400'
+                                      disabled={approveAppealMutation.isPending}
+                                      onClick={() => approveAppealMutation.mutate(ap.id)}
+                                    >
+                                      <Check className='mr-1 h-3 w-3' />
+                                      {t('Approve & Unban')}
+                                    </Button>
+                                    <Button
+                                      type='button'
+                                      size='sm'
+                                      variant='outline'
+                                      className='h-7 px-2 text-xs text-destructive'
+                                      disabled={rejectAppealMutation.isPending}
+                                      onClick={() => rejectAppealMutation.mutate(ap.id)}
+                                    >
+                                      <X className='mr-1 h-3 w-3' />
+                                      {t('Reject')}
+                                    </Button>
+                                  </div>
+                                ) : (
+                                  <span className='text-muted-foreground text-xs'>
+                                    {ap.reviewed_by_name || '-'}
+                                  </span>
+                                )}
+                              </TableCell>
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
+                    </div>
+                  )}
+
+                  <div className='mt-4 flex items-center justify-between text-xs'>
+                    <span className='text-muted-foreground'>
+                      {t('Page {{page}} of {{total}} ({{count}} appeals)', {
+                        page: appealPage,
+                        total: totalAppealPages,
+                        count: totalAppeals,
+                      })}
+                    </span>
+                    <div className='flex items-center gap-2'>
+                      <Button
+                        size='sm'
+                        variant='outline'
+                        disabled={appealPage <= 1}
+                        onClick={() => setAppealPage((p) => Math.max(1, p - 1))}
+                      >
+                        {t('Previous')}
+                      </Button>
+                      <Button
+                        size='sm'
+                        variant='outline'
+                        disabled={appealPage >= totalAppealPages}
+                        onClick={() =>
+                          setAppealPage((p) => Math.min(totalAppealPages, p + 1))
+                        }
+                      >
+                        {t('Next')}
+                      </Button>
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+            </TabsContent>
           </Tabs>
         </div>
       </SectionPageLayout.Content>
+    </SectionPageLayout>
 
       {govTarget && (
         <UserGovernanceActionDialog
@@ -1187,7 +1498,7 @@ export function SuspiciousEventsPage() {
             </DialogTitle>
             <DialogDescription>
               {t(
-                'Any new account registered from this IP will be automatically suspended indefinitely and notified via email.'
+                'This IP will be immediately blocked across the entire site with a 403 page displaying your reason and a daily appeal form.'
               )}
             </DialogDescription>
           </DialogHeader>
@@ -1236,6 +1547,6 @@ export function SuspiciousEventsPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </SectionPageLayout>
+    </>
   )
 }

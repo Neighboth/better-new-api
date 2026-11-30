@@ -38,6 +38,10 @@ func AddBannedIP(c *gin.Context) {
 		common.ApiErrorMsg(c, "Invalid request payload")
 		return
 	}
+	if model.NormalizeBannedIP(req.IP) == model.NormalizeBannedIP(c.ClientIP()) {
+		common.ApiErrorMsg(c, "You cannot ban your own current IP address")
+		return
+	}
 	rec, err := model.BanIP(req.IP, req.Reason, c.GetInt("id"), c.GetString("username"))
 	if err != nil {
 		common.ApiErrorMsg(c, err.Error())
@@ -57,6 +61,100 @@ func DeleteBannedIP(c *gin.Context) {
 		return
 	}
 	common.ApiSuccess(c, gin.H{"deleted": true})
+}
+
+func SubmitIPBanAppeal(c *gin.Context) {
+	clientIP := c.ClientIP()
+	ban := model.GetBannedIPFast(clientIP)
+	if ban == nil || ban.Id <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"success": false,
+			"message": "Your IP address is not currently banned.",
+		})
+		return
+	}
+	allowed, nextAllowed, err := model.CanSubmitIPBanAppealToday(ban.IP)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "Failed to verify appeal rate limit."})
+		return
+	}
+	if !allowed {
+		c.JSON(http.StatusTooManyRequests, gin.H{
+			"success":      false,
+			"message":      "You have already submitted an appeal in the last 24 hours. Please wait before submitting another.",
+			"next_allowed": nextAllowed,
+		})
+		return
+	}
+	var req struct {
+		Email   string `json:"email"`
+		Message string `json:"message"`
+	}
+	if err := common.DecodeJson(c.Request.Body, &req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid appeal payload."})
+		return
+	}
+	rec, err := model.CreateIPBanAppeal(ban.IP, req.Email, req.Message, ban.Reason)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"data":    rec,
+	})
+}
+
+func GetIPBanAppeals(c *gin.Context) {
+	pageInfo := common.GetPageQuery(c)
+	items, total, pendingCount, err := model.ListIPBanAppeals(
+		c.Query("status"),
+		c.Query("search"),
+		pageInfo.GetPage(),
+		pageInfo.GetPageSize(),
+	)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"data": gin.H{
+			"items":         items,
+			"total":         total,
+			"pending_count": pendingCount,
+			"page":          pageInfo.GetPage(),
+			"page_size":     pageInfo.GetPageSize(),
+		},
+	})
+}
+
+func ApproveIPBanAppeal(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		common.ApiErrorMsg(c, "Invalid appeal ID")
+		return
+	}
+	rec, err := model.ApproveIPBanAppeal(id, c.GetInt("id"), c.GetString("username"))
+	if err != nil {
+		common.ApiErrorMsg(c, err.Error())
+		return
+	}
+	common.ApiSuccess(c, rec)
+}
+
+func RejectIPBanAppeal(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		common.ApiErrorMsg(c, "Invalid appeal ID")
+		return
+	}
+	rec, err := model.RejectIPBanAppeal(id, c.GetInt("id"), c.GetString("username"))
+	if err != nil {
+		common.ApiErrorMsg(c, err.Error())
+		return
+	}
+	common.ApiSuccess(c, rec)
 }
 
 // EnforceBannedIPOnNewUser checks whether a newly registered account originated

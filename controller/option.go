@@ -37,6 +37,81 @@ func isPaymentComplianceOptionKey(key string) bool {
 	return strings.HasPrefix(key, "payment_setting.compliance_")
 }
 
+func validatePlaygroundSandboxLimits(updates map[string]string) error {
+	keys := []string{
+		"playground_setting.code_exec_per_container_ram_mb",
+		"playground_setting.code_exec_per_container_storage_mb",
+		"playground_setting.code_exec_per_container_cpu_percent",
+		"playground_setting.code_exec_global_max_ram_mb",
+		"playground_setting.code_exec_global_max_storage_mb",
+		"playground_setting.code_exec_global_max_cpu_percent",
+	}
+	touched := false
+	for _, k := range keys {
+		if _, ok := updates[k]; ok {
+			touched = true
+			break
+		}
+	}
+	if !touched {
+		return nil
+	}
+
+	cur := operation_setting.GetPlaygroundSetting()
+	perRAM := cur.CodeExecPerContainerRAMMB
+	perStorage := cur.CodeExecPerContainerStorageMB
+	perCPU := cur.CodeExecPerContainerCPUPercent
+	globalRAM := cur.CodeExecGlobalMaxRAMMB
+	globalStorage := cur.CodeExecGlobalMaxStorageMB
+	globalCPU := cur.CodeExecGlobalMaxCPUPercent
+
+	parseField := func(key, label string, minVal, maxVal int, dst *int) error {
+		raw, ok := updates[key]
+		if !ok {
+			return nil
+		}
+		v, err := strconv.Atoi(strings.TrimSpace(raw))
+		if err != nil {
+			return fmt.Errorf("%s must be a valid integer", label)
+		}
+		if v < minVal || v > maxVal {
+			return fmt.Errorf("%s must be between %d and %d", label, minVal, maxVal)
+		}
+		*dst = v
+		return nil
+	}
+
+	if err := parseField("playground_setting.code_exec_per_container_ram_mb", "RAM Limit per Container (MB)", 32, 65536, &perRAM); err != nil {
+		return err
+	}
+	if err := parseField("playground_setting.code_exec_global_max_ram_mb", "Global Max RAM (MB)", 128, 262144, &globalRAM); err != nil {
+		return err
+	}
+	if err := parseField("playground_setting.code_exec_per_container_storage_mb", "Storage Limit per Container (MB)", 16, 102400, &perStorage); err != nil {
+		return err
+	}
+	if err := parseField("playground_setting.code_exec_global_max_storage_mb", "Global Max Storage (MB)", 128, 1048576, &globalStorage); err != nil {
+		return err
+	}
+	if err := parseField("playground_setting.code_exec_per_container_cpu_percent", "CPU Limit per Container (%)", 5, 6400, &perCPU); err != nil {
+		return err
+	}
+	if err := parseField("playground_setting.code_exec_global_max_cpu_percent", "Global Max CPU (%)", 10, 6400, &globalCPU); err != nil {
+		return err
+	}
+
+	if perRAM > globalRAM {
+		return fmt.Errorf("RAM Limit per Container (%d MB) cannot exceed Global Max RAM (%d MB)", perRAM, globalRAM)
+	}
+	if perStorage > globalStorage {
+		return fmt.Errorf("Storage Limit per Container (%d MB) cannot exceed Global Max Storage (%d MB)", perStorage, globalStorage)
+	}
+	if perCPU > globalCPU {
+		return fmt.Errorf("CPU Limit per Container (%d%%) cannot exceed Global Max CPU (%d%%)", perCPU, globalCPU)
+	}
+	return nil
+}
+
 func isPositiveOptionValue(value string) bool {
 	intValue, err := strconv.Atoi(strings.TrimSpace(value))
 	if err == nil {
@@ -476,6 +551,19 @@ func UpdateOption(c *gin.Context) {
 			})
 			return
 		}
+	case "playground_setting.code_exec_per_container_ram_mb",
+		"playground_setting.code_exec_per_container_storage_mb",
+		"playground_setting.code_exec_per_container_cpu_percent",
+		"playground_setting.code_exec_global_max_ram_mb",
+		"playground_setting.code_exec_global_max_storage_mb",
+		"playground_setting.code_exec_global_max_cpu_percent":
+		if vErr := validatePlaygroundSandboxLimits(map[string]string{option.Key: option.Value.(string)}); vErr != nil {
+			c.JSON(http.StatusOK, gin.H{
+				"success": false,
+				"message": vErr.Error(),
+			})
+			return
+		}
 	}
 	err = model.UpdateOption(option.Key, option.Value.(string))
 	if err != nil {
@@ -570,6 +658,13 @@ func UpdateOptionsBulk(c *gin.Context) {
 			})
 			return
 		}
+	}
+	if vErr := validatePlaygroundSandboxLimits(values); vErr != nil {
+		c.JSON(http.StatusOK, gin.H{
+			"success": false,
+			"message": vErr.Error(),
+		})
+		return
 	}
 	if err := model.UpdateOptionsBulk(values); err != nil {
 		common.ApiError(c, err)

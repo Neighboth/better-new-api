@@ -1172,49 +1172,41 @@ export function ProxyPool() {
                         <TableCell>{isAnon ? '∞' : channel.multi_key_size}</TableCell>
                         <TableCell>
                           {isPsiphon ? (
-                            <div className='flex flex-wrap items-center gap-1.5'>
-                              <Badge
-                                variant='outline'
-                                className={cn(
-                                  (channel.vpngate_active_slots ?? 0) > 0
-                                    ? 'border-emerald-500/40 text-emerald-600'
-                                    : 'text-amber-600'
-                                )}
-                              >
-                                <Waypoints className='mr-1 h-3 w-3' />
-                                VPNGate {channel.vpngate_active_slots ?? 0}/
-                                {channel.vpngate_target_slots || 24}
-                              </Badge>
-                              <Badge
-                                variant='outline'
-                                className={cn(
-                                  channel.psiphon_status === 'connected'
-                                    ? 'border-emerald-500/40 text-emerald-600'
-                                    : channel.psiphon_status === 'vpngate_only'
-                                      ? 'text-muted-foreground'
-                                      : channel.psiphon_status === 'error'
+                            (() => {
+                              const vgActive = channel.vpngate_active_slots ?? 0
+                              const vgTarget = channel.vpngate_target_slots || 24
+                              const psConnected = channel.psiphon_status === 'connected'
+                              const psError = channel.psiphon_status === 'error'
+                              const hasAnyHealthy = vgActive > 0 || psConnected
+                              const psShortLabel = channel.psiphon_egress_ip
+                                ? channel.psiphon_egress_ip
+                                : psConnected
+                                  ? t('Connected')
+                                  : channel.psiphon_status === 'vpngate_only'
+                                    ? t('Standby')
+                                    : psError
+                                      ? t('Unavailable')
+                                      : t('Connecting...')
+                              return (
+                                <Badge
+                                  variant='outline'
+                                  className={cn(
+                                    hasAnyHealthy
+                                      ? 'border-emerald-500/40 bg-emerald-500/5 text-emerald-600 dark:text-emerald-400'
+                                      : psError
                                         ? 'border-destructive/40 text-destructive'
-                                        : 'text-amber-600'
-                                )}
-                                title={
-                                  channel.psiphon_error ||
-                                  channel.psiphon_egress_ip ||
-                                  channel.psiphon_status
-                                }
-                              >
-                                <Shield className='mr-1 h-3 w-3' />
-                                Psiphon
-                                {channel.psiphon_egress_ip
-                                  ? ` · ${channel.psiphon_egress_ip}`
-                                  : channel.psiphon_status === 'connected'
-                                    ? ` · ${t('Connected')}`
-                                    : channel.psiphon_status === 'vpngate_only'
-                                      ? ` · ${t('Standby')}`
-                                      : channel.psiphon_status === 'error'
-                                        ? ` · ${t('Unavailable')}`
-                                        : ` · ${t('Connecting...')}`}
-                              </Badge>
-                            </div>
+                                        : 'border-amber-500/40 text-amber-600 dark:text-amber-400'
+                                  )}
+                                  title={
+                                    channel.psiphon_error ||
+                                    `VPNGate ${vgActive}/${vgTarget} · Psiphon: ${psShortLabel}`
+                                  }
+                                >
+                                  <Shield className='mr-1 h-3 w-3 shrink-0' />
+                                  VPNGate {vgActive}/{vgTarget} · Psiphon ({psShortLabel})
+                                </Badge>
+                              )
+                            })()
                           ) : (
                             <Badge
                               variant={

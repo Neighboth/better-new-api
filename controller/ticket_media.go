@@ -33,10 +33,22 @@ type TicketAttachmentItem struct {
 
 var (
 	ticketMediaSafeNameRe = regexp.MustCompile(`[^a-zA-Z0-9._-]+`)
+	// Strict blocklist covering executables, web active content, scripts, markup,
+	// and server config files so uploaded ticket attachments can NEVER trigger
+	// same-origin XSS, script execution, or server config tampering.
 	ticketMediaBlockedExt = map[string]bool{
 		".exe": true, ".dll": true, ".bat": true, ".cmd": true, ".msi": true,
-		".com": true, ".scr": true, ".vbs": true, ".ps1": true, ".pif": true,
-		".jar": true, ".app": true, ".dmg": true, ".deb": true, ".rpm": true,
+		".com": true, ".scr": true, ".vbs": true, ".vbe": true, ".ps1": true,
+		".pif": true, ".jar": true, ".app": true, ".dmg": true, ".deb": true,
+		".rpm": true, ".hta": true, ".lnk": true, ".reg": true, ".wsf": true,
+		".html": true, ".htm": true, ".xhtml": true, ".shtml": true, ".mhtml": true,
+		".mht": true, ".svg": true, ".svgz": true, ".js": true, ".mjs": true,
+		".cjs": true, ".jsx": true, ".ts": true, ".tsx": true, ".jse": true,
+		".xml": true, ".xsl": true, ".xslt": true, ".swf": true,
+		".htaccess": true, ".htpasswd": true, ".php": true, ".phtml": true,
+		".phar": true, ".jsp": true, ".jspx": true, ".asp": true, ".aspx": true,
+		".cgi": true, ".pl": true, ".py": true, ".rb": true, ".sh": true,
+		".bash": true, ".zsh": true,
 	}
 	ticketMediaImageExt = map[string]bool{
 		".png": true, ".jpg": true, ".jpeg": true, ".gif": true,
@@ -49,7 +61,66 @@ var (
 	ticketMediaAudioExt = map[string]bool{
 		".mp3": true, ".wav": true, ".ogg": true, ".m4a": true, ".flac": true, ".aac": true,
 	}
+	ticketMediaSafeInlineMIME = map[string]string{
+		".png":  "image/png",
+		".jpg":  "image/jpeg",
+		".jpeg": "image/jpeg",
+		".gif":  "image/gif",
+		".webp": "image/webp",
+		".bmp":  "image/bmp",
+		".avif": "image/avif",
+		".ico":  "image/x-icon",
+		".mp4":  "video/mp4",
+		".m4v":  "video/mp4",
+		".webm": "video/webm",
+		".mov":  "video/quicktime",
+		".ogv":  "video/ogg",
+		".mp3":  "audio/mpeg",
+		".wav":  "audio/wav",
+		".ogg":  "audio/ogg",
+		".m4a":  "audio/mp4",
+		".flac": "audio/flac",
+		".aac":  "audio/aac",
+	}
 )
+
+// containsDangerousWebMarkup inspects the leading bytes of an uploaded file to
+// block HTML/SVG/XML/PHP/script payloads even when disguised under a benign extension
+// such as ".png" or ".txt" (polyglot / null-byte / content-sniffing XSS attacks).
+func containsDangerousWebMarkup(head []byte) bool {
+	if len(head) == 0 {
+		return false
+	}
+	detected := strings.ToLower(http.DetectContentType(head))
+	if strings.HasPrefix(detected, "text/html") ||
+		strings.HasPrefix(detected, "application/xhtml") ||
+		strings.HasPrefix(detected, "image/svg") ||
+		strings.HasPrefix(detected, "text/xml") ||
+		strings.HasPrefix(detected, "application/xml") {
+		return true
+	}
+	lower := strings.ToLower(string(head))
+	trimmed := strings.TrimSpace(strings.TrimPrefix(lower, "\xef\xbb\xbf"))
+	for _, sig := range []string{
+		"<!doctype html",
+		"<html",
+		"<script",
+		"<svg",
+		"<iframe",
+		"<object",
+		"<embed",
+		"<?php",
+		"<?xml",
+		"onerror=",
+		"onload=",
+		"javascript:",
+	} {
+		if strings.Contains(trimmed, sig) {
+			return true
+		}
+	}
+	return false
+}
 
 func classifyTicketAttachmentKind(ext string, mimeType string) string {
 	ext = strings.ToLower(ext)
@@ -121,10 +192,26 @@ func handleTicketMediaUploadForTicket(c *gin.Context, ticketId int) {
 		if fh.Size <= 0 {
 			continue
 		}
-		ext := strings.ToLower(filepath.Ext(fh.Filename))
-		if ticketMediaBlockedExt[ext] {
+		if strings.ContainsAny(fh.Filename, "\x00\r\n") {
+			c.JSON(http.StatusOK, gin.H{"success": false, "message": "Invalid filename"})
+			return
+		}
+		cleanName := sanitizeTicketMediaFilename(fh.Filename)
+		ext := strings.ToLower(filepath.Ext(cleanName))
+		rawExt := strings.ToLower(filepath.Ext(fh.Filename))
+		if ticketMediaBlockedExt[ext] || ticketMediaBlockedExt[rawExt] {
 			c.JSON(http.StatusOK, gin.H{"success": false, "message": fmt.Sprintf("File type %s is not permitted", ext)})
 			return
+		}
+		// Inspect file header bytes to reject disguised HTML/SVG/XML/script payloads.
+		if fProbe, err := fh.Open(); err == nil {
+			head := make([]byte, 2048)
+			n, _ := io.ReadFull(fProbe, head)
+			_ = fProbe.Close()
+			if n > 0 && containsDangerousWebMarkup(head[:n]) {
+				c.JSON(http.StatusOK, gin.H{"success": false, "message": "Active web or script content is not permitted in support attachments"})
+				return
+			}
 		}
 		incomingTotal += fh.Size
 	}
@@ -268,7 +355,36 @@ func ServeTicketMedia(c *gin.Context) {
 		c.Status(http.StatusNotFound)
 		return
 	}
-	c.Header("Cache-Control", "public, max-age=86400")
+
+	// Hardened defense-in-depth headers so ticket attachments can NEVER execute
+	// scripts or render active HTML/SVG on the application origin.
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("Content-Security-Policy", "default-src 'none'; sandbox")
+	c.Header("X-Frame-Options", "DENY")
+	c.Header("Referrer-Policy", "no-referrer")
+	c.Header("Cache-Control", "private, max-age=3600")
 	c.Header("Accept-Ranges", "bytes")
+
+	ext := strings.ToLower(filepath.Ext(rawName))
+	safeInlineMIME, allowInline := ticketMediaSafeInlineMIME[ext]
+	if allowInline {
+		// Double-check leading bytes on disk to defeat disguised polyglots/HTML files.
+		if f, err := os.Open(absTarget); err == nil {
+			head := make([]byte, 2048)
+			n, _ := io.ReadFull(f, head)
+			_ = f.Close()
+			if n > 0 && containsDangerousWebMarkup(head[:n]) {
+				allowInline = false
+			}
+		}
+	}
+
+	if allowInline && safeInlineMIME != "" {
+		c.Header("Content-Type", safeInlineMIME)
+		c.Header("Content-Disposition", fmt.Sprintf(`inline; filename="%s"`, sanitizeTicketMediaFilename(rawName)))
+	} else {
+		c.Header("Content-Type", "application/octet-stream")
+		c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, sanitizeTicketMediaFilename(rawName)))
+	}
 	c.File(absTarget)
 }

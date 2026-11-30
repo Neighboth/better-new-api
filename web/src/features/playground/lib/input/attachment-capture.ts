@@ -143,7 +143,20 @@ export async function captureStreamFrame(
  * immediately so no sharing indicator stays active.
  */
 export async function captureScreenshotFile(): Promise<File> {
-  const stream = await navigator.mediaDevices.getDisplayMedia({ video: true })
+  const options: DisplayMediaStreamOptions & {
+    preferCurrentTab?: boolean
+    selfBrowserSurface?: 'include' | 'exclude'
+    surfaceSwitching?: 'include' | 'exclude'
+  } = {
+    video: {
+      displaySurface: 'monitor',
+    } as MediaTrackConstraints,
+    audio: false,
+    preferCurrentTab: false,
+    selfBrowserSurface: 'include',
+    surfaceSwitching: 'include',
+  }
+  const stream = await navigator.mediaDevices.getDisplayMedia(options)
   try {
     return await captureStreamFrame(stream, 'screen')
   } finally {

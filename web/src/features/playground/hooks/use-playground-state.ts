@@ -136,35 +136,54 @@ export function usePlaygroundState() {
       msgs.length > 0 || Object.keys(art.files).length > 0
     if (!hasContent) return
 
+    let messagesJson = JSON.stringify(msgs)
+    // Safety cap: if inline base64 images bloat messages_json past 10 MB,
+    // strip oversized inline data URLs from the cloud snapshot so DB writes never fail.
+    if (messagesJson.length > 10 * 1024 * 1024) {
+      const compactMsgs = msgs.map((m) => ({
+        ...m,
+        attachments: m.attachments?.map((att) =>
+          att.url.startsWith('data:') && att.url.length > 256 * 1024
+            ? { ...att, url: '' }
+            : att
+        ),
+      }))
+      messagesJson = JSON.stringify(compactMsgs)
+    }
+
     const saved = await savePlaygroundChat({
       chat_uuid: currentId,
       title: art.title || deriveChatTitle(msgs),
       model: latestModelRef.current,
-      messages_json: JSON.stringify(msgs),
+      messages_json: messagesJson,
       artifact_files_json: JSON.stringify(art.files),
       artifact_env_json: JSON.stringify(art.env),
     })
 
     if (saved?.share_id && saved.share_id !== art.shareId) {
-      setArtifactWorkspace((prev) => ({
-        ...prev,
-        shareId: saved.share_id,
-      }))
+      setArtifactWorkspace((prev) => {
+        const next = { ...prev, shareId: saved.share_id }
+        latestArtifactRef.current = next
+        return next
+      })
     }
     const refreshed = await listPlaygroundChats()
     setChatList(refreshed)
   }, [])
 
-  const schedulePersist = useCallback(() => {
-    if (!hasLoadedMessagesRef.current) return
-    if (messagesSaveTimerRef.current !== null) {
-      window.clearTimeout(messagesSaveTimerRef.current)
-    }
-    messagesSaveTimerRef.current = window.setTimeout(() => {
-      messagesSaveTimerRef.current = null
-      void flushCloudSave()
-    }, MESSAGE_SAVE_DEBOUNCE_MS)
-  }, [flushCloudSave])
+  const schedulePersist = useCallback(
+    (delayMs: number = MESSAGE_SAVE_DEBOUNCE_MS) => {
+      if (!hasLoadedMessagesRef.current) return
+      if (messagesSaveTimerRef.current !== null) {
+        window.clearTimeout(messagesSaveTimerRef.current)
+      }
+      messagesSaveTimerRef.current = window.setTimeout(() => {
+        messagesSaveTimerRef.current = null
+        void flushCloudSave()
+      }, delayMs)
+    },
+    [flushCloudSave]
+  )
 
   // Load account-synced cloud conversations on mount (falling back to local storage)
   useEffect(() => {
@@ -360,7 +379,8 @@ export function usePlaygroundState() {
       setArtifactWorkspace((prev) => {
         const next = updater(prev)
         latestArtifactRef.current = next
-        schedulePersist()
+        // Persist artifact edits almost immediately so public share URLs always reflect latest code
+        schedulePersist(50)
         return next
       })
     },

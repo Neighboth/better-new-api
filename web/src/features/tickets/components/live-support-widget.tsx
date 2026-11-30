@@ -36,6 +36,8 @@ import { Card, CardContent, CardFooter, CardHeader } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Markdown } from '@/components/ui/markdown'
 import { Textarea } from '@/components/ui/textarea'
+import { InlineCaptchaChallenge } from '@/features/auth/components/captcha-dialog'
+import { useCaptcha } from '@/features/auth/hooks/use-captcha'
 import { getServerErrorMessageKey } from '@/lib/server-error-message'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -124,12 +126,22 @@ const MessageContent = ({
 export function LiveSupportWidget() {
   const { t } = useTranslation()
   const { auth } = useAuthStore()
+  const { isCaptchaEnabled, providers: captchaProviders } = useCaptcha()
   const [open, setOpen] = useState(false)
   const [quickMessage, setQuickMessage] = useState('')
   const [pendingUserFiles, setPendingUserFiles] = useState<PendingTicketFile[]>([])
   const [pendingGuestFiles, setPendingGuestFiles] = useState<PendingTicketFile[]>([])
   const [sending, setSending] = useState(false)
   const [widgetError, setWidgetError] = useState<string | null>(null)
+  const [guestCaptchaToken, setGuestCaptchaToken] = useState('')
+  const [guestCaptchaProvider, setGuestCaptchaProvider] = useState('')
+  const [guestCaptchaReset, setGuestCaptchaReset] = useState(0)
+  const [optimisticUserMsgs, setOptimisticUserMsgs] = useState<
+    Array<{ id: string; content: string; attachments?: string }>
+  >([])
+  const [optimisticGuestMsgs, setOptimisticGuestMsgs] = useState<
+    Array<{ id: string; content: string; attachments?: string }>
+  >([])
   const userFileInputRef = useRef<HTMLInputElement>(null)
   const guestFileInputRef = useRef<HTMLInputElement>(null)
 
@@ -198,7 +210,11 @@ export function LiveSupportWidget() {
   const activeLiveTicket = userTicketsResp?.data?.items?.find(
     (ticket) => ticket.status !== 'closed'
   )
-  const { data: liveTicketDetail, isLoading: loadingLiveTicket } = useQuery({
+  const {
+    data: liveTicketDetail,
+    isLoading: loadingLiveTicket,
+    refetch: refetchLiveTicketDetail,
+  } = useQuery({
     queryKey: ['live-support-detail', activeLiveTicket?.id],
     queryFn: () => getTicketDetail(activeLiveTicket!.id, { silent: true }),
     enabled: Boolean(isEnabled && auth.user && open && activeLiveTicket),
@@ -361,7 +377,32 @@ export function LiveSupportWidget() {
     if (!quickMessage.trim() && pendingUserFiles.length === 0) return
     if (!auth.user) return
 
+    const textToSend = quickMessage.trim()
+    const filesToSend = [...pendingUserFiles]
+    const optimisticId = `opt-u-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+    const localPreviewAttachments =
+      filesToSend.length > 0
+        ? JSON.stringify(
+            filesToSend.map((f) => ({
+              id: f.id,
+              filename: f.file.name,
+              url: f.previewUrl || '#',
+              mime_type: f.file.type || 'application/octet-stream',
+              size: f.file.size,
+              kind: f.kind,
+            }))
+          )
+        : undefined
+
+    // Immediately show the message in the chat bubble without waiting for server round-trip
+    setOptimisticUserMsgs((prev) => [
+      ...prev,
+      { id: optimisticId, content: textToSend, attachments: localPreviewAttachments },
+    ])
+    setQuickMessage('')
+    clearFiles(setPendingUserFiles)
     setWidgetError(null)
+
     try {
       setSending(true)
       let targetTicketId = activeLiveTicket?.id
@@ -371,20 +412,22 @@ export function LiveSupportWidget() {
             title: 'Live Support',
             category: 'technical',
             priority: 'normal',
-            content: quickMessage.trim() || t('Attachment'),
+            content: textToSend || t('Attachment'),
             live_support: true,
           } as any,
           { silent: true }
         )
         if (!created.success || !created.data) {
+          setOptimisticUserMsgs((prev) => prev.filter((m) => m.id !== optimisticId))
+          setQuickMessage(textToSend)
           setWidgetError(resolveSupportError(created, 'Failed to send message'))
           return
         }
         targetTicketId = created.data.id
-        if (pendingUserFiles.length > 0 && targetTicketId) {
+        if (filesToSend.length > 0 && targetTicketId) {
           const upRes = await uploadTicketMedia(
             targetTicketId,
-            pendingUserFiles.map((f) => f.file),
+            filesToSend.map((f) => f.file),
             { silent: true }
           )
           if (upRes.success && upRes.data) {
@@ -400,20 +443,21 @@ export function LiveSupportWidget() {
             )
           }
         }
-        setQuickMessage('')
-        clearFiles(setPendingUserFiles)
         await refetchTickets()
+        await refetchLiveTicketDetail()
+        setOptimisticUserMsgs((prev) => prev.filter((m) => m.id !== optimisticId))
         return
       }
 
       let attachmentsJSON = ''
-      if (pendingUserFiles.length > 0) {
+      if (filesToSend.length > 0) {
         const upRes = await uploadTicketMedia(
           targetTicketId,
-          pendingUserFiles.map((f) => f.file),
+          filesToSend.map((f) => f.file),
           { silent: true }
         )
         if (!upRes.success || !upRes.data) {
+          setOptimisticUserMsgs((prev) => prev.filter((m) => m.id !== optimisticId))
           setWidgetError(
             resolveSupportError(upRes, 'Failed to upload attachments')
           )
@@ -424,18 +468,21 @@ export function LiveSupportWidget() {
 
       const res = await addTicketMessage(
         targetTicketId,
-        quickMessage.trim(),
+        textToSend,
         attachmentsJSON,
         { silent: true }
       )
       if (res.success) {
-        setQuickMessage('')
-        clearFiles(setPendingUserFiles)
-        await refetchTickets()
+        await Promise.all([refetchLiveTicketDetail(), refetchTickets()])
+        setOptimisticUserMsgs((prev) => prev.filter((m) => m.id !== optimisticId))
       } else {
+        setOptimisticUserMsgs((prev) => prev.filter((m) => m.id !== optimisticId))
+        setQuickMessage(textToSend)
         setWidgetError(resolveSupportError(res, 'Failed to send message'))
       }
     } catch (err) {
+      setOptimisticUserMsgs((prev) => prev.filter((m) => m.id !== optimisticId))
+      setQuickMessage(textToSend)
       setWidgetError(resolveSupportError(err, 'Failed to send message'))
     } finally {
       setSending(false)
@@ -449,12 +496,18 @@ export function LiveSupportWidget() {
       setWidgetError(t('Please enter your contact information and message'))
       return
     }
+    if (isCaptchaEnabled && !guestCaptchaToken) {
+      setWidgetError(t('Please complete the human verification below'))
+      return
+    }
 
     try {
       setSending(true)
       const res = await createGuestTicket({
         contact: guestContact.trim(),
         content: guestMessage.trim(),
+        turnstile: guestCaptchaToken || undefined,
+        captcha_provider: guestCaptchaProvider || undefined,
       })
       if (res.success && res.data) {
         const sessionKey = res.data.guest_session_key || ''
@@ -463,12 +516,16 @@ export function LiveSupportWidget() {
           localStorage.setItem(GUEST_SESSION_KEY, sessionKey)
         } catch {}
         setGuestMessage('')
+        setGuestCaptchaToken('')
+        setGuestCaptchaProvider('')
       } else {
+        setGuestCaptchaReset((n) => n + 1)
         setWidgetError(
           resolveSupportError(res, 'Failed to create support request')
         )
       }
     } catch (err) {
+      setGuestCaptchaReset((n) => n + 1)
       setWidgetError(
         resolveSupportError(err, 'Failed to create support request')
       )
@@ -482,16 +539,42 @@ export function LiveSupportWidget() {
     if ((!guestReply.trim() && pendingGuestFiles.length === 0) || !guestSession)
       return
 
+    const textToSend = guestReply.trim()
+    const filesToSend = [...pendingGuestFiles]
+    const optimisticId = `opt-g-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+    const localPreviewAttachments =
+      filesToSend.length > 0
+        ? JSON.stringify(
+            filesToSend.map((f) => ({
+              id: f.id,
+              filename: f.file.name,
+              url: f.previewUrl || '#',
+              mime_type: f.file.type || 'application/octet-stream',
+              size: f.file.size,
+              kind: f.kind,
+            }))
+          )
+        : undefined
+
+    // Immediately show guest reply in the chat bubble (0 ms latency)
+    setOptimisticGuestMsgs((prev) => [
+      ...prev,
+      { id: optimisticId, content: textToSend, attachments: localPreviewAttachments },
+    ])
+    setGuestReply('')
+    clearFiles(setPendingGuestFiles)
     setWidgetError(null)
+
     try {
       setSending(true)
       let attachmentsJSON = ''
-      if (pendingGuestFiles.length > 0) {
+      if (filesToSend.length > 0) {
         const upRes = await uploadGuestTicketMedia(
           guestSession,
-          pendingGuestFiles.map((f) => f.file)
+          filesToSend.map((f) => f.file)
         )
         if (!upRes.success || !upRes.data) {
+          setOptimisticGuestMsgs((prev) => prev.filter((m) => m.id !== optimisticId))
           setWidgetError(
             resolveSupportError(upRes, 'Failed to upload attachments')
           )
@@ -502,17 +585,20 @@ export function LiveSupportWidget() {
 
       const res = await addGuestTicketMessage(
         guestSession,
-        guestReply.trim(),
+        textToSend,
         attachmentsJSON
       )
       if (res.success) {
-        setGuestReply('')
-        clearFiles(setPendingGuestFiles)
-        void refetchGuestTicket()
+        await refetchGuestTicket()
+        setOptimisticGuestMsgs((prev) => prev.filter((m) => m.id !== optimisticId))
       } else {
+        setOptimisticGuestMsgs((prev) => prev.filter((m) => m.id !== optimisticId))
+        setGuestReply(textToSend)
         setWidgetError(resolveSupportError(res, 'Failed to send reply'))
       }
     } catch (err) {
+      setOptimisticGuestMsgs((prev) => prev.filter((m) => m.id !== optimisticId))
+      setGuestReply(textToSend)
       setWidgetError(resolveSupportError(err, 'Failed to send reply'))
     } finally {
       setSending(false)
@@ -657,6 +743,21 @@ export function LiveSupportWidget() {
                         />
                       </div>
                     ))}
+                    {optimisticGuestMsgs.map((m) => (
+                      <div
+                        key={m.id}
+                        className='bg-primary/90 text-primary-foreground ml-auto max-w-[88%] rounded-xl rounded-br-xs px-3 py-2 text-xs shadow-xs'
+                      >
+                        <div className='mb-0.5 text-[10px] font-semibold opacity-75'>
+                          {t('You')}
+                        </div>
+                        <MessageContent
+                          content={m.content}
+                          attachments={m.attachments}
+                          isAdmin={false}
+                        />
+                      </div>
+                    ))}
                     {guestIsTyping && (
                       <div className='bg-muted text-muted-foreground mr-auto flex max-w-[85%] items-center gap-2 rounded-2xl rounded-bl-sm px-3 py-2 text-xs'>
                         <Loader2 className='h-3.5 w-3.5 shrink-0 animate-spin' />
@@ -737,11 +838,21 @@ export function LiveSupportWidget() {
                       className='resize-none text-xs'
                     />
                   </div>
+                  {isCaptchaEnabled && captchaProviders.length > 0 && (
+                    <InlineCaptchaChallenge
+                      providers={captchaProviders}
+                      resetCounter={guestCaptchaReset}
+                      onChange={(tok, prov) => {
+                        setGuestCaptchaToken(tok)
+                        setGuestCaptchaProvider(prov)
+                      }}
+                    />
+                  )}
                   <Button
                     type='submit'
                     size='sm'
                     className='w-full'
-                    disabled={sending}
+                    disabled={sending || (isCaptchaEnabled && !guestCaptchaToken)}
                   >
                     {sending ? (
                       <Loader2 className='mr-2 h-4 w-4 animate-spin' />
@@ -786,6 +897,21 @@ export function LiveSupportWidget() {
                           </div>
                         ))
                       )}
+                      {optimisticUserMsgs.map((message) => (
+                        <div
+                          key={message.id}
+                          className='bg-primary/90 text-primary-foreground ml-auto max-w-[88%] rounded-xl rounded-br-xs px-3 py-2 text-xs shadow-xs'
+                        >
+                          <div className='mb-0.5 text-[10px] font-semibold opacity-75'>
+                            {t('You')}
+                          </div>
+                          <MessageContent
+                            content={message.content}
+                            attachments={message.attachments}
+                            isAdmin={false}
+                          />
+                        </div>
+                      ))}
                       {userIsTyping && (
                         <div className='bg-muted text-muted-foreground mr-auto flex max-w-[85%] items-center gap-2 rounded-2xl rounded-bl-sm px-3 py-2 text-xs'>
                           <Loader2 className='h-3.5 w-3.5 shrink-0 animate-spin' />

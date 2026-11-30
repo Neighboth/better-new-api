@@ -371,7 +371,7 @@ func migrateNewColumns() {
 	if DB == nil {
 		return
 	}
-	_ = DB.AutoMigrate(&Ticket{}, &TicketMessage{}, &TicketReplyTemplate{}, &ProxyPoolProxy{}, &ProxyPoolAssignment{}, &ProxyPoolDailyUsage{}, &ProxyPoolChannelPsiphon{}, &UserWarning{}, &UserIPActivity{}, &SuspiciousEvent{}, &BannedIP{}, &UTMCampaign{}, &BatchFile{}, &BatchJob{})
+	_ = DB.AutoMigrate(&Ticket{}, &TicketMessage{}, &TicketReplyTemplate{}, &ProxyPoolProxy{}, &ProxyPoolAssignment{}, &ProxyPoolDailyUsage{}, &ProxyPoolChannelPsiphon{}, &UserWarning{}, &UserIPActivity{}, &SuspiciousEvent{}, &BannedIP{}, &IPBanAppeal{}, &UTMCampaign{}, &BatchFile{}, &BatchJob{})
 	if DB.Migrator().HasTable(&ProxyPoolProxy{}) {
 		for _, col := range []string{"country_code", "country_name", "city", "isp"} {
 			if !DB.Migrator().HasColumn(&ProxyPoolProxy{}, col) {
@@ -380,18 +380,23 @@ func migrateNewColumns() {
 		}
 	}
 	if DB.Migrator().HasTable(&User{}) {
-		for _, col := range []string{"shift_ends_at", "ban_reason", "ban_until", "banned_at", "suspend_reason", "suspended_until", "suspended_at", "warning_count", "referral_used_display"} {
+		for _, col := range []string{"shift_ends_at", "ban_reason", "ban_until", "banned_at", "suspend_reason", "suspended_until", "suspended_at", "warning_count", "referral_used_display", "discord_username"} {
 			if !DB.Migrator().HasColumn(&User{}, col) {
 				_ = DB.Migrator().AddColumn(&User{}, col)
 			}
 		}
 	}
 	if DB.Migrator().HasTable(&Ticket{}) {
-		for _, col := range []string{"is_live_support", "is_guest", "guest_contact", "guest_session_key", "is_claimed", "assigned_admin_id", "human_connected"} {
+		for _, col := range []string{"is_live_support", "is_guest", "guest_contact", "guest_session_key", "client_ip", "is_claimed", "assigned_admin_id", "human_connected"} {
 			if !DB.Migrator().HasColumn(&Ticket{}, col) {
 				_ = DB.Migrator().AddColumn(&Ticket{}, col)
 			}
 		}
+	}
+	// MySQL TEXT columns cap at 64KB, which overflows when Playground chats store
+	// uploaded images or rich multi-file artifacts. Promote them to LONGTEXT on MySQL.
+	if common.UsingMainDatabase(common.DatabaseTypeMySQL) && DB.Migrator().HasTable(&PlaygroundChat{}) {
+		_ = DB.Exec("ALTER TABLE playground_chats MODIFY COLUMN messages_json LONGTEXT, MODIFY COLUMN artifact_files_json LONGTEXT, MODIFY COLUMN artifact_env_json LONGTEXT").Error
 	}
 	if DB.Migrator().HasTable(&Model{}) {
 		for _, col := range []string{"display_name", "tagline", "property_boxes", "deleted_at", "name_rule", "serverless_priority", "endpoints", "sync_official", "status", "vendor_id"} {

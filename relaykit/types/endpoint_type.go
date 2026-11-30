@@ -19,6 +19,8 @@ const (
 	EndpointTypeOpenAIRealtime        EndpointType = "openai-realtime"
 	EndpointTypeAudioSpeech           EndpointType = "audio-speech"
 	EndpointTypeAudioTranscription    EndpointType = "audio-transcription"
+	EndpointTypeModerations           EndpointType = "moderations"
+	EndpointTypeBatch                 EndpointType = "batch"
 )
 
 // Finish reasons shared by the OpenAI-compatible response formats.

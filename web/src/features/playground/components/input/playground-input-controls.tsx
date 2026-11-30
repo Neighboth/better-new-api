@@ -33,8 +33,10 @@ type PlaygroundInputControlsProps = {
   disabled?: boolean
   groups: GroupOption[]
   groupValue: string
+  hasPendingDocs?: boolean
   isGenerating?: boolean
   isModelLoading?: boolean
+  isUploading?: boolean
   models: ModelOption[]
   modelValue: string
   onGroupChange: (value: string) => void
@@ -48,8 +50,10 @@ export function PlaygroundInputControls({
   disabled,
   groups,
   groupValue,
+  hasPendingDocs = false,
   isGenerating,
   isModelLoading = false,
+  isUploading = false,
   models,
   modelValue,
   onGroupChange,
@@ -62,9 +66,9 @@ export function PlaygroundInputControls({
   const attachments = usePromptInputAttachments()
   const { canSubmit, isSelectorDisabled, shouldShowStop } =
     getInputControlState({
-      disabled,
+      disabled: disabled || isUploading,
       groups,
-      hasAttachments: attachments.files.length > 0,
+      hasAttachments: attachments.files.length > 0 || hasPendingDocs,
       hasStopHandler: Boolean(onStop),
       isGenerating,
       isModelLoading,

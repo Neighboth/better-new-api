@@ -1,23 +1,28 @@
 package model
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
 )
 
 const (
-	SuspiciousEventMultiAccountIP   = "multi_account_ip"
-	SuspiciousEventBannedIPEvasion  = "banned_ip_evasion"
-	SuspiciousEventRapidSignupIP    = "rapid_signup_ip"
-	SuspiciousEventViolationBurst   = "violation_burst"
-	SuspiciousEventQuotaHopping     = "quota_exhaustion_hopping"
-	SuspiciousEventPromptSimilarity = "similar_prompt_pattern"
+	SuspiciousEventMultiAccountIP      = "multi_account_ip"
+	SuspiciousEventBannedIPEvasion     = "banned_ip_evasion"
+	SuspiciousEventRapidSignupIP       = "rapid_signup_ip"
+	SuspiciousEventViolationBurst      = "violation_burst"
+	SuspiciousEventQuotaHopping        = "quota_exhaustion_hopping"
+	SuspiciousEventPromptSimilarity    = "similar_prompt_pattern"
+	SuspiciousEventCrossIPContinuation = "cross_ip_conversation_hopping"
 
 	SuspiciousSeverityLow      = "low"
 	SuspiciousSeverityMedium   = "medium"
@@ -61,22 +66,315 @@ type SuspiciousEvent struct {
 }
 
 type SuspiciousIPClusterAccount struct {
-	UserId     int    `json:"user_id"`
-	Username   string `json:"username"`
-	Email      string `json:"email,omitempty"`
-	Status     int    `json:"status"`
-	Role       int    `json:"role"`
-	LastSeenAt int64  `json:"last_seen_at"`
-	SeenCount  int    `json:"seen_count"`
+	UserId     int      `json:"user_id"`
+	Username   string   `json:"username"`
+	Email      string   `json:"email,omitempty"`
+	Status     int      `json:"status"`
+	Role       int      `json:"role"`
+	LastSeenAt int64    `json:"last_seen_at"`
+	SeenCount  int      `json:"seen_count"`
+	IPs        []string `json:"ips,omitempty"`
+}
+
+type SuspiciousIPClusterIP struct {
+	IP           string `json:"ip"`
+	IsIPBanned   bool   `json:"is_ip_banned"`
+	AccountCount int    `json:"account_count"`
+	LastSeenAt   int64  `json:"last_seen_at"`
 }
 
 type SuspiciousIPCluster struct {
+	ClusterID    string                       `json:"cluster_id,omitempty"`
 	IP           string                       `json:"ip"`
+	IPs          []SuspiciousIPClusterIP      `json:"ips,omitempty"`
 	AccountCount int                          `json:"account_count"`
 	HasBanned    bool                         `json:"has_banned"`
 	IsIPBanned   bool                         `json:"is_ip_banned"`
 	LastSeenAt   int64                        `json:"last_seen_at"`
 	Accounts     []SuspiciousIPClusterAccount `json:"accounts"`
+}
+
+// Cross-IP conversation continuation & rate-limit hopping ring cache.
+type conversationSighting struct {
+	UserId    int
+	Username  string
+	IP        string
+	SeenAt    int64
+	Snippet   string
+	TurnCount int
+}
+
+type rateLimitHitInfo struct {
+	UserId   int
+	Username string
+	IP       string
+	Reason   string
+	HitAt    int64
+}
+
+var (
+	convAbuseMu       sync.Mutex
+	convFingerprints  = map[string]conversationSighting{}
+	recentLimitHitMap = map[int]rateLimitHitInfo{}
+)
+
+const (
+	convFingerprintTTLSec = int64(30 * 60) // 30 min window for cross-account continuation
+	rateLimitHitTTLSec    = int64(15 * 60) // 15 min window after hitting rate limit / quota exhaustion
+)
+
+// MarkUserRateLimitOrQuotaHit records that a user recently hit a rate limit or
+// ran out of quota, boosting risk severity if another account continues the
+// exact same conversation (even from a different IP).
+func MarkUserRateLimitOrQuotaHit(userId int, username string, ip string, reason string) {
+	if userId <= 0 {
+		return
+	}
+	now := time.Now().Unix()
+	convAbuseMu.Lock()
+	recentLimitHitMap[userId] = rateLimitHitInfo{
+		UserId:   userId,
+		Username: username,
+		IP:       normalizeTrackingIP(ip),
+		Reason:   strings.TrimSpace(reason),
+		HitAt:    now,
+	}
+	if len(recentLimitHitMap) > 2048 {
+		cutoff := now - rateLimitHitTTLSec
+		for k, v := range recentLimitHitMap {
+			if v.HitAt < cutoff {
+				delete(recentLimitHitMap, k)
+			}
+		}
+	}
+	convAbuseMu.Unlock()
+}
+
+func extractConversationFingerprintsFromJSON(reqBody []byte) (keys []string, snippet string, turnCount int) {
+	if len(reqBody) == 0 {
+		return nil, "", 0
+	}
+	var obj map[string]any
+	if common.Unmarshal(reqBody, &obj) != nil {
+		return nil, "", 0
+	}
+	var normalizedTurns []string
+	extractText := func(v any) string {
+		switch t := v.(type) {
+		case string:
+			return t
+		case []any:
+			var parts []string
+			for _, it := range t {
+				if m, ok := it.(map[string]any); ok {
+					if s, ok := m["text"].(string); ok && s != "" {
+						parts = append(parts, s)
+					} else if s, ok := m["input_text"].(string); ok && s != "" {
+						parts = append(parts, s)
+					}
+				} else if s, ok := it.(string); ok {
+					parts = append(parts, s)
+				}
+			}
+			return strings.Join(parts, " ")
+		}
+		return ""
+	}
+	normStr := func(s string) string {
+		s = strings.ToLower(strings.Join(strings.Fields(s), " "))
+		if len(s) > 400 {
+			s = s[:400]
+		}
+		return s
+	}
+
+	if msgs, ok := obj["messages"].([]any); ok && len(msgs) > 0 {
+		for _, m := range msgs {
+			mm, ok := m.(map[string]any)
+			if !ok {
+				continue
+			}
+			role, _ := mm["role"].(string)
+			if role == "system" || role == "developer" {
+				continue
+			}
+			txt := normStr(extractText(mm["content"]))
+			if txt != "" {
+				normalizedTurns = append(normalizedTurns, role+":"+txt)
+			}
+		}
+	} else if inp, ok := obj["input"].([]any); ok && len(inp) > 0 {
+		for _, item := range inp {
+			if im, ok := item.(map[string]any); ok {
+				role, _ := im["role"].(string)
+				if role == "system" || role == "developer" {
+					continue
+				}
+				txt := normStr(extractText(im["content"]))
+				if txt != "" {
+					normalizedTurns = append(normalizedTurns, role+":"+txt)
+				}
+			}
+		}
+	} else if contents, ok := obj["contents"].([]any); ok && len(contents) > 0 {
+		for _, c := range contents {
+			if cm, ok := c.(map[string]any); ok {
+				role, _ := cm["role"].(string)
+				txt := normStr(extractText(cm["parts"]))
+				if txt != "" {
+					normalizedTurns = append(normalizedTurns, role+":"+txt)
+				}
+			}
+		}
+	} else if p, ok := obj["prompt"].(string); ok {
+		if txt := normStr(p); len(txt) >= 48 {
+			normalizedTurns = append(normalizedTurns, "user:"+txt)
+		}
+	}
+
+	turnCount = len(normalizedTurns)
+	if turnCount == 0 {
+		return nil, "", 0
+	}
+
+	// Build stable conversation continuation keys:
+	// 1. Multi-turn prefix (first 2 turns concatenated) - catches continuing a chat thread on a new account
+	if turnCount >= 2 {
+		prefix := normalizedTurns[0] + "\x00" + normalizedTurns[1]
+		if len(prefix) >= 40 {
+			sum := sha256.Sum256([]byte("prefix:" + prefix))
+			keys = append(keys, hex.EncodeToString(sum[:16]))
+		}
+	}
+	// 2. Last 2 turns (if >= 3 turns) - catches copying the tail of a thread into a new account
+	if turnCount >= 3 {
+		tail := normalizedTurns[turnCount-2] + "\x00" + normalizedTurns[turnCount-1]
+		if len(tail) >= 40 {
+			sum := sha256.Sum256([]byte("tail:" + tail))
+			keys = append(keys, hex.EncodeToString(sum[:16]))
+		}
+	}
+	// 3. Single substantial user prompt (>= 64 chars) - catches retrying the exact same prompt after 429/quota exhaustion
+	last := normalizedTurns[turnCount-1]
+	if len(last) >= 64 {
+		sum := sha256.Sum256([]byte("prompt:" + last))
+		keys = append(keys, hex.EncodeToString(sum[:16]))
+	}
+	snippet = last
+	if len(snippet) > 90 {
+		snippet = snippet[:90] + "..."
+	}
+	return keys, snippet, turnCount
+}
+
+// ObserveRelayConversationForAbuse detects when a different user account (even
+// on a completely different IP!) continues the exact same conversation or
+// retries the exact same substantial prompt within 30 minutes of another account.
+func ObserveRelayConversationForAbuse(userId int, username string, rawIP string, reqBody []byte) {
+	if DB == nil || userId <= 0 || len(reqBody) == 0 {
+		return
+	}
+	keys, snippet, turnCount := extractConversationFingerprintsFromJSON(reqBody)
+	if len(keys) == 0 {
+		return
+	}
+	now := time.Now().Unix()
+	ip := normalizeTrackingIP(rawIP)
+	cutoff := now - convFingerprintTTLSec
+
+	var matchedPeer *conversationSighting
+	var peerHit *rateLimitHitInfo
+
+	convAbuseMu.Lock()
+	// Prune periodically
+	if len(convFingerprints) > 4096 {
+		for k, v := range convFingerprints {
+			if v.SeenAt < cutoff {
+				delete(convFingerprints, k)
+			}
+		}
+	}
+	for _, k := range keys {
+		if prev, exists := convFingerprints[k]; exists && prev.SeenAt >= cutoff && prev.UserId != userId {
+			copyPrev := prev
+			matchedPeer = &copyPrev
+			if hit, hasHit := recentLimitHitMap[prev.UserId]; hasHit && hit.HitAt >= now-rateLimitHitTTLSec {
+				copyHit := hit
+				peerHit = &copyHit
+			}
+			break
+		}
+	}
+	// Record current sighting for future detections
+	for _, k := range keys {
+		convFingerprints[k] = conversationSighting{
+			UserId:    userId,
+			Username:  username,
+			IP:        ip,
+			SeenAt:    now,
+			Snippet:   snippet,
+			TurnCount: turnCount,
+		}
+	}
+	convAbuseMu.Unlock()
+
+	if matchedPeer == nil {
+		return
+	}
+
+	// Also verify if the prior account currently has zero/exhausted quota
+	peerExhausted := false
+	var peerUser User
+	if DB.Unscoped().Select("id, quota, used_quota, status").Where("id = ?", matchedPeer.UserId).First(&peerUser).Error == nil {
+		if peerUser.Quota <= 0 && peerUser.UsedQuota > 0 {
+			peerExhausted = true
+		}
+	}
+
+	riskScore := 70
+	factors := []string{"cross_account_conversation_continuation"}
+	notes := []string{}
+	if ip != "" && matchedPeer.IP != "" && ip != matchedPeer.IP {
+		riskScore += 10
+		factors = append(factors, "cross_ip_handoff")
+		notes = append(notes, fmt.Sprintf("continued identical conversation from different IP (%s -> %s)", matchedPeer.IP, ip))
+	} else {
+		notes = append(notes, "continued identical conversation across accounts")
+	}
+	if peerHit != nil {
+		riskScore += 20
+		factors = append(factors, "post_rate_limit_continuation")
+		notes = append(notes, fmt.Sprintf("previous account %s (#%d) hit %s %ds earlier", matchedPeer.Username, matchedPeer.UserId, peerHit.Reason, now-peerHit.HitAt))
+	} else if peerExhausted {
+		riskScore += 15
+		factors = append(factors, "post_quota_exhaustion_continuation")
+		notes = append(notes, fmt.Sprintf("previous account %s (#%d) exhausted its quota", matchedPeer.Username, matchedPeer.UserId))
+	}
+	if turnCount >= 2 {
+		riskScore += 5
+		factors = append(factors, "multi_turn_thread_match")
+	}
+	if riskScore > 100 {
+		riskScore = 100
+	}
+
+	details := fmt.Sprintf("Account %s (#%d) continued an identical conversation thread originally started by %s (#%d) | %s",
+		username, userId, matchedPeer.Username, matchedPeer.UserId, strings.Join(notes, "; "))
+
+	recordSuspiciousEventDedup(SuspiciousEvent{
+		UserId:           userId,
+		Username:         username,
+		EventType:        SuspiciousEventCrossIPContinuation,
+		Severity:         severityFromRiskScore(riskScore),
+		RiskScore:        riskScore,
+		RiskFactors:      strings.Join(factors, ","),
+		IP:               ip,
+		RelatedUserIds:   strconv.Itoa(matchedPeer.UserId),
+		RelatedUsernames: fmt.Sprintf("%s (#%d)", matchedPeer.Username, matchedPeer.UserId),
+		Details:          details,
+		Status:           SuspiciousStatusOpen,
+		CreatedAt:        now,
+	}, now-1800)
 }
 
 func normalizeTrackingIP(raw string) string {
@@ -108,6 +406,29 @@ func severityFromRiskScore(score int) string {
 	}
 }
 
+func readLogPayloadBytesForFingerprint(reqID string) []byte {
+	clean := strings.TrimSpace(reqID)
+	if clean == "" {
+		return nil
+	}
+	// Check sharded path first (YYYY-MM-DD/<2hex>/<id>.json)
+	if len(clean) >= 8 {
+		dateDir := clean[0:4] + "-" + clean[4:6] + "-" + clean[6:8]
+		sum := sha256.Sum256([]byte(clean))
+		shard := hex.EncodeToString(sum[:1])
+		sharded := filepath.Join("uploads", "log_payloads", dateDir, shard, clean+".json")
+		if raw, err := os.ReadFile(sharded); err == nil && len(raw) > 0 {
+			return raw
+		}
+	}
+	// Legacy flat path
+	legacy := filepath.Join("uploads", "log_payloads", clean+".json")
+	if raw, err := os.ReadFile(legacy); err == nil && len(raw) > 0 {
+		return raw
+	}
+	return nil
+}
+
 // extractRecentPromptFingerprints inspects up to 3 recent log payload files for a user
 // to detect copy-pasted/repeated prompt continuation across accounts on the same IP.
 func extractRecentPromptFingerprints(userId int, sinceUnix int64) (models map[string]bool, promptPrefixes map[string]bool) {
@@ -136,9 +457,8 @@ func extractRecentPromptFingerprints(userId int, sinceUnix int64) (models map[st
 			continue
 		}
 		checkedFiles++
-		p := filepath.Join("uploads", "log_payloads", reqID+".json")
-		raw, err := os.ReadFile(p)
-		if err != nil || len(raw) == 0 {
+		raw := readLogPayloadBytesForFingerprint(reqID)
+		if len(raw) == 0 {
 			continue
 		}
 		var payload struct {
@@ -192,10 +512,7 @@ func RecordBannedIPRegistrationEvent(userId int, username string, ip string, ban
 }
 
 // RecordUserIPAndDetect records a user's IP activity and evaluates multi-factor
-// risk signals (banned/suspended peer evasion, quota-exhaustion account hopping,
-// shared prompt/model burst handoff, self-referral on same IP, rapid signup
-// velocity, and identical User-Agent fingerprint) so benign shared IPs (family/office)
-// remain low-risk instead of flooding high-severity alerts.
+// risk signals so benign shared IPs remain low-risk instead of flooding alerts.
 func RecordUserIPAndDetect(userId int, username string, rawIP string, userAgent string, action string) {
 	if DB == nil || userId <= 0 {
 		return
@@ -287,8 +604,7 @@ func RecordUserIPAndDetect(userId int, username string, rawIP string, userAgent 
 		allPeerNames = append(allPeerNames, fmt.Sprintf("%s (#%d)", name, p.UserId))
 	}
 
-	// Evaluate multi-factor risk score
-	riskScore := 20 // baseline for shared IP alone => LOW risk
+	riskScore := 20
 	factors := make([]string, 0, 6)
 	detailNotes := make([]string, 0, 6)
 	eventType := SuspiciousEventMultiAccountIP
@@ -320,7 +636,6 @@ func RecordUserIPAndDetect(userId int, username string, rawIP string, userAgent 
 		detailNotes = append(detailNotes, "inviter/invitee relationship on the same IP")
 	}
 
-	// Check prompt / model handoff similarity across same-IP peers (last 6h)
 	recentSince := now - 6*3600
 	curModels, curPrompts := extractRecentPromptFingerprints(userId, recentSince)
 	matchedPrompt := false
@@ -371,7 +686,6 @@ func RecordUserIPAndDetect(userId int, username string, rawIP string, userAgent 
 		detailNotes = append(detailNotes, fmt.Sprintf("%d accounts on same IP", len(peers)+1))
 	}
 
-	// Rapid multi-signup velocity within 24h
 	dayCutoff := now - 24*3600
 	var recentSignups int64
 	_ = DB.Model(&UserIPActivity{}).Where("ip = ? AND action = ? AND first_seen_at >= ?", ip, "register", dayCutoff).Count(&recentSignups).Error
@@ -435,7 +749,6 @@ func recordSuspiciousEventDedup(ev SuspiciousEvent, since int64) {
 		Order("id DESC").
 		First(&existing).Error
 	if err == nil && existing.Id > 0 {
-		// Upgrade existing recent event if new risk score is higher
 		if ev.RiskScore > existing.RiskScore {
 			_ = DB.Model(&SuspiciousEvent{}).Where("id = ?", existing.Id).Updates(map[string]interface{}{
 				"severity":          ev.Severity,
@@ -466,6 +779,7 @@ type SuspiciousEventSummary struct {
 	CriticalCount       int64 `json:"critical_count"`
 	MultiAccountIPCount int64 `json:"multi_account_ip_count"`
 	BannedEvasionCount  int64 `json:"banned_evasion_count"`
+	PendingAppealsCount int64 `json:"pending_appeals_count"`
 }
 
 func ListSuspiciousEvents(f SuspiciousEventFilter) ([]*SuspiciousEvent, int64, SuspiciousEventSummary, error) {
@@ -498,13 +812,11 @@ func ListSuspiciousEvents(f SuspiciousEventFilter) ([]*SuspiciousEvent, int64, S
 		return nil, 0, SuspiciousEventSummary{}, err
 	}
 	var items []*SuspiciousEvent
-	// Order strictly by risk tier: critical/high (top) -> medium (middle) -> low (bottom), then newest first.
 	orderClause := "CASE severity WHEN 'critical' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 ELSE 1 END DESC, risk_score DESC, id DESC"
 	if err := q.Order(orderClause).Offset((f.Page - 1) * f.PageSize).Limit(f.PageSize).Find(&items).Error; err != nil {
 		return nil, 0, SuspiciousEventSummary{}, err
 	}
 
-	// Populate user emails for every event
 	if len(items) > 0 {
 		uids := make([]int, 0, len(items))
 		seen := map[int]bool{}
@@ -531,18 +843,260 @@ func ListSuspiciousEvents(f SuspiciousEventFilter) ([]*SuspiciousEvent, int64, S
 	_ = DB.Model(&SuspiciousEvent{}).Where("status = ?", SuspiciousStatusOpen).Count(&summary.OpenCount).Error
 	_ = DB.Model(&SuspiciousEvent{}).Where("status = ? AND severity IN ?", SuspiciousStatusOpen, []string{SuspiciousSeverityCritical, SuspiciousSeverityHigh}).Count(&summary.CriticalCount).Error
 	_ = DB.Model(&SuspiciousEvent{}).Where("status = ? AND event_type = ?", SuspiciousStatusOpen, SuspiciousEventBannedIPEvasion).Count(&summary.BannedEvasionCount).Error
+	if DB.Migrator().HasTable(&IPBanAppeal{}) {
+		_ = DB.Model(&IPBanAppeal{}).Where("status = ?", IPBanAppealStatusPending).Count(&summary.PendingAppealsCount).Error
+	}
 
+	// Count unified multi-account connected clusters
+	allClusters, _, _ := buildUnifiedAccountIPClusters("")
+	summary.MultiAccountIPCount = int64(len(allClusters))
+
+	return items, total, summary, nil
+}
+
+// buildUnifiedAccountIPClusters merges linked accounts that share multiple
+// different IP addresses into ONE connected-component cluster via Union-Find,
+// so the same group of accounts appearing across IP1 and IP2 never splits into
+// separate boxes.
+func buildUnifiedAccountIPClusters(search string) ([]SuspiciousIPCluster, int64, error) {
+	if DB == nil {
+		return nil, 0, nil
+	}
+	// Step 1: find all shared IPs with >= 2 distinct accounts
 	var sharedIPRows []struct {
 		IP string
 	}
-	_ = DB.Model(&UserIPActivity{}).
+	if err := DB.Model(&UserIPActivity{}).
 		Select("ip").
 		Group("ip").
 		Having("COUNT(DISTINCT user_id) >= 2").
-		Scan(&sharedIPRows).Error
-	summary.MultiAccountIPCount = int64(len(sharedIPRows))
+		Scan(&sharedIPRows).Error; err != nil {
+		return nil, 0, err
+	}
+	if len(sharedIPRows) == 0 {
+		return []SuspiciousIPCluster{}, 0, nil
+	}
 
-	return items, total, summary, nil
+	sharedIPs := make([]string, 0, len(sharedIPRows))
+	for _, r := range sharedIPRows {
+		if strings.TrimSpace(r.IP) != "" {
+			sharedIPs = append(sharedIPs, r.IP)
+		}
+	}
+	var acts []UserIPActivity
+	if err := DB.Where("ip IN ?", sharedIPs).Order("last_seen_at DESC").Find(&acts).Error; err != nil {
+		return nil, 0, err
+	}
+	if len(acts) == 0 {
+		return []SuspiciousIPCluster{}, 0, nil
+	}
+
+	// Union-Find over user_id nodes connected by shared IPs
+	parent := map[int]int{}
+	var find func(int) int
+	find = func(x int) int {
+		if p, ok := parent[x]; !ok || p == x {
+			parent[x] = x
+			return x
+		} else {
+			root := find(p)
+			parent[x] = root
+			return root
+		}
+	}
+	union := func(a, b int) {
+		ra, rb := find(a), find(b)
+		if ra != rb {
+			if ra < rb {
+				parent[rb] = ra
+			} else {
+				parent[ra] = rb
+			}
+		}
+	}
+
+	ipToUsers := map[string][]int{}
+	for _, a := range acts {
+		find(a.UserId)
+		ipToUsers[a.IP] = append(ipToUsers[a.IP], a.UserId)
+	}
+	for _, uids := range ipToUsers {
+		for i := 1; i < len(uids); i++ {
+			union(uids[0], uids[i])
+		}
+	}
+
+	// Load full user metadata for all involved accounts
+	allUIDs := make([]int, 0, len(parent))
+	for uid := range parent {
+		allUIDs = append(allUIDs, uid)
+	}
+	userMap := map[int]User{}
+	if len(allUIDs) > 0 {
+		var users []User
+		_ = DB.Unscoped().Select("id, username, email, status, role").Where("id IN ?", allUIDs).Find(&users).Error
+		for _, u := range users {
+			userMap[u.Id] = u
+		}
+	}
+
+	// Group activities by connected-component root
+	type compBucket struct {
+		root     int
+		ipMap    map[string]*SuspiciousIPClusterIP
+		ipUsers  map[string]map[int]bool
+		accMap   map[int]*SuspiciousIPClusterAccount
+		accIPSet map[int]map[string]bool
+		lastSeen int64
+	}
+	buckets := map[int]*compBucket{}
+	for _, a := range acts {
+		root := find(a.UserId)
+		b := buckets[root]
+		if b == nil {
+			b = &compBucket{
+				root:     root,
+				ipMap:    map[string]*SuspiciousIPClusterIP{},
+				ipUsers:  map[string]map[int]bool{},
+				accMap:   map[int]*SuspiciousIPClusterAccount{},
+				accIPSet: map[int]map[string]bool{},
+			}
+			buckets[root] = b
+		}
+		if a.LastSeenAt > b.lastSeen {
+			b.lastSeen = a.LastSeenAt
+		}
+		ipEntry := b.ipMap[a.IP]
+		if ipEntry == nil {
+			ipEntry = &SuspiciousIPClusterIP{
+				IP:         a.IP,
+				IsIPBanned: IsIPBanned(a.IP),
+				LastSeenAt: a.LastSeenAt,
+			}
+			b.ipMap[a.IP] = ipEntry
+			b.ipUsers[a.IP] = map[int]bool{}
+		}
+		if a.LastSeenAt > ipEntry.LastSeenAt {
+			ipEntry.LastSeenAt = a.LastSeenAt
+		}
+		b.ipUsers[a.IP][a.UserId] = true
+
+		acc := b.accMap[a.UserId]
+		if acc == nil {
+			u := userMap[a.UserId]
+			name := u.Username
+			if name == "" {
+				name = a.Username
+			}
+			acc = &SuspiciousIPClusterAccount{
+				UserId:     a.UserId,
+				Username:   name,
+				Email:      u.Email,
+				Status:     u.Status,
+				Role:       u.Role,
+				LastSeenAt: a.LastSeenAt,
+				SeenCount:  0,
+			}
+			b.accMap[a.UserId] = acc
+			b.accIPSet[a.UserId] = map[string]bool{}
+		}
+		acc.SeenCount += a.SeenCount
+		if a.LastSeenAt > acc.LastSeenAt {
+			acc.LastSeenAt = a.LastSeenAt
+		}
+		b.accIPSet[a.UserId][a.IP] = true
+	}
+
+	needle := strings.ToLower(strings.TrimSpace(search))
+	clusters := make([]SuspiciousIPCluster, 0, len(buckets))
+	for _, b := range buckets {
+		ips := make([]SuspiciousIPClusterIP, 0, len(b.ipMap))
+		anyIPBanned := false
+		for ip, item := range b.ipMap {
+			item.AccountCount = len(b.ipUsers[ip])
+			if item.IsIPBanned {
+				anyIPBanned = true
+			}
+			ips = append(ips, *item)
+		}
+		sort.Slice(ips, func(i, j int) bool {
+			if ips[i].AccountCount != ips[j].AccountCount {
+				return ips[i].AccountCount > ips[j].AccountCount
+			}
+			return ips[i].LastSeenAt > ips[j].LastSeenAt
+		})
+
+		accounts := make([]SuspiciousIPClusterAccount, 0, len(b.accMap))
+		hasBanned := false
+		for uid, acc := range b.accMap {
+			if acc.Status == common.UserStatusBanned || acc.Status == common.UserStatusSuspended {
+				hasBanned = true
+			}
+			accIPs := make([]string, 0, len(b.accIPSet[uid]))
+			for ip := range b.accIPSet[uid] {
+				accIPs = append(accIPs, ip)
+			}
+			sort.Strings(accIPs)
+			acc.IPs = accIPs
+			accounts = append(accounts, *acc)
+		}
+		sort.Slice(accounts, func(i, j int) bool {
+			return accounts[i].LastSeenAt > accounts[j].LastSeenAt
+		})
+
+		if needle != "" {
+			matched := false
+			for _, ipItem := range ips {
+				if strings.Contains(strings.ToLower(ipItem.IP), needle) {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				for _, acc := range accounts {
+					if strings.Contains(strings.ToLower(acc.Username), needle) ||
+						strings.Contains(strings.ToLower(acc.Email), needle) ||
+						strconv.Itoa(acc.UserId) == needle {
+						matched = true
+						break
+					}
+				}
+			}
+			if !matched {
+				continue
+			}
+		}
+
+		primaryIP := ""
+		if len(ips) > 0 {
+			primaryIP = ips[0].IP
+		}
+		clusters = append(clusters, SuspiciousIPCluster{
+			ClusterID:    fmt.Sprintf("cluster-%d", b.root),
+			IP:           primaryIP,
+			IPs:          ips,
+			AccountCount: len(accounts),
+			HasBanned:    hasBanned,
+			IsIPBanned:   anyIPBanned,
+			LastSeenAt:   b.lastSeen,
+			Accounts:     accounts,
+		})
+	}
+
+	sort.Slice(clusters, func(i, j int) bool {
+		// Prioritize clusters with banned accounts/IPs, then largest account count, then most recent
+		iHot := clusters[i].HasBanned || clusters[i].IsIPBanned
+		jHot := clusters[j].HasBanned || clusters[j].IsIPBanned
+		if iHot != jHot {
+			return iHot
+		}
+		if clusters[i].AccountCount != clusters[j].AccountCount {
+			return clusters[i].AccountCount > clusters[j].AccountCount
+		}
+		return clusters[i].LastSeenAt > clusters[j].LastSeenAt
+	})
+
+	return clusters, int64(len(clusters)), nil
 }
 
 func ListSuspiciousIPClusters(search string, page int, pageSize int) ([]SuspiciousIPCluster, int64, error) {
@@ -552,78 +1106,19 @@ func ListSuspiciousIPClusters(search string, page int, pageSize int) ([]Suspicio
 	if pageSize <= 0 || pageSize > 50 {
 		pageSize = 15
 	}
-	type ipRow struct {
-		IP           string
-		AccountCount int64
-		LastSeenAt   int64
-	}
-	q := DB.Model(&UserIPActivity{}).
-		Select("ip, COUNT(DISTINCT user_id) AS account_count, MAX(last_seen_at) AS last_seen_at").
-		Group("ip").
-		Having("COUNT(DISTINCT user_id) >= 2")
-	if s := strings.TrimSpace(search); s != "" {
-		like := "%" + s + "%"
-		q = q.Where("ip LIKE ? OR username LIKE ?", like, like)
-	}
-	var allRows []ipRow
-	if err := q.Order("account_count DESC, last_seen_at DESC").Scan(&allRows).Error; err != nil {
+	all, total, err := buildUnifiedAccountIPClusters(search)
+	if err != nil {
 		return nil, 0, err
 	}
-	total := int64(len(allRows))
 	start := (page - 1) * pageSize
-	if start > len(allRows) {
-		start = len(allRows)
+	if start > len(all) {
+		start = len(all)
 	}
 	end := start + pageSize
-	if end > len(allRows) {
-		end = len(allRows)
+	if end > len(all) {
+		end = len(all)
 	}
-	slice := allRows[start:end]
-	clusters := make([]SuspiciousIPCluster, 0, len(slice))
-	for _, r := range slice {
-		var acts []UserIPActivity
-		_ = DB.Where("ip = ?", r.IP).Order("last_seen_at DESC").Find(&acts).Error
-		uids := make([]int, 0, len(acts))
-		for _, a := range acts {
-			uids = append(uids, a.UserId)
-		}
-		userMap := map[int]User{}
-		if len(uids) > 0 {
-			var users []User
-			_ = DB.Unscoped().Select("id, username, email, status, role").Where("id IN ?", uids).Find(&users).Error
-			for _, u := range users {
-				userMap[u.Id] = u
-			}
-		}
-		cluster := SuspiciousIPCluster{
-			IP:           r.IP,
-			AccountCount: int(r.AccountCount),
-			IsIPBanned:   IsIPBanned(r.IP),
-			LastSeenAt:   r.LastSeenAt,
-			Accounts:     make([]SuspiciousIPClusterAccount, 0, len(acts)),
-		}
-		for _, a := range acts {
-			u := userMap[a.UserId]
-			name := u.Username
-			if name == "" {
-				name = a.Username
-			}
-			if u.Status == common.UserStatusBanned || u.Status == common.UserStatusSuspended {
-				cluster.HasBanned = true
-			}
-			cluster.Accounts = append(cluster.Accounts, SuspiciousIPClusterAccount{
-				UserId:     a.UserId,
-				Username:   name,
-				Email:      u.Email,
-				Status:     u.Status,
-				Role:       u.Role,
-				LastSeenAt: a.LastSeenAt,
-				SeenCount:  a.SeenCount,
-			})
-		}
-		clusters = append(clusters, cluster)
-	}
-	return clusters, total, nil
+	return all[start:end], total, nil
 }
 
 func UpdateSuspiciousEventStatus(id int, status string, adminId int) error {

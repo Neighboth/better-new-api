@@ -53,6 +53,13 @@ interface PaymentMethod {
   name?: string
 }
 
+interface DirectLinkProvider {
+  id: string
+  url: string
+  min_topup?: number
+  description?: string
+}
+
 interface Props {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -62,6 +69,10 @@ interface Props {
   enableWaffoPancake?: boolean
   enableOnlineTopUp?: boolean
   epayMethods?: PaymentMethod[]
+  directLinkUrl?: string
+  directLinkTitle?: string
+  directLinkDescription?: string
+  directLinkProviders?: DirectLinkProvider[]
   purchaseLimit?: number
   purchaseCount?: number
   userQuota?: number
@@ -190,6 +201,29 @@ export function SubscriptionPurchaseDialog(props: Props) {
       toast.error(t('Please select a payment method'))
       return
     }
+
+    const normalized = selectedEpayMethod.trim().toLowerCase()
+    const isDirectLinkPrimary =
+      normalized === 'direct_link' ||
+      normalized === 'direct-link' ||
+      normalized === 'direct'
+    const directProvider = (props.directLinkProviders || []).find(
+      (p) => p.id?.trim().toLowerCase() === normalized
+    )
+    if (isDirectLinkPrimary || directProvider) {
+      const targetUrl = (
+        isDirectLinkPrimary ? props.directLinkUrl : directProvider?.url
+      )?.trim()
+      if (!targetUrl) {
+        toast.error(t('Direct Link URL is not configured yet.'))
+        return
+      }
+      window.open(targetUrl, '_blank', 'noopener,noreferrer')
+      toast.success(t('Payment page opened'))
+      props.onOpenChange(false)
+      return
+    }
+
     setPaying(true)
     try {
       const res = await paySubscriptionEpay({
@@ -218,7 +252,7 @@ export function SubscriptionPurchaseDialog(props: Props) {
       } else {
         toast.error(
           res.message && res.message !== 'success'
-            ? res.message
+            ? t(res.message)
             : t('Payment request failed')
         )
       }

@@ -4,7 +4,10 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/zlib"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/xml"
 	"fmt"
 	"html"
@@ -17,64 +20,142 @@ import (
 	"unicode"
 	"unicode/utf16"
 	"unicode/utf8"
+
+	dslipakpdf "github.com/dslipak/pdf"
 )
 
-const MaxExtractedDocChars = 48000
+const (
+	MaxExtractedDocChars       = 48000
+	maxExtractedDocImages      = 6
+	maxSingleExtractedImageLen = 2 * 1024 * 1024 // 2 MB per extracted embedded image
+)
+
+// ExtractedDocumentImage holds an image embedded inside an uploaded DOCX/PPTX/XLSX/PDF
+// document so multimodal/vision models can inspect charts, diagrams, and figures.
+type ExtractedDocumentImage struct {
+	Filename string `json:"filename"`
+	MimeType string `json:"mime_type"`
+	DataURL  string `json:"data_url"`
+	Size     int    `json:"size"`
+}
+
+// ExtractedDocumentResult holds rich text + embedded images extracted from an uploaded file.
+type ExtractedDocumentResult struct {
+	Kind      string                   `json:"kind"`
+	Text      string                   `json:"text"`
+	Truncated bool                     `json:"truncated"`
+	Images    []ExtractedDocumentImage `json:"images,omitempty"`
+}
 
 // ExtractDocumentText parses Office, PDF, PSD, RTF, EPUB, OpenDocument, and
 // plain-text/code files purely in Go with zero external binaries.
 func ExtractDocumentText(filename string, data []byte) (kind string, text string, truncated bool, err error) {
-	ext := strings.ToLower(strings.TrimSpace(filepath.Ext(filename)))
+	res, err := ExtractDocumentRich(filename, data)
+	if err != nil {
+		if res != nil {
+			return res.Kind, "", false, err
+		}
+		return "", "", false, err
+	}
+	return res.Kind, res.Text, res.Truncated, nil
+}
 
-	var raw string
+// ExtractDocumentRich extracts structured Markdown-preserving text AND embedded
+// raster images from Office documents (DOCX, PPTX, XLSX), PDFs (via full CMap/font
+// PDF parser), OpenDocument, EPUB, RTF, PSD, text/code, and arbitrary binary files.
+func ExtractDocumentRich(filename string, data []byte) (*ExtractedDocumentResult, error) {
+	ext := strings.ToLower(strings.TrimSpace(filepath.Ext(filename)))
+	res := &ExtractedDocumentResult{}
+
+	var (
+		raw string
+		err error
+	)
 	switch ext {
 	case ".docx":
-		kind = "docx"
-		raw, err = extractDOCX(data)
+		res.Kind = "docx"
+		raw, res.Images, err = extractDOCXRich(data)
 	case ".pptx":
-		kind = "pptx"
-		raw, err = extractPPTX(data)
+		res.Kind = "pptx"
+		raw, res.Images, err = extractPPTXRich(data)
 	case ".xlsx":
-		kind = "xlsx"
-		raw, err = extractXLSX(data)
+		res.Kind = "xlsx"
+		raw, res.Images, err = extractXLSXRich(data)
 	case ".odt", ".ods", ".odp":
-		kind = strings.TrimPrefix(ext, ".")
+		res.Kind = strings.TrimPrefix(ext, ".")
 		raw, err = extractOpenDocument(data)
 	case ".epub":
-		kind = "epub"
+		res.Kind = "epub"
 		raw, err = extractEPUB(data)
 	case ".pdf":
-		kind = "pdf"
-		raw, err = extractPDF(data)
+		res.Kind = "pdf"
+		raw, res.Images, err = extractPDFRich(data)
 	case ".doc", ".ppt", ".xls":
-		kind = strings.TrimPrefix(ext, ".")
+		res.Kind = strings.TrimPrefix(ext, ".")
 		raw = extractLegacyOfficeStrings(data)
 	case ".rtf":
-		kind = "rtf"
+		res.Kind = "rtf"
 		raw = extractRTF(string(data))
 	case ".psd":
-		kind = "psd"
+		res.Kind = "psd"
 		raw = extractPSDMetadata(data)
 	default:
 		if isLikelyTextBytes(data) || isKnownTextExtension(ext) {
-			kind = "text"
+			res.Kind = "text"
 			raw = string(data)
 		} else {
-			kind = "binary"
-			raw = fmt.Sprintf("[Binary file: %s, %d bytes. Saved in session workspace for code execution tools.]", filepath.Base(filename), len(data))
+			res.Kind = "binary"
+			raw = describeBinaryFile(filepath.Base(filename), data)
 		}
 	}
 
 	if err != nil {
-		return kind, "", false, err
+		return res, err
 	}
 
 	cleaned := normalizeExtractedWhitespace(raw)
 	if len(cleaned) > MaxExtractedDocChars {
 		cleaned = cleaned[:MaxExtractedDocChars] + "\n\n[...document text truncated for prompt context; full file is available in the session workspace...]"
-		truncated = true
+		res.Truncated = true
 	}
-	return kind, cleaned, truncated, nil
+	res.Text = cleaned
+	return res, nil
+}
+
+func describeBinaryFile(baseName string, data []byte) string {
+	sum := sha256.Sum256(data)
+	magic := detectBinaryMagic(data)
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "[Binary file: %s | format: %s | size: %d bytes | sha256: %s]\n",
+		baseName, magic, len(data), hex.EncodeToString(sum[:]))
+	sb.WriteString("Saved inside the isolated session sandbox at `/workspace/" + baseName + "`. You can inspect or process it with `execute_code` (Python, Bash, etc.).")
+	return sb.String()
+}
+
+func detectBinaryMagic(data []byte) string {
+	if len(data) >= 2 && data[0] == 'M' && data[1] == 'Z' {
+		return "Windows PE/DOS executable (MZ)"
+	}
+	if len(data) >= 4 && data[0] == 0x7f && data[1] == 'E' && data[2] == 'L' && data[3] == 'F' {
+		return "Linux/Unix ELF binary"
+	}
+	if len(data) >= 4 && ((data[0] == 0xCF && data[1] == 0xFA && data[2] == 0xED && data[3] == 0xFE) ||
+		(data[0] == 0xFE && data[1] == 0xED && data[2] == 0xFA && data[3] == 0xCF)) {
+		return "macOS Mach-O binary"
+	}
+	if len(data) >= 4 && data[0] == 'P' && data[1] == 'K' && data[2] == 0x03 && data[3] == 0x04 {
+		return "ZIP archive"
+	}
+	if len(data) >= 2 && data[0] == 0x1f && data[1] == 0x8b {
+		return "GZIP compressed archive"
+	}
+	if len(data) >= 4 && data[0] == 0x00 && data[1] == 'a' && data[2] == 's' && data[3] == 'm' {
+		return "WebAssembly binary (WASM)"
+	}
+	if len(data) >= 16 && string(data[:15]) == "SQLite format 3" {
+		return "SQLite 3 database"
+	}
+	return "binary/octet-stream"
 }
 
 func isKnownTextExtension(ext string) bool {
@@ -83,7 +164,8 @@ func isKnownTextExtension(ext string) bool {
 		".sql", ".html", ".htm", ".css", ".scss", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx",
 		".py", ".go", ".rs", ".java", ".kt", ".c", ".cpp", ".cc", ".h", ".hpp", ".cs", ".php",
 		".rb", ".swift", ".sh", ".bash", ".zsh", ".ps1", ".bat", ".ini", ".toml", ".cfg", ".conf",
-		".env", ".log", ".svg", ".graphql", ".proto", ".dockerfile", ".tex", ".bib", ".r", ".lua":
+		".env", ".log", ".svg", ".graphql", ".proto", ".dockerfile", ".tex", ".bib", ".r", ".lua",
+		".vue", ".svelte", ".mmd", ".mermaid":
 		return true
 	}
 	return false
@@ -163,6 +245,60 @@ func readZipFileMap(data []byte) (map[string][]byte, error) {
 	return files, nil
 }
 
+func extractEmbeddedZipImages(files map[string][]byte, prefix string) []ExtractedDocumentImage {
+	var keys []string
+	for name := range files {
+		if strings.HasPrefix(name, prefix) {
+			keys = append(keys, name)
+		}
+	}
+	sort.Strings(keys)
+	var out []ExtractedDocumentImage
+	for _, name := range keys {
+		if len(out) >= maxExtractedDocImages {
+			break
+		}
+		raw := files[name]
+		if len(raw) < 64 || len(raw) > maxSingleExtractedImageLen {
+			continue
+		}
+		mimeType := rasterMimeFromExtOrMagic(name, raw)
+		if mimeType == "" {
+			continue
+		}
+		out = append(out, ExtractedDocumentImage{
+			Filename: filepath.Base(name),
+			MimeType: mimeType,
+			DataURL:  "data:" + mimeType + ";base64," + base64.StdEncoding.EncodeToString(raw),
+			Size:     len(raw),
+		})
+	}
+	return out
+}
+
+func rasterMimeFromExtOrMagic(name string, raw []byte) string {
+	ext := strings.ToLower(filepath.Ext(name))
+	switch ext {
+	case ".png":
+		if len(raw) >= 8 && string(raw[:4]) == "\x89PNG" {
+			return "image/png"
+		}
+	case ".jpg", ".jpeg":
+		if len(raw) >= 3 && raw[0] == 0xFF && raw[1] == 0xD8 && raw[2] == 0xFF {
+			return "image/jpeg"
+		}
+	case ".webp":
+		if len(raw) >= 12 && string(raw[:4]) == "RIFF" && string(raw[8:12]) == "WEBP" {
+			return "image/webp"
+		}
+	case ".gif":
+		if len(raw) >= 6 && (string(raw[:6]) == "GIF87a" || string(raw[:6]) == "GIF89a") {
+			return "image/gif"
+		}
+	}
+	return ""
+}
+
 func extractXMLTextTokens(xmlBytes []byte, paragraphTags map[string]bool, tabTags map[string]bool) string {
 	dec := xml.NewDecoder(bytes.NewReader(xmlBytes))
 	var sb strings.Builder
@@ -189,20 +325,161 @@ func extractXMLTextTokens(xmlBytes []byte, paragraphTags map[string]bool, tabTag
 	return sb.String()
 }
 
-func extractDOCX(data []byte) (string, error) {
+// extractDOCXMarkdown parses Word XML preserving Markdown headings, lists, and tables.
+func extractDOCXMarkdown(xmlBytes []byte) string {
+	dec := xml.NewDecoder(bytes.NewReader(xmlBytes))
+	var out strings.Builder
+
+	inTable := false
+	inRow := false
+	inCell := false
+	var currentRow []string
+	var cellBuf strings.Builder
+	tableRowIndex := 0
+
+	inPara := false
+	paraStyle := ""
+	paraIsList := false
+	var paraBuf strings.Builder
+
+	flushPara := func() {
+		txt := strings.TrimSpace(paraBuf.String())
+		paraBuf.Reset()
+		if txt == "" {
+			return
+		}
+		if inCell {
+			if cellBuf.Len() > 0 {
+				cellBuf.WriteString(" ")
+			}
+			cellBuf.WriteString(strings.ReplaceAll(txt, "|", `\|`))
+			return
+		}
+		lowStyle := strings.ToLower(paraStyle)
+		switch {
+		case strings.Contains(lowStyle, "heading1") || lowStyle == "title" || strings.Contains(lowStyle, "başlık1"):
+			out.WriteString("# " + txt + "\n\n")
+		case strings.Contains(lowStyle, "heading2") || lowStyle == "subtitle" || strings.Contains(lowStyle, "başlık2"):
+			out.WriteString("## " + txt + "\n\n")
+		case strings.Contains(lowStyle, "heading3") || strings.Contains(lowStyle, "başlık3"):
+			out.WriteString("### " + txt + "\n\n")
+		case strings.Contains(lowStyle, "heading4") || strings.Contains(lowStyle, "heading5") || strings.Contains(lowStyle, "heading6"):
+			out.WriteString("#### " + txt + "\n\n")
+		case paraIsList || strings.Contains(lowStyle, "list"):
+			out.WriteString("- " + txt + "\n")
+		default:
+			out.WriteString(txt + "\n")
+		}
+	}
+
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			break
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			switch t.Name.Local {
+			case "tbl":
+				inTable = true
+				tableRowIndex = 0
+				out.WriteByte('\n')
+			case "tr":
+				if inTable {
+					inRow = true
+					currentRow = currentRow[:0]
+				}
+			case "tc":
+				if inRow {
+					inCell = true
+					cellBuf.Reset()
+				}
+			case "p":
+				inPara = true
+				paraStyle = ""
+				paraIsList = false
+				paraBuf.Reset()
+			case "pStyle":
+				if inPara {
+					for _, a := range t.Attr {
+						if a.Name.Local == "val" {
+							paraStyle = a.Value
+						}
+					}
+				}
+			case "numPr":
+				if inPara {
+					paraIsList = true
+				}
+			case "tab":
+				if inPara {
+					paraBuf.WriteByte('\t')
+				}
+			case "br", "cr":
+				if inPara {
+					paraBuf.WriteByte('\n')
+				}
+			}
+		case xml.EndElement:
+			switch t.Name.Local {
+			case "p":
+				if inPara {
+					flushPara()
+					inPara = false
+				}
+			case "tc":
+				if inCell {
+					currentRow = append(currentRow, strings.TrimSpace(cellBuf.String()))
+					inCell = false
+				}
+			case "tr":
+				if inRow {
+					if len(currentRow) > 0 {
+						out.WriteString("| " + strings.Join(currentRow, " | ") + " |\n")
+						if tableRowIndex == 0 {
+							seps := make([]string, len(currentRow))
+							for i := range seps {
+								seps[i] = "---"
+							}
+							out.WriteString("| " + strings.Join(seps, " | ") + " |\n")
+						}
+						tableRowIndex++
+					}
+					inRow = false
+				}
+			case "tbl":
+				inTable = false
+				out.WriteByte('\n')
+			}
+		case xml.CharData:
+			if inPara {
+				paraBuf.Write(t)
+			}
+		}
+	}
+	return out.String()
+}
+
+func extractDOCXRich(data []byte) (string, []ExtractedDocumentImage, error) {
 	files, err := readZipFileMap(data)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	pTags := map[string]bool{"p": true, "tr": true}
 	tTags := map[string]bool{"tab": true, "tc": true}
 	var sections []string
 	if doc, ok := files["word/document.xml"]; ok {
-		sections = append(sections, extractXMLTextTokens(doc, pTags, tTags))
+		md := strings.TrimSpace(extractDOCXMarkdown(doc))
+		if md == "" {
+			md = strings.TrimSpace(extractXMLTextTokens(doc, pTags, tTags))
+		}
+		if md != "" {
+			sections = append(sections, md)
+		}
 	}
 	var extraKeys []string
 	for k := range files {
-		if strings.HasPrefix(k, "word/header") || strings.HasPrefix(k, "word/footer") {
+		if strings.HasPrefix(k, "word/header") || strings.HasPrefix(k, "word/footer") || strings.HasPrefix(k, "word/footnotes") {
 			extraKeys = append(extraKeys, k)
 		}
 	}
@@ -213,17 +490,18 @@ func extractDOCX(data []byte) (string, error) {
 		}
 	}
 	if len(sections) == 0 {
-		return "", fmt.Errorf("docx missing word/document.xml")
+		return "", nil, fmt.Errorf("docx missing word/document.xml")
 	}
-	return strings.Join(sections, "\n\n"), nil
+	images := extractEmbeddedZipImages(files, "word/media/")
+	return strings.Join(sections, "\n\n"), images, nil
 }
 
 var slideNumRe = regexp.MustCompile(`slide(\d+)\.xml$`)
 
-func extractPPTX(data []byte) (string, error) {
+func extractPPTXRich(data []byte) (string, []ExtractedDocumentImage, error) {
 	files, err := readZipFileMap(data)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	type slideEntry struct {
 		num  int
@@ -249,14 +527,21 @@ func extractPPTX(data []byte) (string, error) {
 			continue
 		}
 		fmt.Fprintf(&sb, "--- Slide %d ---\n%s\n\n", sl.num, body)
+		notesKey := fmt.Sprintf("ppt/notesSlides/notesSlide%d.xml", sl.num)
+		if notesBytes, ok := files[notesKey]; ok {
+			if notes := strings.TrimSpace(extractXMLTextTokens(notesBytes, pTags, tTags)); notes != "" {
+				fmt.Fprintf(&sb, "[Speaker Notes: %s]\n\n", notes)
+			}
+		}
 	}
-	return sb.String(), nil
+	images := extractEmbeddedZipImages(files, "ppt/media/")
+	return sb.String(), images, nil
 }
 
-func extractXLSX(data []byte) (string, error) {
+func extractXLSXRich(data []byte) (string, []ExtractedDocumentImage, error) {
 	files, err := readZipFileMap(data)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 
 	// Parse shared strings table
@@ -352,7 +637,8 @@ func extractXLSX(data []byte) (string, error) {
 		}
 		sb.WriteByte('\n')
 	}
-	return sb.String(), nil
+	images := extractEmbeddedZipImages(files, "xl/media/")
+	return sb.String(), images, nil
 }
 
 func extractOpenDocument(data []byte) (string, error) {
@@ -395,16 +681,25 @@ func extractEPUB(data []byte) (string, error) {
 	return sb.String(), nil
 }
 
-// Pure-Go PDF text extractor: decompresses FlateDecode streams and extracts BT..ET Tj/TJ strings.
+// Pure-Go PDF extractor: uses github.com/dslipak/pdf (proper xref + font CMap +
+// ToUnicode + CID/Identity-H decoding for UTF-8/Turkish/international PDFs),
+// falling back to raw FlateDecode BT..ET stream extraction for minimal/malformed PDFs,
+// and also extracts embedded JPEG images so vision models can see PDF figures.
 var (
 	pdfStreamRe = regexp.MustCompile(`(?s)stream\r?\n(.*?)\r?\nendstream`)
 	pdfBTETRe   = regexp.MustCompile(`(?s)BT(.*?)ET`)
 )
 
-func extractPDF(data []byte) (string, error) {
-	var chunks []string
+func extractPDFRich(data []byte) (string, []ExtractedDocumentImage, error) {
+	images := extractEmbeddedPDFImages(data)
 
-	// Scan all PDF streams (compressed & uncompressed)
+	// 1. Primary path: full PDF reader with CMap / ToUnicode / CID font decoding.
+	if text := extractPDFWithReader(data); text != "" && !looksLikeGarbledPDFText(text) {
+		return text, images, nil
+	}
+
+	// 2. Fallback path for minimal or partial PDF byte streams.
+	var chunks []string
 	matches := pdfStreamRe.FindAllSubmatch(data, -1)
 	for _, m := range matches {
 		if len(m) < 2 {
@@ -418,22 +713,120 @@ func extractPDF(data []byte) (string, error) {
 			}
 			_ = zr.Close()
 		}
-		if txt := extractPDFContentStreamText(decoded); txt != "" {
-			chunks = append(chunks, txt)
-		}
-	}
-
-	// Also scan top-level uncompressed PDF content
-	if len(chunks) == 0 {
-		if txt := extractPDFContentStreamText(data); txt != "" {
+		if txt := extractPDFContentStreamText(decoded); txt != "" && !looksLikeGarbledPDFText(txt) {
 			chunks = append(chunks, txt)
 		}
 	}
 
 	if len(chunks) == 0 {
-		return "[PDF file contained no selectable text streams (it may be a scanned image PDF). File is saved in the session workspace.]", nil
+		if txt := extractPDFContentStreamText(data); txt != "" && !looksLikeGarbledPDFText(txt) {
+			chunks = append(chunks, txt)
+		}
 	}
-	return strings.Join(chunks, "\n\n"), nil
+
+	if len(chunks) == 0 {
+		if len(images) > 0 {
+			return fmt.Sprintf("[PDF contains %d embedded image(s) with no selectable text layer. Embedded images have been attached for visual inspection and the original PDF is saved in the session workspace.]", len(images)), images, nil
+		}
+		return "[PDF file contained no selectable text streams (it may be a scanned image PDF). File is saved in the session workspace.]", images, nil
+	}
+	return strings.Join(chunks, "\n\n"), images, nil
+}
+
+func extractPDFWithReader(data []byte) (extracted string) {
+	defer func() {
+		if r := recover(); r != nil {
+			extracted = ""
+		}
+	}()
+
+	reader, err := dslipakpdf.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil || reader == nil {
+		return ""
+	}
+	numPages := reader.NumPage()
+	if numPages <= 0 {
+		return ""
+	}
+	var pages []string
+	for p := 1; p <= numPages; p++ {
+		page := reader.Page(p)
+		if page.V.IsNull() {
+			continue
+		}
+		pageText, err := page.GetPlainText(nil)
+		if err != nil {
+			continue
+		}
+		pageText = strings.TrimSpace(pageText)
+		if pageText == "" {
+			continue
+		}
+		if numPages > 1 {
+			pages = append(pages, fmt.Sprintf("--- Page %d ---\n%s", p, pageText))
+		} else {
+			pages = append(pages, pageText)
+		}
+		if len(pages) > 0 && len(strings.Join(pages, "\n\n")) > MaxExtractedDocChars+4096 {
+			break
+		}
+	}
+	return strings.TrimSpace(strings.Join(pages, "\n\n"))
+}
+
+// looksLikeGarbledPDFText detects raw Latin-1 / unmapped CID glyph garbage like "ßßßÞß..."
+func looksLikeGarbledPDFText(s string) bool {
+	trimmed := strings.TrimSpace(s)
+	if len(trimmed) < 24 {
+		return false
+	}
+	total := 0
+	weird := 0
+	for _, r := range trimmed {
+		if unicode.IsSpace(r) {
+			continue
+		}
+		total++
+		if r == unicode.ReplacementChar || (r < 0x20) || (r >= 0x7f && r <= 0x9f) || r == 'Þ' || r == 'þ' || r == 'ð' || r == 'Ð' {
+			weird++
+		}
+	}
+	if total == 0 {
+		return false
+	}
+	return float64(weird)/float64(total) > 0.25
+}
+
+// extractEmbeddedPDFImages scans PDF object streams for embedded JPEG (DCTDecode) images.
+func extractEmbeddedPDFImages(data []byte) []ExtractedDocumentImage {
+	matches := pdfStreamRe.FindAllSubmatch(data, -1)
+	var out []ExtractedDocumentImage
+	idx := 0
+	for _, m := range matches {
+		if len(out) >= maxExtractedDocImages {
+			break
+		}
+		if len(m) < 2 {
+			continue
+		}
+		raw := m[1]
+		// JPEG SOI (FF D8 FF) .. EOI (FF D9)
+		if len(raw) >= 1024 && len(raw) <= maxSingleExtractedImageLen &&
+			raw[0] == 0xFF && raw[1] == 0xD8 && raw[2] == 0xFF {
+			eoi := bytes.LastIndex(raw, []byte{0xFF, 0xD9})
+			if eoi > 512 {
+				imgBytes := raw[:eoi+2]
+				idx++
+				out = append(out, ExtractedDocumentImage{
+					Filename: fmt.Sprintf("pdf-image-%d.jpg", idx),
+					MimeType: "image/jpeg",
+					DataURL:  "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(imgBytes),
+					Size:     len(imgBytes),
+				})
+			}
+		}
+	}
+	return out
 }
 
 func extractPDFContentStreamText(content []byte) string {
@@ -567,7 +960,6 @@ func decodePDFStringBytes(b []byte) string {
 	if utf8.Valid(b) {
 		return string(b)
 	}
-	// Latin-1 fallback
 	runes := make([]rune, len(b))
 	for i, ch := range b {
 		runes[i] = rune(ch)
@@ -577,7 +969,6 @@ func decodePDFStringBytes(b []byte) string {
 
 func extractLegacyOfficeStrings(data []byte) string {
 	var runs []string
-	// Extract UTF-16LE runs (used by legacy Word/Excel/PowerPoint OLE2 streams)
 	var cur []uint16
 	flushU16 := func() {
 		if len(cur) >= 6 {
@@ -601,7 +992,6 @@ func extractLegacyOfficeStrings(data []byte) string {
 		return strings.Join(runs, "\n")
 	}
 
-	// Fallback: printable ASCII runs
 	var asc []byte
 	for _, b := range data {
 		if (b >= 0x20 && b <= 0x7E) || b == '\n' || b == '\t' {

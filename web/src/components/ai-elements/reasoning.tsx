@@ -190,26 +190,39 @@ export type ReasoningContentProps = ComponentProps<
   children: string
 }
 
+function sanitizeReasoningMarkdown(raw: string): string {
+  if (!raw) return ''
+  // Normalize inline triple-backtick mentions mid-sentence (e.g. "using ```code```")
+  // and close any dangling unclosed fenced code block so reasoning never collapses
+  // into a runaway horizontal <pre> block.
+  const fenceMatches = raw.match(/^\s*```/gm)
+  if (fenceMatches && fenceMatches.length % 2 === 1) {
+    return `${raw}\n\`\`\``
+  }
+  return raw
+}
+
 export const ReasoningContent = memo(
   ({ className, children, ...props }: ReasoningContentProps) => {
     const { isStreaming } = useReasoning()
+    const safeMarkdown = sanitizeReasoningMarkdown(children)
 
     return (
       <CollapsibleContent
         className={cn(
-          'CollapsibleContent group/reasoning-content border-border/70 mt-2 ml-1.5 border-l pl-3 text-sm leading-5',
+          'CollapsibleContent group/reasoning-content border-border/70 mt-2 ml-1.5 min-w-0 max-w-full overflow-x-hidden border-l pl-3 text-sm leading-5',
           'text-muted-foreground outline-none',
           className
         )}
         {...props}
       >
-        <div className='transition-[opacity,transform] duration-200 ease-out group-data-[closed]/reasoning-content:-translate-y-1 group-data-[closed]/reasoning-content:opacity-0 group-data-[open]/reasoning-content:translate-y-0 group-data-[open]/reasoning-content:opacity-100 motion-reduce:transition-none'>
+        <div className='min-w-0 max-w-full overflow-x-hidden transition-[opacity,transform] duration-200 ease-out group-data-[closed]/reasoning-content:-translate-y-1 group-data-[closed]/reasoning-content:opacity-0 group-data-[open]/reasoning-content:translate-y-0 group-data-[open]/reasoning-content:opacity-100 motion-reduce:transition-none'>
           <Response
-            className='grid gap-1.5 [&_li]:my-0.5 [&_ol]:my-1.5 [&_p]:my-1.5 [&_p]:leading-5 [&_ul]:my-1.5'
+            className='grid min-w-0 max-w-full gap-1.5 break-words [overflow-wrap:anywhere] [&_code]:break-all [&_code]:whitespace-pre-wrap [&_li]:my-0.5 [&_ol]:my-1.5 [&_p]:my-1.5 [&_p]:leading-5 [&_pre]:max-w-full [&_pre]:overflow-x-auto [&_pre]:break-words [&_pre]:whitespace-pre-wrap [&_ul]:my-1.5'
             final={!isStreaming}
             parserId='new-api-reasoning'
           >
-            {children}
+            {safeMarkdown}
           </Response>
         </div>
       </CollapsibleContent>

@@ -4,8 +4,57 @@ import (
 	"errors"
 	"net"
 	"strings"
+	"sync"
 	"time"
 )
+
+var (
+	bannedIPCacheMu      sync.RWMutex
+	bannedIPCacheEntries map[string]*BannedIP
+	bannedIPCacheExpires time.Time
+)
+
+func InvalidateBannedIPCache() {
+	bannedIPCacheMu.Lock()
+	bannedIPCacheExpires = time.Time{}
+	bannedIPCacheEntries = nil
+	bannedIPCacheMu.Unlock()
+}
+
+// GetBannedIPFast checks the short-lived in-memory banned IP snapshot so global
+// HTTP middleware can enforce 403 blocks with near-zero per-request DB load.
+func GetBannedIPFast(rawIP string) *BannedIP {
+	if DB == nil {
+		return nil
+	}
+	ip := NormalizeBannedIP(rawIP)
+	if ip == "" {
+		return nil
+	}
+	now := time.Now()
+	bannedIPCacheMu.RLock()
+	if bannedIPCacheEntries != nil && now.Before(bannedIPCacheExpires) {
+		hit := bannedIPCacheEntries[ip]
+		bannedIPCacheMu.RUnlock()
+		return hit
+	}
+	bannedIPCacheMu.RUnlock()
+
+	var all []BannedIP
+	if err := DB.Find(&all).Error; err != nil {
+		return nil
+	}
+	next := make(map[string]*BannedIP, len(all))
+	for i := range all {
+		copyRec := all[i]
+		next[NormalizeBannedIP(copyRec.IP)] = &copyRec
+	}
+	bannedIPCacheMu.Lock()
+	bannedIPCacheEntries = next
+	bannedIPCacheExpires = now.Add(5 * time.Second)
+	bannedIPCacheMu.Unlock()
+	return next[ip]
+}
 
 type BannedIP struct {
 	Id           int    `json:"id" gorm:"primaryKey;autoIncrement"`
@@ -62,6 +111,7 @@ func BanIP(rawIP string, reason string, adminId int, adminName string) (*BannedI
 		if err := DB.Save(&existing).Error; err != nil {
 			return nil, err
 		}
+		InvalidateBannedIPCache()
 		return &existing, nil
 	}
 	rec := &BannedIP{
@@ -74,6 +124,7 @@ func BanIP(rawIP string, reason string, adminId int, adminName string) (*BannedI
 	if err := DB.Create(rec).Error; err != nil {
 		return nil, err
 	}
+	InvalidateBannedIPCache()
 	return rec, nil
 }
 
@@ -88,6 +139,20 @@ func UnbanIPByID(id int) error {
 	if res.RowsAffected == 0 {
 		return errors.New("banned IP not found")
 	}
+	InvalidateBannedIPCache()
+	return nil
+}
+
+func UnbanIPByAddress(rawIP string) error {
+	ip := NormalizeBannedIP(rawIP)
+	if ip == "" {
+		return errors.New("invalid IP address")
+	}
+	res := DB.Where("ip = ?", ip).Delete(&BannedIP{})
+	if res.Error != nil {
+		return res.Error
+	}
+	InvalidateBannedIPCache()
 	return nil
 }
 

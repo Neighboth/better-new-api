@@ -163,6 +163,14 @@ export function LogSettingsSection({
   const [serverLogCleanupMode, setServerLogCleanupMode] = useState('by_count')
   const [serverLogCleanupValue, setServerLogCleanupValue] = useState(10)
   const [serverLogCleanupLoading, setServerLogCleanupLoading] = useState(false)
+  const [payloadStats, setPayloadStats] = useState<{
+    file_count: number
+    total_bytes: number
+    oldest_at: number
+    newest_at: number
+  } | null>(null)
+  const [payloadKeepDays, setPayloadKeepDays] = useState('15')
+  const [payloadCleanupLoading, setPayloadCleanupLoading] = useState(false)
 
   const fetchServerLogInfo = useCallback(async () => {
     try {
@@ -173,13 +181,49 @@ export function LogSettingsSection({
     }
   }, [])
 
+  const fetchPayloadStats = useCallback(async () => {
+    try {
+      const res = await api.get('/api/log/payloads/stats')
+      if (res.data?.success) setPayloadStats(res.data.data)
+    } catch {
+      /* ignore */
+    }
+  }, [])
+
+  const cleanupLogPayloads = async (keepDays: number) => {
+    setPayloadCleanupLoading(true)
+    try {
+      const res = await api.delete('/api/log/payloads', {
+        params: { keep_days: keepDays },
+      })
+      if (res.data?.success) {
+        const deleted = res.data.data?.deleted_files ?? 0
+        const freed = formatBytes(res.data.data?.freed_bytes ?? 0)
+        toast.success(
+          t('Removed {{count}} payload files ({{size}} freed).', {
+            count: deleted,
+            size: freed,
+          })
+        )
+        void fetchPayloadStats()
+      } else {
+        toast.error(res.data?.message || t('Failed to clean payload files'))
+      }
+    } catch {
+      toast.error(t('Failed to clean payload files'))
+    } finally {
+      setPayloadCleanupLoading(false)
+    }
+  }
+
   useEffect(() => {
     form.reset({ LogConsumeEnabled: defaultEnabled })
   }, [defaultEnabled, form])
 
   useEffect(() => {
     fetchServerLogInfo()
-  }, [fetchServerLogInfo])
+    fetchPayloadStats()
+  }, [fetchServerLogInfo, fetchPayloadStats])
 
   useEffect(() => {
     let cancelled = false
@@ -579,6 +623,156 @@ export function LogSettingsSection({
               </AlertDescription>
             </Alert>
           ))}
+      </div>
+
+      <Separator />
+
+      {/* Prompt & Response Payload Storage Cleanup */}
+      <div className='space-y-4'>
+        <div>
+          <h4 className='text-sm font-medium'>
+            {t('Request & Response Payload Storage')}
+          </h4>
+          <p className='text-muted-foreground text-xs'>
+            {t(
+              'Stored prompt/response payloads are automatically organized into dated subdirectories. Clean older payloads or wipe all stored payloads below.'
+            )}
+          </p>
+        </div>
+
+        <div className='space-y-4 rounded-lg border p-4'>
+          <div className='grid grid-cols-2 gap-4 text-sm md:grid-cols-3'>
+            <div>
+              <div className='text-muted-foreground text-xs'>
+                {t('Stored Payload Files')}
+              </div>
+              <div className='font-medium tabular-nums'>
+                {(payloadStats?.file_count ?? 0).toLocaleString()}
+              </div>
+            </div>
+            <div>
+              <div className='text-muted-foreground text-xs'>
+                {t('Total Storage Size')}
+              </div>
+              <div className='font-medium tabular-nums'>
+                {formatBytes(payloadStats?.total_bytes ?? 0)}
+              </div>
+            </div>
+            <div>
+              <div className='text-muted-foreground text-xs'>
+                {t('Storage Directory')}
+              </div>
+              <div className='truncate font-mono text-xs'>
+                uploads/log_payloads/YYYY-MM-DD/
+              </div>
+            </div>
+          </div>
+
+          <div className='flex flex-wrap items-end gap-3'>
+            <div className='grid gap-1.5'>
+              <Label className='text-xs'>{t('Retain last N days')}</Label>
+              <div className='flex items-center gap-1.5'>
+                <Input
+                  type='text'
+                  inputMode='numeric'
+                  value={payloadKeepDays}
+                  onChange={(e) => setPayloadKeepDays(e.target.value.replace(/[^0-9]/g, ''))}
+                  className='w-[96px]'
+                />
+                {[7, 15, 30].map((d) => (
+                  <Button
+                    key={d}
+                    type='button'
+                    size='sm'
+                    variant={payloadKeepDays === String(d) ? 'secondary' : 'outline'}
+                    onClick={() => setPayloadKeepDays(String(d))}
+                  >
+                    {t('{{days}}d', { days: d })}
+                  </Button>
+                ))}
+              </div>
+            </div>
+
+            <AlertDialog>
+              <AlertDialogTrigger
+                render={
+                  <Button
+                    type='button'
+                    variant='outline'
+                    size='sm'
+                    disabled={payloadCleanupLoading || !payloadKeepDays || Number(payloadKeepDays) < 1}
+                  />
+                }
+              >
+                {payloadCleanupLoading
+                  ? t('Cleaning...')
+                  : t('Delete Payloads Older Than {{days}} Days', {
+                      days: Math.max(1, Number(payloadKeepDays) || 15),
+                    })}
+              </AlertDialogTrigger>
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>
+                    {t('Confirm payload cleanup?')}
+                  </AlertDialogTitle>
+                  <AlertDialogDescription>
+                    {t(
+                      'All stored prompt/response payload files older than {{days}} days will be permanently deleted. Usage log records in the database are kept.',
+                      { days: Math.max(1, Number(payloadKeepDays) || 15) }
+                    )}
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel>{t('Cancel')}</AlertDialogCancel>
+                  <AlertDialogAction
+                    variant='destructive'
+                    onClick={() =>
+                      void cleanupLogPayloads(Math.max(1, Number(payloadKeepDays) || 15))
+                    }
+                  >
+                    {t('Confirm Cleanup')}
+                  </AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
+
+            <AlertDialog>
+              <AlertDialogTrigger
+                render={
+                  <Button
+                    type='button'
+                    variant='destructive'
+                    size='sm'
+                    disabled={payloadCleanupLoading}
+                  />
+                }
+              >
+                {t('Delete All Payloads')}
+              </AlertDialogTrigger>
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>
+                    {t('Delete all stored payloads?')}
+                  </AlertDialogTitle>
+                  <AlertDialogDescription>
+                    {t(
+                      'This permanently deletes every stored prompt and response payload file on disk. Usage log statistics and billing records remain intact.'
+                    )}
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel>{t('Cancel')}</AlertDialogCancel>
+                  <AlertDialogAction
+                    variant='destructive'
+                    onClick={() => void cleanupLogPayloads(0)}
+                  >
+                    {t('Delete All')}
+                  </AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
+          </div>
+        </div>
       </div>
 
       <AlertDialog open={showConfirmDialog} onOpenChange={setShowConfirmDialog}>

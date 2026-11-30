@@ -56,10 +56,12 @@ import { cn } from '@/lib/utils'
 
 import type {
   AlwaysOnToolId,
+  MessageAttachment,
   ParameterEnabled,
   PlaygroundConfig,
   PlaygroundToolsEnabled,
   ThinkingLevel,
+  UploadedDocumentAttachment,
 } from '../../types'
 import { PlaygroundAttachmentMenu } from './playground-attachment-menu'
 import { PlaygroundParameterPanel } from './playground-parameter-panel'
@@ -73,7 +75,9 @@ type PlaygroundInputToolsProps = {
     key: K,
     value: PlaygroundConfig[K]
   ) => void
-  onAppendText: (snippet: string) => void
+  onAddDocuments: (docs: UploadedDocumentAttachment[]) => void
+  onAddExtractedImages?: (images: MessageAttachment[]) => void
+  onUploadingChange?: (uploading: boolean) => void
   onNewChat?: () => void
   onParameterEnabledChange: (
     key: keyof ParameterEnabled,
@@ -170,7 +174,9 @@ export function PlaygroundInputTools(props: PlaygroundInputToolsProps) {
         <PlaygroundAttachmentMenu
           chatUUID={props.chatUUID}
           disabled={props.disabled}
-          onAppendText={props.onAppendText}
+          onAddDocuments={props.onAddDocuments}
+          onAddExtractedImages={props.onAddExtractedImages}
+          onUploadingChange={props.onUploadingChange}
         />
 
         {/* Single Unified Tools Popover */}
@@ -183,12 +189,7 @@ export function PlaygroundInputTools(props: PlaygroundInputToolsProps) {
                     render={
                       <PromptInputButton
                         aria-label={t('Tools')}
-                        className={cn(
-                          'relative shrink-0 font-medium transition-colors',
-                          activeToolCount > 0
-                            ? 'bg-primary/15 text-primary hover:bg-primary/20'
-                            : 'text-muted-foreground hover:text-foreground hover:bg-muted/70'
-                        )}
+                        className='text-muted-foreground hover:text-foreground hover:bg-muted/70 relative shrink-0 font-medium transition-colors'
                         disabled={props.disabled}
                         variant='ghost'
                       >
@@ -278,10 +279,10 @@ export function PlaygroundInputTools(props: PlaygroundInputToolsProps) {
                       aria-label={t('Reasoning Effort')}
                       aria-pressed={sliderValue !== 'off'}
                       className={cn(
-                        'shrink-0 font-medium transition-colors',
+                        'shrink-0 font-medium transition-colors hover:bg-muted/70',
                         sliderValue !== 'off'
-                          ? 'bg-primary/15 text-primary hover:bg-primary/20'
-                          : 'text-muted-foreground hover:text-foreground hover:bg-muted/70'
+                          ? 'text-foreground'
+                          : 'text-muted-foreground hover:text-foreground'
                       )}
                       disabled={props.disabled}
                       variant='ghost'

@@ -137,7 +137,11 @@ func TestWave5SuspiciousEventsMultiAccountAndBannedIPEvasion(t *testing.T) {
 func TestWave5LogPayloadSaveLoadAndInlineThreshold(t *testing.T) {
 	reqID := "test-req-wave5-payload"
 	t.Cleanup(func() {
+		if p := service.ResolveLogPayloadFilePath(reqID); p != "" {
+			_ = os.Remove(p)
+		}
 		_ = os.Remove("uploads/log_payloads/" + reqID + ".json")
+		_ = os.RemoveAll("uploads")
 	})
 
 	reqJSON := []byte(`{"model":"gpt-4o","temperature":0.5,"max_tokens":256,"messages":[{"role":"system","content":"Be concise."},{"role":"user","content":"Say hi"}]}`)

@@ -200,6 +200,54 @@ interface FineTuningLogsResponse {
   serving_error?: string
 }
 
+function formatFineTuningLogsToLocalTime(
+  rawLogs?: string,
+  referenceUnixSec?: number
+): string {
+  if (!rawLogs) return ''
+  const refDate =
+    referenceUnixSec && referenceUnixSec > 0
+      ? new Date(referenceUnixSec * 1000)
+      : new Date()
+  const refYear = refDate.getUTCFullYear()
+  const refMonth = refDate.getUTCMonth()
+  const refDay = refDate.getUTCDate()
+
+  const pad2 = (n: number) => String(n).padStart(2, '0')
+  const formatLocalHMS = (d: Date) =>
+    `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`
+
+  return rawLogs
+    .split('\n')
+    .map((line) => {
+      // ISO-8601 UTC timestamp prefix: "2026-11-30T17:38:01Z [stage] ..."
+      const isoMatch = line.match(
+        /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)(\s+.*)$/
+      )
+      if (isoMatch) {
+        const parsed = new Date(isoMatch[1])
+        if (!Number.isNaN(parsed.getTime())) {
+          return `${formatLocalHMS(parsed)}${isoMatch[2]}`
+        }
+      }
+      // Bare UTC HH:MM:SS prefix: "17:38:01 [stage] ..."
+      const hmsMatch = line.match(/^(\d{2}):(\d{2}):(\d{2})(\s+\[.*)$/)
+      if (hmsMatch) {
+        const hh = Number(hmsMatch[1])
+        const mm = Number(hmsMatch[2])
+        const ss = Number(hmsMatch[3])
+        if (hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59 && ss >= 0 && ss <= 59) {
+          const utcDate = new Date(
+            Date.UTC(refYear, refMonth, refDay, hh, mm, ss)
+          )
+          return `${formatLocalHMS(utcDate)}${hmsMatch[4]}`
+        }
+      }
+      return line
+    })
+    .join('\n')
+}
+
 interface UserModelAlias {
   id: number
   alias: string
@@ -4165,9 +4213,12 @@ export function CustomModelsPage() {
               >
                 {consoleLogsQuery.isLoading
                   ? t('Loading logs...')
-                  : consoleLogsQuery.data?.training_logs ||
-                    consoleLogsQuery.data?.logs ||
-                    t('Waiting for training worker output...')}
+                  : formatFineTuningLogsToLocalTime(
+                      consoleLogsQuery.data?.training_logs ||
+                        consoleLogsQuery.data?.logs ||
+                        '',
+                      consoleJob?.created_at
+                    ) || t('Waiting for training worker output...')}
                 <div ref={consoleTab === 'training' ? consoleEndRef : undefined} />
               </pre>
             </TabsContent>
@@ -4185,7 +4236,10 @@ export function CustomModelsPage() {
               >
                 {consoleLogsQuery.isLoading
                   ? t('Loading logs...')
-                  : consoleLogsQuery.data?.serving_logs ||
+                  : formatFineTuningLogsToLocalTime(
+                      consoleLogsQuery.data?.serving_logs || '',
+                      consoleJob?.created_at
+                    ) ||
                     t('No hosting logs yet. Activate this model to see live runtime logs.')}
                 <div ref={consoleTab === 'serving' ? consoleEndRef : undefined} />
               </pre>

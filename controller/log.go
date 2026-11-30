@@ -332,6 +332,7 @@ func GetLogPayload(c *gin.Context) {
 		"captured_at":    payload.CapturedAt,
 		"total_chars":    totalChars,
 		"total_lines":    totalLines,
+		"total_messages": len(payload.Messages),
 		"inline_allowed": inlineAllowed,
 	}
 	if inlineAllowed {
@@ -340,14 +341,41 @@ func GetLogPayload(c *gin.Context) {
 		resp["prompt"] = payload.Prompt
 		resp["reasoning"] = payload.Reasoning
 		resp["response"] = payload.Response
+		resp["truncated"] = false
 	} else {
-		preview := service.FormatLogPayloadAsText(payload)
-		if len(preview) > 1200 {
-			preview = preview[:1200] + "\n..."
-		}
-		resp["preview"] = preview
+		sysPrev, msgsPrev, promptPrev, reasonPrev, respPrev, truncated := service.BuildLogPayloadPreview(payload)
+		resp["system_prompt"] = sysPrev
+		resp["messages"] = msgsPrev
+		resp["prompt"] = promptPrev
+		resp["reasoning"] = reasonPrev
+		resp["response"] = respPrev
+		resp["truncated"] = truncated
 	}
 	common.ApiSuccess(c, resp)
+}
+
+func GetLogPayloadStats(c *gin.Context) {
+	stats, err := service.GetLogPayloadStorageStats()
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, stats)
+}
+
+func CleanupLogPayloads(c *gin.Context) {
+	keepDays := 15
+	if raw := strings.TrimSpace(c.Query("keep_days")); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil && parsed >= 0 {
+			keepDays = parsed
+		}
+	}
+	res, err := service.CleanupLogPayloads(keepDays)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, res)
 }
 
 func DownloadLogPayload(c *gin.Context) {

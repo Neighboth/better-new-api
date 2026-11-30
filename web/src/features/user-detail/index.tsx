@@ -998,9 +998,9 @@ export function UserDetail() {
             )}
           </CardContent>
         </Card>
-      </div>
 
-      <UserApiKeysCard userId={user.id} />
+        <UserApiKeysCard userId={user.id} />
+      </div>
 
       <UserGovernanceActionDialog
         open={Boolean(govMode)}

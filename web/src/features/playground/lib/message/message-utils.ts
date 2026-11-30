@@ -25,6 +25,7 @@ import type {
   MessageVersion,
   ChatCompletionMessage,
   ContentPart,
+  UploadedDocumentAttachment,
 } from '../../types'
 
 /**
@@ -78,13 +79,15 @@ export function updateCurrentVersionContent(
 export function createUserMessage(
   content: string,
   createdAt: number = Date.now(),
-  attachments: MessageAttachment[] = []
+  attachments: MessageAttachment[] = [],
+  documents: UploadedDocumentAttachment[] = []
 ): Message {
   return {
     key: nanoid(),
     from: MESSAGE_ROLES.USER,
     versions: [createMessageVersion(content)],
     attachments: attachments.length > 0 ? attachments : undefined,
+    documents: documents.length > 0 ? documents : undefined,
     createdAt,
   }
 }
@@ -173,9 +176,20 @@ export function formatMessageForAPI(message: Message): ChatCompletionMessage {
   const imageUrls =
     message.from === MESSAGE_ROLES.USER ? getImageAttachmentUrls(message) : []
 
+  let text = currentVersion.content
+  if (message.from === MESSAGE_ROLES.USER && message.documents?.length) {
+    const docBlocks = message.documents.map((doc) => {
+      const header = `[Uploaded file: ${doc.filename} | workspace path: /workspace/${doc.workspace_path} | type: ${doc.kind} | size: ${doc.size} bytes]`
+      return `${header}\n${doc.extracted_text.trim()}`
+    })
+    text = text.trim()
+      ? `${text.trim()}\n\n${docBlocks.join('\n\n')}`
+      : docBlocks.join('\n\n')
+  }
+
   return {
     role: message.from,
-    content: buildMessageContent(currentVersion.content, imageUrls),
+    content: buildMessageContent(text, imageUrls),
   }
 }
 
@@ -191,11 +205,12 @@ export function isValidMessage(message: Message): boolean {
     return false
   }
 
-  // Keep user messages that only carry attachments
+  // Keep user messages that only carry attachments or uploaded documents
   if (
     message.from === MESSAGE_ROLES.USER &&
     !hasMessageContent(message) &&
-    !message.attachments?.length
+    !message.attachments?.length &&
+    !message.documents?.length
   ) {
     return false
   }

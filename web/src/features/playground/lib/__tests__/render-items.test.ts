@@ -100,7 +100,7 @@ describe('buildMessageRenderItems', () => {
     })
   })
 
-  it('does not render finished tool events inline', () => {
+  it('renders finished tool events inline at their call position', () => {
     const message = assistantMessage('all done')
     message.toolEvents = [
       { id: 'call_1', name: 'web_search', status: 'done', anchor: 4 },
@@ -108,7 +108,11 @@ describe('buildMessageRenderItems', () => {
 
     const items = buildMessageRenderItems(message)
 
-    expect(items.map(itemShape)).toEqual([{ kind: 'text', text: 'all done' }])
+    expect(items.map(itemShape)).toEqual([
+      { kind: 'text', text: 'all ' },
+      { kind: 'tool-group', text: undefined },
+      { kind: 'text', text: 'done' },
+    ])
   })
 
   it('clamps anchors that exceed the content length', () => {

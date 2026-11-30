@@ -24,6 +24,7 @@ import {
   MonitorUpIcon,
   PaperclipIcon,
 } from 'lucide-react'
+import { nanoid } from 'nanoid'
 import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -46,7 +47,6 @@ import {
 
 import { uploadPlaygroundFile } from '../../api'
 import {
-  buildTextFileSnippet,
   capturePageSnapshotFile,
   captureScreenshotFile,
   isCameraCaptureSupported,
@@ -55,19 +55,21 @@ import {
   isTextLikeFile,
   readTextFile,
 } from '../../lib'
+import type {
+  MessageAttachment,
+  UploadedDocumentAttachment,
+} from '../../types'
 import { PlaygroundCameraDialog } from './playground-camera-dialog'
-
-const RICH_FILE_ACCEPT =
-  'image/*,.pdf,.docx,.doc,.pptx,.ppt,.xlsx,.xls,.odt,.ods,.odp,.psd,.rtf,.epub,.csv,.tsv,.json,.jsonl,.log,.md,.markdown,.sql,.txt,.xml,.yaml,.yml,.html,.htm,.css,.js,.ts,.tsx,.jsx,.py,.go,.rs,.java,.c,.cpp,.sh,.wasm'
 
 type PlaygroundAttachmentMenuProps = {
   disabled?: boolean
   chatUUID?: string
-  /**
-   * Appends extracted document/code content and workspace path reference into
-   * the prompt so both the LLM and code execution sandbox can use the file.
-   */
-  onAppendText: (snippet: string) => void
+  /** Adds parsed document/binary files as removable attachment chips above the textarea. */
+  onAddDocuments: (docs: UploadedDocumentAttachment[]) => void
+  /** Adds images extracted from inside uploaded documents (DOCX/PDF/PPTX/XLSX). */
+  onAddExtractedImages?: (images: MessageAttachment[]) => void
+  /** Notifies parent while uploads are in flight so submit/Enter is locked. */
+  onUploadingChange?: (uploading: boolean) => void
 }
 
 export function PlaygroundAttachmentMenu(props: PlaygroundAttachmentMenuProps) {
@@ -76,6 +78,11 @@ export function PlaygroundAttachmentMenu(props: PlaygroundAttachmentMenuProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const [cameraOpen, setCameraOpen] = useState(false)
   const [uploading, setUploading] = useState(false)
+
+  const setUploadingState = (next: boolean) => {
+    setUploading(next)
+    props.onUploadingChange?.(next)
+  }
 
   const handleScreenshot = async () => {
     try {
@@ -111,7 +118,7 @@ export function PlaygroundAttachmentMenu(props: PlaygroundAttachmentMenuProps) {
     const docs = files.filter((file) => !isImageFile(file))
     if (docs.length === 0) return
 
-    setUploading(true)
+    setUploadingState(true)
     try {
       for (const file of docs) {
         try {
@@ -119,10 +126,28 @@ export function PlaygroundAttachmentMenu(props: PlaygroundAttachmentMenuProps) {
             file,
             props.chatUUID || 'default'
           )
-          const header = `[Uploaded file: ${uploaded.filename} | workspace path: ${uploaded.workspace_path} | type: ${uploaded.kind} | size: ${uploaded.size} bytes]`
-          props.onAppendText(
-            `${header}\n\`\`\`\n${uploaded.extracted_text.trim()}\n\`\`\``
-          )
+          const embeddedImages = uploaded.images ?? []
+          props.onAddDocuments([
+            {
+              id: nanoid(),
+              filename: uploaded.filename,
+              size: uploaded.size,
+              kind: uploaded.kind,
+              workspace_path: uploaded.workspace_path,
+              extracted_text: uploaded.extracted_text,
+              truncated: uploaded.truncated,
+              image_count: embeddedImages.length,
+            },
+          ])
+          if (embeddedImages.length > 0 && props.onAddExtractedImages) {
+            props.onAddExtractedImages(
+              embeddedImages.map((img) => ({
+                url: img.data_url,
+                mediaType: img.mime_type,
+                filename: `${uploaded.filename} / ${img.filename}`,
+              }))
+            )
+          }
           toast.success(
             t('Uploaded and parsed {{filename}}', {
               filename: uploaded.filename,
@@ -132,7 +157,16 @@ export function PlaygroundAttachmentMenu(props: PlaygroundAttachmentMenuProps) {
           // Graceful client-side fallback for plain text files if server upload is unavailable
           if (isTextLikeFile(file)) {
             const content = await readTextFile(file)
-            props.onAppendText(buildTextFileSnippet(file.name, content))
+            props.onAddDocuments([
+              {
+                id: nanoid(),
+                filename: file.name,
+                size: file.size,
+                kind: 'text',
+                workspace_path: file.name,
+                extracted_text: content,
+              },
+            ])
           } else {
             toast.error(
               err instanceof Error
@@ -145,14 +179,13 @@ export function PlaygroundAttachmentMenu(props: PlaygroundAttachmentMenuProps) {
         }
       }
     } finally {
-      setUploading(false)
+      setUploadingState(false)
     }
   }
 
   return (
     <>
       <input
-        accept={RICH_FILE_ACCEPT}
         aria-label={t('Upload file')}
         className='hidden'
         multiple

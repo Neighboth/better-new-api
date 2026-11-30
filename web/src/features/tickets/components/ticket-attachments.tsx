@@ -157,9 +157,32 @@ export function TicketMessageAttachments({
   if (items.length === 0) return null
 
   return (
-    <div className={`mt-2 flex flex-col gap-2 ${compact ? 'max-w-full' : ''}`}>
+    <div className={`mt-1.5 flex ${compact ? 'flex-wrap gap-1.5 max-w-full' : 'flex-col gap-2'}`}>
       {items.map((att) => {
         if (att.kind === 'image') {
+          if (compact) {
+            return (
+              <button
+                key={att.id || att.url}
+                type='button'
+                onClick={() => setLightboxUrl(att.url)}
+                className='bg-background/90 hover:bg-background flex max-w-[180px] items-center gap-2 overflow-hidden rounded-lg border p-1 text-left text-foreground shadow-2xs transition-colors'
+              >
+                <img
+                  src={att.url}
+                  alt={att.filename}
+                  loading='lazy'
+                  className='h-10 w-10 shrink-0 rounded object-cover'
+                />
+                <div className='min-w-0 flex-1 pr-1'>
+                  <p className='truncate text-[11px] font-medium'>{att.filename}</p>
+                  <p className='text-muted-foreground text-[10px]'>
+                    {formatFileSizeShort(att.size)}
+                  </p>
+                </div>
+              </button>
+            )
+          }
           return (
             <button
               key={att.id || att.url}
@@ -171,17 +194,38 @@ export function TicketMessageAttachments({
                 src={att.url}
                 alt={att.filename}
                 loading='lazy'
-                className={`${compact ? 'max-h-44' : 'max-h-80'} w-auto max-w-full rounded-lg object-contain transition-opacity group-hover:opacity-95`}
+                className='max-h-80 w-auto max-w-full rounded-lg object-contain transition-opacity group-hover:opacity-95'
               />
             </button>
           )
         }
 
         if (att.kind === 'video') {
+          if (compact) {
+            return (
+              <a
+                key={att.id || att.url}
+                href={att.url}
+                target='_blank'
+                rel='noopener noreferrer'
+                className='bg-background/90 hover:bg-background flex max-w-[200px] items-center gap-2 overflow-hidden rounded-lg border p-1.5 text-foreground shadow-2xs transition-colors'
+              >
+                <div className='relative flex h-9 w-11 shrink-0 items-center justify-center rounded bg-black/85 text-white'>
+                  <Film className='h-4 w-4' />
+                </div>
+                <div className='min-w-0 flex-1'>
+                  <p className='truncate text-[11px] font-medium'>{att.filename}</p>
+                  <p className='text-muted-foreground text-[10px]'>
+                    {formatFileSizeShort(att.size)}
+                  </p>
+                </div>
+              </a>
+            )
+          }
           return (
             <div
               key={att.id || att.url}
-              className={`overflow-hidden rounded-lg border bg-black ${compact ? 'w-full max-w-[290px]' : 'w-full max-w-[600px]'}`}
+              className='w-full max-w-[600px] overflow-hidden rounded-lg border bg-black'
             >
               <VideoJsPlayer
                 src={att.url}
@@ -201,7 +245,7 @@ export function TicketMessageAttachments({
               className='bg-background/80 flex flex-col gap-1 rounded-lg border p-2 text-foreground'
             >
               <span className='truncate text-[11px] font-medium'>{att.filename}</span>
-              <audio src={att.url} controls className='h-8 w-full max-w-[300px]' />
+              <audio src={att.url} controls className='h-8 w-full max-w-[240px]' />
             </div>
           )
         }
@@ -213,9 +257,11 @@ export function TicketMessageAttachments({
             download={att.filename}
             target='_blank'
             rel='noopener noreferrer'
-            className='bg-background/90 hover:bg-muted flex items-center gap-2 rounded-lg border px-2.5 py-2 text-xs text-foreground transition-colors'
+            className={`bg-background/90 hover:bg-muted flex items-center gap-2 rounded-lg border text-foreground transition-colors ${
+              compact ? 'max-w-[200px] px-2 py-1.5 text-[11px]' : 'px-2.5 py-2 text-xs'
+            }`}
           >
-            <FileText className='text-muted-foreground h-4 w-4 shrink-0' />
+            <FileText className='text-muted-foreground h-3.5 w-3.5 shrink-0' />
             <div className='min-w-0 flex-1'>
               <p className='truncate font-medium'>{att.filename}</p>
               <p className='text-muted-foreground text-[10px]'>

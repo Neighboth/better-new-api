@@ -906,35 +906,70 @@ export function PlaygroundSettingsSection({
   const [codeExecutionEnabled, setCodeExecutionEnabled] = useState<boolean>(
     defaultValues.codeExecutionEnabled ?? true
   )
-  const [codeExecPerRAM, setCodeExecPerRAM] = useState<number>(
-    defaultValues.codeExecPerContainerRAMMB ?? 256
+  const [codeExecPerRAMText, setCodeExecPerRAMText] = useState<string>(
+    String(defaultValues.codeExecPerContainerRAMMB ?? 256)
   )
-  const [codeExecPerStorage, setCodeExecPerStorage] = useState<number>(
-    defaultValues.codeExecPerContainerStorageMB ?? 128
+  const [codeExecPerStorageText, setCodeExecPerStorageText] = useState<string>(
+    String(defaultValues.codeExecPerContainerStorageMB ?? 128)
   )
-  const [codeExecPerCPU, setCodeExecPerCPU] = useState<number>(
-    defaultValues.codeExecPerContainerCPUPercent ?? 50
+  const [codeExecPerCPUText, setCodeExecPerCPUText] = useState<string>(
+    String(defaultValues.codeExecPerContainerCPUPercent ?? 50)
   )
-  const [codeExecTimeoutVal, setCodeExecTimeoutVal] = useState<number>(
-    defaultValues.codeExecTimeoutValue ?? 30
+  const [codeExecTimeoutValText, setCodeExecTimeoutValText] = useState<string>(
+    String(defaultValues.codeExecTimeoutValue ?? 30)
   )
   const [codeExecTimeoutUnit, setCodeExecTimeoutUnit] = useState<
     'seconds' | 'minutes' | 'hours'
   >(defaultValues.codeExecTimeoutUnit ?? 'seconds')
-  const [codeExecGlobalRAM, setCodeExecGlobalRAM] = useState<number>(
-    defaultValues.codeExecGlobalMaxRAMMB ?? 2048
+  const [codeExecGlobalRAMText, setCodeExecGlobalRAMText] = useState<string>(
+    String(defaultValues.codeExecGlobalMaxRAMMB ?? 2048)
   )
-  const [codeExecGlobalStorage, setCodeExecGlobalStorage] = useState<number>(
-    defaultValues.codeExecGlobalMaxStorageMB ?? 2048
+  const [codeExecGlobalStorageText, setCodeExecGlobalStorageText] =
+    useState<string>(String(defaultValues.codeExecGlobalMaxStorageMB ?? 2048))
+  const [codeExecGlobalCPUText, setCodeExecGlobalCPUText] = useState<string>(
+    String(defaultValues.codeExecGlobalMaxCPUPercent ?? 80)
   )
-  const [codeExecGlobalCPU, setCodeExecGlobalCPU] = useState<number>(
-    defaultValues.codeExecGlobalMaxCPUPercent ?? 80
-  )
-  const [downloadsMaxGlobalGB, setDownloadsMaxGlobalGB] = useState<number>(
-    defaultValues.playgroundDownloadsMaxGlobalGB ?? 20
-  )
-  const [downloadsRetentionHours, setDownloadsRetentionHours] =
-    useState<number>(defaultValues.playgroundDownloadsRetentionHours ?? 72)
+  const [downloadsMaxGlobalGBText, setDownloadsMaxGlobalGBText] =
+    useState<string>(
+      String(defaultValues.playgroundDownloadsMaxGlobalGB ?? 20)
+    )
+  const [downloadsRetentionHoursText, setDownloadsRetentionHoursText] =
+    useState<string>(
+      String(defaultValues.playgroundDownloadsRetentionHours ?? 72)
+    )
+
+  const parseDraftInt = (raw: string, fallback: number): number => {
+    const trimmed = raw.trim()
+    if (!trimmed) return fallback
+    const n = Number(trimmed)
+    return Number.isFinite(n) ? Math.round(n) : fallback
+  }
+
+  const codeExecPerRAM = parseDraftInt(codeExecPerRAMText, 256)
+  const codeExecPerStorage = parseDraftInt(codeExecPerStorageText, 128)
+  const codeExecPerCPU = parseDraftInt(codeExecPerCPUText, 50)
+  const codeExecTimeoutVal = parseDraftInt(codeExecTimeoutValText, 30)
+  const codeExecGlobalRAM = parseDraftInt(codeExecGlobalRAMText, 2048)
+  const codeExecGlobalStorage = parseDraftInt(codeExecGlobalStorageText, 2048)
+  const codeExecGlobalCPU = parseDraftInt(codeExecGlobalCPUText, 80)
+  const downloadsMaxGlobalGB = parseDraftInt(downloadsMaxGlobalGBText, 20)
+  const downloadsRetentionHours = parseDraftInt(downloadsRetentionHoursText, 72)
+
+  const sandboxLimitErrors = {
+    ram:
+      codeExecPerRAM < 32 ||
+      codeExecGlobalRAM < 128 ||
+      codeExecPerRAM > codeExecGlobalRAM,
+    storage:
+      codeExecPerStorage < 16 ||
+      codeExecGlobalStorage < 128 ||
+      codeExecPerStorage > codeExecGlobalStorage,
+    cpu:
+      codeExecPerCPU < 5 ||
+      codeExecGlobalCPU < 10 ||
+      codeExecGlobalCPU > 6400 ||
+      codeExecPerCPU > codeExecGlobalCPU,
+  }
   const [imageModels, setImageModels] = useState<MediaModelConfig[]>(() =>
     ensureRowIds(normalizeImageModels(defaultValues))
   )
@@ -1066,6 +1101,32 @@ export function PlaygroundSettingsSection({
         t('A prompt optimizer model is required for Studio generations')
       )
       return
+    }
+    if (codeExecutionEnabled) {
+      if (codeExecPerRAM < 32 || codeExecGlobalRAM < 128) {
+        toast.error(t('RAM limits must be at least 32 MB per container and 128 MB globally'))
+        return
+      }
+      if (codeExecPerRAM > codeExecGlobalRAM) {
+        toast.error(t('RAM Limit per Container cannot exceed Global Max RAM'))
+        return
+      }
+      if (codeExecPerStorage < 16 || codeExecGlobalStorage < 128) {
+        toast.error(t('Storage limits must be at least 16 MB per container and 128 MB globally'))
+        return
+      }
+      if (codeExecPerStorage > codeExecGlobalStorage) {
+        toast.error(t('Storage Limit per Container cannot exceed Global Max Storage'))
+        return
+      }
+      if (codeExecPerCPU < 5 || codeExecGlobalCPU < 10 || codeExecGlobalCPU > 6400) {
+        toast.error(t('CPU limits must be between 5% and 6400%'))
+        return
+      }
+      if (codeExecPerCPU > codeExecGlobalCPU) {
+        toast.error(t('CPU Limit per Container cannot exceed Global Max CPU'))
+        return
+      }
     }
     try {
       await updateOptions.mutateAsync({
@@ -1667,48 +1728,63 @@ export function PlaygroundSettingsSection({
                           {t('RAM Limit per Container (MB)')}
                         </Label>
                         <Input
-                          type='number'
-                          min={32}
-                          max={8192}
-                          value={codeExecPerRAM}
+                          type='text'
+                          inputMode='numeric'
+                          value={codeExecPerRAMText}
                           onChange={(e) =>
-                            setCodeExecPerRAM(
-                              clampInt(e.target.value, 32, 8192, 256)
+                            setCodeExecPerRAMText(
+                              e.target.value.replace(/[^0-9]/g, '')
                             )
                           }
+                          aria-invalid={sandboxLimitErrors.ram}
                         />
+                        {codeExecPerRAM > codeExecGlobalRAM && (
+                          <p className='text-destructive text-xs'>
+                            {t('Cannot exceed Global Max RAM')}
+                          </p>
+                        )}
                       </div>
                       <div className='space-y-1.5'>
                         <Label className='text-sm font-medium'>
                           {t('Storage Limit per Container (MB)')}
                         </Label>
                         <Input
-                          type='number'
-                          min={16}
-                          max={4096}
-                          value={codeExecPerStorage}
+                          type='text'
+                          inputMode='numeric'
+                          value={codeExecPerStorageText}
                           onChange={(e) =>
-                            setCodeExecPerStorage(
-                              clampInt(e.target.value, 16, 4096, 128)
+                            setCodeExecPerStorageText(
+                              e.target.value.replace(/[^0-9]/g, '')
                             )
                           }
+                          aria-invalid={sandboxLimitErrors.storage}
                         />
+                        {codeExecPerStorage > codeExecGlobalStorage && (
+                          <p className='text-destructive text-xs'>
+                            {t('Cannot exceed Global Max Storage')}
+                          </p>
+                        )}
                       </div>
                       <div className='space-y-1.5'>
                         <Label className='text-sm font-medium'>
                           {t('CPU Limit per Container (%)')}
                         </Label>
                         <Input
-                          type='number'
-                          min={5}
-                          max={100}
-                          value={codeExecPerCPU}
+                          type='text'
+                          inputMode='numeric'
+                          value={codeExecPerCPUText}
                           onChange={(e) =>
-                            setCodeExecPerCPU(
-                              clampInt(e.target.value, 5, 100, 50)
+                            setCodeExecPerCPUText(
+                              e.target.value.replace(/[^0-9]/g, '')
                             )
                           }
+                          aria-invalid={sandboxLimitErrors.cpu}
                         />
+                        {codeExecPerCPU > codeExecGlobalCPU && (
+                          <p className='text-destructive text-xs'>
+                            {t('Cannot exceed Global Max CPU')}
+                          </p>
+                        )}
                       </div>
                       <div className='space-y-1.5'>
                         <Label className='text-sm font-medium'>
@@ -1716,13 +1792,12 @@ export function PlaygroundSettingsSection({
                         </Label>
                         <div className='flex items-center gap-2'>
                           <Input
-                            type='number'
-                            min={2}
-                            max={3600}
-                            value={codeExecTimeoutVal}
+                            type='text'
+                            inputMode='numeric'
+                            value={codeExecTimeoutValText}
                             onChange={(e) =>
-                              setCodeExecTimeoutVal(
-                                clampInt(e.target.value, 2, 3600, 30)
+                              setCodeExecTimeoutValText(
+                                e.target.value.replace(/[^0-9]/g, '')
                               )
                             }
                             className='flex-1'
@@ -1771,15 +1846,15 @@ export function PlaygroundSettingsSection({
                           {t('Global Max RAM (MB)')}
                         </Label>
                         <Input
-                          type='number'
-                          min={128}
-                          max={65536}
-                          value={codeExecGlobalRAM}
+                          type='text'
+                          inputMode='numeric'
+                          value={codeExecGlobalRAMText}
                           onChange={(e) =>
-                            setCodeExecGlobalRAM(
-                              clampInt(e.target.value, 128, 65536, 2048)
+                            setCodeExecGlobalRAMText(
+                              e.target.value.replace(/[^0-9]/g, '')
                             )
                           }
+                          aria-invalid={sandboxLimitErrors.ram}
                         />
                       </div>
                       <div className='space-y-1.5'>
@@ -1787,15 +1862,15 @@ export function PlaygroundSettingsSection({
                           {t('Global Max Storage (MB)')}
                         </Label>
                         <Input
-                          type='number'
-                          min={128}
-                          max={102400}
-                          value={codeExecGlobalStorage}
+                          type='text'
+                          inputMode='numeric'
+                          value={codeExecGlobalStorageText}
                           onChange={(e) =>
-                            setCodeExecGlobalStorage(
-                              clampInt(e.target.value, 128, 102400, 2048)
+                            setCodeExecGlobalStorageText(
+                              e.target.value.replace(/[^0-9]/g, '')
                             )
                           }
+                          aria-invalid={sandboxLimitErrors.storage}
                         />
                       </div>
                       <div className='space-y-1.5'>
@@ -1803,16 +1878,21 @@ export function PlaygroundSettingsSection({
                           {t('Global Max CPU (%)')}
                         </Label>
                         <Input
-                          type='number'
-                          min={10}
-                          max={100}
-                          value={codeExecGlobalCPU}
+                          type='text'
+                          inputMode='numeric'
+                          value={codeExecGlobalCPUText}
                           onChange={(e) =>
-                            setCodeExecGlobalCPU(
-                              clampInt(e.target.value, 10, 100, 80)
+                            setCodeExecGlobalCPUText(
+                              e.target.value.replace(/[^0-9]/g, '')
                             )
                           }
+                          aria-invalid={sandboxLimitErrors.cpu}
                         />
+                        <SettingsDescription>
+                          {t(
+                            'Multi-core total percentage (e.g. 400% = 4 CPU cores, max 6400%).'
+                          )}
+                        </SettingsDescription>
                       </div>
                     </SettingsFormGrid>
                   </div>
@@ -1825,14 +1905,12 @@ export function PlaygroundSettingsSection({
                     {t('Max Playground Downloads Storage (GB)')}
                   </Label>
                   <Input
-                    type='number'
-                    min={1}
-                    max={10000}
-                    step={1}
-                    value={downloadsMaxGlobalGB}
+                    type='text'
+                    inputMode='numeric'
+                    value={downloadsMaxGlobalGBText}
                     onChange={(e) =>
-                      setDownloadsMaxGlobalGB(
-                        clampInt(e.target.value, 1, 10000, 20)
+                      setDownloadsMaxGlobalGBText(
+                        e.target.value.replace(/[^0-9]/g, '')
                       )
                     }
                   />
@@ -1847,13 +1925,12 @@ export function PlaygroundSettingsSection({
                     {t('Download Retention Period (Hours)')}
                   </Label>
                   <Input
-                    type='number'
-                    min={1}
-                    max={8760}
-                    value={downloadsRetentionHours}
+                    type='text'
+                    inputMode='numeric'
+                    value={downloadsRetentionHoursText}
                     onChange={(e) =>
-                      setDownloadsRetentionHours(
-                        clampInt(e.target.value, 1, 8760, 72)
+                      setDownloadsRetentionHoursText(
+                        e.target.value.replace(/[^0-9]/g, '')
                       )
                     }
                   />

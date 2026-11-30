@@ -473,11 +473,22 @@ async function executeCreateDownloadFile(
     ctx.signal
   )
 
+  const origin =
+    typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin
+      : ''
+  const fullDownloadUrl = origin
+    ? `${origin}${created.download_url}`
+    : created.download_url
+  const inlinePlaceholder = `[[download:${created.file_uuid}]]`
+
   return {
     content: JSON.stringify({
       ok: true,
       ...created,
-      note: 'A clickable download card has been attached inside the chat message.',
+      full_download_url: fullDownloadUrl,
+      inline_placeholder: inlinePlaceholder,
+      note: `File created successfully. Place the token ${inlinePlaceholder} at the exact position in your response where you want the clickable download card to render inline (otherwise it will appear at the end of your message). Direct download URL: ${fullDownloadUrl}`,
     }),
     summary: created.filename,
     downloads: [created],

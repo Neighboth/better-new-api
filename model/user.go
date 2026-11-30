@@ -97,6 +97,7 @@ type User struct {
 	Email            string                     `json:"email" gorm:"index" validate:"max=50"`
 	GitHubId         string                     `json:"github_id" gorm:"column:github_id;index"`
 	DiscordId        string                     `json:"discord_id" gorm:"column:discord_id;index"`
+	DiscordUsername  string                     `json:"discord_username,omitempty" gorm:"type:varchar(128);column:discord_username;index"`
 	OidcId           string                     `json:"oidc_id" gorm:"column:oidc_id;index"`
 	WeChatId         string                     `json:"wechat_id" gorm:"column:wechat_id;index"`
 	TelegramId       string                     `json:"telegram_id" gorm:"column:telegram_id;index"`
@@ -471,12 +472,17 @@ func SearchUsers(keyword string, group string, role *int, status *int, startIdx 
 	// 构建基础查询
 	query := tx.Unscoped().Model(&User{})
 
-	// 构建搜索条件
-	likeCondition := "username LIKE ? OR email LIKE ? OR display_name LIKE ?"
-	likeArgs := []interface{}{"%" + keyword + "%", "%" + keyword + "%", "%" + keyword + "%"}
+	// 构建搜索条件 (also supports searching by IP address, Discord ID, or Discord username)
+	likeVal := "%" + strings.TrimSpace(keyword) + "%"
+	likeCondition := "username LIKE ? OR email LIKE ? OR display_name LIKE ? OR discord_id LIKE ? OR discord_username LIKE ?"
+	likeArgs := []interface{}{likeVal, likeVal, likeVal, likeVal, likeVal}
+	if tx.Migrator().HasTable(&UserIPActivity{}) {
+		likeCondition += " OR id IN (SELECT DISTINCT user_id FROM user_ip_activities WHERE ip LIKE ?)"
+		likeArgs = append(likeArgs, likeVal)
+	}
 
 	// 尝试将关键字转换为整数ID
-	keywordInt, err := strconv.Atoi(keyword)
+	keywordInt, err := strconv.Atoi(strings.TrimSpace(keyword))
 	if err == nil {
 		// 如果是数字，同时搜索ID和其他字段
 		likeCondition = "id = ? OR " + likeCondition

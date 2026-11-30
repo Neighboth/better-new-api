@@ -37,14 +37,44 @@ var (
 	embeddedVPNGateSeq     atomic.Uint64
 )
 
-type noopMiniVPNLogger struct{}
+type capturingMiniVPNLogger struct {
+	mu          sync.Mutex
+	lastWarn    string
+	cancelFatal context.CancelFunc
+}
 
-func (noopMiniVPNLogger) Debug(string)                    {}
-func (noopMiniVPNLogger) Debugf(string, ...interface{})   {}
-func (noopMiniVPNLogger) Info(string)                     {}
-func (noopMiniVPNLogger) Infof(string, ...interface{})    {}
-func (noopMiniVPNLogger) Warn(string)                     {}
-func (noopMiniVPNLogger) Warnf(string, ...interface{})    {}
+func (l *capturingMiniVPNLogger) record(msg string) {
+	trimmed := strings.TrimSpace(msg)
+	if trimmed == "" {
+		return
+	}
+	l.mu.Lock()
+	l.lastWarn = trimmed
+	cancelFn := l.cancelFatal
+	l.mu.Unlock()
+	lower := strings.ToLower(trimmed)
+	if cancelFn != nil && (strings.Contains(lower, "handshake failure") ||
+		strings.Contains(lower, "cannot verify chain") ||
+		strings.Contains(lower, "bad keypair") ||
+		strings.Contains(lower, "bad ca") ||
+		strings.Contains(lower, "bad auth") ||
+		strings.Contains(lower, "unsupported cipher")) {
+		cancelFn()
+	}
+}
+
+func (l *capturingMiniVPNLogger) LastWarning() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.lastWarn
+}
+
+func (l *capturingMiniVPNLogger) Debug(string)                    {}
+func (l *capturingMiniVPNLogger) Debugf(string, ...interface{})   {}
+func (l *capturingMiniVPNLogger) Info(string)                     {}
+func (l *capturingMiniVPNLogger) Infof(string, ...interface{})    {}
+func (l *capturingMiniVPNLogger) Warn(s string)                   { l.record(s) }
+func (l *capturingMiniVPNLogger) Warnf(f string, a ...interface{}) { l.record(fmt.Sprintf(f, a...)) }
 
 // RegisterEmbeddedVPNGateDialer binds a synthetic vpngate:// URI to an in-memory dialer.
 func RegisterEmbeddedVPNGateDialer(proxyURL string, dialFn func(ctx context.Context, network, addr string) (net.Conn, error)) {
@@ -75,10 +105,12 @@ func UnregisterEmbeddedVPNGateDialer(proxyURL string) {
 // without touching disk or requiring any external OpenVPN binary.
 func ParseVPNGateOVPNOptions(ovpnText string) (*minivpnconfig.OpenVPNOptions, error) {
 	opts := &minivpnconfig.OpenVPNOptions{
-		Proto:    minivpnconfig.ProtoTCP,
-		Cipher:   "AES-128-CBC",
-		Auth:     "SHA1",
-		Compress: minivpnconfig.CompressionEmpty,
+		Proto:  minivpnconfig.ProtoTCP,
+		Cipher: "AES-128-CBC",
+		Auth:   "SHA1",
+		// Leave Compress empty unless the .ovpn explicitly enables comp-lzo/compress;
+		// minivpn's CompressionEmpty ("empty") emits ",compress" which breaks SoftEther VPNGate servers.
+		Compress: "",
 	}
 
 	var blockTag string
@@ -228,20 +260,37 @@ func StartEmbeddedVPNGateTunnel(parentCtx context.Context, ovpnText string) (*Em
 		return nil, err
 	}
 
-	dialCtx, dialCancel := context.WithTimeout(parentCtx, 15*time.Second)
+	targetAddr := net.JoinHostPort(opts.Remote, opts.Port)
+	if opts.Proto == minivpnconfig.ProtoTCP {
+		// Fail fast on dead/firewalled volunteer VPNGate nodes instead of burning 20+ seconds.
+		probeCtx, probeCancel := context.WithTimeout(parentCtx, 3500*time.Millisecond)
+		probeDialer := &net.Dialer{Timeout: 3500 * time.Millisecond}
+		probeConn, probeErr := probeDialer.DialContext(probeCtx, "tcp", targetAddr)
+		probeCancel()
+		if probeErr != nil {
+			return nil, fmt.Errorf("embedded openvpn unreachable (%s): %w", targetAddr, probeErr)
+		}
+		_ = probeConn.Close()
+	}
+
+	dialCtx, dialCancel := context.WithTimeout(parentCtx, 22*time.Second)
 	defer dialCancel()
 
+	captureLog := &capturingMiniVPNLogger{cancelFatal: dialCancel}
 	vpnCfg := minivpnconfig.NewConfig(
 		minivpnconfig.WithOpenVPNOptions(opts),
-		minivpnconfig.WithLogger(noopMiniVPNLogger{}),
+		minivpnconfig.WithLogger(captureLog),
 	)
 
 	underlyingDialer := &net.Dialer{
-		Timeout:   10 * time.Second,
+		Timeout:   8 * time.Second,
 		KeepAlive: 20 * time.Second,
 	}
 	tun, err := minivpntunnel.Start(dialCtx, underlyingDialer, vpnCfg)
 	if err != nil {
+		if warn := captureLog.LastWarning(); warn != "" {
+			return nil, fmt.Errorf("embedded openvpn handshake failed (%s:%s): %s (%w)", opts.Remote, opts.Port, warn, err)
+		}
 		return nil, fmt.Errorf("embedded openvpn handshake failed (%s:%s): %w", opts.Remote, opts.Port, err)
 	}
 

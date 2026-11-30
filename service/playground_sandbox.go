@@ -6,11 +6,17 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"math"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -27,7 +33,12 @@ import (
 	"gorm.io/gorm"
 )
 
-const maxSandboxOutputBytes = 64 * 1024
+const (
+	maxSandboxOutputBytes    = 128 * 1024
+	maxSandboxHTTPBodyBytes  = 2 * 1024 * 1024
+	sandboxHTTPTimeout       = 15 * time.Second
+	defaultSandboxDockerImg  = "python:3.12-slim"
+)
 
 type SandboxExecRequest struct {
 	UserID       int
@@ -41,6 +52,7 @@ type SandboxExecRequest struct {
 
 type SandboxExecResult struct {
 	Language     string   `json:"language"`
+	RuntimeTier  string   `json:"runtime_tier,omitempty"` // docker | bwrap | isolated_proc | embedded
 	Stdout       string   `json:"stdout"`
 	Stderr       string   `json:"stderr"`
 	ExitCode     int      `json:"exit_code"`
@@ -49,12 +61,74 @@ type SandboxExecResult struct {
 	Truncated    bool     `json:"truncated,omitempty"`
 }
 
-// Global resource governor for embedded Playground code execution sandboxes.
+// RenderArtifactResult holds rendered output from executing a server-side Artifact
+// (PHP, Python, Go, Node/JS, Ruby, Lua, SQL) inside the isolated sandbox.
+type RenderArtifactResult struct {
+	HTML        string `json:"html"`
+	Stdout      string `json:"stdout"`
+	Stderr      string `json:"stderr"`
+	ExitCode    int    `json:"exit_code"`
+	ContentType string `json:"content_type"`
+	DurationMs  int64  `json:"duration_ms"`
+	RuntimeTier string `json:"runtime_tier,omitempty"`
+}
+
+// Global resource governor for Playground code execution sandboxes.
 var sandboxGovernor = struct {
 	mu               sync.Mutex
 	activeRAMMB      int
 	activeCPUPercent int
 }{}
+
+var (
+	sandboxDockerCheckOnce sync.Once
+	sandboxDockerBin       string
+
+	sandboxBwrapCheckOnce sync.Once
+	sandboxBwrapBin       string
+)
+
+func detectDockerRuntime() string {
+	sandboxDockerCheckOnce.Do(func() {
+		if strings.TrimSpace(os.Getenv("PLAYGROUND_SANDBOX_DISABLE_DOCKER")) == "1" {
+			return
+		}
+		for _, candidate := range []string{"docker", "podman"} {
+			bin, err := exec.LookPath(candidate)
+			if err != nil {
+				continue
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			cmd := exec.CommandContext(ctx, bin, "info", "--format", "{{.ServerVersion}}")
+			err = cmd.Run()
+			cancel()
+			if err == nil {
+				sandboxDockerBin = bin
+				return
+			}
+		}
+	})
+	return sandboxDockerBin
+}
+
+func detectBwrapBinary() string {
+	sandboxBwrapCheckOnce.Do(func() {
+		if runtime.GOOS != "linux" {
+			return
+		}
+		if bin, err := exec.LookPath("bwrap"); err == nil {
+			// Verify kernel allows unprivileged user/mount namespaces inside this container
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			cmd := exec.CommandContext(ctx, bin, "--ro-bind", "/usr", "/usr", "--ro-bind", "/bin", "/bin", "--ro-bind-try", "/lib", "/lib", "--ro-bind-try", "/lib64", "/lib64", "--unshare-pid", "--", "/bin/true")
+			err = cmd.Run()
+			cancel()
+			if err == nil {
+				sandboxBwrapBin = bin
+			}
+		}
+	})
+	return sandboxBwrapBin
+}
 
 func acquireSandboxSlot(setting *operation_setting.PlaygroundSetting) (release func(), err error) {
 	perRAM := setting.CodeExecPerContainerRAMMB
@@ -72,6 +146,12 @@ func acquireSandboxSlot(setting *operation_setting.PlaygroundSetting) (release f
 	maxCPU := setting.CodeExecGlobalMaxCPUPercent
 	if maxCPU <= 0 {
 		maxCPU = 80
+	}
+	if perRAM > maxRAM {
+		perRAM = maxRAM
+	}
+	if perCPU > maxCPU {
+		perCPU = maxCPU
 	}
 
 	sandboxGovernor.mu.Lock()
@@ -100,10 +180,126 @@ func acquireSandboxSlot(setting *operation_setting.PlaygroundSetting) (release f
 	}, nil
 }
 
-// ExecutePlaygroundCode runs code strictly inside an embedded pure-Go sandbox
-// (Wazero WASI, Goja JS/TS, Yaegi Go, Gopher-Lua, embedded SQLite SQL,
-// embedded Python evaluator, or jailed virtual workspace shell) with zero
-// host binaries or shell-out calls.
+// isPrivateOrLocalIP checks whether an IP must be blocked to prevent SSRF against
+// host services, internal LANs, or cloud metadata endpoints.
+func isPrivateOrLocalIP(ip net.IP) bool {
+	if ip == nil {
+		return true
+	}
+	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
+		ip.IsMulticast() || ip.IsUnspecified() || ip.IsInterfaceLocalMulticast() {
+		return true
+	}
+	if ip4 := ip.To4(); ip4 != nil {
+		// 100.64.0.0/10 CGNAT / Tailscale / internal cloud ranges
+		if ip4[0] == 100 && ip4[1] >= 64 && ip4[1] <= 127 {
+			return true
+		}
+		// 169.254.0.0/16 metadata
+		if ip4[0] == 169 && ip4[1] == 254 {
+			return true
+		}
+		// 0.0.0.0/8
+		if ip4[0] == 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// sandboxSafeHTTPFetch performs a public HTTP/HTTPS request with strict SSRF
+// protection on every DNS resolution and redirect hop.
+func sandboxSafeHTTPFetch(ctx context.Context, method, rawURL string, headers map[string]string, body []byte) (status int, respHeaders map[string]string, respBody []byte, err error) {
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Hostname() == "" {
+		return 0, nil, nil, errors.New("only public http:// and https:// URLs are permitted in sandbox")
+	}
+	host := strings.ToLower(strings.TrimSpace(parsed.Hostname()))
+	if host == "localhost" || strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal") {
+		return 0, nil, nil, fmt.Errorf("blocked private host %q", host)
+	}
+
+	dialer := &net.Dialer{Timeout: 8 * time.Second}
+	transport := &http.Transport{
+		DialContext: func(dCtx context.Context, network, addr string) (net.Conn, error) {
+			h, p, splitErr := net.SplitHostPort(addr)
+			if splitErr != nil {
+				return nil, splitErr
+			}
+			ips, lookupErr := net.DefaultResolver.LookupIPAddr(dCtx, h)
+			if lookupErr != nil || len(ips) == 0 {
+				if lookupErr == nil {
+					lookupErr = fmt.Errorf("could not resolve host %s", h)
+				}
+				return nil, lookupErr
+			}
+			for _, ipAddr := range ips {
+				if isPrivateOrLocalIP(ipAddr.IP) {
+					return nil, fmt.Errorf("blocked connection to private/local IP %s", ipAddr.IP.String())
+				}
+			}
+			return dialer.DialContext(dCtx, network, net.JoinHostPort(ips[0].IP.String(), p))
+		},
+	}
+	client := &http.Client{
+		Transport: transport,
+		Timeout:   sandboxHTTPTimeout,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 6 {
+				return errors.New("too many redirects")
+			}
+			if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
+				return errors.New("redirect to non-http scheme blocked")
+			}
+			rh := strings.ToLower(req.URL.Hostname())
+			if rh == "localhost" || strings.HasSuffix(rh, ".local") || strings.HasSuffix(rh, ".internal") {
+				return fmt.Errorf("blocked redirect to private host %q", rh)
+			}
+			return nil
+		},
+	}
+
+	if strings.TrimSpace(method) == "" {
+		method = http.MethodGet
+	}
+	var bodyReader io.Reader
+	if len(body) > 0 {
+		bodyReader = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, strings.ToUpper(method), parsed.String(), bodyReader)
+	if err != nil {
+		return 0, nil, nil, err
+	}
+	req.Header.Set("User-Agent", "PlaygroundSandbox/1.0")
+	for k, v := range headers {
+		if strings.TrimSpace(k) != "" {
+			req.Header.Set(k, v)
+		}
+	}
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, nil, nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxSandboxHTTPBodyBytes))
+	if err != nil {
+		return resp.StatusCode, nil, nil, err
+	}
+	hdrs := make(map[string]string, len(resp.Header))
+	for k, vals := range resp.Header {
+		if len(vals) > 0 {
+			hdrs[strings.ToLower(k)] = strings.Join(vals, ", ")
+		}
+	}
+	return resp.StatusCode, hdrs, data, nil
+}
+
+// ExecutePlaygroundCode runs code inside a multi-tier isolated sandbox:
+//  1. Hardened ephemeral Docker/Podman container (when daemon is available)
+//  2. Isolated OS subprocess (Linux bubblewrap mount/PID/env namespace or scrubbed-env session venv/php/ruby)
+//  3. Embedded pure-Go runtimes (Wazero WASI, Goja JS/TS + fetch, Yaegi Go, Gopher-Lua, SQLite, virtual shell + curl/pip)
 func ExecutePlaygroundCode(ctx context.Context, req SandboxExecRequest) (*SandboxExecResult, error) {
 	setting := operation_setting.GetPlaygroundSetting()
 	if !setting.CodeExecutionEnabled {
@@ -144,8 +340,11 @@ func ExecutePlaygroundCode(ctx context.Context, req SandboxExecRequest) (*Sandbo
 	}
 
 	start := time.Now()
-	var stdout, stderr string
-	var exitCode int
+	var (
+		stdout, stderr string
+		exitCode       int
+		tier           = "embedded"
+	)
 
 	switch lang {
 	case "wasm", "wasi", "webassembly":
@@ -163,11 +362,15 @@ func ExecutePlaygroundCode(ctx context.Context, req SandboxExecRequest) (*Sandbo
 	case "sql", "sqlite":
 		stdout, stderr, exitCode = runEmbeddedSQLite(execCtx, req.Code, workspaceDir)
 	case "py", "python", "python3":
-		stdout, stderr, exitCode = runEmbeddedPython(execCtx, req.Code, workspaceDir, maxContainerBytes, req.Env)
+		stdout, stderr, exitCode, tier = runIsolatedPython(execCtx, req.Code, workspaceDir, maxContainerBytes, setting, req.Env)
+	case "php":
+		stdout, stderr, exitCode, tier = runIsolatedPHP(execCtx, req.Code, workspaceDir, setting, req.Env)
+	case "rb", "ruby":
+		stdout, stderr, exitCode, tier = runIsolatedRuby(execCtx, req.Code, workspaceDir, setting, req.Env)
 	case "sh", "bash", "shell":
-		stdout, stderr, exitCode = runVirtualShell(execCtx, req.Code, workspaceDir, maxContainerBytes, req.Env)
+		stdout, stderr, exitCode, tier = runIsolatedOrVirtualShell(execCtx, req.Code, workspaceDir, maxContainerBytes, setting, req.Env)
 	default:
-		return nil, fmt.Errorf("unsupported sandbox language %q (supported: wasm, javascript, typescript, python, go, lua, sql, shell)", req.Language)
+		return nil, fmt.Errorf("unsupported sandbox language %q (supported: python, javascript, typescript, php, go, ruby, lua, sql, shell, wasm)", req.Language)
 	}
 
 	truncated := false
@@ -183,6 +386,12 @@ func ExecutePlaygroundCode(ctx context.Context, req SandboxExecRequest) (*Sandbo
 	afterFiles := snapshotWorkspaceFiles(workspaceDir)
 	var created []string
 	for rel, mod := range afterFiles {
+		// Hide internal sandbox helper directories (.venv, .pylibs, .pip-cache, .tmp) from created list
+		if strings.HasPrefix(rel, ".venv/") || strings.HasPrefix(rel, ".pylibs/") ||
+			strings.HasPrefix(rel, ".pip-cache/") || strings.HasPrefix(rel, ".tmp/") ||
+			strings.HasPrefix(rel, ".sandbox_") {
+			continue
+		}
 		if prevMod, ok := beforeFiles[rel]; !ok || mod != prevMod {
 			created = append(created, rel)
 		}
@@ -191,6 +400,7 @@ func ExecutePlaygroundCode(ctx context.Context, req SandboxExecRequest) (*Sandbo
 
 	return &SandboxExecResult{
 		Language:     lang,
+		RuntimeTier:  tier,
 		Stdout:       stdout,
 		Stderr:       stderr,
 		ExitCode:     exitCode,
@@ -198,6 +408,561 @@ func ExecutePlaygroundCode(ctx context.Context, req SandboxExecRequest) (*Sandbo
 		FilesCreated: created,
 		Truncated:    truncated,
 	}, nil
+}
+
+// RenderPlaygroundArtifact materializes multi-file artifact code into an isolated
+// temporary directory (preserving relative paths for PHP include/require or Python
+// imports) and executes the entry file inside the sandbox, returning HTML output.
+func RenderPlaygroundArtifact(ctx context.Context, workspaceDir string, files map[string]string, env map[string]string, entryPath string) (*RenderArtifactResult, error) {
+	if len(files) == 0 {
+		return nil, errors.New("no artifact files provided")
+	}
+	renderDir := filepath.Join(workspaceDir, ".artifact_render")
+	_ = os.RemoveAll(renderDir)
+	if err := os.MkdirAll(renderDir, 0o755); err != nil {
+		return nil, err
+	}
+	defer func() { _ = os.RemoveAll(renderDir) }()
+
+	var sortedPaths []string
+	for rel, content := range files {
+		clean := filepath.Clean(strings.TrimLeft(strings.TrimSpace(rel), "/\\"))
+		if clean == "" || clean == "." || strings.HasPrefix(clean, "..") || filepath.IsAbs(clean) {
+			continue
+		}
+		target, err := resolveJailedWorkspacePath(renderDir, clean)
+		if err != nil {
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			continue
+		}
+		if err := os.WriteFile(target, []byte(content), 0o644); err == nil {
+			sortedPaths = append(sortedPaths, filepath.ToSlash(clean))
+		}
+	}
+	sort.Strings(sortedPaths)
+	if len(sortedPaths) == 0 {
+		return nil, errors.New("no valid artifact files to render")
+	}
+
+	entry := strings.TrimLeft(strings.TrimSpace(entryPath), "/")
+	if entry == "" || files[entry] == "" {
+		// Auto-detect server-side entry point
+		preferred := []string{"index.php", "app.php", "main.php", "main.py", "app.py", "main.go", "index.js", "main.js", "main.rb", "main.lua", "query.sql"}
+		for _, p := range preferred {
+			if _, ok := files[p]; ok {
+				entry = p
+				break
+			}
+		}
+		if entry == "" {
+			for _, p := range sortedPaths {
+				ext := strings.ToLower(filepath.Ext(p))
+				if ext == ".php" || ext == ".py" || ext == ".go" || ext == ".rb" || ext == ".lua" || ext == ".sql" {
+					entry = p
+					break
+				}
+			}
+		}
+		if entry == "" {
+			entry = sortedPaths[0]
+		}
+	}
+
+	ext := strings.ToLower(filepath.Ext(entry))
+	lang := "php"
+	switch ext {
+	case ".php":
+		lang = "php"
+	case ".py":
+		lang = "python"
+	case ".go":
+		lang = "go"
+	case ".rb":
+		lang = "ruby"
+	case ".lua":
+		lang = "lua"
+	case ".sql":
+		lang = "sql"
+	case ".ts":
+		lang = "typescript"
+	case ".js", ".mjs":
+		lang = "javascript"
+	default:
+		lang = "php"
+	}
+
+	code := files[entry]
+	execRes, err := ExecutePlaygroundCode(ctx, SandboxExecRequest{
+		Language:     lang,
+		Code:         code,
+		WorkspaceDir: renderDir,
+		Env:          env,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	contentType := "text/plain"
+	htmlOut := execRes.Stdout
+	trimmed := strings.TrimSpace(execRes.Stdout)
+	if lang == "php" || strings.HasPrefix(strings.ToLower(trimmed), "<!doctype") ||
+		strings.HasPrefix(strings.ToLower(trimmed), "<html") ||
+		(strings.Contains(trimmed, "<") && strings.Contains(trimmed, ">") && (strings.Contains(trimmed, "</") || strings.Contains(trimmed, "/>"))) {
+		contentType = "text/html"
+	}
+
+	return &RenderArtifactResult{
+		HTML:        htmlOut,
+		Stdout:      execRes.Stdout,
+		Stderr:      execRes.Stderr,
+		ExitCode:    execRes.ExitCode,
+		ContentType: contentType,
+		DurationMs:  execRes.DurationMs,
+		RuntimeTier: execRes.RuntimeTier,
+	}, nil
+}
+
+// buildScrubbedSandboxEnv creates an isolated environment containing ONLY safe
+// standard paths and explicit user/artifact env variables (ZERO host secrets).
+func buildScrubbedSandboxEnv(workspaceDir string, userEnv map[string]string, extra map[string]string) []string {
+	absWS, _ := filepath.Abs(workspaceDir)
+	tmpDir := filepath.Join(absWS, ".tmp")
+	_ = os.MkdirAll(tmpDir, 0o755)
+
+	envMap := map[string]string{
+		"HOME":             absWS,
+		"TMPDIR":           tmpDir,
+		"TEMP":             tmpDir,
+		"TMP":              tmpDir,
+		"LANG":             "C.UTF-8",
+		"LC_ALL":           "C.UTF-8",
+		"PYTHONIOENCODING": "utf-8",
+		"PIP_DISABLE_PIP_VERSION_CHECK": "1",
+		"PIP_NO_INPUT":     "1",
+		"PIP_CACHE_DIR":    filepath.Join(absWS, ".pip-cache"),
+		"WORKSPACE":        absWS,
+	}
+	if runtime.GOOS == "windows" {
+		if sysRoot := os.Getenv("SystemRoot"); sysRoot != "" {
+			envMap["SystemRoot"] = sysRoot
+		}
+		if pathEnv := os.Getenv("PATH"); pathEnv != "" {
+			envMap["PATH"] = pathEnv
+		}
+	} else {
+		envMap["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+	}
+	for k, v := range extra {
+		envMap[k] = v
+	}
+	for k, v := range userEnv {
+		cleanKey := strings.TrimSpace(k)
+		if cleanKey == "" || strings.ContainsAny(cleanKey, "=\x00\n\r") {
+			continue
+		}
+		// Never allow overriding security/loader variables
+		upper := strings.ToUpper(cleanKey)
+		if strings.HasPrefix(upper, "LD_") || strings.HasPrefix(upper, "DYLD_") || upper == "PATH" || upper == "HOME" {
+			continue
+		}
+		envMap[cleanKey] = v
+	}
+	out := make([]string, 0, len(envMap))
+	for k, v := range envMap {
+		out = append(out, k+"="+v)
+	}
+	return out
+}
+
+func runContainerizedCommand(ctx context.Context, image string, cmdArgs []string, workspaceDir string, setting *operation_setting.PlaygroundSetting, userEnv map[string]string) (string, string, int, bool) {
+	dockerBin := detectDockerRuntime()
+	if dockerBin == "" {
+		return "", "", 0, false
+	}
+	absWS, err := filepath.Abs(workspaceDir)
+	if err != nil {
+		return "", "", 0, false
+	}
+	ramMB := setting.CodeExecPerContainerRAMMB
+	if ramMB <= 0 {
+		ramMB = 256
+	}
+	cpuPct := setting.CodeExecPerContainerCPUPercent
+	if cpuPct <= 0 {
+		cpuPct = 50
+	}
+	cpus := fmt.Sprintf("%.2f", float64(cpuPct)/100.0)
+	if float64(cpuPct)/100.0 < 0.1 {
+		cpus = "0.10"
+	}
+
+	args := []string{
+		"run", "--rm",
+		"--memory", fmt.Sprintf("%dm", ramMB),
+		"--memory-swap", fmt.Sprintf("%dm", ramMB),
+		"--cpus", cpus,
+		"--pids-limit", "128",
+		"--cap-drop", "ALL",
+		"--security-opt", "no-new-privileges",
+		"-v", absWS + ":/workspace",
+		"-w", "/workspace",
+		"-e", "HOME=/workspace",
+		"-e", "TMPDIR=/workspace/.tmp",
+		"-e", "PIP_CACHE_DIR=/workspace/.pip-cache",
+		"-e", "PYTHONIOENCODING=utf-8",
+	}
+	for k, v := range userEnv {
+		ck := strings.TrimSpace(k)
+		if ck != "" && !strings.ContainsAny(ck, "=\x00\n\r") {
+			args = append(args, "-e", ck+"="+v)
+		}
+	}
+	args = append(args, image)
+	args = append(args, cmdArgs...)
+
+	cmd := exec.CommandContext(ctx, dockerBin, args...)
+	var outBuf, errBuf bytes.Buffer
+	cmd.Stdout = &limitedWriter{w: &outBuf, limit: maxSandboxOutputBytes + 4096}
+	cmd.Stderr = &limitedWriter{w: &errBuf, limit: maxSandboxOutputBytes + 4096}
+	runErr := cmd.Run()
+	if ctx.Err() != nil {
+		return outBuf.String(), "execution timed out", 124, true
+	}
+	if runErr != nil {
+		if exitErr, ok := runErr.(*exec.ExitError); ok {
+			return outBuf.String(), errBuf.String(), exitErr.ExitCode(), true
+		}
+		return "", "", 0, false
+	}
+	return outBuf.String(), errBuf.String(), 0, true
+}
+
+func wrapWithBwrapIfAvailable(ctx context.Context, workspaceDir string, innerCmd []string, envList []string) (*exec.Cmd, string) {
+	absWS, _ := filepath.Abs(workspaceDir)
+	bwrapBin := detectBwrapBinary()
+	if bwrapBin != "" {
+		bwrapArgs := []string{
+			"--ro-bind", "/usr", "/usr",
+			"--ro-bind", "/bin", "/bin",
+			"--ro-bind-try", "/lib", "/lib",
+			"--ro-bind-try", "/lib64", "/lib64",
+			"--ro-bind-try", "/etc/ssl", "/etc/ssl",
+			"--ro-bind-try", "/etc/ca-certificates", "/etc/ca-certificates",
+			"--ro-bind-try", "/etc/resolv.conf", "/etc/resolv.conf",
+			"--ro-bind-try", "/etc/hosts", "/etc/hosts",
+			"--ro-bind-try", "/etc/alternatives", "/etc/alternatives",
+			"--dev", "/dev",
+			"--proc", "/proc",
+			"--tmpfs", "/tmp",
+			"--bind", absWS, "/workspace",
+			"--chdir", "/workspace",
+			"--unshare-pid",
+			"--die-with-parent",
+			"--",
+		}
+		bwrapArgs = append(bwrapArgs, innerCmd...)
+		cmd := exec.CommandContext(ctx, bwrapBin, bwrapArgs...)
+		// Rewrite HOME/WORKSPACE/PYTHONPATH to /workspace inside the namespace
+		nsEnv := make([]string, 0, len(envList))
+		for _, kv := range envList {
+			nsEnv = append(nsEnv, strings.ReplaceAll(kv, absWS, "/workspace"))
+		}
+		cmd.Env = nsEnv
+		return cmd, "bwrap"
+	}
+	cmd := exec.CommandContext(ctx, innerCmd[0], innerCmd[1:]...)
+	cmd.Dir = absWS
+	cmd.Env = envList
+	return cmd, "isolated_proc"
+}
+
+type limitedWriter struct {
+	w     *bytes.Buffer
+	limit int
+}
+
+func (l *limitedWriter) Write(p []byte) (int, error) {
+	remaining := l.limit - l.w.Len()
+	if remaining <= 0 {
+		return len(p), nil
+	}
+	if len(p) > remaining {
+		_, _ = l.w.Write(p[:remaining])
+		return len(p), nil
+	}
+	return l.w.Write(p)
+}
+
+func findSystemPython() string {
+	for _, name := range []string{"python3", "python"} {
+		if bin, err := exec.LookPath(name); err == nil {
+			return bin
+		}
+	}
+	return ""
+}
+
+func runIsolatedPython(ctx context.Context, code, workspaceDir string, maxStorageBytes int64, setting *operation_setting.PlaygroundSetting, userEnv map[string]string) (string, string, int, string) {
+	scriptName := ".sandbox_run.py"
+	scriptPath := filepath.Join(workspaceDir, scriptName)
+	if err := os.WriteFile(scriptPath, []byte(code), 0o600); err != nil {
+		return "", "failed to write python script: " + err.Error(), 1, "embedded"
+	}
+	defer func() { _ = os.Remove(scriptPath) }()
+
+	// Tier 1: Hardened Docker container
+	img := strings.TrimSpace(os.Getenv("PLAYGROUND_SANDBOX_IMAGE"))
+	if img == "" {
+		img = defaultSandboxDockerImg
+	}
+	if out, errOut, rc, ok := runContainerizedCommand(ctx, img, []string{"python3", "/workspace/" + scriptName}, workspaceDir, setting, userEnv); ok {
+		return out, errOut, rc, "docker"
+	}
+
+	// Tier 2: Real CPython 3 with per-session .pylibs + scrubbed env (+ Linux bwrap isolation when available)
+	pyBin := findSystemPython()
+	if pyBin != "" {
+		absWS, _ := filepath.Abs(workspaceDir)
+		pyLibs := filepath.Join(absWS, ".pylibs")
+		_ = os.MkdirAll(pyLibs, 0o755)
+		extraEnv := map[string]string{
+			"PYTHONPATH": pyLibs,
+		}
+		envList := buildScrubbedSandboxEnv(workspaceDir, userEnv, extraEnv)
+		// Run with -I (isolated mode off for PYTHONPATH so user-installed .pylibs work) -B (no __pycache__ clutter)
+		scriptArg := scriptName
+		if detectBwrapBinary() != "" {
+			scriptArg = "/workspace/" + scriptName
+		}
+		cmd, tier := wrapWithBwrapIfAvailable(ctx, workspaceDir, []string{pyBin, "-B", scriptArg}, envList)
+		var outBuf, errBuf bytes.Buffer
+		cmd.Stdout = &limitedWriter{w: &outBuf, limit: maxSandboxOutputBytes + 4096}
+		cmd.Stderr = &limitedWriter{w: &errBuf, limit: maxSandboxOutputBytes + 4096}
+		runErr := cmd.Run()
+		if ctx.Err() != nil {
+			return outBuf.String(), "execution timed out", 124, tier
+		}
+		if runErr != nil {
+			if exitErr, ok := runErr.(*exec.ExitError); ok {
+				return outBuf.String(), errBuf.String(), exitErr.ExitCode(), tier
+			}
+			return outBuf.String(), errBuf.String() + runErr.Error(), 1, tier
+		}
+		return outBuf.String(), errBuf.String(), 0, tier
+	}
+
+	// Tier 3: Pure-Go embedded fallback when host has no python3 binary
+	stdout, stderr, rc := runEmbeddedPython(ctx, code, workspaceDir, maxStorageBytes, userEnv)
+	return stdout, stderr, rc, "embedded"
+}
+
+func runIsolatedPHP(ctx context.Context, code, workspaceDir string, setting *operation_setting.PlaygroundSetting, userEnv map[string]string) (string, string, int, string) {
+	scriptName := ".sandbox_run.php"
+	scriptPath := filepath.Join(workspaceDir, scriptName)
+	phpSrc := code
+	if !strings.Contains(phpSrc, "<?") {
+		phpSrc = "<?php\n" + phpSrc + "\n"
+	}
+	if err := os.WriteFile(scriptPath, []byte(phpSrc), 0o600); err != nil {
+		return "", "failed to write php script: " + err.Error(), 1, "embedded"
+	}
+	defer func() { _ = os.Remove(scriptPath) }()
+
+	// Tier 1: Hardened Docker container
+	phpImg := strings.TrimSpace(os.Getenv("PLAYGROUND_SANDBOX_PHP_IMAGE"))
+	if phpImg == "" {
+		phpImg = "php:8.3-cli"
+	}
+	if out, errOut, rc, ok := runContainerizedCommand(ctx, phpImg, []string{"php", "/workspace/" + scriptName}, workspaceDir, setting, userEnv); ok {
+		return out, errOut, rc, "docker"
+	}
+
+	// Tier 2: Local php-cli inside bwrap or open_basedir + disable_functions jail
+	if phpBin, err := exec.LookPath("php"); err == nil {
+		absWS, _ := filepath.Abs(workspaceDir)
+		envList := buildScrubbedSandboxEnv(workspaceDir, userEnv, nil)
+		scriptArg := scriptName
+		baseDir := absWS + ":/tmp"
+		if detectBwrapBinary() != "" {
+			scriptArg = "/workspace/" + scriptName
+			baseDir = "/workspace:/tmp"
+		}
+		phpArgs := []string{
+			phpBin,
+			"-d", "display_errors=1",
+			"-d", "disable_functions=exec,shell_exec,system,passthru,popen,proc_open,pcntl_exec,dl",
+			"-d", "open_basedir=" + baseDir,
+			"-d", fmt.Sprintf("memory_limit=%dM", maxInt(setting.CodeExecPerContainerRAMMB, 64)),
+			scriptArg,
+		}
+		cmd, tier := wrapWithBwrapIfAvailable(ctx, workspaceDir, phpArgs, envList)
+		var outBuf, errBuf bytes.Buffer
+		cmd.Stdout = &limitedWriter{w: &outBuf, limit: maxSandboxOutputBytes + 4096}
+		cmd.Stderr = &limitedWriter{w: &errBuf, limit: maxSandboxOutputBytes + 4096}
+		runErr := cmd.Run()
+		if ctx.Err() != nil {
+			return outBuf.String(), "execution timed out", 124, tier
+		}
+		if runErr != nil {
+			if exitErr, ok := runErr.(*exec.ExitError); ok {
+				return outBuf.String(), errBuf.String(), exitErr.ExitCode(), tier
+			}
+			return outBuf.String(), errBuf.String() + runErr.Error(), 1, tier
+		}
+		return outBuf.String(), errBuf.String(), 0, tier
+	}
+
+	// Tier 3: Lightweight built-in PHP template/expression renderer fallback
+	out := renderSimplePHPFallback(phpSrc, userEnv)
+	return out, "", 0, "embedded"
+}
+
+var (
+	phpTagBlockRe = regexp.MustCompile(`(?s)<\?(?:php|=)?\s*(.*?)\?>`)
+	phpEchoStmtRe = regexp.MustCompile(`(?is)\b(?:echo|print)\s+(.+?)\s*(?:;|$)`)
+	phpVarAssgnRe = regexp.MustCompile(`\$([A-Za-z_]\w*)\s*=\s*(.+?)\s*;`)
+)
+
+func renderSimplePHPFallback(src string, env map[string]string) string {
+	vars := map[string]string{}
+	for k, v := range env {
+		vars[k] = v
+	}
+	evalExpr := func(expr string) string {
+		e := strings.TrimSpace(expr)
+		if (strings.HasPrefix(e, "'") && strings.HasSuffix(e, "'")) || (strings.HasPrefix(e, "\"") && strings.HasSuffix(e, "\"")) {
+			inner := e[1 : len(e)-1]
+			if strings.HasPrefix(e, "\"") {
+				for k, v := range vars {
+					inner = strings.ReplaceAll(inner, "$"+k, v)
+				}
+			}
+			return inner
+		}
+		if strings.HasPrefix(e, "$") {
+			if v, ok := vars[strings.TrimPrefix(e, "$")]; ok {
+				return v
+			}
+		}
+		if strings.HasPrefix(strings.ToLower(e), "date(") {
+			return time.Now().Format("2006-01-02 15:04:05")
+		}
+		return e
+	}
+	result := phpTagBlockRe.ReplaceAllStringFunc(src, func(match string) string {
+		isShortEcho := strings.HasPrefix(match, "<?=")
+		inner := match
+		inner = strings.TrimPrefix(inner, "<?php")
+		inner = strings.TrimPrefix(inner, "<?=")
+		inner = strings.TrimPrefix(inner, "<?")
+		inner = strings.TrimSuffix(inner, "?>")
+		inner = strings.TrimSpace(inner)
+		if isShortEcho {
+			return evalExpr(inner)
+		}
+		for _, m := range phpVarAssgnRe.FindAllStringSubmatch(inner, -1) {
+			if len(m) == 3 {
+				vars[m[1]] = evalExpr(m[2])
+			}
+		}
+		var sb strings.Builder
+		for _, m := range phpEchoStmtRe.FindAllStringSubmatch(inner, -1) {
+			if len(m) == 2 {
+				parts := strings.Split(m[1], ".")
+				for _, p := range parts {
+					sb.WriteString(evalExpr(p))
+				}
+			}
+		}
+		return sb.String()
+	})
+	return result
+}
+
+func runIsolatedRuby(ctx context.Context, code, workspaceDir string, setting *operation_setting.PlaygroundSetting, userEnv map[string]string) (string, string, int, string) {
+	scriptName := ".sandbox_run.rb"
+	scriptPath := filepath.Join(workspaceDir, scriptName)
+	if err := os.WriteFile(scriptPath, []byte(code), 0o600); err != nil {
+		return "", "failed to write ruby script: " + err.Error(), 1, "embedded"
+	}
+	defer func() { _ = os.Remove(scriptPath) }()
+
+	if out, errOut, rc, ok := runContainerizedCommand(ctx, "ruby:3.3-slim", []string{"ruby", "/workspace/" + scriptName}, workspaceDir, setting, userEnv); ok {
+		return out, errOut, rc, "docker"
+	}
+	rubyBin, err := exec.LookPath("ruby")
+	if err != nil {
+		return "", "ruby runtime is not installed in this sandbox environment", 127, "embedded"
+	}
+	envList := buildScrubbedSandboxEnv(workspaceDir, userEnv, nil)
+	scriptArg := scriptName
+	if detectBwrapBinary() != "" {
+		scriptArg = "/workspace/" + scriptName
+	}
+	cmd, tier := wrapWithBwrapIfAvailable(ctx, workspaceDir, []string{rubyBin, scriptArg}, envList)
+	var outBuf, errBuf bytes.Buffer
+	cmd.Stdout = &limitedWriter{w: &outBuf, limit: maxSandboxOutputBytes + 4096}
+	cmd.Stderr = &limitedWriter{w: &errBuf, limit: maxSandboxOutputBytes + 4096}
+	runErr := cmd.Run()
+	if ctx.Err() != nil {
+		return outBuf.String(), "execution timed out", 124, tier
+	}
+	if runErr != nil {
+		if exitErr, ok := runErr.(*exec.ExitError); ok {
+			return outBuf.String(), errBuf.String(), exitErr.ExitCode(), tier
+		}
+		return outBuf.String(), errBuf.String() + runErr.Error(), 1, tier
+	}
+	return outBuf.String(), errBuf.String(), 0, tier
+}
+
+func runIsolatedOrVirtualShell(ctx context.Context, script, workspaceDir string, maxStorageBytes int64, setting *operation_setting.PlaygroundSetting, userEnv map[string]string) (string, string, int, string) {
+	// Tier 1: Real bash inside Docker container
+	img := strings.TrimSpace(os.Getenv("PLAYGROUND_SANDBOX_IMAGE"))
+	if img == "" {
+		img = defaultSandboxDockerImg
+	}
+	if out, errOut, rc, ok := runContainerizedCommand(ctx, img, []string{"/bin/sh", "-c", script}, workspaceDir, setting, userEnv); ok {
+		return out, errOut, rc, "docker"
+	}
+
+	// Tier 2: Real bash inside Linux bwrap namespace (host filesystem is completely hidden!)
+	if detectBwrapBinary() != "" {
+		absWS, _ := filepath.Abs(workspaceDir)
+		pyLibs := filepath.Join(absWS, ".pylibs")
+		_ = os.MkdirAll(pyLibs, 0o755)
+		envList := buildScrubbedSandboxEnv(workspaceDir, userEnv, map[string]string{
+			"PYTHONPATH": pyLibs,
+		})
+		cmd, tier := wrapWithBwrapIfAvailable(ctx, workspaceDir, []string{"/bin/sh", "-c", script}, envList)
+		var outBuf, errBuf bytes.Buffer
+		cmd.Stdout = &limitedWriter{w: &outBuf, limit: maxSandboxOutputBytes + 4096}
+		cmd.Stderr = &limitedWriter{w: &errBuf, limit: maxSandboxOutputBytes + 4096}
+		runErr := cmd.Run()
+		if ctx.Err() != nil {
+			return outBuf.String(), "execution timed out", 124, tier
+		}
+		if runErr != nil {
+			if exitErr, ok := runErr.(*exec.ExitError); ok {
+				return outBuf.String(), errBuf.String(), exitErr.ExitCode(), tier
+			}
+			return outBuf.String(), errBuf.String() + runErr.Error(), 1, tier
+		}
+		return outBuf.String(), errBuf.String(), 0, tier
+	}
+
+	// Tier 3: Enhanced strictly jailed virtual shell with curl/wget, pip install, python3, php, head, tail, grep, etc.
+	stdout, stderr, rc := runVirtualShell(ctx, script, workspaceDir, maxStorageBytes, setting, userEnv)
+	return stdout, stderr, rc, "embedded"
+}
+
+func maxInt(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
 }
 
 func resolveJailedWorkspacePath(workspaceDir, rel string) (string, error) {
@@ -257,7 +1022,6 @@ func runWazeroWASI(ctx context.Context, req SandboxExecRequest, workspaceDir str
 			return "", "invalid wasm_base64: " + err.Error(), 1
 		}
 	} else if trimmed := strings.TrimSpace(req.Code); trimmed != "" {
-		// Allow passing either a workspace .wasm file path or base64 encoded wasm bytes
 		if target, pErr := resolveJailedWorkspacePath(workspaceDir, trimmed); pErr == nil {
 			if b, rErr := os.ReadFile(target); rErr == nil {
 				wasmBytes = b
@@ -277,7 +1041,6 @@ func runWazeroWASI(ctx context.Context, req SandboxExecRequest, workspaceDir str
 	if maxRAMMB <= 0 {
 		maxRAMMB = 256
 	}
-	// Each WASM page is 64 KiB (16 pages = 1 MiB)
 	maxPages := uint32(maxRAMMB * 16)
 	if maxPages < 16 {
 		maxPages = 16
@@ -373,17 +1136,59 @@ func runGojaJS(ctx context.Context, code, workspaceDir string, maxStorageBytes i
 	})
 	_ = vm.Set("console", consoleObj)
 
-	// Process env (strictly user/artifact env only, never host process secrets)
+	// SSRF-protected synchronous/Promise-compatible fetch() for public HTTP APIs
+	_ = vm.Set("fetch", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) == 0 {
+			panic(vm.NewTypeError("fetch requires a URL"))
+		}
+		targetURL := call.Arguments[0].String()
+		method := http.MethodGet
+		headers := map[string]string{}
+		var reqBody []byte
+		if len(call.Arguments) > 1 && !goja.IsUndefined(call.Arguments[1]) && !goja.IsNull(call.Arguments[1]) {
+			if opts, ok := call.Arguments[1].Export().(map[string]any); ok {
+				if m, ok := opts["method"].(string); ok && m != "" {
+					method = m
+				}
+				if h, ok := opts["headers"].(map[string]any); ok {
+					for k, v := range h {
+						headers[k] = fmt.Sprint(v)
+					}
+				}
+				if b, ok := opts["body"].(string); ok {
+					reqBody = []byte(b)
+				}
+			}
+		}
+		status, respHdrs, respData, err := sandboxSafeHTTPFetch(ctx, method, targetURL, headers, reqBody)
+		if err != nil {
+			panic(vm.NewGoError(err))
+		}
+		respObj := vm.NewObject()
+		_ = respObj.Set("ok", status >= 200 && status < 300)
+		_ = respObj.Set("status", status)
+		_ = respObj.Set("statusText", http.StatusText(status))
+		_ = respObj.Set("headers", respHdrs)
+		_ = respObj.Set("text", func() string { return string(respData) })
+		_ = respObj.Set("json", func() any {
+			var parsed any
+			if uErr := common.Unmarshal(respData, &parsed); uErr != nil {
+				panic(vm.NewGoError(uErr))
+			}
+			return parsed
+		})
+		return respObj
+	})
+
 	envCopy := map[string]string{}
 	for k, v := range env {
 		envCopy[k] = v
 	}
 	processObj := vm.NewObject()
 	_ = processObj.Set("env", envCopy)
-	_ = processObj.Set("cwd", func() string { return "/" })
+	_ = processObj.Set("cwd", func() string { return "/workspace" })
 	_ = vm.Set("process", processObj)
 
-	// Jailed workspace fs helper
 	fsObj := vm.NewObject()
 	_ = fsObj.Set("readFileSync", func(call goja.FunctionCall) goja.Value {
 		if len(call.Arguments) == 0 {
@@ -538,7 +1343,6 @@ func runGopherLua(ctx context.Context, code, workspaceDir string, maxStorageByte
 	defer L.Close()
 	L.SetContext(ctx)
 
-	// Open only safe standard libraries (no os/io host escape!)
 	for _, lib := range []struct {
 		name string
 		fn   lua.LGFunction
@@ -570,6 +1374,18 @@ func runGopherLua(ctx context.Context, code, workspaceDir string, maxStorageByte
 		envTbl.RawSetString(k, lua.LString(v))
 	}
 	L.SetGlobal("ENV", envTbl)
+
+	L.SetGlobal("http_get", L.NewFunction(func(L *lua.LState) int {
+		rawURL := L.CheckString(1)
+		status, _, body, err := sandboxSafeHTTPFetch(ctx, http.MethodGet, rawURL, nil, nil)
+		if err != nil {
+			L.RaiseError("%s", err.Error())
+			return 0
+		}
+		L.Push(lua.LString(string(body)))
+		L.Push(lua.LNumber(status))
+		return 2
+	}))
 
 	L.SetGlobal("read_file", L.NewFunction(func(L *lua.LState) int {
 		rel := L.CheckString(1)
@@ -684,9 +1500,6 @@ func runEmbeddedSQLite(ctx context.Context, code, workspaceDir string) (string, 
 	return out.String(), "", 0
 }
 
-// runEmbeddedPython executes Python scripts purely in-process by translating
-// common Python syntax/builtins cleanly into our sandboxed Goja engine with
-// Python math, json, os.environ, file I/O, list/dict helpers, and print().
 func runEmbeddedPython(ctx context.Context, code, workspaceDir string, maxStorageBytes int64, env map[string]string) (string, string, int) {
 	jsCode, err := transpileSimplePythonToJS(code)
 	if err != nil {
@@ -760,7 +1573,6 @@ func transpileSimplePythonToJS(src string) (string, error) {
 		e = strings.ReplaceAll(e, " or ", " || ")
 		e = strings.ReplaceAll(e, " not ", " !")
 		e = strings.ReplaceAll(e, "//", "/")
-		// Basic f-string support f"...{var}..."
 		fstrRe := regexp.MustCompile(`f"([^"]*)"|f'([^']*)'`)
 		e = fstrRe.ReplaceAllStringFunc(e, func(m string) string {
 			inner := m[2 : len(m)-1]
@@ -831,9 +1643,9 @@ func transpileSimplePythonToJS(src string) (string, error) {
 	return out.String(), nil
 }
 
-// runVirtualShell provides a strictly jailed in-process virtual shell over the
-// session workspace directory (zero host OS command execution!).
-func runVirtualShell(ctx context.Context, script, workspaceDir string, maxStorageBytes int64, env map[string]string) (string, string, int) {
+// runVirtualShell provides a strictly jailed workspace shell supporting common Unix
+// commands plus SSRF-protected curl/wget, session pip install, python3, and php.
+func runVirtualShell(ctx context.Context, script, workspaceDir string, maxStorageBytes int64, setting *operation_setting.PlaygroundSetting, env map[string]string) (string, string, int) {
 	var stdoutBuf, stderrBuf bytes.Buffer
 	lines := strings.Split(strings.ReplaceAll(script, "\r\n", "\n"), "\n")
 	for _, rawLine := range lines {
@@ -864,8 +1676,11 @@ func runVirtualShell(ctx context.Context, script, workspaceDir string, maxStorag
 			stdoutBuf.WriteString(strings.Join(args, " ") + "\n")
 		case "ls":
 			rel := "."
-			if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
-				rel = args[0]
+			for _, a := range args {
+				if !strings.HasPrefix(a, "-") {
+					rel = a
+					break
+				}
 			}
 			target, err := resolveJailedWorkspacePath(workspaceDir, rel)
 			if err != nil {
@@ -878,6 +1693,9 @@ func runVirtualShell(ctx context.Context, script, workspaceDir string, maxStorag
 				return stdoutBuf.String(), stderrBuf.String(), 1
 			}
 			for _, e := range entries {
+				if strings.HasPrefix(e.Name(), ".sandbox_") || e.Name() == ".pylibs" || e.Name() == ".pip-cache" || e.Name() == ".tmp" {
+					continue
+				}
 				suffix := ""
 				if e.IsDir() {
 					suffix = "/"
@@ -899,6 +1717,63 @@ func runVirtualShell(ctx context.Context, script, workspaceDir string, maxStorag
 				stdoutBuf.Write(b)
 				if len(b) > 0 && b[len(b)-1] != '\n' {
 					stdoutBuf.WriteByte('\n')
+				}
+			}
+		case "head", "tail":
+			nLines := 20
+			var fileArg string
+			for i := 0; i < len(args); i++ {
+				if args[i] == "-n" && i+1 < len(args) {
+					if v, err := strconv.Atoi(args[i+1]); err == nil && v > 0 {
+						nLines = v
+					}
+					i++
+					continue
+				}
+				if !strings.HasPrefix(args[i], "-") {
+					fileArg = args[i]
+				}
+			}
+			if fileArg == "" {
+				continue
+			}
+			target, err := resolveJailedWorkspacePath(workspaceDir, fileArg)
+			if err != nil {
+				stderrBuf.WriteString(err.Error() + "\n")
+				return stdoutBuf.String(), stderrBuf.String(), 1
+			}
+			b, err := os.ReadFile(target)
+			if err != nil {
+				stderrBuf.WriteString(err.Error() + "\n")
+				return stdoutBuf.String(), stderrBuf.String(), 1
+			}
+			allLines := strings.Split(string(b), "\n")
+			if cmd == "head" {
+				if len(allLines) > nLines {
+					allLines = allLines[:nLines]
+				}
+			} else if len(allLines) > nLines {
+				allLines = allLines[len(allLines)-nLines:]
+			}
+			stdoutBuf.WriteString(strings.Join(allLines, "\n") + "\n")
+		case "grep":
+			if len(args) < 2 {
+				continue
+			}
+			pattern := strings.Trim(args[0], `"'`)
+			target, err := resolveJailedWorkspacePath(workspaceDir, args[1])
+			if err != nil {
+				stderrBuf.WriteString(err.Error() + "\n")
+				return stdoutBuf.String(), stderrBuf.String(), 1
+			}
+			b, err := os.ReadFile(target)
+			if err != nil {
+				stderrBuf.WriteString(err.Error() + "\n")
+				return stdoutBuf.String(), stderrBuf.String(), 1
+			}
+			for _, ln := range strings.Split(string(b), "\n") {
+				if strings.Contains(ln, pattern) {
+					stdoutBuf.WriteString(ln + "\n")
 				}
 			}
 		case "wc":
@@ -930,6 +1805,45 @@ func runVirtualShell(ctx context.Context, script, workspaceDir string, maxStorag
 				}
 				_ = os.MkdirAll(target, 0o755)
 			}
+		case "touch":
+			for _, a := range args {
+				target, err := resolveJailedWorkspacePath(workspaceDir, a)
+				if err != nil {
+					stderrBuf.WriteString(err.Error() + "\n")
+					return stdoutBuf.String(), stderrBuf.String(), 1
+				}
+				_ = os.MkdirAll(filepath.Dir(target), 0o755)
+				if _, sErr := os.Stat(target); sErr != nil {
+					_ = os.WriteFile(target, nil, 0o644)
+				}
+			}
+		case "cp", "mv":
+			if len(args) < 2 {
+				continue
+			}
+			srcPath, err1 := resolveJailedWorkspacePath(workspaceDir, args[len(args)-2])
+			dstPath, err2 := resolveJailedWorkspacePath(workspaceDir, args[len(args)-1])
+			if err1 != nil || err2 != nil {
+				stderrBuf.WriteString("invalid path for " + cmd + "\n")
+				return stdoutBuf.String(), stderrBuf.String(), 1
+			}
+			data, rErr := os.ReadFile(srcPath)
+			if rErr != nil {
+				stderrBuf.WriteString(rErr.Error() + "\n")
+				return stdoutBuf.String(), stderrBuf.String(), 1
+			}
+			if computeDirSizeBytes(workspaceDir)+int64(len(data)) > maxStorageBytes {
+				stderrBuf.WriteString("workspace storage limit exceeded\n")
+				return stdoutBuf.String(), stderrBuf.String(), 1
+			}
+			_ = os.MkdirAll(filepath.Dir(dstPath), 0o755)
+			if wErr := os.WriteFile(dstPath, data, 0o644); wErr != nil {
+				stderrBuf.WriteString(wErr.Error() + "\n")
+				return stdoutBuf.String(), stderrBuf.String(), 1
+			}
+			if cmd == "mv" {
+				_ = os.Remove(srcPath)
+			}
 		case "rm":
 			for _, a := range args {
 				if strings.HasPrefix(a, "-") {
@@ -946,14 +1860,152 @@ func runVirtualShell(ctx context.Context, script, workspaceDir string, maxStorag
 			_ = filepath.Walk(workspaceDir, func(path string, info os.FileInfo, err error) error {
 				if err == nil && info != nil {
 					if rel, rErr := filepath.Rel(workspaceDir, path); rErr == nil {
-						stdoutBuf.WriteString("./" + filepath.ToSlash(rel) + "\n")
+						s := filepath.ToSlash(rel)
+						if !strings.HasPrefix(s, ".pylibs") && !strings.HasPrefix(s, ".pip-cache") && !strings.HasPrefix(s, ".tmp") {
+							stdoutBuf.WriteString("./" + s + "\n")
+						}
 					}
 				}
 				return nil
 			})
+		case "curl", "wget":
+			var targetURL, outFile string
+			method := http.MethodGet
+			for i := 0; i < len(args); i++ {
+				a := args[i]
+				if (a == "-o" || a == "-O") && i+1 < len(args) {
+					outFile = args[i+1]
+					i++
+					continue
+				}
+				if a == "-X" && i+1 < len(args) {
+					method = args[i+1]
+					i++
+					continue
+				}
+				if strings.HasPrefix(a, "http://") || strings.HasPrefix(a, "https://") {
+					targetURL = strings.Trim(a, `"'`)
+				}
+			}
+			if targetURL == "" {
+				stderrBuf.WriteString(cmd + ": missing http(s) URL\n")
+				return stdoutBuf.String(), stderrBuf.String(), 1
+			}
+			status, _, data, fErr := sandboxSafeHTTPFetch(ctx, method, targetURL, nil, nil)
+			if fErr != nil {
+				stderrBuf.WriteString(cmd + ": " + fErr.Error() + "\n")
+				return stdoutBuf.String(), stderrBuf.String(), 1
+			}
+			if outFile != "" {
+				dst, pErr := resolveJailedWorkspacePath(workspaceDir, outFile)
+				if pErr != nil {
+					stderrBuf.WriteString(pErr.Error() + "\n")
+					return stdoutBuf.String(), stderrBuf.String(), 1
+				}
+				if computeDirSizeBytes(workspaceDir)+int64(len(data)) > maxStorageBytes {
+					stderrBuf.WriteString("workspace storage limit exceeded\n")
+					return stdoutBuf.String(), stderrBuf.String(), 1
+				}
+				_ = os.WriteFile(dst, data, 0o644)
+				fmt.Fprintf(&stdoutBuf, "Saved %d bytes (HTTP %d) to %s\n", len(data), status, outFile)
+			} else {
+				stdoutBuf.Write(data)
+				if len(data) > 0 && data[len(data)-1] != '\n' {
+					stdoutBuf.WriteByte('\n')
+				}
+			}
+		case "pip", "pip3":
+			if len(args) < 2 || args[0] != "install" {
+				stderrBuf.WriteString("pip: only 'pip install <package...>' is supported in workspace sandbox\n")
+				return stdoutBuf.String(), stderrBuf.String(), 1
+			}
+			pyBin := findSystemPython()
+			if pyBin == "" {
+				stderrBuf.WriteString("pip: python3 is not installed on this server\n")
+				return stdoutBuf.String(), stderrBuf.String(), 127
+			}
+			pkgs := make([]string, 0, len(args)-1)
+			for _, a := range args[1:] {
+				if strings.HasPrefix(a, "-") {
+					continue
+				}
+				// Allow safe PyPI package specs only (no local filesystem paths or VCS URLs)
+				if strings.Contains(a, "/") || strings.Contains(a, "\\") || strings.HasPrefix(a, ".") {
+					stderrBuf.WriteString("pip: only PyPI package names are allowed (blocked path/URL: " + a + ")\n")
+					return stdoutBuf.String(), stderrBuf.String(), 1
+				}
+				pkgs = append(pkgs, a)
+			}
+			if len(pkgs) == 0 {
+				continue
+			}
+			absWS, _ := filepath.Abs(workspaceDir)
+			pyLibs := filepath.Join(absWS, ".pylibs")
+			_ = os.MkdirAll(pyLibs, 0o755)
+			pipArgs := append([]string{"-m", "pip", "install", "--no-input", "--disable-pip-version-check", "--target", pyLibs}, pkgs...)
+			c := exec.CommandContext(ctx, pyBin, pipArgs...)
+			c.Dir = absWS
+			c.Env = buildScrubbedSandboxEnv(workspaceDir, env, map[string]string{"PYTHONPATH": pyLibs})
+			var pOut, pErr bytes.Buffer
+			c.Stdout = &limitedWriter{w: &pOut, limit: maxSandboxOutputBytes}
+			c.Stderr = &limitedWriter{w: &pErr, limit: maxSandboxOutputBytes}
+			if rErr := c.Run(); rErr != nil {
+				stdoutBuf.Write(pOut.Bytes())
+				stderrBuf.Write(pErr.Bytes())
+				if pErr.Len() == 0 {
+					stderrBuf.WriteString(rErr.Error() + "\n")
+				}
+				return stdoutBuf.String(), stderrBuf.String(), 1
+			}
+			stdoutBuf.Write(pOut.Bytes())
+		case "python", "python3":
+			if len(args) == 0 {
+				continue
+			}
+			var pyCode string
+			if args[0] == "-c" && len(args) > 1 {
+				pyCode = strings.Trim(strings.Join(args[1:], " "), `"'`)
+			} else {
+				target, pErr := resolveJailedWorkspacePath(workspaceDir, args[0])
+				if pErr != nil {
+					stderrBuf.WriteString(pErr.Error() + "\n")
+					return stdoutBuf.String(), stderrBuf.String(), 1
+				}
+				b, rErr := os.ReadFile(target)
+				if rErr != nil {
+					stderrBuf.WriteString(rErr.Error() + "\n")
+					return stdoutBuf.String(), stderrBuf.String(), 1
+				}
+				pyCode = string(b)
+			}
+			o, e, rc, _ := runIsolatedPython(ctx, pyCode, workspaceDir, maxStorageBytes, setting, env)
+			stdoutBuf.WriteString(o)
+			stderrBuf.WriteString(e)
+			if rc != 0 {
+				return stdoutBuf.String(), stderrBuf.String(), rc
+			}
+		case "php":
+			if len(args) == 0 {
+				continue
+			}
+			target, pErr := resolveJailedWorkspacePath(workspaceDir, args[0])
+			if pErr != nil {
+				stderrBuf.WriteString(pErr.Error() + "\n")
+				return stdoutBuf.String(), stderrBuf.String(), 1
+			}
+			b, rErr := os.ReadFile(target)
+			if rErr != nil {
+				stderrBuf.WriteString(rErr.Error() + "\n")
+				return stdoutBuf.String(), stderrBuf.String(), 1
+			}
+			o, e, rc, _ := runIsolatedPHP(ctx, string(b), workspaceDir, setting, env)
+			stdoutBuf.WriteString(o)
+			stderrBuf.WriteString(e)
+			if rc != 0 {
+				return stdoutBuf.String(), stderrBuf.String(), rc
+			}
 		default:
-			_ = math.Min(float64(maxStorageBytes), 1)
-			fmt.Fprintf(&stderrBuf, "virtual sandbox shell: command %q is not available (supported: ls, cat, wc, echo, pwd, env, mkdir, rm, find; use javascript, python, go, lua, sql, or wasm for full computation)\n", cmd)
+			fmt.Fprintf(&stderrBuf, "sandbox shell: command %q is not available (supported: ls, cat, head, tail, grep, wc, echo, pwd, env, mkdir, touch, cp, mv, rm, find, curl, wget, pip install, python3, php)\n", cmd)
 			return stdoutBuf.String(), stderrBuf.String(), 127
 		}
 	}

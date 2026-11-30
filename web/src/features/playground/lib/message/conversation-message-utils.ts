@@ -35,7 +35,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import type { Message, MessageAttachment } from '../../types'
+import type {
+  Message,
+  MessageAttachment,
+  UploadedDocumentAttachment,
+} from '../../types'
 import {
   createLoadingAssistantMessage,
   createUserMessage,
@@ -57,13 +61,14 @@ type ChatMessageRenderState = {
 export function appendUserMessagePair(
   messages: Message[],
   content: string,
-  attachments: MessageAttachment[] = []
+  attachments: MessageAttachment[] = [],
+  documents: UploadedDocumentAttachment[] = []
 ): Message[] {
   const submittedAt = Date.now()
 
   return [
     ...messages,
-    createUserMessage(content, submittedAt, attachments),
+    createUserMessage(content, submittedAt, attachments, documents),
     createLoadingAssistantMessage(submittedAt),
   ]
 }

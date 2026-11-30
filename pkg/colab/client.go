@@ -20,6 +20,7 @@ import (
 const (
 	DefaultBaseURL       = "https://colaboratory.googleapis.com/v1beta"
 	DefaultTunnelBaseURL = "https://colab.research.google.com/tun/m"
+	DefaultUserInfoURL   = "https://colab.pa.googleapis.com/v1/user-info"
 	DefaultTimeout       = 30 * time.Second
 )
 
@@ -65,6 +66,7 @@ type Client struct {
 	AccessToken   string
 	BaseURL       string
 	TunnelBaseURL string
+	UserInfoURL   string
 	HTTPClient    *http.Client
 }
 
@@ -73,6 +75,7 @@ func NewClient(accessToken string) *Client {
 		AccessToken:   strings.TrimSpace(accessToken),
 		BaseURL:       DefaultBaseURL,
 		TunnelBaseURL: DefaultTunnelBaseURL,
+		UserInfoURL:   DefaultUserInfoURL,
 		HTTPClient:    &http.Client{Timeout: DefaultTimeout},
 	}
 }
@@ -265,7 +268,7 @@ func (c *Client) doTunnel(method, fullURL, xsrfToken string, out any) error {
 	})
 }
 
-// AccountInfo describes eligible accelerators and balance from /tun/m/ccu-info.
+// AccountInfo describes eligible accelerators and balance from Colab user-info / ccu-info.
 type AccountInfo struct {
 	EligibleGPUs     []string `json:"eligibleGpus"`
 	EligibleTPUs     []string `json:"eligibleTpus"`
@@ -273,17 +276,192 @@ type AccountInfo struct {
 	CurrentBalance   float64  `json:"currentBalance"`
 }
 
-// GetAccountInfo fetches eligible GPUs/TPUs and tier info from Colab's ccu-info endpoint.
+func parseColabFloat(v any) (float64, bool) {
+	switch val := v.(type) {
+	case float64:
+		return val, true
+	case int:
+		return float64(val), true
+	case int64:
+		return float64(val), true
+	case string:
+		trimmed := strings.TrimSpace(val)
+		if trimmed == "" {
+			return 0, false
+		}
+		var parsed float64
+		if _, err := fmt.Sscanf(trimmed, "%f", &parsed); err == nil {
+			return parsed, true
+		}
+	}
+	return 0, false
+}
+
+func parseColabTier(v any) string {
+	switch val := v.(type) {
+	case string:
+		return strings.TrimSpace(val)
+	case float64:
+		switch int(val) {
+		case 1:
+			return "SUBSCRIPTION_TIER_PRO"
+		case 2:
+			return "SUBSCRIPTION_TIER_PRO_PLUS"
+		case 3:
+			return "SUBSCRIPTION_TIER_ENTERPRISE"
+		case 0:
+			return "SUBSCRIPTION_TIER_NONE"
+		default:
+			if int(val) > 0 {
+				return "SUBSCRIPTION_TIER_PRO"
+			}
+		}
+	}
+	return ""
+}
+
+func extractColabAccountInfoFromMap(raw map[string]any, target *AccountInfo) {
+	if len(raw) == 0 || target == nil {
+		return
+	}
+	appendUnique := func(dst *[]string, items ...string) {
+		seen := make(map[string]bool, len(*dst))
+		for _, existing := range *dst {
+			seen[strings.ToUpper(strings.TrimSpace(existing))] = true
+		}
+		for _, item := range items {
+			trimmed := strings.TrimSpace(item)
+			if trimmed == "" {
+				continue
+			}
+			key := strings.ToUpper(trimmed)
+			if !seen[key] {
+				*dst = append(*dst, trimmed)
+				seen[key] = true
+			}
+		}
+	}
+
+	if gpus, ok := raw["eligibleGpus"].([]any); ok {
+		for _, item := range gpus {
+			if s, ok := item.(string); ok {
+				appendUnique(&target.EligibleGPUs, s)
+			}
+		}
+	}
+	if tpus, ok := raw["eligibleTpus"].([]any); ok {
+		for _, item := range tpus {
+			if s, ok := item.(string); ok {
+				appendUnique(&target.EligibleTPUs, s)
+			}
+		}
+	}
+	if accels, ok := raw["eligibleAccelerators"].([]any); ok {
+		for _, entry := range accels {
+			m, ok := entry.(map[string]any)
+			if !ok {
+				continue
+			}
+			variant := strings.ToUpper(strings.TrimSpace(fmt.Sprint(m["variant"])))
+			models, _ := m["models"].([]any)
+			for _, modelItem := range models {
+				modelStr, ok := modelItem.(string)
+				if !ok || strings.TrimSpace(modelStr) == "" {
+					continue
+				}
+				if strings.Contains(variant, "TPU") {
+					appendUnique(&target.EligibleTPUs, modelStr)
+				} else {
+					appendUnique(&target.EligibleGPUs, modelStr)
+				}
+			}
+		}
+	}
+
+	if tier := parseColabTier(raw["subscriptionTier"]); tier != "" {
+		if target.SubscriptionTier == "" || strings.EqualFold(target.SubscriptionTier, "SUBSCRIPTION_TIER_NONE") {
+			target.SubscriptionTier = tier
+		}
+	}
+
+	// Google AI Pro / Colab Pro / PAYG expose balance across different fields depending on endpoint version.
+	balanceKeys := []string{
+		"paidComputeUnitsBalance",
+		"currentBalance",
+		"remainingBalance",
+		"computeUnitsBalance",
+		"ccuBalance",
+		"totalBalance",
+	}
+	for _, key := range balanceKeys {
+		if val, ok := parseColabFloat(raw[key]); ok && val > target.CurrentBalance {
+			target.CurrentBalance = val
+		}
+	}
+
+	// Sum nested paid/free quota blocks if present.
+	nestedSum := 0.0
+	for _, blockKey := range []string{"paidCcuQuotaInfo", "freeCcuQuotaInfo", "ccuQuotaInfo", "computeUnitsQuota"} {
+		if block, ok := raw[blockKey].(map[string]any); ok {
+			for _, subKey := range []string{"remainingTokens", "remainingCcu", "remainingBalance", "currentBalance", "balance", "paidComputeUnitsBalance"} {
+				if val, ok := parseColabFloat(block[subKey]); ok && val > 0 {
+					nestedSum += val
+					break
+				}
+			}
+		}
+	}
+	if nestedSum > target.CurrentBalance {
+		target.CurrentBalance = nestedSum
+	}
+}
+
+// GetAccountInfo fetches eligible GPUs/TPUs, subscription tier, and live Compute Units balance
+// by querying Colab's modern /v1/user-info endpoint (used for Google AI Pro / Colab Pro) and
+// merging with the consumer tunnel /tun/m/ccu-info endpoint.
 func (c *Client) GetAccountInfo() (*AccountInfo, error) {
 	tunnelBase := strings.TrimRight(c.TunnelBaseURL, "/")
 	if tunnelBase == "" {
 		tunnelBase = DefaultTunnelBaseURL
 	}
-	var info AccountInfo
-	if err := c.doTunnel(http.MethodGet, tunnelBase+"/ccu-info?authuser=0", "", &info); err != nil {
-		return nil, err
+	userInfoURL := strings.TrimSpace(c.UserInfoURL)
+	if userInfoURL == "" && tunnelBase == DefaultTunnelBaseURL {
+		userInfoURL = DefaultUserInfoURL
 	}
-	return &info, nil
+
+	info := &AccountInfo{}
+	var (
+		gotAny   bool
+		firstErr error
+	)
+
+	// 1. Query modern Colab PA user-info endpoint (reports paidComputeUnitsBalance for Google AI Pro / Colab Pro).
+	if userInfoURL != "" && (tunnelBase == DefaultTunnelBaseURL || userInfoURL != DefaultUserInfoURL) {
+		var userInfoRaw map[string]any
+		if err := c.doTunnel(http.MethodGet, userInfoURL, "", &userInfoRaw); err == nil && len(userInfoRaw) > 0 {
+			extractColabAccountInfoFromMap(userInfoRaw, info)
+			gotAny = true
+		} else if err != nil {
+			firstErr = err
+		}
+	}
+
+	// 2. Query tunnel /ccu-info endpoint and merge highest balance + full eligible GPUs/TPUs.
+	var ccuRaw map[string]any
+	if err := c.doTunnel(http.MethodGet, tunnelBase+"/ccu-info?authuser=0", "", &ccuRaw); err == nil && len(ccuRaw) > 0 {
+		extractColabAccountInfoFromMap(ccuRaw, info)
+		gotAny = true
+	} else if err != nil && firstErr == nil {
+		firstErr = err
+	}
+
+	if !gotAny {
+		if firstErr != nil {
+			return nil, firstErr
+		}
+		return nil, errors.New("colab: empty account info response")
+	}
+	return info, nil
 }
 
 // TestConnection verifies Colab OAuth credentials against the consumer Colab tunnel API

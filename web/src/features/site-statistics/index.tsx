@@ -68,6 +68,13 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import {
   Popover,
@@ -90,11 +97,13 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import { api } from '@/lib/api'
 import dayjs from '@/lib/dayjs'
 import {
   formatCompactNumber,
   formatNumber,
   formatQuota,
+  formatTimestamp,
   formatTokens,
   formatUseTime,
 } from '@/lib/format'
@@ -416,7 +425,46 @@ export function SiteStatistics() {
   const [channel, setChannel] = useState<NamedOption[]>([])
   const [groups, setGroups] = useState<string[]>([])
   const [error, setError] = useState(false)
+  const [onlineModalOpen, setOnlineModalOpen] = useState(false)
+  const [onlinePage, setOnlinePage] = useState(1)
+  const [onlineLoading, setOnlineLoading] = useState(false)
+  const [onlineData, setOnlineData] = useState<{
+    items: Array<{
+      user_id: number
+      username: string
+      display_name?: string
+      email?: string
+      last_seen_at: number
+    }>
+    total_users: number
+    guest_count: number
+    total_online: number
+    page: number
+    page_size: number
+  } | null>(null)
   const requestId = useRef(0)
+
+  const loadOnlineUsers = useCallback(async (pageNum: number) => {
+    setOnlineLoading(true)
+    try {
+      const res = await api.get('/api/statistics/site/online-users', {
+        params: { p: pageNum, page_size: 20 },
+      })
+      if (res.data?.success && res.data.data) {
+        setOnlineData(res.data.data)
+      }
+    } catch {
+      toast.error(t('Failed to load online users'))
+    } finally {
+      setOnlineLoading(false)
+    }
+  }, [t])
+
+  useEffect(() => {
+    if (onlineModalOpen) {
+      void loadOnlineUsers(onlinePage)
+    }
+  }, [onlineModalOpen, onlinePage, loadOnlineUsers])
   useEffect(() => {
     getSiteStatsGroupOptions()
       .then(setGroups)
@@ -574,6 +622,7 @@ export function SiteStatistics() {
   const byogNodes = data?.rankings.byog_nodes ?? []
 
   return (
+    <>
     <SectionPageLayout>
       <SectionPageLayout.Title>{t('Statistics')}</SectionPageLayout.Title>
       <SectionPageLayout.Actions>
@@ -863,7 +912,11 @@ export function SiteStatistics() {
                   }
                   label={t('Active Online Users')}
                   value={formatNumber(counters?.active_online_users ?? 0)}
-                  description={t('Live unique visitors & accounts')}
+                  description={t('Click to view online users')}
+                  onClick={() => {
+                    setOnlinePage(1)
+                    setOnlineModalOpen(true)
+                  }}
                 />
                 <StatCard
                   icon={<Activity className='size-4 text-blue-500' />}
@@ -1460,5 +1513,106 @@ export function SiteStatistics() {
         </div>
       </SectionPageLayout.Content>
     </SectionPageLayout>
+
+      <Dialog open={onlineModalOpen} onOpenChange={setOnlineModalOpen}>
+        <DialogContent className='sm:max-w-lg'>
+          <DialogHeader>
+            <DialogTitle className='flex items-center gap-2'>
+              <span className='relative flex size-2.5'>
+                <span className='absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75' />
+                <span className='relative inline-flex size-2.5 rounded-full bg-emerald-500' />
+              </span>
+              {t('Active Online Users')}
+            </DialogTitle>
+            <DialogDescription>
+              {t(
+                '{{users}} signed-in users and {{guests}} guest visitors active right now.',
+                {
+                  users: onlineData?.total_users ?? 0,
+                  guests: onlineData?.guest_count ?? 0,
+                }
+              )}
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className='space-y-3'>
+            {onlineLoading ? (
+              <div className='flex items-center justify-center py-8'>
+                <RefreshCw className='text-muted-foreground size-5 animate-spin' />
+              </div>
+            ) : !onlineData || onlineData.items.length === 0 ? (
+              <p className='text-muted-foreground py-6 text-center text-sm'>
+                {t('No signed-in users are currently active.')}
+              </p>
+            ) : (
+              <div className='max-h-80 overflow-y-auto rounded-lg border'>
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>{t('Username')}</TableHead>
+                      <TableHead>{t('Display Name')}</TableHead>
+                      <TableHead className='text-right'>{t('Last Seen')}</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {onlineData.items.map((u) => (
+                      <TableRow key={u.user_id}>
+                        <TableCell className='font-mono text-xs font-medium'>
+                          {u.username} (#{u.user_id})
+                        </TableCell>
+                        <TableCell className='text-xs'>
+                          {u.display_name || '-'}
+                        </TableCell>
+                        <TableCell className='text-muted-foreground text-right text-xs whitespace-nowrap'>
+                          {formatTimestamp(u.last_seen_at)}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+            )}
+
+            {onlineData && onlineData.total_users > 0 && (
+              <div className='flex items-center justify-between text-xs'>
+                <span className='text-muted-foreground'>
+                  {t('Page {{page}} of {{total}}', {
+                    page: onlinePage,
+                    total: Math.max(
+                      1,
+                      Math.ceil(onlineData.total_users / (onlineData.page_size || 20))
+                    ),
+                  })}
+                </span>
+                <div className='flex items-center gap-2'>
+                  <Button
+                    size='sm'
+                    variant='outline'
+                    disabled={onlinePage <= 1 || onlineLoading}
+                    onClick={() => setOnlinePage((p) => Math.max(1, p - 1))}
+                  >
+                    {t('Previous')}
+                  </Button>
+                  <Button
+                    size='sm'
+                    variant='outline'
+                    disabled={
+                      onlinePage >=
+                        Math.max(
+                          1,
+                          Math.ceil(onlineData.total_users / (onlineData.page_size || 20))
+                        ) || onlineLoading
+                    }
+                    onClick={() => setOnlinePage((p) => p + 1)}
+                  >
+                    {t('Next')}
+                  </Button>
+                </div>
+              </div>
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
+    </>
   )
 }

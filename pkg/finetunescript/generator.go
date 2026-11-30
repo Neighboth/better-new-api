@@ -723,16 +723,24 @@ def train_text_or_vision(dataset_path, base_model_ref, resume_state=None):
             has_native_bf16 = major >= 8
         except Exception:
             has_native_bf16 = False
-    dtype = torch.bfloat16 if has_native_bf16 else (torch.float16 if use_cuda else torch.float32)
+    amp_dtype = torch.bfloat16 if has_native_bf16 else (torch.float16 if use_cuda else torch.float32)
+    # Full fine-tuning on FP16-only GPUs (e.g. T4/V100) MUST keep master weights in FP32
+    # while autocast computes in FP16; loading trainable weights directly as FP16 causes
+    # torch.amp.GradScaler.unscale_() to raise "ValueError: Attempting to unscale FP16 gradients".
+    if METHOD == "full" and use_cuda and not has_native_bf16:
+        load_dtype = torch.float32
+    else:
+        load_dtype = amp_dtype
+    dtype = amp_dtype
 
     model_kwargs = {"trust_remote_code": True, "low_cpu_mem_usage": True}
     if HF_TOKEN:
         model_kwargs["token"] = HF_TOKEN
     if METHOD == "qlora" and use_cuda:
-        model_kwargs["quantization_config"] = _build_qlora_bnb_config(dtype)
+        model_kwargs["quantization_config"] = _build_qlora_bnb_config(amp_dtype)
         model_kwargs["device_map"] = "auto"
     else:
-        model_kwargs["dtype"] = dtype
+        model_kwargs["dtype"] = load_dtype
         if use_cuda:
             model_kwargs["device_map"] = "auto"
 
@@ -866,6 +874,14 @@ def train_text_or_vision(dataset_path, base_model_ref, resume_state=None):
         total_p = sum(p.numel() for p in model.parameters())
         log("model", f"PEFT {METHOD.upper()} adapter ready: trainable={trainable:,} / {total_p:,} ({100.0 * trainable / max(1, total_p):.2f}%%)", progress=28)
     else:
+        if use_cuda:
+            try:
+                model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+            except Exception:
+                try:
+                    model.gradient_checkpointing_enable()
+                except Exception:
+                    pass
         log("model", f"Full fine-tuning initialized on {sum(p.numel() for p in model.parameters()):,} parameters", progress=28)
 
     max_len = 512 if use_cuda else 256
@@ -921,6 +937,11 @@ def train_text_or_vision(dataset_path, base_model_ref, resume_state=None):
     )
 
     device = next(model.parameters()).device
+    # Guarantee no trainable parameter remains in FP16 before GradScaler.unscale_() runs
+    if use_cuda and amp_dtype == torch.float16:
+        for p in model.parameters():
+            if p.requires_grad and p.dtype == torch.float16:
+                p.data = p.data.float()
     trainable_params = [p for p in model.parameters() if p.requires_grad]
     lr_val = 2e-4 if METHOD != "full" else 5e-5
     optimizer = None
@@ -936,8 +957,9 @@ def train_text_or_vision(dataset_path, base_model_ref, resume_state=None):
     steps_per_epoch = max(1, math.ceil(len(loader) / grad_accum))
     total_steps = max(1, steps_per_epoch * EPOCHS)
     scheduler = get_cosine_schedule_with_warmup(optimizer, num_warmup_steps=max(1, total_steps // 10), num_training_steps=total_steps)
-    use_fp16_amp = use_cuda and dtype == torch.float16
-    use_bf16_amp = use_cuda and dtype == torch.bfloat16
+    has_fp16_trainable = any(p.dtype == torch.float16 for p in trainable_params)
+    use_fp16_amp = use_cuda and amp_dtype == torch.float16 and not has_fp16_trainable
+    use_bf16_amp = use_cuda and amp_dtype == torch.bfloat16
     try:
         scaler = torch.amp.GradScaler("cuda", enabled=use_fp16_amp)
     except Exception:

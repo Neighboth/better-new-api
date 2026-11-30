@@ -365,9 +365,15 @@ export function UtmCampaignsSection() {
                         {row.clicks}
                       </TableCell>
                       <TableCell className='text-muted-foreground text-xs whitespace-nowrap'>
-                        {row.last_seen_at
-                          ? new Date(row.last_seen_at * 1000).toLocaleString()
-                          : '-'}
+                        {(() => {
+                          const ts =
+                            (row as { last_click_at?: number; last_seen_at?: number; first_click_at?: number; created_at?: number }).last_click_at ||
+                            row.last_seen_at ||
+                            (row as { first_click_at?: number }).first_click_at ||
+                            (row as { created_at?: number }).created_at ||
+                            0
+                          return ts > 0 ? new Date(ts * 1000).toLocaleString() : '-'
+                        })()}
                       </TableCell>
                       <TableCell>
                         <Button

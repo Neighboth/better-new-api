@@ -110,8 +110,8 @@ export function ModelTagsPanel() {
   }
 
   return (
-    <section className='bg-card overflow-hidden rounded-2xl border border-red-500/20 shadow-xs'>
-      <div className='flex items-center gap-2 border-b border-red-500/15 bg-red-500/[0.03] px-4 py-3 sm:px-5'>
+    <section className='bg-card overflow-hidden rounded-2xl border shadow-xs'>
+      <div className='flex items-center gap-2 border-b px-4 py-3 sm:px-5'>
         <IconBadge
           tone='destructive'
           size='sm'

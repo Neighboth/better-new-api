@@ -1,11 +1,17 @@
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { ExternalLink, Loader2 } from 'lucide-react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
 import { api } from '@/lib/api'
-import { buildArtifactPreviewHtml } from '@/features/playground/components/artifacts/artifact-preview-builder'
+import { renderPublicPlaygroundArtifact } from '@/features/playground/api'
+import {
+  buildArtifactPreviewHtml,
+  buildServerRenderedArtifactHtml,
+  isServerRenderedArtifact,
+} from '@/features/playground/components/artifacts/artifact-preview-builder'
 
 interface PublicArtifactPayload {
   title: string
@@ -18,6 +24,8 @@ interface PublicArtifactPayload {
 function PublicArtifactPage() {
   const { shareId } = Route.useParams()
   const { t } = useTranslation()
+  const [serverHtml, setServerHtml] = useState<string | null>(null)
+  const [renderingServer, setRenderingServer] = useState(false)
 
   const query = useQuery({
     queryKey: ['public-artifact', shareId],
@@ -26,7 +34,7 @@ function PublicArtifactPage() {
         success: boolean
         message?: string
         data?: PublicArtifactPayload
-      }>(`/api/public/artifacts/${encodeURIComponent(shareId)}`, {
+      }>(`/api/public/artifacts/${encodeURIComponent(shareId)}?_t=${Date.now()}`, {
         skipErrorHandler: true,
       })
       if (!res.data?.success || !res.data.data) {
@@ -34,10 +42,51 @@ function PublicArtifactPage() {
       }
       return res.data.data
     },
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnMount: 'always',
     retry: false,
   })
 
-  if (query.isLoading) {
+  const needsServerRender = query.data
+    ? isServerRenderedArtifact(query.data.files)
+    : false
+
+  useEffect(() => {
+    if (!query.data || !needsServerRender) {
+      setServerHtml(null)
+      return
+    }
+    let cancelled = false
+    setRenderingServer(true)
+    void renderPublicPlaygroundArtifact(shareId)
+      .then((res) => {
+        if (!cancelled && query.data) {
+          setServerHtml(
+            buildServerRenderedArtifactHtml(
+              res,
+              query.data.files,
+              query.data.env
+            )
+          )
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setServerHtml(
+            `<!doctype html><html><body style="font-family:monospace;padding:20px;color:#b91c1c;">${String(err instanceof Error ? err.message : err)}</body></html>`
+          )
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setRenderingServer(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [needsServerRender, query.data, shareId])
+
+  if (query.isLoading || renderingServer) {
     return (
       <div className='bg-background flex h-screen w-screen items-center justify-center'>
         <Loader2 className='text-muted-foreground size-6 animate-spin' />
@@ -59,7 +108,10 @@ function PublicArtifactPage() {
     )
   }
 
-  const html = buildArtifactPreviewHtml(query.data.files, query.data.env)
+  const html =
+    needsServerRender && serverHtml
+      ? serverHtml
+      : buildArtifactPreviewHtml(query.data.files, query.data.env)
 
   return (
     <div className='flex h-screen w-screen flex-col overflow-hidden'>

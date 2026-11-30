@@ -124,6 +124,7 @@ export function UserTicketsPage() {
   }
 
   return (
+    <>
     <SectionPageLayout>
       <SectionPageLayout.Title>
         <span className='truncate'>{t('Support Tickets')}</span>
@@ -294,13 +295,13 @@ export function UserTicketsPage() {
 
         </div>
       </SectionPageLayout.Content>
-
+    </SectionPageLayout>
       {/* Create Ticket Dialog */}
       <CreateTicketDialog
         open={createDialogOpen}
         onOpenChange={setCreateDialogOpen}
         onSuccess={() => void fetchTickets()}
       />
-    </SectionPageLayout>
+    </>
   )
 }

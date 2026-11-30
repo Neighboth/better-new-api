@@ -211,9 +211,11 @@ func main() {
 			},
 		})
 	}))
+	server.Use(middleware.BannedIPWall())
 	server.Use(middleware.MaintenanceMode())
 	server.Use(controller.ServeManagedFileMiddleware())
-	server.Static("/uploads", "./uploads")
+	server.GET("/uploads/*filepath", controller.ServePublicUploads)
+	server.HEAD("/uploads/*filepath", controller.ServePublicUploads)
 	// This will cause SSE not to work!!!
 	//server.Use(gzip.Gzip(gzip.DefaultCompression))
 	server.Use(middleware.RequestId())

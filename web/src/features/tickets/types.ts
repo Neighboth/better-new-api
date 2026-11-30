@@ -40,6 +40,7 @@ export interface Ticket {
   user_email?: string
   guest_session_key?: string
   guest_contact?: string
+  client_ip?: string
   user_role?: number
   is_live_support?: boolean
   is_claimed?: boolean

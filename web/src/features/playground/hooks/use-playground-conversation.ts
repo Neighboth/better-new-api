@@ -24,7 +24,11 @@ import {
   createRegeneratedMessages,
   removeMessageByKey,
 } from '../lib'
-import type { Message, MessageAttachment } from '../types'
+import type {
+  Message,
+  MessageAttachment,
+  UploadedDocumentAttachment,
+} from '../types'
 
 type UsePlaygroundConversationOptions = {
   messages: Message[]
@@ -37,6 +41,7 @@ type UsePlaygroundConversationOptions = {
 export type SendMessagePayload = {
   text: string
   attachments?: MessageAttachment[]
+  documents?: UploadedDocumentAttachment[]
 }
 
 export function usePlaygroundConversation({
@@ -53,7 +58,8 @@ export function usePlaygroundConversation({
       const nextMessages = appendUserMessagePair(
         messages,
         payload.text,
-        payload.attachments
+        payload.attachments,
+        payload.documents
       )
       updateMessages(nextMessages)
       sendChat(nextMessages)

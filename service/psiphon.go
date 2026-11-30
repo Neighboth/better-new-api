@@ -115,12 +115,12 @@ func allocateLocalPort() (int, error) {
 }
 
 const (
-	defaultPsiphonPropagationChannelID    = "FFFFFFFFFFFFFFFF"
-	defaultPsiphonSponsorID               = "FFFFFFFFFFFFFFFF"
-	defaultPsiphonRemoteServerListURL     = "https://s3.amazonaws.com//psiphon/web/mjr4-p23r-puwl/server_list_compressed"
-	defaultPsiphonRemoteServerListFile    = "remote_server_list"
-	defaultPsiphonRemoteServerListPubKey  = "MIICIDANBgkqhkiG9w0BAQEFAAOCAg0AMIICCAKCAgEAt7Ls+/39r+T6zNW7GiVpJfzq/xvL9SBH5rIFnk0RXYEYavax3WS6HOD35eTAqn8AniOwiH+DOkvgSKF2caqk/y1dfq47Pdymtwzp9ikpB1C5OfAysXzBiwVJlCdajBKvBZDerV1cMvRzCKvKwRmvDmHgphQQ7WfXIGbRbmmk6opMBh3roE42KcotLFtqp0RRwLtcBRNtCdsrVsjiI1Lqz/lH+T61sGjSjQ3CHMuZYSQJZo/KrvzgQXpkaCTdbObxHqb6/+i1qaVOfEsvjoiyzTxJADvSytVtcTjijhPEV6XskJVHE1Zgl+7rATr/pDQkw6DPCNBS1+Y6fy7GstZALQXwEDN/qhQI9kWkHijT8ns+i1vGg00Mk/6J75arLhqcodWsdeG/M/moWgqQAnlZAGVtJI1OgeF5fsPpXu4kctOfuZlGjVZXQNW34aOzm8r8S0eVZitPlbhcPiR4gT/aSMz/wd8lZlzZYsje/Jr8u/YtlwjjreZrGRmG8KMOzukV3lLmMppXFMvl4bxv6YFEmIuTsOhbLTwFgh7KYNjodLj/LsqRVfwz31PgWQFTEPICV7GCvgVlPRxnofqKSjgTWI4mxDhBpVcATvaoBl1L/6WLbFvBsoAUBItWwctO2xalKxF5szhGm8lccoc5MZr8kfE0uxMgsxz4er68iCID+rsCAQM="
-	defaultPsiphonClientPlatform          = "Android_4.0.4_com.example.exampleClientLibraryApp"
+	defaultPsiphonPropagationChannelID   = "FFFFFFFFFFFFFFFF"
+	defaultPsiphonSponsorID              = "FFFFFFFFFFFFFFFF"
+	defaultPsiphonRemoteServerListURL    = "https://s3.amazonaws.com/psiphon/web/mjr4-p23r-puwl/server_list_compressed"
+	defaultPsiphonRemoteServerListFile   = "remote_server_list"
+	defaultPsiphonRemoteServerListPubKey = "MIICIDANBgkqhkiG9w0BAQEFAAOCAg0AMIICCAKCAgEAt7Ls+/39r+T6zNW7GiVpJfzq/xvL9SBH5rIFnk0RXYEYavax3WS6HOD35eTAqn8AniOwiH+DOkvgSKF2caqk/y1dfq47Pdymtwzp9ikpB1C5OfAysXzBiwVJlCdajBKvBZDerV1cMvRzCKvKwRmvDmHgphQQ7WfXIGbRbmmk6opMBh3roE42KcotLFtqp0RRwLtcBRNtCdsrVsjiI1Lqz/lH+T61sGjSjQ3CHMuZYSQJZo/KrvzgQXpkaCTdbObxHqb6/+i1qaVOfEsvjoiyzTxJADvSytVtcTjijhPEV6XskJVHE1Zgl+7rATr/pDQkw6DPCNBS1+Y6fy7GstZALQXwEDN/qhQI9kWkHijT8ns+i1vGg00Mk/6J75arLhqcodWsdeG/M/moWgqQAnlZAGVtJI1OgeF5fsPpXu4kctOfuZlGjVZXQNW34aOzm8r8S0eVZitPlbhcPiR4gT/aSMz/wd8lZlzZYsje/Jr8u/YtlwjjreZrGRmG8KMOzukV3lLmMppXFMvl4bxv6YFEmIuTsOhbLTwFgh7KYNjodLj/LsqRVfwz31PgWQFTEPICV7GCvgVlPRxnofqKSjgTWI4mxDhBpVcATvaoBl1L/6WLbFvBsoAUBItWwctO2xalKxF5szhGm8lccoc5MZr8kfE0uxMgsxz4er68iCID+rsCAQM="
+	defaultPsiphonClientPlatform         = "Android_4.0.4_com.example.exampleClientLibraryApp"
 )
 
 func writePsiphonConfig(dir string, socksPort int, region string) (string, error) {
@@ -262,6 +262,11 @@ func startPsiphonInstanceLocked(channelID int, regionIdx int) (*psiphonTunnelIns
 				Data       map[string]any `json:"data"`
 			}
 			if common.UnmarshalJsonStr(line, &notice) != nil {
+				psiphonMu.Lock()
+				if inst.status != "connected" && inst.lastError == "" {
+					inst.lastError = truncatePsiphonErr(line)
+				}
+				psiphonMu.Unlock()
 				continue
 			}
 			switch notice.NoticeType {
@@ -302,6 +307,7 @@ func startPsiphonInstanceLocked(channelID int, regionIdx int) (*psiphonTunnelIns
 				psiphonMu.Unlock()
 				inst.onceReady.Do(func() { close(inst.connectedCh) })
 				_ = model.SetChannelPsiphon(channelID, true, curRegion, "error", "", errStr)
+				go schedulePsiphonAutoRecovery(channelID, inst)
 			case "Alert":
 				if msg, ok := notice.Data["message"].(string); ok && msg != "" {
 					psiphonMu.Lock()
@@ -316,6 +322,7 @@ func startPsiphonInstanceLocked(channelID int, regionIdx int) (*psiphonTunnelIns
 	go readNotices(stdout)
 	go func() {
 		waitErr := cmd.Wait()
+		shouldRecover := false
 		psiphonMu.Lock()
 		current := psiphonInstances[channelID]
 		if current == inst {
@@ -325,13 +332,70 @@ func startPsiphonInstanceLocked(channelID int, regionIdx int) (*psiphonTunnelIns
 					inst.lastError = truncatePsiphonErr(waitErr.Error())
 				}
 				_ = model.SetChannelPsiphon(channelID, true, inst.region, "error", inst.egressIP, inst.lastError)
+				shouldRecover = true
 			}
 		}
 		psiphonMu.Unlock()
 		inst.onceReady.Do(func() { close(inst.connectedCh) })
+		if shouldRecover {
+			go schedulePsiphonAutoRecovery(channelID, inst)
+		}
 	}()
 
 	return inst, nil
+}
+
+var (
+	psiphonRecoveryMu       sync.Mutex
+	psiphonRecoveryAttempts = map[int]int{}
+)
+
+// schedulePsiphonAutoRecovery attempts automatic clean restart (clearing stale boltdb
+// and falling back to auto-region "") when psiphon-tunnel-core times out or exits.
+func schedulePsiphonAutoRecovery(channelID int, failedInst *psiphonTunnelInstance) {
+	psiphonRecoveryMu.Lock()
+	attempts := psiphonRecoveryAttempts[channelID]
+	if attempts >= 3 {
+		psiphonRecoveryMu.Unlock()
+		return
+	}
+	attempts++
+	psiphonRecoveryAttempts[channelID] = attempts
+	psiphonRecoveryMu.Unlock()
+
+	backoff := time.Duration(attempts*5) * time.Second
+	time.Sleep(backoff)
+
+	if !model.IsChannelPsiphonEnabled(channelID) {
+		return
+	}
+
+	psiphonMu.Lock()
+	if cur := psiphonInstances[channelID]; cur != failedInst {
+		psiphonMu.Unlock()
+		return
+	}
+	stopPsiphonInstanceLocked(channelID)
+	dataDir := psiphonChannelDataDir(channelID)
+	_ = os.Remove(filepath.Join(dataDir, "psiphon.boltdb"))
+	// Always fall back to region index 0 (auto-select best region) during recovery
+	nextInst, err := startPsiphonInstanceLocked(channelID, 0)
+	psiphonMu.Unlock()
+	if err != nil || nextInst == nil {
+		return
+	}
+	select {
+	case <-nextInst.connectedCh:
+	case <-time.After(65 * time.Second):
+	}
+	psiphonMu.Lock()
+	connected := psiphonInstances[channelID] == nextInst && nextInst.status == "connected"
+	psiphonMu.Unlock()
+	if connected {
+		psiphonRecoveryMu.Lock()
+		delete(psiphonRecoveryAttempts, channelID)
+		psiphonRecoveryMu.Unlock()
+	}
 }
 
 func truncatePsiphonErr(s string) string {

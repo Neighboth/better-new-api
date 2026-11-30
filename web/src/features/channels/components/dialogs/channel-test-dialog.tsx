@@ -215,6 +215,8 @@ const endpointTypeOptions: Array<{ value: string; label: string }> = [
     label: 'Audio Transcription STT (/v1/audio/transcriptions)',
   },
   { value: 'embeddings', label: 'Embeddings (/v1/embeddings)' },
+  { value: 'moderations', label: 'Moderations (/v1/moderations)' },
+  { value: 'batch', label: 'Batch (/v1/batches)' },
 ]
 
 const endpointSelectContentClass = 'w-[460px] max-w-[calc(100vw-2rem)]'
@@ -223,6 +225,8 @@ const endpointSelectItemClass =
 
 const STREAM_INCOMPATIBLE_ENDPOINTS = new Set([
   'embeddings',
+  'moderations',
+  'batch',
   'image-generation',
   'openai-video',
   'openai-realtime',

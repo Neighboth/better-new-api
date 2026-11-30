@@ -75,10 +75,11 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	//originalModel := common.GetContextKeyString(c, constant.ContextKeyOriginalModel)
 
 	var (
-		newAPIError    *types.NewAPIError
-		ws             *websocket.Conn
-		payloadCapture *service.LogPayloadResponseWriter
-		capturedModel  string
+		newAPIError     *types.NewAPIError
+		ws              *websocket.Conn
+		payloadCapture  *service.LogPayloadResponseWriter
+		capturedModel   string
+		capturedReqBody []byte
 	)
 
 	if relayFormat != types.RelayFormatOpenAIRealtime {
@@ -112,6 +113,13 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 
 	defer func() {
 		if newAPIError != nil {
+			if uid := c.GetInt("id"); uid > 0 && (newAPIError.StatusCode == http.StatusTooManyRequests || newAPIError.StatusCode == http.StatusPaymentRequired || strings.Contains(strings.ToLower(newAPIError.Error()), "quota") || strings.Contains(strings.ToLower(newAPIError.Error()), "rate limit")) {
+				reason := "rate_limit"
+				if strings.Contains(strings.ToLower(newAPIError.Error()), "quota") || newAPIError.StatusCode == http.StatusPaymentRequired {
+					reason = "quota_exhausted"
+				}
+				model.MarkUserRateLimitOrQuotaHit(uid, c.GetString("username"), c.ClientIP(), reason)
+			}
 			logger.LogError(c, fmt.Sprintf("relay error: %s", common.LocalLogPreview(newAPIError.Error())))
 			newAPIError.SetMessage(common.MessageWithRequestId(newAPIError.Error(), requestId))
 			switch relayFormat {
@@ -130,14 +138,12 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		}
 		if payloadCapture != nil && requestId != "" {
 			var reqCopy []byte
-			if rawReq, exists := c.Get(common.KeyRequestBody); exists {
+			if len(capturedReqBody) > 0 {
+				reqCopy = capturedReqBody
+			} else if rawReq, exists := c.Get(common.KeyRequestBody); exists {
 				if b, ok := rawReq.([]byte); ok && len(b) > 0 {
-					capLen := len(b)
-					if capLen > 512*1024 {
-						capLen = 512 * 1024
-					}
-					reqCopy = make([]byte, capLen)
-					copy(reqCopy, b[:capLen])
+					reqCopy = make([]byte, len(b))
+					copy(reqCopy, b)
 				}
 			}
 			respBytes := payloadCapture.CapturedBytes()
@@ -161,6 +167,27 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			newAPIError = types.NewError(err, types.ErrorCodeInvalidRequest)
 		}
 		return
+	}
+
+	// Snapshot the validated request body from BodyStorage BEFORE downstream
+	// cleanup releases it, so Usage Logs always capture system prompts & messages
+	// even for large requests (up to 16 MB).
+	if payloadCapture != nil {
+		if bs, bsErr := common.GetBodyStorage(c); bsErr == nil && bs != nil {
+			if _, seekErr := bs.Seek(0, io.SeekStart); seekErr == nil {
+				if rawBytes, readErr := io.ReadAll(io.LimitReader(bs, 16*1024*1024)); readErr == nil && len(rawBytes) > 0 {
+					capturedReqBody = rawBytes
+					if uid := c.GetInt("id"); uid > 0 {
+						uname := c.GetString("username")
+						clientIP := c.ClientIP()
+						reqSnap := make([]byte, len(rawBytes))
+						copy(reqSnap, rawBytes)
+						go model.ObserveRelayConversationForAbuse(uid, uname, clientIP, reqSnap)
+					}
+				}
+				_, _ = bs.Seek(0, io.SeekStart)
+			}
+		}
 	}
 
 	relayInfo, err := relaycommon.GenRelayInfo(c, relayFormat, request, ws)

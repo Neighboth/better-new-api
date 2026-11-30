@@ -379,8 +379,13 @@ export function AdminTicketsPage() {
                       <div className='flex flex-col'>
                         <span className='font-medium text-xs'>{tk.user_name || `User #${tk.user_id}`}</span>
                         {tk.user_email && (
-                          <span className='text-[11px] text-muted-foreground truncate max-w-[140px]'>
+                          <span className='text-[11px] text-muted-foreground truncate max-w-[160px]'>
                             {tk.user_email}
+                          </span>
+                        )}
+                        {tk.client_ip && (
+                          <span className='text-[10px] font-mono text-muted-foreground/90 mt-0.5'>
+                            IP: {tk.client_ip}
                           </span>
                         )}
                       </div>

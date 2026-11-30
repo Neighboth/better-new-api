@@ -18,6 +18,8 @@ const (
 	EndpointTypeEmbeddings            = types.EndpointTypeEmbeddings
 	EndpointTypeOpenAIVideo           = types.EndpointTypeOpenAIVideo
 	EndpointTypeOpenAIRealtime        = types.EndpointTypeOpenAIRealtime
-	EndpointTypeAudioSpeech          = types.EndpointTypeAudioSpeech
-	EndpointTypeAudioTranscription   = types.EndpointTypeAudioTranscription
+	EndpointTypeAudioSpeech           = types.EndpointTypeAudioSpeech
+	EndpointTypeAudioTranscription    = types.EndpointTypeAudioTranscription
+	EndpointTypeModerations           = types.EndpointTypeModerations
+	EndpointTypeBatch                 = types.EndpointTypeBatch
 )

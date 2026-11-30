@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { CheckCircle2, Crown, RefreshCw, Sparkles } from 'lucide-react'
+import { CheckCircle2, Crown, RefreshCw } from 'lucide-react'
 import { useState, useEffect, useMemo, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -67,8 +67,56 @@ interface SubscriptionPlansCardProps {
 
 function getEpayMethods(payMethods: PaymentMethod[] = []): PaymentMethod[] {
   return payMethods.filter(
-    (m) => m?.type && m.type !== 'stripe' && m.type !== 'creem'
+    (m) =>
+      m?.type &&
+      m.type !== 'stripe' &&
+      m.type !== 'creem' &&
+      m.type !== 'crypto' &&
+      m.type !== 'waffo'
   )
+}
+
+function splitCurrencyParts(formatted: string): {
+  prefix: string
+  amount: string
+  suffix: string
+} {
+  const trimmed = formatted.trim()
+  const match = trimmed.match(/^([^\d]*)([\d.,]+)(.*)$/)
+  if (!match) return { prefix: '', amount: trimmed, suffix: '' }
+  return {
+    prefix: match[1].trim(),
+    amount: match[2].trim(),
+    suffix: match[3].trim(),
+  }
+}
+
+function getBillingPeriodLabel(
+  unit: string | undefined,
+  value: number | undefined,
+  t: (key: string, opts?: Record<string, unknown>) => string
+): string {
+  const n = Number(value || 1)
+  switch (unit) {
+    case 'year':
+      return n === 1
+        ? t('Every year')
+        : t('Every {{count}} years', { count: n })
+    case 'month':
+      return n === 1
+        ? t('Every month')
+        : t('Every {{count}} months', { count: n })
+    case 'day':
+      return n === 1
+        ? t('Every day')
+        : t('Every {{count}} days', { count: n })
+    case 'hour':
+      return n === 1
+        ? t('Every hour')
+        : t('Every {{count}} hours', { count: n })
+    default:
+      return t('One-time payment')
+  }
 }
 
 export function SubscriptionPlansCard({
@@ -230,8 +278,8 @@ export function SubscriptionPlansCard({
         contentClassName='space-y-4 sm:space-y-5'
       >
         {/* My subscriptions */}
-        <div className='rounded-xl border p-3 sm:p-4'>
-          <div className='flex flex-wrap items-center justify-between gap-2.5 sm:gap-3'>
+        <div className='rounded-xl border px-3.5 py-2.5'>
+          <div className='flex flex-wrap items-center justify-between gap-2'>
             <div className='flex min-w-0 flex-wrap items-center gap-2'>
               <span className='text-sm font-medium'>
                 {t('My Subscriptions')}
@@ -263,12 +311,17 @@ export function SubscriptionPlansCard({
                   </>
                 )}
               </span>
+              {!hasAny && (
+                <span className='text-muted-foreground hidden text-xs sm:inline'>
+                  · {t('Subscribe to a plan for model access')}
+                </span>
+              )}
             </div>
-            <div className='flex items-center gap-2'>
+            <div className='flex items-center gap-1'>
               <Button
                 variant='ghost'
                 size='icon'
-                className='h-8 w-8'
+                className='h-7 w-7'
                 onClick={handleRefresh}
                 disabled={refreshing}
               >
@@ -281,8 +334,8 @@ export function SubscriptionPlansCard({
 
           {hasAny && (
             <>
-              <Separator className='my-3' />
-              <div className='max-h-64 space-y-3 overflow-y-auto pr-1'>
+              <Separator className='my-2.5' />
+              <div className='max-h-64 space-y-2.5 overflow-y-auto pr-1'>
                 {allSubscriptions.map((sub) => {
                   const subscription = sub.subscription
                   const totalAmount = Number(subscription?.amount_total || 0)
@@ -399,23 +452,23 @@ export function SubscriptionPlansCard({
               </div>
             </>
           )}
-
-          {!hasAny && (
-            <p className='text-muted-foreground mt-2 text-xs'>
-              {t('Subscribe to a plan for model access')}
-            </p>
-          )}
         </div>
 
-        {/* Available plans grid */}
+        {/* Available plans grid (matching /plans card design) */}
         {plans.length > 0 ? (
-          <div className='grid grid-cols-1 gap-3 2xl:grid-cols-2 2xl:gap-4'>
+          <div className='grid grid-cols-1 items-stretch gap-5 pt-2 sm:grid-cols-2 xl:grid-cols-3'>
             {plans.map((p, index) => {
               const plan = p?.plan
               if (!plan) return null
               const totalAmount = Number(plan.total_amount || 0)
               const formattedPrice = formatBillingCurrencyFromUSD(
                 Number(plan.price_amount || 0)
+              )
+              const priceParts = splitCurrencyParts(formattedPrice)
+              const periodLabel = getBillingPeriodLabel(
+                plan.duration_unit,
+                plan.duration_value,
+                t
               )
               const autoPopularIdx =
                 plans.length >= 3 ? Math.floor(plans.length / 2) : 0
@@ -432,13 +485,13 @@ export function SubscriptionPlansCard({
                 i18n.language
               )
               const defaultBenefits = [
+                totalAmount > 0
+                  ? `${t('Total Quota')}: ${formatQuota(totalAmount)}`
+                  : `${t('Total Quota')}: ${t('Unlimited')}`,
                 `${t('Validity Period')}: ${formatDuration(plan, t)}`,
                 formatResetPeriod(plan, t) !== t('No Reset')
                   ? `${t('Quota Reset')}: ${formatResetPeriod(plan, t)}`
                   : null,
-                totalAmount > 0
-                  ? `${t('Total Quota')}: ${formatQuota(totalAmount)}`
-                  : `${t('Total Quota')}: ${t('Unlimited')}`,
                 limit > 0 ? `${t('Purchase Limit')}: ${limit}` : null,
                 plan.upgrade_group
                   ? `${t('Upgrade Group')}: ${plan.upgrade_group}`
@@ -448,59 +501,54 @@ export function SubscriptionPlansCard({
                 customFeatures.length > 0 ? customFeatures : defaultBenefits
 
               return (
-                <Card
+                <div
                   key={plan.id}
-                  data-card-hover='false'
-                  className={cn(isPopular && 'border-primary/70 shadow-sm')}
+                  className={cn(
+                    'border-border/70 relative flex flex-col rounded-xl border shadow-[0_8px_24px_rgb(0,0,0,0.04)] transition-shadow hover:shadow-[0_12px_32px_rgb(0,0,0,0.08)] dark:shadow-none',
+                    isPopular
+                      ? 'bg-muted/25 dark:bg-card ring-border/80 ring-1'
+                      : 'bg-card'
+                  )}
                 >
-                  <CardContent className='flex h-full flex-col p-3.5 sm:p-4'>
-                    <div className='mb-2 flex items-start justify-between gap-3'>
-                      <div className='min-w-0'>
-                        <h4 className='truncate font-semibold'>
-                          {plan.title || t('Subscription Plans')}
-                        </h4>
-                        {plan.subtitle && (
-                          <p className='text-muted-foreground truncate text-xs'>
-                            {plan.subtitle}
-                          </p>
-                        )}
-                      </div>
-                      {isPopular && (
-                        <StatusBadge
-                          variant='info'
-                          copyable={false}
-                          className='shrink-0'
-                        >
-                          <Sparkles className='h-3 w-3' />
-                          {t('Best Value')}
-                        </StatusBadge>
+                  {isPopular && (
+                    <div className='absolute -top-3 left-1/2 -translate-x-1/2 rounded-sm bg-[#be1e44] px-3.5 py-0.5 text-[11px] font-semibold tracking-wide whitespace-nowrap text-white shadow-sm'>
+                      {t('Best Value')}
+                    </div>
+                  )}
+
+                  <div className='px-5 pt-7 pb-5 text-center'>
+                    <h4 className='text-foreground truncate text-base font-bold tracking-tight'>
+                      {plan.title || t('Subscription Plans')}
+                    </h4>
+
+                    <div className='mt-4 flex items-start justify-center gap-0.5'>
+                      {priceParts.prefix && (
+                        <span className='text-foreground mt-1 text-base font-bold'>
+                          {priceParts.prefix}
+                        </span>
+                      )}
+                      <span className='text-foreground text-4xl leading-none font-bold tracking-tight tabular-nums'>
+                        {priceParts.amount}
+                      </span>
+                      {priceParts.suffix && (
+                        <span className='text-foreground mt-1 ml-0.5 text-base font-bold'>
+                          {priceParts.suffix}
+                        </span>
                       )}
                     </div>
 
-                    <div className='py-2'>
-                      <span className='text-primary text-2xl font-bold'>
-                        {formattedPrice}
-                      </span>
-                    </div>
+                    <p className='text-muted-foreground mt-1.5 text-xs'>
+                      {periodLabel}
+                    </p>
 
-                    <div className='flex-1 space-y-2 pb-3'>
-                      {benefits.map((label) => (
-                        <div
-                          key={label}
-                          className='text-foreground/90 flex items-start gap-2 text-xs leading-snug'
-                        >
-                          <CheckCircle2 className='mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-500' />
-                          <span>{label}</span>
-                        </div>
-                      ))}
-                    </div>
-
-                    <Separator className='mb-3' />
+                    <p className='text-muted-foreground mt-2 min-h-[1.25rem] truncate text-xs'>
+                      {plan.subtitle || ''}
+                    </p>
 
                     {reached ? (
                       <Tooltip>
-                        <TooltipTrigger render={<div />}>
-                          <Button variant='outline' className='w-full' disabled>
+                        <TooltipTrigger render={<div className='mt-5' />}>
+                          <Button variant='outline' className='h-10 w-full' disabled>
                             {t('Limit Reached')}
                           </Button>
                         </TooltipTrigger>
@@ -510,18 +558,36 @@ export function SubscriptionPlansCard({
                       </Tooltip>
                     ) : (
                       <Button
-                        variant='outline'
-                        className='w-full'
+                        className={cn(
+                          'mt-5 h-10 w-full rounded-md text-sm font-semibold text-white transition-colors',
+                          isPopular
+                            ? 'bg-[#be1e44] hover:bg-[#a31839]'
+                            : 'bg-[#526a8b] hover:bg-[#435875] dark:bg-slate-600 dark:hover:bg-slate-500'
+                        )}
                         onClick={() => {
                           setSelectedPlan(p)
                           setPurchaseOpen(true)
                         }}
                       >
-                        {t('Subscribe Now')}
+                        {t('Buy Now')}
                       </Button>
                     )}
-                  </CardContent>
-                </Card>
+                  </div>
+
+                  <div className='border-border/60 flex-1 border-t px-5 py-4'>
+                    <ul className='space-y-2.5'>
+                      {benefits.map((label) => (
+                        <li
+                          key={label}
+                          className='text-foreground/85 flex items-start gap-2 text-xs leading-snug'
+                        >
+                          <CheckCircle2 className='mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-500' />
+                          <span>{label}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
               )
             })}
           </div>
@@ -546,6 +612,10 @@ export function SubscriptionPlansCard({
         enableWaffoPancake={enableWaffoPancake}
         enableOnlineTopUp={enableOnlineTopUp}
         epayMethods={epayMethods}
+        directLinkUrl={topupInfo?.direct_link_url}
+        directLinkTitle={topupInfo?.direct_link_title}
+        directLinkDescription={topupInfo?.direct_link_description}
+        directLinkProviders={topupInfo?.direct_link_providers}
         userQuota={userQuota}
         onPurchaseSuccess={onPurchaseSuccess}
         purchaseLimit={

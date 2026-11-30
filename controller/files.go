@@ -585,6 +585,68 @@ func serveManagedContent(c *gin.Context, cleanPath string, content []byte) {
 	c.Abort()
 }
 
+// IsPublicUploadsSubpath returns true only for intentionally public upload
+// media buckets (avatars, ads, blog assets, vendor logos, studio videos).
+// Private buckets such as uploads/ticket_medias, uploads/log_payloads,
+// uploads/fine_tuning, uploads/batch_files, uploads/playground_workspaces,
+// and uploads/playground_downloads are strictly denied from static access.
+func IsPublicUploadsSubpath(cleanPath string) bool {
+	p := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(cleanPath)), "/")
+	for _, prefix := range []string{
+		"uploads/ads/",
+		"uploads/avatars/",
+		"uploads/blog/",
+		"uploads/vendors/",
+		"uploads/videos/",
+		"uploads/merged/",
+		"uploads/media_cache/",
+	} {
+		if strings.HasPrefix(p, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// ServePublicUploads serves only explicitly public subdirectories under ./uploads
+// with strict anti-XSS headers so user uploads can never execute scripts on origin.
+func ServePublicUploads(c *gin.Context) {
+	rel := strings.TrimPrefix(c.Param("filepath"), "/")
+	cleanRel, err := sanitizeRelPath("uploads/" + rel)
+	if err != nil || !IsPublicUploadsSubpath(cleanRel) {
+		c.Status(http.StatusNotFound)
+		return
+	}
+	absRoot, err1 := filepath.Abs("uploads")
+	absTarget, err2 := filepath.Abs(cleanRel)
+	if err1 != nil || err2 != nil || !strings.HasPrefix(absTarget, absRoot+string(filepath.Separator)) {
+		c.Status(http.StatusForbidden)
+		return
+	}
+	info, statErr := os.Stat(absTarget)
+	if statErr != nil || info.IsDir() {
+		c.Status(http.StatusNotFound)
+		return
+	}
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("Content-Security-Policy", "default-src 'none'; sandbox")
+	c.Header("X-Frame-Options", "SAMEORIGIN")
+	ext := strings.ToLower(filepath.Ext(absTarget))
+	if ticketMediaBlockedExt[ext] {
+		c.Header("Content-Type", "application/octet-stream")
+		c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filepath.Base(absTarget)))
+	} else if f, openErr := os.Open(absTarget); openErr == nil {
+		head := make([]byte, 2048)
+		n, _ := io.ReadFull(f, head)
+		_ = f.Close()
+		if n > 0 && containsDangerousWebMarkup(head[:n]) {
+			c.Header("Content-Type", "application/octet-stream")
+			c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filepath.Base(absTarget)))
+		}
+	}
+	c.File(absTarget)
+}
+
 // ServeManagedFileMiddleware handles serving files under /managed_files/ or root fallback
 func ServeManagedFileMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
@@ -605,9 +667,17 @@ func ServeManagedFileMiddleware() gin.HandlerFunc {
 			return
 		}
 
+		// Never expose private upload directories (ticket_medias, log_payloads,
+		// fine_tuning, batch_files, playground_workspaces, playground_downloads, bin)
+		// via the generic managed-file middleware.
+		if (cleanPath == "uploads" || strings.HasPrefix(cleanPath, "uploads/")) && !IsPublicUploadsSubpath(cleanPath) {
+			c.Next()
+			return
+		}
+
 		// Generated media buckets we manage ourselves: skip the managed_files
 		// lookup (up to four queries per request, once per <video> chunk on
-		// every seek). These paths fall through to the static file server,
+		// every seek). These paths fall through to ServePublicUploads,
 		// which serves them with full Range support.
 		if strings.HasPrefix(cleanPath, "uploads/videos/") ||
 			strings.HasPrefix(cleanPath, "uploads/merged/") {
@@ -621,7 +691,7 @@ func ServeManagedFileMiddleware() gin.HandlerFunc {
 			fullPath := filepath.Join(managedFilesDir, cleanPath)
 			info, err := os.Stat(fullPath)
 			if err != nil || info.IsDir() {
-				if strings.HasPrefix(cleanPath, "uploads/") || cleanPath == "uploads" {
+				if IsPublicUploadsSubpath(cleanPath) {
 					info, err = os.Stat(cleanPath)
 				}
 				if err != nil || info.IsDir() {

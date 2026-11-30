@@ -196,3 +196,40 @@ func TestColabClientDeleteRuntime404IsIdempotent(t *testing.T) {
 	err := client.DeleteRuntime("m-s-gone")
 	require.NoError(t, err)
 }
+
+func TestColabGetAccountInfoGoogleAIProAndNumericTier(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/user-info":
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(")]}'\n" + `{
+				"subscriptionTier": 1,
+				"paidComputeUnitsBalance": 100.0,
+				"eligibleAccelerators": [
+					{"variant": "GPU", "models": ["T4", "L4", "A100"]},
+					{"variant": "TPU", "models": ["V5E1"]}
+				]
+			}`))
+		case "/ccu-info":
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(")]}'\n" + `{
+				"currentBalance": 0,
+				"eligibleGpus": ["T4"]
+			}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	client := NewClient("test-oauth-token")
+	client.TunnelBaseURL = srv.URL
+	client.UserInfoURL = srv.URL + "/v1/user-info"
+
+	info, err := client.GetAccountInfo()
+	require.NoError(t, err)
+	assert.Equal(t, 100.0, info.CurrentBalance)
+	assert.Equal(t, "SUBSCRIPTION_TIER_PRO", info.SubscriptionTier)
+	assert.Equal(t, []string{"T4", "L4", "A100"}, info.EligibleGPUs)
+	assert.Equal(t, []string{"V5E1"}, info.EligibleTPUs)
+}

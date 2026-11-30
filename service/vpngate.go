@@ -565,7 +565,45 @@ func (m *VPNGateManager) EnsureWarmSlots() {
 		m.mu.Unlock()
 		return
 	}
-	candidates, lowCount, maxSess := SelectVPNGateCandidates(m.servers, len(missingIndices), usedIPs)
+	// Exclude both currently mounted IPs and recently failed/tried IPs first so
+	// broken relays do not keep getting re-picked while healthy servers remain untried.
+	excludeIPs := make(map[string]bool, len(usedIPs)+len(m.triedIPs))
+	for ip := range usedIPs {
+		excludeIPs[ip] = true
+	}
+	for ip := range m.triedIPs {
+		excludeIPs[ip] = true
+	}
+	candidates, lowCount, maxSess := SelectVPNGateCandidates(m.servers, len(missingIndices), excludeIPs)
+	if len(candidates) < len(missingIndices) {
+		// If untried candidates are exhausted, recycle excluding only currently active/warming slots.
+		activeOnly := map[string]bool{}
+		for _, s := range m.slots {
+			if s != nil && (s.status == "connected" || s.status == "warming") && s.server.IP != "" {
+				activeOnly[s.server.IP] = true
+			}
+		}
+		more, lc2, ms2 := SelectVPNGateCandidates(m.servers, len(missingIndices), activeOnly)
+		seen := make(map[string]bool, len(candidates))
+		for _, c := range candidates {
+			seen[c.IP] = true
+		}
+		for _, c := range more {
+			if !seen[c.IP] {
+				candidates = append(candidates, c)
+				seen[c.IP] = true
+				if len(candidates) >= len(missingIndices) {
+					break
+				}
+			}
+		}
+		if lowCount == 0 {
+			lowCount = lc2
+		}
+		if ms2 > maxSess {
+			maxSess = ms2
+		}
+	}
 	m.lowSessionCandidates = lowCount
 	m.expandedMaxSessions = maxSess
 	if len(candidates) == 0 {
@@ -626,7 +664,48 @@ func (m *VPNGateManager) startSlot(slotIdx int, srv VPNGateServer) *vpngateTunne
 		stopVPNGateSlot(old)
 	}
 
-	proxyURL, port, cmd, err := launcher(ctx, slotIdx, srv)
+	var (
+		proxyURL string
+		port     int
+		cmd      *exec.Cmd
+		err      error
+	)
+	currentSrv := srv
+	const maxSlotAttempts = 3
+	for attempt := 0; attempt < maxSlotAttempts; attempt++ {
+		if ctx.Err() != nil {
+			err = ctx.Err()
+			break
+		}
+		proxyURL, port, cmd, err = launcher(ctx, slotIdx, currentSrv)
+		if err == nil {
+			break
+		}
+		if attempt+1 >= maxSlotAttempts || ctx.Err() != nil {
+			break
+		}
+		// Pick a fresh untried backup relay immediately so dead/incompatible nodes don't leave slots at 0.
+		m.mu.Lock()
+		if m.slots[slotIdx] != slot {
+			m.mu.Unlock()
+			break
+		}
+		exclude := m.currentSlotIPsLocked()
+		for ip := range m.triedIPs {
+			exclude[ip] = true
+		}
+		exclude[currentSrv.IP] = true
+		nextCandidates, _, _ := SelectVPNGateCandidates(m.servers, 1, exclude)
+		if len(nextCandidates) == 0 {
+			m.mu.Unlock()
+			break
+		}
+		currentSrv = nextCandidates[0]
+		m.triedIPs[currentSrv.IP] = time.Now()
+		slot.server = currentSrv
+		slot.latencyMs = int64(currentSrv.Ping)
+		m.mu.Unlock()
+	}
 
 	m.mu.Lock()
 	if m.slots[slotIdx] != slot {
@@ -634,6 +713,9 @@ func (m *VPNGateManager) startSlot(slotIdx int, srv VPNGateServer) *vpngateTunne
 		cancel()
 		if cmd != nil && cmd.Process != nil {
 			_ = cmd.Process.Kill()
+		}
+		if proxyURL != "" {
+			CloseEmbeddedVPNGateSlot(proxyURL)
 		}
 		slot.onceReady.Do(func() { close(slot.readyCh) })
 		return slot
@@ -643,6 +725,7 @@ func (m *VPNGateManager) startSlot(slotIdx int, srv VPNGateServer) *vpngateTunne
 		slot.lastError = err.Error()
 		m.lastError = err.Error()
 	} else {
+		slot.server = currentSrv
 		slot.proxyURL = proxyURL
 		slot.port = port
 		slot.cmd = cmd
@@ -664,12 +747,21 @@ func (m *VPNGateManager) RunHealthWatchdog(ctx context.Context) {
 	prober := m.prober
 	maxLatency := m.maxLatencyMs
 	snapshot := make([]*vpngateTunnelSlot, 0, len(m.slots))
+	hasMissingOrErrored := len(m.slots) < m.targetSlots
 	for _, s := range m.slots {
-		if s != nil && s.status == "connected" && s.proxyURL != "" {
+		if s == nil || s.status == "error" || s.status == "degraded" {
+			hasMissingOrErrored = true
+			continue
+		}
+		if s.status == "connected" && s.proxyURL != "" {
 			snapshot = append(snapshot, s)
 		}
 	}
 	m.mu.Unlock()
+
+	if hasMissingOrErrored {
+		m.EnsureWarmSlots()
+	}
 
 	var wg sync.WaitGroup
 	for _, s := range snapshot {

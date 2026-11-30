@@ -279,3 +279,120 @@ function ImageChallenge({ onChange }: ImageChallengeProps) {
     </div>
   )
 }
+
+type InlineCaptchaChallengeProps = {
+  providers: CaptchaProviderOption[]
+  resetCounter?: number
+  onChange: (token: string, provider: string) => void
+}
+
+/**
+ * Embedded inline human-verification widget respecting the exact configured
+ * captcha fallback chain (e.g. for Guest Live Support before starting a chat).
+ */
+export function InlineCaptchaChallenge({
+  providers,
+  resetCounter = 0,
+  onChange,
+}: InlineCaptchaChallengeProps) {
+  const { t } = useTranslation()
+  const [providerIndex, setProviderIndex] = useState(0)
+  const [widgetKey, setWidgetKey] = useState(0)
+
+  const provider = providers[Math.min(providerIndex, Math.max(0, providers.length - 1))]
+
+  useEffect(() => {
+    setProviderIndex(0)
+    setWidgetKey((k) => k + 1)
+    onChange('', '')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resetCounter])
+
+  const handleError = useCallback(() => {
+    setProviderIndex((current) => {
+      if (current >= providers.length - 1) {
+        return current
+      }
+      return current + 1
+    })
+    onChange('', '')
+  }, [providers.length, onChange])
+
+  const handleExpire = useCallback(() => {
+    onChange('', '')
+    setWidgetKey((k) => k + 1)
+  }, [onChange])
+
+  if (!provider) return null
+
+  return (
+    <div className='bg-muted/30 flex flex-col items-center gap-2 rounded-lg border p-2.5'>
+      <div className='text-muted-foreground flex w-full items-center justify-between text-[11px] font-medium'>
+        <span>{t('Human verification')}</span>
+        <button
+          type='button'
+          className='hover:text-foreground inline-flex items-center gap-1 text-[10px]'
+          onClick={() => {
+            onChange('', '')
+            setWidgetKey((k) => k + 1)
+          }}
+        >
+          <RefreshCw className='h-3 w-3' />
+          {t('Refresh')}
+        </button>
+      </div>
+      <div className='flex w-full justify-center overflow-x-auto'>
+        {provider.type === 'turnstile' && (
+          <Turnstile
+            key={`inline-turnstile-${widgetKey}`}
+            siteKey={provider.siteKey}
+            onVerify={(tok) => onChange(tok, provider.type)}
+            onExpire={handleExpire}
+            onError={handleError}
+          />
+        )}
+        {provider.type === 'recaptcha' && (
+          <RecaptchaWidget
+            key={`inline-recaptcha-${widgetKey}`}
+            siteKey={provider.siteKey}
+            onVerify={(tok) => onChange(tok, provider.type)}
+            onExpire={handleExpire}
+            onError={handleError}
+          />
+        )}
+        {provider.type === 'hcaptcha' && (
+          <HCaptchaWidget
+            key={`inline-hcaptcha-${widgetKey}`}
+            siteKey={provider.siteKey}
+            onVerify={(tok) => onChange(tok, provider.type)}
+            onExpire={handleExpire}
+            onError={handleError}
+          />
+        )}
+        {provider.type === 'altcha' && (
+          <AltchaWidget
+            key={`inline-altcha-${widgetKey}`}
+            onVerify={(tok) => onChange(tok, provider.type)}
+            onExpire={handleExpire}
+            onError={handleError}
+          />
+        )}
+        {provider.type === 'mtcaptcha' && (
+          <MTCaptchaWidget
+            key={`inline-mtcaptcha-${widgetKey}`}
+            siteKey={provider.siteKey}
+            onVerify={(tok) => onChange(tok, provider.type)}
+            onExpire={handleExpire}
+            onError={handleError}
+          />
+        )}
+        {provider.type === 'image' && (
+          <ImageChallenge
+            key={`inline-image-${widgetKey}`}
+            onChange={(tok) => onChange(tok, provider.type)}
+          />
+        )}
+      </div>
+    </div>
+  )
+}

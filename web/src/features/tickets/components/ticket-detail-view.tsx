@@ -362,7 +362,12 @@ export function TicketDetailView({
           </h2>
         </div>
 
-        <div className='flex items-center gap-2'>
+        <div className='flex flex-wrap items-center gap-2'>
+          {isAdminView && ticket.client_ip && (
+            <span className='bg-muted text-muted-foreground inline-flex items-center rounded-md border px-2 py-0.5 font-mono text-xs'>
+              IP: {ticket.client_ip}
+            </span>
+          )}
           <TicketCategoryBadge category={ticket.category} />
           <TicketPriorityBadge priority={ticket.priority} />
           <TicketStatusBadge status={ticket.status} />

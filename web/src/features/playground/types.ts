@@ -34,6 +34,17 @@ export interface MessageAttachment {
   filename?: string
 }
 
+export interface UploadedDocumentAttachment {
+  id: string
+  filename: string
+  size: number
+  kind: string
+  workspace_path: string
+  extracted_text: string
+  truncated?: boolean
+  image_count?: number
+}
+
 export interface DownloadCardItem {
   file_uuid: string
   filename: string
@@ -111,6 +122,7 @@ export interface Message {
   from: MessageRole
   versions: MessageVersion[]
   attachments?: MessageAttachment[]
+  documents?: UploadedDocumentAttachment[]
   downloads?: DownloadCardItem[]
   createdAt?: number
   startedAt?: number

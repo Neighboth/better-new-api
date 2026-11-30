@@ -22,6 +22,7 @@ export type MessageRenderItem =
   | { kind: 'text'; key: string; text: string }
   | { kind: 'thought'; key: string; thought: ThoughtBlock }
   | { kind: 'tool-running'; key: string; event: ToolEvent }
+  | { kind: 'tool-group'; key: string; events: ToolEvent[] }
 
 /**
  * Merge thoughts that are only separated by tool calls or whitespace: two
@@ -70,9 +71,25 @@ function clampAnchor(
 export function buildMessageRenderItems(message: Message): MessageRenderItem[] {
   const content = message.versions[0]?.content ?? ''
   const thoughts = mergeAdjacentThoughts(content, message.thoughts ?? [])
-  const runningEvents = (message.toolEvents ?? []).filter(
+  const nonThinkTools = (message.toolEvents ?? []).filter(
+    (event) => event.name !== 'think'
+  )
+  const runningEvents = nonThinkTools.filter(
     (event) => event.status === 'running'
   )
+  const finishedEvents = nonThinkTools.filter(
+    (event) => event.status !== 'running'
+  )
+
+  // Group finished tool events sharing the same anchor so each batch renders
+  // inline at the exact spot between text segments where the model invoked them.
+  const finishedByAnchor = new Map<number, ToolEvent[]>()
+  for (const event of finishedEvents) {
+    const anchor = clampAnchor(event.anchor, content.length)
+    const list = finishedByAnchor.get(anchor) ?? []
+    list.push(event)
+    finishedByAnchor.set(anchor, list)
+  }
 
   type Positioned = {
     anchor: number
@@ -85,9 +102,18 @@ export function buildMessageRenderItems(message: Message): MessageRenderItem[] {
       order,
       item: { kind: 'thought' as const, key: thought.id, thought },
     })),
+    ...Array.from(finishedByAnchor.entries()).map(([anchor, events], order) => ({
+      anchor,
+      order: thoughts.length + order,
+      item: {
+        kind: 'tool-group' as const,
+        key: `tools-${anchor}-${events.map((e) => e.id).join('-')}`,
+        events,
+      },
+    })),
     ...runningEvents.map((event, order) => ({
       anchor: clampAnchor(event.anchor, content.length),
-      order: thoughts.length + order,
+      order: thoughts.length + finishedByAnchor.size + order,
       item: { kind: 'tool-running' as const, key: event.id, event },
     })),
   ].sort((a, b) => a.anchor - b.anchor || a.order - b.order)

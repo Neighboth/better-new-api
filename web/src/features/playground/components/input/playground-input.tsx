@@ -46,6 +46,7 @@ import type {
   PlaygroundConfig,
   PlaygroundToolsEnabled,
   ThinkingLevel,
+  UploadedDocumentAttachment,
 } from '../../types'
 import { PlaygroundInputAttachments } from './playground-input-attachments'
 import { PlaygroundInputControls } from './playground-input-controls'
@@ -57,6 +58,7 @@ interface PlaygroundInputProps {
   onSubmit: (payload: {
     text: string
     attachments?: MessageAttachment[]
+    documents?: UploadedDocumentAttachment[]
   }) => void
   onStop?: () => void
   disabled?: boolean
@@ -92,15 +94,37 @@ interface PlaygroundInputProps {
 export function PlaygroundInput(props: PlaygroundInputProps) {
   const { t } = useTranslation()
   const [text, setText] = useState('')
+  const [pendingDocs, setPendingDocs] = useState<UploadedDocumentAttachment[]>(
+    []
+  )
+  const [extractedImages, setExtractedImages] = useState<MessageAttachment[]>(
+    []
+  )
+  const [isUploading, setIsUploading] = useState(false)
 
-  const appendText = (snippet: string) => {
-    setText(
-      (current) => (current.trim() ? `${current.trim()}\n\n` : '') + snippet
-    )
+  const handleAddDocuments = (docs: UploadedDocumentAttachment[]) => {
+    setPendingDocs((prev) => [...prev, ...docs])
+  }
+
+  const handleRemoveDocument = (id: string) => {
+    setPendingDocs((prev) => prev.filter((doc) => doc.id !== id))
+  }
+
+  const handleAddExtractedImages = (images: MessageAttachment[]) => {
+    setExtractedImages((prev) => [...prev, ...images])
   }
 
   const handleSubmit = (message: PromptInputMessage) => {
-    const submittableText = getSubmittableInputText(message, props.disabled)
+    if (isUploading) {
+      toast.info(t('Please wait until file upload completes'))
+      return
+    }
+    const effectiveDisabled = Boolean(props.disabled || isUploading)
+    const rawText = message.text ?? text
+    const submittableText =
+      pendingDocs.length > 0 && !effectiveDisabled
+        ? rawText
+        : getSubmittableInputText(message, effectiveDisabled)
 
     if (submittableText === null) return
 
@@ -109,11 +133,26 @@ export function PlaygroundInput(props: PlaygroundInputProps) {
       toast.error(t('Use the paperclip menu to upload non-image documents'))
     }
 
-    const attachments = toImageAttachments(message.files)
-    if (!submittableText.trim() && attachments.length === 0) return
+    const attachments = [
+      ...toImageAttachments(message.files),
+      ...extractedImages,
+    ]
+    if (
+      !submittableText.trim() &&
+      attachments.length === 0 &&
+      pendingDocs.length === 0
+    ) {
+      return
+    }
 
-    props.onSubmit({ text: submittableText, attachments })
+    props.onSubmit({
+      text: submittableText,
+      attachments: attachments.length > 0 ? attachments : undefined,
+      documents: pendingDocs.length > 0 ? pendingDocs : undefined,
+    })
     setText('')
+    setPendingDocs([])
+    setExtractedImages([])
   }
 
   return (
@@ -127,7 +166,11 @@ export function PlaygroundInput(props: PlaygroundInputProps) {
         onError={(error) => toast.error(error.message)}
         onSubmit={handleSubmit}
       >
-        <PlaygroundInputAttachments />
+        <PlaygroundInputAttachments
+          documents={pendingDocs}
+          isUploading={isUploading}
+          onRemoveDocument={handleRemoveDocument}
+        />
 
         <PromptInputTextarea
           autoComplete='off'
@@ -137,6 +180,11 @@ export function PlaygroundInput(props: PlaygroundInputProps) {
           className='bg-card text-foreground placeholder:text-muted-foreground/80 min-h-20 px-4 pt-4 pb-3 leading-7 sm:px-5 md:min-h-24 md:text-base'
           disabled={props.disabled}
           onChange={(event) => setText(event.target.value)}
+          onKeyDown={(event) => {
+            if (isUploading && event.key === 'Enter' && !event.shiftKey) {
+              event.preventDefault()
+            }
+          }}
           placeholder={t('Ask anything')}
           value={text}
         />
@@ -146,8 +194,10 @@ export function PlaygroundInput(props: PlaygroundInputProps) {
             disabled={props.disabled}
             groups={props.groups}
             groupValue={props.groupValue}
+            hasPendingDocs={pendingDocs.length > 0}
             isGenerating={props.isGenerating}
             isModelLoading={props.isModelLoading}
+            isUploading={isUploading}
             models={props.models}
             modelValue={props.modelValue}
             onGroupChange={props.onGroupChange}
@@ -160,10 +210,12 @@ export function PlaygroundInput(props: PlaygroundInputProps) {
                 config={props.config}
                 disabled={props.disabled}
                 hasMessages={props.hasMessages}
-                onAppendText={appendText}
+                onAddDocuments={handleAddDocuments}
+                onAddExtractedImages={handleAddExtractedImages}
                 onConfigChange={props.onConfigChange}
                 onNewChat={props.onNewChat}
                 onParameterEnabledChange={props.onParameterEnabledChange}
+                onUploadingChange={setIsUploading}
                 parameterEnabled={props.parameterEnabled}
                 toolsAvailable={props.toolsAvailable}
                 toolsEnabled={props.toolsEnabled}

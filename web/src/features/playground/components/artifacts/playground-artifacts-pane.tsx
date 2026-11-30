@@ -8,12 +8,13 @@ import {
   FileCode2,
   Globe,
   KeyRound,
+  Loader2,
   Plus,
   RefreshCw,
   Trash2,
   X,
 } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -23,7 +24,15 @@ import { Textarea } from '@/components/ui/textarea'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { cn } from '@/lib/utils'
 
-import { buildArtifactPreviewHtml } from './artifact-preview-builder'
+import {
+  downloadPlaygroundArtifactZip,
+  renderPlaygroundArtifact,
+} from '../../api'
+import {
+  buildArtifactPreviewHtml,
+  buildServerRenderedArtifactHtml,
+  isServerRenderedArtifact,
+} from './artifact-preview-builder'
 
 export interface ArtifactWorkspaceState {
   title: string
@@ -61,6 +70,9 @@ export function PlaygroundArtifactsPane({
   const [selectedFile, setSelectedFile] = useState<string>('')
   const [previewNonce, setPreviewNonce] = useState(0)
   const [copiedLink, setCopiedLink] = useState(false)
+  const [downloadingZip, setDownloadingZip] = useState(false)
+  const [serverHtml, setServerHtml] = useState<string | null>(null)
+  const [renderingServer, setRenderingServer] = useState(false)
   const [newFilePath, setNewFilePath] = useState('')
   const [newEnvKey, setNewEnvKey] = useState('')
   const [newEnvVal, setNewEnvVal] = useState('')
@@ -76,10 +88,79 @@ export function PlaygroundArtifactsPane({
     return `${window.location.origin}/artifacts/${workspace.shareId}`
   }, [workspace.shareId])
 
-  const previewHtml = useMemo(
-    () => buildArtifactPreviewHtml(workspace.files, workspace.env),
-    [workspace.files, workspace.env]
+  const needsServerRender = useMemo(
+    () => isServerRenderedArtifact(workspace.files),
+    [workspace.files]
   )
+
+  useEffect(() => {
+    if (!needsServerRender || fileNames.length === 0) {
+      setServerHtml(null)
+      return
+    }
+    let cancelled = false
+    setRenderingServer(true)
+    const timer = window.setTimeout(() => {
+      void renderPlaygroundArtifact({
+        chat_uuid: chatUUID || 'default',
+        files: workspace.files,
+        env: workspace.env,
+      })
+        .then((res) => {
+          if (!cancelled) {
+            setServerHtml(
+              buildServerRenderedArtifactHtml(
+                res,
+                workspace.files,
+                workspace.env
+              )
+            )
+          }
+        })
+        .catch((err) => {
+          if (!cancelled) {
+            setServerHtml(
+              `<!doctype html><html><body style="font-family:monospace;padding:20px;color:#b91c1c;background:#fef2f2;">${String(err instanceof Error ? err.message : err)}</body></html>`
+            )
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setRenderingServer(false)
+        })
+    }, 150)
+
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [
+    chatUUID,
+    fileNames.length,
+    needsServerRender,
+    previewNonce,
+    workspace.env,
+    workspace.files,
+  ])
+
+  const previewHtml = useMemo(
+    () =>
+      needsServerRender && serverHtml !== null
+        ? serverHtml
+        : buildArtifactPreviewHtml(workspace.files, workspace.env),
+    [needsServerRender, serverHtml, workspace.files, workspace.env]
+  )
+
+  const handleDownloadZip = async () => {
+    if (!chatUUID || downloadingZip) return
+    setDownloadingZip(true)
+    try {
+      await downloadPlaygroundArtifactZip(chatUUID, workspace.title)
+    } catch {
+      toast.error(t('Failed to download ZIP archive'))
+    } finally {
+      setDownloadingZip(false)
+    }
+  }
 
   const handleCopyShareUrl = async () => {
     if (!shareUrl) return
@@ -116,15 +197,15 @@ export function PlaygroundArtifactsPane({
   const envEntries = Object.entries(workspace.env)
 
   return (
-    <aside className='bg-card flex h-full min-h-0 flex-col border-l'>
+    <aside className='bg-card flex h-full min-h-0 min-w-0 flex-col overflow-hidden border-l'>
       {/* Top header & browser-style address bar */}
       <div className='space-y-2 border-b px-3 py-2.5'>
-        <div className='flex items-center justify-between gap-2'>
-          <div className='min-w-0 flex items-center gap-2'>
-            <span className='truncate text-sm font-semibold'>
+        <div className='flex min-w-0 items-center justify-between gap-2'>
+          <div className='flex min-w-0 flex-1 items-center gap-2'>
+            <span className='min-w-0 truncate text-sm font-semibold'>
               {workspace.title || t('Artifacts')}
             </span>
-            <span className='bg-muted text-muted-foreground rounded-md px-1.5 py-0.5 font-mono text-[11px]'>
+            <span className='bg-muted text-muted-foreground shrink-0 whitespace-nowrap rounded-md px-1.5 py-0.5 font-mono text-[11px]'>
               {fileNames.length} {t('files')}
             </span>
           </div>
@@ -177,8 +258,8 @@ export function PlaygroundArtifactsPane({
           </div>
         </div>
 
-        {/* Browser-style preview bar with shareable link & ZIP download */}
-        <div className='bg-muted/40 flex items-center gap-1.5 rounded-lg border px-2 py-1'>
+        {/* Browser-style preview bar with shareable link & authenticated ZIP download */}
+        <div className='bg-muted/40 flex min-w-0 items-center gap-1.5 rounded-lg border px-2 py-1'>
           <Globe className='text-muted-foreground size-3.5 shrink-0' />
           <span className='text-muted-foreground min-w-0 flex-1 truncate font-mono text-[11px]'>
             {shareUrl || t('Save chat to generate shareable link')}
@@ -191,7 +272,9 @@ export function PlaygroundArtifactsPane({
             onClick={() => setPreviewNonce((n) => n + 1)}
             title={t('Refresh preview')}
           >
-            <RefreshCw className='size-3' />
+            <RefreshCw
+              className={cn('size-3', renderingServer && 'animate-spin')}
+            />
           </Button>
           {shareUrl && (
             <>
@@ -221,33 +304,50 @@ export function PlaygroundArtifactsPane({
             </>
           )}
           {chatUUID && fileNames.length > 0 && (
-            <a
-              href={`/api/playground/chats/${encodeURIComponent(chatUUID)}/artifact.zip`}
-              className='hover:bg-muted inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium'
+            <Button
+              type='button'
+              variant='ghost'
+              size='sm'
+              disabled={downloadingZip}
+              onClick={() => void handleDownloadZip()}
+              className='h-6 shrink-0 gap-1 px-1.5 text-[11px] font-medium'
               title={t('Download ZIP')}
             >
-              <Download className='size-3' />
+              {downloadingZip ? (
+                <Loader2 className='size-3 animate-spin' />
+              ) : (
+                <Download className='size-3' />
+              )}
               ZIP
-            </a>
+            </Button>
           )}
         </div>
       </div>
 
       {/* Main Content */}
-      <div className='min-h-0 flex-1 overflow-hidden'>
+      <div className='relative min-h-0 flex-1 overflow-hidden'>
         {activeTab === 'preview' && (
-          <iframe
-            key={previewNonce}
-            title={workspace.title || 'Artifact Preview'}
-            sandbox='allow-scripts'
-            srcDoc={previewHtml}
-            className='h-full w-full border-0 bg-white'
-          />
+          <>
+            {renderingServer && needsServerRender && serverHtml === null ? (
+              <div className='text-muted-foreground flex h-full w-full items-center justify-center gap-2 text-xs'>
+                <Loader2 className='size-4 animate-spin' />
+                <span>{t('Running artifact in isolated sandbox...')}</span>
+              </div>
+            ) : (
+              <iframe
+                key={previewNonce}
+                title={workspace.title || 'Artifact Preview'}
+                sandbox='allow-scripts'
+                srcDoc={previewHtml}
+                className='h-full w-full border-0 bg-white'
+              />
+            )}
+          </>
         )}
 
         {activeTab === 'code' && (
-          <div className='flex h-full min-h-0 flex-col sm:flex-row'>
-            <div className='bg-muted/20 flex w-full shrink-0 flex-col border-b sm:w-48 sm:border-r sm:border-b-0'>
+          <div className='flex h-full min-h-0 min-w-0 flex-col overflow-hidden sm:flex-row'>
+            <div className='bg-muted/20 flex w-full shrink-0 flex-col border-b sm:w-44 sm:border-r sm:border-b-0'>
               <div className='flex-1 space-y-0.5 overflow-y-auto p-2'>
                 {fileNames.map((name) => (
                   <div
@@ -272,7 +372,7 @@ export function PlaygroundArtifactsPane({
                     <button
                       type='button'
                       onClick={() => onDeleteFile(name)}
-                      className='text-muted-foreground hover:text-destructive opacity-0 transition-opacity group-hover:opacity-100'
+                      className='text-muted-foreground hover:text-destructive shrink-0 opacity-0 transition-opacity group-hover:opacity-100'
                       aria-label={t('Delete')}
                     >
                       <Trash2 className='size-3' />
@@ -288,7 +388,7 @@ export function PlaygroundArtifactsPane({
                     if (e.key === 'Enter') handleAddFile()
                   }}
                   placeholder='app.js'
-                  className='h-7 font-mono text-xs'
+                  className='h-7 min-w-0 font-mono text-xs'
                 />
                 <Button
                   type='button'
@@ -303,18 +403,18 @@ export function PlaygroundArtifactsPane({
               </div>
             </div>
 
-            <div className='flex min-h-0 flex-1 flex-col'>
+            <div className='flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden'>
               {effectiveFile ? (
                 <>
-                  <div className='bg-muted/20 flex items-center justify-between border-b px-3 py-1.5 text-xs'>
-                    <span className='font-mono font-medium'>
+                  <div className='bg-muted/20 flex min-w-0 items-center justify-between gap-2 border-b px-3 py-1.5 text-xs'>
+                    <span className='min-w-0 flex-1 truncate font-mono font-medium'>
                       {effectiveFile}
                     </span>
                     <Button
                       type='button'
                       size='sm'
                       variant='ghost'
-                      className='h-6 gap-1 px-2 text-xs'
+                      className='h-6 shrink-0 gap-1 px-2 text-xs'
                       onClick={() => {
                         void copyToClipboard(workspace.files[effectiveFile] ?? '')
                         toast.success(t('Copied!'))
@@ -328,7 +428,7 @@ export function PlaygroundArtifactsPane({
                     value={workspace.files[effectiveFile] ?? ''}
                     onChange={(e) => onUpdateFile(effectiveFile, e.target.value)}
                     spellCheck={false}
-                    className='h-full min-h-0 flex-1 resize-none rounded-none border-0 font-mono text-xs leading-relaxed focus-visible:ring-0'
+                    className='h-full min-h-0 w-full min-w-0 flex-1 resize-none rounded-none border-0 font-mono text-xs leading-relaxed focus-visible:ring-0'
                   />
                 </>
               ) : (

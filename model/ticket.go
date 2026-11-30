@@ -37,6 +37,7 @@ type Ticket struct {
 	IsLiveSupport   bool   `json:"is_live_support" gorm:"default:false;index"`
 	GuestContact    string `json:"guest_contact" gorm:"type:varchar(128);index"` // email or phone
 	GuestSessionKey string `json:"guest_session_key,omitempty" gorm:"type:varchar(64);index"` // secret token to retrieve guest ticket
+	ClientIP        string `json:"client_ip" gorm:"type:varchar(64);index"`
 	Title           string `json:"title" gorm:"type:varchar(255);not null"`
 	Category        string `json:"category" gorm:"type:varchar(64);default:'technical'"`
 	Priority        string `json:"priority" gorm:"type:varchar(32);default:'normal'"`
@@ -246,7 +247,8 @@ func GetAllTickets(page, pageSize int, status, category, priority, search string
 	}
 	if search != "" {
 		search = strings.TrimSpace(search)
-		query = query.Where("title LIKE ?", "%"+search+"%")
+		like := "%" + search + "%"
+		query = query.Where("title LIKE ? OR client_ip LIKE ? OR guest_contact LIKE ?", like, like, like)
 	}
 
 	if err := query.Count(&total).Error; err != nil {
@@ -291,8 +293,12 @@ func GetAllTickets(page, pageSize int, status, category, priority, search string
 	return tickets, total, nil
 }
 
-func CreateGuestTicket(contact string, initialMessage string) (*Ticket, error) {
+func CreateGuestTicket(contact string, initialMessage string, clientIP ...string) (*Ticket, error) {
 	now := time.Now().Unix()
+	ip := ""
+	if len(clientIP) > 0 {
+		ip = strings.TrimSpace(clientIP[0])
+	}
 	ticket := &Ticket{
 		Title:           "Canlı Destek (" + contact + ")",
 		Category:        TicketCategoryTechnical,
@@ -303,6 +309,7 @@ func CreateGuestTicket(contact string, initialMessage string) (*Ticket, error) {
 		IsLiveSupport:   true,
 		GuestContact:    contact,
 		GuestSessionKey: common.GetUUID(),
+		ClientIP:        ip,
 		CreatedAt:       now,
 		UpdatedAt:       now,
 		LastReplyAt:     now,

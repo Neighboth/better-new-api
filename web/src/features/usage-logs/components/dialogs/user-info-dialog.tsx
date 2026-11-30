@@ -128,6 +128,10 @@ export function UserInfoDialog({
                 userInfo.referral_display ?? userInfo.referral_quota ?? 0
               )}
             />
+            <InfoItem
+              label={t('Used Referral Balance')}
+              value={formatQuota(userInfo.referral_used_display ?? 0)}
+            />
           </div>
 
           {/* Statistics */}

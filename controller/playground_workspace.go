@@ -9,6 +9,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -41,18 +42,62 @@ func sanitizePlaygroundID(raw string) string {
 }
 
 func sanitizePlaygroundFilename(name string) string {
-	base := filepath.Base(strings.TrimSpace(name))
-	base = strings.ReplaceAll(base, "..", "_")
-	base = strings.Map(func(r rune) rune {
-		if r == '/' || r == '\\' || r < 0x20 || r == ':' || r == '*' || r == '?' || r == '"' || r == '<' || r == '>' || r == '|' {
-			return '_'
-		}
-		return r
-	}, base)
-	if base == "" || base == "." {
+	trimmed := strings.TrimSpace(name)
+	// Support both forward and backward slashes from Windows/Unix clients
+	trimmed = strings.ReplaceAll(trimmed, "\\", "/")
+	base := filepath.Base(trimmed)
+	if base == "" || base == "." || base == "/" {
 		return "file.txt"
 	}
-	return base
+	ext := filepath.Ext(base)
+	stem := strings.TrimSuffix(base, ext)
+	cleanPart := func(s string) string {
+		s = strings.ReplaceAll(s, "..", "_")
+		return strings.Map(func(r rune) rune {
+			if r == '/' || r == '\\' || r < 0x20 || r == ':' || r == '*' || r == '?' || r == '"' || r == '<' || r == '>' || r == '|' {
+				return '_'
+			}
+			return r
+		}, s)
+	}
+	stem = strings.TrimSpace(cleanPart(stem))
+	ext = strings.TrimSpace(cleanPart(ext))
+	if stem == "" && ext == "" {
+		return "file.txt"
+	}
+	if stem == "" {
+		stem = "file"
+	}
+	result := stem + ext
+	if len(result) > 180 {
+		maxStem := 180 - len(ext)
+		if maxStem < 1 {
+			maxStem = 1
+		}
+		if len(stem) > maxStem {
+			stem = stem[:maxStem]
+		}
+		result = stem + ext
+	}
+	return result
+}
+
+func formatContentDispositionAttachment(filename string) string {
+	safe := sanitizePlaygroundFilename(filename)
+	var asciiBuf strings.Builder
+	for _, r := range safe {
+		if r >= 0x20 && r <= 0x7e && r != '"' && r != '\\' && r != ';' {
+			asciiBuf.WriteRune(r)
+		} else {
+			asciiBuf.WriteByte('_')
+		}
+	}
+	asciiName := strings.TrimSpace(asciiBuf.String())
+	if asciiName == "" {
+		asciiName = "download"
+	}
+	encoded := url.PathEscape(safe)
+	return fmt.Sprintf(`attachment; filename="%s"; filename*=UTF-8''%s`, asciiName, encoded)
 }
 
 func playgroundWorkspacePath(userId int, chatUUID string) string {
@@ -220,16 +265,30 @@ func UploadPlaygroundWorkspaceFile(c *gin.Context) {
 		return
 	}
 
-	safeName := sanitizePlaygroundFilename(fileHeader.Filename)
+	rawFilename := strings.TrimSpace(c.PostForm("filename"))
+	if rawFilename == "" {
+		rawFilename = fileHeader.Filename
+	}
+	safeName := sanitizePlaygroundFilename(rawFilename)
 	dstPath := filepath.Join(workspaceDir, safeName)
 	if err := os.WriteFile(dstPath, data, 0o644); err != nil {
 		common.ApiError(c, err)
 		return
 	}
 
-	kind, extractedText, truncated, extractErr := service.ExtractDocumentText(safeName, data)
+	rich, extractErr := service.ExtractDocumentRich(safeName, data)
+	kind := "binary"
+	extractedText := ""
+	truncated := false
+	var extractedImages []service.ExtractedDocumentImage
+	if rich != nil {
+		kind = rich.Kind
+		extractedText = rich.Text
+		truncated = rich.Truncated
+		extractedImages = rich.Images
+	}
 	if extractErr != nil {
-		extractedText = fmt.Sprintf("[Uploaded file %s (%d bytes) saved to workspace; preview extraction note: %s]", safeName, len(data), extractErr.Error())
+		extractedText = fmt.Sprintf("[Uploaded file %s (%d bytes) saved to workspace at /workspace/%s; preview extraction note: %s]", safeName, len(data), safeName, extractErr.Error())
 	}
 
 	common.ApiSuccess(c, gin.H{
@@ -239,6 +298,7 @@ func UploadPlaygroundWorkspaceFile(c *gin.Context) {
 		"workspace_path": safeName,
 		"extracted_text": extractedText,
 		"truncated":      truncated,
+		"images":         extractedImages,
 	})
 }
 
@@ -447,10 +507,12 @@ func DownloadPlaygroundFile(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"success": false, "message": "file no longer exists on server"})
 		return
 	}
-	c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, sanitizePlaygroundFilename(rec.Filename)))
-	if rec.MimeType != "" {
-		c.Header("Content-Type", rec.MimeType)
-	}
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("Content-Security-Policy", "default-src 'none'; sandbox")
+	c.Header("X-Frame-Options", "DENY")
+	c.Header("Referrer-Policy", "no-referrer")
+	c.Header("Content-Disposition", formatContentDispositionAttachment(rec.Filename))
+	c.Header("Content-Type", "application/octet-stream")
 	c.File(rec.StoragePath)
 }
 
@@ -486,13 +548,15 @@ func DownloadPlaygroundArtifactZip(c *gin.Context) {
 	if !strings.HasSuffix(strings.ToLower(zipName), ".zip") {
 		zipName += ".zip"
 	}
-	c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, zipName))
+	c.Header("Content-Disposition", formatContentDispositionAttachment(zipName))
 	c.Data(http.StatusOK, "application/zip", buf.Bytes())
 }
 
 // GetPublicPlaygroundArtifact serves a publicly shareable Artifact preview bundle
 // at /api/public/artifacts/:share_id and refreshes its 3-day idle activity timer.
 func GetPublicPlaygroundArtifact(c *gin.Context) {
+	c.Header("Cache-Control", "no-store, no-cache, must-revalidate")
+	c.Header("Pragma", "no-cache")
 	shareId := sanitizePlaygroundID(c.Param("share_id"))
 	if shareId == "" {
 		c.JSON(http.StatusNotFound, gin.H{"success": false, "message": "artifact not found"})
@@ -524,6 +588,86 @@ func GetPublicPlaygroundArtifact(c *gin.Context) {
 		"env":        env,
 		"updated_at": chat.UpdatedAt,
 	})
+}
+
+type renderPlaygroundArtifactRequest struct {
+	ChatUUID string            `json:"chat_uuid"`
+	Files    map[string]string `json:"files"`
+	Env      map[string]string `json:"env"`
+	Entry    string            `json:"entry"`
+}
+
+// RenderPlaygroundArtifact executes server-side Artifact projects (PHP, Python,
+// Go, Ruby, Lua, SQL, Node/JS) inside the isolated sandbox and returns rendered HTML/output.
+func RenderPlaygroundArtifact(c *gin.Context) {
+	userId := c.GetInt("id")
+	var req renderPlaygroundArtifactRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		common.ApiErrorMsg(c, "invalid artifact render request")
+		return
+	}
+	chatUUID := sanitizePlaygroundID(req.ChatUUID)
+	if chatUUID == "" {
+		chatUUID = "default"
+	}
+	res, err := service.RenderPlaygroundArtifact(
+		c.Request.Context(),
+		playgroundWorkspacePath(userId, chatUUID),
+		req.Files,
+		req.Env,
+		req.Entry,
+	)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": err.Error()})
+		return
+	}
+	common.ApiSuccess(c, res)
+}
+
+// RenderPublicPlaygroundArtifact executes a shared server-side Artifact (e.g. PHP)
+// in an isolated sandbox for the public /artifacts/:share_id page.
+func RenderPublicPlaygroundArtifact(c *gin.Context) {
+	c.Header("Cache-Control", "no-store, no-cache, must-revalidate")
+	shareId := sanitizePlaygroundID(c.Param("share_id"))
+	if shareId == "" {
+		c.JSON(http.StatusNotFound, gin.H{"success": false, "message": "artifact not found"})
+		return
+	}
+	chat, err := model.GetPlaygroundChatByShareId(shareId)
+	if err != nil || strings.TrimSpace(chat.ArtifactFilesJSON) == "" {
+		c.JSON(http.StatusNotFound, gin.H{"success": false, "message": "artifact not found or expired"})
+		return
+	}
+	idleCutoff := time.Now().Add(-playgroundArtifactIdleDays * 24 * time.Hour).Unix()
+	if chat.LastAccessedAt > 0 && chat.LastAccessedAt < idleCutoff {
+		c.JSON(http.StatusGone, gin.H{"success": false, "message": "artifact expired after 3 days of inactivity"})
+		return
+	}
+	model.TouchPlaygroundChatLastAccessed(chat.Id)
+
+	var req struct {
+		Entry string `json:"entry"`
+	}
+	_ = c.ShouldBindJSON(&req)
+
+	files := map[string]string{}
+	env := map[string]string{}
+	_ = common.UnmarshalJsonStr(chat.ArtifactFilesJSON, &files)
+	if strings.TrimSpace(chat.ArtifactEnvJSON) != "" {
+		_ = common.UnmarshalJsonStr(chat.ArtifactEnvJSON, &env)
+	}
+	res, err := service.RenderPlaygroundArtifact(
+		c.Request.Context(),
+		playgroundWorkspacePath(chat.UserId, chat.ChatUUID),
+		files,
+		env,
+		req.Entry,
+	)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": err.Error()})
+		return
+	}
+	common.ApiSuccess(c, res)
 }
 
 // RunPlaygroundCleanupOnce removes expired download files and purges artifacts/share

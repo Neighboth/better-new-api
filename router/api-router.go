@@ -306,6 +306,9 @@ func SetApiRouter(router *gin.Engine) {
 			cryptoAdminRoute.GET("/banned-ips", middleware.RequirePermission(authz.UserRead), controller.GetBannedIPs)
 			cryptoAdminRoute.POST("/banned-ips", middleware.RequirePermission(authz.UserWrite), controller.AddBannedIP)
 			cryptoAdminRoute.DELETE("/banned-ips/:id", middleware.RequirePermission(authz.UserWrite), controller.DeleteBannedIP)
+			cryptoAdminRoute.GET("/banned-ips/appeals", middleware.RequirePermission(authz.UserRead), controller.GetIPBanAppeals)
+			cryptoAdminRoute.POST("/banned-ips/appeals/:id/approve", middleware.RequirePermission(authz.UserWrite), controller.ApproveIPBanAppeal)
+			cryptoAdminRoute.POST("/banned-ips/appeals/:id/reject", middleware.RequirePermission(authz.UserWrite), controller.RejectIPBanAppeal)
 			cryptoAdminRoute.GET("/utm/campaigns", controller.AdminListUTMCampaigns)
 			cryptoAdminRoute.DELETE("/utm/campaigns/:id", controller.AdminDeleteUTMCampaign)
 			cryptoAdminRoute.DELETE("/utm/campaigns", controller.AdminClearUTMCampaigns)
@@ -470,6 +473,8 @@ func SetApiRouter(router *gin.Engine) {
 		logRoute.GET("/self/export", middleware.UserAuth(), middleware.TurnstileCheck(), controller.GetLogsSelfExport)
 		logRoute.GET("/:id/payload", middleware.UserAuth(), controller.GetLogPayload)
 		logRoute.GET("/:id/payload/download", middleware.UserAuth(), controller.DownloadLogPayload)
+		logRoute.GET("/payloads/stats", middleware.RootAuth(), controller.GetLogPayloadStats)
+		logRoute.DELETE("/payloads", middleware.RootAuth(), controller.CleanupLogPayloads)
 
 		systemTaskRoute := apiRouter.Group("/system-task")
 		systemTaskRoute.Use(middleware.RootAuth())
@@ -500,6 +505,7 @@ func SetApiRouter(router *gin.Engine) {
 		statisticsRoute.Use(middleware.AdminAuth(), middleware.RequirePermission(authz.StatisticsRead))
 		{
 			statisticsRoute.GET("/site", controller.GetSiteStatistics)
+			statisticsRoute.GET("/site/online-users", controller.GetActiveOnlineUsers)
 			statisticsRoute.GET("/site/users", controller.SearchSiteStatsUsers)
 			statisticsRoute.GET("/site/channels", controller.SearchSiteStatsChannels)
 			statisticsRoute.GET("/site/groups", controller.GetGroups)
@@ -544,10 +550,12 @@ func SetApiRouter(router *gin.Engine) {
 			playgroundConfigRoute.GET("/chats/:chat_uuid/artifact.zip", middleware.UserAuth(), controller.DownloadPlaygroundArtifactZip)
 			playgroundConfigRoute.POST("/upload", middleware.UserAuth(), controller.UploadPlaygroundWorkspaceFile)
 			playgroundConfigRoute.POST("/execute", middleware.UserAuth(), controller.ExecutePlaygroundCode)
+			playgroundConfigRoute.POST("/artifacts/render", middleware.UserAuth(), controller.RenderPlaygroundArtifact)
 			playgroundConfigRoute.POST("/downloads/create", middleware.UserAuth(), controller.CreatePlaygroundDownloadFile)
 			playgroundConfigRoute.GET("/downloads/:file_uuid", controller.DownloadPlaygroundFile)
 		}
 		apiRouter.GET("/public/artifacts/:share_id", controller.GetPublicPlaygroundArtifact)
+		apiRouter.POST("/public/artifacts/:share_id/render", controller.RenderPublicPlaygroundArtifact)
 
 		taskRoute := apiRouter.Group("/task")
 		{
@@ -557,13 +565,16 @@ func SetApiRouter(router *gin.Engine) {
 		}
 
 		// Ticket and Live Support routes
+		apiRouter.POST("/public/ip-ban/appeal", controller.SubmitIPBanAppeal)
+
 		ticketPublicRoute := apiRouter.Group("/ticket")
 		{
 			ticketPublicRoute.GET("/config", controller.GetTicketConfig)
 			ticketPublicRoute.GET("/ws", controller.TicketWebSocket)
 			ticketPublicRoute.GET("/media/:ticketId/:filename", controller.ServeTicketMedia)
+			ticketPublicRoute.GET("", middleware.TryUserAuth(), controller.GetUserTickets)
 			ticketPublicRoute.GET("/", middleware.TryUserAuth(), controller.GetUserTickets)
-			ticketPublicRoute.POST("/guest", controller.CreateGuestTicket)
+			ticketPublicRoute.POST("/guest", middleware.TurnstileCheck(), controller.CreateGuestTicket)
 			ticketPublicRoute.GET("/guest/:sessionKey", controller.GetGuestTicket)
 			ticketPublicRoute.POST("/guest/:sessionKey/message", controller.AddGuestTicketMessage)
 			ticketPublicRoute.POST("/guest/:sessionKey/upload", controller.UploadGuestTicketMedia)
@@ -575,6 +586,7 @@ func SetApiRouter(router *gin.Engine) {
 		ticketRoute := apiRouter.Group("/ticket")
 		ticketRoute.Use(middleware.UserAuth())
 		{
+			ticketRoute.POST("", controller.CreateTicket)
 			ticketRoute.POST("/", controller.CreateTicket)
 			ticketRoute.GET("/:id", controller.GetTicketDetail)
 			ticketRoute.POST("/:id/message", controller.AddTicketMessage)
@@ -587,6 +599,7 @@ func SetApiRouter(router *gin.Engine) {
 		adminTicketRoute := apiRouter.Group("/admin/ticket")
 		adminTicketRoute.Use(middleware.AdminAuth())
 		{
+			adminTicketRoute.GET("", middleware.RequirePermission(authz.TicketRead), controller.AdminGetAllTickets)
 			adminTicketRoute.GET("/", middleware.RequirePermission(authz.TicketRead), controller.AdminGetAllTickets)
 			adminTicketRoute.GET("/:id/transcript", middleware.RequirePermission(authz.TicketRead), controller.DownloadTicketTranscript)
 			adminTicketRoute.PUT("/:id", middleware.RequirePermission(authz.TicketWrite), controller.AdminUpdateTicket)
@@ -599,7 +612,9 @@ func SetApiRouter(router *gin.Engine) {
 		adminTicketTemplatesRoute := apiRouter.Group("/admin/ticket-templates")
 		adminTicketTemplatesRoute.Use(middleware.AdminAuth())
 		{
+			adminTicketTemplatesRoute.GET("", middleware.RequirePermission(authz.TicketRead), controller.ListMyTicketTemplates)
 			adminTicketTemplatesRoute.GET("/", middleware.RequirePermission(authz.TicketRead), controller.ListMyTicketTemplates)
+			adminTicketTemplatesRoute.POST("", middleware.RequirePermission(authz.TicketWrite), controller.CreateMyTicketTemplate)
 			adminTicketTemplatesRoute.POST("/", middleware.RequirePermission(authz.TicketWrite), controller.CreateMyTicketTemplate)
 			adminTicketTemplatesRoute.PUT("/:id", middleware.RequirePermission(authz.TicketWrite), controller.UpdateMyTicketTemplate)
 			adminTicketTemplatesRoute.DELETE("/:id", middleware.RequirePermission(authz.TicketWrite), controller.DeleteMyTicketTemplate)

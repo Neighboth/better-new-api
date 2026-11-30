@@ -143,6 +143,7 @@ func CreateTicket(c *gin.Context) {
 		Category:      req.Category,
 		Priority:      req.Priority,
 		IsLiveSupport: req.LiveSupport,
+		ClientIP:      c.ClientIP(),
 	}
 
 	if err := model.CreateTicket(ticket, req.Content, req.Attachments); err != nil {
@@ -607,7 +608,7 @@ func CreateGuestTicket(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"success": false, "message": "İletişim bilgisi (E-posta veya Telefon) ve mesaj zorunludur."})
 		return
 	}
-	ticket, err := model.CreateGuestTicket(req.Contact, req.Content)
+	ticket, err := model.CreateGuestTicket(req.Contact, req.Content, c.ClientIP())
 	if err != nil {
 		c.JSON(http.StatusOK, gin.H{"success": false, "message": err.Error()})
 		return

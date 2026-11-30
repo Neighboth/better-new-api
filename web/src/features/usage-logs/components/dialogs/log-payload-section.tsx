@@ -53,7 +53,9 @@ interface LogPayloadResponse {
   preview?: string
   total_chars?: number
   total_lines?: number
+  total_messages?: number
   inline_allowed?: boolean
+  truncated?: boolean
 }
 
 function CopyBoxButton({ text }: { text: string }) {
@@ -227,32 +229,60 @@ export function LogPayloadSection(props: {
         </div>
       )}
 
-      {data.inline_allowed ? (
-        <div className='space-y-2.5'>
-          {/* System Prompt Box */}
-          {data.system_prompt && (
-            <div className='overflow-hidden rounded-lg border bg-card shadow-xs'>
-              <div className='flex items-center justify-between border-b bg-slate-100/80 px-3 py-1.5 dark:bg-slate-800/60'>
-                <span className='flex items-center gap-1.5 text-[11px] font-semibold'>
-                  <Terminal className='h-3 w-3' />
-                  {t('System Prompt')}
-                </span>
-                <CopyBoxButton text={data.system_prompt} />
-              </div>
-              <pre className='max-h-44 overflow-y-auto p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-words'>
-                {data.system_prompt}
-              </pre>
-            </div>
+      {(data.truncated || !data.inline_allowed) && (
+        <div className='rounded-lg border bg-muted/40 px-3 py-2 text-[11px] text-muted-foreground'>
+          {t(
+            'Showing a structured preview of a large payload ({{chars}} chars, {{lines}} lines). Download the full file using the buttons above.',
+            {
+              chars: (data.total_chars ?? 0).toLocaleString(),
+              lines: (data.total_lines ?? 0).toLocaleString(),
+            }
           )}
+        </div>
+      )}
 
-          {/* Structured Message Boxes */}
-          {data.messages && data.messages.length > 0 ? (
+      <div className='space-y-2.5'>
+        {/* System Prompt Box */}
+        {data.system_prompt && (
+          <div className='overflow-hidden rounded-lg border bg-card shadow-xs'>
+            <div className='flex items-center justify-between border-b bg-slate-100/80 px-3 py-1.5 dark:bg-slate-800/60'>
+              <span className='flex items-center gap-1.5 text-[11px] font-semibold'>
+                <Terminal className='h-3 w-3' />
+                {t('System Prompt')}
+              </span>
+              <CopyBoxButton text={data.system_prompt} />
+            </div>
+            <pre className='max-h-44 overflow-y-auto p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-words'>
+              {data.system_prompt}
+            </pre>
+          </div>
+        )}
+
+        {/* Structured Message Boxes */}
+        {(() => {
+          const visibleMessages = (data.messages ?? []).filter((m) => {
+            if (
+              data.system_prompt &&
+              (m.role === 'system' || m.role === 'developer') &&
+              m.content === data.system_prompt
+            ) {
+              return false
+            }
+            return true
+          })
+          return visibleMessages.length > 0 ? (
             <div className='space-y-2'>
               <div className='text-muted-foreground text-[11px] font-semibold'>
-                {t('Messages')} ({data.messages.length})
+                {t('Messages')} (
+                {Math.max(
+                  visibleMessages.length,
+                  (data.total_messages ?? visibleMessages.length) -
+                    ((data.messages?.length ?? 0) - visibleMessages.length)
+                )}
+                )
               </div>
               <div className='max-h-72 space-y-2 overflow-y-auto pr-0.5'>
-                {data.messages.map((m, i) => {
+                {visibleMessages.map((m, i) => {
                   const meta = getRoleMeta(m.role)
                   const RoleIcon = meta.icon
                   return (
@@ -293,60 +323,41 @@ export function LogPayloadSection(props: {
                 {data.prompt}
               </pre>
             </div>
-          ) : null}
+          ) : null
+        })()}
 
-          {/* Reasoning Box */}
-          {data.reasoning && (
-            <div className='overflow-hidden rounded-lg border bg-card shadow-xs'>
-              <div className='flex items-center justify-between border-b bg-violet-50/70 px-3 py-1.5 dark:bg-violet-950/30'>
-                <span className='flex items-center gap-1.5 text-[11px] font-semibold'>
-                  <Brain className='h-3 w-3' />
-                  {t('Reasoning')}
-                </span>
-                <CopyBoxButton text={data.reasoning} />
-              </div>
-              <pre className='max-h-48 overflow-y-auto p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-words'>
-                {data.reasoning}
-              </pre>
+        {/* Reasoning Box */}
+        {data.reasoning && (
+          <div className='overflow-hidden rounded-lg border bg-card shadow-xs'>
+            <div className='flex items-center justify-between border-b bg-violet-50/70 px-3 py-1.5 dark:bg-violet-950/30'>
+              <span className='flex items-center gap-1.5 text-[11px] font-semibold'>
+                <Brain className='h-3 w-3' />
+                {t('Reasoning')}
+              </span>
+              <CopyBoxButton text={data.reasoning} />
             </div>
-          )}
-
-          {/* Assistant Response Box */}
-          {data.response && (
-            <div className='overflow-hidden rounded-lg border bg-card shadow-xs'>
-              <div className='flex items-center justify-between border-b bg-emerald-50/70 px-3 py-1.5 dark:bg-emerald-950/30'>
-                <span className='flex items-center gap-1.5 text-[11px] font-semibold'>
-                  <Bot className='h-3 w-3' />
-                  {t('Response')}
-                </span>
-                <CopyBoxButton text={data.response} />
-              </div>
-              <pre className='max-h-60 overflow-y-auto p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-words'>
-                {data.response}
-              </pre>
-            </div>
-          )}
-        </div>
-      ) : (
-        <div className='overflow-hidden rounded-lg border bg-card shadow-xs'>
-          <div className='flex items-center justify-between border-b bg-muted/40 px-3 py-1.5'>
-            <span className='text-muted-foreground text-[11px]'>
-              {t(
-                'Payload is too large to display inline ({{chars}} chars, {{lines}} lines). Download the full file using the buttons above.',
-                {
-                  chars: (data.total_chars ?? 0).toLocaleString(),
-                  lines: (data.total_lines ?? 0).toLocaleString(),
-                }
-              )}
-            </span>
-          </div>
-          {data.preview && (
-            <pre className='max-h-36 overflow-y-auto p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-words'>
-              {data.preview}
+            <pre className='max-h-48 overflow-y-auto p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-words'>
+              {data.reasoning}
             </pre>
-          )}
-        </div>
-      )}
+          </div>
+        )}
+
+        {/* Assistant Response Box */}
+        {data.response && (
+          <div className='overflow-hidden rounded-lg border bg-card shadow-xs'>
+            <div className='flex items-center justify-between border-b bg-emerald-50/70 px-3 py-1.5 dark:bg-emerald-950/30'>
+              <span className='flex items-center gap-1.5 text-[11px] font-semibold'>
+                <Bot className='h-3 w-3' />
+                {t('Response')}
+              </span>
+              <CopyBoxButton text={data.response} />
+            </div>
+            <pre className='max-h-60 overflow-y-auto p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-words'>
+              {data.response}
+            </pre>
+          </div>
+        )}
+      </div>
     </div>
   )
 }

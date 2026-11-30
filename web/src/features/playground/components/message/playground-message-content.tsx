@@ -143,10 +143,6 @@ export function PlaygroundMessageContent({
         </Reasoning>
       )}
 
-      {!isError && toolEvents.length > 0 && (
-        <PlaygroundToolsSummary events={toolEvents} />
-      )}
-
       {showLoader && (
         <div className='flex items-center gap-2 py-2'>
           <Loader />
@@ -169,55 +165,56 @@ export function PlaygroundMessageContent({
       {!isError && hasAttachments && (
         <PlaygroundMessageAttachments
           attachments={attachments}
+          showStudioHint={
+            message.from === 'assistant' &&
+            toolEvents.some(
+              (ev) =>
+                (ev.name === 'generate_image' ||
+                  ev.name === 'generate_video') &&
+                ev.status === 'done'
+            )
+          }
           hasVideoToolError={toolEvents.some(
             (ev) => ev.name === 'generate_video' && ev.status === 'error'
           )}
         />
       )}
 
-      {!isError && (message.downloads?.length ?? 0) > 0 && (
-        <div className='my-2 flex flex-wrap gap-2'>
-          {message.downloads!.map((dl) => {
-            const isZip = dl.filename.toLowerCase().endsWith('.zip')
+      {!isError && (message.documents?.length ?? 0) > 0 && (
+        <div className='mb-2.5 flex flex-wrap gap-2'>
+          {message.documents!.map((doc) => {
             const sizeLabel =
-              dl.size_bytes >= 1024 * 1024
-                ? `${(dl.size_bytes / (1024 * 1024)).toFixed(2)} MB`
-                : dl.size_bytes >= 1024
-                  ? `${(dl.size_bytes / 1024).toFixed(1)} KB`
-                  : `${dl.size_bytes} B`
+              doc.size >= 1024 * 1024
+                ? `${(doc.size / (1024 * 1024)).toFixed(1)} MB`
+                : doc.size >= 1024
+                  ? `${(doc.size / 1024).toFixed(1)} KB`
+                  : `${doc.size} B`
             return (
-              <a
-                key={dl.file_uuid}
-                href={dl.download_url}
-                download={dl.filename}
-                className='bg-card hover:bg-muted/60 group flex min-w-[220px] max-w-sm items-center gap-3 rounded-xl border px-3.5 py-2.5 shadow-xs transition-colors'
+              <div
+                key={doc.id}
+                className='bg-card border-border/70 flex max-w-xs items-center gap-2.5 rounded-xl border px-3 py-2 text-xs shadow-xs'
               >
-                <div className='bg-primary/10 text-primary flex size-9 shrink-0 items-center justify-center rounded-lg'>
-                  {isZip ? (
-                    <FileArchiveIcon className='size-4' />
-                  ) : (
-                    <FileTextIcon className='size-4' />
-                  )}
+                <div className='bg-primary/10 text-primary flex size-8 shrink-0 items-center justify-center rounded-lg'>
+                  <FileTextIcon className='size-4' />
                 </div>
                 <div className='min-w-0 flex-1'>
-                  <div className='truncate text-xs font-semibold'>
-                    {dl.filename}
-                  </div>
+                  <div className='truncate font-medium'>{doc.filename}</div>
                   <div className='text-muted-foreground text-[11px]'>
-                    {sizeLabel}
+                    {doc.kind.toUpperCase()} · {sizeLabel}
                   </div>
                 </div>
-                <span className='bg-muted text-foreground group-hover:bg-primary group-hover:text-primary-foreground inline-flex size-7 shrink-0 items-center justify-center rounded-md transition-colors'>
-                  <DownloadIcon className='size-3.5' />
-                </span>
-              </a>
+              </div>
             )
           })}
         </div>
       )}
 
       {!isError &&
-        (showMessageContent || hasAttachments || hasNonTextItems) && (
+        (showMessageContent ||
+          hasAttachments ||
+          (message.documents?.length ?? 0) > 0 ||
+          (message.downloads?.length ?? 0) > 0 ||
+          hasNonTextItems) && (
           <>
             {showMessageContent && isSourceVisible && (
               <CodeBlock
@@ -235,60 +232,169 @@ export function PlaygroundMessageContent({
               </CodeBlock>
             )}
             {!isSourceVisible &&
-              renderItems.map((item) => {
-                if (item.kind === 'text') {
-                  const text =
-                    message.from === 'assistant'
-                      ? parseThinkTags(item.text).visibleContent
-                      : item.text
-                  if (!text || !showMessageContent) {
-                    return null
-                  }
+              (() => {
+                const downloadsMap = new Map(
+                  (message.downloads ?? []).map((dl) => [dl.file_uuid, dl])
+                )
+                const placedDownloadIds = new Set<string>()
+                const renderDownloadCard = (
+                  dl: NonNullable<Message['downloads']>[number],
+                  keyPrefix: string
+                ) => {
+                  const isZip = dl.filename.toLowerCase().endsWith('.zip')
+                  const sizeLabel =
+                    dl.size_bytes >= 1024 * 1024
+                      ? `${(dl.size_bytes / (1024 * 1024)).toFixed(2)} MB`
+                      : dl.size_bytes >= 1024
+                        ? `${(dl.size_bytes / 1024).toFixed(1)} KB`
+                        : `${dl.size_bytes} B`
                   return (
-                    <MessageContent
-                      className={cn(getMessageContentStyles())}
-                      key={item.key}
-                      variant='flat'
+                    <a
+                      key={`${keyPrefix}-${dl.file_uuid}`}
+                      href={dl.download_url}
+                      download={dl.filename}
+                      className='bg-card hover:bg-muted/60 group my-1.5 inline-flex min-w-[220px] max-w-sm items-center gap-3 rounded-xl border px-3.5 py-2.5 shadow-xs transition-colors'
                     >
-                      <Response final={isMessageFinal}>{text}</Response>
-                    </MessageContent>
-                  )
-                }
-
-                if (item.kind === 'thought') {
-                  return (
-                    <Reasoning
-                      defaultOpen
-                      duration={getThoughtDuration(item.thought)}
-                      isStreaming={false}
-                      key={item.key}
-                    >
-                      <ReasoningTrigger />
-                      <ReasoningContent>
-                        {item.thought.content}
-                      </ReasoningContent>
-                    </Reasoning>
-                  )
-                }
-
-                if (item.kind === 'tool-running') {
-                  return (
-                    <div
-                      aria-live='polite'
-                      className='text-muted-foreground flex items-center gap-2 py-1 text-sm'
-                      key={item.key}
-                    >
-                      <Loader size={14} />
-                      <span>
-                        {t('Using {{tool}}…', {
-                          tool: t(getToolLabelKey(item.event.name)),
-                        })}
+                      <div className='bg-primary/10 text-primary flex size-9 shrink-0 items-center justify-center rounded-lg'>
+                        {isZip ? (
+                          <FileArchiveIcon className='size-4' />
+                        ) : (
+                          <FileTextIcon className='size-4' />
+                        )}
+                      </div>
+                      <div className='min-w-0 flex-1'>
+                        <div className='truncate text-xs font-semibold'>
+                          {dl.filename}
+                        </div>
+                        <div className='text-muted-foreground text-[11px]'>
+                          {sizeLabel}
+                        </div>
+                      </div>
+                      <span className='bg-muted text-foreground group-hover:bg-primary group-hover:text-primary-foreground inline-flex size-7 shrink-0 items-center justify-center rounded-md transition-colors'>
+                        <DownloadIcon className='size-3.5' />
                       </span>
-                    </div>
+                    </a>
                   )
                 }
 
-              })}
+                const renderedFlow = renderItems.map((item) => {
+                  if (item.kind === 'text') {
+                    const text =
+                      message.from === 'assistant'
+                        ? parseThinkTags(item.text).visibleContent
+                        : item.text
+                    if (!text || !showMessageContent) {
+                      return null
+                    }
+                    // Support inline [[download:<file_uuid>]] placement inside assistant text
+                    if (
+                      message.from === 'assistant' &&
+                      downloadsMap.size > 0 &&
+                      text.includes('[[download:')
+                    ) {
+                      const parts = text.split(/(\[\[download:[a-zA-Z0-9_-]+\]\])/g)
+                      return (
+                        <div key={item.key} className='flex flex-col gap-1'>
+                          {parts.map((part, idx) => {
+                            const match = part.match(
+                              /^\[\[download:([a-zA-Z0-9_-]+)\]\]$/
+                            )
+                            if (match) {
+                              const dl = downloadsMap.get(match[1])
+                              if (dl) {
+                                placedDownloadIds.add(dl.file_uuid)
+                                return (
+                                  <div key={`${item.key}-dl-${idx}`}>
+                                    {renderDownloadCard(dl, `${item.key}-${idx}`)}
+                                  </div>
+                                )
+                              }
+                            }
+                            if (!part.trim()) return null
+                            return (
+                              <MessageContent
+                                className={cn(getMessageContentStyles())}
+                                key={`${item.key}-seg-${idx}`}
+                                variant='flat'
+                              >
+                                <Response final={isMessageFinal}>{part}</Response>
+                              </MessageContent>
+                            )
+                          })}
+                        </div>
+                      )
+                    }
+                    return (
+                      <MessageContent
+                        className={cn(getMessageContentStyles())}
+                        key={item.key}
+                        variant='flat'
+                      >
+                        <Response final={isMessageFinal}>{text}</Response>
+                      </MessageContent>
+                    )
+                  }
+
+                  if (item.kind === 'thought') {
+                    return (
+                      <Reasoning
+                        defaultOpen
+                        duration={getThoughtDuration(item.thought)}
+                        isStreaming={false}
+                        key={item.key}
+                      >
+                        <ReasoningTrigger />
+                        <ReasoningContent>
+                          {item.thought.content}
+                        </ReasoningContent>
+                      </Reasoning>
+                    )
+                  }
+
+                  if (item.kind === 'tool-group') {
+                    return (
+                      <div key={item.key} className='my-1.5'>
+                        <PlaygroundToolsSummary events={item.events} />
+                      </div>
+                    )
+                  }
+
+                  if (item.kind === 'tool-running') {
+                    return (
+                      <div
+                        aria-live='polite'
+                        className='text-muted-foreground flex items-center gap-2 py-1 text-sm'
+                        key={item.key}
+                      >
+                        <Loader size={14} />
+                        <span>
+                          {t('Using {{tool}}…', {
+                            tool: t(getToolLabelKey(item.event.name)),
+                          })}
+                        </span>
+                      </div>
+                    )
+                  }
+                  return null
+                })
+
+                const unplacedDownloads = (message.downloads ?? []).filter(
+                  (dl) => !placedDownloadIds.has(dl.file_uuid)
+                )
+
+                return (
+                  <>
+                    {renderedFlow}
+                    {unplacedDownloads.length > 0 && (
+                      <div className='mt-2 flex flex-wrap gap-2'>
+                        {unplacedDownloads.map((dl) =>
+                          renderDownloadCard(dl, 'tail')
+                        )}
+                      </div>
+                    )}
+                  </>
+                )
+              })()}
             <MessageMetadata alignment={alignment} message={message} />
             {actions}
           </>

@@ -618,6 +618,80 @@ func testChannelInternal(ctx context.Context, channel *model.Channel, testUserID
 		}
 	}
 
+	// Direct OpenAI-compatible Moderations & Batch API endpoint tests
+	if constant.EndpointType(endpointType) == constant.EndpointTypeModerations ||
+		constant.EndpointType(endpointType) == constant.EndpointTypeBatch {
+		baseURL := strings.TrimRight(info.ChannelBaseUrl, "/")
+		if baseURL == "" {
+			baseURL = "https://api.openai.com"
+		}
+		v1Base := baseURL
+		if !strings.HasSuffix(v1Base, "/v1") {
+			v1Base += "/v1"
+		}
+		targetURL := v1Base + "/moderations"
+		reqMethod := http.MethodPost
+		var bodyReader io.Reader
+		if constant.EndpointType(endpointType) == constant.EndpointTypeModerations {
+			modPayload := map[string]any{"input": "hello world"}
+			if strings.TrimSpace(testModel) != "" {
+				modPayload["model"] = testModel
+			}
+			rawMod, _ := common.Marshal(modPayload)
+			bodyReader = bytes.NewReader(rawMod)
+		} else {
+			targetURL = v1Base + "/batches?limit=1"
+			reqMethod = http.MethodGet
+		}
+		httpReq, reqErr := http.NewRequestWithContext(ctx, reqMethod, targetURL, bodyReader)
+		if reqErr != nil {
+			return testResult{
+				context:     c,
+				localErr:    reqErr,
+				newAPIError: types.NewOpenAIError(reqErr, types.ErrorCodeDoRequestFailed, http.StatusInternalServerError),
+			}
+		}
+		if info.ApiKey != "" {
+			httpReq.Header.Set("Authorization", "Bearer "+info.ApiKey)
+		}
+		if reqMethod == http.MethodPost {
+			httpReq.Header.Set("Content-Type", "application/json")
+		}
+		httpClient, clientErr := service.GetHttpClientWithProxy(info.ChannelSetting.Proxy)
+		if clientErr != nil || httpClient == nil {
+			httpClient = service.GetHttpClient()
+		}
+		directResp, doErr := httpClient.Do(httpReq)
+		if doErr != nil {
+			return testResult{
+				context:     c,
+				localErr:    doErr,
+				newAPIError: types.NewOpenAIError(doErr, types.ErrorCodeDoRequestFailed, http.StatusInternalServerError),
+			}
+		}
+		defer directResp.Body.Close()
+		respBytes, _ := io.ReadAll(io.LimitReader(directResp.Body, 256*1024))
+		if directResp.StatusCode < 200 || directResp.StatusCode >= 300 {
+			errMsg := strings.TrimSpace(string(respBytes))
+			if len(errMsg) > 400 {
+				errMsg = errMsg[:400]
+			}
+			errObj := fmt.Errorf("HTTP %d: %s", directResp.StatusCode, errMsg)
+			return testResult{
+				context:     c,
+				localErr:    errObj,
+				newAPIError: types.NewOpenAIError(errObj, types.ErrorCodeDoRequestFailed, directResp.StatusCode),
+			}
+		}
+		c.Writer.WriteHeader(http.StatusOK)
+		_, _ = c.Writer.Write(respBytes)
+		return testResult{
+			context:     c,
+			localErr:    nil,
+			newAPIError: nil,
+		}
+	}
+
 	var requestBody io.Reader = bytes.NewBuffer(jsonData)
 	if info.RelayMode == relayconstant.RelayModeAudioTranscription {
 		if c.Request != nil {

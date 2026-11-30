@@ -2,10 +2,13 @@ package service
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -14,10 +17,10 @@ import (
 )
 
 const (
-	logPayloadDir             = "uploads/log_payloads"
-	maxCapturedPayloadBytes   = 512 * 1024 // 512 KB cap per request/response
-	LogPayloadInlineMaxChars  = 4000
-	LogPayloadInlineMaxLines  = 120
+	logPayloadDir            = "uploads/log_payloads"
+	maxCapturedPayloadBytes  = 2 * 1024 * 1024 // 2 MB cap per response stream
+	LogPayloadInlineMaxChars = 4000
+	LogPayloadInlineMaxLines = 120
 )
 
 type LogPayloadMessage struct {
@@ -36,6 +39,18 @@ type StoredLogPayload struct {
 	Reasoning    string                 `json:"reasoning,omitempty"`
 	StatusCode   int                    `json:"status_code,omitempty"`
 	CapturedAt   int64                  `json:"captured_at"`
+}
+
+type LogPayloadStorageStats struct {
+	FileCount  int64 `json:"file_count"`
+	TotalBytes int64 `json:"total_bytes"`
+	OldestAt   int64 `json:"oldest_at"`
+	NewestAt   int64 `json:"newest_at"`
+}
+
+type LogPayloadCleanupResult struct {
+	DeletedFiles int64 `json:"deleted_files"`
+	FreedBytes   int64 `json:"freed_bytes"`
 }
 
 // LogPayloadResponseWriter tees HTTP response bytes into a bounded buffer so
@@ -102,12 +117,87 @@ func sanitizeRequestIDFilename(requestID string) string {
 	return out
 }
 
-func logPayloadPath(requestID string) string {
+func derivePayloadDateBucket(safeID string, ts int64) string {
+	if len(safeID) >= 8 {
+		allDigits := true
+		for i := 0; i < 8; i++ {
+			if safeID[i] < '0' || safeID[i] > '9' {
+				allDigits = false
+				break
+			}
+		}
+		if allDigits {
+			y, m, d := safeID[0:4], safeID[4:6], safeID[6:8]
+			if y >= "2020" && y <= "2099" && m >= "01" && m <= "12" && d >= "01" && d <= "31" {
+				return y + "-" + m + "-" + d
+			}
+		}
+	}
+	if ts > 0 {
+		return time.Unix(ts, 0).UTC().Format("2006-01-02")
+	}
+	return time.Now().UTC().Format("2006-01-02")
+}
+
+func payloadHashShard(safeID string) string {
+	sum := sha256.Sum256([]byte(safeID))
+	return hex.EncodeToString(sum[:1])
+}
+
+// shardedLogPayloadPath stores payloads in uploads/log_payloads/YYYY-MM-DD/<2hex>/<id>.json
+// so no single directory ever accumulates tens of thousands of flat files.
+func shardedLogPayloadPath(requestID string, ts int64) string {
+	safe := sanitizeRequestIDFilename(requestID)
+	if safe == "" {
+		return ""
+	}
+	dateDir := derivePayloadDateBucket(safe, ts)
+	shard := payloadHashShard(safe)
+	return filepath.Join(logPayloadDir, dateDir, shard, safe+".json")
+}
+
+func legacyLogPayloadPath(requestID string) string {
 	safe := sanitizeRequestIDFilename(requestID)
 	if safe == "" {
 		return ""
 	}
 	return filepath.Join(logPayloadDir, safe+".json")
+}
+
+// ResolveLogPayloadFilePath locates an existing payload file across both the new
+// date+hash sharded tree and legacy flat uploads/log_payloads/<id>.json paths.
+func ResolveLogPayloadFilePath(requestID string) string {
+	safe := sanitizeRequestIDFilename(requestID)
+	if safe == "" {
+		return ""
+	}
+	// 1. Deterministic sharded path (derived from YYYYMMDD prefix or today)
+	sharded := shardedLogPayloadPath(safe, 0)
+	if _, err := os.Stat(sharded); err == nil {
+		return sharded
+	}
+	// 2. Legacy flat path
+	legacy := legacyLogPayloadPath(safe)
+	if _, err := os.Stat(legacy); err == nil {
+		return legacy
+	}
+	// 3. Fallback scan across date buckets using the deterministic 2-hex shard
+	shard := payloadHashShard(safe)
+	entries, err := os.ReadDir(logPayloadDir)
+	if err != nil {
+		return ""
+	}
+	for i := len(entries) - 1; i >= 0; i-- {
+		ent := entries[i]
+		if !ent.IsDir() {
+			continue
+		}
+		candidate := filepath.Join(logPayloadDir, ent.Name(), shard, safe+".json")
+		if _, statErr := os.Stat(candidate); statErr == nil {
+			return candidate
+		}
+	}
+	return ""
 }
 
 func extractContentString(v interface{}) string {
@@ -121,7 +211,17 @@ func extractContentString(v interface{}) string {
 				t, _ := m["type"].(string)
 				if txt, ok := m["text"].(string); ok && txt != "" {
 					parts = append(parts, sanitizePayloadText(txt))
-				} else if t == "image_url" || t == "image" {
+				} else if txt, ok := m["input_text"].(string); ok && txt != "" {
+					parts = append(parts, sanitizePayloadText(txt))
+				} else if txt, ok := m["output_text"].(string); ok && txt != "" {
+					parts = append(parts, sanitizePayloadText(txt))
+				} else if t == "tool_use" {
+					name, _ := m["name"].(string)
+					inp, _ := common.Marshal(m["input"])
+					parts = append(parts, fmt.Sprintf("[tool_use: %s] %s", name, sanitizePayloadText(string(inp))))
+				} else if t == "tool_result" {
+					parts = append(parts, "[tool_result] "+extractContentString(m["content"]))
+				} else if t == "image_url" || t == "image" || t == "input_image" {
 					parts = append(parts, "[image]")
 				} else if t == "input_audio" || t == "audio" {
 					parts = append(parts, "[audio]")
@@ -133,6 +233,17 @@ func extractContentString(v interface{}) string {
 			}
 		}
 		return strings.Join(parts, "\n")
+	case map[string]interface{}:
+		if parts, ok := val["parts"].([]interface{}); ok {
+			return extractContentString(parts)
+		}
+		if txt, ok := val["text"].(string); ok && txt != "" {
+			return sanitizePayloadText(txt)
+		}
+		if b, err := common.Marshal(val); err == nil {
+			return sanitizePayloadText(string(b))
+		}
+		return ""
 	default:
 		if v == nil {
 			return ""
@@ -144,6 +255,78 @@ func extractContentString(v interface{}) string {
 	}
 }
 
+type assembledToolCall struct {
+	Index int
+	ID    string
+	Name  string
+	Args  strings.Builder
+}
+
+func formatAssembledToolCalls(calls map[int]*assembledToolCall) string {
+	if len(calls) == 0 {
+		return ""
+	}
+	indices := make([]int, 0, len(calls))
+	for idx := range calls {
+		indices = append(indices, idx)
+	}
+	sort.Ints(indices)
+	var parts []string
+	for _, idx := range indices {
+		tc := calls[idx]
+		name := strings.TrimSpace(tc.Name)
+		if name == "" {
+			name = "tool"
+		}
+		args := strings.TrimSpace(tc.Args.String())
+		if args != "" {
+			parts = append(parts, fmt.Sprintf("[Tool Call: %s]\n%s", name, sanitizePayloadText(args)))
+		} else {
+			parts = append(parts, fmt.Sprintf("[Tool Call: %s]", name))
+		}
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+func formatJSONToolCalls(raw interface{}) string {
+	arr, ok := raw.([]interface{})
+	if !ok || len(arr) == 0 {
+		return ""
+	}
+	var parts []string
+	for _, item := range arr {
+		m, ok := item.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		name, _ := m["name"].(string)
+		args := ""
+		if fn, ok := m["function"].(map[string]interface{}); ok {
+			if n, ok := fn["name"].(string); ok && n != "" {
+				name = n
+			}
+			if a, ok := fn["arguments"].(string); ok {
+				args = a
+			} else if fn["arguments"] != nil {
+				if b, err := common.Marshal(fn["arguments"]); err == nil {
+					args = string(b)
+				}
+			}
+		} else if a, ok := m["arguments"].(string); ok {
+			args = a
+		}
+		if name == "" {
+			name = "tool"
+		}
+		if strings.TrimSpace(args) != "" {
+			parts = append(parts, fmt.Sprintf("[Tool Call: %s]\n%s", name, sanitizePayloadText(args)))
+		} else {
+			parts = append(parts, fmt.Sprintf("[Tool Call: %s]", name))
+		}
+	}
+	return strings.Join(parts, "\n\n")
+}
+
 func extractResponseTextAndReasoning(raw []byte) (string, string) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {
@@ -153,6 +336,10 @@ func extractResponseTextAndReasoning(raw []byte) (string, string) {
 	if bytes.Contains(trimmed, []byte("data:")) {
 		var contentBuf strings.Builder
 		var reasonBuf strings.Builder
+		var errParts []string
+		toolCalls := map[int]*assembledToolCall{}
+		nextUnnamedIdx := 0
+
 		for _, line := range strings.Split(string(trimmed), "\n") {
 			l := strings.TrimSpace(line)
 			if !strings.HasPrefix(l, "data:") {
@@ -166,34 +353,128 @@ func extractResponseTextAndReasoning(raw []byte) (string, string) {
 			if err := common.UnmarshalJsonStr(data, &obj); err != nil {
 				continue
 			}
+			// SSE error envelope (e.g. {"error": {"message": "...", "code": 400}})
+			if errObj, ok := obj["error"]; ok && errObj != nil {
+				if em, ok := errObj.(map[string]interface{}); ok {
+					msg, _ := em["message"].(string)
+					typ, _ := em["type"].(string)
+					if msg != "" {
+						if typ != "" {
+							errParts = append(errParts, fmt.Sprintf("[Error: %s] %s", typ, msg))
+						} else {
+							errParts = append(errParts, "[Error] "+msg)
+						}
+					} else if b, mErr := common.Marshal(em); mErr == nil {
+						errParts = append(errParts, "[Error] "+string(b))
+					}
+				} else {
+					errParts = append(errParts, fmt.Sprintf("[Error] %v", errObj))
+				}
+			}
 			// OpenAI chat/completion delta
 			if choices, ok := obj["choices"].([]interface{}); ok && len(choices) > 0 {
 				if ch, ok := choices[0].(map[string]interface{}); ok {
 					if delta, ok := ch["delta"].(map[string]interface{}); ok {
 						if rc, ok := delta["reasoning_content"].(string); ok {
 							reasonBuf.WriteString(rc)
+						} else if rc, ok := delta["reasoning"].(string); ok {
+							reasonBuf.WriteString(rc)
 						}
 						if c, ok := delta["content"].(string); ok {
 							contentBuf.WriteString(c)
+						}
+						if tcs, ok := delta["tool_calls"].([]interface{}); ok {
+							for _, item := range tcs {
+								tcm, ok := item.(map[string]interface{})
+								if !ok {
+									continue
+								}
+								idx := nextUnnamedIdx
+								if rawIdx, ok := tcm["index"].(float64); ok {
+									idx = int(rawIdx)
+								} else {
+									nextUnnamedIdx++
+								}
+								tc := toolCalls[idx]
+								if tc == nil {
+									tc = &assembledToolCall{Index: idx}
+									toolCalls[idx] = tc
+								}
+								if idStr, ok := tcm["id"].(string); ok && idStr != "" {
+									tc.ID = idStr
+								}
+								if fn, ok := tcm["function"].(map[string]interface{}); ok {
+									if name, ok := fn["name"].(string); ok && name != "" {
+										tc.Name = name
+									}
+									if argChunk, ok := fn["arguments"].(string); ok && argChunk != "" {
+										tc.Args.WriteString(argChunk)
+									}
+								}
+							}
 						}
 					} else if txt, ok := ch["text"].(string); ok {
 						contentBuf.WriteString(txt)
 					}
 				}
 			}
-			// OpenAI Responses API delta
-			if typ, _ := obj["type"].(string); typ == "response.output_text.delta" {
-				if d, ok := obj["delta"].(string); ok {
-					contentBuf.WriteString(d)
+			// OpenAI Responses API deltas
+			if typ, _ := obj["type"].(string); typ != "" {
+				switch typ {
+				case "response.output_text.delta":
+					if d, ok := obj["delta"].(string); ok {
+						contentBuf.WriteString(d)
+					}
+				case "response.reasoning_summary_text.delta", "response.reasoning_text.delta":
+					if d, ok := obj["delta"].(string); ok {
+						reasonBuf.WriteString(d)
+					}
+				case "response.function_call_arguments.delta":
+					if d, ok := obj["delta"].(string); ok {
+						tc := toolCalls[0]
+						if tc == nil {
+							tc = &assembledToolCall{Index: 0}
+							toolCalls[0] = tc
+						}
+						tc.Args.WriteString(d)
+					}
 				}
 			}
-			// Claude SSE content_block_delta
+			// Claude SSE content_block_delta & content_block_start
+			if cb, ok := obj["content_block"].(map[string]interface{}); ok {
+				if cb["type"] == "tool_use" {
+					idx := 0
+					if rawIdx, ok := obj["index"].(float64); ok {
+						idx = int(rawIdx)
+					}
+					tc := toolCalls[idx]
+					if tc == nil {
+						tc = &assembledToolCall{Index: idx}
+						toolCalls[idx] = tc
+					}
+					if name, ok := cb["name"].(string); ok {
+						tc.Name = name
+					}
+				}
+			}
 			if delta, ok := obj["delta"].(map[string]interface{}); ok {
 				if txt, ok := delta["text"].(string); ok {
 					contentBuf.WriteString(txt)
 				}
 				if th, ok := delta["thinking"].(string); ok {
 					reasonBuf.WriteString(th)
+				}
+				if pj, ok := delta["partial_json"].(string); ok && pj != "" {
+					idx := 0
+					if rawIdx, ok := obj["index"].(float64); ok {
+						idx = int(rawIdx)
+					}
+					tc := toolCalls[idx]
+					if tc == nil {
+						tc = &assembledToolCall{Index: idx}
+						toolCalls[idx] = tc
+					}
+					tc.Args.WriteString(pj)
 				}
 			}
 			// Gemini SSE candidates
@@ -204,7 +485,11 @@ func extractResponseTextAndReasoning(raw []byte) (string, string) {
 							for _, p := range parts {
 								if pm, ok := p.(map[string]interface{}); ok {
 									if txt, ok := pm["text"].(string); ok {
-										contentBuf.WriteString(txt)
+										if thought, _ := pm["thought"].(bool); thought {
+											reasonBuf.WriteString(txt)
+										} else {
+											contentBuf.WriteString(txt)
+										}
 									}
 								}
 							}
@@ -213,14 +498,43 @@ func extractResponseTextAndReasoning(raw []byte) (string, string) {
 				}
 			}
 		}
-		if contentBuf.Len() > 0 || reasonBuf.Len() > 0 {
-			return sanitizePayloadText(contentBuf.String()), sanitizePayloadText(reasonBuf.String())
+
+		finalContent := strings.TrimSpace(contentBuf.String())
+		if tcStr := formatAssembledToolCalls(toolCalls); tcStr != "" {
+			if finalContent != "" {
+				finalContent += "\n\n" + tcStr
+			} else {
+				finalContent = tcStr
+			}
+		}
+		if len(errParts) > 0 {
+			errBlock := strings.Join(errParts, "\n")
+			if finalContent != "" {
+				finalContent += "\n\n" + errBlock
+			} else {
+				finalContent = errBlock
+			}
+		}
+		if finalContent != "" || reasonBuf.Len() > 0 {
+			return sanitizePayloadText(finalContent), sanitizePayloadText(reasonBuf.String())
 		}
 	}
 
 	// Non-streaming JSON response
 	var obj map[string]interface{}
 	if err := common.Unmarshal(trimmed, &obj); err == nil {
+		// Error envelope
+		if errObj, ok := obj["error"]; ok && errObj != nil {
+			if em, ok := errObj.(map[string]interface{}); ok {
+				if msg, ok := em["message"].(string); ok && msg != "" {
+					typ, _ := em["type"].(string)
+					if typ != "" {
+						return sanitizePayloadText(fmt.Sprintf("[Error: %s] %s", typ, msg)), ""
+					}
+					return sanitizePayloadText("[Error] " + msg), ""
+				}
+			}
+		}
 		var reason string
 		// OpenAI Chat Completions
 		if choices, ok := obj["choices"].([]interface{}); ok && len(choices) > 0 {
@@ -228,8 +542,18 @@ func extractResponseTextAndReasoning(raw []byte) (string, string) {
 				if msg, ok := ch["message"].(map[string]interface{}); ok {
 					if rc, ok := msg["reasoning_content"].(string); ok {
 						reason = sanitizePayloadText(rc)
+					} else if rc, ok := msg["reasoning"].(string); ok {
+						reason = sanitizePayloadText(rc)
 					}
-					return extractContentString(msg["content"]), reason
+					body := strings.TrimSpace(extractContentString(msg["content"]))
+					if tcStr := formatJSONToolCalls(msg["tool_calls"]); tcStr != "" {
+						if body != "" {
+							body += "\n\n" + tcStr
+						} else {
+							body = tcStr
+						}
+					}
+					return body, reason
 				}
 				if txt, ok := ch["text"].(string); ok {
 					return sanitizePayloadText(txt), ""
@@ -242,12 +566,19 @@ func extractResponseTextAndReasoning(raw []byte) (string, string) {
 			var reasonParts []string
 			for _, item := range contentArr {
 				if m, ok := item.(map[string]interface{}); ok {
-					if m["type"] == "thinking" {
+					switch m["type"] {
+					case "thinking":
 						if th, ok := m["thinking"].(string); ok {
 							reasonParts = append(reasonParts, th)
 						}
-					} else if txt, ok := m["text"].(string); ok {
-						parts = append(parts, txt)
+					case "tool_use":
+						name, _ := m["name"].(string)
+						inp, _ := common.Marshal(m["input"])
+						parts = append(parts, fmt.Sprintf("[Tool Call: %s]\n%s", name, string(inp)))
+					default:
+						if txt, ok := m["text"].(string); ok {
+							parts = append(parts, txt)
+						}
 					}
 				}
 			}
@@ -261,23 +592,55 @@ func extractResponseTextAndReasoning(raw []byte) (string, string) {
 				if content, ok := c0["content"].(map[string]interface{}); ok {
 					if parts, ok := content["parts"].([]interface{}); ok {
 						var txts []string
+						var reasonTxts []string
 						for _, p := range parts {
 							if pm, ok := p.(map[string]interface{}); ok {
 								if txt, ok := pm["text"].(string); ok {
-									txts = append(txts, txt)
+									if thought, _ := pm["thought"].(bool); thought {
+										reasonTxts = append(reasonTxts, txt)
+									} else {
+										txts = append(txts, txt)
+									}
 								}
 							}
 						}
-						if len(txts) > 0 {
-							return sanitizePayloadText(strings.Join(txts, "\n")), ""
+						if len(txts) > 0 || len(reasonTxts) > 0 {
+							return sanitizePayloadText(strings.Join(txts, "\n")), sanitizePayloadText(strings.Join(reasonTxts, "\n"))
 						}
 					}
 				}
 			}
 		}
-		// OpenAI Responses API output_text
+		// OpenAI Responses API output_text / output items
 		if outTxt, ok := obj["output_text"].(string); ok && outTxt != "" {
 			return sanitizePayloadText(outTxt), ""
+		}
+		if outputArr, ok := obj["output"].([]interface{}); ok && len(outputArr) > 0 {
+			var parts []string
+			var reasonParts []string
+			for _, item := range outputArr {
+				m, ok := item.(map[string]interface{})
+				if !ok {
+					continue
+				}
+				switch m["type"] {
+				case "reasoning":
+					if s := extractContentString(m["summary"]); s != "" {
+						reasonParts = append(reasonParts, s)
+					}
+				case "function_call":
+					name, _ := m["name"].(string)
+					args, _ := m["arguments"].(string)
+					parts = append(parts, fmt.Sprintf("[Tool Call: %s]\n%s", name, args))
+				case "message":
+					if s := extractContentString(m["content"]); s != "" {
+						parts = append(parts, s)
+					}
+				}
+			}
+			if len(parts) > 0 || len(reasonParts) > 0 {
+				return sanitizePayloadText(strings.Join(parts, "\n\n")), sanitizePayloadText(strings.Join(reasonParts, "\n"))
+			}
 		}
 	}
 
@@ -289,9 +652,10 @@ func extractResponseTextAndReasoning(raw []byte) (string, string) {
 }
 
 // SaveRelayLogPayload parses the request & captured response and stores it
-// asynchronously on disk keyed by request_id so Usage Logs can inspect or download it.
+// asynchronously in a date+hash sharded directory keyed by request_id.
 func SaveRelayLogPayload(requestID string, modelName string, reqBody []byte, respBody []byte, statusCode int) {
-	dst := logPayloadPath(requestID)
+	now := time.Now().Unix()
+	dst := shardedLogPayloadPath(requestID, now)
 	if dst == "" {
 		return
 	}
@@ -300,7 +664,7 @@ func SaveRelayLogPayload(requestID string, modelName string, reqBody []byte, res
 		Model:      modelName,
 		Parameters: map[string]interface{}{},
 		StatusCode: statusCode,
-		CapturedAt: time.Now().Unix(),
+		CapturedAt: now,
 	}
 
 	if len(reqBody) > 0 {
@@ -313,17 +677,24 @@ func SaveRelayLogPayload(requestID string, modelName string, reqBody []byte, res
 			for _, key := range []string{
 				"temperature", "top_p", "top_k", "max_tokens", "max_completion_tokens",
 				"max_output_tokens", "presence_penalty", "frequency_penalty", "seed",
-				"reasoning_effort", "stream", "n", "stop", "response_format",
+				"reasoning_effort", "stream", "n", "stop", "response_format", "tool_choice",
 			} {
 				if v, ok := reqObj[key]; ok && v != nil {
 					payload.Parameters[key] = v
 				}
 			}
-			// Claude / Responses top-level system or instructions
+			if tools, ok := reqObj["tools"].([]interface{}); ok && len(tools) > 0 {
+				payload.Parameters["tools_count"] = len(tools)
+			}
+			// Claude / Responses / Gemini top-level system or instructions
 			if sysStr := extractContentString(reqObj["system"]); sysStr != "" {
 				payload.SystemPrompt = sysStr
 			} else if instStr := extractContentString(reqObj["instructions"]); instStr != "" {
 				payload.SystemPrompt = instStr
+			} else if sysInst := extractContentString(reqObj["systemInstruction"]); sysInst != "" {
+				payload.SystemPrompt = sysInst
+			} else if sysInst := extractContentString(reqObj["system_instruction"]); sysInst != "" {
+				payload.SystemPrompt = sysInst
 			}
 			// OpenAI / Claude messages array
 			if msgs, ok := reqObj["messages"].([]interface{}); ok {
@@ -334,6 +705,52 @@ func SaveRelayLogPayload(requestID string, modelName string, reqBody []byte, res
 					}
 					role, _ := mm["role"].(string)
 					content := extractContentString(mm["content"])
+					if tcStr := formatJSONToolCalls(mm["tool_calls"]); tcStr != "" {
+						if content != "" {
+							content += "\n\n" + tcStr
+						} else {
+							content = tcStr
+						}
+					}
+					if (role == "system" || role == "developer") && payload.SystemPrompt == "" {
+						payload.SystemPrompt = content
+					}
+					payload.Messages = append(payload.Messages, LogPayloadMessage{
+						Role:    role,
+						Content: content,
+					})
+				}
+			}
+			// OpenAI Responses API structured input array
+			if inpArr, ok := reqObj["input"].([]interface{}); ok && len(payload.Messages) == 0 {
+				for _, item := range inpArr {
+					im, ok := item.(map[string]interface{})
+					if !ok {
+						if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
+							payload.Messages = append(payload.Messages, LogPayloadMessage{
+								Role:    "user",
+								Content: sanitizePayloadText(s),
+							})
+						}
+						continue
+					}
+					role, _ := im["role"].(string)
+					if role == "" {
+						if typ, _ := im["type"].(string); typ != "" {
+							role = typ
+						} else {
+							role = "user"
+						}
+					}
+					content := extractContentString(im["content"])
+					if content == "" {
+						if out, ok := im["output"].(string); ok {
+							content = sanitizePayloadText(out)
+						} else if args, ok := im["arguments"].(string); ok {
+							name, _ := im["name"].(string)
+							content = fmt.Sprintf("[Tool Call: %s]\n%s", name, sanitizePayloadText(args))
+						}
+					}
 					if (role == "system" || role == "developer") && payload.SystemPrompt == "" {
 						payload.SystemPrompt = content
 					}
@@ -361,17 +778,22 @@ func SaveRelayLogPayload(requestID string, modelName string, reqBody []byte, res
 					})
 				}
 			}
-			// Prompt / Input fallback (completions, embeddings, responses, images)
+			// Prompt / Input string fallback (completions, embeddings, responses, images)
 			if p := extractContentString(reqObj["prompt"]); p != "" {
 				payload.Prompt = p
-			} else if inp := extractContentString(reqObj["input"]); inp != "" && len(payload.Messages) == 0 {
-				payload.Prompt = inp
+			} else if inp, ok := reqObj["input"].(string); ok && strings.TrimSpace(inp) != "" && len(payload.Messages) == 0 {
+				payload.Prompt = sanitizePayloadText(inp)
+			}
+		} else {
+			// Request body wasn't JSON (e.g. multipart audio/image upload); keep safe text preview if printable.
+			if rawText := strings.TrimSpace(string(reqBody)); rawText != "" && len(rawText) < 4096 && !bytes.Contains(reqBody, []byte{0}) {
+				payload.Prompt = sanitizePayloadText(rawText)
 			}
 		}
 	}
 
 	payload.Response, payload.Reasoning = extractResponseTextAndReasoning(respBody)
-	if payload.SystemPrompt == "" && len(payload.Messages) == 0 && payload.Prompt == "" && payload.Response == "" {
+	if payload.SystemPrompt == "" && len(payload.Messages) == 0 && payload.Prompt == "" && payload.Response == "" && payload.Reasoning == "" {
 		return
 	}
 
@@ -379,14 +801,14 @@ func SaveRelayLogPayload(requestID string, modelName string, reqBody []byte, res
 	if err != nil {
 		return
 	}
-	if err := os.MkdirAll(logPayloadDir, 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return
 	}
 	_ = os.WriteFile(dst, encoded, 0o644)
 }
 
 func LoadRelayLogPayload(requestID string) (*StoredLogPayload, error) {
-	src := logPayloadPath(requestID)
+	src := ResolveLogPayloadFilePath(requestID)
 	if src == "" {
 		return nil, os.ErrNotExist
 	}
@@ -435,6 +857,76 @@ func ComputeLogPayloadMetrics(p *StoredLogPayload) (totalChars int, totalLines i
 	return totalChars, totalLines, inlineAllowed
 }
 
+func truncatePreviewSection(s string, maxChars int, maxLines int) (string, bool) {
+	if s == "" {
+		return "", false
+	}
+	truncated := false
+	lines := strings.Split(s, "\n")
+	if len(lines) > maxLines {
+		s = strings.Join(lines[:maxLines], "\n")
+		truncated = true
+	}
+	if len(s) > maxChars {
+		runes := []rune(s)
+		if len(runes) > maxChars {
+			s = string(runes[:maxChars])
+			truncated = true
+		}
+	}
+	if truncated {
+		s = strings.TrimRight(s, "\n ") + "\n..."
+	}
+	return s, truncated
+}
+
+// BuildLogPayloadPreview produces structured boxed preview fields even when a
+// payload is massive, so the UI always displays System Prompt, Messages,
+// Reasoning, and Response in clean individual cards with first-N-line previews.
+func BuildLogPayloadPreview(p *StoredLogPayload) (sysPrompt string, msgs []LogPayloadMessage, prompt string, reasoning string, response string, truncated bool) {
+	if p == nil {
+		return "", nil, "", "", "", false
+	}
+	var t bool
+	sysPrompt, t = truncatePreviewSection(p.SystemPrompt, 1200, 14)
+	if t {
+		truncated = true
+	}
+	prompt, t = truncatePreviewSection(p.Prompt, 1200, 14)
+	if t {
+		truncated = true
+	}
+	reasoning, t = truncatePreviewSection(p.Reasoning, 1200, 14)
+	if t {
+		truncated = true
+	}
+	response, t = truncatePreviewSection(p.Response, 1800, 18)
+	if t {
+		truncated = true
+	}
+	if len(p.Messages) > 0 {
+		const maxPreviewMsgs = 8
+		subset := p.Messages
+		if len(subset) > maxPreviewMsgs {
+			// Keep first 2 and last 6 messages so both opening prompt and latest turn are visible
+			combined := make([]LogPayloadMessage, 0, maxPreviewMsgs)
+			combined = append(combined, subset[:2]...)
+			combined = append(combined, subset[len(subset)-6:]...)
+			subset = combined
+			truncated = true
+		}
+		msgs = make([]LogPayloadMessage, 0, len(subset))
+		for _, m := range subset {
+			c, mt := truncatePreviewSection(m.Content, 1000, 12)
+			if mt {
+				truncated = true
+			}
+			msgs = append(msgs, LogPayloadMessage{Role: m.Role, Content: c})
+		}
+	}
+	return sysPrompt, msgs, prompt, reasoning, response, truncated
+}
+
 func FormatLogPayloadAsText(p *StoredLogPayload) string {
 	if p == nil {
 		return ""
@@ -477,4 +969,74 @@ func FormatLogPayloadAsText(p *StoredLogPayload) string {
 		sb.WriteString("(empty)\n")
 	}
 	return sb.String()
+}
+
+// GetLogPayloadStorageStats scans uploads/log_payloads (both sharded and legacy
+// files) and returns current file count and total disk bytes.
+func GetLogPayloadStorageStats() (*LogPayloadStorageStats, error) {
+	stats := &LogPayloadStorageStats{}
+	if _, err := os.Stat(logPayloadDir); os.IsNotExist(err) {
+		return stats, nil
+	}
+	err := filepath.Walk(logPayloadDir, func(_ string, info os.FileInfo, walkErr error) error {
+		if walkErr != nil || info == nil || info.IsDir() {
+			return nil
+		}
+		if !strings.HasSuffix(strings.ToLower(info.Name()), ".json") {
+			return nil
+		}
+		stats.FileCount++
+		stats.TotalBytes += info.Size()
+		mod := info.ModTime().Unix()
+		if stats.OldestAt == 0 || mod < stats.OldestAt {
+			stats.OldestAt = mod
+		}
+		if mod > stats.NewestAt {
+			stats.NewestAt = mod
+		}
+		return nil
+	})
+	return stats, err
+}
+
+// CleanupLogPayloads removes payload files older than keepDays (or ALL files if
+// keepDays <= 0) and prunes empty date/hash subdirectories.
+func CleanupLogPayloads(keepDays int) (*LogPayloadCleanupResult, error) {
+	res := &LogPayloadCleanupResult{}
+	if _, err := os.Stat(logPayloadDir); os.IsNotExist(err) {
+		return res, nil
+	}
+	var cutoff time.Time
+	if keepDays > 0 {
+		cutoff = time.Now().Add(-time.Duration(keepDays) * 24 * time.Hour)
+	}
+	var dirs []string
+	err := filepath.Walk(logPayloadDir, func(path string, info os.FileInfo, walkErr error) error {
+		if walkErr != nil || info == nil {
+			return nil
+		}
+		if info.IsDir() {
+			if path != logPayloadDir {
+				dirs = append(dirs, path)
+			}
+			return nil
+		}
+		if !strings.HasSuffix(strings.ToLower(info.Name()), ".json") {
+			return nil
+		}
+		if keepDays <= 0 || info.ModTime().Before(cutoff) {
+			size := info.Size()
+			if rmErr := os.Remove(path); rmErr == nil {
+				res.DeletedFiles++
+				res.FreedBytes += size
+			}
+		}
+		return nil
+	})
+	// Prune empty directories bottom-up
+	sort.Slice(dirs, func(i, j int) bool { return len(dirs[i]) > len(dirs[j]) })
+	for _, d := range dirs {
+		_ = os.Remove(d)
+	}
+	return res, err
 }

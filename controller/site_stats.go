@@ -692,3 +692,83 @@ func GetSiteStatistics(c *gin.Context) {
 	setCachedSiteStats(cacheKey, payload)
 	common.ApiSuccess(c, payload)
 }
+
+// GetActiveOnlineUsers returns a paginated list of currently online accounts
+// (plus the live guest count) for the clickable Active Online Users KPI card.
+func GetActiveOnlineUsers(c *gin.Context) {
+	pageInfo := common.GetPageQuery(c)
+	page := pageInfo.GetPage()
+	pageSize := pageInfo.GetPageSize()
+	if pageSize <= 0 || pageSize > 100 {
+		pageSize = 20
+	}
+
+	entries := service.ListActiveOnlineIdentities()
+	userEntries := make([]service.ActiveOnlineEntry, 0, len(entries))
+	guestCount := 0
+	for _, e := range entries {
+		if e.IsGuest || e.UserID <= 0 {
+			guestCount++
+		} else {
+			userEntries = append(userEntries, e)
+		}
+	}
+
+	totalUsers := len(userEntries)
+	start := (page - 1) * pageSize
+	if start > totalUsers {
+		start = totalUsers
+	}
+	end := start + pageSize
+	if end > totalUsers {
+		end = totalUsers
+	}
+	pageSlice := userEntries[start:end]
+
+	ids := make([]int, 0, len(pageSlice))
+	for _, e := range pageSlice {
+		ids = append(ids, e.UserID)
+	}
+	userMap := make(map[int]model.User, len(ids))
+	if len(ids) > 0 {
+		var users []model.User
+		_ = model.DB.Select("id, username, display_name, email, role, status").Where("id IN ?", ids).Find(&users).Error
+		for _, u := range users {
+			userMap[u.Id] = u
+		}
+	}
+
+	type onlineUserItem struct {
+		UserID      int    `json:"user_id"`
+		Username    string `json:"username"`
+		DisplayName string `json:"display_name,omitempty"`
+		Email       string `json:"email,omitempty"`
+		Role        int    `json:"role"`
+		LastSeenAt  int64  `json:"last_seen_at"`
+	}
+	items := make([]onlineUserItem, 0, len(pageSlice))
+	for _, e := range pageSlice {
+		u := userMap[e.UserID]
+		name := u.Username
+		if name == "" {
+			name = fmt.Sprintf("user_%d", e.UserID)
+		}
+		items = append(items, onlineUserItem{
+			UserID:      e.UserID,
+			Username:    name,
+			DisplayName: u.DisplayName,
+			Email:       u.Email,
+			Role:        u.Role,
+			LastSeenAt:  e.LastSeenAt,
+		})
+	}
+
+	common.ApiSuccess(c, gin.H{
+		"items":        items,
+		"total_users":  totalUsers,
+		"guest_count":  guestCount,
+		"total_online": len(entries),
+		"page":         page,
+		"page_size":    pageSize,
+	})
+}

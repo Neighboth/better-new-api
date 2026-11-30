@@ -271,7 +271,11 @@ export async function searchWeb(
     { query, max_results: maxResults },
     { signal, skipErrorHandler: true } as Record<string, unknown>
   )
-  return res.data as WebSearchResponse
+  if (res.data?.success === false) {
+    throw new Error(res.data?.message || 'Web search failed')
+  }
+  const unwrapped = res.data?.data ?? res.data
+  return unwrapped as WebSearchResponse
 }
 
 /** One fetched page, converted to readable markdown. */
@@ -382,6 +386,13 @@ export async function deletePlaygroundChat(chatUUID: string): Promise<boolean> {
   }
 }
 
+export interface ExtractedDocumentImage {
+  filename: string
+  mime_type: string
+  data_url: string
+  size: number
+}
+
 export interface PlaygroundUploadedFile {
   filename: string
   size: number
@@ -389,6 +400,7 @@ export interface PlaygroundUploadedFile {
   workspace_path: string
   extracted_text: string
   truncated?: boolean
+  images?: ExtractedDocumentImage[]
 }
 
 export async function uploadPlaygroundFile(
@@ -397,6 +409,7 @@ export async function uploadPlaygroundFile(
 ): Promise<PlaygroundUploadedFile> {
   const form = new FormData()
   form.append('file', file)
+  form.append('filename', file.name)
   form.append('chat_uuid', chatUUID)
   const res = await api.post<{
     success?: boolean
@@ -407,6 +420,88 @@ export async function uploadPlaygroundFile(
   } as Record<string, unknown>)
   if (!res.data?.success || !res.data.data) {
     throw new Error(res.data?.message || 'File upload failed')
+  }
+  return res.data.data
+}
+
+export async function downloadPlaygroundArtifactZip(
+  chatUUID: string,
+  fallbackTitle?: string
+): Promise<void> {
+  const res = await api.get<Blob>(
+    `/api/playground/chats/${encodeURIComponent(chatUUID)}/artifact.zip`,
+    {
+      responseType: 'blob',
+      skipErrorHandler: true,
+    } as Record<string, unknown>
+  )
+  const blob =
+    res.data instanceof Blob
+      ? res.data
+      : new Blob([res.data], { type: 'application/zip' })
+  const url = URL.createObjectURL(blob)
+  try {
+    const cleanName = (fallbackTitle || `artifact-${chatUUID}`)
+      .replace(/[\\/:*?"<>|]+/g, '_')
+      .trim()
+    const filename = cleanName.toLowerCase().endsWith('.zip')
+      ? cleanName
+      : `${cleanName || 'artifact'}.zip`
+    const a = document.createElement('a')
+    a.href = url
+    a.download = filename
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+  } finally {
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
+}
+
+export interface ArtifactRenderResponse {
+  html: string
+  stdout: string
+  stderr: string
+  exit_code: number
+  content_type: string
+  duration_ms: number
+  runtime_tier?: string
+}
+
+export async function renderPlaygroundArtifact(payload: {
+  chat_uuid: string
+  files: Record<string, string>
+  env?: Record<string, string>
+  entry?: string
+}): Promise<ArtifactRenderResponse> {
+  const res = await api.post<{
+    success?: boolean
+    message?: string
+    data?: ArtifactRenderResponse
+  }>('/api/playground/artifacts/render', payload, {
+    skipErrorHandler: true,
+  } as Record<string, unknown>)
+  if (!res.data?.success || !res.data.data) {
+    throw new Error(res.data?.message || 'Artifact execution failed')
+  }
+  return res.data.data
+}
+
+export async function renderPublicPlaygroundArtifact(
+  shareId: string,
+  entry?: string
+): Promise<ArtifactRenderResponse> {
+  const res = await api.post<{
+    success?: boolean
+    message?: string
+    data?: ArtifactRenderResponse
+  }>(
+    `/api/public/artifacts/${encodeURIComponent(shareId)}/render`,
+    { entry },
+    { skipErrorHandler: true } as Record<string, unknown>
+  )
+  if (!res.data?.success || !res.data.data) {
+    throw new Error(res.data?.message || 'Artifact execution failed')
   }
   return res.data.data
 }

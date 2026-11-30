@@ -278,11 +278,24 @@ export interface GuestTicketResponse {
 export async function createGuestTicket(data: {
   contact: string
   content: string
+  turnstile?: string
+  captcha_provider?: string
 }): Promise<ApiResponse<Ticket>> {
-  const res = await api.post<ApiResponse<Ticket>>('/api/ticket/guest', data, {
-    headers: getClientTimezoneHeaders(),
-    skipErrorHandler: true,
-  })
+  const params: Record<string, string> = {}
+  if (data.turnstile) params.turnstile = data.turnstile
+  if (data.captcha_provider) params.captcha_provider = data.captcha_provider
+  const res = await api.post<ApiResponse<Ticket>>(
+    '/api/ticket/guest',
+    {
+      contact: data.contact,
+      content: data.content,
+    },
+    {
+      params,
+      headers: getClientTimezoneHeaders(),
+      skipErrorHandler: true,
+    }
+  )
   return res.data
 }
 

@@ -69,3 +69,27 @@ func TestGenerateGGUFExportScript(t *testing.T) {
 	assert.Contains(t, script, `"kind": "gguf"`)
 	assert.Contains(t, script, "merge_and_unload")
 }
+
+func TestGenerateFullFineTuningFP32MasterWeightsOnFP16GPU(t *testing.T) {
+	script := Generate(Config{
+		JobID:          "ftjob-full-t4",
+		FineTunedModel: "my-full-ft",
+		BaseModel:      "Qwen/Qwen2.5-0.5B-Instruct",
+		DatasetURL:     "https://example.com/train.jsonl",
+		DatasetName:    "train.jsonl",
+		TaskType:       "text",
+		Method:         "full",
+		Epochs:         3,
+		Accelerator:    "NVIDIA_TESLA_T4",
+		CallbackURL:    "https://example.com/cb",
+		UploadChunkURL: "https://example.com/chunk",
+		CallbackToken:  "tok-123",
+	})
+
+	require.NotEmpty(t, script)
+	assert.Contains(t, script, `if METHOD == "full" and use_cuda and not has_native_bf16:`)
+	assert.Contains(t, script, `load_dtype = torch.float32`)
+	assert.Contains(t, script, `if p.requires_grad and p.dtype == torch.float16:`)
+	assert.Contains(t, script, `has_fp16_trainable = any(p.dtype == torch.float16 for p in trainable_params)`)
+	assert.Contains(t, script, `use_fp16_amp = use_cuda and amp_dtype == torch.float16 and not has_fp16_trainable`)
+}

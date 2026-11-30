@@ -10,6 +10,7 @@ export interface SiteStatCardProps {
   label: string
   value: string
   description?: string
+  onClick?: () => void
 }
 
 /**
@@ -23,9 +24,17 @@ export function SiteStatCard({
   label,
   value,
   description,
+  onClick,
 }: SiteStatCardProps) {
   return (
-    <Card>
+    <Card
+      onClick={onClick}
+      className={
+        onClick
+          ? 'cursor-pointer transition-colors hover:border-primary/50 hover:bg-muted/30'
+          : undefined
+      }
+    >
       <CardHeader className='pb-2'>
         <CardTitle className='text-muted-foreground flex items-center gap-2 text-sm font-medium'>
           <span className='flex size-4 shrink-0 items-center justify-center'>

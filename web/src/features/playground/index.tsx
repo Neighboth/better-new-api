@@ -17,21 +17,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
-import {
-  HistoryIcon,
-  LayersIcon,
-  MessageSquarePlusIcon,
-  Trash2Icon,
-} from 'lucide-react'
+import { LayersIcon } from 'lucide-react'
 import { useMemo, useRef, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@/components/ui/popover'
 import { cn } from '@/lib/utils'
 
 import { getPlaygroundRuntimeConfig } from './api'
@@ -59,7 +49,6 @@ export function Playground() {
     toolsEnabled: userToolsEnabled,
     thinking,
     chatUUID,
-    chatList,
     messages,
     artifactWorkspace,
     artifactsOpen,
@@ -75,9 +64,6 @@ export function Playground() {
     updateParameterEnabled,
     updateToolsEnabled,
     updateThinking,
-    switchChat,
-    createNewChat,
-    deleteChatPermanently,
     clearMessages,
   } = usePlaygroundState()
 
@@ -205,12 +191,6 @@ export function Playground() {
     clearMessages()
   }
 
-  const handleStartNewChat = () => {
-    handleEditOpenChange(false)
-    stopGeneration()
-    createNewChat()
-  }
-
   // Abort ongoing generation immediately when switching model or group
   const prevModelRef = useRef(config.model)
   useEffect(() => {
@@ -236,115 +216,24 @@ export function Playground() {
 
   return (
     <div className='relative flex size-full min-h-0 flex-col overflow-hidden'>
-      {/* Slim cloud-chat & Artifacts toolbar */}
-      <div className='border-border/50 bg-background/80 flex h-10 shrink-0 items-center justify-between gap-2 border-b px-3 backdrop-blur-sm'>
-        <div className='flex items-center gap-1.5'>
-          <Popover>
-            <PopoverTrigger
-              render={
-                <Button
-                  type='button'
-                  size='sm'
-                  variant='ghost'
-                  className='h-7 gap-1.5 px-2 text-xs'
-                />
-              }
-            >
-              <HistoryIcon className='size-3.5' />
-              <span>{t('Chats')}</span>
-              {chatList.length > 0 && (
-                <span className='bg-muted text-muted-foreground rounded px-1 font-mono text-[10px]'>
-                  {chatList.length}
-                </span>
-              )}
-            </PopoverTrigger>
-            <PopoverContent align='start' className='w-72 p-2'>
-              <div className='mb-1.5 flex items-center justify-between px-1.5'>
-                <span className='text-xs font-semibold'>
-                  {t('Saved conversations')}
-                </span>
-                <Button
-                  type='button'
-                  size='sm'
-                  variant='ghost'
-                  className='h-6 gap-1 px-1.5 text-[11px]'
-                  onClick={handleStartNewChat}
-                >
-                  <MessageSquarePlusIcon className='size-3' />
-                  {t('New')}
-                </Button>
-              </div>
-              {chatList.length === 0 ? (
-                <p className='text-muted-foreground py-4 text-center text-xs'>
-                  {t('No saved conversations yet')}
-                </p>
-              ) : (
-                <div className='max-h-72 space-y-0.5 overflow-y-auto'>
-                  {chatList.map((chat) => (
-                    <div
-                      key={chat.chat_uuid}
-                      className={cn(
-                        'group flex items-center gap-1 rounded-md px-2 py-1.5 text-xs transition-colors',
-                        chat.chat_uuid === chatUUID
-                          ? 'bg-primary/10 text-primary font-medium'
-                          : 'hover:bg-muted'
-                      )}
-                    >
-                      <button
-                        type='button'
-                        onClick={() => {
-                          stopGeneration()
-                          void switchChat(chat.chat_uuid)
-                        }}
-                        className='min-w-0 flex-1 cursor-pointer truncate text-left'
-                      >
-                        {chat.title || t('Untitled chat')}
-                      </button>
-                      <button
-                        type='button'
-                        onClick={() => void deleteChatPermanently(chat.chat_uuid)}
-                        className='text-muted-foreground hover:text-destructive shrink-0 opacity-0 transition-opacity group-hover:opacity-100'
-                        aria-label={t('Delete')}
-                      >
-                        <Trash2Icon className='size-3.5' />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </PopoverContent>
-          </Popover>
-
+      {/* Floating slim Artifacts toggle only when an artifact exists */}
+      {artifactFileCount > 0 && (
+        <div className='border-border/50 bg-background/80 flex h-9 shrink-0 items-center justify-end gap-2 border-b px-3 backdrop-blur-sm'>
           <Button
             type='button'
             size='sm'
-            variant='ghost'
-            className='h-7 gap-1.5 px-2 text-xs'
-            onClick={handleStartNewChat}
+            variant={artifactsOpen ? 'secondary' : 'outline'}
+            className='h-7 gap-1.5 px-2.5 text-xs'
+            onClick={() => setArtifactsOpen((v) => !v)}
           >
-            <MessageSquarePlusIcon className='size-3.5' />
-            <span className='hidden sm:inline'>{t('New chat')}</span>
+            <LayersIcon className='size-3.5' />
+            <span>{t('Artifacts')}</span>
+            <span className='bg-primary/15 text-primary rounded px-1 font-mono text-[10px]'>
+              {artifactFileCount}
+            </span>
           </Button>
         </div>
-
-        <div className='flex items-center gap-1.5'>
-          {artifactFileCount > 0 && (
-            <Button
-              type='button'
-              size='sm'
-              variant={artifactsOpen ? 'secondary' : 'outline'}
-              className='h-7 gap-1.5 px-2.5 text-xs'
-              onClick={() => setArtifactsOpen((v) => !v)}
-            >
-              <LayersIcon className='size-3.5' />
-              <span>{t('Artifacts')}</span>
-              <span className='bg-primary/15 text-primary rounded px-1 font-mono text-[10px]'>
-                {artifactFileCount}
-              </span>
-            </Button>
-          )}
-        </div>
-      </div>
+      )}
 
       {/* Split-screen body: Chat left, Artifacts live workspace right */}
       <div className='flex min-h-0 flex-1 overflow-hidden'>

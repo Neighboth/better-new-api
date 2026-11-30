@@ -30,6 +30,8 @@ var defaultEndpointInfoMap = map[constant.EndpointType]EndpointInfo{
 	constant.EndpointTypeOpenAIRealtime:        {Path: "/v1/realtime", Method: "GET"},
 	constant.EndpointTypeAudioSpeech:          {Path: "/v1/audio/speech", Method: "POST"},
 	constant.EndpointTypeAudioTranscription:   {Path: "/v1/audio/transcriptions", Method: "POST"},
+	constant.EndpointTypeModerations:          {Path: "/v1/moderations", Method: "POST"},
+	constant.EndpointTypeBatch:                {Path: "/v1/batches", Method: "GET"},
 }
 
 // GetDefaultEndpointInfo 返回指定端点类型的默认信息以及是否存在

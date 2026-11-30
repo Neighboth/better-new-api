@@ -121,17 +121,19 @@ const TOOL_DEFINITIONS: Record<
     function: {
       name: 'execute_code',
       description:
-        'Execute code inside the isolated server sandbox (supports javascript, typescript, python, go, lua, sql, shell, and wasm). Can read/write files in the session workspace (including files uploaded by the user) and read artifact environment variables via process.env.',
+        'Execute code inside the isolated server sandbox (supports python with real pip install, javascript/typescript with fetch(), php, go, ruby, lua, sql, shell with curl/pip, and wasm). Can read/write files in /workspace (including any files or binaries uploaded by the user) and read artifact environment variables via process.env / os.environ.',
       parameters: {
         type: 'object',
         properties: {
           language: {
             type: 'string',
             enum: [
+              'python',
               'javascript',
               'typescript',
-              'python',
+              'php',
               'go',
+              'ruby',
               'lua',
               'sql',
               'shell',
@@ -141,7 +143,7 @@ const TOOL_DEFINITIONS: Record<
           },
           code: {
             type: 'string',
-            description: 'Source code to run.',
+            description: 'Source code or shell commands to run.',
           },
         },
         required: ['language', 'code'],
@@ -153,7 +155,7 @@ const TOOL_DEFINITIONS: Record<
     function: {
       name: 'artifact_create',
       description:
-        'Create or replace a live interactive Artifact project shown in the split-screen preview pane (supports multi-file HTML/CSS/JS, React JSX/TSX, SVG, Markdown, and Mermaid diagrams).',
+        'Create or replace a live interactive Artifact project shown in the split-screen preview pane (supports multi-file HTML/CSS/JS, React JSX/TSX, Vue SFC, PHP server-rendered pages, Python/Go/Ruby/Lua/SQL runnable scripts, SVG, Markdown, CSV/JSON interactive tables, and zoomable Mermaid diagrams).',
       parameters: {
         type: 'object',
         properties: {
@@ -396,17 +398,17 @@ export function buildToolAvailabilityPrompt(
   }
   if (toolsEnabled.execute_code) {
     available.push(
-      '`execute_code` - runs code in the isolated server sandbox (javascript, typescript, python, go, lua, sql, shell, wasm) with access to uploaded session files and artifact env vars'
+      '`execute_code` - runs code in the isolated server sandbox (python with pip install, javascript/typescript with fetch(), php, go, ruby, lua, sql, shell with curl/pip, wasm) with access to uploaded /workspace files and artifact env vars'
     )
   }
   if (toolsEnabled.artifacts) {
     available.push(
-      '`artifact_create`, `artifact_update_file`, `artifact_delete_file`, `artifact_delete_all`, `artifact_set_env`, `artifact_diagram` - build, edit, and live-preview interactive multi-file web apps, React components, SVG, and Mermaid diagrams in the split-screen Artifacts workspace'
+      '`artifact_create`, `artifact_update_file`, `artifact_delete_file`, `artifact_delete_all`, `artifact_set_env`, `artifact_diagram` - build, edit, and live-preview interactive multi-file HTML/CSS/JS, React, Vue, PHP, Python/Go/Ruby/Lua/SQL, Markdown, CSV/JSON tables, SVG, and zoomable Mermaid diagrams in the split-screen Artifacts workspace'
     )
   }
   if (toolsEnabled.create_download_file) {
     available.push(
-      '`create_download_file` - packages any file or multi-file ZIP archive as a clickable download card inside the chat'
+      '`create_download_file` - packages any file or multi-file ZIP archive as a clickable download card; returns `file_uuid`, `download_url`, and `inline_placeholder` (`[[download:<file_uuid>]]`) which you can place anywhere in your answer text to render the download card inline at that exact spot'
     )
   }
   if (toolsEnabled.generate_image) {

@@ -80,3 +80,65 @@ func CountActiveOnlineUsers() int64 {
 	}
 	return int64(len(onlinePresenceStore))
 }
+
+type ActiveOnlineEntry struct {
+	Key        string
+	UserID     int
+	IsGuest    bool
+	LastSeenAt int64
+}
+
+// ListActiveOnlineIdentities returns every currently active online identity
+// (authenticated users + guest visitors) sorted by most recent heartbeat.
+func ListActiveOnlineIdentities() []ActiveOnlineEntry {
+	now := time.Now().Unix()
+	cutoff := now - onlinePresenceTTLSeconds
+	entries := make([]ActiveOnlineEntry, 0)
+
+	if common.RedisEnabled && common.RDB != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = common.RDB.ZRemRangeByScore(ctx, onlinePresenceRedisKey, "-inf", fmt.Sprintf("(%d", cutoff)).Err()
+		if zs, err := common.RDB.ZRevRangeWithScores(ctx, onlinePresenceRedisKey, 0, -1).Result(); err == nil {
+			for _, z := range zs {
+				key, _ := z.Member.(string)
+				entries = append(entries, parseOnlineIdentityKey(key, int64(z.Score)))
+			}
+			return entries
+		}
+	}
+
+	onlinePresenceMu.Lock()
+	for k, ts := range onlinePresenceStore {
+		if ts < cutoff {
+			delete(onlinePresenceStore, k)
+			continue
+		}
+		entries = append(entries, parseOnlineIdentityKey(k, ts))
+	}
+	onlinePresenceMu.Unlock()
+
+	// Sort newest heartbeat first
+	for i := 0; i < len(entries); i++ {
+		for j := i + 1; j < len(entries); j++ {
+			if entries[j].LastSeenAt > entries[i].LastSeenAt {
+				entries[i], entries[j] = entries[j], entries[i]
+			}
+		}
+	}
+	return entries
+}
+
+func parseOnlineIdentityKey(key string, ts int64) ActiveOnlineEntry {
+	entry := ActiveOnlineEntry{Key: key, LastSeenAt: ts}
+	if strings.HasPrefix(key, "user:") {
+		rawID := strings.TrimPrefix(key, "user:")
+		var uid int
+		_, _ = fmt.Sscanf(rawID, "%d", &uid)
+		entry.UserID = uid
+		entry.IsGuest = uid <= 0
+	} else {
+		entry.IsGuest = true
+	}
+	return entry
+}
