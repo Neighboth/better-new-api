@@ -62,15 +62,21 @@ type SidebarContextProps = {
   toggleSidebar: () => void
 }
 
+const initialSidebarContext: SidebarContextProps = {
+  state: 'expanded',
+  open: true,
+  setOpen: () => {},
+  openMobile: false,
+  setOpenMobile: () => {},
+  isMobile: false,
+  toggleSidebar: () => {},
+}
+
 const SidebarContext = React.createContext<SidebarContextProps | null>(null)
 
 function useSidebar() {
   const context = React.useContext(SidebarContext)
-  if (!context) {
-    throw new Error('useSidebar must be used within a SidebarProvider.')
-  }
-
-  return context
+  return context ?? initialSidebarContext
 }
 
 function SidebarProvider({
