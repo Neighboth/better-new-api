@@ -150,7 +150,7 @@ function SidebarMenuLink({ item, href }: { item: NavLink; href: string }) {
             />
           ) : (
             <Link
-              {...splitNavUrl(item.url)}
+              {...splitNavUrl(item.url ?? '/')}
               preload={isMobile ? false : undefined}
               onClick={() => setOpenMobile(false)}
             />
@@ -213,7 +213,7 @@ function SidebarMenuCollapsible({
                 isActive={checkIsActive(href, subItem)}
                 render={
                   <Link
-                    {...splitNavUrl(subItem.url)}
+                    {...splitNavUrl(subItem.url ?? '/')}
                     preload={isMobile ? false : undefined}
                     onClick={() => setOpenMobile(false)}
                   />
@@ -269,7 +269,7 @@ function SidebarMenuCollapsedDropdown({
                 key={`${sub.title}-${sub.url}`}
                 render={
                   <Link
-                    {...splitNavUrl(sub.url)}
+                    {...splitNavUrl(sub.url ?? '/')}
                     className={`${checkIsActive(href, sub) ? 'bg-secondary' : ''}`}
                   />
                 }

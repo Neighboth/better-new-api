@@ -28,7 +28,7 @@ func setupDeepRiskTestDB(t *testing.T) {
 	})
 }
 
-func TestDeepRiskDisposableEmailAliasAndSelfReferral(t *testing.T) {
+func TestDeepRiskSelfReferralWithoutDisposableEmailTrigger(t *testing.T) {
 	setupDeepRiskTestDB(t)
 
 	u1 := &User{Username: "alice", Email: "alice.smith@gmail.com", AffCode: "ALICE1", Status: 1}
@@ -48,7 +48,7 @@ func TestDeepRiskDisposableEmailAliasAndSelfReferral(t *testing.T) {
 	for _, ev := range events {
 		types[ev.EventType] = true
 	}
-	assert.True(t, types[SuspiciousEventDisposableEmail], "expected aliased canonical inbox detection")
+	assert.False(t, types["disposable_email_farming"], "disposable email farming must not generate suspicious events")
 	assert.True(t, types[SuspiciousEventReferralAbuse], "expected same-/24-subnet self-referral detection")
 }
 

@@ -8,11 +8,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestRunOnlineSearchRequiresURL(t *testing.T) {
+func TestSearchImagesRequiresURL(t *testing.T) {
 	prev := operation_setting.GetOnlineSearchSetting().SearXNGURL
 	operation_setting.GetOnlineSearchSetting().SearXNGURL = ""
 	defer func() { operation_setting.GetOnlineSearchSetting().SearXNGURL = prev }()
-	_, _, err := RunOnlineSearch("hello", 5)
+	_, err := SearchImages("hello", 5)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "searxng")
 }

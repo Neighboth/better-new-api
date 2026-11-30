@@ -186,17 +186,79 @@ func extractTaskPrompt(task *model.Task) string {
 	if p := strings.TrimSpace(task.Properties.Input); p != "" {
 		return p
 	}
-	if len(task.Data) > 0 {
-		var m map[string]interface{}
-		if err := common.Unmarshal(task.Data, &m); err == nil {
-			for _, key := range []string{"prompt", "input", "text"} {
-				if s, ok := m[key].(string); ok && strings.TrimSpace(s) != "" {
-					return strings.TrimSpace(s)
+	return extractPromptFromJSON(task.Data)
+}
+
+// extractPromptFromJSON walks common task payload shapes (flat or nested under
+// input/properties/params) so the moderation table never shows "-" when the
+// upstream provider stored the prompt in a nested object.
+func extractPromptFromJSON(raw []byte) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var m map[string]interface{}
+	if err := common.Unmarshal(raw, &m); err != nil {
+		return ""
+	}
+	return findPromptInMap(m, 0)
+}
+
+func findPromptInMap(m map[string]interface{}, depth int) string {
+	if m == nil || depth > 4 {
+		return ""
+	}
+	for _, key := range []string{"prompt", "input", "text", "description", "query"} {
+		if s, ok := m[key].(string); ok && strings.TrimSpace(s) != "" {
+			return strings.TrimSpace(s)
+		}
+	}
+	for _, key := range []string{"input", "properties", "params", "parameters", "request", "payload"} {
+		switch nested := m[key].(type) {
+		case map[string]interface{}:
+			if s := findPromptInMap(nested, depth+1); s != "" {
+				return s
+			}
+		case string:
+			var parsed map[string]interface{}
+			if err := common.UnmarshalJsonStr(nested, &parsed); err == nil {
+				if s := findPromptInMap(parsed, depth+1); s != "" {
+					return s
 				}
 			}
 		}
 	}
 	return ""
+}
+
+// localVideoURLExists reports whether a local upload path still exists on
+// disk. Remote URLs are assumed reachable; local rows whose file vanished are
+// hidden from the moderation list so admins cannot click a broken video.
+func localVideoURLExists(rawURL string) bool {
+	u := strings.TrimSpace(rawURL)
+	switch {
+	case strings.HasPrefix(u, "/uploads/videos/"):
+		parts := strings.Split(strings.TrimPrefix(u, "/uploads/videos/"), "/")
+		if len(parts) != 2 || strings.ContainsAny(parts[0], `/\`) || strings.ContainsAny(parts[1], `/\`) ||
+			strings.Contains(parts[0], "..") || strings.Contains(parts[1], "..") {
+			return false
+		}
+		info, err := os.Stat(filepath.Join("uploads", "videos", parts[0], parts[1]))
+		return err == nil && !info.IsDir()
+	case strings.HasPrefix(u, "/uploads/merged/"):
+		name := strings.TrimPrefix(u, "/uploads/merged/")
+		if name == "" || strings.ContainsAny(name, `/\`) || strings.Contains(name, "..") {
+			return false
+		}
+		info, err := os.Stat(filepath.Join("uploads", "merged", name))
+		return err == nil && !info.IsDir()
+	}
+	// Legacy rows stored the provider result URL in FailReason. A failed task
+	// may instead carry an upstream error string
+	// (e.g. "PipelineStatus::DEMUXER_ERROR_COULD_NOT_OPEN") which must never be
+	// rendered as a playable video.
+	return strings.HasPrefix(u, "http://") ||
+		strings.HasPrefix(u, "https://") ||
+		strings.HasPrefix(u, "data:")
 }
 
 // AdminListVideos lists all generated videos across the installation (merging
@@ -319,6 +381,9 @@ func AdminListVideos(c *gin.Context) {
 				// Skip rows whose video URL was permanently deleted
 				continue
 			}
+			if !localVideoURLExists(resultURL) {
+				continue
+			}
 			modelName := strings.TrimSpace(tk.Properties.OriginModelName)
 			if modelName == "" {
 				modelName = strings.TrimSpace(tk.Properties.UpstreamModelName)
@@ -369,6 +434,9 @@ func AdminListVideos(c *gin.Context) {
 		if usedURLs[pubURL] {
 			continue
 		}
+		if !localVideoURLExists(pubURL) {
+			continue
+		}
 		sm := studioByURL[pubURL]
 		if sm.ItemID == "" && a.TaskId != "" {
 			sm = studioByTask[a.TaskId]
@@ -397,6 +465,9 @@ func AdminListVideos(c *gin.Context) {
 		}
 		u := sm.URLs[0]
 		if usedURLs[u] {
+			continue
+		}
+		if !localVideoURLExists(u) {
 			continue
 		}
 		key := "studio:" + sm.ItemID

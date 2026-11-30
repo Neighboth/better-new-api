@@ -9,53 +9,6 @@ import (
 	"time"
 )
 
-// Known disposable/temporary email domains frequently abused for free-quota farming.
-var disposableEmailDomains = map[string]bool{
-	"mailinator.com":      true,
-	"guerrillamail.com":   true,
-	"guerrillamail.org":   true,
-	"guerrillamail.net":   true,
-	"guerrillamail.biz":   true,
-	"sharklasers.com":     true,
-	"grr.la":              true,
-	"pokemail.net":        true,
-	"spam4.me":            true,
-	"tempmail.com":        true,
-	"temp-mail.org":       true,
-	"temp-mail.io":        true,
-	"10minutemail.com":    true,
-	"10minutemail.net":    true,
-	"yopmail.com":         true,
-	"yopmail.fr":          true,
-	"yopmail.net":         true,
-	"trashmail.com":       true,
-	"trashmail.me":        true,
-	"dispostable.com":     true,
-	"maildrop.cc":         true,
-	"getnada.com":         true,
-	"nada.email":          true,
-	"mohmal.com":          true,
-	"throwawaymail.com":   true,
-	"fakeinbox.com":       true,
-	"mintemail.com":       true,
-	"mailnesia.com":       true,
-	"tempinbox.com":       true,
-	"emailondeck.com":     true,
-	"burnermail.io":       true,
-	"moakt.com":           true,
-	"getairmail.com":      true,
-	"harakirimail.com":    true,
-	"discard.email":       true,
-	"tempmailo.com":       true,
-	"internxt.com":        true,
-	"inboxkitten.com":     true,
-	"tmail.ws":            true,
-	"dropmail.me":         true,
-	"linshi-email.com":    true,
-	"bccto.me":            true,
-	"chacuo.net":          true,
-}
-
 // ipSubnetPrefix returns the /24 IPv4 prefix or /48 IPv6 prefix for subnet correlation.
 func ipSubnetPrefix(rawIP string) string {
 	ip := net.ParseIP(strings.TrimSpace(rawIP))
@@ -127,8 +80,10 @@ func pruneRollingWindow(w *rollingEventWindow, cutoff int64) {
 }
 
 // ObserveRegistrationForDeepRisk evaluates newly registered accounts against
-// disposable email domains, canonical inbox aliasing (+tag/dot tricks),
-// self-referral loops (same IP, /24 subnet, or canonical inbox), and /24 subnet signup bursts.
+// self-referral loops (same IP, /24 subnet, or canonical inbox) and /24 subnet
+// signup bursts. Disposable/aliased email farming is handled by the
+// configurable signup restrictions in the authentication settings instead of a
+// suspicious-event trigger.
 func ObserveRegistrationForDeepRisk(userId int, username string, email string, inviterId int, rawIP string) {
 	if DB == nil || userId <= 0 {
 		return
@@ -137,63 +92,9 @@ func ObserveRegistrationForDeepRisk(userId int, username string, email string, i
 	ip := normalizeTrackingIP(rawIP)
 	subnet := ipSubnetPrefix(ip)
 
-	// 1. Disposable email & Gmail +alias / dot-trick duplicate inbox farming
-	canonical, domain, hadAlias := canonicalEmailKey(email)
-	if domain != "" {
-		isDisposable := disposableEmailDomains[domain]
-		var siblingUsers []User
-		if hadAlias || isDisposable {
-			var candidates []User
-			_ = DB.Unscoped().Select("id, username, email").Where("id != ? AND email LIKE ?", userId, "%@"+domain).Limit(500).Find(&candidates).Error
-			for _, cand := range candidates {
-				candCanon, _, _ := canonicalEmailKey(cand.Email)
-				if candCanon != "" && candCanon == canonical {
-					siblingUsers = append(siblingUsers, cand)
-				}
-			}
-		}
-		if isDisposable || len(siblingUsers) > 0 {
-			score := 55
-			factors := []string{}
-			notes := []string{}
-			relIDs := []string{}
-			relNames := []string{}
-			if isDisposable {
-				score += 10
-				factors = append(factors, "disposable_email_domain")
-				notes = append(notes, fmt.Sprintf("registered with disposable email domain (%s)", domain))
-			}
-			if len(siblingUsers) > 0 {
-				score += 25
-				factors = append(factors, "aliased_canonical_inbox_collision")
-				for _, su := range siblingUsers {
-					relIDs = append(relIDs, strconv.Itoa(su.Id))
-					relNames = append(relNames, fmt.Sprintf("%s (#%d)", su.Username, su.Id))
-				}
-				notes = append(notes, fmt.Sprintf("canonical inbox (%s) matches existing account(s): %s", canonical, strings.Join(relNames, ", ")))
-			}
-			if score > 100 {
-				score = 100
-			}
-			recordSuspiciousEventDedup(SuspiciousEvent{
-				UserId:           userId,
-				Username:         username,
-				EventType:        SuspiciousEventDisposableEmail,
-				Severity:         severityFromRiskScore(score),
-				RiskScore:        score,
-				RiskFactors:      strings.Join(factors, ","),
-				IP:               ip,
-				RelatedUserIds:   strings.Join(relIDs, ","),
-				RelatedUsernames: strings.Join(relNames, ", "),
-				Details:          fmt.Sprintf("Account %s (#%d) flagged for email farming | %s", username, userId, strings.Join(notes, "; ")),
-				Status:           SuspiciousStatusOpen,
-				CreatedAt:        now,
-			}, now-24*3600)
-		}
-	}
-
-	// 2. Referral / invite farming check (same IP, same /24 subnet, or same canonical inbox)
+	// Referral / invite farming check (same IP, same /24 subnet, or same canonical inbox)
 	if inviterId > 0 && inviterId != userId {
+		canonical, _, _ := canonicalEmailKey(email)
 		var inviter User
 		if DB.Unscoped().Select("id, username, email").Where("id = ?", inviterId).First(&inviter).Error == nil {
 			var inviterActs []UserIPActivity
@@ -243,8 +144,27 @@ func ObserveRegistrationForDeepRisk(userId int, username string, email string, i
 					RelatedUserIds:   strconv.Itoa(inviter.Id),
 					RelatedUsernames: fmt.Sprintf("%s (#%d)", inviter.Username, inviter.Id),
 					Details:          fmt.Sprintf("Suspected referral farming between %s (#%d) and inviter %s (#%d) | %s", username, userId, inviter.Username, inviter.Id, strings.Join(notes, "; ")),
-					Status:           SuspiciousStatusOpen,
-					CreatedAt:        now,
+					DetailsData: encodeSuspiciousDetails(SuspiciousDetailsPayload{
+						Key: "referral_farming",
+						Args: map[string]any{
+							"username":         username,
+							"user_id":          userId,
+							"inviter_username": inviter.Username,
+							"inviter_id":       inviter.Id,
+							"ip":               ip,
+							"subnet":           subnet,
+							"canonical":        canonical,
+						},
+						Signals: func() []SuspiciousDetailsSignal {
+							items := make([]SuspiciousDetailsSignal, 0, len(factors))
+							for _, factor := range factors {
+								items = append(items, SuspiciousDetailsSignal{Key: factor})
+							}
+							return items
+						}(),
+					}),
+					Status:    SuspiciousStatusOpen,
+					CreatedAt: now,
 				}, now-24*3600)
 			}
 		}
@@ -284,8 +204,17 @@ func ObserveRegistrationForDeepRisk(userId int, username string, email string, i
 				RelatedUserIds:   strings.Join(relIDs, ","),
 				RelatedUsernames: strings.Join(relNames, ", "),
 				Details:          fmt.Sprintf("%d accounts registered from subnet %s* within 24h (latest: %s #%d)", len(distinctUsers)+1, subnet, username, userId),
-				Status:           SuspiciousStatusOpen,
-				CreatedAt:        now,
+				DetailsData: encodeSuspiciousDetails(SuspiciousDetailsPayload{
+					Key: "subnet_registration_burst",
+					Args: map[string]any{
+						"count":    len(distinctUsers) + 1,
+						"subnet":   subnet,
+						"username": username,
+						"user_id":  userId,
+					},
+				}),
+				Status:    SuspiciousStatusOpen,
+				CreatedAt: now,
 			}, now-6*3600)
 		}
 	}
@@ -363,8 +292,12 @@ func ObserveFailedLoginForAbuse(attemptedUsername string, rawIP string) {
 		RiskFactors: strings.Join(factors, ","),
 		IP:          ip,
 		Details:     fmt.Sprintf("IP %s had %d failed login attempts across %d distinct username(s) in 15 minutes", ip, attempts, distinctCount),
-		Status:      SuspiciousStatusOpen,
-		CreatedAt:   now,
+		DetailsData: encodeSuspiciousDetails(SuspiciousDetailsPayload{
+			Key:  "credential_stuffing",
+			Args: map[string]any{"ip": ip, "attempts": attempts, "distinct": distinctCount},
+		}),
+		Status:    SuspiciousStatusOpen,
+		CreatedAt: now,
 	}, now-15*60)
 }
 
@@ -437,8 +370,17 @@ func ObserveAPIRequestForDeepRisk(userId int, username string, tokenId int, rawI
 			RiskFactors: "api_key_multi_subnet_sharing",
 			IP:          ip,
 			Details:     fmt.Sprintf("API token #%d for %s (#%d) used concurrently from %d distinct /24 subnets within 30 minutes (possible key leak/resale)", tokenId, username, userId, tokenSubnetCount),
-			Status:      SuspiciousStatusOpen,
-			CreatedAt:   now,
+			DetailsData: encodeSuspiciousDetails(SuspiciousDetailsPayload{
+				Key: "token_multi_subnet_sharing",
+				Args: map[string]any{
+					"token_id":     tokenId,
+					"username":     username,
+					"user_id":      userId,
+					"subnet_count": tokenSubnetCount,
+				},
+			}),
+			Status:    SuspiciousStatusOpen,
+			CreatedAt: now,
 		}, now-30*60)
 	}
 
@@ -456,8 +398,16 @@ func ObserveAPIRequestForDeepRisk(userId int, username string, tokenId int, rawI
 			RiskFactors: "rapid_multi_subnet_hopping",
 			IP:          ip,
 			Details:     fmt.Sprintf("Account %s (#%d) rotated across %d distinct /24 subnets within 15 minutes (possible proxy farm or account sharing)", username, userId, userSubnetCount),
-			Status:      SuspiciousStatusOpen,
-			CreatedAt:   now,
+			DetailsData: encodeSuspiciousDetails(SuspiciousDetailsPayload{
+				Key: "rapid_subnet_hopping",
+				Args: map[string]any{
+					"username":     username,
+					"user_id":      userId,
+					"subnet_count": userSubnetCount,
+				},
+			}),
+			Status:    SuspiciousStatusOpen,
+			CreatedAt: now,
 		}, now-30*60)
 	}
 }
@@ -502,8 +452,12 @@ func ObserveRedemptionFailureForAbuse(userId int, username string, rawIP string)
 		RiskFactors: "redemption_code_bruteforce",
 		IP:          ip,
 		Details:     fmt.Sprintf("Account %s (#%d) submitted %d invalid/failed redemption codes from IP %s within 15 minutes", username, userId, count, ip),
-		Status:      SuspiciousStatusOpen,
-		CreatedAt:   now,
+		DetailsData: encodeSuspiciousDetails(SuspiciousDetailsPayload{
+			Key:  "redemption_bruteforce",
+			Args: map[string]any{"username": username, "user_id": userId, "count": count, "ip": ip},
+		}),
+		Status:    SuspiciousStatusOpen,
+		CreatedAt: now,
 	}, now-15*60)
 }
 
@@ -551,7 +505,11 @@ func ObserveRelayClientErrorBurst(userId int, username string, rawIP string, sta
 		RiskFactors: "high_frequency_client_error_burst",
 		IP:          ip,
 		Details:     fmt.Sprintf("Account %s (#%d) generated %d HTTP 4xx/429 errors from IP %s in 5 minutes (possible scraping/automated probing)", username, userId, count, ip),
-		Status:      SuspiciousStatusOpen,
-		CreatedAt:   now,
+		DetailsData: encodeSuspiciousDetails(SuspiciousDetailsPayload{
+			Key:  "client_error_burst",
+			Args: map[string]any{"username": username, "user_id": userId, "count": count, "ip": ip},
+		}),
+		Status:    SuspiciousStatusOpen,
+		CreatedAt: now,
 	}, now-15*60)
 }

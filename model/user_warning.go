@@ -69,6 +69,24 @@ func ListUnacknowledgedUserWarnings(userId int) ([]*UserWarning, error) {
 	return items, err
 }
 
+func DeleteUserWarning(userId int, warningId int) (int, error) {
+	if DB == nil || userId <= 0 || warningId <= 0 {
+		return 0, nil
+	}
+	result := DB.Where("id = ? AND user_id = ?", warningId, userId).Delete(&UserWarning{})
+	if result.Error != nil {
+		return 0, result.Error
+	}
+	if result.RowsAffected == 0 {
+		return 0, nil
+	}
+	var count int64
+	_ = DB.Model(&UserWarning{}).Where("user_id = ?", userId).Count(&count).Error
+	_ = DB.Model(&User{}).Where("id = ?", userId).Update("warning_count", int(count)).Error
+	invalidateUserCache(userId)
+	return int(count), nil
+}
+
 func AcknowledgeUserWarning(userId int, warningId int) (*UserWarning, error) {
 	if DB == nil || userId <= 0 || warningId <= 0 {
 		return nil, nil

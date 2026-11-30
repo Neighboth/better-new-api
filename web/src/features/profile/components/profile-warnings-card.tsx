@@ -23,13 +23,7 @@ import { toast } from 'sonner'
 
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card'
+import { TitledCard } from '@/components/ui/titled-card'
 import { fetchSelfWarnings } from '@/features/warnings/components/global-warning-dialog'
 import { api } from '@/lib/api'
 import { formatTimestamp } from '@/lib/format'
@@ -63,28 +57,27 @@ export function ProfileWarningsCard() {
   const warnings = data?.items ?? []
 
   return (
-    <Card>
-      <CardHeader className='pb-3'>
-        <div className='flex items-center justify-between gap-2'>
-          <CardTitle className='flex items-center gap-2 text-base'>
-            <ShieldAlert className='h-4 w-4 text-amber-500' />
-            {t('Account Warnings')}
-          </CardTitle>
+    <TitledCard
+      title={
+        <span className='flex items-center gap-2'>
+          {t('Account Warnings')}
           <Badge
             variant={warnings.length > 0 ? 'destructive' : 'secondary'}
             className='text-xs'
           >
             {warnings.length}
           </Badge>
-        </div>
-        <CardDescription>
-          {t(
-            'Official moderation warnings issued to your account. Repeated violations may lead to suspension or ban.'
-          )}
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        {isLoading ? (
+        </span>
+      }
+      description={t(
+        'Official moderation warnings issued to your account. Repeated violations may lead to suspension or ban.'
+      )}
+      icon={<ShieldAlert className='h-4 w-4' />}
+      iconTone='warning'
+      disableHoverEffect
+      contentClassName='p-3 sm:p-5'
+    >
+      {isLoading ? (
           <p className='text-muted-foreground text-xs'>{t('Loading...')}</p>
         ) : warnings.length === 0 ? (
           <div className='bg-muted/35 flex items-center gap-2.5 rounded-xl border px-3.5 py-3 text-xs'>
@@ -139,7 +132,6 @@ export function ProfileWarningsCard() {
             })}
           </div>
         )}
-      </CardContent>
-    </Card>
+    </TitledCard>
   )
 }

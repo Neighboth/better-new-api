@@ -175,28 +175,6 @@ export function SystemFilesSection() {
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ['admin-managed-files'] })
 
-  const handleUpload = async (file: File) => {
-    const formData = new FormData()
-    formData.append('file', file)
-    const targetPath = currentFolder ? `${currentFolder}/${file.name}` : file.name
-    formData.append('path', targetPath)
-    formData.append('is_dir', 'false')
-
-    try {
-      const res = await api.post('/api/files/upload', formData, {
-        headers: { 'Content-Type': 'multipart/form-data' },
-      })
-      if (res.data?.success) {
-        toast.success(t('File uploaded'))
-        invalidate()
-      } else {
-        toast.error(res.data?.message || t('Upload failed'))
-      }
-    } catch {
-      toast.error(t('Upload failed'))
-    }
-  }
-
   const handleCreateFolder = async () => {
     const trimmed = newFolderName.trim()
     if (!trimmed) {

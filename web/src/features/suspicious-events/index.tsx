@@ -92,8 +92,15 @@ interface SuspiciousEventItem {
   related_user_ids: string
   related_usernames: string
   details: string
+  details_data?: string
   status: 'open' | 'reviewed' | 'dismissed'
   created_at: number
+}
+
+interface SuspiciousDetailsData {
+  key: string
+  args?: Record<string, unknown>
+  signals?: Array<{ key: string; args?: Record<string, unknown> }>
 }
 
 interface SuspiciousSummary {
@@ -434,6 +441,200 @@ export function SuspiciousEventsPage() {
   const pendingAppealsBadge =
     appealsQuery.data?.pending_count ?? summary.pending_appeals_count ?? 0
 
+  const formatSuspiciousDetails = (ev: SuspiciousEventItem) => {
+    if (!ev.details_data) return ev.details
+    let payload: SuspiciousDetailsData | null = null
+    try {
+      payload = JSON.parse(ev.details_data) as SuspiciousDetailsData
+    } catch {
+      return ev.details
+    }
+    if (!payload?.key) return ev.details
+    const args = payload.args ?? {}
+    const num = (value: unknown) => Number(value ?? 0)
+
+    let main = ''
+    switch (payload.key) {
+      case 'shared_ip':
+        main = t(
+          'Shared IP {{ip}} ({{count}} accounts, action={{action}}, risk={{risk}}/100)',
+          {
+            ip: args.ip ?? ev.ip,
+            count: num(args.accounts),
+            action: args.action ?? 'login',
+            risk: num(args.risk),
+          }
+        )
+        break
+      case 'cross_ip_conversation':
+        main = t(
+          'Account {{username}} (#{{user_id}}) continued an identical conversation started by {{peer_username}} (#{{peer_id}})',
+          {
+            username: args.username ?? ev.username,
+            user_id: num(args.user_id) || ev.user_id,
+            peer_username: args.peer_username ?? '',
+            peer_id: num(args.peer_id),
+          }
+        )
+        break
+      case 'banned_ip_registration':
+        main = t(
+          'Account registered from banned IP {{ip}} ({{reason}}) and was automatically suspended indefinitely.',
+          { ip: args.ip ?? ev.ip, reason: args.reason ?? '' }
+        )
+        break
+      case 'referral_farming':
+        main = t(
+          'Suspected referral farming between {{username}} (#{{user_id}}) and inviter {{inviter_username}} (#{{inviter_id}})',
+          {
+            username: args.username ?? ev.username,
+            user_id: num(args.user_id) || ev.user_id,
+            inviter_username: args.inviter_username ?? '',
+            inviter_id: num(args.inviter_id),
+          }
+        )
+        break
+      case 'subnet_registration_burst':
+        main = t(
+          '{{count}} accounts registered from subnet {{subnet}}* within 24h (latest: {{username}} #{{user_id}})',
+          {
+            count: num(args.count),
+            subnet: args.subnet ?? '',
+            username: args.username ?? ev.username,
+            user_id: num(args.user_id) || ev.user_id,
+          }
+        )
+        break
+      case 'credential_stuffing':
+        main = t(
+          'IP {{ip}} had {{attempts}} failed login attempts across {{distinct}} distinct username(s) in 15 minutes',
+          {
+            ip: args.ip ?? ev.ip,
+            attempts: num(args.attempts),
+            distinct: num(args.distinct),
+          }
+        )
+        break
+      case 'token_multi_subnet_sharing':
+        main = t(
+          'API token #{{token_id}} for {{username}} (#{{user_id}}) was used from {{count}} distinct /24 subnets within 30 minutes (possible key leak or resale)',
+          {
+            token_id: num(args.token_id),
+            username: args.username ?? ev.username,
+            user_id: num(args.user_id) || ev.user_id,
+            count: num(args.subnet_count),
+          }
+        )
+        break
+      case 'rapid_subnet_hopping':
+        main = t(
+          'Account {{username}} (#{{user_id}}) rotated across {{count}} distinct /24 subnets within 15 minutes (possible proxy farm or account sharing)',
+          {
+            username: args.username ?? ev.username,
+            user_id: num(args.user_id) || ev.user_id,
+            count: num(args.subnet_count),
+          }
+        )
+        break
+      case 'redemption_bruteforce':
+        main = t(
+          'Account {{username}} (#{{user_id}}) submitted {{count}} invalid redemption codes from IP {{ip}} within 15 minutes',
+          {
+            username: args.username ?? ev.username,
+            user_id: num(args.user_id) || ev.user_id,
+            count: num(args.count),
+            ip: args.ip ?? ev.ip,
+          }
+        )
+        break
+      case 'client_error_burst':
+        main = t(
+          'Account {{username}} (#{{user_id}}) generated {{count}} HTTP 4xx/429 errors from IP {{ip}} in 5 minutes (possible scraping or automated probing)',
+          {
+            username: args.username ?? ev.username,
+            user_id: num(args.user_id) || ev.user_id,
+            count: num(args.count),
+            ip: args.ip ?? ev.ip,
+          }
+        )
+        break
+      default:
+        return ev.details
+    }
+
+    const signalLabel = (signal: {
+      key: string
+      args?: Record<string, unknown>
+    }) => {
+      const signalArgs = signal.args ?? {}
+      switch (signal.key) {
+        case 'banned_ip':
+          return t('The IP is on the banned IP list')
+        case 'restricted_peers':
+          return t('Shares the IP with restricted account(s): {{names}}', {
+            names: Array.isArray(signalArgs.names)
+              ? (signalArgs.names as string[]).join(', ')
+              : '',
+          })
+        case 'quota_exhausted_peers':
+          return t(
+            'Active right after quota-exhausted peer(s): {{names}}',
+            {
+              names: Array.isArray(signalArgs.names)
+                ? (signalArgs.names as string[]).join(', ')
+                : '',
+            }
+          )
+        case 'same_ip_referral':
+        case 'same_ip_referral_loop':
+          return t('Inviter and invitee share the same IP')
+        case 'similar_prompt_pattern':
+          return t('Identical or similar prompts detected across accounts on this IP')
+        case 'model_handoff_pattern':
+          return t(
+            'Continued using the same model immediately after a peer exhausted its quota'
+          )
+        case 'identical_user_agent':
+          return t('Identical browser/client User-Agent')
+        case 'high_account_density':
+          return t('{{count}} accounts on the same IP', {
+            count: Number(signalArgs.count ?? 0),
+          })
+        case 'rapid_signup_24h':
+          return t('{{count}} registrations from this IP in 24h', {
+            count: Number(signalArgs.count ?? 0),
+          })
+        case 'cross_ip_handoff':
+          return t('The conversation moved to a different IP address')
+        case 'post_rate_limit_continuation':
+          return t(
+            'The previous account hit a rate limit shortly before this request'
+          )
+        case 'post_quota_exhaustion_continuation':
+          return t(
+            'The previous account had exhausted its quota'
+          )
+        case 'multi_turn_thread_match':
+          return t('A multi-turn thread matched exactly')
+        case 'self_referral_same_ip':
+          return t('The inviter used the exact same IP address')
+        case 'self_referral_same_subnet':
+          return t('The inviter shares the same /24 subnet')
+        case 'self_referral_same_inbox':
+          return t('The inviter shares the same canonical email inbox')
+        default:
+          return ''
+      }
+    }
+
+    const signals = (payload.signals ?? [])
+      .map(signalLabel)
+      .filter((label) => label !== '')
+    return signals.length > 0
+      ? `${main} | ${t('Signals')}: ${signals.join('; ')}`
+      : main
+  }
+
   const eventTypeLabel = (typ: string) => {
     switch (typ) {
       case 'banned_ip_evasion':
@@ -450,8 +651,6 @@ export function SuspiciousEventsPage() {
         return t('Repeated Prompt Pattern')
       case 'violation_burst':
         return t('Policy Violation Burst')
-      case 'disposable_email_farming':
-        return t('Disposable / Aliased Email Farming')
       case 'referral_abuse':
         return t('Referral / Invite Farming')
       case 'credential_stuffing':
@@ -644,17 +843,17 @@ export function SuspiciousEventsPage() {
             className='space-y-4'
           >
             <div className='flex flex-wrap items-center justify-between gap-3'>
-              <TabsList>
-                <TabsTrigger value='events'>
+              <TabsList className='grid h-auto w-full grid-cols-2 gap-1 sm:inline-flex sm:h-8 sm:w-fit'>
+                <TabsTrigger value='events' className='h-auto py-1.5 text-[11px] leading-tight whitespace-normal sm:text-xs'>
                   {t('Security Events')} ({summary.open_count})
                 </TabsTrigger>
-                <TabsTrigger value='clusters'>
+                <TabsTrigger value='clusters' className='h-auto py-1.5 text-[11px] leading-tight whitespace-normal sm:text-xs'>
                   {t('Multi-Account IP Clusters')} ({summary.multi_account_ip_count})
                 </TabsTrigger>
-                <TabsTrigger value='banned_ips'>
+                <TabsTrigger value='banned_ips' className='h-auto py-1.5 text-[11px] leading-tight whitespace-normal sm:text-xs'>
                   {t('Banned IPs')}
                 </TabsTrigger>
-                <TabsTrigger value='appeals'>
+                <TabsTrigger value='appeals' className='h-auto py-1.5 text-[11px] leading-tight whitespace-normal sm:text-xs'>
                   {t('IP Appeals')}
                   {pendingAppealsBadge > 0 ? ` (${pendingAppealsBadge})` : ''}
                 </TabsTrigger>
@@ -748,9 +947,6 @@ export function SuspiciousEventsPage() {
                     </SelectItem>
                     <SelectItem value='rapid_signup_ip'>
                       {t('Rapid Multi-Signup')}
-                    </SelectItem>
-                    <SelectItem value='disposable_email_farming'>
-                      {t('Disposable / Aliased Email Farming')}
                     </SelectItem>
                     <SelectItem value='referral_abuse'>
                       {t('Referral / Invite Farming')}
@@ -850,7 +1046,7 @@ export function SuspiciousEventsPage() {
                                 {ev.ip || '-'}
                               </TableCell>
                               <TableCell className='max-w-md whitespace-normal break-words align-top text-xs'>
-                                <div className='leading-snug'>{ev.details}</div>
+                                <div className='leading-snug'>{formatSuspiciousDetails(ev)}</div>
                                 {ev.related_usernames && (
                                   <div className='text-muted-foreground mt-1 text-[11px]'>
                                     {t('Linked')}: {ev.related_usernames}
@@ -858,7 +1054,7 @@ export function SuspiciousEventsPage() {
                                 )}
                               </TableCell>
                               <TableCell className='align-top text-right whitespace-normal'>
-                                <div className='flex flex-wrap items-center justify-end gap-1'>
+                                <div className='grid grid-cols-3 justify-items-end gap-1 sm:flex sm:flex-wrap sm:items-center sm:justify-end'>
                                   <Button
                                     type='button'
                                     variant='outline'
@@ -1082,9 +1278,9 @@ export function SuspiciousEventsPage() {
                               {clusterIPs.map((ipEntry) => (
                                 <div
                                   key={ipEntry.ip}
-                                  className='bg-background inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs'
+                                  className='bg-background inline-flex max-w-full flex-wrap items-center gap-1.5 rounded-md border px-2 py-1 text-xs'
                                 >
-                                  <span className='font-mono font-medium'>
+                                  <span className='min-w-0 font-mono font-medium break-all'>
                                     {ipEntry.ip}
                                   </span>
                                   {ipEntry.is_ip_banned ? (
@@ -1137,7 +1333,7 @@ export function SuspiciousEventsPage() {
                                     <div className='text-muted-foreground text-[10px]'>
                                       {t('Seen {{count}}x', { count: acc.seen_count })}
                                       {acc.ips && acc.ips.length > 0 && (
-                                        <span className='ml-1.5 font-mono'>
+                                        <span className='ml-1.5 font-mono break-all'>
                                           · {acc.ips.join(', ')}
                                         </span>
                                       )}

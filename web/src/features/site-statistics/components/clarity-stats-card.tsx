@@ -36,7 +36,7 @@ import {
 import { formatCompactNumber, formatNumber } from '@/lib/format'
 
 import { getClarityInsights } from '../api'
-import { SITE_STATS_KPI_GRID_CLASS, SiteStatCard } from './stat-card'
+import { SITE_STATS_KPI_GRID_CLASS, SiteStatCard, SiteStatCardSkeletons } from './stat-card'
 
 export function ClarityStatsCard({
   section = 'all',
@@ -52,6 +52,7 @@ export function ClarityStatsCard({
   })
 
   if (isLoading) {
+    if (section === 'kpis') return <SiteStatCardSkeletons count={5} />
     if (section !== 'all') return null
     return (
       <div className={SITE_STATS_KPI_GRID_CLASS}>

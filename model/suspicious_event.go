@@ -23,7 +23,6 @@ const (
 	SuspiciousEventQuotaHopping        = "quota_exhaustion_hopping"
 	SuspiciousEventPromptSimilarity    = "similar_prompt_pattern"
 	SuspiciousEventCrossIPContinuation = "cross_ip_conversation_hopping"
-	SuspiciousEventDisposableEmail     = "disposable_email_farming"
 	SuspiciousEventReferralAbuse       = "referral_abuse"
 	SuspiciousEventCredentialStuffing  = "credential_stuffing"
 	SuspiciousEventTokenIPSharing      = "token_ip_sharing"
@@ -66,10 +65,33 @@ type SuspiciousEvent struct {
 	RelatedUserIds   string `json:"related_user_ids" gorm:"type:varchar(512)"`
 	RelatedUsernames string `json:"related_usernames" gorm:"type:text"`
 	Details          string `json:"details" gorm:"type:text"`
+	DetailsData      string `json:"details_data,omitempty" gorm:"type:text"`
 	Status           string `json:"status" gorm:"type:varchar(24);index"` // open | reviewed | dismissed
 	ReviewedBy       int    `json:"reviewed_by" gorm:"default:0"`
 	ReviewedAt       int64  `json:"reviewed_at" gorm:"type:bigint;default:0"`
 	CreatedAt        int64  `json:"created_at" gorm:"type:bigint;index"`
+}
+
+type SuspiciousDetailsSignal struct {
+	Key  string         `json:"key"`
+	Args map[string]any `json:"args,omitempty"`
+}
+
+// SuspiciousDetailsPayload is stored as JSON in SuspiciousEvent.DetailsData so
+// the dashboard can render the details column in the viewer's language. The
+// human-readable Details text is kept for backward compatibility and logs.
+type SuspiciousDetailsPayload struct {
+	Key     string                    `json:"key"`
+	Args    map[string]any            `json:"args,omitempty"`
+	Signals []SuspiciousDetailsSignal `json:"signals,omitempty"`
+}
+
+func encodeSuspiciousDetails(payload SuspiciousDetailsPayload) string {
+	encoded, err := common.Marshal(payload)
+	if err != nil {
+		return ""
+	}
+	return string(encoded)
 }
 
 type SuspiciousIPClusterAccount struct {
@@ -368,6 +390,31 @@ func ObserveRelayConversationForAbuse(userId int, username string, rawIP string,
 	details := fmt.Sprintf("Account %s (#%d) continued an identical conversation thread originally started by %s (#%d) | %s",
 		username, userId, matchedPeer.Username, matchedPeer.UserId, strings.Join(notes, "; "))
 
+	detailArgs := map[string]any{
+		"username":      username,
+		"user_id":       userId,
+		"peer_username": matchedPeer.Username,
+		"peer_id":       matchedPeer.UserId,
+		"cross_ip":      ip != "" && matchedPeer.IP != "" && ip != matchedPeer.IP,
+		"prev_ip":       matchedPeer.IP,
+		"ip":            ip,
+		"turn_count":    turnCount,
+	}
+	detailSignals := make([]SuspiciousDetailsSignal, 0, 3)
+	if ip != "" && matchedPeer.IP != "" && ip != matchedPeer.IP {
+		detailSignals = append(detailSignals, SuspiciousDetailsSignal{Key: "cross_ip_handoff"})
+	}
+	if peerHit != nil {
+		detailArgs["peer_hit_reason"] = peerHit.Reason
+		detailArgs["peer_hit_seconds"] = now - peerHit.HitAt
+		detailSignals = append(detailSignals, SuspiciousDetailsSignal{Key: "post_rate_limit_continuation"})
+	} else if peerExhausted {
+		detailSignals = append(detailSignals, SuspiciousDetailsSignal{Key: "post_quota_exhaustion_continuation"})
+	}
+	if turnCount >= 2 {
+		detailSignals = append(detailSignals, SuspiciousDetailsSignal{Key: "multi_turn_thread_match"})
+	}
+
 	recordSuspiciousEventDedup(SuspiciousEvent{
 		UserId:           userId,
 		Username:         username,
@@ -379,8 +426,13 @@ func ObserveRelayConversationForAbuse(userId int, username string, rawIP string,
 		RelatedUserIds:   strconv.Itoa(matchedPeer.UserId),
 		RelatedUsernames: fmt.Sprintf("%s (#%d)", matchedPeer.Username, matchedPeer.UserId),
 		Details:          details,
-		Status:           SuspiciousStatusOpen,
-		CreatedAt:        now,
+		DetailsData: encodeSuspiciousDetails(SuspiciousDetailsPayload{
+			Key:     "cross_ip_conversation",
+			Args:    detailArgs,
+			Signals: detailSignals,
+		}),
+		Status:    SuspiciousStatusOpen,
+		CreatedAt: now,
 	}, now-1800)
 }
 
@@ -513,8 +565,12 @@ func RecordBannedIPRegistrationEvent(userId int, username string, ip string, ban
 		RiskFactors: "banned_ip_registration",
 		IP:          normalizeTrackingIP(ip),
 		Details:     fmt.Sprintf("Account registered from banned IP %s (%s) and was automatically suspended indefinitely.", ip, banReason),
-		Status:      SuspiciousStatusOpen,
-		CreatedAt:   now,
+		DetailsData: encodeSuspiciousDetails(SuspiciousDetailsPayload{
+			Key:  "banned_ip_registration",
+			Args: map[string]any{"ip": ip, "reason": banReason},
+		}),
+		Status:    SuspiciousStatusOpen,
+		CreatedAt: now,
 	}, now-3600)
 }
 
@@ -614,6 +670,7 @@ func RecordUserIPAndDetect(userId int, username string, rawIP string, userAgent 
 	riskScore := 20
 	factors := make([]string, 0, 6)
 	detailNotes := make([]string, 0, 6)
+	signals := make([]SuspiciousDetailsSignal, 0, 8)
 	eventType := SuspiciousEventMultiAccountIP
 
 	ipBanned := IsIPBanned(ip)
@@ -621,18 +678,21 @@ func RecordUserIPAndDetect(userId int, username string, rawIP string, userAgent 
 		riskScore += 60
 		factors = append(factors, "banned_ip")
 		detailNotes = append(detailNotes, "IP is on banned IP list")
+		signals = append(signals, SuspiciousDetailsSignal{Key: "banned_ip"})
 		eventType = SuspiciousEventBannedIPEvasion
 	}
 	if len(bannedPeers) > 0 {
 		riskScore += 55
 		factors = append(factors, "restricted_peer_on_ip")
 		detailNotes = append(detailNotes, fmt.Sprintf("shares IP with restricted account(s): %s", strings.Join(bannedPeers, ", ")))
+		signals = append(signals, SuspiciousDetailsSignal{Key: "restricted_peers", Args: map[string]any{"names": bannedPeers}})
 		eventType = SuspiciousEventBannedIPEvasion
 	}
 	if len(exhaustedPeers) > 0 {
 		riskScore += 40
 		factors = append(factors, "quota_exhaustion_hopping")
 		detailNotes = append(detailNotes, fmt.Sprintf("active right after quota-exhausted peer(s): %s", strings.Join(exhaustedPeers, ", ")))
+		signals = append(signals, SuspiciousDetailsSignal{Key: "quota_exhausted_peers", Args: map[string]any{"names": exhaustedPeers}})
 		if eventType == SuspiciousEventMultiAccountIP {
 			eventType = SuspiciousEventQuotaHopping
 		}
@@ -641,6 +701,7 @@ func RecordUserIPAndDetect(userId int, username string, rawIP string, userAgent 
 		riskScore += 30
 		factors = append(factors, "same_ip_referral_loop")
 		detailNotes = append(detailNotes, "inviter/invitee relationship on the same IP")
+		signals = append(signals, SuspiciousDetailsSignal{Key: "same_ip_referral"})
 	}
 
 	recentSince := now - 6*3600
@@ -673,6 +734,7 @@ func RecordUserIPAndDetect(userId int, username string, rawIP string, userAgent 
 		riskScore += 35
 		factors = append(factors, "similar_prompt_pattern")
 		detailNotes = append(detailNotes, "identical/similar prompts detected across accounts on this IP")
+		signals = append(signals, SuspiciousDetailsSignal{Key: "similar_prompt_pattern"})
 		if eventType == SuspiciousEventMultiAccountIP {
 			eventType = SuspiciousEventPromptSimilarity
 		}
@@ -680,17 +742,20 @@ func RecordUserIPAndDetect(userId int, username string, rawIP string, userAgent 
 		riskScore += 20
 		factors = append(factors, "model_handoff_pattern")
 		detailNotes = append(detailNotes, "continued using same model immediately after peer exhausted quota")
+		signals = append(signals, SuspiciousDetailsSignal{Key: "model_handoff_pattern"})
 	}
 
 	if sameUA {
 		riskScore += 15
 		factors = append(factors, "identical_user_agent")
 		detailNotes = append(detailNotes, "identical browser/client User-Agent")
+		signals = append(signals, SuspiciousDetailsSignal{Key: "identical_user_agent"})
 	}
 	if len(peers) >= 3 {
 		riskScore += 15
 		factors = append(factors, "high_account_density")
 		detailNotes = append(detailNotes, fmt.Sprintf("%d accounts on same IP", len(peers)+1))
+		signals = append(signals, SuspiciousDetailsSignal{Key: "high_account_density", Args: map[string]any{"count": len(peers) + 1}})
 	}
 
 	dayCutoff := now - 24*3600
@@ -700,6 +765,7 @@ func RecordUserIPAndDetect(userId int, username string, rawIP string, userAgent 
 		riskScore += 25
 		factors = append(factors, "rapid_signup_24h")
 		detailNotes = append(detailNotes, fmt.Sprintf("%d registrations from this IP in 24h", recentSignups))
+		signals = append(signals, SuspiciousDetailsSignal{Key: "rapid_signup_24h", Args: map[string]any{"count": recentSignups}})
 		if eventType == SuspiciousEventMultiAccountIP {
 			eventType = SuspiciousEventRapidSignupIP
 		}
@@ -726,8 +792,18 @@ func RecordUserIPAndDetect(userId int, username string, rawIP string, userAgent 
 		RelatedUserIds:   strings.Join(allPeerIDStrs, ","),
 		RelatedUsernames: strings.Join(allPeerNames, ", "),
 		Details:          detailsText,
-		Status:           SuspiciousStatusOpen,
-		CreatedAt:        now,
+		DetailsData: encodeSuspiciousDetails(SuspiciousDetailsPayload{
+			Key: "shared_ip",
+			Args: map[string]any{
+				"ip":       ip,
+				"accounts": len(peers) + 1,
+				"action":   act,
+				"risk":     riskScore,
+			},
+			Signals: signals,
+		}),
+		Status:    SuspiciousStatusOpen,
+		CreatedAt: now,
 	}, dedupCutoff)
 }
 
@@ -762,6 +838,7 @@ func recordSuspiciousEventDedup(ev SuspiciousEvent, since int64) {
 				"risk_score":        ev.RiskScore,
 				"risk_factors":      ev.RiskFactors,
 				"details":           ev.Details,
+				"details_data":      ev.DetailsData,
 				"related_user_ids":  ev.RelatedUserIds,
 				"related_usernames": ev.RelatedUsernames,
 			}).Error

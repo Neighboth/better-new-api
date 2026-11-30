@@ -199,6 +199,33 @@ def ensure_packages():
         res = subprocess.run(cmd, capture_output=True, text=True)
         if res.returncode != 0:
             raise RuntimeError(f"pip install failed ({', '.join(missing)}): {res.stderr[-600:]}")
+
+    # Colab images often ship an old torchao that the installed transformers/peft
+    # refuses to load ("only versions above 0.16.0 are supported"). Upgrade it
+    # before importing torch so the environment is valid.
+    try:
+        from importlib.metadata import PackageNotFoundError, version
+        try:
+            torchao_version = version("torchao")
+        except PackageNotFoundError:
+            torchao_version = ""
+        if torchao_version:
+            parts = torchao_version.split(".")
+            major = int(parts[0]) if parts and parts[0].isdigit() else 0
+            minor = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0
+            if major == 0 and minor < 16:
+                log("deps", f"Upgrading incompatible torchao {torchao_version} to >=0.16.0", progress=5)
+                res = subprocess.run(
+                    [sys.executable, "-m", "pip", "install", "-q", "--upgrade", "torchao>=0.16.0"],
+                    capture_output=True,
+                    text=True,
+                )
+                if res.returncode != 0:
+                    raise RuntimeError(f"torchao upgrade failed: {res.stderr[-600:]}")
+    except RuntimeError:
+        raise
+    except Exception:
+        pass
     try:
         import torch
         dev = torch.cuda.get_device_name(0) if torch.cuda.is_available() else "CPU"

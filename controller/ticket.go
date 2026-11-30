@@ -33,6 +33,47 @@ func captureTicketClientTimezone(c *gin.Context, ticketId int) {
 	}
 }
 
+// restrictedLiveSupportBlocked stops banned or suspended accounts from using
+// live support while still allowing them to open a regular appeal ticket.
+func restrictedLiveSupportBlocked(c *gin.Context) bool {
+	userId := c.GetInt("id")
+	if userId <= 0 {
+		return false
+	}
+	user, err := model.GetUserById(userId, false)
+	if err != nil || user == nil || !common.IsUserRestrictedStatus(user.Status) {
+		return false
+	}
+	c.JSON(http.StatusForbidden, gin.H{
+		"success": false,
+		"code":    "AUTH_USER_RESTRICTED",
+		"message": "Live support is not available for restricted accounts.",
+	})
+	return true
+}
+
+// guestContactAllowed applies the administrator's email domain whitelist to
+// anonymous live-support contacts. Phone numbers always bypass the whitelist.
+func guestContactAllowed(contact string) bool {
+	if !common.EmailDomainRestrictionEnabled {
+		return true
+	}
+	if !strings.Contains(contact, "@") {
+		return true
+	}
+	parts := strings.Split(contact, "@")
+	if len(parts) != 2 || strings.TrimSpace(parts[0]) == "" {
+		return false
+	}
+	domain := strings.ToLower(strings.TrimSpace(parts[1]))
+	for _, allowed := range common.EmailDomainWhitelist {
+		if strings.ToLower(strings.TrimSpace(allowed)) == domain {
+			return true
+		}
+	}
+	return false
+}
+
 func GetTicketConfig(c *gin.Context) {
 	setting := operation_setting.GetTicketSetting()
 	c.JSON(http.StatusOK, gin.H{
@@ -121,6 +162,10 @@ func CreateTicket(c *gin.Context) {
 
 	req.Title = strings.TrimSpace(req.Title)
 	req.Content = strings.TrimSpace(req.Content)
+
+	if req.LiveSupport && restrictedLiveSupportBlocked(c) {
+		return
+	}
 
 	if req.Title == "" {
 		c.JSON(http.StatusOK, gin.H{
@@ -285,6 +330,10 @@ func AddTicketMessage(c *gin.Context) {
 		return
 	}
 
+	if !isAdmin && ticket.IsLiveSupport && restrictedLiveSupportBlocked(c) {
+		return
+	}
+
 	if ticket.Status == model.TicketStatusClosed && !isAdmin {
 		c.JSON(http.StatusOK, gin.H{
 			"success": false,
@@ -422,6 +471,21 @@ func TicketWebSocket(c *gin.Context) {
 			if ticket, tErr := model.GetTicketById(ticketId); tErr == nil && ticket != nil && ticket.IsLiveSupport {
 				userId = ticket.UserId
 				role = common.RoleCommonUser
+			}
+		}
+	}
+
+	if userId > 0 {
+		if user, uErr := model.GetUserById(userId, false); uErr == nil && user != nil && common.IsUserRestrictedStatus(user.Status) {
+			if ticketId, _ := strconv.Atoi(c.Query("ticket_id")); ticketId > 0 {
+				if ticket, tErr := model.GetTicketById(ticketId); tErr == nil && ticket != nil && ticket.IsLiveSupport {
+					c.JSON(http.StatusForbidden, gin.H{
+						"success": false,
+						"code":    "AUTH_USER_RESTRICTED",
+						"message": "Live support is not available for restricted accounts.",
+					})
+					return
+				}
 			}
 		}
 	}
@@ -606,6 +670,13 @@ func CreateGuestTicket(c *gin.Context) {
 	req.Content = strings.TrimSpace(req.Content)
 	if req.Contact == "" || req.Content == "" {
 		c.JSON(http.StatusOK, gin.H{"success": false, "message": "İletişim bilgisi (E-posta veya Telefon) ve mesaj zorunludur."})
+		return
+	}
+	if !guestContactAllowed(req.Contact) {
+		c.JSON(http.StatusOK, gin.H{
+			"success": false,
+			"message": "The administrator has enabled the email domain whitelist, and this email address is not allowed. Use a whitelisted email address or a phone number.",
+		})
 		return
 	}
 	ticket, err := model.CreateGuestTicket(req.Contact, req.Content, c.ClientIP())

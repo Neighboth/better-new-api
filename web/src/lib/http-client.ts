@@ -77,6 +77,26 @@ function redirectToSignIn(): void {
   }
 }
 
+// Background polls and layout-level queries can fail with the same message
+// over and over (for example while a session or a stale route param heals).
+// Collapse identical error toasts for a short window so one failure does not
+// flood the screen with duplicates.
+const recentErrorToasts = new Map<string, number>()
+const ERROR_TOAST_DEDUPE_MS = 8000
+
+function toastErrorOnce(message: string): void {
+  const now = Date.now()
+  const last = recentErrorToasts.get(message) ?? 0
+  if (now - last < ERROR_TOAST_DEDUPE_MS) return
+  recentErrorToasts.set(message, now)
+  if (recentErrorToasts.size > 50) {
+    for (const [key, ts] of recentErrorToasts) {
+      if (now - ts >= ERROR_TOAST_DEDUPE_MS) recentErrorToasts.delete(key)
+    }
+  }
+  toast.error(message)
+}
+
 api.interceptors.response.use(
   (response) => {
     if (response.config.acceptAuthRotation && response.data?.success === true) {
@@ -89,7 +109,7 @@ api.interceptors.response.use(
       !response.data.success
     ) {
       const messageKey = getServerErrorMessageKey(response.data)
-      toast.error(
+      toastErrorOnce(
         messageKey
           ? t(messageKey)
           : response.data.message || t('Request failed')
@@ -160,7 +180,7 @@ api.interceptors.response.use(
         : error?.response?.data?.message ||
           error?.message ||
           t('Request failed')
-      toast.error(message)
+      toastErrorOnce(message)
     }
     throw error
   }

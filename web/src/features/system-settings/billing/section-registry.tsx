@@ -140,8 +140,7 @@ const BILLING_SECTIONS = [
               return []
             })(),
             auto_exchange_rates:
-              settings['general_setting.auto_exchange_rates'] !== false &&
-              settings['general_setting.auto_exchange_rates'] !== 'false',
+              settings['general_setting.auto_exchange_rates'] !== false,
           },
         }}
       />

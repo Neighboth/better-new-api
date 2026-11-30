@@ -85,8 +85,9 @@ export async function getPlaygroundImages(): Promise<Record<string, string>> {
         }
         tx.onerror = () => reject(tx.error ?? new Error('failed to read images'))
       } else {
-        const cursorReq = store.openCursor()
-        cursorReq.onsuccess = (e) => {
+        const legacyStore = store as unknown as IDBObjectStore
+        const cursorReq = legacyStore.openCursor()
+        cursorReq.onsuccess = (e: Event) => {
           const cursor = (e.target as IDBRequest<IDBCursorWithValue>).result
           if (cursor) {
             result[cursor.key as string] = cursor.value as string

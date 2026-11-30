@@ -1190,8 +1190,8 @@ export function SiteStatistics() {
               <ProxyPoolStatsCard section='charts' />
             </div>
 
-            {/* Distributions */}
-            <div className='grid grid-cols-1 gap-4 lg:grid-cols-3'>
+            {/* Distributions + BYOG bar charts share one grid so same-type charts sit together */}
+            <div className='grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3'>
               <Card>
                 <CardHeader className='pb-2'>
                   <CardTitle className='text-base'>
@@ -1334,9 +1334,7 @@ export function SiteStatistics() {
                   )}
                 </CardContent>
               </Card>
-            </div>
 
-            <div className='grid grid-cols-1 gap-4 lg:grid-cols-2'>
               {[
                 {
                   title: t('BYOG Device Types'),

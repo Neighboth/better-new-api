@@ -136,18 +136,6 @@ const ACTIVE_STATUSES = new Set([
   'testing',
 ])
 
-function parseFallbacks(raw?: string): string[] {
-  if (!raw) return []
-  try {
-    const parsed = JSON.parse(raw)
-    return Array.isArray(parsed)
-      ? parsed.filter((x) => typeof x === 'string')
-      : []
-  } catch {
-    return []
-  }
-}
-
 function parseModelFiles(raw?: string): ModelFileSpec[] {
   if (!raw) return []
   try {
@@ -1633,10 +1621,10 @@ export function UnifiedDeploymentsPanel({
             </form>
 
             <SheetFooter className={sideDrawerFooterClassName()}>
-              <SheetClose asChild>
-                <Button variant='outline' type='button'>
-                  {t('Cancel')}
-                </Button>
+              <SheetClose
+                render={<Button variant='outline' type='button' />}
+              >
+                {t('Cancel')}
               </SheetClose>
               {createMode === 'bulk' ? (
                 <Button
@@ -1936,10 +1924,10 @@ export function UnifiedDeploymentsPanel({
             ) : null}
 
             <SheetFooter className={sideDrawerFooterClassName()}>
-              <SheetClose asChild>
-                <Button variant='outline' type='button'>
-                  {t('Close')}
-                </Button>
+              <SheetClose
+                render={<Button variant='outline' type='button' />}
+              >
+                {t('Close')}
               </SheetClose>
             </SheetFooter>
           </SheetContent>

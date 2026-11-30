@@ -26,15 +26,15 @@ import (
 )
 
 const (
-	vpngateFeedURL               = "https://www.vpngate.net/api/iphone/"
-	vpngateRefreshInterval       = 10 * time.Minute
-	vpngateWatchdogInterval      = 20 * time.Second
-	vpngateDefaultWarmPoolSize   = 24
-	vpngateMinWarmPoolSize       = 8
-	vpngateMaxWarmPoolSize       = 48
-	vpngatePrimaryMaxSessions    = 5
-	vpngateDefaultMaxLatencyMs   = 4500
-	vpngateSlotConnectTimeout    = 20 * time.Second
+	vpngateFeedURL             = "https://www.vpngate.net/api/iphone/"
+	vpngateRefreshInterval     = 10 * time.Minute
+	vpngateWatchdogInterval    = 20 * time.Second
+	vpngateDefaultWarmPoolSize = 24
+	vpngateMinWarmPoolSize     = 8
+	vpngateMaxWarmPoolSize     = 48
+	vpngatePrimaryMaxSessions  = 5
+	vpngateDefaultMaxLatencyMs = 4500
+	vpngateSlotConnectTimeout  = 20 * time.Second
 )
 
 // VPNGateServer represents one relay parsed from VPNGate's public CSV feed.
@@ -671,7 +671,7 @@ func (m *VPNGateManager) startSlot(slotIdx int, srv VPNGateServer) *vpngateTunne
 		err      error
 	)
 	currentSrv := srv
-	const maxSlotAttempts = 3
+	const maxSlotAttempts = 5
 	for attempt := 0; attempt < maxSlotAttempts; attempt++ {
 		if ctx.Err() != nil {
 			err = ctx.Err()

@@ -147,10 +147,15 @@ func (t *Task) GetUpstreamTaskID() string {
 }
 
 // GetResultURL 获取任务结果 URL（视频地址等）
-// 新数据存在 PrivateData.ResultURL 中；旧数据回退到 FailReason（历史兼容）
+// 新数据存在 PrivateData.ResultURL 中；旧数据回退到 FailReason（历史兼容）。
+// 只有任务成功时 FailReason 才可能保存结果地址；失败任务里的
+// FailReason 往往是上游错误文本（例如 PipelineStatus::...），不能当成视频。
 func (t *Task) GetResultURL() string {
 	if t.PrivateData.ResultURL != "" {
 		return t.PrivateData.ResultURL
+	}
+	if t.Status != TaskStatusSuccess {
+		return ""
 	}
 	return t.FailReason
 }

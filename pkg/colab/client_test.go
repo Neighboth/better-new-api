@@ -233,3 +233,36 @@ func TestColabGetAccountInfoGoogleAIProAndNumericTier(t *testing.T) {
 	assert.Equal(t, []string{"T4", "L4", "A100"}, info.EligibleGPUs)
 	assert.Equal(t, []string{"V5E1"}, info.EligibleTPUs)
 }
+
+func TestColabGetAccountInfoNestedGoogleAIProPayload(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/user-info":
+			w.WriteHeader(http.StatusOK)
+			// Real deployments wrap the account in data/subscription/ccu blocks.
+			_, _ = w.Write([]byte(`{
+				"data": {
+					"subscription": {"tier": 1},
+					"ccu": {"remainingCcu": 250.5},
+					"eligibleGpus": ["T4", "L4"]
+				}
+			}`))
+		case "/ccu-info":
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"data": {"accounts": [{"currentBalance": 0}]}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	client := NewClient("test-oauth-token")
+	client.TunnelBaseURL = srv.URL
+	client.UserInfoURL = srv.URL + "/v1/user-info"
+
+	info, err := client.GetAccountInfo()
+	require.NoError(t, err)
+	assert.Greater(t, info.CurrentBalance, 0.0)
+	assert.Equal(t, "SUBSCRIPTION_TIER_PRO", info.SubscriptionTier)
+	assert.Equal(t, []string{"T4", "L4"}, info.EligibleGPUs)
+}

@@ -69,6 +69,10 @@ export function UserGovernanceActionDialog({
 
   const handleSubmit = async () => {
     if (!mode) return
+    if (!Number.isFinite(userId) || userId <= 0) {
+      toast.error(t('This action is not available for guest or deleted accounts'))
+      return
+    }
     const trimmed = reason.trim()
     if (!trimmed) {
       toast.error(t('Please enter a reason'))

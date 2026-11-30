@@ -24,12 +24,14 @@ func TestOnlinePresenceTabDeduplicationAndExpiry(t *testing.T) {
 	// Distinct user counts separately
 	RecordOnlinePresence("user:99")
 
-	assert.Equal(t, int64(3), CountActiveOnlineUsers())
+	// Guest visitors are tracked separately and must not inflate the
+	// signed-in online account KPI that backs the online-user list.
+	assert.Equal(t, int64(2), CountActiveOnlineUsers())
 
 	// Simulate stale entry older than TTL
 	onlinePresenceMu.Lock()
 	onlinePresenceStore["guest:expired-visitor"] = time.Now().Unix() - onlinePresenceTTLSeconds - 5
 	onlinePresenceMu.Unlock()
 
-	assert.Equal(t, int64(3), CountActiveOnlineUsers(), "expired visitor must be pruned")
+	assert.Equal(t, int64(2), CountActiveOnlineUsers(), "expired visitor must be pruned")
 }

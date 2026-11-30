@@ -163,15 +163,15 @@ func GetTopUpInfo(c *gin.Context) {
 			}
 			return nil
 		}(),
-		"creem_products":          setting.CreemProducts,
-		"pay_methods":             payMethods,
-		"min_topup":               operation_setting.MinTopUp,
-		"stripe_min_topup":        setting.StripeMinTopUp,
-		"waffo_min_topup":         setting.WaffoMinTopUp,
-		"waffo_pancake_min_topup": setting.WaffoPancakeMinTopUp,
-		"amount_options":          operation_setting.GetPaymentSetting().AmountOptions,
-		"discount":                operation_setting.GetPaymentSetting().AmountDiscount,
-		"topup_link":              common.TopUpLink,
+		"creem_products":           setting.CreemProducts,
+		"pay_methods":              payMethods,
+		"min_topup":                operation_setting.MinTopUp,
+		"stripe_min_topup":         setting.StripeMinTopUp,
+		"waffo_min_topup":          setting.WaffoMinTopUp,
+		"waffo_pancake_min_topup":  setting.WaffoPancakeMinTopUp,
+		"amount_options":           operation_setting.GetPaymentSetting().AmountOptions,
+		"discount":                 operation_setting.GetPaymentSetting().AmountDiscount,
+		"topup_link":               common.TopUpLink,
 		"enable_direct_link_topup": isDirectLinkTopUpEnabled(),
 		"direct_link_url":          common.OptionMap["DirectLinkUrl"],
 		"direct_link_title":        common.OptionMap["DirectLinkTitle"],
@@ -190,10 +190,10 @@ func GetTopUpInfo(c *gin.Context) {
 			}
 			return res
 		}(),
-		"enable_crypto_topup":       isCryptoTopUpEnabled(),
-		"crypto_wallets":           GetCryptoWallets(),
-		"crypto_instructions":      common.OptionMap["CryptoInstructions"],
-		"crypto_min_topup":         getCryptoMinTopup(),
+		"enable_crypto_topup": isCryptoTopUpEnabled(),
+		"crypto_wallets":      GetCryptoWallets(),
+		"crypto_instructions": common.OptionMap["CryptoInstructions"],
+		"crypto_min_topup":    getCryptoMinTopup(),
 		"epay_providers": func() interface{} {
 			providers := GetEpayProviders()
 			res := make([]gin.H, 0, len(providers))
@@ -324,6 +324,27 @@ type EpayRequest struct {
 
 type AmountRequest struct {
 	Amount int64 `json:"amount"`
+}
+
+// resolveEpayProviderId finds the configured ePay provider behind a payment
+// method slug. Admins can expose several ePay gateways side by side; charging
+// through the wrong credentials silently fails, so callers must pass the id
+// that matches the selected method instead of relying on the first provider.
+func resolveEpayProviderId(providerId, paymentMethod string) string {
+	pid := strings.TrimSpace(providerId)
+	if pid != "" {
+		return pid
+	}
+	method := strings.TrimSpace(paymentMethod)
+	if method == "" {
+		return ""
+	}
+	for _, p := range GetEpayProviders() {
+		if strings.EqualFold(strings.TrimSpace(p.Id), method) {
+			return p.Id
+		}
+	}
+	return ""
 }
 
 func GetEpayClient(providerId ...string) *epay.Client {
@@ -522,15 +543,7 @@ func RequestEpay(c *gin.Context) {
 	notifyUrl, _ := url.Parse(callBackAddress + "/api/user/epay/notify")
 	tradeNo := fmt.Sprintf("%s%d", common.GetRandomString(6), time.Now().Unix())
 	tradeNo = fmt.Sprintf("USR%dNO%s", id, tradeNo)
-	pid := req.ProviderId
-	if pid == "" {
-		for _, p := range GetEpayProviders() {
-			if strings.EqualFold(strings.TrimSpace(p.Id), strings.TrimSpace(req.PaymentMethod)) {
-				pid = p.Id
-				break
-			}
-		}
-	}
+	pid := resolveEpayProviderId(req.ProviderId, req.PaymentMethod)
 	client := GetEpayClient(pid)
 	if client == nil {
 		c.JSON(http.StatusOK, gin.H{"message": "error", "data": "当前管理员未配置支付信息"})

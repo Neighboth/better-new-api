@@ -1,6 +1,22 @@
 import { type ReactNode } from 'react'
 
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Skeleton } from '@/components/ui/skeleton'
+
+/**
+ * Placeholder KPI cards rendered while an integration section is still
+ * loading. They keep the shared KPI grid height and rhythm stable so the
+ * page does not reflow / mix finished and empty boxes.
+ */
+export function SiteStatCardSkeletons({ count = 5 }: { count?: number }) {
+  return (
+    <>
+      {Array.from({ length: count }, (_, i) => (
+        <Skeleton key={i} className='h-24 sm:h-28' />
+      ))}
+    </>
+  )
+}
 
 export const SITE_STATS_KPI_GRID_CLASS =
   'grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-5'
@@ -35,18 +51,20 @@ export function SiteStatCard({
           : undefined
       }
     >
-      <CardHeader className='pb-2'>
-        <CardTitle className='text-muted-foreground flex items-center gap-2 text-sm font-medium'>
-          <span className='flex size-4 shrink-0 items-center justify-center'>
+      <CardHeader className='min-w-0 pb-2'>
+        <CardTitle className='text-muted-foreground flex min-w-0 items-start gap-2 text-xs leading-snug font-medium sm:text-sm'>
+          <span className='mt-0.5 flex size-4 shrink-0 items-center justify-center'>
             {icon}
           </span>
-          <span className='truncate'>{label}</span>
+          <span className='min-w-0 break-words'>{label}</span>
         </CardTitle>
       </CardHeader>
-      <CardContent>
-        <div className='truncate text-2xl font-bold tabular-nums'>{value}</div>
+      <CardContent className='min-w-0'>
+        <div className='truncate text-xl font-bold tabular-nums sm:text-2xl'>
+          {value}
+        </div>
         {description ? (
-          <p className='text-muted-foreground mt-1 truncate text-xs'>
+          <p className='text-muted-foreground mt-1 text-[11px] leading-snug break-words sm:text-xs'>
             {description}
           </p>
         ) : null}

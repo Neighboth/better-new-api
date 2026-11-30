@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Calcium-Ion/go-epay/epay"
@@ -19,6 +20,35 @@ import (
 type SubscriptionEpayPayRequest struct {
 	PlanId        int    `json:"plan_id"`
 	PaymentMethod string `json:"payment_method"`
+	ProviderId    string `json:"provider_id"`
+}
+
+// nonEpayPaymentMethods are handled by dedicated gateways (or internal
+// balances) and must never be sent to the ePay client. Without this guard a
+// subscription could be charged through the wrong provider - or a wallet
+// direct-link/top-up method would redirect the customer to a wallet top-up
+// instead of creating a subscription order.
+var nonEpayPaymentMethods = map[string]bool{
+	"stripe":        true,
+	"creem":         true,
+	"paypal":        true,
+	"iyzico":        true,
+	"shopier":       true,
+	"paytr":         true,
+	"shopify":       true,
+	"waffo":         true,
+	"waffo_pancake": true,
+	"waffo-pancake": true,
+	"crypto":        true,
+	"balance":       true,
+	"redemption":    true,
+	"direct_link":   true,
+	"direct-link":   true,
+	"direct":        true,
+}
+
+func isNonEpayPaymentMethod(method string) bool {
+	return nonEpayPaymentMethods[strings.ToLower(strings.TrimSpace(method))]
 }
 
 func SubscriptionRequestEpay(c *gin.Context) {
@@ -47,6 +77,10 @@ func SubscriptionRequestEpay(c *gin.Context) {
 	}
 	if !operation_setting.ContainsPayMethod(req.PaymentMethod) {
 		common.ApiErrorMsg(c, "Payment method does not exist")
+		return
+	}
+	if isNonEpayPaymentMethod(req.PaymentMethod) {
+		common.ApiErrorMsg(c, "This payment method is not available for subscriptions")
 		return
 	}
 
@@ -78,7 +112,7 @@ func SubscriptionRequestEpay(c *gin.Context) {
 	tradeNo := fmt.Sprintf("%s%d", common.GetRandomString(6), time.Now().Unix())
 	tradeNo = fmt.Sprintf("SUBUSR%dNO%s", userId, tradeNo)
 
-	client := GetEpayClient()
+	client := GetEpayClient(resolveEpayProviderId(req.ProviderId, req.PaymentMethod))
 	if client == nil {
 		common.ApiErrorMsg(c, "Payment gateway is not configured by the administrator")
 		return

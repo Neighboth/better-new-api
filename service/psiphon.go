@@ -626,6 +626,21 @@ func GetPsiphonStatus(channelID int) PsiphonRuntimeStatus {
 	if err != nil || rec == nil || !rec.Enabled {
 		return PsiphonRuntimeStatus{Enabled: false, Status: "stopped"}
 	}
+
+	// The persisted assignment survives restarts but the in-process tunnel
+	// instances do not. Re-arm the warm pools lazily on the first status poll
+	// so the proxy-pool page does not report "Connecting..." forever and the
+	// next relay request does not pay the cold-start cost.
+	defaultVPNGateManager.Start(channelID)
+	switch rec.Status {
+	case "stopped", "starting", "":
+		if _, binErr := findPsiphonBinary(); binErr == nil {
+			go func(id int) {
+				_, _ = StartPsiphonForChannel(id)
+			}(channelID)
+		}
+	}
+
 	return PsiphonRuntimeStatus{
 		Enabled:   rec.Enabled,
 		Status:    rec.Status,

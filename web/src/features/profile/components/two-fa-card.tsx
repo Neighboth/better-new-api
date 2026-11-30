@@ -24,12 +24,11 @@ import { Button } from '@/components/ui/button'
 import {
   Card,
   CardContent,
-  CardDescription,
   CardHeader,
-  CardTitle,
 } from '@/components/ui/card'
 import { IconBadge } from '@/components/ui/icon-badge'
 import { Skeleton } from '@/components/ui/skeleton'
+import { TitledCard } from '@/components/ui/titled-card'
 import { useDialogs } from '@/hooks/use-dialog'
 
 import { useTwoFA } from '../hooks'
@@ -68,18 +67,15 @@ export function TwoFACard({ loading: pageLoading }: TwoFACardProps) {
 
   return (
     <>
-      <Card data-card-hover='false' className='gap-0 overflow-hidden py-0'>
-        <CardHeader className='p-3 sm:p-5'>
-          <CardTitle className='text-lg tracking-tight sm:text-xl'>
-            {t('Two-Factor Authentication')}
-          </CardTitle>
-          <CardDescription className='text-xs sm:text-sm'>
-            {t('Add an extra layer of security to your account')}
-          </CardDescription>
-        </CardHeader>
-
-        <CardContent className='p-3 sm:p-5'>
-          <div className='space-y-6'>
+      <TitledCard
+        title={t('Two-Factor Authentication')}
+        description={t('Add an extra layer of security to your account')}
+        icon={<Shield />}
+        iconTone='success'
+        disableHoverEffect
+        contentClassName='p-3 sm:p-5'
+      >
+        <div className='space-y-6'>
             {/* Status Section */}
             <div className='flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between xl:flex-col 2xl:flex-row'>
               <div className='flex items-start gap-4'>
@@ -155,8 +151,7 @@ export function TwoFACard({ loading: pageLoading }: TwoFACardProps) {
               </div>
             )}
           </div>
-        </CardContent>
-      </Card>
+      </TitledCard>
 
       {/* Dialogs */}
       <TwoFASetupDialog

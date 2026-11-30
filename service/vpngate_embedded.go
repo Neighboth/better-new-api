@@ -16,7 +16,6 @@ import (
 
 	minivpnconfig "github.com/ooni/minivpn/pkg/config"
 	minivpntunnel "github.com/ooni/minivpn/pkg/tunnel"
-	"os/exec"
 	"gvisor.dev/gvisor/pkg/buffer"
 	"gvisor.dev/gvisor/pkg/tcpip"
 	"gvisor.dev/gvisor/pkg/tcpip/adapters/gonet"
@@ -26,6 +25,7 @@ import (
 	"gvisor.dev/gvisor/pkg/tcpip/stack"
 	"gvisor.dev/gvisor/pkg/tcpip/transport/tcp"
 	"gvisor.dev/gvisor/pkg/tcpip/transport/udp"
+	"os/exec"
 )
 
 const embeddedVPNGateNICID = tcpip.NICID(1)
@@ -69,11 +69,11 @@ func (l *capturingMiniVPNLogger) LastWarning() string {
 	return l.lastWarn
 }
 
-func (l *capturingMiniVPNLogger) Debug(string)                    {}
-func (l *capturingMiniVPNLogger) Debugf(string, ...interface{})   {}
-func (l *capturingMiniVPNLogger) Info(string)                     {}
-func (l *capturingMiniVPNLogger) Infof(string, ...interface{})    {}
-func (l *capturingMiniVPNLogger) Warn(s string)                   { l.record(s) }
+func (l *capturingMiniVPNLogger) Debug(string)                     {}
+func (l *capturingMiniVPNLogger) Debugf(string, ...interface{})    {}
+func (l *capturingMiniVPNLogger) Info(string)                      {}
+func (l *capturingMiniVPNLogger) Infof(string, ...interface{})     {}
+func (l *capturingMiniVPNLogger) Warn(s string)                    { l.record(s) }
 func (l *capturingMiniVPNLogger) Warnf(f string, a ...interface{}) { l.record(fmt.Sprintf(f, a...)) }
 
 // RegisterEmbeddedVPNGateDialer binds a synthetic vpngate:// URI to an in-memory dialer.
@@ -262,9 +262,12 @@ func StartEmbeddedVPNGateTunnel(parentCtx context.Context, ovpnText string) (*Em
 
 	targetAddr := net.JoinHostPort(opts.Remote, opts.Port)
 	if opts.Proto == minivpnconfig.ProtoTCP {
-		// Fail fast on dead/firewalled volunteer VPNGate nodes instead of burning 20+ seconds.
-		probeCtx, probeCancel := context.WithTimeout(parentCtx, 3500*time.Millisecond)
-		probeDialer := &net.Dialer{Timeout: 3500 * time.Millisecond}
+		// The public VPNGate feed publishes nodes from all over the world; a
+		// 3.5s probe used to reject healthy but distant relays (and any node
+		// behind a slow link) as unreachable. Allow a little more slack so the
+		// slot launcher keeps the node instead of needlessly rotating again.
+		probeCtx, probeCancel := context.WithTimeout(parentCtx, 6*time.Second)
+		probeDialer := &net.Dialer{Timeout: 6 * time.Second}
 		probeConn, probeErr := probeDialer.DialContext(probeCtx, "tcp", targetAddr)
 		probeCancel()
 		if probeErr != nil {

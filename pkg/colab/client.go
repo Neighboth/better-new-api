@@ -414,6 +414,134 @@ func extractColabAccountInfoFromMap(raw map[string]any, target *AccountInfo) {
 	if nestedSum > target.CurrentBalance {
 		target.CurrentBalance = nestedSum
 	}
+
+	// Endpoint versions wrap the account payload differently (data, user,
+	// accounts, subscription, ccu, quota...). Walk the tree so the balance is
+	// still found instead of rendering "0.00 Compute Units" for Google AI Pro
+	// and Colab Pro accounts.
+	if target.CurrentBalance <= 0 {
+		if val, ok := findColabBalanceDeep(raw, 0); ok && val > target.CurrentBalance {
+			target.CurrentBalance = val
+		}
+	}
+	if target.SubscriptionTier == "" || strings.EqualFold(target.SubscriptionTier, "SUBSCRIPTION_TIER_NONE") {
+		if tier := findColabTierDeep(raw, 0); tier != "" {
+			target.SubscriptionTier = tier
+		}
+	}
+	if len(target.EligibleGPUs) == 0 {
+		for _, gpu := range findColabStringListDeep(raw, "eligiblegpus", 0) {
+			appendUnique(&target.EligibleGPUs, gpu)
+		}
+	}
+	if len(target.EligibleTPUs) == 0 {
+		for _, tpu := range findColabStringListDeep(raw, "eligibletpus", 0) {
+			appendUnique(&target.EligibleTPUs, tpu)
+		}
+	}
+}
+
+func findColabStringListDeep(node any, key string, depth int) []string {
+	if depth > 4 {
+		return nil
+	}
+	switch v := node.(type) {
+	case map[string]any:
+		for mapKey, value := range v {
+			if strings.EqualFold(mapKey, key) {
+				if items, ok := value.([]any); ok {
+					out := make([]string, 0, len(items))
+					for _, item := range items {
+						if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
+							out = append(out, strings.TrimSpace(s))
+						}
+					}
+					if len(out) > 0 {
+						return out
+					}
+				}
+			}
+		}
+		for _, value := range v {
+			if out := findColabStringListDeep(value, key, depth+1); len(out) > 0 {
+				return out
+			}
+		}
+	case []any:
+		for _, value := range v {
+			if out := findColabStringListDeep(value, key, depth+1); len(out) > 0 {
+				return out
+			}
+		}
+	}
+	return nil
+}
+
+var colabBalanceKeys = map[string]bool{
+	"paidcomputeunitsbalance": true,
+	"currentbalance":          true,
+	"remainingbalance":        true,
+	"computeunitsbalance":     true,
+	"computebalance":          true,
+	"ccubalance":              true,
+	"totalbalance":            true,
+	"remainingccu":            true,
+	"remainingtokens":         true,
+	"balance":                 true,
+}
+
+func findColabBalanceDeep(node any, depth int) (float64, bool) {
+	if depth > 4 {
+		return 0, false
+	}
+	switch v := node.(type) {
+	case map[string]any:
+		for key, value := range v {
+			if colabBalanceKeys[strings.ToLower(strings.TrimSpace(key))] {
+				if val, ok := parseColabFloat(value); ok && val > 0 {
+					return val, true
+				}
+			}
+		}
+		for _, value := range v {
+			if val, ok := findColabBalanceDeep(value, depth+1); ok {
+				return val, true
+			}
+		}
+	case []any:
+		for _, value := range v {
+			if val, ok := findColabBalanceDeep(value, depth+1); ok {
+				return val, true
+			}
+		}
+	}
+	return 0, false
+}
+
+func findColabTierDeep(node any, depth int) string {
+	if depth > 4 {
+		return ""
+	}
+	switch v := node.(type) {
+	case map[string]any:
+		for _, key := range []string{"subscriptionTier", "subscription_tier", "colabTier", "colab_tier", "tier"} {
+			if tier := parseColabTier(v[key]); tier != "" && !strings.EqualFold(tier, "SUBSCRIPTION_TIER_NONE") {
+				return tier
+			}
+		}
+		for _, value := range v {
+			if tier := findColabTierDeep(value, depth+1); tier != "" {
+				return tier
+			}
+		}
+	case []any:
+		for _, value := range v {
+			if tier := findColabTierDeep(value, depth+1); tier != "" {
+				return tier
+			}
+		}
+	}
+	return ""
 }
 
 // GetAccountInfo fetches eligible GPUs/TPUs, subscription tier, and live Compute Units balance

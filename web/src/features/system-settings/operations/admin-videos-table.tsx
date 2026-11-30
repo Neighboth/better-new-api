@@ -34,6 +34,7 @@ import { toast } from 'sonner'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import {
   Dialog,
   DialogContent,
@@ -44,6 +45,13 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import {
   Table,
   TableBody,
@@ -81,34 +89,36 @@ interface AdminVideosResponse {
   page_size: number
 }
 
-const PAGE_SIZE = 10
+const PAGE_SIZE_OPTIONS = [10, 20, 50, 100]
 
 export function AdminVideosTable() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
 
   const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState(10)
   const [search, setSearch] = useState('')
   const [previewVideo, setPreviewVideo] = useState<AdminVideoRow | null>(null)
-  const [deleteTarget, setDeleteTarget] = useState<AdminVideoRow | null>(null)
-  const [warnTarget, setWarnTarget] = useState<AdminVideoRow | null>(null)
+  const [deleteTargets, setDeleteTargets] = useState<AdminVideoRow[]>([])
+  const [warnTargets, setWarnTargets] = useState<AdminVideoRow[]>([])
   const [warnReason, setWarnReason] = useState('')
+  const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set())
 
   const listQuery = useQuery({
-    queryKey: ['admin-generated-videos', page, search],
+    queryKey: ['admin-generated-videos', page, pageSize, search],
     queryFn: async () => {
       const res = await api.get<{
         success: boolean
         data?: AdminVideosResponse
       }>('/api/admin/video/list', {
-        params: { p: page, page_size: PAGE_SIZE, search: search.trim() },
+        params: { p: page, page_size: pageSize, search: search.trim() },
       })
       return (
         res.data?.data ?? {
           items: [],
           total: 0,
           page: 1,
-          page_size: PAGE_SIZE,
+          page_size: pageSize,
         }
       )
     },
@@ -116,21 +126,28 @@ export function AdminVideosTable() {
   })
 
   const deleteMutation = useMutation({
-    mutationFn: async (row: AdminVideoRow) => {
-      const res = await api.post('/api/admin/video/delete', {
-        asset_id: row.asset_id ?? 0,
-        task_id: row.task_id ?? '',
-        studio_item_id: row.studio_item_id ?? '',
-        user_id: row.user_id,
-        video_url: row.video_url,
-      })
-      if (!res.data?.success) {
-        throw new Error(res.data?.message || 'Delete failed')
+    mutationFn: async (rows: AdminVideoRow[]) => {
+      for (const row of rows) {
+        const res = await api.post('/api/admin/video/delete', {
+          asset_id: row.asset_id ?? 0,
+          task_id: row.task_id ?? '',
+          studio_item_id: row.studio_item_id ?? '',
+          user_id: row.user_id,
+          video_url: row.video_url,
+        })
+        if (!res.data?.success) {
+          throw new Error(res.data?.message || 'Delete failed')
+        }
       }
     },
-    onSuccess: () => {
+    onSuccess: (_data, rows) => {
       toast.success(t('Video permanently deleted from database and storage'))
-      setDeleteTarget(null)
+      setDeleteTargets([])
+      setSelectedKeys((prev) => {
+        const next = new Set(prev)
+        rows.forEach((row) => next.delete(row.key))
+        return next
+      })
       void queryClient.invalidateQueries({ queryKey: ['admin-generated-videos'] })
     },
     onError: () => {
@@ -139,16 +156,26 @@ export function AdminVideosTable() {
   })
 
   const warnMutation = useMutation({
-    mutationFn: async ({ userId, reason }: { userId: number; reason: string }) => {
-      const res = await api.post(`/api/user/${userId}/warn`, { reason })
-      if (!res.data?.success) {
-        throw new Error(res.data?.message || 'Warning failed')
+    mutationFn: async ({ rows, reason }: { rows: AdminVideoRow[]; reason: string }) => {
+      const userIds = Array.from(
+        new Set(rows.map((row) => row.user_id).filter((id) => id > 0))
+      )
+      for (const userId of userIds) {
+        const res = await api.post(`/api/user/${userId}/warn`, { reason })
+        if (!res.data?.success) {
+          throw new Error(res.data?.message || 'Warning failed')
+        }
       }
     },
-    onSuccess: () => {
-      toast.success(t('Warning issued to user'))
-      setWarnTarget(null)
+    onSuccess: (_data, vars) => {
+      toast.success(
+        t('Warning issued to {{count}} user(s)', {
+          count: new Set(vars.rows.map((r) => r.user_id).filter((id) => id > 0)).size,
+        })
+      )
+      setWarnTargets([])
       setWarnReason('')
+      setSelectedKeys(new Set())
     },
     onError: () => {
       toast.error(t('Failed to issue warning'))
@@ -157,7 +184,31 @@ export function AdminVideosTable() {
 
   const items = listQuery.data?.items ?? []
   const total = listQuery.data?.total ?? 0
-  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE))
+  const totalPages = Math.max(1, Math.ceil(total / pageSize))
+  const pageKeys = items.map((item) => item.key)
+  const allPageSelected =
+    pageKeys.length > 0 && pageKeys.every((key) => selectedKeys.has(key))
+  const selectedRows = items.filter((item) => selectedKeys.has(item.key))
+
+  const toggleAllPage = (checked: boolean) => {
+    setSelectedKeys((prev) => {
+      const next = new Set(prev)
+      pageKeys.forEach((key) => {
+        if (checked) next.add(key)
+        else next.delete(key)
+      })
+      return next
+    })
+  }
+
+  const toggleRow = (key: string, checked: boolean) => {
+    setSelectedKeys((prev) => {
+      const next = new Set(prev)
+      if (checked) next.add(key)
+      else next.delete(key)
+      return next
+    })
+  }
 
   return (
     <>
@@ -202,10 +253,63 @@ export function AdminVideosTable() {
             </span>
           </div>
 
+          {selectedRows.length > 0 && (
+            <div className='bg-muted/40 flex flex-wrap items-center gap-2 rounded-xl border px-3 py-2'>
+              <span className='text-muted-foreground text-xs'>
+                {t('{{count}} selected', { count: selectedRows.length })}
+              </span>
+              <div className='ms-auto flex flex-wrap items-center gap-2'>
+                <Button
+                  type='button'
+                  size='sm'
+                  variant='outline'
+                  className='h-8 gap-1.5 text-xs'
+                  disabled={warnMutation.isPending}
+                  onClick={() => {
+                    setWarnTargets(selectedRows)
+                    setWarnReason('')
+                  }}
+                >
+                  <AlertTriangle className='size-3.5' />
+                  {t('Warn selected')}
+                </Button>
+                <Button
+                  type='button'
+                  size='sm'
+                  variant='destructive'
+                  className='h-8 gap-1.5 text-xs'
+                  disabled={deleteMutation.isPending}
+                  onClick={() => setDeleteTargets(selectedRows)}
+                >
+                  <Trash2 className='size-3.5' />
+                  {t('Delete selected')}
+                </Button>
+                <Button
+                  type='button'
+                  size='sm'
+                  variant='ghost'
+                  className='h-8 text-xs'
+                  onClick={() => setSelectedKeys(new Set())}
+                >
+                  {t('Clear')}
+                </Button>
+              </div>
+            </div>
+          )}
+
           <div className='overflow-x-auto rounded-xl border'>
             <Table>
               <TableHeader>
                 <TableRow>
+                  <TableHead className='w-10'>
+                    <Checkbox
+                      checked={allPageSelected}
+                      aria-label={t('Select all on this page')}
+                      onCheckedChange={(checked) =>
+                        toggleAllPage(checked === true)
+                      }
+                    />
+                  </TableHead>
                   <TableHead className='w-36'>{t('User')}</TableHead>
                   <TableHead>{t('Prompt')}</TableHead>
                   <TableHead className='w-40'>{t('Model')}</TableHead>
@@ -218,7 +322,7 @@ export function AdminVideosTable() {
                 {listQuery.isLoading ? (
                   <TableRow>
                     <TableCell
-                      colSpan={6}
+                      colSpan={7}
                       className='text-muted-foreground py-8 text-center text-sm'
                     >
                       <Loader2 className='mx-auto size-5 animate-spin' />
@@ -227,7 +331,7 @@ export function AdminVideosTable() {
                 ) : items.length === 0 ? (
                   <TableRow>
                     <TableCell
-                      colSpan={6}
+                      colSpan={7}
                       className='text-muted-foreground py-8 text-center text-sm'
                     >
                       {t('No generated videos found')}
@@ -236,6 +340,15 @@ export function AdminVideosTable() {
                 ) : (
                   items.map((row) => (
                     <TableRow key={row.key}>
+                      <TableCell>
+                        <Checkbox
+                          checked={selectedKeys.has(row.key)}
+                          aria-label={t('Select video')}
+                          onCheckedChange={(checked) =>
+                            toggleRow(row.key, checked === true)
+                          }
+                        />
+                      </TableCell>
                       <TableCell className='font-mono text-xs font-medium'>
                         <div className='truncate max-w-32' title={row.username}>
                           {row.username || `#${row.user_id}`}
@@ -279,7 +392,7 @@ export function AdminVideosTable() {
                             title={t('Warn User')}
                             disabled={row.user_id <= 0}
                             onClick={() => {
-                              setWarnTarget(row)
+                              setWarnTargets([row])
                               setWarnReason('')
                             }}
                           >
@@ -291,7 +404,7 @@ export function AdminVideosTable() {
                             variant='ghost'
                             className='text-destructive hover:text-destructive hover:bg-destructive/10 size-8'
                             title={t('Delete Permanently')}
-                            onClick={() => setDeleteTarget(row)}
+                            onClick={() => setDeleteTargets([row])}
                           >
                             <Trash2 className='size-4' />
                           </Button>
@@ -304,12 +417,31 @@ export function AdminVideosTable() {
             </Table>
           </div>
 
-          {total > PAGE_SIZE && (
-            <div className='flex items-center justify-between pt-1'>
+          {total > 0 && (
+            <div className='flex flex-wrap items-center justify-between gap-2 pt-1'>
               <span className='text-muted-foreground text-xs'>
                 {t('Page {{page}} of {{total}}', { page, total: totalPages })}
               </span>
-              <div className='flex items-center gap-2'>
+              <div className='flex flex-wrap items-center gap-2'>
+                <Select
+                  value={String(pageSize)}
+                  onValueChange={(value) => {
+                    setPageSize(Number(value) || 10)
+                    setPage(1)
+                    setSelectedKeys(new Set())
+                  }}
+                >
+                  <SelectTrigger className='h-8 w-[110px] text-xs'>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {PAGE_SIZE_OPTIONS.map((size) => (
+                      <SelectItem key={size} value={String(size)}>
+                        {t('{{count}} per page', { count: size })}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
                 <Button
                   type='button'
                   variant='outline'
@@ -374,10 +506,10 @@ export function AdminVideosTable() {
 
       {/* Warn User Dialog */}
       <Dialog
-        open={Boolean(warnTarget)}
+        open={warnTargets.length > 0}
         onOpenChange={(open) => {
           if (!open && !warnMutation.isPending) {
-            setWarnTarget(null)
+            setWarnTargets([])
             setWarnReason('')
           }
         }}
@@ -389,10 +521,23 @@ export function AdminVideosTable() {
               {t('Issue User Warning')}
             </DialogTitle>
             <DialogDescription>
-              {t(
-                'Send an official moderation warning to {{user}}. The user will receive an email and must acknowledge the warning popup on their next visit.',
-                { user: warnTarget?.username || `#${warnTarget?.user_id}` }
-              )}
+              {warnTargets.length > 1
+                ? t(
+                    'Send an official moderation warning to {{count}} users. Each user will receive an email and must acknowledge the warning popup on their next visit.',
+                    {
+                      count: new Set(
+                        warnTargets.map((r) => r.user_id).filter((id) => id > 0)
+                      ).size,
+                    }
+                  )
+                : t(
+                    'Send an official moderation warning to {{user}}. The user will receive an email and must acknowledge the warning popup on their next visit.',
+                    {
+                      user:
+                        warnTargets[0]?.username ||
+                        `#${warnTargets[0]?.user_id}`,
+                    }
+                  )}
             </DialogDescription>
           </DialogHeader>
           <div className='space-y-3 py-1'>
@@ -413,17 +558,21 @@ export function AdminVideosTable() {
               type='button'
               variant='outline'
               disabled={warnMutation.isPending}
-              onClick={() => setWarnTarget(null)}
+              onClick={() => setWarnTargets([])}
             >
               {t('Cancel')}
             </Button>
             <Button
               type='button'
-              disabled={!warnReason.trim() || warnMutation.isPending || !warnTarget}
+              disabled={
+                !warnReason.trim() ||
+                warnMutation.isPending ||
+                warnTargets.length === 0
+              }
               onClick={() => {
-                if (warnTarget) {
+                if (warnTargets.length > 0) {
                   warnMutation.mutate({
-                    userId: warnTarget.user_id,
+                    rows: warnTargets,
                     reason: warnReason.trim(),
                   })
                 }
@@ -440,19 +589,26 @@ export function AdminVideosTable() {
 
       {/* Permanent Delete Confirmation */}
       <ConfirmDialog
-        open={Boolean(deleteTarget)}
+        open={deleteTargets.length > 0}
         onOpenChange={(open) => {
-          if (!open) setDeleteTarget(null)
+          if (!open) setDeleteTargets([])
         }}
         title={t('Permanently delete video?')}
-        desc={t(
-          'This will permanently remove the video file from disk storage and purge its database records. This action cannot be undone.'
-        )}
+        desc={
+          deleteTargets.length > 1
+            ? t(
+                'This will permanently remove {{count}} videos from disk storage and purge their database records. This action cannot be undone.',
+                { count: deleteTargets.length }
+              )
+            : t(
+                'This will permanently remove the video file from disk storage and purge its database records. This action cannot be undone.'
+              )
+        }
         confirmText={t('Delete Permanently')}
         destructive
         isLoading={deleteMutation.isPending}
         handleConfirm={() => {
-          if (deleteTarget) deleteMutation.mutate(deleteTarget)
+          if (deleteTargets.length > 0) deleteMutation.mutate(deleteTargets)
         }}
       />
     </>

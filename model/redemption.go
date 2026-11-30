@@ -6,6 +6,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
@@ -263,6 +264,28 @@ func GetUserBalancePackages(userId int) ([]*UserBalancePackage, error) {
 	return packages, err
 }
 
+// normalizeModelName folds separators (spaces, dots, underscores, slashes)
+// into single hyphens so "opus 5.5", "opus-5-5" and "claude-opus-5.5" compare
+// by their model tokens instead of by punctuation.
+func normalizeModelName(name string) string {
+	var b strings.Builder
+	pendingSeparator := false
+	for _, r := range strings.ToLower(strings.TrimSpace(name)) {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			if pendingSeparator && b.Len() > 0 {
+				b.WriteByte('-')
+			}
+			pendingSeparator = false
+			b.WriteRune(r)
+			continue
+		}
+		if b.Len() > 0 {
+			pendingSeparator = true
+		}
+	}
+	return b.String()
+}
+
 func matchModelName(filterModel, targetModel string) bool {
 	f := strings.TrimSpace(filterModel)
 	t := strings.TrimSpace(targetModel)
@@ -278,7 +301,19 @@ func matchModelName(filterModel, targetModel string) bool {
 	if strings.HasPrefix(f, "*") && strings.HasSuffix(strings.ToLower(t), strings.ToLower(strings.TrimPrefix(f, "*"))) {
 		return true
 	}
-	return false
+	nf := normalizeModelName(f)
+	nt := normalizeModelName(t)
+	if nf == "" || nt == "" {
+		return false
+	}
+	if nf == nt {
+		return true
+	}
+	// Allow a package scoped to a bare model id to cover provider-prefixed
+	// variants ("opus 5.5" matches "claude-opus-5.5") and vice versa.
+	return strings.HasPrefix(nt, nf+"-") ||
+		strings.HasSuffix(nt, "-"+nf) ||
+		strings.Contains(nt, "-"+nf+"-")
 }
 
 func DeductUserBalancePackage(userId int, modelName string, poolType int, amount int64, extraModelNames ...string) (deducted int64, err error) {

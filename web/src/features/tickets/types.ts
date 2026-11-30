@@ -42,6 +42,11 @@ export interface Ticket {
   guest_contact?: string
   client_ip?: string
   user_role?: number
+  oauth_identities?: Array<{
+    provider: string
+    provider_user_id: string
+    username?: string
+  }>
   is_live_support?: boolean
   is_claimed?: boolean
   assigned_admin_id?: number

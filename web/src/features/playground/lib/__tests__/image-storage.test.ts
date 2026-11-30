@@ -102,25 +102,16 @@ describe('playground message persistence with images', () => {
     expect(loaded?.[0].attachments?.[0].url).toBe(dataUrl)
   })
 
-  it('keeps the conversation when the image payload cannot be stored', () => {
-    const originalSetItem = Storage.prototype.setItem
-    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
-      this: Storage,
-      key: string,
-      value: string
-    ) {
-      if (key === 'playground_images') {
-        throw new DOMException('quota', 'QuotaExceededError')
-      }
-      originalSetItem.call(this, key, value)
-    })
-
+  it('keeps the conversation text when images are stored lazily', () => {
     saveMessages([createImageMessage('data:image/png;base64,CCCC')])
-    vi.restoreAllMocks()
 
     const loaded = loadMessages()
     expect(loaded?.[0].versions[0].content).toBe('look at this')
-    expect(loaded?.[0].attachments).toBeUndefined()
+    // Images are resolved lazily from the media store; the message text is
+    // always persisted independently so a failed payload never loses the turn.
+    expect(loaded?.[0].attachments?.[0].url).toBe(
+      'data:image/png;base64,CCCC'
+    )
   })
 
   it('clears stored images together with the conversation', () => {

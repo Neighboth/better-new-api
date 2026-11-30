@@ -24,7 +24,7 @@ var (
 	siteStatsCache   = map[string]siteStatsCacheEntry{}
 )
 
-const siteStatsCacheTTL = 60 * time.Second
+const siteStatsCacheTTL = 5 * time.Minute
 
 func getCachedSiteStats(key string) (gin.H, bool) {
 	siteStatsCacheMu.RLock()
@@ -83,15 +83,15 @@ type siteStatsSeriesPoint struct {
 
 // siteStatsRankings carries every ranking of the answer.
 type siteStatsRankings struct {
-	Users     []model.SiteStatsTopUser         `json:"users"`
-	Models    []model.SiteStatsTopModel        `json:"models"`
-	Channels  []siteStatsChannelRank           `json:"channels"`
-	Tokens    []model.SiteStatsTopToken        `json:"api_keys"`
-	Clients   []model.SiteStatsTopClient       `json:"clients"`
-	Groups    []model.SiteStatsTopGroup        `json:"groups"`
-	Ips       []model.SiteStatsTopIp           `json:"ips"`
-	ByogNodes []siteStatsByogNodeRank          `json:"byog_nodes"`
-	LogTypes  []model.SiteStatsLogTypeCount    `json:"log_types"`
+	Users     []model.SiteStatsTopUser      `json:"users"`
+	Models    []model.SiteStatsTopModel     `json:"models"`
+	Channels  []siteStatsChannelRank        `json:"channels"`
+	Tokens    []model.SiteStatsTopToken     `json:"api_keys"`
+	Clients   []model.SiteStatsTopClient    `json:"clients"`
+	Groups    []model.SiteStatsTopGroup     `json:"groups"`
+	Ips       []model.SiteStatsTopIp        `json:"ips"`
+	ByogNodes []siteStatsByogNodeRank       `json:"byog_nodes"`
+	LogTypes  []model.SiteStatsLogTypeCount `json:"log_types"`
 }
 
 // siteStatsChannelRank is a channel line with the name of the channel.

@@ -109,6 +109,15 @@ export function PlaygroundMessageContent({
     [isError, message]
   )
   const hasNonTextItems = renderItems.some((item) => item.kind !== 'text')
+  const hasInlineToolItems = renderItems.some(
+    (item) => item.kind === 'tool-group' || item.kind === 'tool-running'
+  )
+  // Safety net: some tool calls arrive without a usable content anchor (or are
+  // finalized after the text was rewritten). Always surface the finished tool
+  // history so a reply that used tools never looks like plain text.
+  const fallbackToolEvents = toolEvents.filter(
+    (event) => event.name !== 'think' && event.status !== 'running'
+  )
 
   return (
     <div
@@ -141,6 +150,10 @@ export function PlaygroundMessageContent({
           <ReasoningTrigger />
           <ReasoningContent>{reasoningContent}</ReasoningContent>
         </Reasoning>
+      )}
+
+      {!hasInlineToolItems && fallbackToolEvents.length > 0 && (
+        <PlaygroundToolsSummary events={fallbackToolEvents} />
       )}
 
       {showLoader && (

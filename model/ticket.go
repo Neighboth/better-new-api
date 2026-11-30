@@ -14,9 +14,9 @@ import (
 )
 
 const (
-	TicketStatusOpen        = "open"
-	TicketStatusAnswered    = "answered"
-	TicketStatusClosed      = "closed"
+	TicketStatusOpen     = "open"
+	TicketStatusAnswered = "answered"
+	TicketStatusClosed   = "closed"
 
 	TicketPriorityLow    = "low"
 	TicketPriorityNormal = "normal"
@@ -35,7 +35,7 @@ type Ticket struct {
 	UserId          int    `json:"user_id" gorm:"index"`
 	IsGuest         bool   `json:"is_guest" gorm:"default:false;index"`
 	IsLiveSupport   bool   `json:"is_live_support" gorm:"default:false;index"`
-	GuestContact    string `json:"guest_contact" gorm:"type:varchar(128);index"` // email or phone
+	GuestContact    string `json:"guest_contact" gorm:"type:varchar(128);index"`              // email or phone
 	GuestSessionKey string `json:"guest_session_key,omitempty" gorm:"type:varchar(64);index"` // secret token to retrieve guest ticket
 	ClientIP        string `json:"client_ip" gorm:"type:varchar(64);index"`
 	Title           string `json:"title" gorm:"type:varchar(255);not null"`
@@ -50,9 +50,19 @@ type Ticket struct {
 	UpdatedAt       int64  `json:"updated_at" gorm:"bigint"`
 
 	// Virtual fields for display
-	UserName  string `json:"user_name,omitempty" gorm:"-"`
-	UserEmail string `json:"user_email,omitempty" gorm:"-"`
-	UserRole  int    `json:"user_role,omitempty" gorm:"-"`
+	UserName        string                `json:"user_name,omitempty" gorm:"-"`
+	UserEmail       string                `json:"user_email,omitempty" gorm:"-"`
+	UserRole        int                   `json:"user_role,omitempty" gorm:"-"`
+	OAuthIdentities []TicketOAuthIdentity `json:"oauth_identities,omitempty" gorm:"-"`
+}
+
+// TicketOAuthIdentity is one external login identity bound to the account that
+// opened the ticket. It lets staff recognise OAuth signups (for example a
+// Discord ID and Discord username) without exposing the raw user record.
+type TicketOAuthIdentity struct {
+	Provider       string `json:"provider"`
+	ProviderUserID string `json:"provider_user_id"`
+	Username       string `json:"username,omitempty"`
 }
 
 type TicketMessage struct {
@@ -114,12 +124,87 @@ func GetTicketById(id int) (*Ticket, error) {
 		return &ticket, nil
 	}
 	var user User
-	if err := DB.Select("username, email, role").First(&user, "id = ?", ticket.UserId).Error; err == nil {
+	if err := DB.Select("id, username, email, role, github_id, discord_id, discord_username, oidc_id, wechat_id, telegram_id, linux_do_id").First(&user, "id = ?", ticket.UserId).Error; err == nil {
 		ticket.UserName = user.Username
 		ticket.UserEmail = user.Email
 		ticket.UserRole = user.Role
+		attachTicketOAuthIdentities([]*Ticket{&ticket}, map[int]*User{user.Id: &user})
 	}
 	return &ticket, nil
+}
+
+func builtinTicketOAuthIdentities(user *User) []TicketOAuthIdentity {
+	identities := make([]TicketOAuthIdentity, 0, 6)
+	if user.GitHubId != "" {
+		identities = append(identities, TicketOAuthIdentity{Provider: "GitHub", ProviderUserID: user.GitHubId})
+	}
+	if user.DiscordId != "" {
+		identities = append(identities, TicketOAuthIdentity{Provider: "Discord", ProviderUserID: user.DiscordId, Username: user.DiscordUsername})
+	}
+	if user.OidcId != "" {
+		identities = append(identities, TicketOAuthIdentity{Provider: "OIDC", ProviderUserID: user.OidcId})
+	}
+	if user.WeChatId != "" {
+		identities = append(identities, TicketOAuthIdentity{Provider: "WeChat", ProviderUserID: user.WeChatId})
+	}
+	if user.TelegramId != "" {
+		identities = append(identities, TicketOAuthIdentity{Provider: "Telegram", ProviderUserID: user.TelegramId})
+	}
+	if user.LinuxDOId != "" {
+		identities = append(identities, TicketOAuthIdentity{Provider: "LinuxDO", ProviderUserID: user.LinuxDOId})
+	}
+	return identities
+}
+
+// attachTicketOAuthIdentities enriches tickets with their creator's built-in and
+// custom OAuth identities in one batch, so list responses stay free of N+1
+// queries even when several tickets share the same user.
+func attachTicketOAuthIdentities(tickets []*Ticket, users map[int]*User) {
+	userIDs := make([]int, 0, len(users))
+	for id := range users {
+		if id > 0 {
+			userIDs = append(userIDs, id)
+		}
+	}
+	bindingsByUser := map[int][]*UserOAuthBinding{}
+	providerNames := map[int]string{}
+	if len(userIDs) > 0 {
+		var bindings []*UserOAuthBinding
+		if err := DB.Where("user_id IN ?", userIDs).Find(&bindings).Error; err == nil {
+			providerIDs := make([]int, 0, len(bindings))
+			for _, binding := range bindings {
+				bindingsByUser[binding.UserId] = append(bindingsByUser[binding.UserId], binding)
+				providerIDs = append(providerIDs, binding.ProviderId)
+			}
+			if len(providerIDs) > 0 {
+				var providers []CustomOAuthProvider
+				if err := DB.Select("id, name").Where("id IN ?", providerIDs).Find(&providers).Error; err == nil {
+					for _, provider := range providers {
+						providerNames[provider.Id] = provider.Name
+					}
+				}
+			}
+		}
+	}
+
+	for _, ticket := range tickets {
+		user := users[ticket.UserId]
+		if user == nil {
+			continue
+		}
+		identities := builtinTicketOAuthIdentities(user)
+		for _, binding := range bindingsByUser[ticket.UserId] {
+			name := providerNames[binding.ProviderId]
+			if name == "" {
+				name = fmt.Sprintf("OAuth #%d", binding.ProviderId)
+			}
+			identities = append(identities, TicketOAuthIdentity{
+				Provider:       name,
+				ProviderUserID: binding.ProviderUserId,
+			})
+		}
+		ticket.OAuthIdentities = identities
+	}
 }
 
 func GetTicketBySessionKey(sessionKey string) (*Ticket, error) {
@@ -248,7 +333,10 @@ func GetAllTickets(page, pageSize int, status, category, priority, search string
 	if search != "" {
 		search = strings.TrimSpace(search)
 		like := "%" + search + "%"
-		query = query.Where("title LIKE ? OR client_ip LIKE ? OR guest_contact LIKE ?", like, like, like)
+		query = query.Where(
+			"title LIKE ? OR client_ip LIKE ? OR guest_contact LIKE ? OR user_id IN (SELECT id FROM users WHERE username LIKE ? OR email LIKE ?)",
+			like, like, like, like, like,
+		)
 	}
 
 	if err := query.Count(&total).Error; err != nil {
@@ -272,7 +360,7 @@ func GetAllTickets(page, pageSize int, status, category, priority, search string
 
 	if len(userIds) > 0 {
 		var users []*User
-		if err := DB.Select("id, username, email, role").Where("id IN ?", userIds).Find(&users).Error; err == nil {
+		if err := DB.Select("id, username, email, role, github_id, discord_id, discord_username, oidc_id, wechat_id, telegram_id, linux_do_id").Where("id IN ?", userIds).Find(&users).Error; err == nil {
 			for _, u := range users {
 				userMap[u.Id] = u
 			}
@@ -289,6 +377,7 @@ func GetAllTickets(page, pageSize int, status, category, priority, search string
 			t.UserRole = u.Role
 		}
 	}
+	attachTicketOAuthIdentities(tickets, userMap)
 
 	return tickets, total, nil
 }

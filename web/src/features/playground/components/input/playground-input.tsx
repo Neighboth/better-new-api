@@ -156,7 +156,7 @@ export function PlaygroundInput(props: PlaygroundInputProps) {
   }
 
   return (
-    <div className='grid shrink-0 gap-3 px-2 pb-2 sm:px-3 md:pb-4'>
+    <div className='grid w-full min-w-0 shrink-0 gap-3 overflow-x-clip px-2 pb-2 sm:px-3 md:pb-4'>
       <PromptInput
         accept={ATTACHMENT_ACCEPT}
         className='relative'
@@ -189,7 +189,7 @@ export function PlaygroundInput(props: PlaygroundInputProps) {
           value={text}
         />
 
-        <PromptInputFooter className='border-border/60 bg-card border-t px-2.5 py-2 sm:px-3 sm:py-2.5'>
+        <PromptInputFooter className='border-border/60 bg-card min-w-0 flex-wrap border-t px-2.5 py-2 sm:px-3 sm:py-2.5'>
           <PlaygroundInputControls
             disabled={props.disabled}
             groups={props.groups}

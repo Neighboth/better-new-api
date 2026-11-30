@@ -38,18 +38,18 @@ const (
 
 // Auth middleware messages
 const (
-	MsgAuthNotLoggedIn           = "auth.not_logged_in"
-	MsgAuthAccessTokenInvalid    = "auth.access_token_invalid"
-	MsgAuthUserInfoInvalid       = "auth.user_info_invalid"
-	MsgAuthUserIdNotProvided     = "auth.user_id_not_provided"
-	MsgAuthUserIdFormatError     = "auth.user_id_format_error"
-	MsgAuthUserIdMismatch        = "auth.user_id_mismatch"
-	MsgAuthUserBanned            = "auth.user_banned"
-	MsgAuthInsufficientPrivilege = "auth.insufficient_privilege"
-	MsgSecurityProofRequired      = "security.proof_required"
-	MsgSecurityProofExpired       = "security.proof_expired"
-	MsgSecurityProofInvalid       = "security.proof_invalid"
-	MsgSecurityProofScopeMismatch = "security.proof_scope_mismatch"
+	MsgAuthNotLoggedIn             = "auth.not_logged_in"
+	MsgAuthAccessTokenInvalid      = "auth.access_token_invalid"
+	MsgAuthUserInfoInvalid         = "auth.user_info_invalid"
+	MsgAuthUserIdNotProvided       = "auth.user_id_not_provided"
+	MsgAuthUserIdFormatError       = "auth.user_id_format_error"
+	MsgAuthUserIdMismatch          = "auth.user_id_mismatch"
+	MsgAuthUserBanned              = "auth.user_banned"
+	MsgAuthInsufficientPrivilege   = "auth.insufficient_privilege"
+	MsgSecurityProofRequired       = "security.proof_required"
+	MsgSecurityProofExpired        = "security.proof_expired"
+	MsgSecurityProofInvalid        = "security.proof_invalid"
+	MsgSecurityProofScopeMismatch  = "security.proof_scope_mismatch"
 	MsgSecurityProofMethodMismatch = "security.proof_method_mismatch"
 )
 
@@ -133,6 +133,7 @@ const (
 	MsgUserTelegramNotBound          = "user.telegram_not_bound"
 	MsgUserLinuxDOIdEmpty            = "user.linux_do_id_empty"
 	MsgUserQuotaChangeZero           = "user.quota_change_zero"
+	MsgUserInvalidId                 = "user.invalid_id"
 )
 
 // Quota related messages

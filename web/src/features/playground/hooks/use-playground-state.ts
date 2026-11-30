@@ -118,6 +118,9 @@ export function usePlaygroundState() {
   const latestChatUUIDRef = useRef<string>(chatUUID)
   const latestModelRef = useRef<string>(config.model)
   const hasLoadedMessagesRef = useRef(false)
+  // Chat ids that are currently being deleted. A debounced save that fires
+  // while the delete request is in flight must not recreate the record.
+  const deletingChatsRef = useRef<Set<string>>(new Set())
 
   latestArtifactRef.current = artifactWorkspace
   latestChatUUIDRef.current = chatUUID
@@ -130,6 +133,9 @@ export function usePlaygroundState() {
     const msgs = latestMessagesRef.current
     const art = latestArtifactRef.current
     const currentId = latestChatUUIDRef.current
+    // Never persist a conversation whose delete is still in flight; doing so
+    // recreates the record and makes the chat reappear after a refresh.
+    if (deletingChatsRef.current.has(currentId)) return
     saveMessages(msgs)
 
     const hasContent =
@@ -304,7 +310,18 @@ export function usePlaygroundState() {
   const deleteChatPermanently = useCallback(
     async (targetUUID?: string) => {
       const idToDelete = targetUUID || latestChatUUIDRef.current
-      await deletePlaygroundChat(idToDelete)
+      // Cancel any pending debounced save so it cannot race the delete and
+      // recreate the conversation server-side.
+      if (messagesSaveTimerRef.current !== null) {
+        window.clearTimeout(messagesSaveTimerRef.current)
+        messagesSaveTimerRef.current = null
+      }
+      deletingChatsRef.current.add(idToDelete)
+      try {
+        await deletePlaygroundChat(idToDelete)
+      } finally {
+        deletingChatsRef.current.delete(idToDelete)
+      }
       const remaining = await listPlaygroundChats()
       setChatList(remaining)
       if (idToDelete === latestChatUUIDRef.current) {

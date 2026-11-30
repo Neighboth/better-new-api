@@ -65,15 +65,46 @@ interface SubscriptionPlansCardProps {
   onPurchaseSuccess?: () => void | Promise<void>
 }
 
-function getEpayMethods(payMethods: PaymentMethod[] = []): PaymentMethod[] {
-  return payMethods.filter(
-    (m) =>
-      m?.type &&
-      m.type !== 'stripe' &&
-      m.type !== 'creem' &&
-      m.type !== 'crypto' &&
-      m.type !== 'waffo'
+// Subscription purchases only support methods served by the ePay gateway.
+// Dedicated gateways (Stripe, Creem, Waffo, PayPal, Shopier, PayTR, iyzico,
+// Shopify, crypto, wallet balance) and wallet top-up/direct-link methods have
+// their own flows; sending them to the ePay client - or opening the wallet
+// top-up URL - would charge the wrong thing.
+const NON_EPAY_METHOD_TYPES = new Set([
+  'stripe',
+  'creem',
+  'crypto',
+  'waffo',
+  'waffo_pancake',
+  'waffo-pancake',
+  'paypal',
+  'iyzico',
+  'shopier',
+  'paytr',
+  'shopify',
+  'balance',
+  'redemption',
+  'direct_link',
+  'direct-link',
+  'direct',
+])
+
+function getEpayMethods(
+  payMethods: PaymentMethod[] = [],
+  directLinkProviders: Array<{ id: string }> = []
+): PaymentMethod[] {
+  const directLinkIds = new Set(
+    directLinkProviders
+      .map((p) => p.id?.trim().toLowerCase())
+      .filter(Boolean)
   )
+  return payMethods.filter((m) => {
+    const type = (m?.type || '').trim().toLowerCase()
+    if (!type) return false
+    if (NON_EPAY_METHOD_TYPES.has(type)) return false
+    if (directLinkIds.has(type)) return false
+    return true
+  })
 }
 
 function splitCurrencyParts(formatted: string): {
@@ -156,8 +187,12 @@ export function SubscriptionPlansCard({
   const enableWaffoPancake = !!topupInfo?.enable_waffo_pancake_topup
   const enableOnlineTopUp = !!topupInfo?.enable_online_topup
   const epayMethods = useMemo(
-    () => getEpayMethods(topupInfo?.pay_methods),
-    [topupInfo?.pay_methods]
+    () =>
+      getEpayMethods(
+        topupInfo?.pay_methods,
+        topupInfo?.direct_link_providers
+      ),
+    [topupInfo?.pay_methods, topupInfo?.direct_link_providers]
   )
 
   const fetchPlans = useCallback(async () => {
@@ -612,10 +647,6 @@ export function SubscriptionPlansCard({
         enableWaffoPancake={enableWaffoPancake}
         enableOnlineTopUp={enableOnlineTopUp}
         epayMethods={epayMethods}
-        directLinkUrl={topupInfo?.direct_link_url}
-        directLinkTitle={topupInfo?.direct_link_title}
-        directLinkDescription={topupInfo?.direct_link_description}
-        directLinkProviders={topupInfo?.direct_link_providers}
         userQuota={userQuota}
         onPurchaseSuccess={onPurchaseSuccess}
         purchaseLimit={

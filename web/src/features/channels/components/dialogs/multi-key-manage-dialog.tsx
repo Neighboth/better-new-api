@@ -329,10 +329,14 @@ export function MultiKeyManageDialog({
                   try {
                     const res = await testAllKeysOfChannel(currentRow.id)
                     if (res.success && res.data) {
+                      const total = res.data.length
+                      const success = res.data.filter(
+                        (item) => item.status === 'success'
+                      ).length
                       toast.success(
                         t('Test completed: {{success}}/{{total}} keys active', {
-                          success: res.data.success_count,
-                          total: res.data.total_keys,
+                          success,
+                          total,
                         })
                       )
                       await loadKeyStatus()

@@ -21,6 +21,7 @@ import {
   ImagePlus,
   Loader2,
   Move,
+  RotateCcw,
   RotateCw,
   Save,
   Sparkles,
@@ -571,23 +572,40 @@ export function VideoWatermarkDesigner({
         'Optionally stamp a custom logo and/or multi-line text watermark onto all generated Studio and Playground videos.'
       )}
       actions={
-        <Button
-          type='button'
-          size='sm'
-          disabled={saving}
-          onClick={() => void handleSave()}
-        >
-          {saving ? (
-            <Loader2 className='mr-1.5 size-4 animate-spin' />
-          ) : (
-            <Save className='mr-1.5 size-4' />
-          )}
-          {t('Save Watermark')}
-        </Button>
+        <div className='flex flex-wrap items-center gap-2'>
+          <Button
+            type='button'
+            size='sm'
+            variant='outline'
+            disabled={saving}
+            onClick={() => {
+              setCfg({ ...DEFAULT_WATERMARK_CONFIG })
+              setEnabled(false)
+              setLogoImg(null)
+              toast.success(t('Watermark settings reset to defaults'))
+            }}
+          >
+            <RotateCcw className='mr-1.5 size-4' />
+            {t('Reset all to defaults')}
+          </Button>
+          <Button
+            type='button'
+            size='sm'
+            disabled={saving}
+            onClick={() => void handleSave()}
+          >
+            {saving ? (
+              <Loader2 className='mr-1.5 size-4 animate-spin' />
+            ) : (
+              <Save className='mr-1.5 size-4' />
+            )}
+            {t('Save Watermark')}
+          </Button>
+        </div>
       }
     >
       <div className='space-y-5'>
-        <div className='bg-muted/30 flex items-center justify-between gap-4 rounded-xl border p-4'>
+        <div className='flex items-center justify-between gap-4 border-b pb-4'>
           <div className='space-y-0.5'>
             <Label className='text-sm font-medium'>
               {t('Enable Video Watermark')}
@@ -602,9 +620,9 @@ export function VideoWatermarkDesigner({
         </div>
 
         {enabled && (
-          <div className='space-y-5'>
+          <div className='space-y-5 lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(320px,420px)] lg:items-start lg:gap-5 lg:space-y-0'>
             {/* Interactive 16:9 Live Preview Canvas */}
-            <div className='space-y-2'>
+            <div className='space-y-2 lg:sticky lg:top-20 lg:col-start-2 lg:row-start-1 lg:self-start'>
               <div className='flex flex-wrap items-center justify-between gap-2'>
                 <Label className='flex items-center gap-1.5 text-sm font-medium'>
                   <Sparkles className='size-4 text-primary' />

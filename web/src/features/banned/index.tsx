@@ -148,13 +148,13 @@ export function BannedAccountPage() {
                 {isBanned ? (
                   <>
                     {t(
-                      'Our moderation team has determined that your account on {{site}} violated our platform policies.',
+                      'Your account on {{site}} has been restricted because our moderation team found activity that breaks the platform rules.',
                       { site: systemName }
                     )}
                     {hasTerms && (
                       <>
                         {' '}
-                        {t('Please review our')}{' '}
+                        {t('Please read the')}{' '}
                         <Link
                           to='/user-agreement'
                           className='text-foreground hover:text-primary font-medium underline underline-offset-4 transition-colors'
@@ -168,13 +168,13 @@ export function BannedAccountPage() {
                 ) : (
                   <>
                     {t(
-                      'Your account on {{site}} has been temporarily suspended while access to API keys and standard dashboard features is paused.',
+                      'Your account on {{site}} is temporarily on hold. API keys and most dashboard features stay paused until the review period ends.',
                       { site: systemName }
                     )}
                     {hasTerms && (
                       <>
                         {' '}
-                        {t('Please review our')}{' '}
+                        {t('Please read the')}{' '}
                         <Link
                           to='/user-agreement'
                           className='text-foreground hover:text-primary font-medium underline underline-offset-4 transition-colors'
@@ -205,12 +205,23 @@ export function BannedAccountPage() {
                 </div>
               </div>
 
+              {reason && (
+                <div className='flex items-baseline gap-1.5 text-[13px]'>
+                  <span className='text-muted-foreground'>{t('Reason')}:</span>
+                  <span className='text-foreground font-medium break-words whitespace-pre-wrap'>
+                    {reason}
+                  </span>
+                </div>
+              )}
+
               <div className='bg-muted/50 border-border/60 rounded-xl border px-4 py-3.5'>
                 <div className='text-muted-foreground text-[11px] font-semibold uppercase tracking-wider'>
                   {t('Moderator Note')}
                 </div>
                 <p className='text-foreground mt-1.5 text-sm font-medium leading-relaxed whitespace-pre-wrap'>
-                  {reason || t('Violation of platform terms of service.')}
+                  {t(
+                    'This decision was made after reviewing your account activity. If something does not look right, send us an appeal and we will take another look.'
+                  )}
                 </p>
               </div>
 
@@ -272,7 +283,7 @@ export function BannedAccountPage() {
 
         <p className='text-muted-foreground mt-5 px-4 text-center text-xs leading-relaxed'>
           {t(
-            'If you believe this restriction was applied in error, please contact support or submit an appeal.'
+            'Think this was a mistake? Contact support or submit an appeal and our team will take another look.'
           )}
         </p>
       </div>

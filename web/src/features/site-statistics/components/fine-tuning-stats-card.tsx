@@ -32,7 +32,7 @@ import { formatCurrencyFromUSD } from '@/lib/currency'
 import { formatCompactNumber, formatNumber, formatTokens } from '@/lib/format'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
-import { SITE_STATS_KPI_GRID_CLASS, SiteStatCard } from './stat-card'
+import { SITE_STATS_KPI_GRID_CLASS, SiteStatCard, SiteStatCardSkeletons } from './stat-card'
 
 interface FineTuningStatsResponse {
   total_jobs: number
@@ -80,6 +80,7 @@ export function FineTuningStatsCard({
   })
 
   if (isLoading) {
+    if (section === 'kpis') return <SiteStatCardSkeletons count={5} />
     if (section !== 'all') return null
     return (
       <div className='space-y-4'>

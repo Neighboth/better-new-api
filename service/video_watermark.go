@@ -60,10 +60,10 @@ func ShouldApplyVideoWatermark(userID int, modelName string) bool {
 	return true
 }
 
-func probeVideoDimensions(ctx context.Context, videoPath string) (int, int) {
-	ffprobeBin, err := exec.LookPath("ffprobe")
-	if err != nil {
-		return 1280, 720
+func probeVideoDimensions(ctx context.Context, videoPath string) (int, int, bool) {
+	ffprobeBin := FindFFprobe()
+	if ffprobeBin == "" {
+		return 1280, 720, false
 	}
 	pCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -77,18 +77,18 @@ func probeVideoDimensions(ctx context.Context, videoPath string) (int, int) {
 		videoPath,
 	).Output()
 	if err != nil {
-		return 1280, 720
+		return 1280, 720, false
 	}
 	parts := strings.Split(strings.TrimSpace(string(out)), "x")
 	if len(parts) != 2 {
-		return 1280, 720
+		return 1280, 720, false
 	}
 	w, errW := strconv.Atoi(strings.TrimSpace(parts[0]))
 	h, errH := strconv.Atoi(strings.TrimSpace(parts[1]))
 	if errW != nil || errH != nil || w < 64 || h < 64 {
-		return 1280, 720
+		return 1280, 720, false
 	}
-	return w, h
+	return w, h, true
 }
 
 func readPNGDimensions(path string) (int, int, bool) {
@@ -243,9 +243,9 @@ func ApplyVideoWatermarkToFile(ctx context.Context, videoPath string, userID int
 	if !ShouldApplyVideoWatermark(userID, modelName) {
 		return nil
 	}
-	ffmpegBin, err := exec.LookPath("ffmpeg")
-	if err != nil {
-		common.SysLog("video watermark skipped: ffmpeg not found in PATH")
+	ffmpegBin := FindFFmpeg()
+	if ffmpegBin == "" {
+		common.SysLog("video watermark skipped: ffmpeg not found in PATH or local bin directories")
 		return nil
 	}
 	cfg := operation_setting.GetVideoWatermarkConfig()
@@ -254,7 +254,13 @@ func ApplyVideoWatermarkToFile(ctx context.Context, videoPath string, userID int
 		return nil
 	}
 
-	videoW, videoH := probeVideoDimensions(ctx, videoPath)
+	videoW, videoH, probed := probeVideoDimensions(ctx, videoPath)
+	if !probed {
+		// An unreadable/partial file would make FFmpeg fail with a demuxer error.
+		// Skip the cosmetic watermark instead of failing the whole generation.
+		common.SysLog(fmt.Sprintf("video watermark skipped: cannot probe video dimensions for %s", videoPath))
+		return nil
+	}
 	args := []string{"-y", "-i", videoPath}
 	var filterParts []string
 	lastLabel := "[0:v]"

@@ -33,6 +33,7 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { SectionPageLayout } from '@/components/layout'
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -78,6 +79,13 @@ export function AdminTicketsPage() {
   const [categoryFilter, setCategoryFilter] = useState<string>('all')
   const [priorityFilter, setPriorityFilter] = useState<string>('all')
   const [search, setSearch] = useState('')
+  const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState(20)
+  const [confirmAction, setConfirmAction] = useState<{
+    kind: 'delete' | 'permanent'
+    id: number
+  } | null>(null)
+  const [confirmLoading, setConfirmLoading] = useState(false)
 
   const isLiveActive = (tk: { is_live_support?: boolean; last_reply_at?: number; created_at?: number }) => {
     if (!tk.is_live_support) return false
@@ -86,7 +94,7 @@ export function AdminTicketsPage() {
     return (now - lastTime) <= 600
   }
 
-  const fetchTickets = async () => {
+  const fetchTickets = async (targetPage = page, targetPageSize = pageSize) => {
     try {
       setLoading(true)
       const res = await adminGetAllTickets({
@@ -94,8 +102,8 @@ export function AdminTicketsPage() {
         category: categoryFilter === 'all' ? undefined : categoryFilter,
         priority: priorityFilter === 'all' ? undefined : priorityFilter,
         search: search.trim() || undefined,
-        page: 1,
-        pageSize: 50,
+        page: targetPage,
+        pageSize: targetPageSize,
       })
       if (res.success && res.data) {
         const sorted = (res.data.items || []).slice().sort((a, b) => {
@@ -118,13 +126,20 @@ export function AdminTicketsPage() {
   }
 
   useEffect(() => {
-    void fetchTickets()
-  }, [statusFilter, categoryFilter, priorityFilter])
+    void fetchTickets(page, pageSize)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [statusFilter, categoryFilter, priorityFilter, page, pageSize])
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault()
-    void fetchTickets()
+    if (page === 1) {
+      void fetchTickets(1, pageSize)
+    } else {
+      setPage(1)
+    }
   }
+
+  const totalPages = Math.max(1, Math.ceil(total / pageSize))
 
   const handleStatusChange = async (ticketId: number, newStatus: string) => {
     try {
@@ -144,45 +159,52 @@ export function AdminTicketsPage() {
     }
   }
 
-  const handleDelete = async (ticketId: number) => {
-    if (!window.confirm(t('Are you sure you want to delete this ticket?'))) {
-      return
-    }
-
-    try {
-      const res = await adminDeleteTicket(ticketId)
-      if (res.success) {
-        toast.success(t('Ticket deleted successfully'))
-        setTickets((prev) => prev.filter((tk) => tk.id !== ticketId))
-        setTotal((prev) => Math.max(0, prev - 1))
-      } else {
-        toast.error(res.message || t('Failed to delete ticket'))
-      }
-    } catch {
-      toast.error(t('Failed to delete ticket'))
-    }
+  const handleDelete = (ticketId: number) => {
+    setConfirmAction({ kind: 'delete', id: ticketId })
   }
 
-  const handlePermanentDelete = async (ticketId: number) => {
-    if (
-      !window.confirm(
-        t('This ticket will be deleted from the database permanently. This cannot be undone. Continue?')
-      )
-    ) {
-      return
-    }
+  const handlePermanentDelete = (ticketId: number) => {
+    setConfirmAction({ kind: 'permanent', id: ticketId })
+  }
 
+  const runConfirmedAction = async () => {
+    if (!confirmAction) return
+    setConfirmLoading(true)
     try {
-      const res = await adminPermanentDeleteTicket(ticketId)
+      const res =
+        confirmAction.kind === 'permanent'
+          ? await adminPermanentDeleteTicket(confirmAction.id)
+          : await adminDeleteTicket(confirmAction.id)
       if (res.success) {
-        toast.success(t('The ticket was permanently deleted from the database'))
-        setTickets((prev) => prev.filter((tk) => tk.id !== ticketId))
+        toast.success(
+          confirmAction.kind === 'permanent'
+            ? t('The ticket was permanently deleted from the database')
+            : t('Ticket deleted successfully')
+        )
+        setTickets((prev) => prev.filter((tk) => tk.id !== confirmAction.id))
         setTotal((prev) => Math.max(0, prev - 1))
+        setConfirmAction(null)
+        if (tickets.length <= 1 && page > 1) {
+          setPage((prev) => Math.max(1, prev - 1))
+        } else {
+          void fetchTickets(page, pageSize)
+        }
       } else {
-        toast.error(res.message || t('The delete failed'))
+        toast.error(
+          res.message ||
+            (confirmAction.kind === 'permanent'
+              ? t('The delete failed')
+              : t('Failed to delete ticket'))
+        )
       }
     } catch {
-      toast.error(t('The delete failed'))
+      toast.error(
+        confirmAction.kind === 'permanent'
+          ? t('The delete failed')
+          : t('Failed to delete ticket')
+      )
+    } finally {
+      setConfirmLoading(false)
     }
   }
 
@@ -263,7 +285,10 @@ export function AdminTicketsPage() {
               {/* Status Select */}
               <Select
                 value={statusFilter}
-                onValueChange={(val) => setStatusFilter(val ?? 'all')}
+                onValueChange={(val) => {
+                  setStatusFilter(val ?? 'all')
+                  setPage(1)
+                }}
               >
                 <SelectTrigger className='w-[130px] h-8 text-xs'>
                   <SelectValue placeholder={t('Status')} />
@@ -279,7 +304,10 @@ export function AdminTicketsPage() {
               {/* Category Select */}
               <Select
                 value={categoryFilter}
-                onValueChange={(val) => setCategoryFilter(val ?? 'all')}
+                onValueChange={(val) => {
+                  setCategoryFilter(val ?? 'all')
+                  setPage(1)
+                }}
               >
                 <SelectTrigger className='w-[130px] h-8 text-xs'>
                   <SelectValue placeholder={t('Category')} />
@@ -297,7 +325,10 @@ export function AdminTicketsPage() {
               {/* Priority Select */}
               <Select
                 value={priorityFilter}
-                onValueChange={(val) => setPriorityFilter(val ?? 'all')}
+                onValueChange={(val) => {
+                  setPriorityFilter(val ?? 'all')
+                  setPage(1)
+                }}
               >
                 <SelectTrigger className='w-[120px] h-8 text-xs'>
                   <SelectValue placeholder={t('Priority')} />
@@ -376,17 +407,29 @@ export function AdminTicketsPage() {
                       </div>
                     </TableCell>
                     <TableCell>
-                      <div className='flex flex-col'>
+                      <div className='flex flex-col gap-0.5'>
                         <span className='font-medium text-xs'>{tk.user_name || `User #${tk.user_id}`}</span>
                         {tk.user_email && (
                           <span className='text-[11px] text-muted-foreground truncate max-w-[160px]'>
                             {tk.user_email}
                           </span>
                         )}
-                        {tk.client_ip && (
-                          <span className='text-[10px] font-mono text-muted-foreground/90 mt-0.5'>
-                            IP: {tk.client_ip}
-                          </span>
+                        {tk.oauth_identities && tk.oauth_identities.length > 0 && (
+                          <div className='mt-0.5 flex flex-col gap-0.5'>
+                            {tk.oauth_identities.map((identity) => (
+                              <span
+                                key={`${identity.provider}-${identity.provider_user_id}`}
+                                className='text-[10px] text-muted-foreground'
+                                title={`${identity.provider}: ${identity.provider_user_id}`}
+                              >
+                                {identity.provider}:{' '}
+                                <span className='font-mono'>
+                                  {identity.provider_user_id}
+                                </span>
+                                {identity.username ? ` (${identity.username})` : ''}
+                              </span>
+                            ))}
+                          </div>
                         )}
                       </div>
                     </TableCell>
@@ -478,9 +521,87 @@ export function AdminTicketsPage() {
               </TableBody>
             </Table>
           )}
+
+          {!loading && tickets.length > 0 && (
+            <div className='flex flex-col gap-2 border-t px-4 py-3 text-xs sm:flex-row sm:items-center sm:justify-between'>
+              <span className='text-muted-foreground'>
+                {t('Page {{page}} of {{total}} ({{count}} tickets)', {
+                  page,
+                  total: totalPages,
+                  count: total,
+                })}
+              </span>
+              <div className='flex flex-wrap items-center gap-2'>
+                <Select
+                  value={String(pageSize)}
+                  onValueChange={(value) => {
+                    setPageSize(Number(value))
+                    setPage(1)
+                  }}
+                >
+                  <SelectTrigger className='h-8 w-[110px] text-xs'>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {[10, 20, 50, 100].map((size) => (
+                      <SelectItem key={size} value={String(size)}>
+                        {t('{{count}} per page', { count: size })}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Button
+                  size='sm'
+                  variant='outline'
+                  className='h-8'
+                  disabled={page <= 1}
+                  onClick={() => setPage((prev) => Math.max(1, prev - 1))}
+                >
+                  {t('Previous')}
+                </Button>
+                <Button
+                  size='sm'
+                  variant='outline'
+                  className='h-8'
+                  disabled={page >= totalPages}
+                  onClick={() =>
+                    setPage((prev) => Math.min(totalPages, prev + 1))
+                  }
+                >
+                  {t('Next')}
+                </Button>
+              </div>
+            </div>
+          )}
         </CardContent>
       </Card>
         </div>
+        <ConfirmDialog
+          open={confirmAction !== null}
+          onOpenChange={(open) => {
+            if (!open) setConfirmAction(null)
+          }}
+          title={
+            confirmAction?.kind === 'permanent'
+              ? t('Delete permanently (from the database)')
+              : t('Delete Ticket')
+          }
+          desc={
+            confirmAction?.kind === 'permanent'
+              ? t(
+                  'This ticket will be deleted from the database permanently. This cannot be undone. Continue?'
+                )
+              : t('Are you sure you want to delete this ticket?')
+          }
+          confirmText={
+            confirmAction?.kind === 'permanent'
+              ? t('Delete permanently (from the database)')
+              : t('Delete')
+          }
+          destructive
+          isLoading={confirmLoading}
+          handleConfirm={() => void runConfirmedAction()}
+        />
       </SectionPageLayout.Content>
     </SectionPageLayout>
   )

@@ -37,12 +37,11 @@ import { Button } from '@/components/ui/button'
 import {
   Card,
   CardContent,
-  CardDescription,
   CardHeader,
-  CardTitle,
 } from '@/components/ui/card'
 import { IconBadge } from '@/components/ui/icon-badge'
 import { Skeleton } from '@/components/ui/skeleton'
+import { TitledCard } from '@/components/ui/titled-card'
 import { usePasskeyManagement } from '@/features/auth/passkey'
 import {
   SecureVerificationDialog,
@@ -231,18 +230,17 @@ export function PasskeyCard({ loading: pageLoading }: PasskeyCardProps) {
 
   return (
     <>
-      <Card data-card-hover='false' className='gap-0 overflow-hidden py-0'>
-        <CardHeader className='p-3 sm:p-5'>
-          <CardTitle className='text-lg tracking-tight sm:text-xl'>
-            {t('Passkey Login')}
-          </CardTitle>
-          <CardDescription className='text-xs sm:text-sm'>
-            {t('Use Passkey to sign in without entering your password.')}
-          </CardDescription>
-        </CardHeader>
-
-        <CardContent className='p-3 sm:p-5'>
-          <div className='space-y-6'>
+      <TitledCard
+        title={t('Passkey Login')}
+        description={t(
+          'Use Passkey to sign in without entering your password.'
+        )}
+        icon={<KeyRound />}
+        iconTone='info'
+        disableHoverEffect
+        contentClassName='p-3 sm:p-5'
+      >
+        <div className='space-y-6'>
             <div className='flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between xl:flex-col 2xl:flex-row'>
               <div className='flex items-start gap-4'>
                 <IconBadge tone='info' size='sm'>
@@ -352,8 +350,7 @@ export function PasskeyCard({ loading: pageLoading }: PasskeyCardProps) {
               </div>
             )}
           </div>
-        </CardContent>
-      </Card>
+      </TitledCard>
 
       <SecureVerificationDialog
         open={verificationOpen}

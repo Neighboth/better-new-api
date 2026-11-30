@@ -21,7 +21,7 @@ import (
 func GetUserDetail(c *gin.Context) {
 	id, err := strconv.Atoi(c.Param("id"))
 	if err != nil || id <= 0 {
-		common.ApiErrorMsg(c, "invalid user id")
+		common.ApiErrorI18n(c, i18n.MsgUserInvalidId)
 		return
 	}
 	myRole := c.GetInt("role")
@@ -106,7 +106,7 @@ func GetUserDetail(c *gin.Context) {
 func GetUserDetailLogs(c *gin.Context) {
 	id, err := strconv.Atoi(c.Param("id"))
 	if err != nil || id <= 0 {
-		common.ApiErrorMsg(c, "invalid user id")
+		common.ApiErrorI18n(c, i18n.MsgUserInvalidId)
 		return
 	}
 	myRole := c.GetInt("role")
@@ -175,7 +175,7 @@ func maskAdminUserToken(t *model.Token) adminMaskedUserToken {
 func GetUserDetailTokens(c *gin.Context) {
 	id, err := strconv.Atoi(c.Param("id"))
 	if err != nil || id <= 0 {
-		common.ApiErrorMsg(c, "invalid user id")
+		common.ApiErrorI18n(c, i18n.MsgUserInvalidId)
 		return
 	}
 	myRole := c.GetInt("role")
@@ -203,7 +203,7 @@ func GetUserDetailTokens(c *gin.Context) {
 func UpdateUserDetailToken(c *gin.Context) {
 	userId, err := strconv.Atoi(c.Param("id"))
 	if err != nil || userId <= 0 {
-		common.ApiErrorMsg(c, "invalid user id")
+		common.ApiErrorI18n(c, i18n.MsgUserInvalidId)
 		return
 	}
 	tokenId, err := strconv.Atoi(c.Param("token_id"))
@@ -279,7 +279,7 @@ func UpdateUserDetailToken(c *gin.Context) {
 func DeleteUserDetailToken(c *gin.Context) {
 	userId, err := strconv.Atoi(c.Param("id"))
 	if err != nil || userId <= 0 {
-		common.ApiErrorMsg(c, "invalid user id")
+		common.ApiErrorI18n(c, i18n.MsgUserInvalidId)
 		return
 	}
 	tokenId, err := strconv.Atoi(c.Param("token_id"))

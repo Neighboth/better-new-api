@@ -266,6 +266,7 @@ func SetApiRouter(router *gin.Engine) {
 				adminRoute.PUT("/:id/tokens/:token_id", middleware.RequirePermission(authz.UserWrite), controller.UpdateUserDetailToken)
 				adminRoute.DELETE("/:id/tokens/:token_id", middleware.RequirePermission(authz.UserWrite), controller.DeleteUserDetailToken)
 				adminRoute.GET("/:id/warnings", middleware.RequirePermission(authz.UserRead), controller.GetUserWarnings)
+				adminRoute.DELETE("/:id/warnings/:warning_id", middleware.RequirePermission(authz.UserWrite), controller.DeleteUserWarning)
 				adminRoute.POST("/:id/ban", middleware.RequirePermission(authz.UserWrite), controller.BanUser)
 				adminRoute.POST("/:id/unban", middleware.RequirePermission(authz.UserWrite), controller.UnbanUser)
 				adminRoute.POST("/:id/suspend", middleware.RequirePermission(authz.UserWrite), controller.SuspendUser)
@@ -642,7 +643,6 @@ func SetApiRouter(router *gin.Engine) {
 			vendorRoute.DELETE("/:id", controller.DeleteVendorMeta)
 			vendorRoute.POST("/upload", controller.UploadVendorLogo)
 		}
-
 
 		modelsRoute := apiRouter.Group("/models")
 		modelsRoute.Use(middleware.AdminAuth())

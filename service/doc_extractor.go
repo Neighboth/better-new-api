@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -28,6 +29,11 @@ const (
 	MaxExtractedDocChars       = 48000
 	maxExtractedDocImages      = 6
 	maxSingleExtractedImageLen = 2 * 1024 * 1024 // 2 MB per extracted embedded image
+	// The full PDF reader is exact but slow on large files. Stay under these
+	// bounds so a 7 MB PDF cannot make an upload request appear to hang.
+	maxPDFReaderBytes    = 4 * 1024 * 1024
+	maxPDFReaderPages    = 250
+	maxPDFReaderDuration = 12 * time.Second
 )
 
 // ExtractedDocumentImage holds an image embedded inside an uploaded DOCX/PPTX/XLSX/PDF
@@ -691,19 +697,30 @@ var (
 )
 
 func extractPDFRich(data []byte) (string, []ExtractedDocumentImage, error) {
+	// Extracting embedded images is a linear scan and cheap compared with a
+	// full text parse; do it first so even huge PDFs still produce something.
 	images := extractEmbeddedPDFImages(data)
 
 	// 1. Primary path: full PDF reader with CMap / ToUnicode / CID font decoding.
-	if text := extractPDFWithReader(data); text != "" && !looksLikeGarbledPDFText(text) {
-		return text, images, nil
+	//    The third-party reader is exact but can spend minutes on very large or
+	//    malformed files. Above this threshold fall through to the bounded
+	//    stream scan so an upload never appears to hang and then disappear.
+	if len(data) <= maxPDFReaderBytes {
+		if text := extractPDFWithReader(data); text != "" && !looksLikeGarbledPDFText(text) {
+			return text, images, nil
+		}
 	}
 
 	// 2. Fallback path for minimal or partial PDF byte streams.
 	var chunks []string
+	fallbackDeadline := time.Now().Add(maxPDFReaderDuration)
 	matches := pdfStreamRe.FindAllSubmatch(data, -1)
 	for _, m := range matches {
 		if len(m) < 2 {
 			continue
+		}
+		if time.Now().After(fallbackDeadline) {
+			break
 		}
 		streamBytes := m[1]
 		decoded := streamBytes
@@ -748,8 +765,18 @@ func extractPDFWithReader(data []byte) (extracted string) {
 	if numPages <= 0 {
 		return ""
 	}
+	if numPages > maxPDFReaderPages {
+		numPages = maxPDFReaderPages
+	}
+	deadline := time.Now().Add(maxPDFReaderDuration)
 	var pages []string
 	for p := 1; p <= numPages; p++ {
+		// Cooperative budget: a pathological page must not stall the whole
+		// upload endpoint (the file is still stored in the workspace and the
+		// stream fallback below can recover text).
+		if time.Now().After(deadline) {
+			break
+		}
 		page := reader.Page(p)
 		if page.V.IsNull() {
 			continue

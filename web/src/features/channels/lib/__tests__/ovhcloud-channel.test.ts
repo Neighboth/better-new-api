@@ -44,7 +44,7 @@ describe('OHVCloud (Anon) channel', () => {
     const config = getChannelTypeConfig(CHANNEL_TYPE_OVCLOUD_ANON)
     expect(config.icon).toBe('OvhCloud')
     expect(config.defaultBaseUrl).toBe(
-      'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1'
+      'https://oai.endpoints.kepler.ai.cloud.ovh.net'
     )
   })
 })

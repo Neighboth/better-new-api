@@ -340,6 +340,11 @@ func isUnrecoverableUserTrainingError(err error) bool {
 		"401 client error",
 		"403 client error",
 		"404 client error",
+		"incompatible version of torchao",
+		"requires torchao",
+		"only versions above",
+		"no matching distribution found",
+		"could not find a version that satisfies",
 	}
 	for _, m := range markers {
 		if strings.Contains(low, m) {

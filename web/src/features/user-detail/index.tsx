@@ -27,7 +27,6 @@ import {
   Coins,
   Download,
   Headphones,
-  Loader2,
   MonitorSmartphone,
   RefreshCw,
   ShieldCheck,
@@ -37,7 +36,7 @@ import {
   UsersRound,
   Wallet,
 } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate, useParams } from '@tanstack/react-router'
 import { toast } from 'sonner'
@@ -54,13 +53,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
 import { Separator } from '@/components/ui/separator'
 import {
   Table,
@@ -70,11 +62,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { LOG_TYPES, LOG_TYPE_ENUM } from '@/features/usage-logs/constants'
-import {
-  UserGovernanceActionDialog,
-  type GovernanceActionMode,
-} from '@/features/users/components/user-governance-dialogs'
+import { UserGovernanceActionDialog, type GovernanceActionMode } from '@/features/users/components/user-governance-dialogs'
 import { USER_ROLE, USER_ROLES, USER_STATUS } from '@/features/users/constants'
 import { api } from '@/lib/api'
 import { formatCurrencyFromUSD } from '@/lib/currency'
@@ -87,16 +75,14 @@ import { cn } from '@/lib/utils'
 
 import {
   getUserDetail,
-  getUserDetailLogs,
   type UserDetailFineTuningJob,
   type UserDetailPayload,
   type UserDetailResponse,
+  type UserDetailWarning,
 } from './api'
 import { UserApiKeysCard } from './components/user-api-keys-card'
+import { UserUsageLogsCard } from './components/user-usage-logs-card'
 
-const LOG_TYPE_LABEL: Record<number, string> = Object.fromEntries(
-  LOG_TYPES.map((entry) => [entry.value, entry.label])
-)
 
 function DetailRow(props: { label: string; value: React.ReactNode; mono?: boolean }) {
   return (
@@ -134,8 +120,16 @@ export function UserDetail() {
   const [ftDeleteTarget, setFtDeleteTarget] =
     useState<UserDetailFineTuningJob | null>(null)
   const [govMode, setGovMode] = useState<GovernanceActionMode>(null)
-  const [logsPage, setLogsPage] = useState(1)
-  const [logsPageSize, setLogsPageSize] = useState(15)
+  const [warningToDelete, setWarningToDelete] =
+    useState<UserDetailWarning | null>(null)
+
+  // A stale/guest link such as /users/0 must not render an empty detail page
+  // (or fire admin requests with an invalid id). Return to the user list.
+  useEffect(() => {
+    if (!Number.isFinite(userId) || userId <= 0) {
+      void navigate({ to: '/users', replace: true })
+    }
+  }, [userId, navigate])
 
   const { data, isLoading, isError, refetch, isFetching } = useQuery({
     queryKey: ['user-detail', userId],
@@ -148,19 +142,6 @@ export function UserDetail() {
     },
     enabled: Number.isFinite(userId) && userId > 0,
     staleTime: 15_000,
-  })
-
-  const logsPageQuery = useQuery({
-    queryKey: ['user-detail-logs', userId, logsPage, logsPageSize],
-    queryFn: async () => {
-      const res = await getUserDetailLogs(userId, logsPage, logsPageSize)
-      if (!res.success || !res.data) {
-        return { items: [], total: 0, page: logsPage, page_size: logsPageSize }
-      }
-      return res.data
-    },
-    enabled: Number.isFinite(userId) && userId > 0,
-    staleTime: 10_000,
   })
 
   const handleLiftRestriction = async (kind: 'unban' | 'unsuspend') => {
@@ -212,6 +193,23 @@ export function UserDetail() {
     },
   })
 
+  const deleteWarningMutation = useMutation({
+    mutationFn: async (warningId: number) => {
+      const res = await api.delete(`/api/user/${userId}/warnings/${warningId}`)
+      if (!res.data?.success) {
+        throw new Error(res.data?.message || t('Failed to delete warning'))
+      }
+    },
+    onSuccess: () => {
+      toast.success(t('Warning deleted'))
+      setWarningToDelete(null)
+      void refetch()
+    },
+    onError: (err: Error) => {
+      toast.error(err.message || t('Failed to delete warning'))
+    },
+  })
+
   const handleDownloadFtModel = async (jobId: string) => {
     try {
       const res = await api.get(`/api/user/fine_tuning/jobs/${jobId}/download`, {
@@ -259,6 +257,10 @@ export function UserDetail() {
   const requestsBalance = user.requests_balance
   const tokensBalance = user.tokens_balance
   const fineTuningJobs = data.fine_tuning_jobs ?? []
+  const lastKnownIp =
+    (data.recent_logs ?? []).find((log) => log.ip)?.ip ||
+    data.active_sessions.find((session) => session.ip)?.ip ||
+    '-'
 
   return (
     <div className='flex h-full min-h-0 w-full flex-col overflow-y-auto overscroll-contain'>
@@ -409,6 +411,10 @@ export function UserDetail() {
                 <DetailRow label={t('Username')} value={<span className='font-mono'>{user.username}</span>} />
                 <DetailRow label={t('Display name')} value={user.display_name || '-'} />
                 <DetailRow label={t('Email')} value={user.email || '-'} />
+                <DetailRow
+                  label={t('IP address')}
+                  value={<span className='font-mono'>{lastKnownIp}</span>}
+                />
                 <DetailRow label={t('Group')} value={<span className='font-mono'>{user.group || 'default'}</span>} />
                 <DetailRow
                   label={t('Role')}
@@ -871,9 +877,21 @@ export function UserDetail() {
                           {t('Issued by')} {w.admin_name || `#${w.admin_id}`}
                         </div>
                       </div>
-                      <span className='text-muted-foreground shrink-0 font-mono text-[11px]'>
-                        {formatTimestamp(w.created_at)}
-                      </span>
+                      <div className='flex shrink-0 items-center gap-2'>
+                        <span className='text-muted-foreground font-mono text-[11px]'>
+                          {formatTimestamp(w.created_at)}
+                        </span>
+                        <Button
+                          type='button'
+                          variant='ghost'
+                          size='icon'
+                          className='h-7 w-7 text-muted-foreground hover:text-destructive'
+                          title={t('Delete warning')}
+                          onClick={() => setWarningToDelete(w)}
+                        >
+                          <Trash2 className='h-3.5 w-3.5' />
+                        </Button>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -882,122 +900,8 @@ export function UserDetail() {
           </Card>
         )}
 
-        {/* Paginated usage logs */}
-        <Card>
-          <CardHeader className='flex flex-col gap-2 pb-3 sm:flex-row sm:items-center sm:justify-between'>
-            <CardTitle className='text-sm'>
-              {t('Usage Logs')}
-            </CardTitle>
-            <div className='flex items-center gap-2'>
-              <span className='text-muted-foreground text-xs tabular-nums'>
-                {t('Total {{total}} records', {
-                  total: logsPageQuery.data?.total ?? data.recent_logs_total,
-                })}
-              </span>
-              <Select
-                value={String(logsPageSize)}
-                onValueChange={(v) => {
-                  const nextSize = Number(v) || 15
-                  setLogsPageSize(nextSize)
-                  setLogsPage(1)
-                }}
-              >
-                <SelectTrigger className='h-7 w-24 text-xs'>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value='15'>15 / {t('page')}</SelectItem>
-                  <SelectItem value='25'>25 / {t('page')}</SelectItem>
-                  <SelectItem value='50'>50 / {t('page')}</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-          </CardHeader>
-          <CardContent className='space-y-3 pt-0'>
-            {logsPageQuery.isLoading ? (
-              <div className='flex justify-center py-6'>
-                <Loader2 className='text-muted-foreground h-5 w-5 animate-spin' />
-              </div>
-            ) : (logsPageQuery.data?.items ?? data.recent_logs).length === 0 ? (
-              <p className='text-muted-foreground text-sm'>{t('No usage logs yet.')}</p>
-            ) : (
-              <>
-                <div className='overflow-x-auto'>
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>{t('Time')}</TableHead>
-                        <TableHead>{t('Type')}</TableHead>
-                        <TableHead>{t('Model')}</TableHead>
-                        <TableHead>{t('Channel')}</TableHead>
-                        <TableHead className='text-right'>{t('Quota')}</TableHead>
-                        <TableHead className='text-right'>{t('Tokens')}</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {(logsPageQuery.data?.items ?? data.recent_logs).map((log) => (
-                        <TableRow key={log.id}>
-                          <TableCell className='text-xs whitespace-nowrap'>
-                            {formatTimestamp(log.created_at)}
-                          </TableCell>
-                          <TableCell>
-                            <Badge variant='outline' className='text-[10px]'>
-                              {LOG_TYPE_LABEL[log.type] ?? LOG_TYPE_ENUM.UNKNOWN}
-                            </Badge>
-                          </TableCell>
-                          <TableCell className='max-w-[180px] truncate font-mono text-xs' title={log.model_name}>
-                            {log.model_name || '-'}
-                          </TableCell>
-                          <TableCell className='max-w-[140px] truncate font-mono text-xs'>
-                            {log.channel_name || log.token_name || '-'}
-                          </TableCell>
-                          <TableCell className='text-right font-mono text-xs'>
-                            {formatQuota(log.quota)}
-                          </TableCell>
-                          <TableCell className='text-right font-mono text-xs'>
-                            {(log.prompt_tokens ?? 0) + (log.completion_tokens ?? 0)}
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </div>
-                {(() => {
-                  const total = logsPageQuery.data?.total ?? data.recent_logs_total
-                  const totalPages = Math.max(1, Math.ceil(total / logsPageSize))
-                  return (
-                    <div className='flex items-center justify-between pt-1 text-xs'>
-                      <span className='text-muted-foreground'>
-                        {t('Page {{page}} of {{total}}', {
-                          page: logsPage,
-                          total: totalPages,
-                        })}
-                      </span>
-                      <div className='flex items-center gap-2'>
-                        <Button
-                          size='sm'
-                          variant='outline'
-                          disabled={logsPage <= 1 || logsPageQuery.isFetching}
-                          onClick={() => setLogsPage((p) => Math.max(1, p - 1))}
-                        >
-                          {t('Previous')}
-                        </Button>
-                        <Button
-                          size='sm'
-                          variant='outline'
-                          disabled={logsPage >= totalPages || logsPageQuery.isFetching}
-                          onClick={() => setLogsPage((p) => Math.min(totalPages, p + 1))}
-                        >
-                          {t('Next')}
-                        </Button>
-                      </div>
-                    </div>
-                  )
-                })()}
-              </>
-            )}
-          </CardContent>
-        </Card>
+        {/* Usage logs: same columns, same detail popup as the usage-logs page */}
+        <UserUsageLogsCard userId={user.id} totalHint={data.recent_logs_total} />
 
         <UserApiKeysCard userId={user.id} />
       </div>
@@ -1043,6 +947,25 @@ export function UserDetail() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <ConfirmDialog
+        open={Boolean(warningToDelete)}
+        onOpenChange={(open) => {
+          if (!open) setWarningToDelete(null)
+        }}
+        title={t('Delete warning?')}
+        desc={t(
+          'This warning will be permanently removed from the account and the warning counter will be recalculated. Continue?'
+        )}
+        destructive
+        isLoading={deleteWarningMutation.isPending}
+        handleConfirm={() => {
+          if (warningToDelete) {
+            deleteWarningMutation.mutate(warningToDelete.id)
+          }
+        }}
+        confirmText={t('Delete')}
+      />
 
       {/* Delete Fine-Tuned Model Confirm Dialog */}
       <ConfirmDialog

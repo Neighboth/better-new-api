@@ -71,7 +71,7 @@ export function GlobalWarningDialog() {
 
   const [understood, setUnderstood] = useState(false)
 
-  const enabled = Boolean(user && accessToken && user.status === 1)
+  const enabled = Boolean(user && accessToken)
 
   const { data } = useQuery({
     queryKey: ['self-warnings', user?.id ?? 0],

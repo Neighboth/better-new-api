@@ -21,6 +21,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Dialog } from '@/components/dialog'
+import { ConfigDrawer } from '@/components/config-drawer'
 import { LanguageSwitcher } from '@/components/language-switcher'
 import { CurrencySwitcher } from '@/components/currency-switcher'
 import { NotificationPopover } from '@/components/notification-popover'
@@ -59,6 +60,7 @@ export interface PublicHeaderProps {
   showNavigation?: boolean
   showAuthButtons?: boolean
   showNotifications?: boolean
+  showConfigDrawer?: boolean
   className?: string
 }
 
@@ -72,6 +74,7 @@ export function PublicHeader(props: PublicHeaderProps) {
     homeUrl = '/',
     showAuthButtons = true,
     showNotifications = true,
+    showConfigDrawer = true,
   } = props
 
   const { t } = useTranslation()
@@ -275,6 +278,7 @@ export function PublicHeader(props: PublicHeaderProps) {
                 <CurrencySwitcher />
                 {showLanguageSwitcher && <LanguageSwitcher />}
                 {showThemeSwitch && <ThemeSwitch />}
+                {showConfigDrawer && <ConfigDrawer />}
                 {showNotifications && (
                   <NotificationPopover
                     open={notifications.popoverOpen}
@@ -324,6 +328,7 @@ export function PublicHeader(props: PublicHeaderProps) {
                 />
               )}
               {showThemeSwitch && <ThemeSwitch />}
+              {showConfigDrawer && <ConfigDrawer />}
               {showAuthButtons && !loading && isAuthenticated && (
                 <ProfileDropdown />
               )}

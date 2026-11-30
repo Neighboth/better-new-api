@@ -25,14 +25,7 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
-import {
-  Card,
-  CardAction,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card'
+import { TitledCard } from '@/components/ui/titled-card'
 import {
   Empty,
   EmptyDescription,
@@ -171,31 +164,31 @@ export function LoginSessionsCard() {
 
   return (
     <>
-      <Card data-card-hover='false'>
-        <CardHeader>
-          <CardTitle>{t('Login sessions')}</CardTitle>
-          <CardDescription>
-            {t('Review and sign out devices currently using your account.')}
-          </CardDescription>
-          <CardAction>
-            <Button
-              type='button'
-              variant='outline'
-              size='sm'
-              disabled={!hasOtherSessions || revokeOthersMutation.isPending}
-              onClick={() => setConfirmOthers(true)}
-            >
-              <HugeiconsIcon
-                icon={Logout01Icon}
-                data-icon='inline-start'
-                strokeWidth={2}
-              />
-              {t('Sign out other sessions')}
-            </Button>
-          </CardAction>
-        </CardHeader>
-        <CardContent>{sessionsContent}</CardContent>
-      </Card>
+      <TitledCard
+        title={t('Login sessions')}
+        description={t('Review and sign out devices currently using your account.')}
+        icon={<HugeiconsIcon icon={SmartPhone01Icon} strokeWidth={2} />}
+        iconTone='info'
+        disableHoverEffect
+        action={
+          <Button
+            type='button'
+            variant='outline'
+            size='sm'
+            disabled={!hasOtherSessions || revokeOthersMutation.isPending}
+            onClick={() => setConfirmOthers(true)}
+          >
+            <HugeiconsIcon
+              icon={Logout01Icon}
+              data-icon='inline-start'
+              strokeWidth={2}
+            />
+            {t('Sign out other sessions')}
+          </Button>
+        }
+      >
+        {sessionsContent}
+      </TitledCard>
 
       <LoginSessionDialogs
         revokeTarget={revokeTarget}

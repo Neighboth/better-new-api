@@ -56,8 +56,10 @@ func RecordOnlinePresence(identityKey string) {
 	}
 }
 
-// CountActiveOnlineUsers returns the exact number of unique online accounts and
-// visitors whose heartbeat occurred within the active TTL window.
+// CountActiveOnlineUsers returns the exact number of unique online accounts
+// whose heartbeat occurred within the active TTL window. Guest visitors are
+// tracked for the live visitor counter, but they are not accounts, so they are
+// excluded here to keep the KPI consistent with the online-user list.
 func CountActiveOnlineUsers() int64 {
 	now := time.Now().Unix()
 	cutoff := now - onlinePresenceTTLSeconds
@@ -66,19 +68,33 @@ func CountActiveOnlineUsers() int64 {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		_ = common.RDB.ZRemRangeByScore(ctx, onlinePresenceRedisKey, "-inf", fmt.Sprintf("(%d", cutoff)).Err()
-		if cnt, err := common.RDB.ZCard(ctx, onlinePresenceRedisKey).Result(); err == nil {
-			return cnt
+		if zs, err := common.RDB.ZRangeByScore(ctx, onlinePresenceRedisKey, &redis.ZRangeBy{
+			Min: fmt.Sprintf("(%d", cutoff),
+			Max: "+inf",
+		}).Result(); err == nil {
+			var count int64
+			for _, key := range zs {
+				if entry := parseOnlineIdentityKey(key, 0); !entry.IsGuest && entry.UserID > 0 {
+					count++
+				}
+			}
+			return count
 		}
 	}
 
 	onlinePresenceMu.Lock()
 	defer onlinePresenceMu.Unlock()
+	var count int64
 	for k, ts := range onlinePresenceStore {
 		if ts < cutoff {
 			delete(onlinePresenceStore, k)
+			continue
+		}
+		if entry := parseOnlineIdentityKey(k, ts); !entry.IsGuest && entry.UserID > 0 {
+			count++
 		}
 	}
-	return int64(len(onlinePresenceStore))
+	return count
 }
 
 type ActiveOnlineEntry struct {

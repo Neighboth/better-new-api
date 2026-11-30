@@ -37,7 +37,7 @@ import {
   getGoogleAnalyticsReport,
   getGoogleSearchConsoleReport,
 } from '../api'
-import { SITE_STATS_KPI_GRID_CLASS, SiteStatCard } from './stat-card'
+import { SITE_STATS_KPI_GRID_CLASS, SiteStatCard, SiteStatCardSkeletons } from './stat-card'
 
 export function GoogleAnalyticsConsoleCard({
   section = 'all',
@@ -68,6 +68,7 @@ export function GoogleAnalyticsConsoleCard({
   const isConfigured = gaQuery.data?.configured || gscQuery.data?.configured
 
   if (gaQuery.isLoading && gscQuery.isLoading) {
+    if (section === 'kpis') return <SiteStatCardSkeletons count={10} />
     if (section !== 'all') return null
     return (
       <div className={SITE_STATS_KPI_GRID_CLASS}>

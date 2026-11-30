@@ -62,7 +62,7 @@ func sendGovernanceEmailAsync(user *model.User, templateType string, vars map[st
 func loadGovernableTargetUser(c *gin.Context) (*model.User, bool) {
 	id, err := strconv.Atoi(c.Param("id"))
 	if err != nil || id <= 0 {
-		common.ApiErrorMsg(c, "invalid user id")
+		common.ApiErrorI18n(c, i18n.MsgUserInvalidId)
 		return nil, false
 	}
 	myRole := c.GetInt("role")
@@ -264,6 +264,25 @@ func GetUserWarnings(c *gin.Context) {
 	pageInfo.SetTotal(int(total))
 	pageInfo.SetItems(items)
 	common.ApiSuccess(c, pageInfo)
+}
+
+func DeleteUserWarning(c *gin.Context) {
+	user, ok := loadGovernableTargetUser(c)
+	if !ok {
+		return
+	}
+	warningId, err := strconv.Atoi(c.Param("warning_id"))
+	if err != nil || warningId <= 0 {
+		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+		return
+	}
+	remaining, err := model.DeleteUserWarning(user.Id, warningId)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	model.RecordLog(user.Id, model.LogTypeManage, fmt.Sprintf("Admin deleted user warning #%d", warningId))
+	common.ApiSuccess(c, gin.H{"id": warningId, "warning_count": remaining})
 }
 
 func GetSelfWarnings(c *gin.Context) {
