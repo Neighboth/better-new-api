@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -131,7 +133,29 @@ func VideoProxy(c *gin.Context) {
 		return
 	}
 
+	videoModelName := strings.TrimSpace(task.Properties.OriginModelName)
+	if videoModelName == "" {
+		videoModelName = strings.TrimSpace(task.Properties.UpstreamModelName)
+	}
+	needsWatermark := service.ShouldApplyVideoWatermark(userID, videoModelName)
+	wmCachePath := ""
+	if needsWatermark {
+		wmCachePath = service.WatermarkedProxyCachePath(taskID)
+		if fi, statErr := os.Stat(wmCachePath); statErr == nil && fi.Size() > 0 {
+			c.Header("Cache-Control", "public, max-age=86400")
+			http.ServeFile(c.Writer, c.Request, wmCachePath)
+			return
+		}
+	}
+
 	if strings.HasPrefix(videoURL, "data:") {
+		if needsWatermark && wmCachePath != "" {
+			if rawBytes, err := decodeVideoDataURLBytes(videoURL); err == nil && len(rawBytes) > 0 {
+				if serveWatermarkedBytes(c, wmCachePath, rawBytes, userID, videoModelName) {
+					return
+				}
+			}
+		}
 		if err := writeVideoDataURL(c, videoURL); err != nil {
 			logger.LogError(c.Request.Context(), fmt.Sprintf("Failed to decode video data URL for task %s: %s", taskID, err.Error()))
 			videoProxyError(c, http.StatusBadGateway, "server_error", "Failed to fetch video content")
@@ -159,6 +183,12 @@ func VideoProxy(c *gin.Context) {
 		return
 	}
 
+	if needsWatermark && wmCachePath != "" {
+		// Fetch full body without Range so FFmpeg can watermark cleanly, cache it,
+		// and let http.ServeFile satisfy Range requests smoothly.
+		req.Header.Del("Range")
+	}
+
 	resp, err := client.Do(req)
 	if err != nil {
 		logger.LogError(c.Request.Context(), fmt.Sprintf("Failed to fetch video from %s: %s", videoURL, err.Error()))
@@ -172,6 +202,26 @@ func VideoProxy(c *gin.Context) {
 		videoProxyError(c, http.StatusBadGateway, "server_error",
 			fmt.Sprintf("Upstream service returned status %d", resp.StatusCode))
 		return
+	}
+
+	if needsWatermark && wmCachePath != "" {
+		if err := os.MkdirAll(filepath.Dir(wmCachePath), 0o755); err == nil {
+			tmpPath := wmCachePath + ".tmp"
+			if f, createErr := os.Create(tmpPath); createErr == nil {
+				written, copyErr := io.Copy(f, io.LimitReader(resp.Body, 512<<20))
+				_ = f.Close()
+				if copyErr == nil && written > 0 {
+					_ = service.ApplyVideoWatermarkToFile(c.Request.Context(), tmpPath, userID, videoModelName)
+					_ = os.Rename(tmpPath, wmCachePath)
+					if fi, sErr := os.Stat(wmCachePath); sErr == nil && fi.Size() > 0 {
+						c.Header("Cache-Control", "public, max-age=86400")
+						http.ServeFile(c.Writer, c.Request, wmCachePath)
+						return
+					}
+				}
+				_ = os.Remove(tmpPath)
+			}
+		}
 	}
 
 	// Whitelist instead of copying everything upstream sends, so a gateway
@@ -227,4 +277,34 @@ func writeVideoDataURL(c *gin.Context, dataURL string) error {
 	c.Writer.WriteHeader(http.StatusOK)
 	_, err = c.Writer.Write(videoBytes)
 	return err
+}
+
+func decodeVideoDataURLBytes(dataURL string) ([]byte, error) {
+	parts := strings.SplitN(dataURL, ",", 2)
+	if len(parts) != 2 {
+		return nil, fmt.Errorf("invalid data url")
+	}
+	videoBytes, err := base64.StdEncoding.DecodeString(parts[1])
+	if err != nil {
+		videoBytes, err = base64.RawStdEncoding.DecodeString(parts[1])
+	}
+	return videoBytes, err
+}
+
+func serveWatermarkedBytes(c *gin.Context, wmCachePath string, raw []byte, userID int, modelName string) bool {
+	if err := os.MkdirAll(filepath.Dir(wmCachePath), 0o755); err != nil {
+		return false
+	}
+	tmpPath := wmCachePath + ".tmp"
+	if err := os.WriteFile(tmpPath, raw, 0o644); err != nil {
+		return false
+	}
+	_ = service.ApplyVideoWatermarkToFile(c.Request.Context(), tmpPath, userID, modelName)
+	if err := os.Rename(tmpPath, wmCachePath); err != nil {
+		_ = os.Remove(tmpPath)
+		return false
+	}
+	c.Header("Cache-Control", "public, max-age=86400")
+	http.ServeFile(c.Writer, c.Request, wmCachePath)
+	return true
 }

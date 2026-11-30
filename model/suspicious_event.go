@@ -23,6 +23,13 @@ const (
 	SuspiciousEventQuotaHopping        = "quota_exhaustion_hopping"
 	SuspiciousEventPromptSimilarity    = "similar_prompt_pattern"
 	SuspiciousEventCrossIPContinuation = "cross_ip_conversation_hopping"
+	SuspiciousEventDisposableEmail     = "disposable_email_farming"
+	SuspiciousEventReferralAbuse       = "referral_abuse"
+	SuspiciousEventCredentialStuffing  = "credential_stuffing"
+	SuspiciousEventTokenIPSharing      = "token_ip_sharing"
+	SuspiciousEventRapidIPHopping      = "rapid_ip_hopping"
+	SuspiciousEventRedemptionAbuse     = "redemption_abuse"
+	SuspiciousEventErrorBurstProbing   = "error_burst_probing"
 
 	SuspiciousSeverityLow      = "low"
 	SuspiciousSeverityMedium   = "medium"

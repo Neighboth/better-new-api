@@ -172,6 +172,7 @@ const SITE_SECTIONS = [
           AdsEnabled: settings.AdsEnabled,
           AdsMode: settings.AdsMode,
           AdsSurfaces: settings.AdsSurfaces || 'blog',
+          AdsExemptGroups: settings.AdsExemptGroups ?? '',
           AdSenseClientId: settings.AdSenseClientId,
           AdSenseSlotId: settings.AdSenseSlotId,
           CustomAds: settings.CustomAds,

@@ -97,6 +97,13 @@ func IsVideoStorageQuotaExhausted(userID int) bool {
 // returned so the caller keeps the upstream URL instead - generation itself is
 // never blocked.
 func StoreVideoFromURL(ctx context.Context, userID int, taskID string, upstreamURL string, kind string) (string, error) {
+	return StoreVideoFromURLForModel(ctx, userID, taskID, upstreamURL, kind, "")
+}
+
+// StoreVideoFromURLForModel downloads an upstream video, optionally burns in
+// the site watermark (respecting model and user-group exemptions), and stores
+// it under uploads/videos/<uid>/.
+func StoreVideoFromURLForModel(ctx context.Context, userID int, taskID string, upstreamURL string, kind string, modelName string) (string, error) {
 	if userID <= 0 || upstreamURL == "" {
 		return "", errors.New("invalid storage request")
 	}
@@ -156,6 +163,13 @@ func StoreVideoFromURL(ctx context.Context, userID int, taskID string, upstreamU
 			return "", fmt.Errorf("video exceeds the maximum asset size of %d bytes", maxBytes)
 		}
 		return "", fmt.Errorf("empty video download")
+	}
+	if kind == "video" {
+		if wmErr := ApplyVideoWatermarkToFile(ctx, dstPath, userID, modelName); wmErr == nil {
+			if fi, statErr := os.Stat(dstPath); statErr == nil && fi.Size() > 0 {
+				written = fi.Size()
+			}
+		}
 	}
 	now := time.Now().Unix()
 	ret := operation_setting.VideoRetentionDays()

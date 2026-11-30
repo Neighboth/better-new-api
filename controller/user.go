@@ -69,6 +69,7 @@ func Login(c *gin.Context) {
 		case errors.Is(err, model.ErrUserEmptyCredentials):
 			common.ApiErrorI18n(c, i18n.MsgInvalidParams)
 		default:
+			go model.ObserveFailedLoginForAbuse(username, c.ClientIP())
 			common.ApiErrorI18n(c, i18n.MsgUserUsernameOrPasswordError)
 		}
 		return
@@ -298,6 +299,7 @@ func Register(c *gin.Context) {
 	}
 	EnforceBannedIPOnNewUser(&insertedUser, c.ClientIP())
 	go model.RecordUserIPAndDetect(insertedUser.Id, insertedUser.Username, c.ClientIP(), c.Request.UserAgent(), "register")
+	go model.ObserveRegistrationForDeepRisk(insertedUser.Id, insertedUser.Username, insertedUser.Email, inviterId, c.ClientIP())
 	// 生成默认令牌
 	if constant.GenerateDefaultToken {
 		key, err := common.GenerateKey()
@@ -1752,6 +1754,7 @@ func TopUp(c *gin.Context) {
 	quota, err := model.Redeem(req.Key, id)
 	if err != nil {
 		// 不向用户暴露兑换失败的细分原因，避免攻击者根据错误类型判断兑换码状态。
+		go model.ObserveRedemptionFailureForAbuse(id, c.GetString("username"), c.ClientIP())
 		common.ApiErrorI18n(c, i18n.MsgRedeemFailed)
 		logger.LogError(c, fmt.Sprintf("failed to redeem key %s for user %d: %s", req.Key, id, err.Error()))
 		return

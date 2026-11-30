@@ -14,6 +14,7 @@ import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { fetchPopupAds, trackConsoleAdImpression } from '../api'
 import { resolveAdImage } from '../lib/ad-image'
@@ -31,14 +32,21 @@ import {
  */
 export function PopupAd() {
   const { t, i18n } = useTranslation()
+  const userId = useAuthStore((s) => s.auth.user?.id ?? 0)
+  const userGroup = useAuthStore((s) => s.auth.user?.group ?? '')
   const { data } = useQuery({
-    queryKey: ['popup-ads'],
+    queryKey: ['popup-ads', userId, userGroup],
     queryFn: fetchPopupAds,
     staleTime: 60_000,
   })
 
   const decided = useRef(false)
   const [ad, setAd] = useState<ReturnType<typeof pickPopupAd>>(null)
+
+  useEffect(() => {
+    decided.current = false
+    setAd(null)
+  }, [userId, userGroup])
 
   const close = () => {
     writePopupAdDismissed()

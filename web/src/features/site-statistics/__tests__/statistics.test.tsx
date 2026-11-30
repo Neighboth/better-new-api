@@ -20,6 +20,12 @@ vi.mock('../api', () => ({
 // The Clarity/GA4/proxy-pool cards were added to the page after this suite was
 // written; mock them so the statistics tests stay focused on the statistics
 // behavior rather than on the analytics integrations.
+vi.mock('../components/fine-tuning-stats-card', () => ({
+  FineTuningStatsCard: () => null,
+}))
+vi.mock('../components/utm-ranking-card', () => ({
+  UtmRankingCard: () => null,
+}))
 vi.mock('../components/proxy-pool-stats-card', () => ({
   ProxyPoolStatsCard: () => null,
 }))
@@ -153,7 +159,8 @@ describe('statistics', () => {
     await waitFor(() =>
       expect(screen.queryByRole('status')).not.toBeInTheDocument()
     )
-    expect(screen.getAllByText('Traffic Over Time')).toHaveLength(7)
+    expect(screen.getAllByText('Traffic Over Time')).toHaveLength(8)
+    expect(screen.getAllByText('Video Generations').length).toBeGreaterThanOrEqual(1)
     expect(screen.getByText('BYOG Device Types')).toBeInTheDocument()
     expect(screen.getByText('BYOG Countries')).toBeInTheDocument()
     const controls = screen.getAllByRole('combobox')

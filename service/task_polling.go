@@ -591,7 +591,11 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 			// on purpose: the client imports the video into the browser's
 			// IndexedDB instead, so generation is never blocked by the quota.
 			storeCtx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-			storedURL, storeErr := StoreVideoFromURL(storeCtx, task.UserId, task.GetUpstreamTaskID(), taskResult.Url, "video")
+			videoModelName := strings.TrimSpace(task.Properties.OriginModelName)
+			if videoModelName == "" {
+				videoModelName = strings.TrimSpace(task.Properties.UpstreamModelName)
+			}
+			storedURL, storeErr := StoreVideoFromURLForModel(storeCtx, task.UserId, task.GetUpstreamTaskID(), taskResult.Url, "video", videoModelName)
 			cancel()
 			if errors.Is(storeErr, ErrVideoStorageQuotaExceeded) {
 				logger.LogInfo(ctx, fmt.Sprintf("task %s: user over video storage quota, keeping upstream URL for IndexedDB import", task.TaskID))

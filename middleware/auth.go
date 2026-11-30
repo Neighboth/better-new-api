@@ -46,7 +46,7 @@ func validUserInfo(username string, role int) bool {
 func isAllowedPathForRestrictedUser(c *gin.Context) bool {
 	path := c.Request.URL.Path
 	switch path {
-	case "/api/user/self", "/api/user/logout", "/api/user/auth/refresh", "/api/user/heartbeat", "/api/ticket/config":
+	case "/api/user/self", "/api/user/logout", "/api/user/auth/logout", "/api/user/auth/refresh", "/api/user/heartbeat", "/api/user/self/warnings", "/api/ticket/config":
 		return true
 	}
 	if strings.HasPrefix(path, "/api/ticket") && operation_setting.IsTicketEnabled() {

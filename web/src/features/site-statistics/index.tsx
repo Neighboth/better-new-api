@@ -31,6 +31,7 @@ import {
   Ticket,
   UserPlus,
   Users,
+  Video,
   Zap,
 } from 'lucide-react'
 import {
@@ -120,6 +121,7 @@ import { ClarityStatsCard } from './components/clarity-stats-card'
 import { FineTuningStatsCard } from './components/fine-tuning-stats-card'
 import { GoogleAnalyticsConsoleCard } from './components/google-analytics-console-card'
 import { ProxyPoolStatsCard } from './components/proxy-pool-stats-card'
+import { UtmRankingCard } from './components/utm-ranking-card'
 import {
   SITE_STATS_KPI_GRID_CLASS,
   SiteStatCard as StatCard,
@@ -531,6 +533,7 @@ export function SiteStatistics() {
       unique_users: point.unique_users,
       errors: point.errors,
       registrations: point.registrations,
+      videos: point.videos ?? 0,
       prompt_tokens: point.prompt_tokens,
       completion_tokens: point.completion_tokens,
       byog_requests: point.byog_requests,
@@ -900,129 +903,142 @@ export function SiteStatistics() {
             }
             aria-busy={loading}
           >
-            {/* Summary of the range */}
-            {summary ? (
+            {/* Unified KPI cards (core, video, global, fine-tuning, proxy pool, clarity, GA/GSC) */}
+            {(summary || counters) ? (
               <div className={SITE_STATS_KPI_GRID_CLASS}>
-                <StatCard
-                  icon={
-                    <span className='relative flex size-2.5'>
-                      <span className='absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75' />
-                      <span className='relative inline-flex size-2.5 rounded-full bg-emerald-500' />
-                    </span>
-                  }
-                  label={t('Active Online Users')}
-                  value={formatNumber(counters?.active_online_users ?? 0)}
-                  description={t('Click to view online users')}
-                  onClick={() => {
-                    setOnlinePage(1)
-                    setOnlineModalOpen(true)
-                  }}
-                />
-                <StatCard
-                  icon={<Activity className='size-4 text-blue-500' />}
-                  label={t('Requests')}
-                  value={formatNumber(summary.requests)}
-                  description={`${t('Avg. Response')}: ${formatUseTime(summary.avg_use_time_seconds)}`}
-                />
-                <StatCard
-                  icon={<Users className='size-4 text-indigo-500' />}
-                  label={t('Unique Users')}
-                  value={formatNumber(summary.unique_users)}
-                />
-                <StatCard
-                  icon={<Zap className='size-4 text-amber-500' />}
-                  label={t('Tokens')}
-                  value={formatTokens(summary.tokens)}
-                />
-                <StatCard
-                  icon={<Zap className='size-4 text-amber-500' />}
-                  label={t('Prompt Tokens')}
-                  value={formatTokens(summary.prompt_tokens)}
-                />
-                <StatCard
-                  icon={<Zap className='size-4 text-violet-500' />}
-                  label={t('Completion Tokens')}
-                  value={formatTokens(summary.completion_tokens)}
-                />
-                <StatCard
-                  icon={<Coins className='size-4 text-yellow-500' />}
-                  label={t('Quota Used')}
-                  value={formatQuota(summary.quota)}
-                />
-                <StatCard
-                  icon={<Radio className='size-4 text-emerald-500' />}
-                  label={t('BYOG Requests')}
-                  value={formatNumber(summary.byog_requests)}
-                />
-                <StatCard
-                  icon={<Server className='size-4 text-cyan-500' />}
-                  label={t('Upstream Requests')}
-                  value={formatNumber(summary.upstream_requests)}
-                />
-                <StatCard
-                  icon={<AlertTriangle className='size-4 text-red-500' />}
-                  label={t('Errors')}
-                  value={formatNumber(summary.errors)}
-                />
-                <StatCard
-                  icon={<LogIn className='size-4 text-sky-500' />}
-                  label={t('Logins')}
-                  value={formatNumber(summary.logins)}
-                />
-                <StatCard
-                  icon={<UserPlus className='size-4 text-violet-500' />}
-                  label={t('Registrations')}
-                  value={formatNumber(summary.registrations)}
-                />
-                <StatCard
-                  icon={<Globe className='size-4 text-teal-500' />}
-                  label={t('BYOG Nodes Online')}
-                  value={
-                    counters
-                      ? `${formatNumber(counters.byog_nodes_online)} / ${formatNumber(counters.byog_nodes_total)}`
-                      : '-'
-                  }
-                />
+                {summary ? (
+                  <>
+                    <StatCard
+                      icon={
+                        <span className='relative flex size-2.5'>
+                          <span className='absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75' />
+                          <span className='relative inline-flex size-2.5 rounded-full bg-emerald-500' />
+                        </span>
+                      }
+                      label={t('Active Online Users')}
+                      value={formatNumber(counters?.active_online_users ?? 0)}
+                      description={t('Click to view online users')}
+                      onClick={() => {
+                        setOnlinePage(1)
+                        setOnlineModalOpen(true)
+                      }}
+                    />
+                    <StatCard
+                      icon={<Activity className='size-4 text-blue-500' />}
+                      label={t('Requests')}
+                      value={formatNumber(summary.requests)}
+                      description={`${t('Avg. Response')}: ${formatUseTime(summary.avg_use_time_seconds)}`}
+                    />
+                    <StatCard
+                      icon={<Users className='size-4 text-indigo-500' />}
+                      label={t('Unique Users')}
+                      value={formatNumber(summary.unique_users)}
+                    />
+                    <StatCard
+                      icon={<Zap className='size-4 text-amber-500' />}
+                      label={t('Tokens')}
+                      value={formatTokens(summary.tokens)}
+                    />
+                    <StatCard
+                      icon={<Zap className='size-4 text-amber-500' />}
+                      label={t('Prompt Tokens')}
+                      value={formatTokens(summary.prompt_tokens)}
+                    />
+                    <StatCard
+                      icon={<Zap className='size-4 text-violet-500' />}
+                      label={t('Completion Tokens')}
+                      value={formatTokens(summary.completion_tokens)}
+                    />
+                    <StatCard
+                      icon={<Coins className='size-4 text-yellow-500' />}
+                      label={t('Quota Used')}
+                      value={formatQuota(summary.quota)}
+                    />
+                    <StatCard
+                      icon={<Video className='size-4 text-pink-500' />}
+                      label={t('Video Generations')}
+                      value={formatNumber(summary.videos ?? 0)}
+                    />
+                    <StatCard
+                      icon={<Radio className='size-4 text-emerald-500' />}
+                      label={t('BYOG Requests')}
+                      value={formatNumber(summary.byog_requests)}
+                    />
+                    <StatCard
+                      icon={<Server className='size-4 text-cyan-500' />}
+                      label={t('Upstream Requests')}
+                      value={formatNumber(summary.upstream_requests)}
+                    />
+                    <StatCard
+                      icon={<AlertTriangle className='size-4 text-red-500' />}
+                      label={t('Errors')}
+                      value={formatNumber(summary.errors)}
+                    />
+                    <StatCard
+                      icon={<LogIn className='size-4 text-sky-500' />}
+                      label={t('Logins')}
+                      value={formatNumber(summary.logins)}
+                    />
+                    <StatCard
+                      icon={<UserPlus className='size-4 text-violet-500' />}
+                      label={t('Registrations')}
+                      value={formatNumber(summary.registrations)}
+                    />
+                    <StatCard
+                      icon={<Globe className='size-4 text-teal-500' />}
+                      label={t('BYOG Nodes Online')}
+                      value={
+                        counters
+                          ? `${formatNumber(counters.byog_nodes_online)} / ${formatNumber(counters.byog_nodes_total)}`
+                          : '-'
+                      }
+                    />
+                  </>
+                ) : null}
+
+                {counters ? (
+                  <>
+                    <StatCard
+                      icon={<Users className='text-muted-foreground size-4' />}
+                      label={t('Total Users')}
+                      value={formatNumber(counters.total_users)}
+                      description={`${t('Active Users')}: ${formatNumber(counters.active_users)}`}
+                    />
+                    <StatCard
+                      icon={<Network className='text-muted-foreground size-4' />}
+                      label={t('Total Channels')}
+                      value={formatNumber(counters.total_channels)}
+                      description={`${t('Active Channels')}: ${formatNumber(counters.active_channels)}`}
+                    />
+                    <StatCard
+                      icon={<KeyRound className='text-muted-foreground size-4' />}
+                      label={t('API Keys')}
+                      value={formatNumber(counters.total_api_tokens)}
+                      description={`${t('Active API Keys')}: ${formatNumber(counters.active_api_tokens)}`}
+                    />
+                    <StatCard
+                      icon={<Ticket className='text-muted-foreground size-4' />}
+                      label={t('Redemption Codes')}
+                      value={formatNumber(counters.total_redemptions)}
+                      description={`${t('Unused Codes')}: ${formatNumber(counters.unused_redemptions)}`}
+                    />
+                    <StatCard
+                      icon={<Globe className='text-muted-foreground size-4' />}
+                      label={t('BYOG Nodes')}
+                      value={formatNumber(counters.byog_nodes_total)}
+                      description={`${t('BYOG Nodes Online')}: ${formatNumber(counters.byog_nodes_online)}`}
+                    />
+                  </>
+                ) : null}
+
+                <FineTuningStatsCard section='kpis' />
+                <ProxyPoolStatsCard section='kpis' />
+                <ClarityStatsCard section='kpis' />
+                <GoogleAnalyticsConsoleCard section='kpis' />
               </div>
             ) : null}
 
-            {/* Global counters */}
-            {counters ? (
-              <div className={SITE_STATS_KPI_GRID_CLASS}>
-                <StatCard
-                  icon={<Users className='text-muted-foreground size-4' />}
-                  label={t('Total Users')}
-                  value={formatNumber(counters.total_users)}
-                  description={`${t('Active Users')}: ${formatNumber(counters.active_users)}`}
-                />
-                <StatCard
-                  icon={<Network className='text-muted-foreground size-4' />}
-                  label={t('Total Channels')}
-                  value={formatNumber(counters.total_channels)}
-                  description={`${t('Active Channels')}: ${formatNumber(counters.active_channels)}`}
-                />
-                <StatCard
-                  icon={<KeyRound className='text-muted-foreground size-4' />}
-                  label={t('API Keys')}
-                  value={formatNumber(counters.total_api_tokens)}
-                  description={`${t('Active API Keys')}: ${formatNumber(counters.active_api_tokens)}`}
-                />
-                <StatCard
-                  icon={<Ticket className='text-muted-foreground size-4' />}
-                  label={t('Redemption Codes')}
-                  value={formatNumber(counters.total_redemptions)}
-                  description={`${t('Unused Codes')}: ${formatNumber(counters.unused_redemptions)}`}
-                />
-                <StatCard
-                  icon={<Globe className='text-muted-foreground size-4' />}
-                  label={t('BYOG Nodes')}
-                  value={formatNumber(counters.byog_nodes_total)}
-                  description={`${t('BYOG Nodes Online')}: ${formatNumber(counters.byog_nodes_online)}`}
-                />
-              </div>
-            ) : null}
-
-            {/* All time series are visible together. */}
+            {/* All time series charts unified together */}
             <div className='grid grid-cols-1 gap-4 xl:grid-cols-2'>
               {[
                 {
@@ -1079,6 +1095,16 @@ export function SiteStatistics() {
                   ],
                 },
                 {
+                  title: t('Video Generations'),
+                  keys: [
+                    {
+                      key: 'videos',
+                      label: t('Video Generations'),
+                      color: '#ec4899',
+                    },
+                  ],
+                },
+                {
                   title: `${t('BYOG Requests')} / ${t('Upstream Requests')}`,
                   keys: [
                     {
@@ -1116,6 +1142,7 @@ export function SiteStatistics() {
                               minTickGap={24}
                             />
                             <YAxis
+                              allowDecimals={chart.title === t('Quota Used')}
                               tickLine={false}
                               axisLine={false}
                               tick={{ fontSize: 11 }}
@@ -1159,6 +1186,8 @@ export function SiteStatistics() {
                   </CardContent>
                 </Card>
               ))}
+              <FineTuningStatsCard section='charts' />
+              <ProxyPoolStatsCard section='charts' />
             </div>
 
             {/* Distributions */}
@@ -1357,9 +1386,10 @@ export function SiteStatistics() {
                   </CardContent>
                 </Card>
               ))}
+              <ClarityStatsCard section='charts' />
             </div>
 
-            {/* Rankings are simultaneously visible. */}
+            {/* All ranking tables unified together */}
             <div className='grid grid-cols-1 gap-4 xl:grid-cols-2'>
               {[
                 { title: t('Users'), rows: userRows, header: t('User') },
@@ -1411,6 +1441,11 @@ export function SiteStatistics() {
                   </CardContent>
                 </Card>
               ))}
+              <UtmRankingCard />
+              <FineTuningStatsCard section='rankings' />
+              <ProxyPoolStatsCard section='rankings' />
+              <ClarityStatsCard section='rankings' />
+              <GoogleAnalyticsConsoleCard section='rankings' />
             </div>
             <Card>
               <CardHeader>
@@ -1498,17 +1533,8 @@ export function SiteStatistics() {
               </CardContent>
             </Card>
 
-            {/* Fine-Tuning Statistics Section */}
-            <FineTuningStatsCard />
-
-            {/* Proxy Pool Usage Section */}
-            <ProxyPoolStatsCard />
-
-            {/* Microsoft Clarity Experience & Friction Section */}
-            <ClarityStatsCard />
-
-            {/* Google Analytics & Search Console Section */}
-            <GoogleAnalyticsConsoleCard />
+            <ClarityStatsCard section='notice' />
+            <GoogleAnalyticsConsoleCard section='notice' />
           </div>
         </div>
       </SectionPageLayout.Content>

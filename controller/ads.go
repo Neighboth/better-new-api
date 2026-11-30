@@ -150,6 +150,50 @@ func getCustomAds() []customAd {
 	return ads
 }
 
+func parseAdsExemptGroups() map[string]bool {
+	raw := strings.TrimSpace(common.OptionMap["AdsExemptGroups"])
+	if raw == "" {
+		return nil
+	}
+	groups := make(map[string]bool)
+	if strings.HasPrefix(raw, "[") {
+		var list []string
+		if err := common.UnmarshalJsonStr(raw, &list); err == nil {
+			for _, g := range list {
+				if trimmed := strings.ToLower(strings.TrimSpace(g)); trimmed != "" {
+					groups[trimmed] = true
+				}
+			}
+			return groups
+		}
+	}
+	for _, part := range strings.Split(raw, ",") {
+		if trimmed := strings.ToLower(strings.TrimSpace(part)); trimmed != "" {
+			groups[trimmed] = true
+		}
+	}
+	return groups
+}
+
+func isCallerExemptFromAds(c *gin.Context) bool {
+	exempt := parseAdsExemptGroups()
+	if len(exempt) == 0 {
+		return false
+	}
+	group := strings.ToLower(strings.TrimSpace(c.GetString("group")))
+	if group == "" {
+		if uid := c.GetInt("id"); uid > 0 {
+			if g, err := model.GetUserGroup(uid, false); err == nil {
+				group = strings.ToLower(strings.TrimSpace(g))
+			}
+		}
+	}
+	if group == "" {
+		return false
+	}
+	return exempt[group]
+}
+
 // GetAdsStatus returns the public ad configuration of a surface.
 //
 // The page names the surface it draws (`blog` or `console`) and receives only
@@ -162,6 +206,22 @@ func GetAdsStatus(c *gin.Context) {
 	case AdSurfaceConsole, AdSurfacePopup:
 	default:
 		surface = AdSurfaceBlog
+	}
+	if isCallerExemptFromAds(c) {
+		c.JSON(http.StatusOK, gin.H{
+			"success": true,
+			"data": gin.H{
+				"enabled":           false,
+				"surface":           surface,
+				"surfaces":          adSurfaces(),
+				"mode":              common.OptionMap["AdsMode"],
+				"adsense_client_id": "",
+				"adsense_slot_id":   "",
+				"custom_ads":        []gin.H{},
+				"exempt":            true,
+			},
+		})
+		return
 	}
 	allowed := surfaceEnabled(surface)
 

@@ -20,6 +20,8 @@ import { useQuery } from '@tanstack/react-query'
 import { useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { useAuthStore } from '@/stores/auth-store'
+
 import { fetchBlogAds, trackAdImpression, type BlogAdsConfig } from '../api'
 import { pickBlogAdSlots, type AdSlot } from '../lib/blog-ads'
 
@@ -35,8 +37,10 @@ const BLOG_AD_BANNER_CLASS =
 
 /** Render blog ad slots: position can be 'top' (first 2) or 'bottom' (last 2). */
 export function BlogAds({ position = 'top' }: { position?: 'top' | 'bottom' }) {
+  const userId = useAuthStore((s) => s.auth.user?.id ?? 0)
+  const userGroup = useAuthStore((s) => s.auth.user?.group ?? '')
   const { data } = useQuery({
-    queryKey: ['blog-ads'],
+    queryKey: ['blog-ads', userId, userGroup],
     queryFn: fetchBlogAds,
     staleTime: 60_000,
   })

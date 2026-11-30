@@ -25,6 +25,7 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import * as z from 'zod'
 
+import { MultiSelect } from '@/components/multi-select'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -91,6 +92,7 @@ const adsSchema = z.object({
   AdsEnabled: z.boolean(),
   AdsMode: z.enum(['adsense', 'custom', 'both']),
   AdsSurfaces: z.string(),
+  AdsExemptGroups: z.string().optional(),
   AdSenseClientId: z.string().optional(),
   AdSenseSlotId: z.string().optional(),
   CustomAds: z.string(),
@@ -228,6 +230,33 @@ export function AdsSection({ defaultValues }: AdsSectionProps) {
     parseCustomAds(defaultValues.CustomAds)
   )
 
+  const groupsQuery = useQuery({
+    queryKey: ['admin-group-list'],
+    queryFn: async () => {
+      const res = await api.get<{ success: boolean; data?: string[] }>('/api/group/')
+      return Array.isArray(res.data?.data) ? res.data.data : []
+    },
+    staleTime: 60_000,
+  })
+  const groupOptions = (groupsQuery.data ?? []).map((g) => ({ value: g, label: g }))
+
+  const parseExemptGroupList = (raw?: string): string[] => {
+    const trimmed = (raw ?? '').trim()
+    if (!trimmed) return []
+    if (trimmed.startsWith('[')) {
+      try {
+        const arr = JSON.parse(trimmed)
+        if (Array.isArray(arr)) return arr.map((v) => String(v).trim()).filter(Boolean)
+      } catch {
+        // fallback to comma split
+      }
+    }
+    return trimmed
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+  }
+
   useEffect(() => {
     form.reset(defaultValues)
     setCustomAds(parseCustomAds(defaultValues.CustomAds))
@@ -359,6 +388,7 @@ export function AdsSection({ defaultValues }: AdsSectionProps) {
       // appears, and every surface is reachable. The stored option is set
       // to all surfaces so an old install behaves the same.
       ['AdsSurfaces', 'blog,console,popup'],
+      ['AdsExemptGroups', data.AdsExemptGroups ?? ''],
       ['AdSenseClientId', data.AdSenseClientId ?? ''],
       ['AdSenseSlotId', data.AdSenseSlotId ?? ''],
       ['CustomAds', customAdsJson],
@@ -463,6 +493,40 @@ export function AdsSection({ defaultValues }: AdsSectionProps) {
           <SettingsPageFormActions
             onSave={form.handleSubmit(onSubmit)}
             isSaving={updateOption.isPending}
+          />
+
+          <FormField
+            control={form.control}
+            name='AdsExemptGroups'
+            render={({ field }) => {
+              const selectedGroups = parseExemptGroupList(field.value)
+              const mergedOptions = [
+                ...groupOptions,
+                ...selectedGroups
+                  .filter((g) => !groupOptions.some((o) => o.value === g))
+                  .map((g) => ({ value: g, label: g })),
+              ]
+              return (
+                <FormItem>
+                  <FormLabel>{t('Ad-Free User Groups')}</FormLabel>
+                  <FormControl>
+                    <MultiSelect
+                      options={mergedOptions}
+                      selected={selectedGroups}
+                      onChange={(next) => field.onChange(next.join(','))}
+                      placeholder={t('Select groups that should never see ads...')}
+                      allowCreate
+                    />
+                  </FormControl>
+                  <FormDescription>
+                    {t(
+                      'Accounts belonging to any selected group will never see blog, in-site, or popup ads.'
+                    )}
+                  </FormDescription>
+                  <FormMessage />
+                </FormItem>
+              )
+            }}
           />
 
           <FormField

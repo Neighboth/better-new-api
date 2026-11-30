@@ -220,6 +220,7 @@ func InitOptionMap() {
 	common.OptionMap["AdsEnabled"] = "false"
 	common.OptionMap["AdsMode"] = "both"
 	common.OptionMap["AdsSurfaces"] = "blog,console,popup"
+	common.OptionMap["AdsExemptGroups"] = ""
 	common.OptionMap["QuotaForNewUser"] = strconv.Itoa(common.QuotaForNewUser)
 	common.OptionMap["QuotaForInviter"] = strconv.Itoa(common.QuotaForInviter)
 	common.OptionMap["QuotaForInvitee"] = strconv.Itoa(common.QuotaForInvitee)

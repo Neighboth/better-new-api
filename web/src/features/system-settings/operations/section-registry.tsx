@@ -218,6 +218,12 @@ const OPERATIONS_SECTIONS = [
           maxVideoAssetBytes: Number(
             settings['video_storage_setting.max_video_asset_bytes'] ?? 536870912
           ),
+          watermarkEnabled: Boolean(
+            settings['video_storage_setting.watermark_enabled'] ?? false
+          ),
+          watermarkConfig: String(
+            settings['video_storage_setting.watermark_config'] ?? ''
+          ),
         }}
       />
     ),

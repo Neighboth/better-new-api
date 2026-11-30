@@ -143,6 +143,8 @@ const defaultOperationsSettings: OperationsSettings = {
   'video_storage_setting.retention_days': 30,
   'video_storage_setting.expiry_warn_days_before': 3,
   'video_storage_setting.max_video_asset_bytes': 536870912,
+  'video_storage_setting.watermark_enabled': false,
+  'video_storage_setting.watermark_config': '',
   // Discord Bot. The bot reads only the discord_bot.* namespace: discord.*
   // belongs to the Discord OAuth login, and sharing keys between the two made
   // the bot switch follow the login switch.

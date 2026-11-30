@@ -68,7 +68,7 @@ func SetApiRouter(router *gin.Engine) {
 		blogRoute := apiRouter.Group("/blog")
 		{
 			blogRoute.GET("/posts", controller.GetBlogPosts)
-			blogRoute.GET("/ads", controller.GetAdsStatus)
+			blogRoute.GET("/ads", middleware.TryUserAuth(), controller.GetAdsStatus)
 			blogRoute.POST("/ads/impressions", controller.TrackAdImpression)
 			blogRoute.GET("/posts/:id", middleware.TryUserAuth(), controller.GetBlogPost)
 			blogUserRoute := blogRoute.Group("/")
@@ -241,6 +241,8 @@ func SetApiRouter(router *gin.Engine) {
 				selfRoute.GET("/oauth/bindings", controller.GetUserOAuthBindings)
 				selfRoute.DELETE("/oauth/bindings/:provider_id", controller.UnbindCustomOAuth)
 				selfRoute.POST("/heartbeat", controller.UserHeartbeat)
+				selfRoute.GET("/warnings", controller.GetSelfWarnings)
+				selfRoute.POST("/warnings/:id/acknowledge", controller.AcknowledgeSelfWarning)
 			}
 
 			adminRoute := userRoute.Group("/")
@@ -618,6 +620,15 @@ func SetApiRouter(router *gin.Engine) {
 			adminTicketTemplatesRoute.POST("/", middleware.RequirePermission(authz.TicketWrite), controller.CreateMyTicketTemplate)
 			adminTicketTemplatesRoute.PUT("/:id", middleware.RequirePermission(authz.TicketWrite), controller.UpdateMyTicketTemplate)
 			adminTicketTemplatesRoute.DELETE("/:id", middleware.RequirePermission(authz.TicketWrite), controller.DeleteMyTicketTemplate)
+		}
+
+		adminVideoRoute := apiRouter.Group("/admin/video")
+		adminVideoRoute.Use(middleware.AdminAuth())
+		{
+			adminVideoRoute.POST("/watermark/logo", controller.UploadVideoWatermarkLogo)
+			adminVideoRoute.POST("/watermark/render", controller.SaveVideoWatermarkRender)
+			adminVideoRoute.GET("/list", controller.AdminListVideos)
+			adminVideoRoute.POST("/delete", controller.AdminDeleteVideo)
 		}
 
 		vendorRoute := apiRouter.Group("/vendors")

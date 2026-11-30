@@ -148,6 +148,8 @@ export type SiteSettings = {
   AdsMode: 'adsense' | 'custom' | 'both'
   /** Surfaces that may carry ads, comma separated (`blog`, `console`). */
   AdsSurfaces: string
+  /** Comma-separated list of user groups that never see ads. */
+  AdsExemptGroups?: string
   CustomAds: string
   GoogleAnalyticsId?: string
   UmamiWebsiteId?: string
@@ -861,6 +863,8 @@ export type OperationsSettings = {
   'video_storage_setting.retention_days'?: number
   'video_storage_setting.expiry_warn_days_before'?: number
   'video_storage_setting.max_video_asset_bytes'?: number
+  'video_storage_setting.watermark_enabled'?: boolean
+  'video_storage_setting.watermark_config'?: string
 }
 
 export type SecuritySettings = {

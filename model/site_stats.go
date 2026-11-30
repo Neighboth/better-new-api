@@ -279,6 +279,39 @@ func GetSiteStatsRegistrationSeries(f SiteStatsFilter, divSeconds int64) ([]Site
 	return rows, err
 }
 
+// GetSiteStatsVideoSeries returns the buckets of completed video generations of
+// the range across Studio, Playground, and API video tasks.
+func GetSiteStatsVideoSeries(f SiteStatsFilter, divSeconds int64) ([]SiteStatsCount, error) {
+	if DB == nil || !DB.Migrator().HasTable(&Task{}) {
+		return nil, nil
+	}
+	expr := bucketExpr("created_at", f.TzOffsetSec, divSeconds)
+	var rows []SiteStatsCount
+	tx := DB.Table("tasks").
+		Select(expr+" AS bucket, COUNT(*) AS count").
+		Where("status = ? AND platform NOT IN ?", TaskStatusSuccess, []string{"suno", "mj"})
+	if f.StartTs > 0 {
+		tx = tx.Where("created_at >= ?", f.StartTs)
+	}
+	if f.EndTs > 0 {
+		tx = tx.Where("created_at < ?", f.EndTs)
+	}
+	if len(f.UserIds) > 0 {
+		tx = tx.Where("user_id IN ?", f.UserIds)
+	}
+	if len(f.ExcludeUserIds) > 0 {
+		tx = tx.Where("user_id NOT IN ?", f.ExcludeUserIds)
+	}
+	if f.ChannelId > 0 {
+		tx = tx.Where("channel_id = ?", f.ChannelId)
+	}
+	if f.Group != "" {
+		tx = tx.Where(commonGroupCol+" = ?", f.Group)
+	}
+	err := tx.Group(expr).Order("bucket ASC").Scan(&rows).Error
+	return rows, err
+}
+
 // GetSiteStatsHourOfDay returns the requests of every hour of the local day,
 // the key is the second of the day cut to the hour.
 func GetSiteStatsHourOfDay(f SiteStatsFilter) ([]SiteStatsCount, error) {

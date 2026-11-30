@@ -17,28 +17,24 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
-import { useNavigate } from '@tanstack/react-router'
-import {
-  AlertTriangle,
-  Ban,
-  Clock,
-  Headphones,
-  LogOut,
-  ShieldAlert,
-} from 'lucide-react'
+import { Link, useNavigate } from '@tanstack/react-router'
+import { Ban, Clock, Headphones, LogOut, ShieldAlert } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { getTicketConfig } from '@/features/tickets/api'
 import { USER_STATUS } from '@/features/users/constants'
+import { useStatus } from '@/hooks/use-status'
 import { api } from '@/lib/api'
 import { formatTimestamp } from '@/lib/format'
 import { useAuthStore } from '@/stores/auth-store'
+import { useSystemConfigStore } from '@/stores/system-config-store'
 
-function formatCountdown(secondsLeft: number, t: (key: string, opts?: any) => string): string {
+function formatCountdown(
+  secondsLeft: number,
+  t: (key: string, opts?: Record<string, unknown>) => string
+): string {
   if (secondsLeft <= 0) return t('Expired (refreshing...)')
   const days = Math.floor(secondsLeft / 86400)
   const hours = Math.floor((secondsLeft % 86400) / 3600)
@@ -49,11 +45,29 @@ function formatCountdown(secondsLeft: number, t: (key: string, opts?: any) => st
   return `${mins}m ${secs}s`
 }
 
+function formatDurationLabel(
+  issuedAt: number,
+  untilTs: number,
+  t: (key: string, opts?: Record<string, unknown>) => string
+): string | null {
+  if (!untilTs || untilTs <= 0) return null
+  const base = issuedAt > 0 && untilTs > issuedAt ? issuedAt : Math.floor(Date.now() / 1000)
+  const diffSec = Math.max(0, untilTs - base)
+  const days = Math.max(1, Math.round(diffSec / 86400))
+  if (diffSec >= 86400) {
+    return t('{{count}} Day(s)', { count: days })
+  }
+  const hours = Math.max(1, Math.round(diffSec / 3600))
+  return t('{{count}} Hour(s)', { count: hours })
+}
+
 export function BannedAccountPage() {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const user = useAuthStore((s) => s.auth.user)
   const resetAuth = useAuthStore((s) => s.auth.reset)
+  const systemName = useSystemConfigStore((s) => s.config.systemName) || 'Platform'
+  const { status } = useStatus()
   const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000))
 
   const { data: ticketConfig } = useQuery({
@@ -62,12 +76,14 @@ export function BannedAccountPage() {
     staleTime: 60_000,
   })
   const ticketsEnabled = Boolean(ticketConfig?.data?.enabled)
+  const hasTerms = Boolean(status?.user_agreement_enabled)
 
   const isBanned = user?.status === USER_STATUS.BANNED
   const isSuspended = user?.status === USER_STATUS.SUSPENDED
   const untilTs = isBanned ? (user?.ban_until ?? 0) : (user?.suspended_until ?? 0)
   const issuedAt = isBanned ? (user?.banned_at ?? 0) : (user?.suspended_at ?? 0)
   const reason = isBanned ? (user?.ban_reason ?? '') : (user?.suspend_reason ?? '')
+  const durationLabel = formatDurationLabel(issuedAt, untilTs, t)
 
   useEffect(() => {
     if (!isBanned && !isSuspended) {
@@ -94,124 +110,171 @@ export function BannedAccountPage() {
     }
   }
 
-  return (
-    <div className='flex h-full min-h-0 w-full flex-col overflow-y-auto bg-gradient-to-b from-red-950/15 via-background to-background p-4 md:p-8'>
-      <div className='mx-auto my-auto w-full max-w-2xl space-y-5'>
-        <Card className='border-red-600/50 bg-card shadow-lg ring-1 ring-red-600/20'>
-          <CardHeader className='border-b border-red-600/25 bg-red-600/10 pb-5'>
-            <div className='flex items-start gap-3.5'>
-              <div className='flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-red-600 text-white shadow-sm'>
-                {isBanned ? <Ban className='h-6 w-6' /> : <ShieldAlert className='h-6 w-6' />}
-              </div>
-              <div className='min-w-0 flex-1 space-y-1'>
-                <div className='flex flex-wrap items-center gap-2'>
-                  <CardTitle className='text-lg text-red-700 dark:text-red-400'>
-                    {isBanned
-                      ? t('Your Account Has Been Banned')
-                      : t('Your Account Is Temporarily Suspended')}
-                  </CardTitle>
-                  <Badge variant='destructive' className='bg-red-600 text-white'>
-                    {isBanned ? t('Banned') : t('Suspended')}
-                  </Badge>
-                </div>
-                <p className='text-muted-foreground text-xs leading-relaxed'>
-                  {isBanned
-                    ? t(
-                        'API keys, model access, and standard dashboard pages are disabled while this ban is active.'
-                      )
-                    : t(
-                        'API access and normal console pages are temporarily paused until your suspension expires or is lifted by an administrator.'
-                      )}
-                </p>
-              </div>
-            </div>
-          </CardHeader>
+  const heading = isBanned
+    ? durationLabel
+      ? t('Banned for {{duration}}', { duration: durationLabel })
+      : t('Account Ban Notice')
+    : durationLabel
+      ? t('Suspended for {{duration}}', { duration: durationLabel })
+      : t('Account Suspended')
 
-          <CardContent className='space-y-4 pt-5'>
-            <div className='rounded-lg border border-red-600/30 bg-red-600/5 p-4'>
-              <div className='text-xs font-semibold uppercase tracking-wide text-red-700 dark:text-red-400'>
-                {isBanned ? t('Ban Reason') : t('Suspension Reason')}
-              </div>
-              <p className='text-foreground mt-1.5 text-sm leading-relaxed whitespace-pre-wrap'>
-                {reason || t('Violation of platform terms of service.')}
+  return (
+    <div className='bg-muted/35 dark:bg-background flex h-full min-h-0 w-full flex-col overflow-y-auto px-4 py-12 sm:px-6'>
+      <div className='mx-auto my-auto w-full max-w-[496px]'>
+        <div className='relative pt-9'>
+          {/* Floating circular emblem peeking above the card */}
+          <div className='bg-card ring-border/70 absolute top-0 left-1/2 z-10 flex h-[72px] w-[72px] -translate-x-1/2 items-center justify-center rounded-full shadow-md ring-1'>
+            <div
+              className={
+                isBanned
+                  ? 'flex h-12 w-12 items-center justify-center rounded-full bg-red-600 text-white shadow-inner'
+                  : 'flex h-12 w-12 items-center justify-center rounded-full bg-amber-500 text-white shadow-inner'
+              }
+            >
+              {isBanned ? (
+                <Ban className='h-6 w-6 stroke-[2.25]' />
+              ) : (
+                <ShieldAlert className='h-6 w-6 stroke-[2.25]' />
+              )}
+            </div>
+          </div>
+
+          <div className='bg-card text-card-foreground border-border/80 rounded-2xl border px-7 pt-14 pb-7 shadow-[0_12px_40px_-16px_rgba(0,0,0,0.16)] sm:px-9 sm:pb-8'>
+            <div className='text-center'>
+              <h1 className='text-foreground text-2xl font-bold tracking-tight'>
+                {heading}
+              </h1>
+              <p className='text-muted-foreground mt-3 text-sm leading-relaxed'>
+                {isBanned ? (
+                  <>
+                    {t(
+                      'Our moderation team has determined that your account on {{site}} violated our platform policies.',
+                      { site: systemName }
+                    )}
+                    {hasTerms && (
+                      <>
+                        {' '}
+                        {t('Please review our')}{' '}
+                        <Link
+                          to='/user-agreement'
+                          className='text-foreground hover:text-primary font-medium underline underline-offset-4 transition-colors'
+                        >
+                          {t('Terms of Use')}
+                        </Link>
+                        .
+                      </>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    {t(
+                      'Your account on {{site}} has been temporarily suspended while access to API keys and standard dashboard features is paused.',
+                      { site: systemName }
+                    )}
+                    {hasTerms && (
+                      <>
+                        {' '}
+                        {t('Please review our')}{' '}
+                        <Link
+                          to='/user-agreement'
+                          className='text-foreground hover:text-primary font-medium underline underline-offset-4 transition-colors'
+                        >
+                          {t('Terms of Use')}
+                        </Link>
+                        .
+                      </>
+                    )}
+                  </>
+                )}
               </p>
             </div>
 
-            <div className='grid grid-cols-1 gap-3 sm:grid-cols-3'>
-              <div className='bg-muted/30 rounded-lg border p-3'>
-                <div className='text-muted-foreground text-[11px]'>
-                  {t('Account')}
+            <div className='border-border/70 mt-6 space-y-4 border-t pt-5 text-sm'>
+              <div className='grid grid-cols-1 gap-2 text-[13px] sm:grid-cols-2'>
+                <div className='flex items-baseline gap-1.5'>
+                  <span className='text-muted-foreground'>{t('Account')}:</span>
+                  <span className='text-foreground font-mono font-medium'>
+                    @{user?.username}
+                  </span>
                 </div>
-                <div className='mt-0.5 truncate font-mono text-sm font-medium'>
-                  @{user?.username}
-                </div>
-              </div>
-              <div className='bg-muted/30 rounded-lg border p-3'>
-                <div className='text-muted-foreground text-[11px]'>
-                  {isBanned ? t('Banned At') : t('Suspended At')}
-                </div>
-                <div className='mt-0.5 text-sm font-medium'>
-                  {issuedAt > 0 ? formatTimestamp(issuedAt) : '-'}
+                <div className='flex items-baseline gap-1.5 sm:justify-end'>
+                  <span className='text-muted-foreground'>{t('Reviewed')}:</span>
+                  <span className='text-foreground font-medium'>
+                    {issuedAt > 0 ? formatTimestamp(issuedAt) : '-'}
+                  </span>
                 </div>
               </div>
-              <div className='bg-muted/30 rounded-lg border p-3'>
-                <div className='text-muted-foreground text-[11px]'>
-                  {isBanned ? t('Unban Date') : t('Suspension Ends')}
+
+              <div className='bg-muted/50 border-border/60 rounded-xl border px-4 py-3.5'>
+                <div className='text-muted-foreground text-[11px] font-semibold uppercase tracking-wider'>
+                  {t('Moderator Note')}
                 </div>
-                <div className='mt-0.5 text-sm font-semibold text-red-700 dark:text-red-400'>
+                <p className='text-foreground mt-1.5 text-sm font-medium leading-relaxed whitespace-pre-wrap'>
+                  {reason || t('Violation of platform terms of service.')}
+                </p>
+              </div>
+
+              <div className='flex flex-wrap items-center justify-between gap-2 text-[13px]'>
+                <span className='text-muted-foreground'>
+                  {isBanned ? t('Restriction Ends') : t('Suspension Ends')}
+                </span>
+                <span className='text-foreground font-semibold'>
                   {untilTs > 0
                     ? formatTimestamp(untilTs)
                     : isBanned
                       ? t('Permanent')
                       : t('Until lifted by admin')}
-                </div>
-              </div>
-            </div>
-
-            {untilTs > 0 && (
-              <div className='flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-800 dark:text-amber-300'>
-                <Clock className='h-4 w-4 shrink-0' />
-                <span>
-                  {t('Time remaining until automatic restoration')}:{' '}
-                  <strong className='font-mono'>
-                    {formatCountdown(untilTs - nowSec, t)}
-                  </strong>
                 </span>
               </div>
-            )}
 
-            {(user?.warning_count ?? 0) > 0 && (
-              <div className='flex items-center gap-2 rounded-lg border px-3.5 py-2 text-xs text-muted-foreground'>
-                <AlertTriangle className='h-3.5 w-3.5 text-amber-500' />
-                <span>
+              {untilTs > 0 && (
+                <div className='bg-muted/40 text-muted-foreground flex items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 text-xs'>
+                  <span className='flex items-center gap-1.5'>
+                    <Clock className='h-3.5 w-3.5 shrink-0' />
+                    {t('Time remaining')}
+                  </span>
+                  <strong className='text-foreground font-mono text-xs'>
+                    {formatCountdown(untilTs - nowSec, t)}
+                  </strong>
+                </div>
+              )}
+
+              {(user?.warning_count ?? 0) > 0 && (
+                <p className='text-muted-foreground text-center text-xs'>
                   {t('Recorded warnings on this account: {{count}}', {
                     count: user?.warning_count ?? 0,
                   })}
-                </span>
-              </div>
-            )}
+                </p>
+              )}
+            </div>
 
-            <div className='flex flex-wrap items-center justify-between gap-2 pt-2'>
-              {ticketsEnabled ? (
+            <div className='mt-7 flex flex-col gap-2.5'>
+              {ticketsEnabled && (
                 <Button
-                  className='bg-red-600 text-white hover:bg-red-700'
+                  className='h-10 w-full rounded-xl font-medium'
                   onClick={() => void navigate({ to: '/tickets' })}
                 >
-                  <Headphones className='mr-1.5 h-4 w-4' />
+                  <Headphones className='mr-2 h-4 w-4' />
                   {t('Appeal via Support Tickets')}
                 </Button>
-              ) : (
-                <span className='text-muted-foreground text-xs'>
-                  {t('Please contact an administrator if you believe this action was taken in error.')}
-                </span>
               )}
-              <Button variant='outline' onClick={() => void handleSignOut()}>
-                <LogOut className='mr-1.5 h-4 w-4' />
+              <Button
+                variant='outline'
+                className='h-10 w-full rounded-xl font-medium'
+                onClick={() => void handleSignOut()}
+              >
+                <LogOut className='mr-2 h-4 w-4' />
                 {t('Sign Out')}
               </Button>
             </div>
-          </CardContent>
-        </Card>
+          </div>
+        </div>
+
+        <p className='text-muted-foreground mt-5 px-4 text-center text-xs leading-relaxed'>
+          {t(
+            'If you believe this restriction was applied in error, please contact support or submit an appeal.'
+          )}
+        </p>
       </div>
     </div>
   )

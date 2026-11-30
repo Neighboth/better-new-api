@@ -236,6 +236,9 @@ func WarnUser(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	if totalWarnings >= 2 {
+		go model.RecordSuspiciousViolationEvent(user.Id, user.Username, c.ClientIP(), fmt.Sprintf("User accumulated %d official warnings (latest: %s)", totalWarnings, reason))
+	}
 	model.RecordLog(user.Id, model.LogTypeManage, fmt.Sprintf("Admin sent official warning (#%d): %s", totalWarnings, reason))
 	sendGovernanceEmailAsync(user, "user_warning", map[string]string{
 		"reason":        reason,
@@ -261,6 +264,54 @@ func GetUserWarnings(c *gin.Context) {
 	pageInfo.SetTotal(int(total))
 	pageInfo.SetItems(items)
 	common.ApiSuccess(c, pageInfo)
+}
+
+func GetSelfWarnings(c *gin.Context) {
+	userId := c.GetInt("id")
+	if userId <= 0 {
+		common.ApiErrorMsg(c, "authentication required")
+		return
+	}
+	pageInfo := common.GetPageQuery(c)
+	items, total, err := model.ListUserWarnings(userId, pageInfo.GetPage(), pageInfo.GetPageSize())
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	pending, _ := model.ListUnacknowledgedUserWarnings(userId)
+	if items == nil {
+		items = []*model.UserWarning{}
+	}
+	if pending == nil {
+		pending = []*model.UserWarning{}
+	}
+	common.ApiSuccess(c, gin.H{
+		"items":                items,
+		"total":                total,
+		"page":                 pageInfo.GetPage(),
+		"page_size":            pageInfo.GetPageSize(),
+		"unacknowledged_count": len(pending),
+		"pending_warnings":     pending,
+	})
+}
+
+func AcknowledgeSelfWarning(c *gin.Context) {
+	userId := c.GetInt("id")
+	if userId <= 0 {
+		common.ApiErrorMsg(c, "authentication required")
+		return
+	}
+	warningId, err := strconv.Atoi(c.Param("id"))
+	if err != nil || warningId <= 0 {
+		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+		return
+	}
+	updated, err := model.AcknowledgeUserWarning(userId, warningId)
+	if err != nil {
+		common.ApiErrorMsg(c, "Warning not found")
+		return
+	}
+	common.ApiSuccess(c, updated)
 }
 
 func GetSuspiciousEvents(c *gin.Context) {

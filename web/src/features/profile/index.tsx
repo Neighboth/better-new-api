@@ -31,6 +31,7 @@ import { PasskeyCard } from './components/passkey-card'
 import { ProfileHeader } from './components/profile-header'
 import { ProfileSecurityCard } from './components/profile-security-card'
 import { ProfileSettingsCard } from './components/profile-settings-card'
+import { ProfileWarningsCard } from './components/profile-warnings-card'
 import { TwoFACard } from './components/two-fa-card'
 import { useProfile } from './hooks'
 
@@ -69,6 +70,7 @@ export function Profile() {
                   onProfileUpdate={refreshProfile}
                 />
                 <ProfileSecurityCard profile={profile} loading={loading} />
+                <ProfileWarningsCard />
                 <LoginSessionsCard />
               </div>
 

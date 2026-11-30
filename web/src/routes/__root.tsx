@@ -33,6 +33,7 @@ import { Toaster } from '@/components/ui/sonner'
 import { ThemeCustomizationProvider } from '@/context/theme-customization-provider'
 import { PopupAd } from '@/features/ads/components/popup-ad'
 import { LiveSupportWidget } from '@/features/tickets/components/live-support-widget'
+import { GlobalWarningDialog } from '@/features/warnings/components/global-warning-dialog'
 import { saveAffiliateCode } from '@/features/auth/lib/storage'
 import { GeneralError } from '@/features/errors/general-error'
 import { NotFoundError } from '@/features/errors/not-found-error'
@@ -182,6 +183,9 @@ function RootComponent() {
       {!location.pathname.startsWith('/blog') &&
         !location.pathname.startsWith('/client') &&
         !location.pathname.startsWith('/setup') && <PopupAd />}
+      {!location.pathname.startsWith('/setup') &&
+        !location.pathname.startsWith('/banned') &&
+        !location.pathname.startsWith('/sign-in') && <GlobalWarningDialog />}
       <Toaster closeButton duration={5000} position='top-center' richColors />
       {import.meta.env.MODE === 'development' && (
         <>

@@ -35,10 +35,13 @@ import { Input } from '@/components/ui/input'
 import {
   SettingsForm,
 } from '../components/settings-form-layout'
+import { SettingsPageFormActions } from '../components/settings-page-context'
 import {
   SettingsSection,
 } from '../components/settings-section'
 import { useUpdateOptionsBulk } from '../hooks/use-update-option'
+import { AdminVideosTable } from './admin-videos-table'
+import { VideoWatermarkDesigner } from './video-watermark-designer'
 
 const schema = z.object({
   maxVideoQuotaGb: z.coerce.number().min(0.1).max(4096),
@@ -59,6 +62,8 @@ export function VideoStorageSettingsSection({
     retentionDays: number
     expiryWarnDaysBefore: number
     maxVideoAssetBytes: number
+    watermarkEnabled?: boolean
+    watermarkConfig?: string
   }
 }) {
   const { t } = useTranslation()
@@ -99,12 +104,17 @@ export function VideoStorageSettingsSection({
   }
 
   return (
+    <div className='space-y-6'>
     <SettingsSection title={t('Video Storage')}>
       <p className='-mt-2 text-xs text-muted-foreground'>
         {t('Server-side storage for generated videos: per-user quota, retention and expiry warning. Over-quota generations are kept in the browser (IndexedDB) instead of the server.')}
       </p>
       <Form {...form}>
         <SettingsForm onSubmit={form.handleSubmit(onSubmit)}>
+          <SettingsPageFormActions
+            onSave={form.handleSubmit(onSubmit)}
+            isSaving={updateOptions.isPending}
+          />
           <div className='grid gap-4 sm:grid-cols-2'>
             <FormField
               control={form.control}
@@ -161,5 +171,13 @@ export function VideoStorageSettingsSection({
         </SettingsForm>
       </Form>
     </SettingsSection>
+
+    <VideoWatermarkDesigner
+      defaultEnabled={Boolean(defaultValues.watermarkEnabled)}
+      defaultConfigRaw={defaultValues.watermarkConfig}
+    />
+
+    <AdminVideosTable />
+    </div>
   )
 }

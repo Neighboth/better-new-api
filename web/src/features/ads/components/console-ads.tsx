@@ -21,6 +21,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { cn } from '@/lib/utils'
+import { useAuthStore } from '@/stores/auth-store'
 
 import {
   fetchConsoleAds,
@@ -47,8 +48,10 @@ const CONSOLE_AD_CLASS =
  * administrator turned the console on and wrote at least one ad for it.
  */
 export function ConsoleAds(props: { className?: string }) {
+  const userId = useAuthStore((s) => s.auth.user?.id ?? 0)
+  const userGroup = useAuthStore((s) => s.auth.user?.group ?? '')
   const { data } = useQuery({
-    queryKey: ['console-ads'],
+    queryKey: ['console-ads', userId, userGroup],
     queryFn: fetchConsoleAds,
     staleTime: 60_000,
   })

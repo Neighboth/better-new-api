@@ -91,7 +91,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		uname := c.GetString("username")
 		clientIP := c.ClientIP()
 		ua := c.Request.UserAgent()
+		tokenID := c.GetInt("token_id")
 		go model.RecordUserIPAndDetect(uid, uname, clientIP, ua, "api")
+		go model.ObserveAPIRequestForDeepRisk(uid, uname, tokenID, clientIP)
 	}
 
 	if relayFormat == types.RelayFormatOpenAIRealtime {
@@ -113,6 +115,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 
 	defer func() {
 		if newAPIError != nil {
+			if uid := c.GetInt("id"); uid > 0 {
+				go model.ObserveRelayClientErrorBurst(uid, c.GetString("username"), c.ClientIP(), newAPIError.StatusCode)
+			}
 			if uid := c.GetInt("id"); uid > 0 && (newAPIError.StatusCode == http.StatusTooManyRequests || newAPIError.StatusCode == http.StatusPaymentRequired || strings.Contains(strings.ToLower(newAPIError.Error()), "quota") || strings.Contains(strings.ToLower(newAPIError.Error()), "rate limit")) {
 				reason := "rate_limit"
 				if strings.Contains(strings.ToLower(newAPIError.Error()), "quota") || newAPIError.StatusCode == http.StatusPaymentRequired {

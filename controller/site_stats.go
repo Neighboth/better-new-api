@@ -78,6 +78,7 @@ type siteStatsSeriesPoint struct {
 	ByogRequests     int64 `json:"byog_requests"`
 	Errors           int64 `json:"errors"`
 	Registrations    int64 `json:"registrations"`
+	Videos           int64 `json:"videos"`
 }
 
 // siteStatsRankings carries every ranking of the answer.
@@ -132,6 +133,7 @@ type siteStatsSummary struct {
 	Errors           int64   `json:"errors"`
 	Logins           int64   `json:"logins"`
 	Registrations    int64   `json:"registrations"`
+	Videos           int64   `json:"videos"`
 }
 
 // siteStatsRangeInfo describes the resolved range of the answer.
@@ -340,6 +342,7 @@ func GetSiteStatistics(c *gin.Context) {
 		seriesErr        error
 		errorRows        []model.SiteStatsCount
 		registrationRows []model.SiteStatsCount
+		videoRows        []model.SiteStatsCount
 		hourRows         []model.SiteStatsCount
 		dayRows          []model.SiteStatsCount
 		deviceTypes      []model.SiteStatsNameCount
@@ -377,6 +380,7 @@ func GetSiteStatistics(c *gin.Context) {
 
 	// Main DB queries (small tables, run in parallel with log aggregation)
 	run(func() { registrationRows, _ = model.GetSiteStatsRegistrationSeries(filter, errorDiv) })
+	run(func() { videoRows, _ = model.GetSiteStatsVideoSeries(filter, errorDiv) })
 	run(func() { deviceTypes, _ = model.GetSiteStatsByogDeviceTypes() })
 	run(func() { countries, _ = model.GetSiteStatsByogCountries(12) })
 	run(func() { topByogNodes, _ = model.GetSiteStatsTopByogNodes(limit) })
@@ -513,6 +517,11 @@ func GetSiteStatistics(c *gin.Context) {
 		point.Registrations += count
 		totalRegistrations += count
 	})
+	var totalVideos int64
+	mergeCounts(videoRows, func(point *siteStatsSeriesPoint, count int64) {
+		point.Videos += count
+		totalVideos += count
+	})
 
 	axis := make([]int64, 0, len(orderKeys))
 	if granularity == "hour" || granularity == "day" {
@@ -642,6 +651,7 @@ func GetSiteStatistics(c *gin.Context) {
 
 	summary := siteStatsSummary{
 		Registrations: totalRegistrations,
+		Videos:        totalVideos,
 	}
 	if summaryRow != nil {
 		summary.Requests = summaryRow.Requests

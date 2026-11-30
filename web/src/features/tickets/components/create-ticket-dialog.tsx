@@ -93,6 +93,20 @@ export function CreateTicketDialog({
     }
   }
 
+  const categoryLabels: Record<TicketCategory, string> = {
+    billing: t('Billing & Payments'),
+    technical: t('Technical Issue'),
+    account: t('Account & Auth'),
+    feature_request: t('Feature Request'),
+    other: t('Other'),
+  }
+  const priorityLabels: Record<TicketPriority, string> = {
+    low: t('Low'),
+    normal: t('Normal'),
+    high: t('High'),
+    urgent: t('Urgent'),
+  }
+
   return (
     <Dialog
       open={open}
@@ -146,7 +160,9 @@ export function CreateTicketDialog({
               disabled={loading}
             >
               <SelectTrigger>
-                <SelectValue placeholder={t('Select category')} />
+                <SelectValue placeholder={t('Select category')}>
+                  {categoryLabels[category]}
+                </SelectValue>
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value='billing'>{t('Billing & Payments')}</SelectItem>
@@ -166,7 +182,9 @@ export function CreateTicketDialog({
               disabled={loading}
             >
               <SelectTrigger>
-                <SelectValue placeholder={t('Select priority')} />
+                <SelectValue placeholder={t('Select priority')}>
+                  {priorityLabels[priority]}
+                </SelectValue>
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value='low'>{t('Low')}</SelectItem>

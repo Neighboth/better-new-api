@@ -90,6 +90,7 @@ export interface SiteStatsSummary {
   errors: number
   logins: number
   registrations: number
+  videos?: number
 }
 
 export interface SiteStatsCounters {
@@ -118,6 +119,7 @@ export interface SiteStatsSeriesPoint {
   byog_requests: number
   errors: number
   registrations: number
+  videos?: number
 }
 
 /** A name with a count, used by the distributions of the BYOG network. */

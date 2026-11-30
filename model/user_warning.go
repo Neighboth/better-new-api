@@ -8,12 +8,13 @@ import (
 )
 
 type UserWarning struct {
-	Id        int    `json:"id" gorm:"primaryKey;autoIncrement"`
-	UserId    int    `json:"user_id" gorm:"index;not null"`
-	AdminId   int    `json:"admin_id" gorm:"index"`
-	AdminName string `json:"admin_name" gorm:"type:varchar(64)"`
-	Reason    string `json:"reason" gorm:"type:text;not null"`
-	CreatedAt int64  `json:"created_at" gorm:"type:bigint;index"`
+	Id             int    `json:"id" gorm:"primaryKey;autoIncrement"`
+	UserId         int    `json:"user_id" gorm:"index;not null"`
+	AdminId        int    `json:"admin_id" gorm:"index"`
+	AdminName      string `json:"admin_name" gorm:"type:varchar(64)"`
+	Reason         string `json:"reason" gorm:"type:text;not null"`
+	AcknowledgedAt int64  `json:"acknowledged_at" gorm:"type:bigint;default:0;index"`
+	CreatedAt      int64  `json:"created_at" gorm:"type:bigint;index"`
 }
 
 func InvalidateUserCache(userId int) error {
@@ -53,6 +54,38 @@ func ListUserWarnings(userId int, page int, pageSize int) ([]*UserWarning, int64
 	var items []*UserWarning
 	err := q.Order("id DESC").Offset((page - 1) * pageSize).Limit(pageSize).Find(&items).Error
 	return items, total, err
+}
+
+func ListUnacknowledgedUserWarnings(userId int) ([]*UserWarning, error) {
+	if DB == nil || userId <= 0 {
+		return nil, nil
+	}
+	var items []*UserWarning
+	err := DB.Model(&UserWarning{}).
+		Where("user_id = ? AND (acknowledged_at = 0 OR acknowledged_at IS NULL)", userId).
+		Order("id ASC").
+		Limit(50).
+		Find(&items).Error
+	return items, err
+}
+
+func AcknowledgeUserWarning(userId int, warningId int) (*UserWarning, error) {
+	if DB == nil || userId <= 0 || warningId <= 0 {
+		return nil, nil
+	}
+	var w UserWarning
+	if err := DB.Where("id = ? AND user_id = ?", warningId, userId).First(&w).Error; err != nil {
+		return nil, err
+	}
+	if w.AcknowledgedAt == 0 {
+		now := time.Now().Unix()
+		if err := DB.Model(&UserWarning{}).Where("id = ? AND user_id = ?", warningId, userId).
+			Update("acknowledged_at", now).Error; err != nil {
+			return nil, err
+		}
+		w.AcknowledgedAt = now
+	}
+	return &w, nil
 }
 
 // ResolveExpiredRestriction automatically restores a banned or suspended user

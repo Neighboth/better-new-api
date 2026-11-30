@@ -450,6 +450,20 @@ export function SuspiciousEventsPage() {
         return t('Repeated Prompt Pattern')
       case 'violation_burst':
         return t('Policy Violation Burst')
+      case 'disposable_email_farming':
+        return t('Disposable / Aliased Email Farming')
+      case 'referral_abuse':
+        return t('Referral / Invite Farming')
+      case 'credential_stuffing':
+        return t('Credential Stuffing / Brute Force')
+      case 'token_ip_sharing':
+        return t('API Key Multi-IP Sharing')
+      case 'rapid_ip_hopping':
+        return t('Rapid Multi-Subnet Hopping')
+      case 'redemption_abuse':
+        return t('Redemption Code Brute Force')
+      case 'error_burst_probing':
+        return t('High-Frequency Error Probing')
       default:
         return typ
     }
@@ -711,7 +725,9 @@ export function SuspiciousEventsPage() {
                   }}
                 >
                   <SelectTrigger className='h-8 w-56 text-xs'>
-                    <SelectValue placeholder={t('Event Type')} />
+                    <SelectValue placeholder={t('Event Type')}>
+                      {eventType === 'all' ? t('All Event Types') : eventTypeLabel(eventType)}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value='all'>{t('All Event Types')}</SelectItem>
@@ -732,6 +748,27 @@ export function SuspiciousEventsPage() {
                     </SelectItem>
                     <SelectItem value='rapid_signup_ip'>
                       {t('Rapid Multi-Signup')}
+                    </SelectItem>
+                    <SelectItem value='disposable_email_farming'>
+                      {t('Disposable / Aliased Email Farming')}
+                    </SelectItem>
+                    <SelectItem value='referral_abuse'>
+                      {t('Referral / Invite Farming')}
+                    </SelectItem>
+                    <SelectItem value='credential_stuffing'>
+                      {t('Credential Stuffing / Brute Force')}
+                    </SelectItem>
+                    <SelectItem value='token_ip_sharing'>
+                      {t('API Key Multi-IP Sharing')}
+                    </SelectItem>
+                    <SelectItem value='rapid_ip_hopping'>
+                      {t('Rapid Multi-Subnet Hopping')}
+                    </SelectItem>
+                    <SelectItem value='redemption_abuse'>
+                      {t('Redemption Code Brute Force')}
+                    </SelectItem>
+                    <SelectItem value='error_burst_probing'>
+                      {t('High-Frequency Error Probing')}
                     </SelectItem>
                     <SelectItem value='violation_burst'>
                       {t('Policy Violation Burst')}
