@@ -235,8 +235,42 @@ type UserRateLimitStatus struct {
 	ResetInSeconds int64  `json:"reset_in_seconds"`
 }
 
+// rateLimitWindowUsage reads the number of active hits and the reset time for
+// one rate-limit window, using Redis when available and the in-memory limiter
+// otherwise.
+func rateLimitWindowUsage(userId int, mark string, duration int64) (int, int64) {
+	if common.RedisEnabled && common.RDB != nil {
+		key := fmt.Sprintf("rateLimit:%s:%d", mark, userId)
+		items, err := common.RDB.LRange(context.Background(), key, 0, -1).Result()
+		if err != nil {
+			return 0, 0
+		}
+		cutoff := time.Now().UTC().Add(-time.Duration(duration) * time.Second)
+		used := 0
+		var oldest time.Time
+		for _, tsStr := range items {
+			parsed, parseErr := time.Parse(modelRateLimitTimeFormat, tsStr)
+			if parseErr != nil || !parsed.After(cutoff) {
+				continue
+			}
+			used++
+			if oldest.IsZero() || parsed.Before(oldest) {
+				oldest = parsed
+			}
+		}
+		if oldest.IsZero() {
+			return 0, 0
+		}
+		return used, oldest.Add(time.Duration(duration) * time.Second).Unix()
+	}
+	return inMemoryRateLimiter.GetUsage(mark+strconv.Itoa(userId), duration)
+}
+
 // GetUserRateLimitStatus returns the user's current request rate-limit usage
-// for their active group (using the active sliding window).
+// for their active group (using the active sliding windows). The total window
+// counts every attempt (including failures), while the success window counts
+// only completed successful requests; whichever leaves fewer remaining
+// requests is the limit that actually applies to the user right now.
 func GetUserRateLimitStatus(userId int, group string) UserRateLimitStatus {
 	status := UserRateLimitStatus{
 		Enabled:       setting.ModelRequestRateLimitEnabled,
@@ -247,19 +281,13 @@ func GetUserRateLimitStatus(userId int, group string) UserRateLimitStatus {
 		return status
 	}
 
-	limit := setting.ModelRequestRateLimitSuccessCount
+	successLimit := setting.ModelRequestRateLimitSuccessCount
 	totalLimit := setting.ModelRequestRateLimitCount
 	if groupTotal, groupSuccess, found := setting.GetGroupRateLimit(group); found {
 		totalLimit = groupTotal
-		limit = groupSuccess
+		successLimit = groupSuccess
 	}
-	useTotalKey := false
-	if limit <= 0 && totalLimit > 0 {
-		limit = totalLimit
-		useTotalKey = true
-	}
-	status.Limit = limit
-	if limit <= 0 {
+	if successLimit <= 0 && totalLimit <= 0 {
 		return status
 	}
 
@@ -268,46 +296,55 @@ func GetUserRateLimitStatus(userId int, group string) UserRateLimitStatus {
 		duration = 60
 	}
 
-	nowUnix := time.Now().Unix()
-	if common.RedisEnabled && common.RDB != nil {
-		ctx := context.Background()
-		mark := ModelRequestRateLimitSuccessCountMark
-		if useTotalKey {
-			mark = ModelRequestRateLimitCountMark
-		}
-		key := fmt.Sprintf("rateLimit:%s:%d", mark, userId)
-		used := 0
-		var resetAt int64
-		if items, err := common.RDB.LRange(ctx, key, 0, -1).Result(); err == nil {
-			cutoff := time.Now().UTC().Add(-time.Duration(duration) * time.Second)
-			var oldest time.Time
-			for _, tsStr := range items {
-				if parsed, parseErr := time.Parse(modelRateLimitTimeFormat, tsStr); parseErr == nil {
-					if parsed.After(cutoff) {
-						used++
-						if oldest.IsZero() || parsed.Before(oldest) {
-							oldest = parsed
-						}
-					}
-				}
-			}
-			if !oldest.IsZero() {
-				resetAt = oldest.Add(time.Duration(duration) * time.Second).Unix()
-			}
-		}
-		status.Used = used
-		status.ResetAt = resetAt
-	} else {
-		mark := ModelRequestRateLimitSuccessCountMark
-		if useTotalKey {
-			mark = ModelRequestRateLimitCountMark
-		}
-		key := mark + strconv.Itoa(userId)
-		used, resetAt := inMemoryRateLimiter.GetUsage(key, duration)
-		status.Used = used
-		status.ResetAt = resetAt
+	type window struct {
+		mark    string
+		limit   int
+		used    int
+		resetAt int64
+	}
+	windows := make([]window, 0, 2)
+	if successLimit > 0 {
+		used, resetAt := rateLimitWindowUsage(userId, ModelRequestRateLimitSuccessCountMark, duration)
+		windows = append(windows, window{
+			mark:    ModelRequestRateLimitSuccessCountMark,
+			limit:   successLimit,
+			used:    used,
+			resetAt: resetAt,
+		})
+	}
+	if totalLimit > 0 {
+		used, resetAt := rateLimitWindowUsage(userId, ModelRequestRateLimitCountMark, duration)
+		windows = append(windows, window{
+			mark:    ModelRequestRateLimitCountMark,
+			limit:   totalLimit,
+			used:    used,
+			resetAt: resetAt,
+		})
 	}
 
+	best := windows[0]
+	remainingFor := func(w window) int {
+		if w.used >= w.limit {
+			return 0
+		}
+		return w.limit - w.used
+	}
+	for _, candidate := range windows[1:] {
+		candidateRemaining := remainingFor(candidate)
+		bestRemaining := remainingFor(best)
+		// On a tie the total window wins: it counts failed attempts too, so it
+		// is the stricter of the two gates.
+		if candidateRemaining < bestRemaining ||
+			(candidateRemaining == bestRemaining && candidate.mark == ModelRequestRateLimitCountMark) {
+			best = candidate
+		}
+	}
+
+	status.Limit = best.limit
+	status.Used = best.used
+	status.ResetAt = best.resetAt
+
+	nowUnix := time.Now().Unix()
 	if status.ResetAt > nowUnix {
 		status.ResetInSeconds = status.ResetAt - nowUnix
 	}

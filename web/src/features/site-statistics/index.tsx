@@ -1190,9 +1190,62 @@ export function SiteStatistics() {
               <ProxyPoolStatsCard section='charts' />
             </div>
 
-            {/* Distributions + BYOG bar charts share one grid so same-type charts sit together */}
+            {/* BYOG network distributions are a separate, leading row: they
+                must sit above the hour-of-day, weekday and log-type charts. */}
+            <div className='grid grid-cols-1 gap-4 sm:grid-cols-2'>
+              {[
+                {
+                  title: t('BYOG Device Types'),
+                  rows: data?.distributions.byog_device_types ?? [],
+                },
+                {
+                  title: t('BYOG Countries'),
+                  rows: data?.distributions.byog_countries ?? [],
+                },
+              ].map((chart) => (
+                <Card key={chart.title}>
+                  <CardHeader>
+                    <CardTitle className='text-base'>{chart.title}</CardTitle>
+                    <CardDescription>
+                      {t('Global BYOG network (not affected by filters)')}
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent>
+                    {chart.rows.length ? (
+                      <div className='h-56'>
+                        <ResponsiveContainer width='100%' height='100%'>
+                          <BarChart data={chart.rows}>
+                            <CartesianGrid
+                              strokeDasharray='3 3'
+                              className='stroke-muted'
+                            />
+                            <XAxis dataKey='name' tick={{ fontSize: 10 }} />
+                            <YAxis
+                              tickFormatter={(value: number) =>
+                                formatCompactNumber(value)
+                              }
+                            />
+                            <Tooltip />
+                            <Bar
+                              dataKey='count'
+                              name={t('Count')}
+                              fill='#10b981'
+                            />
+                          </BarChart>
+                        </ResponsiveContainer>
+                      </div>
+                    ) : (
+                      <div className='text-muted-foreground flex h-56 items-center justify-center text-sm'>
+                        {t('No Data')}
+                      </div>
+                    )}
+                  </CardContent>
+                </Card>
+              ))}
+            </div>
+
             <div className='grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3'>
-              <Card className='order-2'>
+              <Card>
                 <CardHeader className='pb-2'>
                   <CardTitle className='text-base'>
                     {t('Hour of Day')}
@@ -1239,7 +1292,7 @@ export function SiteStatistics() {
                   </div>
                 </CardContent>
               </Card>
-              <Card className='order-2'>
+              <Card>
                 <CardHeader className='pb-2'>
                   <CardTitle className='text-base'>{t('Weekday')}</CardTitle>
                   <CardDescription>{t('Requests')}</CardDescription>
@@ -1283,7 +1336,7 @@ export function SiteStatistics() {
                   </div>
                 </CardContent>
               </Card>
-              <Card className='order-2'>
+              <Card>
                 <CardHeader className='pb-2'>
                   <CardTitle className='text-base'>{t('Log Types')}</CardTitle>
                   <CardDescription>{t('Count')}</CardDescription>
@@ -1335,55 +1388,6 @@ export function SiteStatistics() {
                 </CardContent>
               </Card>
 
-              {[
-                {
-                  title: t('BYOG Device Types'),
-                  rows: data?.distributions.byog_device_types ?? [],
-                },
-                {
-                  title: t('BYOG Countries'),
-                  rows: data?.distributions.byog_countries ?? [],
-                },
-              ].map((chart) => (
-                <Card key={chart.title} className='order-1'>
-                  <CardHeader>
-                    <CardTitle className='text-base'>{chart.title}</CardTitle>
-                    <CardDescription>
-                      {t('Global BYOG network (not affected by filters)')}
-                    </CardDescription>
-                  </CardHeader>
-                  <CardContent>
-                    {chart.rows.length ? (
-                      <div className='h-56'>
-                        <ResponsiveContainer width='100%' height='100%'>
-                          <BarChart data={chart.rows}>
-                            <CartesianGrid
-                              strokeDasharray='3 3'
-                              className='stroke-muted'
-                            />
-                            <XAxis dataKey='name' tick={{ fontSize: 10 }} />
-                            <YAxis
-                              tickFormatter={(value: number) =>
-                                formatCompactNumber(value)
-                              }
-                            />
-                            <Tooltip />
-                            <Bar
-                              dataKey='count'
-                              name={t('Count')}
-                              fill='#10b981'
-                            />
-                          </BarChart>
-                        </ResponsiveContainer>
-                      </div>
-                    ) : (
-                      <div className='text-muted-foreground flex h-56 items-center justify-center text-sm'>
-                        {t('No Data')}
-                      </div>
-                    )}
-                  </CardContent>
-                </Card>
-              ))}
               <ClarityStatsCard section='charts' />
             </div>
 

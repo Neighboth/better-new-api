@@ -2,9 +2,12 @@ package middleware
 
 import (
 	"context"
+	"strconv"
 	"testing"
 	"time"
 
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/setting"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -33,4 +36,43 @@ func TestModelRedisRateLimitUsesUTCRegardlessOfLocalTimezone(t *testing.T) {
 	assert.False(t, allowed, "an existing UTC timestamp inside the window must remain limited on a non-UTC host")
 	assert.Greater(t, retryAfter, int64(0), "a limited request must report the remaining window")
 	assert.LessOrEqual(t, retryAfter, int64(60))
+}
+
+func TestGetUserRateLimitStatusReportsTheStricterWindow(t *testing.T) {
+	previousEnabled := setting.ModelRequestRateLimitEnabled
+	previousCount := setting.ModelRequestRateLimitCount
+	previousSuccessCount := setting.ModelRequestRateLimitSuccessCount
+	previousDuration := setting.ModelRequestRateLimitDurationMinutes
+	previousGroup := setting.ModelRequestRateLimitGroup
+	previousRedisEnabled := common.RedisEnabled
+	t.Cleanup(func() {
+		setting.ModelRequestRateLimitEnabled = previousEnabled
+		setting.ModelRequestRateLimitCount = previousCount
+		setting.ModelRequestRateLimitSuccessCount = previousSuccessCount
+		setting.ModelRequestRateLimitDurationMinutes = previousDuration
+		setting.ModelRequestRateLimitGroup = previousGroup
+		common.RedisEnabled = previousRedisEnabled
+	})
+
+	common.RedisEnabled = false
+	setting.ModelRequestRateLimitEnabled = true
+	setting.ModelRequestRateLimitDurationMinutes = 60
+	setting.ModelRequestRateLimitCount = 2
+	setting.ModelRequestRateLimitSuccessCount = 2
+	setting.ModelRequestRateLimitGroup = map[string][2]int{}
+	inMemoryRateLimiter.Init(time.Hour)
+
+	userId := 987654
+	totalKey := ModelRequestRateLimitCountMark + strconv.Itoa(userId)
+	// Two failed attempts fill the total window; the success window is empty.
+	require.True(t, inMemoryRateLimiter.Request(totalKey, 2, 3600))
+	require.True(t, inMemoryRateLimiter.Request(totalKey, 2, 3600))
+
+	status := GetUserRateLimitStatus(userId, "default")
+	assert.True(t, status.Enabled)
+	assert.Equal(t, 2, status.Limit)
+	assert.Equal(t, 2, status.Used)
+	assert.Equal(t, 0, status.Remaining)
+	assert.Greater(t, status.ResetAt, int64(0))
+	assert.Greater(t, status.ResetInSeconds, int64(0))
 }
