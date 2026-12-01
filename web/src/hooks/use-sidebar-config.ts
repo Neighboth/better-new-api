@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useMemo } from 'react'
+import { useTranslation } from 'react-i18next'
 
 import type { NavGroup, NavItem } from '@/components/layout/types'
 import { useStatus } from '@/hooks/use-status'
@@ -27,6 +28,25 @@ type SidebarSectionConfig = {
 }
 
 type SidebarModulesAdminConfig = Record<string, SidebarSectionConfig>
+
+/** Locales offered by the settings UI for custom sidebar labels. */
+export const SIDEBAR_LABEL_LOCALES = [
+  'en',
+  'tr',
+  'fr',
+  'ja',
+  'ru',
+  'vi',
+  'zh',
+  'zh-TW',
+] as const
+
+export type SidebarLabelLocale = (typeof SIDEBAR_LABEL_LOCALES)[number]
+
+export type SidebarModuleLabelConfig = Record<
+  string,
+  Partial<Record<SidebarLabelLocale, string>>
+>
 
 /**
  * Default sidebar modules configuration
@@ -135,6 +155,99 @@ const URL_TO_CONFIG_MAP: Record<string, { section: string; module: string }> = {
   '/system-settings/site': { section: 'admin', module: 'setting' },
 }
 
+/** Parse the SidebarModuleLabels option (labels[moduleKey][locale]). */
+export function parseSidebarModuleLabels(
+  value: unknown
+): SidebarModuleLabelConfig {
+  if (!value || String(value).trim() === '') return {}
+  try {
+    const parsed =
+      typeof value === 'string'
+        ? (JSON.parse(value) as unknown)
+        : (value as unknown)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return {}
+    }
+    const result: SidebarModuleLabelConfig = {}
+    for (const [key, raw] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue
+      const labels: Partial<Record<SidebarLabelLocale, string>> = {}
+      for (const locale of SIDEBAR_LABEL_LOCALES) {
+        const label = (raw as Record<string, unknown>)[locale]
+        if (typeof label === 'string' && label.trim()) {
+          labels[locale] = label.trim()
+        }
+      }
+      if (Object.keys(labels).length > 0) {
+        result[key] = labels
+      }
+    }
+    return result
+  } catch {
+    return {}
+  }
+}
+
+function resolveModuleKey(url: string): string | null {
+  const mapping = URL_TO_CONFIG_MAP[url]
+  return mapping ? `${mapping.section}.${mapping.module}` : null
+}
+
+function resolveSidebarLabel(
+  labels: SidebarModuleLabelConfig,
+  navItem: NavItem,
+  language: string
+): string | null {
+  let urls: Array<string | undefined> = []
+  if ('configUrls' in navItem && navItem.configUrls?.length) {
+    urls = navItem.configUrls
+  } else if ('url' in navItem && navItem.url) {
+    urls = [navItem.url]
+  }
+  for (const url of urls) {
+    const key = resolveModuleKey(url as string)
+    if (!key) continue
+    const entry = labels[key]
+    if (!entry) continue
+    const locale = (language.split('-')[0] || 'en') as SidebarLabelLocale
+    const exact = entry[language as SidebarLabelLocale] ?? entry[locale]
+    if (exact && exact.trim()) return exact.trim()
+    const fallback = entry.en ?? entry.tr
+    if (fallback && fallback.trim()) return fallback.trim()
+    const first = SIDEBAR_LABEL_LOCALES.map((item) => entry[item]).find(
+      (item) => typeof item === 'string' && item.trim()
+    )
+    if (first) return first.trim()
+  }
+  return null
+}
+
+/** Apply admin-configured, per-locale labels to the sidebar navigation tree. */
+export function applySidebarLabels(
+  navGroups: NavGroup[],
+  labels: SidebarModuleLabelConfig,
+  language: string
+): NavGroup[] {
+  if (Object.keys(labels).length === 0) return navGroups
+  return navGroups.map((group) => ({
+    ...group,
+    items: group.items.map((item) => {
+      const label = resolveSidebarLabel(labels, item, language)
+      if ('items' in item && item.items) {
+        return {
+          ...item,
+          title: label ?? item.title,
+          items: item.items.map((subItem) => {
+            const subLabel = resolveSidebarLabel(labels, subItem, language)
+            return subLabel ? { ...subItem, title: subLabel } : subItem
+          }),
+        }
+      }
+      return label ? { ...item, title: label } : item
+    }),
+  }))
+}
+
 /**
  * Parse backend SidebarModulesAdmin configuration
  */
@@ -241,6 +354,7 @@ function filterNavItems(
  */
 export function useSidebarConfig(navGroups: NavGroup[]): NavGroup[] {
   const { status } = useStatus()
+  const { i18n } = useTranslation()
 
   const adminConfig = useMemo(
     () =>
@@ -249,19 +363,36 @@ export function useSidebarConfig(navGroups: NavGroup[]): NavGroup[] {
       ),
     [status?.SidebarModulesAdmin]
   )
+  const labels = useMemo(
+    () => parseSidebarModuleLabels(status?.SidebarModuleLabels),
+    [status?.SidebarModuleLabels]
+  )
 
   const filteredNavGroups = useMemo(
     () =>
-      navGroups
-        .map((group) => ({
-          ...group,
-          items: filterNavItems(group.items, adminConfig),
-        }))
-        .filter((group) => group.items.length > 0), // Only show navigation groups with visible items
-    [navGroups, adminConfig]
+      applySidebarLabels(
+        navGroups
+          .map((group) => ({
+            ...group,
+            items: filterNavItems(group.items, adminConfig),
+          }))
+          .filter((group) => group.items.length > 0), // Only show navigation groups with visible items
+        labels,
+        i18n.language
+      ),
+    [navGroups, adminConfig, labels, i18n.language]
   )
 
   return filteredNavGroups
+}
+
+/** Admin-defined per-page labels for the current locale. */
+export function useSidebarLabels(): SidebarModuleLabelConfig {
+  const { status } = useStatus()
+  return useMemo(
+    () => parseSidebarModuleLabels(status?.SidebarModuleLabels),
+    [status?.SidebarModuleLabels]
+  )
 }
 
 /**

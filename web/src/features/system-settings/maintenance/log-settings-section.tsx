@@ -171,6 +171,9 @@ export function LogSettingsSection({
   } | null>(null)
   const [payloadKeepDays, setPayloadKeepDays] = useState('15')
   const [payloadCleanupLoading, setPayloadCleanupLoading] = useState(false)
+  const [payloadCleanupDialogOpen, setPayloadCleanupDialogOpen] = useState(false)
+  const [payloadDeleteAllDialogOpen, setPayloadDeleteAllDialogOpen] =
+    useState(false)
 
   const fetchServerLogInfo = useCallback(async () => {
     try {
@@ -630,7 +633,7 @@ export function LogSettingsSection({
       {/* Prompt & Response Payload Storage Cleanup */}
       <div className='space-y-4'>
         <div>
-          <h4 className='text-sm font-medium'>
+          <h4 className='font-medium'>
             {t('Request & Response Payload Storage')}
           </h4>
           <p className='text-muted-foreground text-xs'>
@@ -693,7 +696,10 @@ export function LogSettingsSection({
               </div>
             </div>
 
-            <AlertDialog>
+            <AlertDialog
+              open={payloadCleanupDialogOpen}
+              onOpenChange={setPayloadCleanupDialogOpen}
+            >
               <AlertDialogTrigger
                 render={
                   <Button
@@ -726,9 +732,12 @@ export function LogSettingsSection({
                   <AlertDialogCancel>{t('Cancel')}</AlertDialogCancel>
                   <AlertDialogAction
                     variant='destructive'
-                    onClick={() =>
-                      void cleanupLogPayloads(Math.max(1, Number(payloadKeepDays) || 15))
-                    }
+                    onClick={() => {
+                      setPayloadCleanupDialogOpen(false)
+                      void cleanupLogPayloads(
+                        Math.max(1, Number(payloadKeepDays) || 15)
+                      )
+                    }}
                   >
                     {t('Confirm Cleanup')}
                   </AlertDialogAction>
@@ -736,7 +745,10 @@ export function LogSettingsSection({
               </AlertDialogContent>
             </AlertDialog>
 
-            <AlertDialog>
+            <AlertDialog
+              open={payloadDeleteAllDialogOpen}
+              onOpenChange={setPayloadDeleteAllDialogOpen}
+            >
               <AlertDialogTrigger
                 render={
                   <Button
@@ -764,7 +776,10 @@ export function LogSettingsSection({
                   <AlertDialogCancel>{t('Cancel')}</AlertDialogCancel>
                   <AlertDialogAction
                     variant='destructive'
-                    onClick={() => void cleanupLogPayloads(0)}
+                    onClick={() => {
+                      setPayloadDeleteAllDialogOpen(false)
+                      void cleanupLogPayloads(0)
+                    }}
                   >
                     {t('Delete All')}
                   </AlertDialogAction>

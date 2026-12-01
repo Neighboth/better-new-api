@@ -3,6 +3,7 @@ package service
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"net"
@@ -114,14 +115,49 @@ func allocateLocalPort() (int, error) {
 	return port, nil
 }
 
+// These identifiers come from the public Psiphon client configuration. The
+// previous FFFFFFFF placeholders and the "test" network ID were rejected by
+// the Psiphon network, so the tunnel never left the "starting" state.
 const (
-	defaultPsiphonPropagationChannelID   = "FFFFFFFFFFFFFFFF"
-	defaultPsiphonSponsorID              = "FFFFFFFFFFFFFFFF"
-	defaultPsiphonRemoteServerListURL    = "https://s3.amazonaws.com/psiphon/web/mjr4-p23r-puwl/server_list_compressed"
-	defaultPsiphonRemoteServerListFile   = "remote_server_list"
+	defaultPsiphonPropagationChannelID   = "92AACC5BABE0944C"
+	defaultPsiphonSponsorID              = "1BC527D3D09985CF"
+	defaultPsiphonNetworkID              = "949F2E962ED7A9165B81E977A3B4758B"
 	defaultPsiphonRemoteServerListPubKey = "MIICIDANBgkqhkiG9w0BAQEFAAOCAg0AMIICCAKCAgEAt7Ls+/39r+T6zNW7GiVpJfzq/xvL9SBH5rIFnk0RXYEYavax3WS6HOD35eTAqn8AniOwiH+DOkvgSKF2caqk/y1dfq47Pdymtwzp9ikpB1C5OfAysXzBiwVJlCdajBKvBZDerV1cMvRzCKvKwRmvDmHgphQQ7WfXIGbRbmmk6opMBh3roE42KcotLFtqp0RRwLtcBRNtCdsrVsjiI1Lqz/lH+T61sGjSjQ3CHMuZYSQJZo/KrvzgQXpkaCTdbObxHqb6/+i1qaVOfEsvjoiyzTxJADvSytVtcTjijhPEV6XskJVHE1Zgl+7rATr/pDQkw6DPCNBS1+Y6fy7GstZALQXwEDN/qhQI9kWkHijT8ns+i1vGg00Mk/6J75arLhqcodWsdeG/M/moWgqQAnlZAGVtJI1OgeF5fsPpXu4kctOfuZlGjVZXQNW34aOzm8r8S0eVZitPlbhcPiR4gT/aSMz/wd8lZlzZYsje/Jr8u/YtlwjjreZrGRmG8KMOzukV3lLmMppXFMvl4bxv6YFEmIuTsOhbLTwFgh7KYNjodLj/LsqRVfwz31PgWQFTEPICV7GCvgVlPRxnofqKSjgTWI4mxDhBpVcATvaoBl1L/6WLbFvBsoAUBItWwctO2xalKxF5szhGm8lccoc5MZr8kfE0uxMgsxz4er68iCID+rsCAQM="
-	defaultPsiphonClientPlatform         = "Android_4.0.4_com.example.exampleClientLibraryApp"
+	defaultPsiphonServerEntryPubKey      = "sHuUVTWaRyh5pZwy4UguSgkwmBe0EHtJJkoF5WrxmvA="
 )
+
+var defaultPsiphonServerListURLs = []string{
+	"https://s3.amazonaws.com/psiphon/web/mjr4-p23r-puwl/server_list_compressed",
+	"https://www.systemsafariuniversitydebt.com/web/mjr4-p23r-puwl/server_list_compressed",
+	"https://www.xydiamonddbexperts.com/web/mjr4-p23r-puwl/server_list_compressed",
+	"https://www.blogsfmcancercitizen.com/web/mjr4-p23r-puwl/server_list_compressed",
+}
+
+var defaultPsiphonObfuscatedListURLs = []string{
+	"https://s3.amazonaws.com/psiphon/web/mjr4-p23r-puwl/osl",
+	"https://www.systemsafariuniversitydebt.com/web/mjr4-p23r-puwl/osl",
+	"https://www.xydiamonddbexperts.com/web/mjr4-p23r-puwl/osl",
+	"https://www.blogsfmcancercitizen.com/web/mjr4-p23r-puwl/osl",
+}
+
+// psiphonURLEntries encodes URLs the way psiphon-tunnel-core expects: base64
+// payloads with the primary attempted first and mirrors only after failures.
+func psiphonURLEntries(urls []string) []map[string]any {
+	entries := make([]map[string]any, 0, len(urls))
+	for i, u := range urls {
+		entry := map[string]any{
+			"OnlyAfterAttempts": 0,
+			"SkipVerify":        false,
+			"URL":               base64.StdEncoding.EncodeToString([]byte(u)),
+		}
+		if i > 0 {
+			entry["OnlyAfterAttempts"] = 2
+			entry["SkipVerify"] = true
+		}
+		entries = append(entries, entry)
+	}
+	return entries
+}
 
 func writePsiphonConfig(dir string, socksPort int, region string) (string, error) {
 	absDir, err := filepath.Abs(dir)
@@ -155,23 +191,23 @@ func writePsiphonConfig(dir string, socksPort int, region string) (string, error
 		}
 		cfgMap["SponsorId"] = sponsorID
 	}
-	if _, ok := cfgMap["RemoteServerListUrl"]; !ok {
-		cfgMap["RemoteServerListUrl"] = defaultPsiphonRemoteServerListURL
+	if _, ok := cfgMap["RemoteServerListURLs"]; !ok {
+		cfgMap["RemoteServerListURLs"] = psiphonURLEntries(defaultPsiphonServerListURLs)
 	}
-	if _, ok := cfgMap["RemoteServerListDownloadFilename"]; !ok {
-		cfgMap["RemoteServerListDownloadFilename"] = defaultPsiphonRemoteServerListFile
+	if _, ok := cfgMap["ObfuscatedServerListRootURLs"]; !ok {
+		cfgMap["ObfuscatedServerListRootURLs"] = psiphonURLEntries(defaultPsiphonObfuscatedListURLs)
 	}
+	// The singular legacy keys confuse newer cores when both forms exist.
+	delete(cfgMap, "RemoteServerListUrl")
+	delete(cfgMap, "RemoteServerListDownloadFilename")
 	if _, ok := cfgMap["RemoteServerListSignaturePublicKey"]; !ok {
 		cfgMap["RemoteServerListSignaturePublicKey"] = defaultPsiphonRemoteServerListPubKey
 	}
-	if _, ok := cfgMap["ClientPlatform"]; !ok {
-		cfgMap["ClientPlatform"] = defaultPsiphonClientPlatform
-	}
-	if _, ok := cfgMap["ClientVersion"]; !ok {
-		cfgMap["ClientVersion"] = "1"
+	if _, ok := cfgMap["ServerEntrySignaturePublicKey"]; !ok {
+		cfgMap["ServerEntrySignaturePublicKey"] = defaultPsiphonServerEntryPubKey
 	}
 	if _, ok := cfgMap["NetworkID"]; !ok {
-		cfgMap["NetworkID"] = "test"
+		cfgMap["NetworkID"] = defaultPsiphonNetworkID
 	}
 
 	cfgMap["LocalSocksProxyPort"] = socksPort

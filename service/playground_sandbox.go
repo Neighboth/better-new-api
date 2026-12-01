@@ -34,10 +34,10 @@ import (
 )
 
 const (
-	maxSandboxOutputBytes    = 128 * 1024
-	maxSandboxHTTPBodyBytes  = 2 * 1024 * 1024
-	sandboxHTTPTimeout       = 15 * time.Second
-	defaultSandboxDockerImg  = "python:3.12-slim"
+	maxSandboxOutputBytes   = 128 * 1024
+	maxSandboxHTTPBodyBytes = 2 * 1024 * 1024
+	sandboxHTTPTimeout      = 15 * time.Second
+	defaultSandboxDockerImg = "python:3.12-slim"
 )
 
 type SandboxExecRequest struct {
@@ -410,10 +410,21 @@ func ExecutePlaygroundCode(ctx context.Context, req SandboxExecRequest) (*Sandbo
 	}, nil
 }
 
+// RenderArtifactOptions carries the emulated HTTP request for interactive
+// server-rendered artifacts (PHP forms, links). The preview iframe intercepts
+// navigation and replays it through this endpoint so a generated button does
+// not navigate the sandboxed frame to a blank app URL.
+type RenderArtifactOptions struct {
+	Method string
+	Path   string
+	Query  map[string]string
+	Body   map[string]string
+}
+
 // RenderPlaygroundArtifact materializes multi-file artifact code into an isolated
 // temporary directory (preserving relative paths for PHP include/require or Python
 // imports) and executes the entry file inside the sandbox, returning HTML output.
-func RenderPlaygroundArtifact(ctx context.Context, workspaceDir string, files map[string]string, env map[string]string, entryPath string) (*RenderArtifactResult, error) {
+func RenderPlaygroundArtifact(ctx context.Context, workspaceDir string, files map[string]string, env map[string]string, entryPath string, options ...RenderArtifactOptions) (*RenderArtifactResult, error) {
 	if len(files) == 0 {
 		return nil, errors.New("no artifact files provided")
 	}
@@ -493,12 +504,47 @@ func RenderPlaygroundArtifact(ctx context.Context, workspaceDir string, files ma
 		lang = "php"
 	}
 
+	opt := RenderArtifactOptions{}
+	if len(options) > 0 {
+		opt = options[0]
+	}
+	if strings.TrimSpace(opt.Method) == "" {
+		opt.Method = http.MethodGet
+	}
+	if strings.TrimSpace(opt.Path) == "" {
+		opt.Path = "/" + entry
+	}
+	if opt.Method == http.MethodGet && len(opt.Body) > 0 {
+		if opt.Query == nil {
+			opt.Query = map[string]string{}
+		}
+		for k, v := range opt.Body {
+			opt.Query[k] = v
+		}
+	}
+
+	execEnv := map[string]string{}
+	for k, v := range env {
+		execEnv[k] = v
+	}
 	code := files[entry]
+	if lang == "php" {
+		// PHP CLI has no request context. Inject the emulated request into the
+		// superglobals before requiring the real entry point so generated forms
+		// and links behave like a normal PHP request.
+		queryJSON, _ := common.Marshal(opt.Query)
+		bodyJSON, _ := common.Marshal(opt.Body)
+		execEnv["__ARTIFACT_METHOD"] = strings.ToUpper(opt.Method)
+		execEnv["__ARTIFACT_PATH"] = opt.Path
+		execEnv["__ARTIFACT_QUERY"] = string(queryJSON)
+		execEnv["__ARTIFACT_BODY"] = string(bodyJSON)
+		code = buildPHPArtifactBootstrap(entry)
+	}
 	execRes, err := ExecutePlaygroundCode(ctx, SandboxExecRequest{
 		Language:     lang,
 		Code:         code,
 		WorkspaceDir: renderDir,
-		Env:          env,
+		Env:          execEnv,
 	})
 	if err != nil {
 		return nil, err
@@ -532,17 +578,17 @@ func buildScrubbedSandboxEnv(workspaceDir string, userEnv map[string]string, ext
 	_ = os.MkdirAll(tmpDir, 0o755)
 
 	envMap := map[string]string{
-		"HOME":             absWS,
-		"TMPDIR":           tmpDir,
-		"TEMP":             tmpDir,
-		"TMP":              tmpDir,
-		"LANG":             "C.UTF-8",
-		"LC_ALL":           "C.UTF-8",
-		"PYTHONIOENCODING": "utf-8",
+		"HOME":                          absWS,
+		"TMPDIR":                        tmpDir,
+		"TEMP":                          tmpDir,
+		"TMP":                           tmpDir,
+		"LANG":                          "C.UTF-8",
+		"LC_ALL":                        "C.UTF-8",
+		"PYTHONIOENCODING":              "utf-8",
 		"PIP_DISABLE_PIP_VERSION_CHECK": "1",
-		"PIP_NO_INPUT":     "1",
-		"PIP_CACHE_DIR":    filepath.Join(absWS, ".pip-cache"),
-		"WORKSPACE":        absWS,
+		"PIP_NO_INPUT":                  "1",
+		"PIP_CACHE_DIR":                 filepath.Join(absWS, ".pip-cache"),
+		"WORKSPACE":                     absWS,
 	}
 	if runtime.GOOS == "windows" {
 		if sysRoot := os.Getenv("SystemRoot"); sysRoot != "" {
@@ -819,6 +865,33 @@ func runIsolatedPHP(ctx context.Context, code, workspaceDir string, setting *ope
 	return out, "", 0, "embedded"
 }
 
+// buildPHPArtifactBootstrap wraps the artifact entry file with a tiny request
+// shim: PHP CLI does not populate $_GET/$_POST, so generated interactive pages
+// would always render as if they received an empty GET request.
+func buildPHPArtifactBootstrap(entry string) string {
+	rel := strings.TrimLeft(filepath.ToSlash(strings.TrimSpace(entry)), "/")
+	rel = strings.ReplaceAll(rel, "'", "\\'")
+	return `<?php
+$__artifactQuery = json_decode(getenv('__ARTIFACT_QUERY') ?: '{}', true);
+$_GET = is_array($__artifactQuery) ? $__artifactQuery : [];
+$__artifactBody = json_decode(getenv('__ARTIFACT_BODY') ?: '{}', true);
+$_POST = is_array($__artifactBody) ? $__artifactBody : [];
+$_COOKIE = [];
+$_SERVER['REQUEST_METHOD'] = getenv('__ARTIFACT_METHOD') ?: 'GET';
+$_SERVER['REQUEST_URI'] = getenv('__ARTIFACT_PATH') ?: '/';
+$_SERVER['QUERY_STRING'] = http_build_query($_GET);
+$_SERVER['SCRIPT_NAME'] = $_SERVER['REQUEST_URI'];
+$_SERVER['PHP_SELF'] = $_SERVER['REQUEST_URI'];
+$_SERVER['SCRIPT_FILENAME'] = __DIR__ . '/` + rel + `';
+$_SERVER['DOCUMENT_ROOT'] = __DIR__;
+$_SERVER['SERVER_NAME'] = 'sandbox';
+$_SERVER['HTTP_HOST'] = 'sandbox';
+$_REQUEST = array_merge($_GET, $_POST);
+chdir(__DIR__);
+require __DIR__ . '/` + rel + `';
+`
+}
+
 var (
 	phpTagBlockRe = regexp.MustCompile(`(?s)<\?(?:php|=)?\s*(.*?)\?>`)
 	phpEchoStmtRe = regexp.MustCompile(`(?is)\b(?:echo|print)\s+(.+?)\s*(?:;|$)`)
@@ -965,6 +1038,10 @@ func maxInt(a, b int) int {
 	return b
 }
 
+func isWithinDir(root, target string) bool {
+	return target == root || strings.HasPrefix(target, root+string(filepath.Separator))
+}
+
 func resolveJailedWorkspacePath(workspaceDir, rel string) (string, error) {
 	cleaned := filepath.Clean(strings.TrimPrefix(strings.TrimSpace(rel), "/"))
 	if cleaned == "." || cleaned == "" {
@@ -982,8 +1059,23 @@ func resolveJailedWorkspacePath(workspaceDir, rel string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if absTarget != absWorkspace && !strings.HasPrefix(absTarget, absWorkspace+string(filepath.Separator)) {
+	if !isWithinDir(absWorkspace, absTarget) {
 		return "", fmt.Errorf("path escapes sandbox workspace: %q", rel)
+	}
+	// Resolve symlinks too: a script could create a link inside the workspace
+	// that points at /etc/passwd and then read it through fs.readFileSync.
+	realWorkspace := absWorkspace
+	if resolved, err := filepath.EvalSymlinks(absWorkspace); err == nil {
+		realWorkspace = resolved
+	}
+	if resolved, err := filepath.EvalSymlinks(absTarget); err == nil {
+		if !isWithinDir(realWorkspace, resolved) {
+			return "", fmt.Errorf("path escapes sandbox workspace through a symlink: %q", rel)
+		}
+	} else if resolvedParent, err := filepath.EvalSymlinks(filepath.Dir(absTarget)); err == nil {
+		if !isWithinDir(realWorkspace, resolvedParent) {
+			return "", fmt.Errorf("path escapes sandbox workspace through a symlink: %q", rel)
+		}
 	}
 	return absTarget, nil
 }
@@ -1277,6 +1369,16 @@ func runGojaJS(ctx context.Context, code, workspaceDir string, maxStorageBytes i
 	})
 
 	val, err := vm.RunString(code)
+	if err != nil && strings.Contains(code, "await") {
+		// Goja supports await inside async functions but not at the top level,
+		// which is exactly how models write "await fetch(...)" snippets. Wrapping
+		// the program in an async IIFE makes top-level await legal; Goja drains
+		// the microtask queue during RunString, so the logs are emitted before we
+		// read the buffers. The catch keeps a rejected program on stderr instead
+		// of silently swallowing it.
+		wrapped := "(async () => {\n" + code + "\n})().catch((error) => { console.error(error && error.stack ? error.stack : String(error)); })"
+		val, err = vm.RunString(wrapped)
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return stdoutBuf.String(), "execution timed out", 124

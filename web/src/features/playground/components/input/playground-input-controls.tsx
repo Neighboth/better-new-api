@@ -113,15 +113,15 @@ export function PlaygroundInputControls({
     )
 
   return (
-    <div className='flex w-full min-w-0 flex-wrap items-center justify-between gap-2'>
-      <div className='flex min-w-0 flex-1 flex-wrap items-center gap-1.5'>
+    <div className='flex w-full min-w-0 flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between'>
+      {/* On phones the tool row scrolls sideways instead of wrapping into a
+          second and third row that squeezed the textarea. */}
+      <div className='flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden'>
         {tools}
       </div>
 
-      <div className='flex min-w-0 shrink-0 items-center gap-1.5 sm:gap-2'>
-        <div className='min-w-0 max-w-[120px] sm:max-w-none'>
-          {renderSelector()}
-        </div>
+      <div className='flex w-full min-w-0 items-center gap-1.5 sm:w-auto sm:shrink-0 sm:gap-2'>
+        <div className='min-w-0 flex-1 sm:max-w-none'>{renderSelector()}</div>
         {renderSubmitButton()}
       </div>
     </div>

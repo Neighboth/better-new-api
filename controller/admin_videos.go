@@ -233,6 +233,11 @@ func findPromptInMap(m map[string]interface{}, depth int) string {
 // localVideoURLExists reports whether a local upload path still exists on
 // disk. Remote URLs are assumed reachable; local rows whose file vanished are
 // hidden from the moderation list so admins cannot click a broken video.
+func isLocalVideoURL(rawURL string) bool {
+	u := strings.TrimSpace(rawURL)
+	return strings.HasPrefix(u, "/uploads/videos/") || strings.HasPrefix(u, "/uploads/merged/")
+}
+
 func localVideoURLExists(rawURL string) bool {
 	u := strings.TrimSpace(rawURL)
 	switch {
@@ -406,6 +411,13 @@ func AdminListVideos(c *gin.Context) {
 				if modelName == "" {
 					modelName = sm.Model
 				}
+			}
+			// The storage page lists videos that exist on this server. A
+			// successful task that only carries a provider URL (never stored,
+			// no Studio entry) is an API result, not storage; keeping it showed
+			// month-old rows whose upstream file had long expired.
+			if !hasAsset && studioItemID == "" && !isLocalVideoURL(resultURL) {
+				continue
 			}
 			row := &adminVideoRow{
 				Key:          "task:" + tk.TaskID,

@@ -45,6 +45,18 @@ export function Turnstile({
 }: TurnstileProps) {
   const ref = useRef<HTMLDivElement | null>(null)
   const widgetIdRef = useRef<string | null>(null)
+  // Callbacks are stored in refs so a parent re-render (which recreates inline
+  // arrow functions) never tears down and re-renders the widget. That
+  // re-render loop used to reset the challenge the moment it was solved.
+  const onVerifyRef = useRef(onVerify)
+  const onExpireRef = useRef(onExpire)
+  const onErrorRef = useRef(onError)
+
+  useEffect(() => {
+    onVerifyRef.current = onVerify
+    onExpireRef.current = onExpire
+    onErrorRef.current = onError
+  })
 
   useEffect(() => {
     let unmounted = false
@@ -70,18 +82,18 @@ export function Turnstile({
         const id = window.turnstile.render(ref.current, {
           sitekey: siteKey,
           callback: (token: string) => {
-            if (!unmounted) onVerify(token)
+            if (!unmounted) onVerifyRef.current(token)
           },
           'error-callback': () => {
-            if (!unmounted) (onError ?? onExpire)?.()
+            if (!unmounted) (onErrorRef.current ?? onExpireRef.current)?.()
           },
           'expired-callback': () => {
-            if (!unmounted) onExpire?.()
+            if (!unmounted) onExpireRef.current?.()
           },
         })
         widgetIdRef.current = id
       } catch {
-        if (!unmounted) onError?.()
+        if (!unmounted) onErrorRef.current?.()
       }
     }
 
@@ -101,7 +113,7 @@ export function Turnstile({
       const giveUp = () => {
         window.clearInterval(pollTimer)
         existing.remove()
-        if (!unmounted) onError?.()
+        if (!unmounted) onErrorRef.current?.()
       }
       const pollTimer = window.setInterval(() => {
         if (window.turnstile) {
@@ -128,7 +140,7 @@ export function Turnstile({
     s.addEventListener('load', render)
     s.addEventListener('error', () => {
       s.remove()
-      if (!unmounted) onError?.()
+      if (!unmounted) onErrorRef.current?.()
     })
     document.head.appendChild(s)
 
@@ -136,7 +148,7 @@ export function Turnstile({
       unmounted = true
       cleanupWidget()
     }
-  }, [siteKey, onVerify, onExpire, onError])
+  }, [siteKey])
 
   return <div ref={ref} className={className} />
 }

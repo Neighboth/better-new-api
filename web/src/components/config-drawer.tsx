@@ -32,6 +32,8 @@ import { IconSidebarSidebar } from '@/assets/custom/icon-sidebar-sidebar'
 import { IconThemeDark } from '@/assets/custom/icon-theme-dark'
 import { IconThemeLight } from '@/assets/custom/icon-theme-light'
 import { IconThemeSystem } from '@/assets/custom/icon-theme-system'
+import { CurrencySwitcher } from '@/components/currency-switcher'
+import { LanguageSwitcher } from '@/components/language-switcher'
 import {
   sideDrawerContentClassName,
   sideDrawerFooterClassName,
@@ -91,11 +93,11 @@ export function ConfigDrawer() {
             variant='ghost'
             aria-label={t('Open theme settings')}
             aria-describedby='config-drawer-description'
-            className='max-md:hidden'
+            className='size-9 p-0'
           />
         }
       >
-        <Palette className='size-[1.2rem]' aria-hidden='true' />
+        <Palette className='size-4' strokeWidth={1.75} aria-hidden='true' />
       </SheetTrigger>
       <SheetContent className={sideDrawerContentClassName('sm:max-w-md')}>
         <SheetHeader className={sideDrawerHeaderClassName()}>
@@ -114,6 +116,7 @@ export function ConfigDrawer() {
           <LayoutConfig />
           <ContentLayoutConfig />
           <DirConfig />
+          <LocaleConfig />
         </div>
         <SheetFooter className={sideDrawerFooterClassName('grid-cols-1')}>
           <Button
@@ -696,6 +699,19 @@ function ContentLayoutPreview(props: { centered: boolean }) {
       >
         <span className='bg-foreground/60 block h-[2px] w-full rounded-full' />
         <span className='bg-foreground/60 block h-[2px] w-3/4 rounded-full' />
+      </div>
+    </div>
+  )
+}
+
+function LocaleConfig() {
+  const { t } = useTranslation()
+  return (
+    <div>
+      <SectionTitle title={t('Language & Currency')} />
+      <div className='flex items-center gap-2'>
+        <LanguageSwitcher />
+        <CurrencySwitcher />
       </div>
     </div>
   )

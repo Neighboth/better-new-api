@@ -139,7 +139,16 @@ export function PlaygroundAttachmentMenu(props: PlaygroundAttachmentMenuProps) {
               image_count: embeddedImages.length,
             },
           ])
-          if (embeddedImages.length > 0 && props.onAddExtractedImages) {
+          // PDF pages are embedded JPEGs, so attaching every extracted image
+          // turned a single PDF upload into a wall of full-page images next to
+          // the file chip. The extracted text and the document card are enough;
+          // the images stay available in the workspace for tools that need
+          // them. Other office documents still expose their embedded images.
+          if (
+            uploaded.kind !== 'pdf' &&
+            embeddedImages.length > 0 &&
+            props.onAddExtractedImages
+          ) {
             props.onAddExtractedImages(
               embeddedImages.map((img) => ({
                 url: img.data_url,

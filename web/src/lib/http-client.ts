@@ -159,6 +159,16 @@ api.interceptors.response.use(
           toast.error(t('Session expired!'))
         }
       }
+    } else if (status === 413) {
+      if (!skipErrorHandler) {
+        const serverMessage =
+          error?.response?.data?.error?.message ||
+          error?.response?.data?.message
+        toastErrorOnce(
+          serverMessage ||
+            t('The file is too large. Please choose a smaller file.')
+        )
+      }
     } else if (status === 429) {
       if (!skipErrorHandler) {
         const retryAfterHeader =

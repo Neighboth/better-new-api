@@ -26,7 +26,10 @@ import (
 )
 
 const (
-	vpngateFeedURL             = "https://www.vpngate.net/api/iphone/"
+	// VPNGate only serves the CSV feed over plain HTTP; the HTTPS endpoint
+	// answers with a TLS error on many networks. Operators can override the
+	// URL through VPNGATE_FEED_URL (for example with a local mirror).
+	vpngateFeedURL             = "http://www.vpngate.net/api/iphone/"
 	vpngateRefreshInterval     = 10 * time.Minute
 	vpngateWatchdogInterval    = 20 * time.Second
 	vpngateDefaultWarmPoolSize = 24
@@ -244,30 +247,61 @@ func ParseVPNGateCSV(raw []byte) []VPNGateServer {
 	return servers
 }
 
+func vpngateFeedURLs() []string {
+	if custom := strings.TrimSpace(os.Getenv("VPNGATE_FEED_URL")); custom != "" {
+		return []string{custom}
+	}
+	return []string{
+		vpngateFeedURL,
+		"https://www.vpngate.net/api/iphone/",
+	}
+}
+
 func fetchVPNGateServersFromAPI(ctx context.Context) ([]VPNGateServer, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, vpngateFeedURL, nil)
-	if err != nil {
-		return nil, err
+	var lastErr error
+	for _, feedURL := range vpngateFeedURLs() {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, feedURL, nil)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; new-api-vpngate-pool/1.0)")
+		req.Header.Set("Accept", "text/csv,text/plain,*/*")
+		client := &http.Client{Timeout: 25 * time.Second}
+		resp, err := client.Do(req)
+		if err != nil {
+			lastErr = fmt.Errorf("%s: %w", feedURL, err)
+			continue
+		}
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, 20<<20))
+		resp.Body.Close()
+		if readErr != nil {
+			lastErr = fmt.Errorf("%s: %w", feedURL, readErr)
+			continue
+		}
+		if resp.StatusCode != http.StatusOK {
+			lastErr = fmt.Errorf("vpngate feed %s returned HTTP %d", feedURL, resp.StatusCode)
+			continue
+		}
+		// A censored network answers the feed with an HTML block page instead
+		// of the CSV. Report that explicitly so operators know the network is
+		// intercepting the request rather than the feed being empty.
+		trimmed := strings.TrimSpace(string(body))
+		if strings.HasPrefix(strings.ToLower(trimmed), "<!doctype") || strings.HasPrefix(strings.ToLower(trimmed), "<html") {
+			lastErr = fmt.Errorf("vpngate feed %s was replaced by an HTML block page (network censorship); set VPNGATE_FEED_URL to a reachable mirror or use Psiphon", feedURL)
+			continue
+		}
+		servers := ParseVPNGateCSV(body)
+		if len(servers) == 0 {
+			lastErr = fmt.Errorf("vpngate feed %s returned zero valid OpenVPN servers", feedURL)
+			continue
+		}
+		return servers, nil
 	}
-	req.Header.Set("User-Agent", "new-api-vpngate-pool/1.0")
-	client := &http.Client{Timeout: 25 * time.Second}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
+	if lastErr == nil {
+		lastErr = errors.New("vpngate feed unreachable")
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("vpngate feed returned HTTP %d", resp.StatusCode)
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 20<<20))
-	if err != nil {
-		return nil, err
-	}
-	servers := ParseVPNGateCSV(body)
-	if len(servers) == 0 {
-		return nil, errors.New("vpngate feed returned zero valid OpenVPN servers")
-	}
-	return servers, nil
+	return nil, lastErr
 }
 
 // SelectVPNGateCandidates prioritizes servers with NumVpnSessions <= 5.

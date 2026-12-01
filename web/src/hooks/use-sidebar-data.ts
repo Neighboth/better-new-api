@@ -159,7 +159,6 @@ export function useSidebarData(): SidebarData {
                 title: t('BYOG'),
                 url: '/dashboard/byog' as const,
                 icon: Cpu,
-                badge: t('(Earn!)'),
               },
             ]
           : []),

@@ -55,7 +55,10 @@ import type { Message, ThoughtBlock } from '../../types'
 import { MessageError } from './message-error'
 import { MessageMetadata } from './message-metadata'
 import { PlaygroundMessageAttachments } from './playground-message-attachments'
-import { PlaygroundToolsSummary } from './playground-tools-summary'
+import {
+  PlaygroundToolRunning,
+  PlaygroundToolsSummary,
+} from './playground-tools-summary'
 
 function getThoughtDuration(thought: ThoughtBlock): number | undefined {
   if (!thought.startedAt || !thought.completedAt) {
@@ -374,17 +377,8 @@ export function PlaygroundMessageContent({
 
                   if (item.kind === 'tool-running') {
                     return (
-                      <div
-                        aria-live='polite'
-                        className='text-muted-foreground flex items-center gap-2 py-1 text-sm'
-                        key={item.key}
-                      >
-                        <Loader size={14} />
-                        <span>
-                          {t('Using {{tool}}…', {
-                            tool: t(getToolLabelKey(item.event.name)),
-                          })}
-                        </span>
+                      <div aria-live='polite' key={item.key}>
+                        <PlaygroundToolRunning event={item.event} />
                       </div>
                     )
                   }

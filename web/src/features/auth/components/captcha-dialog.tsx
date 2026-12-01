@@ -295,7 +295,6 @@ export function InlineCaptchaChallenge({
   resetCounter = 0,
   onChange,
 }: InlineCaptchaChallengeProps) {
-  const { t } = useTranslation()
   const [providerIndex, setProviderIndex] = useState(0)
   const [widgetKey, setWidgetKey] = useState(0)
 
@@ -325,24 +324,13 @@ export function InlineCaptchaChallenge({
 
   if (!provider) return null
 
+  // The inline challenge is rendered bare: no card, border, gray background or
+  // custom refresh button. The provider widget owns its own refresh affordance
+  // and a refreshed challenge always clears the token, so Send cannot be
+  // enabled by the stale token of the previous challenge.
   return (
-    <div className='bg-muted/30 flex flex-col items-center gap-2 rounded-lg border p-2.5'>
-      <div className='text-muted-foreground flex w-full items-center justify-between text-[11px] font-medium'>
-        <span>{t('Human verification')}</span>
-        <button
-          type='button'
-          className='hover:text-foreground inline-flex items-center gap-1 text-[10px]'
-          onClick={() => {
-            onChange('', '')
-            setWidgetKey((k) => k + 1)
-          }}
-        >
-          <RefreshCw className='h-3 w-3' />
-          {t('Refresh')}
-        </button>
-      </div>
-      <div className='flex w-full justify-center overflow-x-auto'>
-        {provider.type === 'turnstile' && (
+    <div className='flex w-full justify-center overflow-x-auto'>
+      {provider.type === 'turnstile' && (
           <Turnstile
             key={`inline-turnstile-${widgetKey}`}
             siteKey={provider.siteKey}
@@ -386,13 +374,12 @@ export function InlineCaptchaChallenge({
             onError={handleError}
           />
         )}
-        {provider.type === 'image' && (
-          <ImageChallenge
-            key={`inline-image-${widgetKey}`}
-            onChange={(tok) => onChange(tok, provider.type)}
-          />
-        )}
-      </div>
+      {provider.type === 'image' && (
+        <ImageChallenge
+          key={`inline-image-${widgetKey}`}
+          onChange={(tok) => onChange(tok, provider.type)}
+        />
+      )}
     </div>
   )
 }

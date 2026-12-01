@@ -314,7 +314,7 @@ export function NotificationPopover({
           />
         }
       >
-        <Bell className='size-[1.2rem]' />
+        <Bell className='size-4' strokeWidth={1.75} />
         {unreadCount > 0 ? (
           <Badge
             variant='destructive'

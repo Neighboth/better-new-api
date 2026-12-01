@@ -23,7 +23,6 @@ import {
   Move,
   RotateCcw,
   RotateCw,
-  Save,
   Sparkles,
   Trash2,
 } from 'lucide-react'
@@ -85,7 +84,7 @@ const DEFAULT_WATERMARK_CONFIG: VideoWatermarkConfig = {
   logo_opacity: 0.85,
   logo_scale: 14,
   logo_rotation: 0,
-  logo_x: 84,
+  logo_x: 16,
   logo_y: 86,
   text: '',
   text_font_size: 26,
@@ -97,7 +96,9 @@ const DEFAULT_WATERMARK_CONFIG: VideoWatermarkConfig = {
   text_x: 84,
   text_y: 86,
   text_shadow: true,
-  layout_mode: 'right',
+  // Independent by default: the logo and the text each keep their own anchor,
+  // so dragging one never moves the other.
+  layout_mode: 'independent',
   group_x: 84,
   group_y: 86,
   group_scale: 26,
@@ -303,9 +304,16 @@ const PRESETS = [
 export function VideoWatermarkDesigner({
   defaultEnabled,
   defaultConfigRaw,
+  onRegisterSave,
 }: {
   defaultEnabled: boolean
   defaultConfigRaw?: string
+  /**
+   * Lets the surrounding settings page own the only Save button. The designer
+   * registers its save routine so one page-level Save persists both the video
+   * storage settings and the watermark design.
+   */
+  onRegisterSave?: (save: (() => Promise<boolean>) | null) => void
 }) {
   const { t } = useTranslation()
   const updateOptions = useUpdateOptionsBulk()
@@ -447,26 +455,65 @@ export function VideoWatermarkDesigner({
     }
   }, [cfg, logoImg])
 
+  const dragOffsetRef = useRef({ x: 0, y: 0 })
+
+  // Where a stamp actually lands on the preview, mirroring drawStampAt's edge
+  // clamping so pointer hit-testing matches what the user sees.
+  const stampRect = useCallback(
+    (stamp: HTMLCanvasElement, xPct: number, yPct: number, W: number, H: number) => {
+      const cx = (Math.max(0, Math.min(100, xPct)) / 100) * W
+      const cy = (Math.max(0, Math.min(100, yPct)) / 100) * H
+      const x = Math.max(8, Math.min(W - stamp.width - 8, Math.round(cx - stamp.width / 2)))
+      const y = Math.max(8, Math.min(H - stamp.height - 8, Math.round(cy - stamp.height / 2)))
+      return { x, y, w: stamp.width, h: stamp.height }
+    },
+    []
+  )
+
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const canvas = previewCanvasRef.current
     if (!canvas) return
     const rect = canvas.getBoundingClientRect()
     const px = ((e.clientX - rect.left) / rect.width) * 100
     const py = ((e.clientY - rect.top) / rect.height) * 100
+    const W = canvas.width
+    const H = canvas.height
+    const canvasX = (px / 100) * W
+    const canvasY = (py / 100) * H
+
+    const hit = (
+      stamp: HTMLCanvasElement | null,
+      xPct: number,
+      yPct: number
+    ): boolean => {
+      if (!stamp) return false
+      const r = stampRect(stamp, xPct, yPct, W, H)
+      const pad = 10
+      return (
+        canvasX >= r.x - pad &&
+        canvasX <= r.x + r.w + pad &&
+        canvasY >= r.y - pad &&
+        canvasY <= r.y + r.h + pad
+      )
+    }
+
     if (cfg.layout_mode === 'independent') {
-      const dLogo = logoImg
-        ? Math.hypot(px - cfg.logo_x, py - cfg.logo_y)
-        : Number.POSITIVE_INFINITY
-      const dText = cfg.text.trim()
-        ? Math.hypot(px - cfg.text_x, py - cfg.text_y)
-        : Number.POSITIVE_INFINITY
-      const target = dLogo <= dText ? 'logo' : 'text'
+      const logoStamp = logoImg ? renderLogoStamp(logoImg, cfg, W).canvas : null
+      const textStamp = cfg.text.trim() ? (renderTextStamp(cfg, W)?.canvas ?? null) : null
+      let target: 'logo' | 'text' | null = null
+      if (hit(logoStamp, cfg.logo_x, cfg.logo_y)) target = 'logo'
+      else if (hit(textStamp, cfg.text_x, cfg.text_y)) target = 'text'
+      else {
+        // Clicking empty canvas does nothing instead of teleporting a stamp.
+        return
+      }
+      const center = target === 'logo' ? cfg.logo_x : cfg.text_x
+      const centerY = target === 'logo' ? cfg.logo_y : cfg.text_y
+      dragOffsetRef.current = { x: center - px, y: centerY - py }
       setDraggingTarget(target)
-      if (target === 'logo') update({ logo_x: Math.round(px), logo_y: Math.round(py) })
-      else update({ text_x: Math.round(px), text_y: Math.round(py) })
     } else {
+      dragOffsetRef.current = { x: cfg.group_x - px, y: cfg.group_y - py }
       setDraggingTarget('group')
-      update({ group_x: Math.round(px), group_y: Math.round(py) })
     }
     canvas.setPointerCapture(e.pointerId)
   }
@@ -476,8 +523,14 @@ export function VideoWatermarkDesigner({
     const canvas = previewCanvasRef.current
     if (!canvas) return
     const rect = canvas.getBoundingClientRect()
-    const px = Math.max(2, Math.min(98, Math.round(((e.clientX - rect.left) / rect.width) * 100)))
-    const py = Math.max(2, Math.min(98, Math.round(((e.clientY - rect.top) / rect.height) * 100)))
+    const px = Math.max(
+      0,
+      Math.min(100, Math.round(((e.clientX - rect.left) / rect.width) * 100 + dragOffsetRef.current.x))
+    )
+    const py = Math.max(
+      0,
+      Math.min(100, Math.round(((e.clientY - rect.top) / rect.height) * 100 + dragOffsetRef.current.y))
+    )
     if (draggingTarget === 'group') update({ group_x: px, group_y: py })
     else if (draggingTarget === 'logo') update({ logo_x: px, logo_y: py })
     else update({ text_x: px, text_y: py })
@@ -506,14 +559,16 @@ export function VideoWatermarkDesigner({
     }
   }
 
-  const handleSave = async () => {
+  const saveWatermark = useCallback(async (): Promise<boolean> => {
     setSaving(true)
     try {
       const refW = 1280
       let combinedPNG = ''
       let logoPNG = ''
       let textPNG = ''
-      const nextCfg: VideoWatermarkConfig = { ...cfg }
+      // The text black & white toggle is gone; keep old configs from silently
+      // rendering a monochrome watermark after the next save.
+      const nextCfg: VideoWatermarkConfig = { ...cfg, text_grayscale: false }
 
       if (enabled) {
         if (cfg.layout_mode === 'independent') {
@@ -549,13 +604,20 @@ export function VideoWatermarkDesigner({
         'video_storage_setting.watermark_config': JSON.stringify(nextCfg),
       })
       setCfg(nextCfg)
-      toast.success(t('Video watermark settings saved'))
+      return true
     } catch {
-      toast.error(t('Failed to save video watermark settings'))
+      return false
     } finally {
       setSaving(false)
     }
-  }
+  }, [cfg, enabled, logoImg, updateOptions])
+
+  // Hand the page-level Save button the current save routine. A ref keeps the
+  // parent from re-rendering on every slider move.
+  useEffect(() => {
+    onRegisterSave?.(saveWatermark)
+    return () => onRegisterSave?.(null)
+  }, [onRegisterSave, saveWatermark])
 
   const layoutLabels: Record<VideoWatermarkConfig['layout_mode'], string> = {
     right: t('Text right of logo'),
@@ -572,36 +634,21 @@ export function VideoWatermarkDesigner({
         'Optionally stamp a custom logo and/or multi-line text watermark onto all generated Studio and Playground videos.'
       )}
       actions={
-        <div className='flex flex-wrap items-center gap-2'>
-          <Button
-            type='button'
-            size='sm'
-            variant='outline'
-            disabled={saving}
-            onClick={() => {
-              setCfg({ ...DEFAULT_WATERMARK_CONFIG })
-              setEnabled(false)
-              setLogoImg(null)
-              toast.success(t('Watermark settings reset to defaults'))
-            }}
-          >
-            <RotateCcw className='mr-1.5 size-4' />
-            {t('Reset all to defaults')}
-          </Button>
-          <Button
-            type='button'
-            size='sm'
-            disabled={saving}
-            onClick={() => void handleSave()}
-          >
-            {saving ? (
-              <Loader2 className='mr-1.5 size-4 animate-spin' />
-            ) : (
-              <Save className='mr-1.5 size-4' />
-            )}
-            {t('Save Watermark')}
-          </Button>
-        </div>
+        <Button
+          type='button'
+          size='sm'
+          variant='outline'
+          disabled={saving}
+          onClick={() => {
+            setCfg({ ...DEFAULT_WATERMARK_CONFIG })
+            setEnabled(false)
+            setLogoImg(null)
+            toast.success(t('Watermark settings reset to defaults'))
+          }}
+        >
+          <RotateCcw className='mr-1.5 size-4' />
+          {t('Reset all to defaults')}
+        </Button>
       }
     >
       <div className='space-y-5'>
@@ -620,9 +667,9 @@ export function VideoWatermarkDesigner({
         </div>
 
         {enabled && (
-          <div className='space-y-5 lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(320px,420px)] lg:items-start lg:gap-5 lg:space-y-0'>
-            {/* Interactive 16:9 Live Preview Canvas */}
-            <div className='space-y-2 lg:sticky lg:top-20 lg:col-start-2 lg:row-start-1 lg:self-start'>
+          <div className='grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(320px,400px)] lg:items-start'>
+            {/* Interactive 16:9 Live Preview Canvas — fixed while the controls scroll */}
+            <div className='order-1 space-y-2 lg:sticky lg:top-16 lg:order-2 lg:col-start-2 lg:row-start-1 lg:self-start'>
               <div className='flex flex-wrap items-center justify-between gap-2'>
                 <Label className='flex items-center gap-1.5 text-sm font-medium'>
                   <Sparkles className='size-4 text-primary' />
@@ -647,8 +694,9 @@ export function VideoWatermarkDesigner({
               </div>
             </div>
 
+            <div className='order-2 space-y-4 lg:order-1 lg:col-start-1 lg:row-start-1 lg:max-h-[calc(100vh-16rem)] lg:overflow-y-auto lg:pr-1'>
             {/* Layout & Quick Position Presets */}
-            <div className='grid gap-4 sm:grid-cols-2'>
+            <div className='grid gap-3 sm:grid-cols-2'>
               <div className='space-y-1.5'>
                 <Label>{t('Logo & Text Layout')}</Label>
                 <Select
@@ -703,7 +751,7 @@ export function VideoWatermarkDesigner({
             {/* Two-column Logo & Text controls */}
             <div className='grid gap-4 lg:grid-cols-2'>
               {/* Logo Card */}
-              <div className='bg-muted/20 space-y-4 rounded-xl border p-4'>
+              <div className='bg-muted/20 space-y-3 rounded-xl border p-3'>
                 <div className='flex items-center justify-between gap-2'>
                   <Label className='text-sm font-semibold'>{t('Logo Watermark')}</Label>
                   <div className='flex items-center gap-1.5'>
@@ -849,11 +897,11 @@ export function VideoWatermarkDesigner({
               </div>
 
               {/* Text Card */}
-              <div className='bg-muted/20 space-y-4 rounded-xl border p-4'>
+              <div className='bg-muted/20 space-y-3 rounded-xl border p-3'>
                 <Label className='text-sm font-semibold'>{t('Text Watermark')}</Label>
                 <div className='space-y-1.5'>
                   <Textarea
-                    rows={3}
+                    rows={2}
                     value={cfg.text}
                     onChange={(e) => update({ text: e.target.value })}
                     placeholder={t('Enter single or multi-line watermark text...')}
@@ -861,54 +909,14 @@ export function VideoWatermarkDesigner({
                   />
                 </div>
 
-                <div className='flex flex-wrap items-center justify-between gap-3'>
-                  <div className='flex items-center gap-2'>
-                    <Label className='text-xs'>
-                      {t('Black & White Text')}
-                    </Label>
-                    <Switch
-                      checked={cfg.text_grayscale}
-                      onCheckedChange={(checked) =>
-                        update({ text_grayscale: checked })
-                      }
-                    />
-                  </div>
-                  {cfg.text_grayscale ? (
-                    <div className='flex items-center gap-1'>
-                      <Button
-                        type='button'
-                        size='sm'
-                        variant={
-                          cfg.text_mono_shade === 'white' ? 'secondary' : 'outline'
-                        }
-                        className='h-7 px-2.5 text-xs'
-                        onClick={() => update({ text_mono_shade: 'white' })}
-                      >
-                        {t('White')}
-                      </Button>
-                      <Button
-                        type='button'
-                        size='sm'
-                        variant={
-                          cfg.text_mono_shade === 'black' ? 'secondary' : 'outline'
-                        }
-                        className='h-7 px-2.5 text-xs'
-                        onClick={() => update({ text_mono_shade: 'black' })}
-                      >
-                        {t('Black')}
-                      </Button>
-                    </div>
-                  ) : (
-                    <div className='flex items-center gap-2'>
-                      <Label className='text-xs'>{t('Color')}</Label>
-                      <Input
-                        type='color'
-                        value={cfg.text_color}
-                        onChange={(e) => update({ text_color: e.target.value })}
-                        className='h-7 w-12 cursor-pointer p-0.5'
-                      />
-                    </div>
-                  )}
+                <div className='flex items-center justify-between gap-3'>
+                  <Label className='text-xs'>{t('Text Color')}</Label>
+                  <Input
+                    type='color'
+                    value={cfg.text_color}
+                    onChange={(e) => update({ text_color: e.target.value })}
+                    className='h-7 w-12 cursor-pointer p-0.5'
+                  />
                 </div>
 
                 <div className='flex items-center justify-between'>
@@ -1074,6 +1082,7 @@ export function VideoWatermarkDesigner({
                   {t('Users in these groups will receive clean videos without any watermark.')}
                 </p>
               </div>
+            </div>
             </div>
           </div>
         )}

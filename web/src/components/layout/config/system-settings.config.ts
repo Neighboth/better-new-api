@@ -45,6 +45,28 @@ import type { NavGroup, SidebarView } from '../types'
  * scopes the items as "administration" actions.
  */
 function getSystemSettingsNavGroups(t: TFunction): NavGroup[] {
+  const operationsItems = getOperationsSectionNavItems(t)
+  const movedToModels = ['auto-model', 'byog', 'online-search']
+  const movedToContent = [
+    'playground',
+    'video-storage',
+    'ticket',
+    'discord-bot',
+  ]
+  const movedToSecurity = ['proxy-settings']
+  const movedIds = new Set([
+    ...movedToModels,
+    ...movedToContent,
+    ...movedToSecurity,
+  ])
+  const pickOperations = (ids: string[]) =>
+    operationsItems.filter((item) =>
+      ids.some((id) => item.url.endsWith(`/${id}`))
+    )
+  const remainingOperations = operationsItems.filter(
+    (item) => !Array.from(movedIds).some((id) => item.url.endsWith(`/${id}`))
+  )
+
   return [
     {
       id: 'system-administration',
@@ -68,22 +90,31 @@ function getSystemSettingsNavGroups(t: TFunction): NavGroup[] {
         {
           title: t('Models & Routing'),
           icon: Box,
-          items: getModelsSectionNavItems(t),
+          items: [
+            ...getModelsSectionNavItems(t),
+            ...pickOperations(movedToModels),
+          ],
         },
         {
           title: t('Security & Limits'),
           icon: ShieldAlert,
-          items: getSecuritySectionNavItems(t),
+          items: [
+            ...getSecuritySectionNavItems(t),
+            ...pickOperations(movedToSecurity),
+          ],
         },
         {
           title: t('Console Content'),
           icon: Layout,
-          items: getContentSectionNavItems(t),
+          items: [
+            ...getContentSectionNavItems(t),
+            ...pickOperations(movedToContent),
+          ],
         },
         {
           title: t('Operations'),
           icon: Wrench,
-          items: getOperationsSectionNavItems(t),
+          items: remainingOperations,
         },
       ],
     },

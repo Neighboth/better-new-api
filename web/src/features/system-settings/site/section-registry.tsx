@@ -24,6 +24,7 @@ import {
   serializeHeaderNavModules,
   serializeSidebarModulesAdmin,
 } from '../maintenance/config'
+import { parseSidebarModuleLabels } from '@/hooks/use-sidebar-config'
 import {
   parseCustomNavItems,
   serializeCustomNavItems,
@@ -31,6 +32,7 @@ import {
 import { CustomNavSection } from '../maintenance/custom-nav-section'
 import { HeaderNavigationSection } from '../maintenance/header-navigation-section'
 import { NoticeSection } from '../maintenance/notice-section'
+import { SidebarLabelsSection } from '../maintenance/sidebar-labels-section'
 import { SidebarModulesSection } from '../maintenance/sidebar-modules-section'
 import type { SiteSettings } from '../types'
 import { createSectionRegistry } from '../utils/section-registry'
@@ -95,6 +97,19 @@ const SITE_SECTIONS = [
         <SidebarModulesSection
           config={sidebarConfig}
           initialSerialized={sidebarSerialized}
+        />
+      )
+    },
+  },
+  {
+    id: 'sidebar-labels',
+    titleKey: 'Sidebar button labels',
+    build: (settings: SiteSettings) => {
+      const labels = parseSidebarModuleLabels(settings.SidebarModuleLabels)
+      return (
+        <SidebarLabelsSection
+          labels={labels}
+          initialSerialized={JSON.stringify(labels)}
         />
       )
     },

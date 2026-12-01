@@ -46,6 +46,9 @@ const BRAND_AND_LITERAL_KEYS = new Set([
   'Client ID',
   'Client Secret',
   'Cloudflare',
+  'Cloudflare API Token',
+  'Cloudflare Turnstile',
+  'Cloudflare Worker',
   'Cohere',
   'DeepSeek',
   'Discord',
@@ -114,6 +117,21 @@ const BRAND_AND_LITERAL_KEYS = new Set([
   'new-api-key-tool',
   'price_xxx',
   'whsec_xxx',
+  // Technical identifiers, provider names, formats and GPU SKUs that must stay
+  // verbatim in every locale.
+  'content_en',
+  'content_translate',
+  'Google reCAPTCHA v2',
+  'hCaptcha',
+  'Linux.do',
+  'Hostinger GPU VPS',
+  'GPU: NVIDIA A100 (40GB)',
+  'GPU: NVIDIA A10G (24GB)',
+  'GPU: NVIDIA L4 (24GB)',
+  'YYYY-MM-DD HH:mm',
+  'PayPal',
+  'Shopify',
+  'shpat_xxx',
 ])
 
 function isPlainObject(v) {
@@ -227,7 +245,7 @@ function isLikelyUntranslated({ locale, baseValue, value }) {
   if (!/[A-Za-z]{3,}/.test(s)) return false
 
   // For locales with non-latin scripts, equality with EN is a strong signal.
-  if (locale === 'ja' || locale === 'zh') return true
+  if (locale === 'ja' || locale === 'zh' || locale === 'zh-TW') return true
   if (locale === 'ru') return true
 
   // For fr/vi: still useful but noisier; keep it conservative.

@@ -174,6 +174,7 @@ func GetStatus(c *gin.Context) {
 		// 模块管理配置
 		"HeaderNavModules":    common.OptionMap["HeaderNavModules"],
 		"SidebarModulesAdmin": common.OptionMap["SidebarModulesAdmin"],
+		"SidebarModuleLabels": common.OptionMap["SidebarModuleLabels"],
 		"CustomNavItems":      common.OptionMap["CustomNavItems"],
 
 		"oidc_enabled":                system_setting.GetOIDCSettings().Enabled,
@@ -231,7 +232,6 @@ func GetStatus(c *gin.Context) {
 		}
 		data["custom_oauth_providers"] = providersInfo
 	}
-
 
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,

@@ -30,7 +30,11 @@ import { hasPermission } from '@/lib/admin-permissions'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
-import { useSidebarConfig } from './use-sidebar-config'
+import {
+  applySidebarLabels,
+  useSidebarConfig,
+  useSidebarLabels,
+} from './use-sidebar-config'
 import { useSidebarData } from './use-sidebar-data'
 
 /** Sentinel key used for the root navigation in animation `key=` props */
@@ -50,11 +54,24 @@ const ROOT_VIEW_KEY = '__root'
  * already enforced at the route level (`beforeLoad` redirects).
  */
 export function useSidebarView(): ResolvedSidebarView {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const pathname = useLocation({ select: (l) => l.pathname })
   const user = useAuthStore((s) => s.auth.user)
   const rootSidebarData = useSidebarData()
   const configFilteredRoot = useSidebarConfig(rootSidebarData.navGroups)
+  const customLabels = useSidebarLabels()
+  const view = resolveSidebarView(pathname)
+  const nestedNavGroups = useMemo(
+    () =>
+      view
+        ? applySidebarLabels(
+            view.getNavGroups(t),
+            customLabels,
+            i18n.language
+          )
+        : [],
+    [customLabels, i18n.language, t, view]
+  )
   const isRestricted =
     user?.status === USER_STATUS.BANNED ||
     user?.status === USER_STATUS.SUSPENDED
@@ -143,13 +160,11 @@ export function useSidebarView(): ResolvedSidebarView {
     }
   }
 
-  const view = resolveSidebarView(pathname)
-
   if (view) {
     return {
       key: view.id,
       view,
-      navGroups: view.getNavGroups(t),
+      navGroups: nestedNavGroups,
     }
   }
 

@@ -177,9 +177,9 @@ func SavePlaygroundChat(c *gin.Context) {
 		return
 	}
 	common.ApiSuccess(c, gin.H{
-		"chat_uuid": chat.ChatUUID,
-		"share_id":  chat.ShareId,
-		"share_url": "/artifacts/" + chat.ShareId,
+		"chat_uuid":  chat.ChatUUID,
+		"share_id":   chat.ShareId,
+		"share_url":  "/artifacts/" + chat.ShareId,
 		"updated_at": chat.UpdatedAt,
 	})
 }
@@ -595,6 +595,10 @@ type renderPlaygroundArtifactRequest struct {
 	Files    map[string]string `json:"files"`
 	Env      map[string]string `json:"env"`
 	Entry    string            `json:"entry"`
+	Method   string            `json:"method"`
+	Path     string            `json:"path"`
+	Query    map[string]string `json:"query"`
+	Body     map[string]string `json:"body"`
 }
 
 // RenderPlaygroundArtifact executes server-side Artifact projects (PHP, Python,
@@ -616,6 +620,12 @@ func RenderPlaygroundArtifact(c *gin.Context) {
 		req.Files,
 		req.Env,
 		req.Entry,
+		service.RenderArtifactOptions{
+			Method: req.Method,
+			Path:   req.Path,
+			Query:  req.Query,
+			Body:   req.Body,
+		},
 	)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": err.Error()})
@@ -646,7 +656,11 @@ func RenderPublicPlaygroundArtifact(c *gin.Context) {
 	model.TouchPlaygroundChatLastAccessed(chat.Id)
 
 	var req struct {
-		Entry string `json:"entry"`
+		Entry  string            `json:"entry"`
+		Method string            `json:"method"`
+		Path   string            `json:"path"`
+		Query  map[string]string `json:"query"`
+		Body   map[string]string `json:"body"`
 	}
 	_ = c.ShouldBindJSON(&req)
 
@@ -662,6 +676,12 @@ func RenderPublicPlaygroundArtifact(c *gin.Context) {
 		files,
 		env,
 		req.Entry,
+		service.RenderArtifactOptions{
+			Method: req.Method,
+			Path:   req.Path,
+			Query:  req.Query,
+			Body:   req.Body,
+		},
 	)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": err.Error()})

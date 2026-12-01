@@ -37,6 +37,7 @@ const STATUS_RELATED_KEYS = new Set([
   'general_setting.footer',
   'HeaderNavModules',
   'SidebarModulesAdmin',
+  'SidebarModuleLabels',
   'CustomNavItems',
   'Notice',
   'LogConsumeEnabled',

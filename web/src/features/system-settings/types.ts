@@ -127,6 +127,7 @@ export type SiteSettings = {
   'legal.privacy_policy': string
   HeaderNavModules: string
   SidebarModulesAdmin: string
+  SidebarModuleLabels: string
   CustomNavItems: string
   SEOTitlePrefix: string
   SEODescription: string

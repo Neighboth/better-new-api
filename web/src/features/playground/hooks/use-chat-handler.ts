@@ -307,16 +307,48 @@ export function useChatHandler({
     [scheduleStreamFlush]
   )
 
-  // Accumulate streamed tool_call deltas for the current round
+  // Accumulate streamed tool_call deltas for the current round. The placeholder
+  // event is created here, while the call is still streaming, so tools such as
+  // artifact_create show a "creating artifacts" indicator immediately instead
+  // of waiting until the round finishes and the tool actually executes.
   const handleToolCallDelta = useCallback(
     (generation: number, deltas: ToolCallDelta[]) => {
       if (generation !== requestGenerationRef.current) return
-      roundStateRef.current.toolCalls = mergeToolCallDeltas(
-        roundStateRef.current.toolCalls,
-        deltas
+      const previous = roundStateRef.current.toolCalls
+      const next = mergeToolCallDeltas(previous, deltas)
+      roundStateRef.current.toolCalls = next
+
+      const changed = next.filter((call) => {
+        if (!call.function?.name) return false
+        const before = previous.find((item) => item.id === call.id)
+        return (
+          !before ||
+          before.function.name !== call.function.name ||
+          before.function.arguments !== call.function.arguments
+        )
+      })
+      if (changed.length === 0) return
+
+      onMessageUpdate((prev) =>
+        updateLastAssistantMessage(prev, (message) => {
+          let updated = message
+          for (const call of changed) {
+            updated = applyToolEventStart(updated, {
+              id: call.id,
+              name: call.function.name,
+              status: 'running',
+              summary: summarizeToolCallArguments(
+                parseToolArguments(call.function.arguments)
+              ),
+              startedAt: Date.now(),
+              arguments: call.function.arguments,
+            })
+          }
+          return updated
+        })
       )
     },
-    []
+    [onMessageUpdate]
   )
 
   /**

@@ -65,23 +65,17 @@ interface SubscriptionPlansCardProps {
   onPurchaseSuccess?: () => void | Promise<void>
 }
 
-// Subscription purchases only support methods served by the ePay gateway.
-// Dedicated gateways (Stripe, Creem, Waffo, PayPal, Shopier, PayTR, iyzico,
-// Shopify, crypto, wallet balance) and wallet top-up/direct-link methods have
-// their own flows; sending them to the ePay client - or opening the wallet
-// top-up URL - would charge the wrong thing.
-const NON_EPAY_METHOD_TYPES = new Set([
+// Methods that already have their own subscription button or no checkout at
+// all. Everything else in pay_methods is either an ePay method or one of the
+// dedicated gateways (PayPal, Shopier, PayTR, iyzico, Shopify), and the
+// purchase dialog routes each one to the correct backend flow.
+const SUBSCRIPTION_HIDDEN_METHOD_TYPES = new Set([
   'stripe',
   'creem',
   'crypto',
   'waffo',
   'waffo_pancake',
   'waffo-pancake',
-  'paypal',
-  'iyzico',
-  'shopier',
-  'paytr',
-  'shopify',
   'balance',
   'redemption',
   'direct_link',
@@ -101,7 +95,7 @@ function getEpayMethods(
   return payMethods.filter((m) => {
     const type = (m?.type || '').trim().toLowerCase()
     if (!type) return false
-    if (NON_EPAY_METHOD_TYPES.has(type)) return false
+    if (SUBSCRIPTION_HIDDEN_METHOD_TYPES.has(type)) return false
     if (directLinkIds.has(type)) return false
     return true
   })

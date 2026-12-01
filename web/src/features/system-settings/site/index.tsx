@@ -41,6 +41,7 @@ const defaultSiteSettings: SiteSettings = {
   'legal.privacy_policy': '',
   HeaderNavModules: '',
   SidebarModulesAdmin: '',
+  SidebarModuleLabels: '',
   CustomNavItems: '',
   SEOTitlePrefix: '',
   SEODescription: '',

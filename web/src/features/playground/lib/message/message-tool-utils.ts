@@ -36,6 +36,28 @@ export function applyToolEventStart(
   event: ToolEvent
 ): Message {
   const contentLength = getCurrentVersion(message).content.length
+  const existing = (message.toolEvents ?? []).find(
+    (item) => item.id === event.id
+  )
+  if (existing) {
+    // The streaming delta already created a placeholder so the user sees the
+    // indicator while the call is still arriving; keep its original anchor and
+    // fill in the final arguments/name without duplicating the row.
+    return {
+      ...message,
+      toolEvents: (message.toolEvents ?? []).map((item) =>
+        item.id === event.id
+          ? {
+              ...item,
+              ...event,
+              anchor: item.anchor ?? event.anchor ?? contentLength,
+              startedAt: item.startedAt ?? event.startedAt,
+            }
+          : item
+      ),
+      activeTool: event.name,
+    }
+  }
   return {
     ...message,
     toolEvents: [

@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useEffect } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useForm, type Resolver } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -68,6 +68,14 @@ export function VideoStorageSettingsSection({
 }) {
   const { t } = useTranslation()
   const updateOptions = useUpdateOptionsBulk()
+  const watermarkSaveRef = useRef<(() => Promise<boolean>) | null>(null)
+  const [savingAll, setSavingAll] = useState(false)
+  const registerWatermarkSave = useCallback(
+    (save: (() => Promise<boolean>) | null) => {
+      watermarkSaveRef.current = save
+    },
+    []
+  )
 
   const form = useForm<Values>({
     resolver: zodResolver(schema) as unknown as Resolver<Values>,
@@ -89,6 +97,7 @@ export function VideoStorageSettingsSection({
   }, [defaultValues, form])
 
   const onSubmit = async (values: Values) => {
+    setSavingAll(true)
     try {
       await updateOptions.mutateAsync({
         'video_storage_setting.max_video_quota_bytes': Math.round(values.maxVideoQuotaGb * BYTES_PER_GB),
@@ -96,10 +105,19 @@ export function VideoStorageSettingsSection({
         'video_storage_setting.expiry_warn_days_before': values.expiryWarnDaysBefore,
         'video_storage_setting.max_video_asset_bytes': values.maxVideoAssetBytes,
       })
+      // One page-level Save persists both the storage limits and the watermark
+      // studio; the designer no longer has its own save button.
+      const watermarkSaved = await watermarkSaveRef.current?.()
+      if (watermarkSaved === false) {
+        toast.error(t('Failed to save video watermark settings'))
+        return
+      }
       form.reset(values)
-      toast.success(t('Video storage settings saved successfully'))
+      toast.success(t('Settings saved successfully'))
     } catch {
       toast.error(t('Failed to save settings'))
+    } finally {
+      setSavingAll(false)
     }
   }
 
@@ -113,7 +131,7 @@ export function VideoStorageSettingsSection({
         <SettingsForm onSubmit={form.handleSubmit(onSubmit)}>
           <SettingsPageFormActions
             onSave={form.handleSubmit(onSubmit)}
-            isSaving={updateOptions.isPending}
+            isSaving={savingAll}
           />
           <div className='grid gap-4 sm:grid-cols-2'>
             <FormField
@@ -175,6 +193,7 @@ export function VideoStorageSettingsSection({
     <VideoWatermarkDesigner
       defaultEnabled={Boolean(defaultValues.watermarkEnabled)}
       defaultConfigRaw={defaultValues.watermarkConfig}
+      onRegisterSave={registerWatermarkSave}
     />
 
     <AdminVideosTable />

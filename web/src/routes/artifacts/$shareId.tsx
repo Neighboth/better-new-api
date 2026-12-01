@@ -1,7 +1,7 @@
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { ExternalLink, Loader2 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
@@ -26,6 +26,7 @@ function PublicArtifactPage() {
   const { t } = useTranslation()
   const [serverHtml, setServerHtml] = useState<string | null>(null)
   const [renderingServer, setRenderingServer] = useState(false)
+  const iframeRef = useRef<HTMLIFrameElement>(null)
 
   const query = useQuery({
     queryKey: ['public-artifact', shareId],
@@ -86,6 +87,43 @@ function PublicArtifactPage() {
     }
   }, [needsServerRender, query.data, shareId])
 
+  // Replay PHP form posts / links from the sandboxed preview through the public
+  // render endpoint instead of navigating the iframe to a blank app page.
+  useEffect(() => {
+    const handler = (event: MessageEvent) => {
+      if (event.source !== iframeRef.current?.contentWindow) return
+      const data = event.data as
+        | {
+            type?: string
+            method?: string
+            path?: string
+            query?: Record<string, string>
+            body?: Record<string, string>
+          }
+        | null
+      if (!data || data.type !== 'artifact-request' || !query.data) return
+      setRenderingServer(true)
+      void renderPublicPlaygroundArtifact(shareId, undefined, data)
+        .then((res) => {
+          setServerHtml(
+            buildServerRenderedArtifactHtml(
+              res,
+              query.data.files,
+              query.data.env
+            )
+          )
+        })
+        .catch((err) => {
+          setServerHtml(
+            `<!doctype html><html><body style="font-family:monospace;padding:20px;color:#b91c1c;">${String(err instanceof Error ? err.message : err)}</body></html>`
+          )
+        })
+        .finally(() => setRenderingServer(false))
+    }
+    window.addEventListener('message', handler)
+    return () => window.removeEventListener('message', handler)
+  }, [query.data, shareId])
+
   if (query.isLoading || renderingServer) {
     return (
       <div className='bg-background flex h-screen w-screen items-center justify-center'>
@@ -132,6 +170,7 @@ function PublicArtifactPage() {
         </Button>
       </header>
       <iframe
+        ref={iframeRef}
         title={query.data.title || 'Shared Artifact'}
         sandbox='allow-scripts'
         srcDoc={html}

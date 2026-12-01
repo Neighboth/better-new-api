@@ -88,13 +88,13 @@ export function CurrencySwitcher() {
           <Button
             variant='ghost'
             size='icon'
-            className='h-9 w-9'
+            className='size-9'
             title={t('Display Currency')}
             aria-label={t('Display Currency')}
           />
         }
       >
-        <Coins aria-hidden='true' className='h-4 w-4' />
+        <Coins aria-hidden='true' className='size-4' strokeWidth={1.75} />
         <span className='sr-only'>{t('Display Currency')}</span>
       </DropdownMenuTrigger>
       <DropdownMenuContent align='end' className='min-w-[140px]'>

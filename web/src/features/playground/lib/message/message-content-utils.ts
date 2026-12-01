@@ -55,13 +55,14 @@ function shouldShowMessageLoader(
 }
 
 function shouldShowMessageContent(
-  message: Message,
+  _message: Message,
   versionContent: string
 ): boolean {
-  return (
-    (message.from === MESSAGE_ROLES.USER || !message.isReasoningStreaming) &&
-    versionContent.length > 0
-  )
+  // Visible text must never disappear while a later reasoning pass streams in:
+  // hiding the whole message on `isReasoningStreaming` made text between tool
+  // calls blink out and reappear seconds later. Think tags are already stripped
+  // from the displayed content, so there is nothing to hide.
+  return versionContent.length > 0
 }
 
 function getDisplayContent(message: Message, versionContent: string): string {
