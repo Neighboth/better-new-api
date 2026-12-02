@@ -159,11 +159,11 @@ func hasFreshAdminMaintenanceBypass(c *gin.Context) bool {
 	now := time.Now().Unix()
 
 	// 1. Check Bearer JWT / dashboard credential first.
+	// Personal Access Tokens (PAT) are deliberately NOT allowed to bypass
+	// maintenance mode; administrators must authenticate with a fresh interactive
+	// login session.
 	user, identity, kind, err := classifyDashboardCredential(c)
-	if err == nil && user != nil && user.Role >= common.RoleAdminUser {
-		if kind == dashboardCredentialPAT {
-			return true
-		}
+	if err == nil && user != nil && user.Role >= common.RoleAdminUser && kind != dashboardCredentialPAT {
 		if identity.SessionID != "" {
 			if session, sErr := model.GetUserSessionCached(identity.SessionID); sErr == nil && isAdminSessionWithinMaintenanceWindow(session, now) {
 				return true

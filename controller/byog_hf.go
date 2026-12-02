@@ -24,6 +24,9 @@ type HfRepoItem struct {
 	Private       bool   `json:"private"`
 	ParameterSize string `json:"parameter_size"`
 	PipelineTag   string `json:"pipeline_tag"`
+	LastModified  string `json:"last_modified,omitempty"`
+	FileCount     int    `json:"file_count,omitempty"`
+	NonGgufCount  int    `json:"non_gguf_file_count,omitempty"`
 }
 
 type HfFileDetail struct {
@@ -117,6 +120,32 @@ func SearchHuggingFaceModels(c *gin.Context) {
 		}
 
 		pipelineTag, _ := r["pipeline_tag"].(string)
+		lastModified, _ := r["lastModified"].(string)
+
+		fileCount := 0
+		nonGgufCount := 0
+		if siblings, ok := r["siblings"].([]interface{}); ok {
+			for _, s := range siblings {
+				sm, ok := s.(map[string]interface{})
+				if !ok {
+					continue
+				}
+				fname, _ := sm["rfilename"].(string)
+				lower := strings.ToLower(fname)
+				if strings.HasSuffix(lower, ".gguf") ||
+					strings.HasSuffix(lower, ".safetensors") ||
+					strings.HasSuffix(lower, ".bin") ||
+					strings.HasSuffix(lower, ".pt") ||
+					strings.HasSuffix(lower, ".pth") ||
+					strings.HasSuffix(lower, ".ckpt") ||
+					strings.HasSuffix(lower, ".onnx") {
+					fileCount++
+					if !strings.HasSuffix(lower, ".gguf") {
+						nonGgufCount++
+					}
+				}
+			}
+		}
 
 		results = append(results, HfRepoItem{
 			Id:            repoId,
@@ -127,6 +156,9 @@ func SearchHuggingFaceModels(c *gin.Context) {
 			Private:       isPrivate,
 			ParameterSize: huggingFaceParameterSize(repoId, r),
 			PipelineTag:   pipelineTag,
+			LastModified:  lastModified,
+			FileCount:     fileCount,
+			NonGgufCount:  nonGgufCount,
 		})
 	}
 

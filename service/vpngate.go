@@ -348,7 +348,6 @@ func fetchVPNGateServersFromAPI(ctx context.Context) ([]VPNGateServer, error) {
 	urls = append(urls,
 		vpngateFeedURL,
 		vpngateFeedHTTPSURL,
-		vpngateFeedMirrorCSVURL,
 		vpngateFeedMirrorJSONURL,
 	)
 
@@ -1157,6 +1156,9 @@ func (m *VPNGateManager) Status() VPNGatePoolStatus {
 			CooldownSec: proxy429CooldownRemaining(s.proxyURL),
 			LastError:   s.lastError,
 		})
+	}
+	if st.ActiveSlots > 0 {
+		st.LastError = ""
 	}
 	return st
 }

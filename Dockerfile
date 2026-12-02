@@ -31,8 +31,10 @@ RUN go build -ldflags "-s -w -X 'github.com/QuantumNous/new-api/common.Version=$
 RUN apk add --no-cache git \
     && (git clone --depth 1 https://github.com/Psiphon-Labs/psiphon-tunnel-core.git /tmp/psiphon-tunnel-core \
         && cd /tmp/psiphon-tunnel-core/ConsoleClient \
-        && (GOTOOLCHAIN=auto CGO_ENABLED=0 GOEXPERIMENT="" go build -tags "PSIPHON_DISABLE_INPROXY" -ldflags "-s -w" -o /build/psiphon-tunnel-core . \
-            || GOTOOLCHAIN=auto CGO_ENABLED=0 GOEXPERIMENT="" go build -ldflags "-s -w" -o /build/psiphon-tunnel-core .) \
+        && (GOTOOLCHAIN=local CGO_ENABLED=0 GOEXPERIMENT="" go build -tags "PSIPHON_DISABLE_QUIC,PSIPHON_DISABLE_INPROXY" -ldflags "-s -w" -o /build/psiphon-tunnel-core . \
+            || GOTOOLCHAIN=local CGO_ENABLED=0 GOEXPERIMENT="" go build -tags "PSIPHON_DISABLE_QUIC" -ldflags "-s -w" -o /build/psiphon-tunnel-core . \
+            || GOTOOLCHAIN=local CGO_ENABLED=0 GOEXPERIMENT="" go build -tags "PSIPHON_DISABLE_INPROXY" -ldflags "-s -w" -o /build/psiphon-tunnel-core . \
+            || GOTOOLCHAIN=local CGO_ENABLED=0 GOEXPERIMENT="" go build -ldflags "-s -w" -o /build/psiphon-tunnel-core .) \
         && rm -rf /tmp/psiphon-tunnel-core) || touch /build/psiphon-tunnel-core
 
 FROM debian:bookworm-slim@sha256:f06537653ac770703bc45b4b113475bd402f451e85223f0f2837acbf89ab020a

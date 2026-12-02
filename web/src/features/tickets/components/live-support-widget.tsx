@@ -39,7 +39,7 @@ import { Markdown } from '@/components/ui/markdown'
 import { Textarea } from '@/components/ui/textarea'
 import { InlineCaptchaChallenge } from '@/features/auth/components/captcha-dialog'
 import { useCaptcha } from '@/features/auth/hooks/use-captcha'
-import { getServerErrorMessageKey } from '@/lib/server-error-message'
+import { getLocalizedServerErrorMessage } from '@/lib/server-error-message'
 import { useAuthStore } from '@/stores/auth-store'
 
 import {
@@ -169,12 +169,16 @@ export function LiveSupportWidget() {
   }, [])
 
   const resolveSupportError = (errOrRes: unknown, fallbackKey: string): string => {
-    const codeKey = getServerErrorMessageKey(errOrRes)
-    if (codeKey) return t(codeKey)
+    const localized = getLocalizedServerErrorMessage(errOrRes, t)
+    if (localized) return localized
     const rawMsg =
       (errOrRes as any)?.response?.data?.message ||
       (errOrRes as any)?.message
-    if (typeof rawMsg === 'string' && rawMsg.trim()) {
+    if (
+      typeof rawMsg === 'string' &&
+      rawMsg.trim() &&
+      !/^Request failed with status code \d+/i.test(rawMsg.trim())
+    ) {
       return t(rawMsg.trim())
     }
     return t(fallbackKey)

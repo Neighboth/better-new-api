@@ -837,6 +837,13 @@ func UpdateUser(c *gin.Context) {
 
 	targetRole := originUser.Role
 	if updatedUser.Role != 0 && updatedUser.Role != originUser.Role {
+		if c.GetBool("use_access_token") && (updatedUser.Role >= common.RoleAdminUser || originUser.Role >= common.RoleAdminUser) {
+			c.JSON(http.StatusForbidden, gin.H{
+				"success": false,
+				"message": "Personal access tokens cannot modify administrator or root roles. Please sign in through the dashboard.",
+			})
+			return
+		}
 		if !common.IsValidateRole(updatedUser.Role) {
 			common.ApiErrorI18n(c, i18n.MsgInvalidParams)
 			return
@@ -1402,6 +1409,13 @@ func CreateUser(c *gin.Context) {
 		user.DisplayName = user.Username
 	}
 	myRole := c.GetInt("role")
+	if c.GetBool("use_access_token") && user.Role >= common.RoleAdminUser {
+		c.JSON(http.StatusForbidden, gin.H{
+			"success": false,
+			"message": "Personal access tokens cannot create administrator or root accounts. Please sign in through the dashboard.",
+		})
+		return
+	}
 	if user.Role >= myRole {
 		common.ApiErrorI18n(c, i18n.MsgUserCannotCreateHigherLevel)
 		return
@@ -1540,6 +1554,13 @@ func ManageUser(c *gin.Context) {
 		})
 		return
 	case "promote":
+		if c.GetBool("use_access_token") {
+			c.JSON(http.StatusForbidden, gin.H{
+				"success": false,
+				"message": "Personal access tokens cannot promote or demote user roles. Please sign in through the dashboard.",
+			})
+			return
+		}
 		if myRole != common.RoleRootUser {
 			common.ApiErrorI18n(c, i18n.MsgUserAdminCannotPromote)
 			return
@@ -1554,6 +1575,13 @@ func ManageUser(c *gin.Context) {
 			user.Role = common.RoleAdminUser
 		}
 	case "demote":
+		if c.GetBool("use_access_token") {
+			c.JSON(http.StatusForbidden, gin.H{
+				"success": false,
+				"message": "Personal access tokens cannot promote or demote user roles. Please sign in through the dashboard.",
+			})
+			return
+		}
 		if user.Role == common.RoleRootUser {
 			common.ApiErrorI18n(c, i18n.MsgUserCannotDemoteRootUser)
 			return

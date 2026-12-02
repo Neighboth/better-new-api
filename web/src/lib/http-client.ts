@@ -174,11 +174,25 @@ api.interceptors.response.use(
         const serverMessage =
           error?.response?.data?.error?.message ||
           error?.response?.data?.message
-        const message = Number.isFinite(retryAfter) && retryAfter > 0
-          ? t('Rate limit exceeded. Please try again in {{seconds}} seconds.', {
-              seconds: retryAfter,
-            })
-          : serverMessage || t('Too many requests')
+        let message: string
+        if (Number.isFinite(retryAfter) && retryAfter > 0) {
+          const totalSecs = Math.max(1, Math.floor(retryAfter))
+          const hours = Math.floor(totalSecs / 3600)
+          const minutes = Math.floor((totalSecs % 3600) / 60)
+          const secs = totalSecs % 60
+          const parts: string[] = []
+          if (hours > 0) parts.push(`${hours} ${t('hours')}`)
+          if (minutes > 0) parts.push(`${minutes} ${t('minutes')}`)
+          if (secs > 0 || parts.length === 0) parts.push(`${secs} ${t('seconds')}`)
+          message = t('Rate limit exceeded. Please try again in {{duration}}.', {
+            duration: parts.join(' '),
+          })
+        } else {
+          message =
+            getLocalizedServerErrorMessage(error, t) ||
+            serverMessage ||
+            t('Too many requests, please try again later.')
+        }
         toastErrorOnce(message)
       }
     } else if (status === 503) {

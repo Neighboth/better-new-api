@@ -37,6 +37,29 @@ func isPaymentComplianceOptionKey(key string) bool {
 	return strings.HasPrefix(key, "payment_setting.compliance_")
 }
 
+var patRestrictedSecurityOptionKeys = map[string]bool{
+	"AltchaHMACKey":            true,
+	"CaptchaType":              true,
+	"CaptchaFallbackEnabled":   true,
+	"TurnstileCheckEnabled":    true,
+	"TurnstileSiteKey":         true,
+	"TurnstileSecretKey":       true,
+	"RecaptchaSiteKey":         true,
+	"RecaptchaSecretKey":       true,
+	"HCaptchaSiteKey":          true,
+	"HCaptchaSecretKey":        true,
+	"MTCaptchaSiteKey":         true,
+	"MTCaptchaPrivateKey":      true,
+	"EmailVerificationEnabled": true,
+	"RegisterEnabled":          true,
+	"PasswordRegisterEnabled":  true,
+	"PasswordLoginEnabled":     true,
+	"MaintenanceModeEnabled":   true,
+	"MaintenanceModeMessage":   true,
+	"MaintenanceModeETA":       true,
+	"ServerAddress":            true,
+}
+
 func validatePlaygroundSandboxLimits(updates map[string]string) error {
 	keys := []string{
 		"playground_setting.code_exec_per_container_ram_mb",
@@ -240,6 +263,14 @@ func UpdateOption(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{
 			"success": false,
 			"message": "无效的参数",
+		})
+		return
+	}
+
+	if c.GetBool("use_access_token") && patRestrictedSecurityOptionKeys[option.Key] {
+		c.JSON(http.StatusForbidden, gin.H{
+			"success": false,
+			"message": "Personal access tokens cannot modify security or authentication settings. Please sign in through the dashboard.",
 		})
 		return
 	}

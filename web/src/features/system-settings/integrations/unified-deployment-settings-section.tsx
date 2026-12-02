@@ -242,8 +242,10 @@ export function UnifiedDeploymentSettingsSection({
   const [accountsByProvider, setAccountsByProvider] = useState<
     Record<string, DeploymentAccountSummary[]>
   >({})
+  const [loadingAccounts, setLoadingAccounts] = useState(true)
 
   useEffect(() => {
+    setLoadingAccounts(true)
     void getDeploymentAccounts()
       .then((res) => {
         if (res?.success && res.data) {
@@ -251,6 +253,9 @@ export function UnifiedDeploymentSettingsSection({
         }
       })
       .catch(() => {})
+      .finally(() => {
+        setLoadingAccounts(false)
+      })
   }, [])
 
   const handleAccountsUpdated = (
@@ -426,6 +431,7 @@ export function UnifiedDeploymentSettingsSection({
               <CardContent className='pt-0 space-y-4'>
                 <IdleSleepField form={form} name='ionetIdleTimeoutSeconds' />
                 <ProviderAccountsManager
+                  loading={loadingAccounts}
                   provider='ionet'
                   initialAccounts={accountsByProvider.ionet ?? []}
                   onAccountsUpdated={handleAccountsUpdated}
@@ -489,6 +495,7 @@ export function UnifiedDeploymentSettingsSection({
 
                 <IdleSleepField form={form} name='modalIdleTimeoutSeconds' />
                 <ProviderAccountsManager
+                  loading={loadingAccounts}
                   provider='modal'
                   initialAccounts={accountsByProvider.modal ?? []}
                   onAccountsUpdated={handleAccountsUpdated}
@@ -529,6 +536,7 @@ export function UnifiedDeploymentSettingsSection({
               <CardContent className='pt-0 space-y-4'>
                 <IdleSleepField form={form} name='hfIdleTimeoutSeconds' />
                 <ProviderAccountsManager
+                  loading={loadingAccounts}
                   provider='huggingface'
                   initialAccounts={accountsByProvider.huggingface ?? []}
                   onAccountsUpdated={handleAccountsUpdated}
@@ -575,6 +583,7 @@ export function UnifiedDeploymentSettingsSection({
                   name='hostingerIdleTimeoutSeconds'
                 />
                 <ProviderAccountsManager
+                  loading={loadingAccounts}
                   provider='hostinger'
                   initialAccounts={accountsByProvider.hostinger ?? []}
                   onAccountsUpdated={handleAccountsUpdated}
@@ -618,6 +627,7 @@ export function UnifiedDeploymentSettingsSection({
               <CardContent className='space-y-4 pt-0'>
                 <IdleSleepField form={form} name='runpodIdleTimeoutSeconds' />
                 <ProviderAccountsManager
+                  loading={loadingAccounts}
                   provider='runpod'
                   initialAccounts={accountsByProvider.runpod ?? []}
                   onAccountsUpdated={handleAccountsUpdated}
@@ -661,6 +671,7 @@ export function UnifiedDeploymentSettingsSection({
               <CardContent className='pt-0 space-y-4'>
                 <IdleSleepField form={form} name='colabIdleTimeoutSeconds' />
                 <ProviderAccountsManager
+                  loading={loadingAccounts}
                   provider='colab'
                   initialAccounts={accountsByProvider.colab ?? []}
                   onAccountsUpdated={handleAccountsUpdated}
@@ -704,6 +715,7 @@ export function UnifiedDeploymentSettingsSection({
               <CardContent className='pt-0 space-y-4'>
                 <IdleSleepField form={form} name='kaggleIdleTimeoutSeconds' />
                 <ProviderAccountsManager
+                  loading={loadingAccounts}
                   provider='kaggle'
                   initialAccounts={accountsByProvider.kaggle ?? []}
                   onAccountsUpdated={handleAccountsUpdated}

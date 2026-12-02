@@ -67,6 +67,7 @@ interface HfRepoResult {
   createdAt?: string
   created_at?: string
   file_count?: number
+  non_gguf_file_count?: number
   total_size_gb?: number
   tags?: string[]
 }
@@ -257,10 +258,24 @@ export function HfModelPickerDialog({
       const looksGgufOnly =
         /(^|[-_/])gguf($|[-_/])/.test(idLower) && !idLower.includes('safetensors')
       if (looksGgufOnly) return false
+      if (
+        typeof repo.file_count === 'number' &&
+        repo.file_count > 0 &&
+        repo.non_gguf_file_count === 0
+      ) {
+        return false
+      }
     }
-    const knownCount = repoFileCounts[repo.id] ?? repo.file_count
-    if (singleFileOnly && typeof knownCount === 'number' && knownCount !== 1) {
-      return false
+    const baseCount = excludeGguf
+      ? (repo.non_gguf_file_count ?? repo.file_count)
+      : repo.file_count
+    const knownCount = repoFileCounts[repo.id] ?? baseCount
+    if (singleFileOnly) {
+      if (selectedRepo?.id !== repo.id) {
+        if (typeof knownCount === 'number' && knownCount !== 1) {
+          return false
+        }
+      }
     }
     if (typeof repo.total_size_gb === 'number' && repo.total_size_gb > 0) {
       if (minGbNum !== null && !Number.isNaN(minGbNum) && repo.total_size_gb < minGbNum) {

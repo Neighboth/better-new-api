@@ -207,7 +207,67 @@ export function getLocalizedServerErrorMessage(
   }
 
   if (status === 429) {
+    const retryHeader =
+      isRecord(value) &&
+      isRecord(value.response) &&
+      isRecord(value.response.headers)
+        ? value.response.headers['retry-after'] ??
+          value.response.headers['Retry-After']
+        : undefined
+    const retryAfter = Number.parseInt(String(retryHeader ?? ''), 10)
+    if (Number.isFinite(retryAfter) && retryAfter > 0) {
+      const totalSecs = Math.max(1, Math.floor(retryAfter))
+      const hours = Math.floor(totalSecs / 3600)
+      const minutes = Math.floor((totalSecs % 3600) / 60)
+      const secs = totalSecs % 60
+      const parts: string[] = []
+      if (hours > 0) parts.push(`${hours} ${translate('hours')}`)
+      if (minutes > 0) parts.push(`${minutes} ${translate('minutes')}`)
+      if (secs > 0 || parts.length === 0) {
+        parts.push(`${secs} ${translate('seconds')}`)
+      }
+      return translate(
+        'Rate limit exceeded. Please try again in {{duration}}.',
+        { duration: parts.join(' ') }
+      )
+    }
     return translate(serverErrorMessageKeys.RATE_LIMIT_EXCEEDED)
+  }
+  if (status === 503) {
+    return translate('Service temporarily unavailable. Please try again later.')
+  }
+  if (status === 413) {
+    return translate('The file is too large. Please choose a smaller file.')
+  }
+  if (status === 403) {
+    return translate('Access denied. Please refresh the page and try again.')
+  }
+  if (status === 401) {
+    return translate('Session expired!')
+  }
+  if (typeof status === 'number' && status >= 500) {
+    return translate('Server error occurred. Please try again later.')
+  }
+
+  const errMessage =
+    isRecord(value) && typeof value.message === 'string' ? value.message : ''
+  if (/Request failed with status code 429/i.test(errMessage)) {
+    return translate(serverErrorMessageKeys.RATE_LIMIT_EXCEEDED)
+  }
+  if (/Request failed with status code 503/i.test(errMessage)) {
+    return translate('Service temporarily unavailable. Please try again later.')
+  }
+  if (/Request failed with status code 413/i.test(errMessage)) {
+    return translate('The file is too large. Please choose a smaller file.')
+  }
+  if (/Request failed with status code 403/i.test(errMessage)) {
+    return translate('Access denied. Please refresh the page and try again.')
+  }
+  if (/Request failed with status code 5\d\d/i.test(errMessage)) {
+    return translate('Server error occurred. Please try again later.')
+  }
+  if (/Network Error|timeout of \d+ms exceeded/i.test(errMessage)) {
+    return translate('Network error. Please check your connection and try again.')
   }
 
   return null

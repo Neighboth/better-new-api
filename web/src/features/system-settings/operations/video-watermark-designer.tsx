@@ -812,13 +812,17 @@ export function VideoWatermarkDesigner({
                       )}
                       {t('Upload Logo')}
                     </Button>
-                    {cfg.logo_url && (
+                    {(cfg.logo_url || localLogoDataUrl) && (
                       <Button
                         type='button'
                         size='icon'
                         variant='ghost'
                         className='text-destructive hover:text-destructive size-8'
-                        onClick={() => update({ logo_url: '' })}
+                        onClick={() => {
+                          setLocalLogoDataUrl('')
+                          setLogoImg(null)
+                          update({ logo_url: '' })
+                        }}
                         aria-label={t('Remove Logo')}
                       >
                         <Trash2 className='size-4' />

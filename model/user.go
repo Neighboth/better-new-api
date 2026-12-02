@@ -690,6 +690,9 @@ func ensureEmailAvailableWithTx(tx *gorm.DB, email string, excludeUserID int) er
 func (user *User) Insert(inviterId int) error {
 	if err := DB.Transaction(func(tx *gorm.DB) error {
 		return withNormalizedEmailLock(tx, user.Email, func(tx *gorm.DB) error {
+			if err := releaseSoftDeletedUsername(tx, user.Username); err != nil {
+				return err
+			}
 			if err := user.prepareForInsert(tx); err != nil {
 				return err
 			}
@@ -793,7 +796,7 @@ func releaseSoftDeletedUsername(tx *gorm.DB, username string) error {
 	var deletedUsers []User
 	if err := tx.Unscoped().
 		Select("id", "username").
-		Where("username = ? AND deleted_at IS NOT NULL", trimmed).
+		Where("LOWER(username) = LOWER(?) AND deleted_at IS NOT NULL", trimmed).
 		Find(&deletedUsers).Error; err != nil {
 		return err
 	}
