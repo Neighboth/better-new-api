@@ -183,3 +183,5 @@ require (
 )
 
 replace github.com/QuantumNous/new-api/relaykit => ./relaykit
+
+replace github.com/ooni/minivpn => ./third_party/minivpn
