@@ -309,10 +309,6 @@ export function Playground() {
             <PlaygroundArtifactsPane
               workspace={artifactWorkspace}
               chatUUID={chatUUID}
-              onUpdateFile={(path, content) =>
-                artifactActions.updateFile(path, content)
-              }
-              onDeleteFile={(path) => artifactActions.deleteFile(path)}
               onUpdateEnv={(nextEnv) =>
                 updateArtifacts((prev) => ({ ...prev, env: nextEnv }))
               }

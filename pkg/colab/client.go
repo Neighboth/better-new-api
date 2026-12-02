@@ -295,6 +295,8 @@ func parseColabFloat(v any) (float64, bool) {
 	switch val := v.(type) {
 	case float64:
 		return val, true
+	case float32:
+		return float64(val), true
 	case int:
 		return float64(val), true
 	case int64:
@@ -303,13 +305,22 @@ func parseColabFloat(v any) (float64, bool) {
 		if parsed, err := val.Float64(); err == nil {
 			return parsed, true
 		}
+	case []any:
+		for _, item := range val {
+			if parsed, ok := parseColabFloat(item); ok {
+				return parsed, true
+			}
+		}
 	case string:
 		trimmed := strings.TrimSpace(val)
 		if trimmed == "" {
 			return 0, false
 		}
+		// Accept "1,234.50", "$12.00" and "12 CCU".
+		cleaned := strings.TrimSpace(strings.Trim(trimmed, "$€£₺"))
+		cleaned = strings.ReplaceAll(cleaned, ",", "")
 		var parsed float64
-		if _, err := fmt.Sscanf(trimmed, "%f", &parsed); err == nil {
+		if _, err := fmt.Sscanf(cleaned, "%f", &parsed); err == nil {
 			return parsed, true
 		}
 	case map[string]any:
@@ -550,11 +561,13 @@ func findColabStringListDeep(node any, key string, depth int) []string {
 
 var colabBalanceKeys = map[string]bool{
 	"paidcomputeunitsbalance": true,
+	"paidcomputeunits":        true,
 	"procomputeunitsbalance":  true,
 	"freecomputeunitsbalance": true,
 	"currentbalance":          true,
 	"remainingbalance":        true,
 	"computeunitsbalance":     true,
+	"computeunits":            true,
 	"computebalance":          true,
 	"remainingcomputeunits":   true,
 	"availablecomputeunits":   true,
@@ -562,11 +575,13 @@ var colabBalanceKeys = map[string]bool{
 	"totalbalance":            true,
 	"remainingccu":            true,
 	"remainingtokens":         true,
+	"paidccu":                 true,
+	"freeccu":                 true,
 	"balance":                 true,
 }
 
 func findColabBalanceDeep(node any, depth int) (float64, bool) {
-	if depth > 5 {
+	if depth > 6 {
 		return 0, false
 	}
 	best := 0.0
@@ -576,6 +591,11 @@ func findColabBalanceDeep(node any, depth int) (float64, bool) {
 		for key, value := range v {
 			if colabBalanceKeys[normalizeColabKey(key)] {
 				if val, ok := parseColabFloat(value); ok {
+					if !found || val > best {
+						best = val
+						found = true
+					}
+				} else if val, ok := findColabBalanceDeep(value, depth+1); ok {
 					if !found || val > best {
 						best = val
 						found = true

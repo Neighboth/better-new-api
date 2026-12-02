@@ -646,6 +646,24 @@ func CompleteSubscriptionOrder(tradeNo string, providerPayload string, expectedP
 	return nil
 }
 
+// CompleteProviderPayment finishes whichever order owns the trade number: a
+// subscription order (dedicated gateway checkout) or a wallet top-up. The
+// dedicated gateways (Shopier, PayTR, PayPal, iyzico, Shopify) share their
+// callbacks between both flows, and the trade number prefix is not a reliable
+// discriminator, so the order table decides.
+func CompleteProviderPayment(tradeNo string, provider string, providerPayload string, actualPaymentMethod string, callerIp string) (alreadyDone bool, err error) {
+	if tradeNo == "" {
+		return false, errors.New("tradeNo is empty")
+	}
+	if GetSubscriptionOrderByTradeNo(tradeNo) != nil {
+		if err := CompleteSubscriptionOrder(tradeNo, providerPayload, provider, actualPaymentMethod); err != nil {
+			return false, err
+		}
+		return false, nil
+	}
+	return RechargeByProvider(tradeNo, provider, callerIp)
+}
+
 func upsertSubscriptionTopUpTx(tx *gorm.DB, order *SubscriptionOrder) error {
 	if tx == nil || order == nil {
 		return errors.New("invalid subscription order")

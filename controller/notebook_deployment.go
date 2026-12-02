@@ -236,9 +236,9 @@ func ExchangeColabOAuth(c *gin.Context) {
 		if info.BalanceKnown {
 			bal := info.CurrentBalance
 			computeBalance = &bal
+			balanceCheckedAt = time.Now().Unix()
 		}
 		subscriptionTier = strings.TrimSpace(info.SubscriptionTier)
-		balanceCheckedAt = time.Now().Unix()
 		if detectedTier == "" {
 			detectedTier = inferColabTierFromInfo(info)
 		}
@@ -413,6 +413,7 @@ func TestColabConnection(c *gin.Context) {
 					if info.BalanceKnown {
 						bal := info.CurrentBalance
 						accounts[i].ComputeUnitsBalance = &bal
+						accounts[i].BalanceCheckedAt = time.Now().Unix()
 					}
 					if strings.TrimSpace(info.SubscriptionTier) != "" {
 						accounts[i].SubscriptionTier = strings.TrimSpace(info.SubscriptionTier)
@@ -420,7 +421,6 @@ func TestColabConnection(c *gin.Context) {
 					if inferred := inferColabTierFromInfo(info); inferred != "" {
 						accounts[i].Tier = inferred
 					}
-					accounts[i].BalanceCheckedAt = time.Now().Unix()
 					if len(info.EligibleGPUs) > 0 || len(info.EligibleTPUs) > 0 {
 						merged := append([]string{}, info.EligibleGPUs...)
 						merged = append(merged, info.EligibleTPUs...)
@@ -532,6 +532,7 @@ func refreshColabAccountBalances(parentCtx context.Context, onlyAccountID string
 			if u.balance > 0 || (u.balanceKnown && (latest[i].ComputeUnitsBalance == nil || *latest[i].ComputeUnitsBalance == 0)) {
 				bal := u.balance
 				latest[i].ComputeUnitsBalance = &bal
+				latest[i].BalanceCheckedAt = u.checked
 			}
 			if u.tier != "" {
 				latest[i].SubscriptionTier = u.tier
@@ -539,7 +540,6 @@ func refreshColabAccountBalances(parentCtx context.Context, onlyAccountID string
 			if len(u.gpus) > 0 {
 				latest[i].EligibleGPUs = u.gpus
 			}
-			latest[i].BalanceCheckedAt = u.checked
 			changed = true
 		}
 	}

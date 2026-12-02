@@ -16,22 +16,25 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import axios from 'axios'
+import { t } from 'i18next'
+
 import { api } from '@/lib/api'
 
 import { API_ENDPOINTS } from './constants'
-import { EMPTY_PLAYGROUND_RUNTIME_CONFIG } from './types'
-import type {
-  ChatCompletionRequest,
-  ChatCompletionResponse,
-  ImageGenerationRequest,
-  ImageGenerationResponse,
-  ModelOption,
-  GroupOption,
-  PlaygroundRuntimeConfig,
-  VideoGenerationRequest,
-  VideoGenerationResponse,
-  VideoTaskState,
-  WebSearchResponse,
+import {
+  EMPTY_PLAYGROUND_RUNTIME_CONFIG,
+  type ChatCompletionRequest,
+  type ChatCompletionResponse,
+  type ImageGenerationRequest,
+  type ImageGenerationResponse,
+  type ModelOption,
+  type GroupOption,
+  type PlaygroundRuntimeConfig,
+  type VideoGenerationRequest,
+  type VideoGenerationResponse,
+  type VideoTaskState,
+  type WebSearchResponse,
 } from './types'
 
 /**
@@ -163,15 +166,67 @@ export async function getPlaygroundRuntimeConfig(
   }
 }
 
+/** Cloudflare answers an overloaded origin with 502 and a retry hint. */
+function videoRetryDelayMs(error: unknown, attempt: number): number | null {
+  if (!axios.isAxiosError(error)) return null
+  const status = error.response?.status
+  if (!status || ![429, 502, 503, 504].includes(status)) return null
+  const headers = error.response?.headers as
+    | Record<string, unknown>
+    | undefined
+  const body = error.response?.data as Record<string, unknown> | undefined
+  const nestedError = body?.error as Record<string, unknown> | undefined
+  const raw =
+    headers?.['retry-after'] ??
+    headers?.['Retry-After'] ??
+    body?.retry_after ??
+    nestedError?.retry_after
+  const seconds = Number.parseInt(String(raw ?? ''), 10)
+  if (Number.isFinite(seconds) && seconds > 0) {
+    return Math.min(seconds, 60) * 1000
+  }
+  return Math.min(2000 * 2 ** attempt, 15000)
+}
+
+async function postVideoWithRetry(
+  payload: VideoGenerationRequest,
+  signal?: AbortSignal
+) {
+  const maxAttempts = 3
+  let lastError: unknown
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      return await api.post('/pg/videos/generations', payload, {
+        signal,
+        skipErrorHandler: true,
+      } as Record<string, unknown>)
+    } catch (error) {
+      lastError = error
+      if (signal?.aborted) throw error
+      const delay = videoRetryDelayMs(error, attempt)
+      if (delay === null || attempt === maxAttempts - 1) throw error
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(resolve, delay)
+        signal?.addEventListener(
+          'abort',
+          () => {
+            clearTimeout(timer)
+            reject(new DOMException('Aborted', 'AbortError'))
+          },
+          { once: true }
+        )
+      })
+    }
+  }
+  throw lastError
+}
+
 /** Submit a video generation task (session authenticated). */
 export async function generateVideo(
   payload: VideoGenerationRequest,
   signal?: AbortSignal
 ): Promise<VideoGenerationResponse> {
-  const res = await api.post('/pg/videos/generations', payload, {
-    signal,
-    skipErrorHandler: true,
-  } as Record<string, unknown>)
+  const res = await postVideoWithRetry(payload, signal)
   const data = (res.data ?? {}) as VideoGenerationResponse & {
     code?: string
     message?: string
@@ -411,17 +466,36 @@ export async function uploadPlaygroundFile(
   form.append('file', file)
   form.append('filename', file.name)
   form.append('chat_uuid', chatUUID)
-  const res = await api.post<{
-    success?: boolean
-    message?: string
-    data?: PlaygroundUploadedFile
-  }>('/api/playground/upload', form, {
-    skipErrorHandler: true,
-  } as Record<string, unknown>)
-  if (!res.data?.success || !res.data.data) {
-    throw new Error(res.data?.message || 'File upload failed')
+  try {
+    const res = await api.post<{
+      success?: boolean
+      message?: string
+      data?: PlaygroundUploadedFile
+    }>('/api/playground/upload', form, {
+      skipErrorHandler: true,
+    } as Record<string, unknown>)
+    if (!res.data?.success || !res.data.data) {
+      throw new Error(res.data?.message || 'File upload failed')
+    }
+    return res.data.data
+  } catch (error) {
+    // The attachment menu shows err.message and this request opts out of the
+    // global interceptor, so normalize the status here. Otherwise a proxy 413
+    // surfaces as a raw "Request failed with status code 413" string.
+    if (axios.isAxiosError(error)) {
+      const body = error.response?.data as
+        | { message?: string; error?: { message?: string } }
+        | undefined
+      if (error.response?.status === 413) {
+        throw new Error(
+          t('The file is too large. Please choose a smaller file.')
+        )
+      }
+      const serverMessage = body?.error?.message || body?.message
+      if (serverMessage) throw new Error(serverMessage)
+    }
+    throw error
   }
-  return res.data.data
 }
 
 export async function downloadPlaygroundArtifactZip(
@@ -473,6 +547,11 @@ export async function renderPlaygroundArtifact(payload: {
   files: Record<string, string>
   env?: Record<string, string>
   entry?: string
+  /** Emulated request used when a PHP page submits a form or follows a link. */
+  method?: string
+  path?: string
+  query?: Record<string, string>
+  body?: Record<string, string>
 }): Promise<ArtifactRenderResponse> {
   const res = await api.post<{
     success?: boolean
@@ -489,7 +568,13 @@ export async function renderPlaygroundArtifact(payload: {
 
 export async function renderPublicPlaygroundArtifact(
   shareId: string,
-  entry?: string
+  entry?: string,
+  request?: {
+    method?: string
+    path?: string
+    query?: Record<string, string>
+    body?: Record<string, string>
+  }
 ): Promise<ArtifactRenderResponse> {
   const res = await api.post<{
     success?: boolean
@@ -497,7 +582,7 @@ export async function renderPublicPlaygroundArtifact(
     data?: ArtifactRenderResponse
   }>(
     `/api/public/artifacts/${encodeURIComponent(shareId)}/render`,
-    { entry },
+    { entry, ...request },
     { skipErrorHandler: true } as Record<string, unknown>
   )
   if (!res.data?.success || !res.data.data) {

@@ -245,6 +245,36 @@ export async function paySubscriptionEpay(
   }
 }
 
+export interface SubscriptionGatewayPayResponse {
+  message?: string
+  url?: string
+  data?: Record<string, string>
+  token?: string
+  order_id?: string
+  trade_no?: string
+}
+
+// Dedicated gateways (PayPal, Shopier, PayTR, iyzico, Shopify) start their own
+// checkout and answer either with a redirect URL or with a form that must be
+// POSTed to the gateway.
+export async function paySubscriptionGateway(
+  data: SubscriptionPayRequest & { payment_method: string }
+): Promise<SubscriptionGatewayPayResponse> {
+  const res = await api.post('/api/subscription/gateway/pay', data)
+  const body = res.data as SubscriptionGatewayPayResponse & {
+    data?: Record<string, string> | { url?: string }
+  }
+  return {
+    ...body,
+    url:
+      body.url ||
+      (typeof body.data === 'object' && body.data && 'url' in body.data
+        ? (body.data as { url?: string }).url
+        : undefined) ||
+      (res as unknown as { url?: string }).url,
+  }
+}
+
 // ============================================================================
 // User Self Subscriptions
 // ============================================================================

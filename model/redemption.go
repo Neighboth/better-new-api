@@ -6,7 +6,6 @@ import (
 	"math"
 	"strconv"
 	"strings"
-	"unicode"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
@@ -264,56 +263,13 @@ func GetUserBalancePackages(userId int) ([]*UserBalancePackage, error) {
 	return packages, err
 }
 
-// normalizeModelName folds separators (spaces, dots, underscores, slashes)
-// into single hyphens so "opus 5.5", "opus-5-5" and "claude-opus-5.5" compare
-// by their model tokens instead of by punctuation.
-func normalizeModelName(name string) string {
-	var b strings.Builder
-	pendingSeparator := false
-	for _, r := range strings.ToLower(strings.TrimSpace(name)) {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) {
-			if pendingSeparator && b.Len() > 0 {
-				b.WriteByte('-')
-			}
-			pendingSeparator = false
-			b.WriteRune(r)
-			continue
-		}
-		if b.Len() > 0 {
-			pendingSeparator = true
-		}
-	}
-	return b.String()
-}
-
+// matchModelName is deliberately strict: a balance package only covers the
+// exact model id the administrator wrote. No case folding, wildcard or
+// separator normalization - a near miss must never spend a restricted package.
 func matchModelName(filterModel, targetModel string) bool {
 	f := strings.TrimSpace(filterModel)
 	t := strings.TrimSpace(targetModel)
-	if f == "" || t == "" {
-		return false
-	}
-	if strings.EqualFold(f, t) {
-		return true
-	}
-	if strings.HasSuffix(f, "*") && strings.HasPrefix(strings.ToLower(t), strings.ToLower(strings.TrimSuffix(f, "*"))) {
-		return true
-	}
-	if strings.HasPrefix(f, "*") && strings.HasSuffix(strings.ToLower(t), strings.ToLower(strings.TrimPrefix(f, "*"))) {
-		return true
-	}
-	nf := normalizeModelName(f)
-	nt := normalizeModelName(t)
-	if nf == "" || nt == "" {
-		return false
-	}
-	if nf == nt {
-		return true
-	}
-	// Allow a package scoped to a bare model id to cover provider-prefixed
-	// variants ("opus 5.5" matches "claude-opus-5.5") and vice versa.
-	return strings.HasPrefix(nt, nf+"-") ||
-		strings.HasSuffix(nt, "-"+nf) ||
-		strings.Contains(nt, "-"+nf+"-")
+	return f != "" && f == t
 }
 
 func DeductUserBalancePackage(userId int, modelName string, poolType int, amount int64, extraModelNames ...string) (deducted int64, err error) {

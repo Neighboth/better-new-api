@@ -1130,7 +1130,10 @@ func (user *User) ValidateAndFill() (err error) {
 		return ErrInvalidCredentials
 	}
 	okay := common.ValidatePasswordAndHash(password, user.Password)
-	if !okay || user.Status != common.UserStatusEnabled {
+	// Banned and suspended users must still be able to sign in: the dashboard
+	// routes them to the restriction page, where they can read the reason and
+	// appeal. Disabled accounts stay blocked.
+	if !okay || !common.CanUserSignInDashboard(user.Status) {
 		return ErrInvalidCredentials
 	}
 	return nil

@@ -179,7 +179,7 @@ func (p *TaskPrivateData) Scan(val interface{}) error {
 func (p TaskPrivateData) Value() (driver.Value, error) {
 	if p.Key == "" && p.WalletHoldID == "" && !p.WalletHoldNeedsReview &&
 		p.UpstreamTaskID == "" && p.ResultURL == "" && p.BillingSource == "" &&
-		p.SubscriptionId == 0 && p.TokenId == 0 && p.NodeName == "" && p.BillingContext == nil &&
+		p.SubscriptionId == 0 && p.ReferralQuota == 0 && p.TokenId == 0 && p.NodeName == "" && p.BillingContext == nil &&
 		len(p.EnqueuedRequest) == 0 && p.EnqueuedContentType == "" &&
 		p.AttemptCount == 0 && p.NextAttemptAt == 0 && p.EnqueuedAt == 0 {
 		return nil, nil
@@ -438,6 +438,15 @@ func (Task *Task) Update() error {
 	var err error
 	err = DB.Save(Task).Error
 	return err
+}
+
+// UpdatePrivateData persists the task's private billing bookkeeping (for
+// example the referral share that a refund has already restored).
+func (t *Task) UpdatePrivateData() error {
+	if t == nil || t.ID <= 0 {
+		return nil
+	}
+	return DB.Model(&Task{}).Where("id = ?", t.ID).Update("private_data", t.PrivateData).Error
 }
 
 func (t *Task) UpdateQuota() error {

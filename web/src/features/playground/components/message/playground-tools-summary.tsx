@@ -25,6 +25,7 @@ import {
   Video01Icon,
 } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/react'
+import { Loader2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -44,6 +45,8 @@ const TOOL_ICONS = {
   think: BrainIcon,
 } as const
 
+const MAX_DISPLAY_CHARS = 6000
+
 function ToolEventIcon({ name }: { name: string }) {
   const icon =
     TOOL_ICONS[name as keyof typeof TOOL_ICONS] ?? (ToolsIcon as never)
@@ -58,13 +61,121 @@ function formatDuration(event: ToolEvent): string | null {
   return `${seconds.toFixed(1)}s`
 }
 
+function truncate(value: string): string {
+  if (value.length <= MAX_DISPLAY_CHARS) return value
+  return `${value.slice(0, MAX_DISPLAY_CHARS)}\n… (${value.length - MAX_DISPLAY_CHARS} more characters)`
+}
+
+function parseArguments(event: ToolEvent): Record<string, unknown> | null {
+  if (!event.arguments) return null
+  try {
+    const parsed = JSON.parse(event.arguments)
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null
+  } catch {
+    return null
+  }
+}
+
+function stringArg(
+  args: Record<string, unknown> | null,
+  key: string
+): string | null {
+  const value = args?.[key]
+  return typeof value === 'string' && value.trim() ? value : null
+}
+
+/** The exact command/source the model asked the tool to run. */
+function getToolCommand(event: ToolEvent): string | null {
+  const args = parseArguments(event)
+  if (event.name === 'execute_code') {
+    return stringArg(args, 'code') ?? stringArg(args, 'command')
+  }
+  return (
+    stringArg(args, 'command') ??
+    stringArg(args, 'query') ??
+    stringArg(args, 'url') ??
+    stringArg(args, 'path') ??
+    stringArg(args, 'prompt') ??
+    stringArg(args, 'title') ??
+    event.summary ??
+    null
+  )
+}
+
+type ParsedToolResult = {
+  stdout?: string
+  stderr?: string
+  exitCode?: number
+  text?: string
+}
+
+function parseToolResult(event: ToolEvent): ParsedToolResult {
+  if (!event.result) return {}
+  try {
+    const parsed = JSON.parse(event.result) as unknown
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const record = parsed as Record<string, unknown>
+      const stdout =
+        typeof record.stdout === 'string' ? record.stdout : undefined
+      const stderr =
+        typeof record.stderr === 'string' ? record.stderr : undefined
+      if (stdout !== undefined || stderr !== undefined) {
+        return {
+          stdout,
+          stderr,
+          exitCode:
+            typeof record.exit_code === 'number'
+              ? record.exit_code
+              : undefined,
+        }
+      }
+      return { text: JSON.stringify(record, null, 2) }
+    }
+    return { text: String(parsed) }
+  } catch {
+    return { text: event.result }
+  }
+}
+
+function OutputBlock({
+  label,
+  value,
+  tone = 'default',
+}: {
+  label?: string
+  value: string
+  tone?: 'default' | 'error'
+}) {
+  if (!value.trim()) return null
+  return (
+    <div className='space-y-1'>
+      {label && (
+        <p className='text-muted-foreground text-[10px] font-medium tracking-wide uppercase'>
+          {label}
+        </p>
+      )}
+      <pre
+        className={cn(
+          'bg-muted/40 max-h-56 overflow-auto rounded-md px-2.5 py-2 font-mono text-[11px] leading-5 whitespace-pre-wrap break-words',
+          tone === 'error' ? 'text-destructive' : 'text-foreground/90'
+        )}
+      >
+        {truncate(value)}
+      </pre>
+    </div>
+  )
+}
+
 type PlaygroundToolsSummaryProps = {
   events: ToolEvent[]
 }
 
 /**
- * Compact "Used N tools" disclosure at the top of the message. Individual
- * tool calls no longer render as big blocks; details live here.
+ * Compact "Used N tools" disclosure. Expanding an entry shows the exact
+ * command/source the model ran and the output it received, instead of only a
+ * generic "tool used" row.
  */
 export function PlaygroundToolsSummary(props: PlaygroundToolsSummaryProps) {
   const { t } = useTranslation()
@@ -85,9 +196,11 @@ export function PlaygroundToolsSummary(props: PlaygroundToolsSummaryProps) {
       <CollapsibleContent className='mt-2 flex flex-col gap-2'>
         {finished.map((event) => {
           const duration = formatDuration(event)
+          const command = getToolCommand(event)
+          const output = parseToolResult(event)
           return (
             <div
-              className='border-border/60 flex flex-col gap-1 rounded-md border px-2.5 py-1.5'
+              className='border-border/60 flex flex-col gap-1.5 rounded-md border px-2.5 py-2'
               key={event.id}
             >
               <div className='flex items-center gap-2'>
@@ -111,10 +224,26 @@ export function PlaygroundToolsSummary(props: PlaygroundToolsSummaryProps) {
                   </span>
                 )}
               </div>
-              {event.summary && (
-                <p className='text-muted-foreground wrap-break-word'>
-                  {event.summary}
-                </p>
+              {command && event.name !== 'think' && (
+                <OutputBlock
+                  label={
+                    event.name === 'execute_code' ? t('Command') : undefined
+                  }
+                  value={command}
+                />
+              )}
+              {output.stdout !== undefined && (
+                <OutputBlock label={t('Output')} value={output.stdout} />
+              )}
+              {output.stderr !== undefined && (
+                <OutputBlock
+                  label={t('Errors')}
+                  tone='error'
+                  value={output.stderr}
+                />
+              )}
+              {output.text && !output.stdout && !output.stderr && (
+                <OutputBlock value={output.text} />
               )}
               {event.error && (
                 <p className='text-destructive wrap-break-word'>
@@ -126,5 +255,31 @@ export function PlaygroundToolsSummary(props: PlaygroundToolsSummaryProps) {
         })}
       </CollapsibleContent>
     </Collapsible>
+  )
+}
+
+/**
+ * Inline indicator shown while a tool is executing. It keeps the command
+ * visible so the user can see what is running instead of a bare spinner.
+ */
+export function PlaygroundToolRunning({ event }: { event: ToolEvent }) {
+  const { t } = useTranslation()
+  const command = getToolCommand(event)
+  return (
+    <div className='border-border/60 bg-muted/20 my-1.5 flex flex-col gap-1.5 rounded-xl border px-3 py-2 text-xs'>
+      <div className='text-muted-foreground flex items-center gap-2'>
+        <Loader2 className='h-3.5 w-3.5 shrink-0 animate-spin' />
+        <span>
+          {t('Using {{tool}}…', {
+            tool: t(getToolLabelKey(event.name)),
+          })}
+        </span>
+      </div>
+      {command && (
+        <pre className='bg-muted/40 max-h-32 overflow-auto rounded-md px-2.5 py-1.5 font-mono text-[11px] leading-5 whitespace-pre-wrap break-words'>
+          {truncate(command)}
+        </pre>
+      )}
+    </div>
   )
 }

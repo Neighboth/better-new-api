@@ -1066,14 +1066,36 @@ func ClaimTicket(c *gin.Context) {
 }
 
 func markTicketHumanConnected(c *gin.Context, ticket *model.Ticket) {
-	ticket.HumanConnected = true
-	if err := model.DB.Model(&model.Ticket{}).Where("id = ?", ticket.Id).Updates(map[string]any{
-		"human_connected": true,
-		"updated_at":      common.GetTimestamp(),
-	}).Error; err != nil {
-		c.JSON(http.StatusOK, gin.H{"success": false, "message": err.Error()})
+	if ticket == nil {
+		c.JSON(http.StatusOK, gin.H{"success": false, "message": "Ticket not found"})
 		return
 	}
+	// Connecting is idempotent. The widget, an admin double click and a retry
+	// can all hit this endpoint for the same ticket; only the transition from
+	// bot to human may append the join notice once.
+	if ticket.HumanConnected {
+		c.JSON(http.StatusOK, gin.H{"success": true, "data": ticket})
+		return
+	}
+	result := model.DB.Model(&model.Ticket{}).
+		Where("id = ? AND human_connected = ?", ticket.Id, false).
+		Updates(map[string]any{
+			"human_connected": true,
+			"updated_at":      common.GetTimestamp(),
+		})
+	if result.Error != nil {
+		c.JSON(http.StatusOK, gin.H{"success": false, "message": result.Error.Error()})
+		return
+	}
+	if result.RowsAffected == 0 {
+		// A concurrent request won the transition and already wrote the notice.
+		if latest, err := model.GetTicketById(ticket.Id); err == nil && latest != nil {
+			ticket = latest
+		}
+		c.JSON(http.StatusOK, gin.H{"success": true, "data": ticket})
+		return
+	}
+	ticket.HumanConnected = true
 
 	systemMsg, _ := model.AddTicketMessage(ticket.Id, 0, true, "You are now connected to human support. A support representative has joined the conversation.", "")
 	if systemMsg != nil {

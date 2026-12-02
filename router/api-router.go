@@ -241,8 +241,8 @@ func SetApiRouter(router *gin.Engine) {
 				selfRoute.GET("/oauth/bindings", controller.GetUserOAuthBindings)
 				selfRoute.DELETE("/oauth/bindings/:provider_id", controller.UnbindCustomOAuth)
 				selfRoute.POST("/heartbeat", controller.UserHeartbeat)
-				selfRoute.GET("/warnings", controller.GetSelfWarnings)
-				selfRoute.POST("/warnings/:id/acknowledge", controller.AcknowledgeSelfWarning)
+				selfRoute.GET("/self/warnings", controller.GetSelfWarnings)
+				selfRoute.POST("/self/warnings/:id/acknowledge", controller.AcknowledgeSelfWarning)
 			}
 
 			adminRoute := userRoute.Group("/")
@@ -327,6 +327,7 @@ func SetApiRouter(router *gin.Engine) {
 			subscriptionRoute.PUT("/self/priority", controller.UpdateBillingPriority)
 			subscriptionRoute.POST("/balance/pay", middleware.CriticalRateLimit(), controller.SubscriptionRequestBalancePay)
 			subscriptionRoute.POST("/epay/pay", middleware.CriticalRateLimit(), controller.SubscriptionRequestEpay)
+			subscriptionRoute.POST("/gateway/pay", middleware.CriticalRateLimit(), controller.SubscriptionRequestGateway)
 			subscriptionRoute.POST("/stripe/pay", middleware.CriticalRateLimit(), controller.SubscriptionRequestStripePay)
 			subscriptionRoute.POST("/creem/pay", middleware.CriticalRateLimit(), controller.SubscriptionRequestCreemPay)
 			subscriptionRoute.POST("/waffo-pancake/pay", middleware.CriticalRateLimit(), controller.SubscriptionRequestWaffoPancakePay)

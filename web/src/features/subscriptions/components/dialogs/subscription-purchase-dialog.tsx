@@ -42,6 +42,7 @@ import {
   paySubscriptionStripe,
   paySubscriptionCreem,
   paySubscriptionEpay,
+  paySubscriptionGateway,
   paySubscriptionWaffo,
   paySubscriptionWaffoPancake,
   paySubscriptionShopier,
@@ -63,6 +64,14 @@ interface WaffoMethodOption {
   payMethodType?: string
   payMethodName?: string
 }
+
+const DEDICATED_SUBSCRIPTION_GATEWAYS = new Set([
+  'paypal',
+  'iyzico',
+  'shopier',
+  'paytr',
+  'shopify',
+])
 
 interface Props {
   open: boolean
@@ -308,35 +317,62 @@ export function SubscriptionPurchaseDialog(props: Props) {
     typeof navigator !== 'undefined' &&
     /^((?!chrome|android).)*safari/i.test(navigator.userAgent)
 
+  const submitGatewayForm = (
+    action: string,
+    params: Record<string, unknown>
+  ) => {
+    const form = document.createElement('form')
+    form.action = action
+    form.method = 'POST'
+    if (!isSafari) {
+      form.target = '_blank'
+    }
+    Object.entries(params).forEach(([key, value]) => {
+      const input = document.createElement('input')
+      input.type = 'hidden'
+      input.name = key
+      input.value = String(value)
+      form.appendChild(input)
+    })
+    document.body.appendChild(form)
+    form.submit()
+    document.body.removeChild(form)
+  }
+
   const handlePayEpay = async () => {
     if (!selectedEpayMethod) {
       toast.error(t('Please select a payment method'))
       return
     }
 
+    const method = selectedEpayMethod.trim().toLowerCase()
+    const dedicated = DEDICATED_SUBSCRIPTION_GATEWAYS.has(method)
     setPaying(true)
     try {
-      const res = await paySubscriptionEpay({
-        plan_id: plan.id,
-        payment_method: selectedEpayMethod,
-      })
+      const res = dedicated
+        ? await paySubscriptionGateway({
+            plan_id: plan.id,
+            payment_method: selectedEpayMethod,
+          })
+        : await paySubscriptionEpay({
+            plan_id: plan.id,
+            payment_method: selectedEpayMethod,
+          })
       if (res.message === 'success' && res.url) {
-        const form = document.createElement('form')
-        form.action = res.url
-        form.method = 'POST'
-        if (!isSafari) {
-          form.target = '_blank'
+        const params = (res.data || {}) as Record<string, unknown>
+        if (Object.keys(params).length > 0) {
+          // Shopier returns a signed form; POST it to the gateway.
+          submitGatewayForm(res.url, params)
+        } else if (dedicated) {
+          // Hosted checkouts (PayPal, iyzico, PayTR, Shopify) only need a
+          // redirect. The return URL brings the buyer back to the wallet.
+          // A popup blocker can reject window.open after the await, so fall
+          // back to a same-tab navigation.
+          const opened = window.open(res.url, '_blank', 'noopener')
+          if (!opened) window.location.assign(res.url)
+        } else {
+          submitGatewayForm(res.url, {})
         }
-        Object.entries(res.data || {}).forEach(([key, value]) => {
-          const input = document.createElement('input')
-          input.type = 'hidden'
-          input.name = key
-          input.value = String(value)
-          form.appendChild(input)
-        })
-        document.body.appendChild(form)
-        form.submit()
-        document.body.removeChild(form)
         toast.success(t('Payment initiated'))
         props.onOpenChange(false)
       } else {
@@ -587,12 +623,10 @@ export function SubscriptionPurchaseDialog(props: Props) {
             {hasEpay && (
               <div className='grid grid-cols-[minmax(0,1fr)_auto] gap-2'>
                 <Select
-                  items={[
-                    ...(props.epayMethods || []).map((m) => ({
-                      value: m.type,
-                      label: m.name || m.type,
-                    })),
-                  ]}
+                  items={(props.epayMethods || []).map((m) => ({
+                    value: m.type,
+                    label: m.name || m.type,
+                  }))}
                   value={selectedEpayMethod}
                   onValueChange={(v) => v !== null && setSelectedEpayMethod(v)}
                   disabled={limitReached}

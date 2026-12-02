@@ -55,6 +55,11 @@ export function useSidebarView(): ResolvedSidebarView {
   const user = useAuthStore((s) => s.auth.user)
   const rootSidebarData = useSidebarData()
   const configFilteredRoot = useSidebarConfig(rootSidebarData.navGroups)
+  const view = resolveSidebarView(pathname)
+  const nestedNavGroups = useMemo(
+    () => (view ? view.getNavGroups(t) : []),
+    [t, view]
+  )
   const isRestricted =
     user?.status === USER_STATUS.BANNED ||
     user?.status === USER_STATUS.SUSPENDED
@@ -143,13 +148,11 @@ export function useSidebarView(): ResolvedSidebarView {
     }
   }
 
-  const view = resolveSidebarView(pathname)
-
   if (view) {
     return {
       key: view.id,
       view,
-      navGroups: view.getNavGroups(t),
+      navGroups: nestedNavGroups,
     }
   }
 

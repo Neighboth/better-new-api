@@ -13,7 +13,14 @@ import (
 	"github.com/google/uuid"
 )
 
-const RefreshCookieName = "new_api_refresh"
+const (
+	RefreshCookieName = "new_api_refresh"
+	// SessionHintCookieName is a non-HttpOnly companion cookie. The browser
+	// cannot read the refresh cookie, so without a hint every anonymous visit
+	// would have to POST /api/user/auth/refresh just to learn that it has no
+	// session, which fills the console with 401 responses.
+	SessionHintCookieName = "new_api_session_hint"
+)
 
 var (
 	ErrLoginSessionInvalid  = errors.New("login session is invalid")
@@ -314,6 +321,16 @@ func WriteRefreshCookie(c *gin.Context, rawToken string) {
 		Secure:   common.SessionCookieSecure,
 		SameSite: http.SameSiteStrictMode,
 	})
+	http.SetCookie(c.Writer, &http.Cookie{
+		Name:     SessionHintCookieName,
+		Value:    "1",
+		Path:     "/",
+		MaxAge:   maxAge,
+		Expires:  expiresAt,
+		HttpOnly: false,
+		Secure:   common.SessionCookieSecure,
+		SameSite: http.SameSiteLaxMode,
+	})
 }
 
 func ClearRefreshCookie(c *gin.Context) {
@@ -326,6 +343,16 @@ func ClearRefreshCookie(c *gin.Context) {
 		HttpOnly: true,
 		Secure:   common.SessionCookieSecure,
 		SameSite: http.SameSiteStrictMode,
+	})
+	http.SetCookie(c.Writer, &http.Cookie{
+		Name:     SessionHintCookieName,
+		Value:    "",
+		Path:     "/",
+		MaxAge:   -1,
+		Expires:  time.Unix(1, 0),
+		HttpOnly: false,
+		Secure:   common.SessionCookieSecure,
+		SameSite: http.SameSiteLaxMode,
 	})
 }
 

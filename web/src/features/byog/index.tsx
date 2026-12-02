@@ -21,7 +21,6 @@ import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -208,9 +207,6 @@ export function ByogUserDashboard() {
           <h1 className='text-xl sm:text-2xl font-bold tracking-tight flex items-center gap-2 flex-wrap'>
             <Cpu className='h-5 w-5 sm:h-6 sm:w-6 text-primary shrink-0' />
             <span className='truncate'>{t('byog.title')}</span>
-            <Badge className='bg-primary text-primary-foreground text-xs font-medium shrink-0'>
-              {t('byog.earn_badge')}
-            </Badge>
           </h1>
           <p className='text-xs sm:text-sm text-muted-foreground mt-1 max-w-2xl line-clamp-2 sm:line-clamp-none'>
             {t('byog.subtitle')}

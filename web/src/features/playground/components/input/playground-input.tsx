@@ -177,7 +177,7 @@ export function PlaygroundInput(props: PlaygroundInputProps) {
           autoCorrect='off'
           autoCapitalize='off'
           spellCheck={false}
-          className='bg-card text-foreground placeholder:text-muted-foreground/80 min-h-20 px-4 pt-4 pb-3 leading-7 sm:px-5 md:min-h-24 md:text-base'
+          className='bg-card text-foreground placeholder:text-muted-foreground/80 min-h-24 px-3.5 pt-3.5 pb-3 text-base leading-6 sm:min-h-20 sm:px-5 sm:pt-4 sm:pb-3 sm:leading-7 md:min-h-24'
           disabled={props.disabled}
           onChange={(event) => setText(event.target.value)}
           onKeyDown={(event) => {

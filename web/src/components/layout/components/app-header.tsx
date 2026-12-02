@@ -121,7 +121,7 @@ export function AppHeader({
         ) : null}
 
         {rightContent ?? (
-          <div className='ms-auto flex min-w-0 shrink-0 items-center gap-0 max-sm:[&_button]:size-8 sm:gap-2'>
+          <div className='ms-auto flex min-w-0 shrink-0 items-center gap-1.5'>
             {showTopNav && (
               <div className='me-1 hidden lg:block'>
                 <TopNav links={links} />

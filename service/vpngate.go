@@ -27,10 +27,11 @@ import (
 )
 
 const (
-	vpngateFeedURL             = "http://www.vpngate.net/api/iphone/"
-	vpngateFeedHTTPSURL        = "https://www.vpngate.net/api/iphone/"
-	vpngateFeedMirrorCSVURL    = "https://raw.githubusercontent.com/GeorgeXie2333/vpngate-list-mirror/main/vpngate.csv"
-	vpngateFeedMirrorJSONURL   = "https://raw.githubusercontent.com/fdciabdul/Vpngate-Scraper-API/main/json/data.json"
+	// Operators can override the URL through VPNGATE_FEED_URL (for example with a local mirror).
+	vpngateFeedURL           = "http://www.vpngate.net/api/iphone/"
+	vpngateFeedHTTPSURL      = "https://www.vpngate.net/api/iphone/"
+	vpngateFeedMirrorCSVURL  = "https://raw.githubusercontent.com/GeorgeXie2333/vpngate-list-mirror/main/vpngate.csv"
+	vpngateFeedMirrorJSONURL = "https://raw.githubusercontent.com/fdciabdul/Vpngate-Scraper-API/main/json/data.json"
 	vpngateRefreshInterval     = 10 * time.Minute
 	vpngateWatchdogInterval    = 20 * time.Second
 	vpngateDefaultWarmPoolSize = 24
@@ -377,6 +378,11 @@ func fetchVPNGateServersFromAPI(ctx context.Context) ([]VPNGateServer, error) {
 			continue
 		}
 		trimmed := bytes.TrimSpace(body)
+		lowerTrimmed := strings.ToLower(string(trimmed))
+		if strings.HasPrefix(lowerTrimmed, "<!doctype") || strings.HasPrefix(lowerTrimmed, "<html") {
+			errs = append(errs, fmt.Sprintf("%s: HTML block page", feedURL))
+			continue
+		}
 		var servers []VPNGateServer
 		if len(trimmed) > 0 && (trimmed[0] == '[' || trimmed[0] == '{') {
 			servers = ParseVPNGateJSON(trimmed)

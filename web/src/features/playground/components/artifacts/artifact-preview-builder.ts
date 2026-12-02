@@ -362,6 +362,79 @@ function buildVirtualNavigationScript(
 }
 
 /**
+ * A sandboxed srcDoc iframe has no server to answer a PHP form or link. Without
+ * this shim, clicking a generated button navigated the frame to the app URL and
+ * showed a blank page. Intercept navigations and let the parent replay them
+ * through the artifact render endpoint.
+ */
+const ARTIFACT_REQUEST_SHIM = `<script>
+(function () {
+  if (window.parent === window) return;
+  function post(payload) {
+    payload.type = 'artifact-request';
+    window.parent.postMessage(payload, '*');
+  }
+  function parseTarget(href) {
+    try {
+      var url = new URL(href, 'http://sandbox.invalid/');
+      var query = {};
+      url.searchParams.forEach(function (value, key) { query[key] = value; });
+      return { path: url.pathname || '/', query: query };
+    } catch (e) {
+      return null;
+    }
+  }
+  document.addEventListener('submit', function (event) {
+    var form = event.target;
+    if (!form || form.tagName !== 'FORM') return;
+    event.preventDefault();
+    event.stopPropagation();
+    var data = {};
+    try {
+      new FormData(form).forEach(function (value, key) {
+        if (typeof value === 'string') data[key] = value;
+      });
+    } catch (e) {}
+    var method = (form.getAttribute('method') || 'GET').toUpperCase();
+    var action = (event.submitter && event.submitter.getAttribute('formaction')) ||
+      form.getAttribute('action') || '/';
+    var target = parseTarget(action) || { path: '/', query: {} };
+    post({
+      method: method,
+      path: target.path,
+      query: method === 'GET' ? Object.assign({}, target.query, data) : target.query,
+      body: method === 'GET' ? {} : data
+    });
+  }, true);
+  document.addEventListener('click', function (event) {
+    var element = event.target;
+    if (!element || !element.closest) return;
+    var anchor = element.closest('a');
+    if (anchor) {
+      var href = anchor.getAttribute('href');
+      if (!href || href.charAt(0) === '#' || /^(mailto:|tel:|javascript:|https?:)/i.test(href)) return;
+      var target = parseTarget(href);
+      if (!target) return;
+      event.preventDefault();
+      event.stopPropagation();
+      post({ method: 'GET', path: target.path, query: target.query, body: {} });
+      return;
+    }
+    var button = element.closest('button, input[type="button"]');
+    if (!button) return;
+    var onclick = button.getAttribute('onclick') || '';
+    var match = onclick.match(/(?:window\\.)?location(?:\\.href)?\\s*=\\s*['"]([^'"]+)['"]/);
+    if (!match) return;
+    var target = parseTarget(match[1]);
+    if (!target) return;
+    event.preventDefault();
+    event.stopPropagation();
+    post({ method: 'GET', path: target.path, query: target.query, body: {} });
+  }, true);
+})();
+</script>`
+
+/**
  * Wraps the output of a server-side Artifact render (PHP HTML or script stdout/stderr)
  * into a clean sandboxed HTML document, injecting any sibling .css/.js assets and
  * the virtual multi-page navigation interceptor.
@@ -389,15 +462,17 @@ export function buildServerRenderedArtifactHtml(
   if (res.content_type === 'text/html' && res.html.trim() !== '') {
     let doc = res.html
     if (!/<html[\s>]/i.test(doc)) {
-      doc = `<!doctype html><html><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>${envScript}${navScript}${cssBlocks}<style>body{margin:0;padding:16px;font-family:system-ui,-apple-system,sans-serif;}</style></head><body>${doc}${jsBlocks}</body></html>`
+      doc = `<!doctype html><html><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>${envScript}${navScript}${cssBlocks}<style>body{margin:0;padding:16px;font-family:system-ui,-apple-system,sans-serif;}</style></head><body>${doc}${jsBlocks}${ARTIFACT_REQUEST_SHIM}</body></html>`
     } else {
       if (/<head[^>]*>/i.test(doc)) {
         doc = doc.replace(/<head[^>]*>/i, (m) => `${m}\n${envScript}\n${navScript}\n${cssBlocks}`)
       } else {
         doc = `${envScript}\n${navScript}\n${cssBlocks}\n${doc}`
       }
-      if (/<\/body>/i.test(doc) && jsBlocks) {
-        doc = doc.replace(/<\/body>/i, `${jsBlocks}\n</body>`)
+      if (/<\/body>/i.test(doc)) {
+        doc = doc.replace(/<\/body>/i, `${jsBlocks}\n${ARTIFACT_REQUEST_SHIM}\n</body>`)
+      } else {
+        doc += ARTIFACT_REQUEST_SHIM
       }
     }
     if (res.stderr && res.exit_code !== 0) {

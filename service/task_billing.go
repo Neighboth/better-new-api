@@ -97,6 +97,37 @@ func taskIsSubscription(task *model.Task) bool {
 	return task.PrivateData.BillingSource == BillingSourceSubscription && task.PrivateData.SubscriptionId > 0
 }
 
+// refundTaskReferral restores the promotional referral share (real + display) that funded the task.
+func refundTaskReferral(task *model.Task, amount int) (int, error) {
+	if task == nil || amount <= 0 || task.PrivateData.ReferralQuota <= 0 {
+		return 0, nil
+	}
+	part := amount
+	if part > task.PrivateData.ReferralQuota {
+		part = task.PrivateData.ReferralQuota
+	}
+	var refDispPart int64
+	if task.PrivateData.ReferralDisplay > 0 {
+		if part == task.PrivateData.ReferralQuota {
+			refDispPart = task.PrivateData.ReferralDisplay
+		} else {
+			refDispPart = task.PrivateData.ReferralDisplay * int64(part) / int64(task.PrivateData.ReferralQuota)
+		}
+	}
+	if err := model.RefundReferralQuotaWithDisplay(task.UserId, int64(part), refDispPart); err != nil {
+		return 0, err
+	}
+	task.PrivateData.ReferralQuota -= part
+	task.PrivateData.ReferralDisplay -= refDispPart
+	if task.PrivateData.ReferralDisplay < 0 {
+		task.PrivateData.ReferralDisplay = 0
+	}
+	if err := task.UpdatePrivateData(); err != nil {
+		logger.LogError(context.Background(), fmt.Sprintf("restored task %s referral refund but could not persist the marker: %v", task.TaskID, err))
+	}
+	return part, nil
+}
+
 // taskAdjustFunding 调整任务的资金来源（钱包/邀请奖励或订阅），delta > 0 表示扣费，delta < 0 表示退还。
 // 返回本次变更作用于主钱包 (users.quota / users.used_quota) 的净额，便于准确回减或累加用户已用额度。
 func taskAdjustFunding(task *model.Task, delta int) (int, error) {
@@ -133,37 +164,15 @@ func taskAdjustFunding(task *model.Task, delta int) (int, error) {
 
 	// delta < 0: 原路退回 — 邀请奖励扣的部分退回 referral_quota/referral_display，主钱包扣的部分退回 users.quota
 	refundTotal := -delta
-	refPart := task.PrivateData.ReferralQuota
-	if refPart < 0 {
-		refPart = 0
-	}
-	if refPart > refundTotal {
-		refPart = refundTotal
-	}
-	var refDispPart int64
-	if refPart > 0 {
-		if task.PrivateData.ReferralQuota > 0 && task.PrivateData.ReferralDisplay > 0 {
-			if refPart == task.PrivateData.ReferralQuota {
-				refDispPart = task.PrivateData.ReferralDisplay
-			} else {
-				refDispPart = task.PrivateData.ReferralDisplay * int64(refPart) / int64(task.PrivateData.ReferralQuota)
-			}
-		}
-		if err := model.RefundReferralQuotaWithDisplay(task.UserId, int64(refPart), refDispPart); err != nil {
-			return 0, err
-		}
-		task.PrivateData.ReferralQuota -= refPart
-		task.PrivateData.ReferralDisplay -= refDispPart
-		if task.PrivateData.ReferralDisplay < 0 {
-			task.PrivateData.ReferralDisplay = 0
-		}
+	refPart, err := refundTaskReferral(task, refundTotal)
+	if err != nil {
+		return 0, err
 	}
 
 	walletRefund := refundTotal - refPart
 	if walletRefund <= 0 {
 		return 0, nil
 	}
-	var err error
 	if task.PrivateData.WalletHoldID != "" && !common.BatchUpdateEnabled {
 		eventKey := "task-settlement"
 		if task.Status == model.TaskStatusFailure {
@@ -260,6 +269,12 @@ func RefundTaskQuota(ctx context.Context, task *model.Task, reason string) bool 
 		return false
 	}
 	if task.RefundPending && task.PrivateData.WalletHoldID != "" && task.PrivateData.BillingSource == BillingSourceWallet && !common.BatchUpdateEnabled {
+		// The referral share was spent before the wallet hold was created, so
+		// it is not part of the hold and has to be restored separately.
+		if _, err := refundTaskReferral(task, quota); err != nil {
+			logger.LogWarn(ctx, fmt.Sprintf("task %s referral refund failed: %v", task.TaskID, err))
+			return false
+		}
 		refunded, err := model.RefundHeldTaskWalletOnce(task.UserId, task.ID, task.PrivateData.WalletHoldID)
 		if err != nil {
 			logger.LogWarn(ctx, fmt.Sprintf("task %s atomic refund failed: %v", task.TaskID, err))

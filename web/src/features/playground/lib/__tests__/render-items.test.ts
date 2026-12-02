@@ -53,6 +53,32 @@ describe('mergeAdjacentThoughts', () => {
 
     expect(merged).toHaveLength(2)
   })
+
+  it('keeps thoughts apart when a tool call sits between them', () => {
+    const merged = mergeAdjacentThoughts(
+      '',
+      [
+        { ...thought('first pass', 0), startedAt: 10, completedAt: 20 },
+        { ...thought('second pass', 0), startedAt: 30, completedAt: 40 },
+      ],
+      [
+        {
+          id: 'call_1',
+          name: 'web_search',
+          status: 'done',
+          anchor: 0,
+          startedAt: 25,
+          completedAt: 28,
+        },
+      ]
+    )
+
+    expect(merged).toHaveLength(2)
+    expect(merged.map((block) => block.content)).toEqual([
+      'first pass',
+      'second pass',
+    ])
+  })
 })
 
 function itemShape(item: { kind: string; text?: string }) {
@@ -113,6 +139,46 @@ describe('buildMessageRenderItems', () => {
       { kind: 'tool-group', text: undefined },
       { kind: 'text', text: 'done' },
     ])
+  })
+
+  it('renders post-tool thinking after the tool call, not merged above it', () => {
+    const message = assistantMessage('')
+    message.toolEvents = [
+      {
+        id: 'call_1',
+        name: 'web_search',
+        status: 'done',
+        anchor: 0,
+        startedAt: 100,
+        completedAt: 200,
+      },
+    ]
+    message.thoughts = [
+      {
+        id: 't-before',
+        content: 'before tool',
+        anchor: 0,
+        startedAt: 50,
+        completedAt: 90,
+      },
+      {
+        id: 't-after',
+        content: 'after tool',
+        anchor: 0,
+        startedAt: 100,
+        completedAt: 210,
+      },
+    ]
+
+    const items = buildMessageRenderItems(message)
+
+    expect(items.map((item) => item.kind)).toEqual([
+      'thought',
+      'tool-group',
+      'thought',
+    ])
+    expect(items[0]).toMatchObject({ thought: { content: 'before tool' } })
+    expect(items[2]).toMatchObject({ thought: { content: 'after tool' } })
   })
 
   it('clamps anchors that exceed the content length', () => {

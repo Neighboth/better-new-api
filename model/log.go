@@ -59,8 +59,8 @@ func sanitizeClickHouseLikePattern(input string) (string, error) {
 type Log struct {
 	Id                int    `json:"id" gorm:"index:idx_created_at_id,priority:2;index:idx_user_id_id,priority:2"`
 	UserId            int    `json:"user_id" gorm:"index;index:idx_user_id_id,priority:1"`
-	CreatedAt         int64  `json:"created_at" gorm:"bigint;index:idx_created_at_id,priority:1;index:idx_created_at_type"`
-	Type              int    `json:"type" gorm:"index:idx_created_at_type"`
+	CreatedAt         int64  `json:"created_at" gorm:"bigint;index:idx_created_at_id,priority:1;index:idx_created_at_type;index:idx_type_created_at,priority:2"`
+	Type              int    `json:"type" gorm:"index:idx_created_at_type;index:idx_type_created_at,priority:1"`
 	Content           string `json:"content"`
 	Username          string `json:"username" gorm:"index;index:index_username_model_name,priority:2;default:''"`
 	TokenName         string `json:"token_name" gorm:"index;default:''"`
@@ -110,7 +110,12 @@ func clickHouseLogOrder(prefix string) string {
 
 func assignDisplayLogIds(logs []*Log, startIdx int) {
 	for i := range logs {
-		logs[i].Id = startIdx + i + 1
+		// Keep the real database id: the payload endpoint resolves a log by it.
+		// Only fill a synthetic key when the log backend does not expose one
+		// (ClickHouse rows), so list rendering still has a stable key.
+		if logs[i].Id <= 0 {
+			logs[i].Id = startIdx + i + 1
+		}
 	}
 }
 

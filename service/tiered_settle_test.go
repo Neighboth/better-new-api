@@ -329,6 +329,8 @@ func (s *recordingBillingSettler) GetPreConsumedQuota() int {
 	return s.preConsumedQuota
 }
 
+func (*recordingBillingSettler) ReferralConsumedQuota() int { return 0 }
+
 func (s *recordingBillingSettler) Reserve(targetQuota int) error {
 	s.reserveTargets = append(s.reserveTargets, targetQuota)
 	if targetQuota > s.preConsumedQuota {

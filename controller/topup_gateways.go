@@ -45,13 +45,61 @@ type GatewayTopUpRequest struct {
 	Amount int64 `json:"amount"`
 }
 
-
 // ---------------------------------------------------------------------------
 // Shopier
 // ---------------------------------------------------------------------------
 
 func isShopierTopUpEnabled() bool {
 	return setting.ShopierApiKey != "" && setting.ShopierApiSecret != ""
+}
+
+func buildShopierPayment(tradeNo string, payMoney float64, productName string, userId int, email string) (string, gin.H) {
+	apiKey := setting.ShopierApiKey
+	apiSecret := setting.ShopierApiSecret
+	websiteIndex := setting.ShopierWebsiteIndex
+
+	randomNr := common.GetRandomString(8)
+	currency := "0" // 0: TRY, 1: USD, 2: EUR
+	priceStr := fmt.Sprintf("%.2f", payMoney)
+	macData := apiKey + randomNr + tradeNo + currency + priceStr
+	h := hmac.New(sha256.New, []byte(apiSecret))
+	h.Write([]byte(macData))
+	signature := base64.StdEncoding.EncodeToString(h.Sum(nil))
+
+	callbackUrl := service.GetCallbackAddress() + "/api/user/shopier/notify"
+
+	params := gin.H{
+		"API_key":           apiKey,
+		"website_index":     websiteIndex,
+		"platform_order_id": tradeNo,
+		"product_name":      productName,
+		"product_type":      "0",
+		"buyer_name":        "Customer",
+		"buyer_surname":     "Account",
+		"buyer_email":       email,
+		"buyer_account_age": "0",
+		"buyer_id_nr":       strconv.Itoa(userId),
+		"buyer_phone":       "5555555555",
+		"billing_address":   "Online Delivery",
+		"billing_city":      "Istanbul",
+		"billing_country":   "Turkey",
+		"billing_postcode":  "34000",
+		"shipping_address":  "Online Delivery",
+		"shipping_city":     "Istanbul",
+		"shipping_country":  "Turkey",
+		"shipping_postcode": "34000",
+		"total_order_value": priceStr,
+		"currency":          currency,
+		"platform":          "0",
+		"is_in_frame":       "0",
+		"current_language":  "0",
+		"modul_version":     "1.0.4",
+		"random_nr":         randomNr,
+		"signature":         signature,
+		"callback_url":      callbackUrl,
+	}
+
+	return "https://www.shopier.com/ShowProduct/api_pay4.php", params
 }
 
 func RequestShopier(c *gin.Context) {
@@ -76,11 +124,7 @@ func RequestShopier(c *gin.Context) {
 		return
 	}
 
-	apiKey := setting.ShopierApiKey
-	apiSecret := setting.ShopierApiSecret
-	websiteIndex := setting.ShopierWebsiteIndex
-
-	if apiKey == "" || apiSecret == "" {
+	if setting.ShopierApiKey == "" || setting.ShopierApiSecret == "" {
 		c.JSON(http.StatusOK, gin.H{"message": "error", "data": "Shopier is not configured"})
 		return
 	}
@@ -101,51 +145,10 @@ func RequestShopier(c *gin.Context) {
 		return
 	}
 
-	randomNr := common.GetRandomString(8)
-	currency := "0" // 0: TRY, 1: USD, 2: EUR
-	priceStr := fmt.Sprintf("%.2f", payMoney)
-	macData := apiKey + randomNr + tradeNo + currency + priceStr
-	h := hmac.New(sha256.New, []byte(apiSecret))
-	h.Write([]byte(macData))
-	signature := base64.StdEncoding.EncodeToString(h.Sum(nil))
-
-	callBackAddress := serviceGetCallbackUrl(c)
-	callbackUrl := callBackAddress + "/api/user/shopier/notify"
-
-	params := gin.H{
-		"API_key":           apiKey,
-		"website_index":     websiteIndex,
-		"platform_order_id": tradeNo,
-		"product_name":      fmt.Sprintf("Balance Top-up %d", req.Amount),
-		"product_type":      "0",
-		"buyer_name":        "Customer",
-		"buyer_surname":     "Account",
-		"buyer_email":       c.GetString("email"),
-		"buyer_account_age": "0",
-		"buyer_id_nr":       strconv.Itoa(userId),
-		"buyer_phone":       "5555555555",
-		"billing_address":   "Online Delivery",
-		"billing_city":      "Istanbul",
-		"billing_country":   "Turkey",
-		"billing_postcode":  "34000",
-		"shipping_address":  "Online Delivery",
-		"shipping_city":     "Istanbul",
-		"shipping_country":  "Turkey",
-		"shipping_postcode": "34000",
-		"total_order_value": priceStr,
-		"currency":          currency,
-		"platform":          "0",
-		"is_in_frame":       "0",
-		"current_language":  "0",
-		"modul_version":     "1.0.4",
-		"random_nr":         randomNr,
-		"signature":         signature,
-		"callback_url":      callbackUrl,
-	}
-
+	action, params := buildShopierPayment(tradeNo, payMoney, fmt.Sprintf("Balance Top-up %d", req.Amount), userId, c.GetString("email"))
 	c.JSON(http.StatusOK, gin.H{
 		"message": "success",
-		"url":     "https://www.shopier.com/ShowProduct/api_pay4.php",
+		"url":     action,
 		"data":    params,
 	})
 }
@@ -176,21 +179,10 @@ func ShopierNotify(c *gin.Context) {
 	}
 
 	if strings.ToLower(status) == "success" {
-		if isSubscriptionTradeNo(platformOrderId) {
-			LockOrder(platformOrderId)
-			err := model.CompleteSubscriptionOrder(platformOrderId, fmt.Sprintf("shopier:%s", platformOrderId), model.PaymentProviderShopier, model.PaymentMethodShopier)
-			UnlockOrder(platformOrderId)
-			if err != nil {
-				logger.LogError(c.Request.Context(), fmt.Sprintf("Shopier subscription error: %v", err))
-				c.Redirect(http.StatusFound, paymentReturnPath("/wallet?pay=fail"))
-				return
-			}
-			c.Redirect(http.StatusFound, paymentReturnPath("/wallet?pay=success"))
-			return
-		}
-		_, err := model.RechargeByProvider(platformOrderId, model.PaymentProviderShopier, c.ClientIP())
+		payload, _ := common.Marshal(c.Request.PostForm)
+		_, err := model.CompleteProviderPayment(platformOrderId, model.PaymentProviderShopier, string(payload), model.PaymentMethodShopier, c.ClientIP())
 		if err != nil {
-			logger.LogError(c.Request.Context(), fmt.Sprintf("Shopier recharge error: %v", err))
+			logger.LogError(c.Request.Context(), fmt.Sprintf("Shopier payment completion error: %v", err))
 		}
 	}
 
@@ -203,6 +195,83 @@ func ShopierNotify(c *gin.Context) {
 
 func isPayTRTopUpEnabled() bool {
 	return setting.PayTRMerchantId != "" && setting.PayTRMerchantKey != "" && setting.PayTRMerchantSalt != ""
+}
+
+func requestPayTRToken(tradeNo string, payMoney float64, productName string, userId int, email, userIP, merchantOkUrl, merchantFailUrl string) (string, error) {
+	merchantId := setting.PayTRMerchantId
+	merchantKey := setting.PayTRMerchantKey
+	merchantSalt := setting.PayTRMerchantSalt
+	testMode := setting.PayTRTestMode
+
+	if merchantId == "" || merchantKey == "" || merchantSalt == "" {
+		return "", fmt.Errorf("PayTR is not configured")
+	}
+	if email == "" {
+		email = fmt.Sprintf("user_%d@platform.local", userId)
+	}
+
+	paymentAmount := int(payMoney * 100) // PayTR expects amount in kuruş (cents)
+	basketJson, _ := json.Marshal([][]interface{}{
+		{productName, fmt.Sprintf("%.2f", payMoney), 1},
+	})
+	userBasket := base64.StdEncoding.EncodeToString(basketJson)
+	timeoutLimit := "30"
+	debugOn := "0"
+	testModeStr := "0"
+	if testMode {
+		testModeStr = "1"
+	}
+	noInstallment := "1"
+	maxInstallment := "0"
+	currency := "TL"
+
+	// Hash calculation: merchant_id + user_ip + merchant_oid + email + payment_amount + user_basket + no_installment + max_installment + currency + test_mode + merchant_salt
+	hashStr := fmt.Sprintf("%s%s%s%s%d%s%s%s%s%s%s",
+		merchantId, userIP, tradeNo, email, paymentAmount, userBasket, noInstallment, maxInstallment, currency, testModeStr, merchantSalt)
+	h := hmac.New(sha256.New, []byte(merchantKey))
+	h.Write([]byte(hashStr))
+	paytrToken := base64.StdEncoding.EncodeToString(h.Sum(nil))
+
+	formParams := url.Values{
+		"merchant_id":       {merchantId},
+		"user_ip":           {userIP},
+		"merchant_oid":      {tradeNo},
+		"email":             {email},
+		"payment_amount":    {strconv.Itoa(paymentAmount)},
+		"paytr_token":       {paytrToken},
+		"user_basket":       {userBasket},
+		"debug_on":          {debugOn},
+		"no_installment":    {noInstallment},
+		"max_installment":   {maxInstallment},
+		"user_name":         {"Customer"},
+		"user_address":      {"Online Delivery"},
+		"user_phone":        {"5555555555"},
+		"merchant_ok_url":   {merchantOkUrl},
+		"merchant_fail_url": {merchantFailUrl},
+		"timeout_limit":     {timeoutLimit},
+		"currency":          {currency},
+		"test_mode":         {testModeStr},
+	}
+
+	resp, err := http.PostForm("https://www.paytr.com/odeme/api/get-token", formParams)
+	if err != nil {
+		return "", fmt.Errorf("Failed to connect to PayTR")
+	}
+	defer resp.Body.Close()
+
+	bodyBytes, _ := io.ReadAll(resp.Body)
+	var paytrRes struct {
+		Status string `json:"status"`
+		Token  string `json:"token"`
+		Reason string `json:"reason"`
+	}
+	if err := json.Unmarshal(bodyBytes, &paytrRes); err != nil || paytrRes.Status != "success" {
+		if paytrRes.Reason != "" {
+			return "", fmt.Errorf("%s", paytrRes.Reason)
+		}
+		return "", fmt.Errorf("Failed to initialize PayTR")
+	}
+	return paytrRes.Token, nil
 }
 
 func RequestPayTR(c *gin.Context) {
@@ -227,13 +296,7 @@ func RequestPayTR(c *gin.Context) {
 		return
 	}
 
-	merchantId := setting.PayTRMerchantId
-	merchantKey := setting.PayTRMerchantKey
-	merchantSalt := setting.PayTRMerchantSalt
-	testMode := setting.PayTRTestMode
-
-
-	if merchantId == "" || merchantKey == "" || merchantSalt == "" {
+	if setting.PayTRMerchantId == "" || setting.PayTRMerchantKey == "" || setting.PayTRMerchantSalt == "" {
 		c.JSON(http.StatusOK, gin.H{"message": "error", "data": "PayTR is not configured"})
 		return
 	}
@@ -254,82 +317,21 @@ func RequestPayTR(c *gin.Context) {
 		return
 	}
 
-	email := c.GetString("email")
-	if email == "" {
-		email = fmt.Sprintf("user_%d@platform.local", userId)
-	}
-
-	paymentAmount := int(payMoney * 100) // PayTR expects amount in kuruş (cents)
-	basketJson, _ := json.Marshal([][]interface{}{
-		{fmt.Sprintf("Balance Top-up %d", req.Amount), fmt.Sprintf("%.2f", payMoney), 1},
-	})
-	userBasket := base64.StdEncoding.EncodeToString(basketJson)
-	userIp := c.ClientIP()
-	timeoutLimit := "30"
-	debugOn := "0"
-	testModeStr := "0"
-	if testMode {
-		testModeStr = "1"
-	}
-	noInstallment := "1"
-	maxInstallment := "0"
-	currency := "TL"
-
-	// Hash calculation: merchant_id + user_ip + merchant_oid + email + payment_amount + user_basket + no_installment + max_installment + currency + test_mode + merchant_salt
-	hashStr := fmt.Sprintf("%s%s%s%s%d%s%s%s%s%s%s",
-		merchantId, userIp, tradeNo, email, paymentAmount, userBasket, noInstallment, maxInstallment, currency, testModeStr, merchantSalt)
-	h := hmac.New(sha256.New, []byte(merchantKey))
-	h.Write([]byte(hashStr))
-	paytrToken := base64.StdEncoding.EncodeToString(h.Sum(nil))
-
 	callBackAddress := serviceGetCallbackUrl(c)
-	merchantOkUrl := callBackAddress + "/wallet?payment=success"
-	merchantFailUrl := callBackAddress + "/wallet?payment=fail"
-
-	formParams := url.Values{
-		"merchant_id":       {merchantId},
-		"user_ip":           {userIp},
-		"merchant_oid":      {tradeNo},
-		"email":             {email},
-		"payment_amount":    {strconv.Itoa(paymentAmount)},
-		"paytr_token":       {paytrToken},
-		"user_basket":       {userBasket},
-		"debug_on":          {debugOn},
-		"no_installment":    {noInstallment},
-		"max_installment":   {maxInstallment},
-		"user_name":         {"Customer"},
-		"user_address":      {"Online Delivery"},
-		"user_phone":        {"5555555555"},
-		"merchant_ok_url":   {merchantOkUrl},
-		"merchant_fail_url": {merchantFailUrl},
-		"timeout_limit":     {timeoutLimit},
-		"currency":          {currency},
-		"test_mode":         {testModeStr},
-	}
-
-	resp, err := http.PostForm("https://www.paytr.com/odeme/api/get-token", formParams)
+	token, err := requestPayTRToken(
+		tradeNo, payMoney, fmt.Sprintf("Balance Top-up %d", req.Amount), userId,
+		c.GetString("email"), c.ClientIP(),
+		callBackAddress+"/wallet?payment=success", callBackAddress+"/wallet?payment=fail",
+	)
 	if err != nil {
-		c.JSON(http.StatusOK, gin.H{"message": "error", "data": "Failed to connect to PayTR"})
-		return
-	}
-	defer resp.Body.Close()
-
-	bodyBytes, _ := io.ReadAll(resp.Body)
-	var paytrRes struct {
-		Status string `json:"status"`
-		Token  string `json:"token"`
-		Reason string `json:"reason"`
-	}
-	if err := json.Unmarshal(bodyBytes, &paytrRes); err != nil || paytrRes.Status != "success" {
-		c.JSON(http.StatusOK, gin.H{"message": "error", "data": paytrRes.Reason})
+		c.JSON(http.StatusOK, gin.H{"message": "error", "data": err.Error()})
 		return
 	}
 
-	iframeUrl := fmt.Sprintf("https://www.paytr.com/odeme/guvenli/%s", paytrRes.Token)
 	c.JSON(http.StatusOK, gin.H{
 		"message": "success",
-		"url":     iframeUrl,
-		"token":   paytrRes.Token,
+		"url":     fmt.Sprintf("https://www.paytr.com/odeme/guvenli/%s", token),
+		"token":   token,
 	})
 }
 
@@ -354,18 +356,10 @@ func PayTRNotify(c *gin.Context) {
 	}
 
 	if status == "success" {
-		if isSubscriptionTradeNo(merchantOid) {
-			LockOrder(merchantOid)
-			err := model.CompleteSubscriptionOrder(merchantOid, fmt.Sprintf("paytr:%s:%s", merchantOid, totalAmount), model.PaymentProviderPayTR, model.PaymentMethodPayTR)
-			UnlockOrder(merchantOid)
-			if err != nil {
-				logger.LogError(c.Request.Context(), fmt.Sprintf("PayTR subscription error: %v", err))
-			}
-		} else {
-			_, err := model.RechargeByProvider(merchantOid, model.PaymentProviderPayTR, c.ClientIP())
-			if err != nil {
-				logger.LogError(c.Request.Context(), fmt.Sprintf("PayTR recharge error: %v", err))
-			}
+		payload, _ := common.Marshal(c.Request.PostForm)
+		_, err := model.CompleteProviderPayment(merchantOid, model.PaymentProviderPayTR, string(payload), model.PaymentMethodPayTR, c.ClientIP())
+		if err != nil {
+			logger.LogError(c.Request.Context(), fmt.Sprintf("PayTR payment completion error: %v", err))
 		}
 	}
 
@@ -413,64 +407,20 @@ func getPayPalAccessToken(clientId string, clientSecret string, baseUrl string) 
 	return tokenRes.AccessToken, nil
 }
 
-func RequestPayPal(c *gin.Context) {
-	var req GatewayTopUpRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusOK, gin.H{"message": "error", "data": "Invalid request payload"})
-		return
-	}
-	if req.Amount < getMinTopup() {
-		c.JSON(http.StatusOK, gin.H{"message": "error", "data": fmt.Sprintf("Amount must be at least %d", getMinTopup())})
-		return
-	}
-	userId := c.GetInt("id")
-	if rejectInvalidTopUpQuota(c, userId, req.Amount) {
-		return
-	}
-
-	group, _ := model.GetUserGroup(userId, true)
-	payMoney := getPayMoney(req.Amount, group)
-	if payMoney < 0.01 {
-		c.JSON(http.StatusOK, gin.H{"message": "error", "data": "Amount too small"})
-		return
-	}
-
+func createPayPalOrder(tradeNo string, payMoney float64, returnUrl, cancelUrl string) (string, string, error) {
 	clientId := setting.PayPalClientId
 	clientSecret := setting.PayPalClientSecret
 	mode := setting.PayPalMode
 
-
 	if clientId == "" || clientSecret == "" {
-		c.JSON(http.StatusOK, gin.H{"message": "error", "data": "PayPal is not configured"})
-		return
+		return "", "", fmt.Errorf("PayPal is not configured")
 	}
 
 	baseUrl := getPayPalBaseUrl(mode)
 	accessToken, err := getPayPalAccessToken(clientId, clientSecret, baseUrl)
 	if err != nil || accessToken == "" {
-		c.JSON(http.StatusOK, gin.H{"message": "error", "data": "Failed to authenticate with PayPal"})
-		return
+		return "", "", fmt.Errorf("Failed to authenticate with PayPal")
 	}
-
-	tradeNo := fmt.Sprintf("USR%dNO%s%d", userId, common.GetRandomString(6), time.Now().Unix())
-	topUp := &model.TopUp{
-		UserId:          userId,
-		Amount:          req.Amount,
-		Money:           payMoney,
-		TradeNo:         tradeNo,
-		PaymentMethod:   model.PaymentMethodPayPal,
-		PaymentProvider: model.PaymentProviderPayPal,
-		CreateTime:      time.Now().Unix(),
-		Status:          common.TopUpStatusPending,
-	}
-	if err := topUp.Insert(); err != nil {
-		c.JSON(http.StatusOK, gin.H{"message": "error", "data": "Failed to create order"})
-		return
-	}
-
-	callBackAddress := serviceGetCallbackUrl(c)
-	returnUrl := fmt.Sprintf("%s/wallet?trade_no=%s&payment=paypal", callBackAddress, tradeNo)
-	cancelUrl := callBackAddress + "/wallet"
 
 	orderBody := map[string]interface{}{
 		"intent": "CAPTURE",
@@ -497,8 +447,7 @@ func RequestPayPal(c *gin.Context) {
 	client := &http.Client{Timeout: 10 * time.Second}
 	orderResp, err := client.Do(createReq)
 	if err != nil {
-		c.JSON(http.StatusOK, gin.H{"message": "error", "data": "Failed to create PayPal order"})
-		return
+		return "", "", fmt.Errorf("Failed to create PayPal order")
 	}
 	defer orderResp.Body.Close()
 
@@ -510,8 +459,7 @@ func RequestPayPal(c *gin.Context) {
 		} `json:"links"`
 	}
 	if err := json.NewDecoder(orderResp.Body).Decode(&orderData); err != nil {
-		c.JSON(http.StatusOK, gin.H{"message": "error", "data": "Failed to parse PayPal response"})
-		return
+		return "", "", fmt.Errorf("Failed to parse PayPal response")
 	}
 
 	approvalUrl := ""
@@ -521,11 +469,67 @@ func RequestPayPal(c *gin.Context) {
 			break
 		}
 	}
+	if approvalUrl == "" {
+		return "", "", fmt.Errorf("PayPal did not return an approval URL")
+	}
+	return approvalUrl, orderData.Id, nil
+}
+
+func RequestPayPal(c *gin.Context) {
+	var req GatewayTopUpRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusOK, gin.H{"message": "error", "data": "Invalid request payload"})
+		return
+	}
+	if req.Amount < getMinTopup() {
+		c.JSON(http.StatusOK, gin.H{"message": "error", "data": fmt.Sprintf("Amount must be at least %d", getMinTopup())})
+		return
+	}
+	userId := c.GetInt("id")
+	if rejectInvalidTopUpQuota(c, userId, req.Amount) {
+		return
+	}
+
+	group, _ := model.GetUserGroup(userId, true)
+	payMoney := getPayMoney(req.Amount, group)
+	if payMoney < 0.01 {
+		c.JSON(http.StatusOK, gin.H{"message": "error", "data": "Amount too small"})
+		return
+	}
+
+	if setting.PayPalClientId == "" || setting.PayPalClientSecret == "" {
+		c.JSON(http.StatusOK, gin.H{"message": "error", "data": "PayPal is not configured"})
+		return
+	}
+
+	tradeNo := fmt.Sprintf("USR%dNO%s%d", userId, common.GetRandomString(6), time.Now().Unix())
+	topUp := &model.TopUp{
+		UserId:          userId,
+		Amount:          req.Amount,
+		Money:           payMoney,
+		TradeNo:         tradeNo,
+		PaymentMethod:   model.PaymentMethodPayPal,
+		PaymentProvider: model.PaymentProviderPayPal,
+		CreateTime:      time.Now().Unix(),
+		Status:          common.TopUpStatusPending,
+	}
+	if err := topUp.Insert(); err != nil {
+		c.JSON(http.StatusOK, gin.H{"message": "error", "data": "Failed to create order"})
+		return
+	}
+
+	callBackAddress := serviceGetCallbackUrl(c)
+	returnUrl := fmt.Sprintf("%s/wallet?trade_no=%s&payment=paypal", callBackAddress, tradeNo)
+	approvalUrl, orderId, err := createPayPalOrder(tradeNo, payMoney, returnUrl, callBackAddress+"/wallet")
+	if err != nil {
+		c.JSON(http.StatusOK, gin.H{"message": "error", "data": err.Error()})
+		return
+	}
 
 	c.JSON(http.StatusOK, gin.H{
 		"message":  "success",
 		"url":      approvalUrl,
-		"order_id": orderData.Id,
+		"order_id": orderId,
 		"trade_no": tradeNo,
 	})
 }
@@ -567,19 +571,7 @@ func PayPalCapture(c *gin.Context) {
 	json.NewDecoder(resp.Body).Decode(&capData)
 
 	if capData.Status == "COMPLETED" && tradeNo != "" {
-		if isSubscriptionTradeNo(tradeNo) {
-			LockOrder(tradeNo)
-			err := model.CompleteSubscriptionOrder(tradeNo, fmt.Sprintf("paypal:%s", orderId), model.PaymentProviderPayPal, model.PaymentMethodPayPal)
-			UnlockOrder(tradeNo)
-			if err != nil {
-				logger.LogError(c.Request.Context(), fmt.Sprintf("PayPal subscription error: %v", err))
-				c.Redirect(http.StatusFound, paymentReturnPath("/wallet?pay=fail"))
-				return
-			}
-			c.Redirect(http.StatusFound, paymentReturnPath("/wallet?pay=success"))
-			return
-		}
-		_, err := model.RechargeByProvider(tradeNo, model.PaymentProviderPayPal, c.ClientIP())
+		_, err := model.CompleteProviderPayment(tradeNo, model.PaymentProviderPayPal, fmt.Sprintf("paypal:%s", orderId), model.PaymentMethodPayPal, c.ClientIP())
 		if err != nil {
 			c.JSON(http.StatusOK, gin.H{"success": false, "message": err.Error()})
 			return
@@ -609,58 +601,16 @@ func normalizeIyzicoBaseUrl(raw string) string {
 	return strings.TrimRight(raw, "/")
 }
 
-func RequestIyzico(c *gin.Context) {
-	var req GatewayTopUpRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusOK, gin.H{"message": "error", "data": "Invalid request payload"})
-		return
-	}
-	if req.Amount < getMinTopup() {
-		c.JSON(http.StatusOK, gin.H{"message": "error", "data": fmt.Sprintf("Amount must be at least %d", getMinTopup())})
-		return
-	}
-	userId := c.GetInt("id")
-	if rejectInvalidTopUpQuota(c, userId, req.Amount) {
-		return
-	}
-
-	group, _ := model.GetUserGroup(userId, true)
-	payMoney := getPayMoney(req.Amount, group)
-	if payMoney < 0.01 {
-		c.JSON(http.StatusOK, gin.H{"message": "error", "data": "Payment amount too low"})
-		return
-	}
-
+func initializeIyzicoCheckout(tradeNo string, payMoney float64, productName string, userId int, email, ip, callbackUrl string) (string, string, error) {
 	apiKey := setting.IyzicoApiKey
 	secretKey := setting.IyzicoSecretKey
 	baseUrl := normalizeIyzicoBaseUrl(setting.IyzicoBaseUrl)
 
-
 	if apiKey == "" || secretKey == "" {
-		c.JSON(http.StatusOK, gin.H{"message": "error", "data": "iyzico is not configured"})
-		return
+		return "", "", fmt.Errorf("iyzico is not configured")
 	}
 
-	tradeNo := fmt.Sprintf("USR%dNO%s%d", userId, common.GetRandomString(6), time.Now().Unix())
-	topUp := &model.TopUp{
-		UserId:          userId,
-		Amount:          req.Amount,
-		Money:           payMoney,
-		TradeNo:         tradeNo,
-		PaymentMethod:   model.PaymentMethodIyzico,
-		PaymentProvider: model.PaymentProviderIyzico,
-		CreateTime:      time.Now().Unix(),
-		Status:          common.TopUpStatusPending,
-	}
-	if err := topUp.Insert(); err != nil {
-		c.JSON(http.StatusOK, gin.H{"message": "error", "data": "Failed to create order"})
-		return
-	}
-
-	callBackAddress := serviceGetCallbackUrl(c)
-	callbackUrl := fmt.Sprintf("%s/api/user/iyzico/callback?trade_no=%s", callBackAddress, tradeNo)
 	priceStr := fmt.Sprintf("%.2f", payMoney)
-
 	initPayload := map[string]interface{}{
 		"locale":         "tr",
 		"conversationId": tradeNo,
@@ -674,10 +624,10 @@ func RequestIyzico(c *gin.Context) {
 			"id":                  strconv.Itoa(userId),
 			"name":                "Customer",
 			"surname":             "Account",
-			"email":               c.GetString("email"),
+			"email":               email,
 			"identityNumber":      "11111111110",
 			"registrationAddress": "Online Delivery",
-			"ip":                  c.ClientIP(),
+			"ip":                  ip,
 			"city":                "Istanbul",
 			"country":             "Turkey",
 		},
@@ -690,7 +640,7 @@ func RequestIyzico(c *gin.Context) {
 		"basketItems": []map[string]interface{}{
 			{
 				"id":        tradeNo,
-				"name":      fmt.Sprintf("Balance Top-up %d", req.Amount),
+				"name":      productName,
 				"category1": "Software",
 				"itemType":  "VIRTUAL",
 				"price":     priceStr,
@@ -714,8 +664,7 @@ func RequestIyzico(c *gin.Context) {
 	httpClient := &http.Client{Timeout: 10 * time.Second}
 	res, err := httpClient.Do(httpReq)
 	if err != nil {
-		c.JSON(http.StatusOK, gin.H{"message": "error", "data": "Failed to connect to iyzico"})
-		return
+		return "", "", fmt.Errorf("Failed to connect to iyzico")
 	}
 	defer res.Body.Close()
 
@@ -728,14 +677,71 @@ func RequestIyzico(c *gin.Context) {
 	json.NewDecoder(res.Body).Decode(&iyzicoRes)
 
 	if iyzicoRes.Status != "success" && iyzicoRes.PaymentPageUrl == "" {
-		c.JSON(http.StatusOK, gin.H{"message": "error", "data": iyzicoRes.ErrorMessage})
+		if iyzicoRes.ErrorMessage != "" {
+			return "", "", fmt.Errorf("%s", iyzicoRes.ErrorMessage)
+		}
+		return "", "", fmt.Errorf("Failed to initialize iyzico checkout")
+	}
+	return iyzicoRes.PaymentPageUrl, iyzicoRes.Token, nil
+}
+
+func RequestIyzico(c *gin.Context) {
+	var req GatewayTopUpRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusOK, gin.H{"message": "error", "data": "Invalid request payload"})
+		return
+	}
+	if req.Amount < getMinTopup() {
+		c.JSON(http.StatusOK, gin.H{"message": "error", "data": fmt.Sprintf("Amount must be at least %d", getMinTopup())})
+		return
+	}
+	userId := c.GetInt("id")
+	if rejectInvalidTopUpQuota(c, userId, req.Amount) {
+		return
+	}
+
+	group, _ := model.GetUserGroup(userId, true)
+	payMoney := getPayMoney(req.Amount, group)
+	if payMoney < 0.01 {
+		c.JSON(http.StatusOK, gin.H{"message": "error", "data": "Payment amount too low"})
+		return
+	}
+
+	if setting.IyzicoApiKey == "" || setting.IyzicoSecretKey == "" {
+		c.JSON(http.StatusOK, gin.H{"message": "error", "data": "iyzico is not configured"})
+		return
+	}
+
+	tradeNo := fmt.Sprintf("USR%dNO%s%d", userId, common.GetRandomString(6), time.Now().Unix())
+	topUp := &model.TopUp{
+		UserId:          userId,
+		Amount:          req.Amount,
+		Money:           payMoney,
+		TradeNo:         tradeNo,
+		PaymentMethod:   model.PaymentMethodIyzico,
+		PaymentProvider: model.PaymentProviderIyzico,
+		CreateTime:      time.Now().Unix(),
+		Status:          common.TopUpStatusPending,
+	}
+	if err := topUp.Insert(); err != nil {
+		c.JSON(http.StatusOK, gin.H{"message": "error", "data": "Failed to create order"})
+		return
+	}
+
+	callbackUrl := fmt.Sprintf("%s/api/user/iyzico/callback?trade_no=%s", serviceGetCallbackUrl(c), tradeNo)
+	pageUrl, token, err := initializeIyzicoCheckout(
+		tradeNo, payMoney, fmt.Sprintf("Balance Top-up %d", req.Amount), userId,
+		c.GetString("email"), c.ClientIP(), callbackUrl,
+	)
+	if err != nil {
+		c.JSON(http.StatusOK, gin.H{"message": "error", "data": err.Error()})
 		return
 	}
 
 	c.JSON(http.StatusOK, gin.H{
 		"message": "success",
-		"url":     iyzicoRes.PaymentPageUrl,
-		"token":   iyzicoRes.Token,
+		"url":     pageUrl,
+		"token":   token,
 	})
 }
 
@@ -762,9 +768,10 @@ func IyzicoCallback(c *gin.Context) {
 			c.Redirect(http.StatusFound, paymentReturnPath("/wallet?pay=success"))
 			return
 		}
-		_, err := model.RechargeByProvider(tradeNo, model.PaymentProviderIyzico, c.ClientIP())
+		payload, _ := common.Marshal(c.Request.PostForm)
+		_, err := model.CompleteProviderPayment(tradeNo, model.PaymentProviderIyzico, string(payload), model.PaymentMethodIyzico, c.ClientIP())
 		if err != nil {
-			logger.LogError(c.Request.Context(), fmt.Sprintf("iyzico recharge error: %v", err))
+			logger.LogError(c.Request.Context(), fmt.Sprintf("iyzico payment completion error: %v", err))
 		}
 	}
 
@@ -777,6 +784,56 @@ func IyzicoCallback(c *gin.Context) {
 
 func isShopifyTopUpEnabled() bool {
 	return setting.ShopifyStoreDomain != "" && setting.ShopifyAccessToken != ""
+}
+
+func createShopifyDraftOrder(tradeNo string, payMoney float64, productName string, userId int) (string, error) {
+	storeDomain := setting.ShopifyStoreDomain
+	accessToken := setting.ShopifyAccessToken
+
+	if storeDomain == "" || accessToken == "" {
+		return "", fmt.Errorf("Shopify is not configured")
+	}
+
+	// Create Draft Order via Shopify REST API
+	draftPayload := map[string]interface{}{
+		"draft_order": map[string]interface{}{
+			"line_items": []map[string]interface{}{
+				{
+					"title":    productName,
+					"price":    fmt.Sprintf("%.2f", payMoney),
+					"quantity": 1,
+				},
+			},
+			"note_attributes": []map[string]string{
+				{"name": "trade_no", "value": tradeNo},
+				{"name": "user_id", "value": strconv.Itoa(userId)},
+			},
+		},
+	}
+
+	jsonBytes, _ := json.Marshal(draftPayload)
+	shopifyUrl := fmt.Sprintf("https://%s/admin/api/2024-01/draft_orders.json", storeDomain)
+	shopReq, _ := http.NewRequest("POST", shopifyUrl, strings.NewReader(string(jsonBytes)))
+	shopReq.Header.Set("X-Shopify-Access-Token", accessToken)
+	shopReq.Header.Set("Content-Type", "application/json")
+
+	client := &http.Client{Timeout: 10 * time.Second}
+	resp, err := client.Do(shopReq)
+	if err != nil {
+		return "", fmt.Errorf("Failed to contact Shopify store")
+	}
+	defer resp.Body.Close()
+
+	var shopRes struct {
+		DraftOrder struct {
+			Id         int64  `json:"id"`
+			InvoiceUrl string `json:"invoice_url"`
+		} `json:"draft_order"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&shopRes); err != nil || shopRes.DraftOrder.InvoiceUrl == "" {
+		return "", fmt.Errorf("Failed to generate Shopify checkout URL")
+	}
+	return shopRes.DraftOrder.InvoiceUrl, nil
 }
 
 func RequestShopify(c *gin.Context) {
@@ -801,10 +858,7 @@ func RequestShopify(c *gin.Context) {
 		return
 	}
 
-	storeDomain := setting.ShopifyStoreDomain
-	accessToken := setting.ShopifyAccessToken
-
-	if storeDomain == "" || accessToken == "" {
+	if setting.ShopifyStoreDomain == "" || setting.ShopifyAccessToken == "" {
 		c.JSON(http.StatusOK, gin.H{"message": "error", "data": "Shopify is not configured"})
 		return
 	}
@@ -825,51 +879,15 @@ func RequestShopify(c *gin.Context) {
 		return
 	}
 
-	// Create Draft Order via Shopify REST API
-	draftPayload := map[string]interface{}{
-		"draft_order": map[string]interface{}{
-			"line_items": []map[string]interface{}{
-				{
-					"title":    fmt.Sprintf("API Credit Top-up (%d Quota)", req.Amount),
-					"price":    fmt.Sprintf("%.2f", payMoney),
-					"quantity": 1,
-				},
-			},
-			"note_attributes": []map[string]string{
-				{"name": "trade_no", "value": tradeNo},
-				{"name": "user_id", "value": strconv.Itoa(userId)},
-			},
-		},
-	}
-
-	jsonBytes, _ := json.Marshal(draftPayload)
-	shopifyUrl := fmt.Sprintf("https://%s/admin/api/2024-01/draft_orders.json", storeDomain)
-	shopReq, _ := http.NewRequest("POST", shopifyUrl, strings.NewReader(string(jsonBytes)))
-	shopReq.Header.Set("X-Shopify-Access-Token", accessToken)
-	shopReq.Header.Set("Content-Type", "application/json")
-
-	client := &http.Client{Timeout: 10 * time.Second}
-	resp, err := client.Do(shopReq)
+	invoiceUrl, err := createShopifyDraftOrder(tradeNo, payMoney, fmt.Sprintf("API Credit Top-up (%d Quota)", req.Amount), userId)
 	if err != nil {
-		c.JSON(http.StatusOK, gin.H{"message": "error", "data": "Failed to contact Shopify store"})
-		return
-	}
-	defer resp.Body.Close()
-
-	var shopRes struct {
-		DraftOrder struct {
-			Id         int64  `json:"id"`
-			InvoiceUrl string `json:"invoice_url"`
-		} `json:"draft_order"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&shopRes); err != nil || shopRes.DraftOrder.InvoiceUrl == "" {
-		c.JSON(http.StatusOK, gin.H{"message": "error", "data": "Failed to generate Shopify checkout URL"})
+		c.JSON(http.StatusOK, gin.H{"message": "error", "data": err.Error()})
 		return
 	}
 
 	c.JSON(http.StatusOK, gin.H{
 		"message":  "success",
-		"url":      shopRes.DraftOrder.InvoiceUrl,
+		"url":      invoiceUrl,
 		"trade_no": tradeNo,
 	})
 }
@@ -906,9 +924,9 @@ func ShopifyWebhook(c *gin.Context) {
 	if err := json.Unmarshal(data, &orderEvent); err == nil {
 		for _, attr := range orderEvent.NoteAttributes {
 			if attr.Name == "trade_no" && attr.Value != "" {
-				_, err := model.RechargeByProvider(attr.Value, model.PaymentProviderShopify, c.ClientIP())
+				_, err := model.CompleteProviderPayment(attr.Value, model.PaymentProviderShopify, string(data), model.PaymentMethodShopify, c.ClientIP())
 				if err != nil {
-					logger.LogError(c.Request.Context(), fmt.Sprintf("Shopify recharge error: %v", err))
+					logger.LogError(c.Request.Context(), fmt.Sprintf("Shopify payment completion error: %v", err))
 				}
 				break
 			}

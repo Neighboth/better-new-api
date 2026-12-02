@@ -24,36 +24,6 @@ export type MessageRenderItem =
   | { kind: 'tool-running'; key: string; event: ToolEvent }
   | { kind: 'tool-group'; key: string; events: ToolEvent[] }
 
-/**
- * Merge thoughts that are only separated by tool calls or whitespace: two
- * thinking passes with no user-visible text between them read as one.
- */
-export function mergeAdjacentThoughts(
-  content: string,
-  thoughts: ThoughtBlock[]
-): ThoughtBlock[] {
-  const sorted = [...thoughts].sort((a, b) => a.anchor - b.anchor)
-  const merged: ThoughtBlock[] = []
-
-  for (const thought of sorted) {
-    const previous = merged.at(-1)
-    if (!previous) {
-      merged.push({ ...thought })
-      continue
-    }
-
-    const between = content.slice(previous.anchor, thought.anchor).trim()
-    if (between === '') {
-      previous.content = `${previous.content}\n\n${thought.content}`
-      previous.completedAt = thought.completedAt ?? previous.completedAt
-    } else {
-      merged.push({ ...thought })
-    }
-  }
-
-  return merged
-}
-
 function clampAnchor(
   anchor: number | undefined,
   contentLength: number
@@ -64,15 +34,74 @@ function clampAnchor(
   return Math.max(0, Math.min(anchor, contentLength))
 }
 
+function thoughtTime(thought: ThoughtBlock): number {
+  return thought.completedAt ?? thought.startedAt ?? 0
+}
+
+function toolTime(event: ToolEvent): number {
+  return event.startedAt ?? event.completedAt ?? 0
+}
+
+/**
+ * Merge thoughts that are only separated by whitespace. A tool call between
+ * two thinking passes always keeps them apart: the second pass happened after
+ * the tool ran and must render as its own block, not be appended to the first.
+ */
+export function mergeAdjacentThoughts(
+  content: string,
+  thoughts: ThoughtBlock[],
+  toolEvents: ToolEvent[] = []
+): ThoughtBlock[] {
+  const sorted = [...thoughts].sort(
+    (a, b) => a.anchor - b.anchor || thoughtTime(a) - thoughtTime(b)
+  )
+  const merged: ThoughtBlock[] = []
+
+  for (const thought of sorted) {
+    const previous = merged.at(-1)
+    if (!previous) {
+      merged.push({ ...thought })
+      continue
+    }
+
+    const between = content.slice(previous.anchor, thought.anchor).trim()
+    const toolSeparates = toolEvents.some((event) => {
+      const anchor = clampAnchor(event.anchor, content.length)
+      if (anchor > previous.anchor && anchor < thought.anchor) return true
+      if (anchor === previous.anchor || anchor === thought.anchor) {
+        const previousEnd = previous.completedAt ?? previous.startedAt ?? 0
+        const nextStart =
+          thought.startedAt ?? thought.completedAt ?? Number.MAX_SAFE_INTEGER
+        const eventTime = toolTime(event)
+        return eventTime >= previousEnd && eventTime <= nextStart
+      }
+      return false
+    })
+
+    if (between === '' && !toolSeparates) {
+      previous.content = `${previous.content}\n\n${thought.content}`
+      previous.completedAt = thought.completedAt ?? previous.completedAt
+    } else {
+      merged.push({ ...thought })
+    }
+  }
+
+  return merged
+}
+
 /**
  * Split the assistant content at tool/thought anchors into an ordered list of
  * render items, so blocks appear exactly where the model produced them.
  */
 export function buildMessageRenderItems(message: Message): MessageRenderItem[] {
   const content = message.versions[0]?.content ?? ''
-  const thoughts = mergeAdjacentThoughts(content, message.thoughts ?? [])
   const nonThinkTools = (message.toolEvents ?? []).filter(
     (event) => event.name !== 'think'
+  )
+  const thoughts = mergeAdjacentThoughts(
+    content,
+    message.thoughts ?? [],
+    nonThinkTools
   )
   const runningEvents = nonThinkTools.filter(
     (event) => event.status === 'running'
@@ -93,17 +122,27 @@ export function buildMessageRenderItems(message: Message): MessageRenderItem[] {
 
   type Positioned = {
     anchor: number
+    time: number
     order: number
     item: MessageRenderItem
   }
+  // Anchors alone cannot order events that share the same visible-text
+  // position (all the thinking and tool calls before the first token). The
+  // timestamps break those ties so a tool call renders before the thinking
+  // that followed it.
   const positioned: Positioned[] = [
     ...thoughts.map((thought, order) => ({
       anchor: clampAnchor(thought.anchor, content.length),
+      time: thoughtTime(thought),
       order,
       item: { kind: 'thought' as const, key: thought.id, thought },
     })),
-    ...Array.from(finishedByAnchor.entries()).map(([anchor, events], order) => ({
+    ...[...finishedByAnchor.entries()].map(([anchor, events], order) => ({
       anchor,
+      time: events.reduce(
+        (earliest, event) => Math.min(earliest, toolTime(event)),
+        Number.MAX_SAFE_INTEGER
+      ),
       order: thoughts.length + order,
       item: {
         kind: 'tool-group' as const,
@@ -113,10 +152,11 @@ export function buildMessageRenderItems(message: Message): MessageRenderItem[] {
     })),
     ...runningEvents.map((event, order) => ({
       anchor: clampAnchor(event.anchor, content.length),
+      time: toolTime(event),
       order: thoughts.length + finishedByAnchor.size + order,
       item: { kind: 'tool-running' as const, key: event.id, event },
     })),
-  ].sort((a, b) => a.anchor - b.anchor || a.order - b.order)
+  ].sort((a, b) => a.anchor - b.anchor || a.time - b.time || a.order - b.order)
 
   const items: MessageRenderItem[] = []
   let cursor = 0

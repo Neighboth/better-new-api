@@ -23,6 +23,7 @@ import { toast } from 'sonner'
 import {
   applyAuthRotation,
   clearAuthentication,
+  hasSessionHint,
   refreshAuthentication,
 } from '@/lib/auth-session'
 import { getLocalizedServerErrorMessage } from '@/lib/server-error-message'
@@ -119,7 +120,12 @@ api.interceptors.response.use(
     const status = error?.response?.status
 
     if (status === 401) {
-      if (config && !config.skipAuthRefresh && !config.authRetry) {
+      const hasSession = Boolean(useAuthStore.getState().auth.user)
+      if (!hasSession && !hasSessionHint()) {
+        // No refresh cookie hint: this request was anonymous, so probing the
+        // refresh endpoint would only add a guaranteed 401 to the console.
+        clearAuthentication(false)
+      } else if (config && !config.skipAuthRefresh && !config.authRetry) {
         config.authRetry = true
         const outcome = await refreshAuthentication()
         if (outcome.kind === 'authenticated') {
@@ -148,6 +154,32 @@ api.interceptors.response.use(
         if (hadSession) {
           toast.error(t('Session expired!'))
         }
+      }
+    } else if (status === 413) {
+      if (!skipErrorHandler) {
+        const serverMessage =
+          error?.response?.data?.error?.message ||
+          error?.response?.data?.message
+        toastErrorOnce(
+          serverMessage ||
+            t('The file is too large. Please choose a smaller file.')
+        )
+      }
+    } else if (status === 429) {
+      if (!skipErrorHandler) {
+        const retryAfterHeader =
+          error?.response?.headers?.['retry-after'] ??
+          error?.response?.headers?.['Retry-After']
+        const retryAfter = Number.parseInt(String(retryAfterHeader ?? ''), 10)
+        const serverMessage =
+          error?.response?.data?.error?.message ||
+          error?.response?.data?.message
+        const message = Number.isFinite(retryAfter) && retryAfter > 0
+          ? t('Rate limit exceeded. Please try again in {{seconds}} seconds.', {
+              seconds: retryAfter,
+            })
+          : serverMessage || t('Too many requests')
+        toastErrorOnce(message)
       }
     } else if (status === 503) {
       const isMaintenance =

@@ -117,7 +117,7 @@ const TOOL_ITEMS: Array<{
   {
     id: 'execute_code',
     labelKey: 'Code execution',
-    descKey: 'Run JS, TS, Python, Go, Lua, SQL, shell, or WASM in sandbox',
+    descKey: 'Run JS, TS, Python, PHP, Go, Ruby, Lua, SQL, shell, or WASM in sandbox',
     icon: TerminalIcon,
   },
   {

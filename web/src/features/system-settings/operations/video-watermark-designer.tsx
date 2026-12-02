@@ -265,9 +265,11 @@ const PRESETS = [
 export function VideoWatermarkDesigner({
   defaultEnabled,
   defaultConfigRaw,
+  onRegisterSave,
 }: {
   defaultEnabled: boolean
   defaultConfigRaw?: string
+  onRegisterSave?: (save: (() => Promise<boolean>) | null) => void
 }) {
   const { t } = useTranslation()
   const updateOptions = useUpdateOptionsBulk()
@@ -516,7 +518,7 @@ export function VideoWatermarkDesigner({
     }
   }
 
-  const handleSave = async () => {
+  const handleSave = useCallback(async (): Promise<boolean> => {
     setSaving(true)
     try {
       const refW = 1280
@@ -554,12 +556,20 @@ export function VideoWatermarkDesigner({
       })
       setCfg(nextCfg)
       toast.success(t('Video watermark settings saved'))
+      return true
     } catch {
       toast.error(t('Failed to save video watermark settings'))
+      return false
     } finally {
       setSaving(false)
     }
-  }
+  }, [cfg, enabled, logoImg, t, updateOptions])
+
+  useEffect(() => {
+    if (!onRegisterSave) return
+    onRegisterSave(handleSave)
+    return () => onRegisterSave(null)
+  }, [handleSave, onRegisterSave])
 
   return (
     <SettingsSection

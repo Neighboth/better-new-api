@@ -2,12 +2,15 @@ import {
   ArrowLeft,
   ArrowRight,
   Check,
+  ChevronRight,
   Code2,
   Copy,
   Download,
   ExternalLink,
   Eye,
   FileCode2,
+  Folder,
+  FolderOpen,
   Globe,
   Home,
   KeyRound,
@@ -23,7 +26,6 @@ import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Textarea } from '@/components/ui/textarea'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { cn } from '@/lib/utils'
 
@@ -48,17 +50,118 @@ export interface ArtifactWorkspaceState {
 interface PlaygroundArtifactsPaneProps {
   workspace: ArtifactWorkspaceState
   chatUUID: string
-  onUpdateFile: (path: string, content: string) => void
-  onDeleteFile: (path: string) => void
   onUpdateEnv: (nextEnv: Record<string, string>) => void
   onClose: () => void
+}
+
+type ArtifactTreeNode = {
+  name: string
+  path: string
+  dirs: ArtifactTreeNode[]
+  files: string[]
+}
+
+function buildArtifactTree(paths: string[]): ArtifactTreeNode {
+  const root: ArtifactTreeNode = { name: '', path: '', dirs: [], files: [] }
+  for (const filePath of paths) {
+    const parts = filePath.split('/').filter(Boolean)
+    let node = root
+    for (let i = 0; i < parts.length - 1; i += 1) {
+      const name = parts[i]
+      let child = node.dirs.find((dir) => dir.name === name)
+      if (!child) {
+        child = {
+          name,
+          path: parts.slice(0, i + 1).join('/'),
+          dirs: [],
+          files: [],
+        }
+        node.dirs.push(child)
+      }
+      node = child
+    }
+    node.files.push(filePath)
+  }
+  const sortNode = (node: ArtifactTreeNode) => {
+    node.dirs.sort((a, b) => a.name.localeCompare(b.name))
+    node.files.sort((a, b) => a.localeCompare(b))
+    node.dirs.forEach(sortNode)
+  }
+  sortNode(root)
+  return root
+}
+
+function ArtifactTreeDirectory({
+  node,
+  depth,
+  activeFile,
+  onSelect,
+}: {
+  node: ArtifactTreeNode
+  depth: number
+  activeFile: string
+  onSelect: (path: string) => void
+}) {
+  const [open, setOpen] = useState(true)
+  return (
+    <div className='space-y-0.5'>
+      <button
+        type='button'
+        onClick={() => setOpen((value) => !value)}
+        className='text-muted-foreground hover:bg-muted hover:text-foreground flex w-full items-center gap-1 rounded-md px-2 py-1.5 text-left text-xs'
+        style={{ paddingLeft: 8 + depth * 12 }}
+      >
+        <ChevronRight
+          className={cn('size-3 shrink-0 transition-transform', open && 'rotate-90')}
+        />
+        {open ? (
+          <FolderOpen className='text-amber-500 size-3.5 shrink-0' />
+        ) : (
+          <Folder className='text-amber-500 size-3.5 shrink-0' />
+        )}
+        <span className='truncate font-mono text-[11px]'>{node.name}</span>
+      </button>
+      {open && (
+        <div className='space-y-0.5'>
+          {node.dirs.map((dir) => (
+            <ArtifactTreeDirectory
+              key={dir.path}
+              node={dir}
+              depth={depth + 1}
+              activeFile={activeFile}
+              onSelect={onSelect}
+            />
+          ))}
+          {node.files.map((file) => {
+            const name = file.split('/').pop() ?? file
+            return (
+              <button
+                key={file}
+                type='button'
+                onClick={() => onSelect(file)}
+                className={cn(
+                  'flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-xs',
+                  activeFile === file
+                    ? 'bg-primary/12 text-primary font-medium'
+                    : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+                )}
+                style={{ paddingLeft: 8 + (depth + 1) * 12 }}
+                title={file}
+              >
+                <FileCode2 className='size-3.5 shrink-0' />
+                <span className='truncate font-mono text-[11px]'>{name}</span>
+              </button>
+            )
+          })}
+        </div>
+      )}
+    </div>
+  )
 }
 
 export function PlaygroundArtifactsPane({
   workspace,
   chatUUID,
-  onUpdateFile,
-  onDeleteFile,
   onUpdateEnv,
   onClose,
 }: PlaygroundArtifactsPaneProps) {
@@ -77,10 +180,10 @@ export function PlaygroundArtifactsPane({
   const [downloadingZip, setDownloadingZip] = useState(false)
   const [serverHtml, setServerHtml] = useState<string | null>(null)
   const [renderingServer, setRenderingServer] = useState(false)
-  const [newFilePath, setNewFilePath] = useState('')
   const [newEnvKey, setNewEnvKey] = useState('')
   const [newEnvVal, setNewEnvVal] = useState('')
   const iframeRef = useRef<HTMLIFrameElement | null>(null)
+  const artifactTree = useMemo(() => buildArtifactTree(fileNames), [fileNames])
   const defaultPage = useMemo(
     () => getArtifactDefaultPage(workspace.files) ?? '',
     [workspace.files]
@@ -131,33 +234,71 @@ export function PlaygroundArtifactsPane({
         return
       }
       const data = event.data as
-        | { type?: string; path?: string; hash?: string }
+        | {
+            type?: string
+            path?: string
+            hash?: string
+            method?: string
+            query?: Record<string, string>
+            body?: Record<string, string>
+          }
         | null
-      if (!data || data.type !== 'artifact:navigate') return
-      const target = typeof data.path === 'string' ? data.path : ''
-      if (!target || !(target in workspace.files)) return
-      const hash = typeof data.hash === 'string' ? data.hash : ''
-      setNavState((prev) => {
-        const baseHistory =
-          prev.history.length > 0
-            ? prev.history.slice(0, prev.index + 1)
-            : defaultPage
-              ? [defaultPage]
-              : []
-        if (baseHistory[baseHistory.length - 1] === target) {
-          return { ...prev, hash }
-        }
-        const nextHistory = [...baseHistory, target]
-        return {
-          history: nextHistory,
-          index: nextHistory.length - 1,
-          hash,
-        }
-      })
+      if (!data) return
+      if (data.type === 'artifact:navigate') {
+        const target = typeof data.path === 'string' ? data.path : ''
+        if (!target || !(target in workspace.files)) return
+        const hash = typeof data.hash === 'string' ? data.hash : ''
+        setNavState((prev) => {
+          const baseHistory =
+            prev.history.length > 0
+              ? prev.history.slice(0, prev.index + 1)
+              : defaultPage
+                ? [defaultPage]
+                : []
+          if (baseHistory[baseHistory.length - 1] === target) {
+            return { ...prev, hash }
+          }
+          const nextHistory = [...baseHistory, target]
+          return {
+            history: nextHistory,
+            index: nextHistory.length - 1,
+            hash,
+          }
+        })
+        return
+      }
+      if (data.type === 'artifact-request') {
+        setRenderingServer(true)
+        void renderPlaygroundArtifact({
+          chat_uuid: chatUUID || 'default',
+          files: workspace.files,
+          env: workspace.env,
+          method: data.method,
+          path: data.path,
+          query: data.query,
+          body: data.body,
+        })
+          .then((res) => {
+            setServerHtml(
+              buildServerRenderedArtifactHtml(
+                res,
+                workspace.files,
+                workspace.env,
+                activePage
+              )
+            )
+          })
+          .catch((err) => {
+            setServerHtml(
+              `<!doctype html><html><body style="font-family:monospace;padding:20px;color:#b91c1c;background:#fef2f2;">${String(err instanceof Error ? err.message : err)}</body></html>`
+            )
+          })
+          .finally(() => setRenderingServer(false))
+      }
     }
     window.addEventListener('message', handleMessage)
     return () => window.removeEventListener('message', handleMessage)
-  }, [defaultPage, workspace.files])
+  }, [activePage, chatUUID, defaultPage, workspace.env, workspace.files])
 
   const canGoBack = navState.index > 0
   const canGoForward =
@@ -300,14 +441,6 @@ export function PlaygroundArtifactsPane({
       toast.success(t('Share link copied'))
       window.setTimeout(() => setCopiedLink(false), 1500)
     }
-  }
-
-  const handleAddFile = () => {
-    const clean = newFilePath.trim().replace(/^\/+/, '')
-    if (!clean) return
-    onUpdateFile(clean, '')
-    setSelectedFile(clean)
-    setNewFilePath('')
   }
 
   const handleAddEnv = () => {
@@ -520,60 +653,43 @@ export function PlaygroundArtifactsPane({
 
         {activeTab === 'code' && (
           <div className='flex h-full min-h-0 min-w-0 flex-col overflow-hidden sm:flex-row'>
-            <div className='bg-muted/20 flex w-full shrink-0 flex-col border-b sm:w-44 sm:border-r sm:border-b-0'>
-              <div className='flex-1 space-y-0.5 overflow-y-auto p-2'>
-                {fileNames.map((name) => (
-                  <div
-                    key={name}
-                    className={cn(
-                      'group flex items-center justify-between gap-1 rounded-md px-2 py-1.5 text-xs',
-                      effectiveFile === name
-                        ? 'bg-primary/12 text-primary font-medium'
-                        : 'text-muted-foreground hover:bg-muted hover:text-foreground'
-                    )}
-                  >
+            <div className='bg-muted/20 flex w-full shrink-0 flex-col border-b sm:w-48 sm:border-r sm:border-b-0'>
+              <div className='min-h-0 flex-1 overflow-y-auto p-2'>
+                {artifactTree.dirs.map((dir) => (
+                  <ArtifactTreeDirectory
+                    key={dir.path}
+                    node={dir}
+                    depth={0}
+                    activeFile={effectiveFile}
+                    onSelect={setSelectedFile}
+                  />
+                ))}
+                {artifactTree.files.map((file) => {
+                  const name = file.split('/').pop() ?? file
+                  return (
                     <button
+                      key={file}
                       type='button'
-                      onClick={() => setSelectedFile(name)}
-                      className='flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left'
+                      onClick={() => setSelectedFile(file)}
+                      className={cn(
+                        'flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-xs',
+                        effectiveFile === file
+                          ? 'bg-primary/12 text-primary font-medium'
+                          : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+                      )}
+                      title={file}
                     >
                       <FileCode2 className='size-3.5 shrink-0' />
-                      <span className='truncate font-mono text-[11px]'>
-                        {name}
-                      </span>
+                      <span className='truncate font-mono text-[11px]'>{name}</span>
                     </button>
-                    <button
-                      type='button'
-                      onClick={() => onDeleteFile(name)}
-                      className='text-muted-foreground hover:text-destructive shrink-0 opacity-0 transition-opacity group-hover:opacity-100'
-                      aria-label={t('Delete')}
-                    >
-                      <Trash2 className='size-3' />
-                    </button>
-                  </div>
-                ))}
+                  )
+                })}
               </div>
-              <div className='flex items-center gap-1 border-t p-2'>
-                <Input
-                  value={newFilePath}
-                  onChange={(e) => setNewFilePath(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') handleAddFile()
-                  }}
-                  placeholder='app.js'
-                  className='h-7 min-w-0 font-mono text-xs'
-                />
-                <Button
-                  type='button'
-                  size='icon'
-                  variant='outline'
-                  className='size-7 shrink-0'
-                  onClick={handleAddFile}
-                  aria-label={t('Add file')}
-                >
-                  <Plus className='size-3.5' />
-                </Button>
-              </div>
+              <p className='text-muted-foreground border-t px-2.5 py-2 text-[10px] leading-snug'>
+                {t(
+                  'Artifact files are generated and edited by the assistant. Manual code and file changes are disabled.'
+                )}
+              </p>
             </div>
 
             <div className='flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden'>
@@ -597,16 +713,13 @@ export function PlaygroundArtifactsPane({
                       {t('Copy')}
                     </Button>
                   </div>
-                  <Textarea
-                    value={workspace.files[effectiveFile] ?? ''}
-                    onChange={(e) => onUpdateFile(effectiveFile, e.target.value)}
-                    spellCheck={false}
-                    className='h-full min-h-0 w-full min-w-0 flex-1 resize-none rounded-none border-0 font-mono text-xs leading-relaxed focus-visible:ring-0'
-                  />
+                  <pre className='min-h-0 flex-1 overflow-auto p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words'>
+                    {workspace.files[effectiveFile] ?? ''}
+                  </pre>
                 </>
               ) : (
                 <div className='text-muted-foreground flex flex-1 items-center justify-center text-xs'>
-                  {t('Select or create a file to edit')}
+                  {t('Select a file to view its code')}
                 </div>
               )}
             </div>
@@ -617,7 +730,7 @@ export function PlaygroundArtifactsPane({
           <div className='h-full space-y-3 overflow-y-auto p-4'>
             <p className='text-muted-foreground text-xs'>
               {t(
-                'Environment variables configured here are injected into both the live artifact preview (window.__ENV__) and the code execution sandbox (process.env).'
+                'Only environment variable values can be edited here. They are injected into both the live artifact preview (window.__ENV__) and the code execution sandbox (process.env).'
               )}
             </p>
             <div className='space-y-2'>
