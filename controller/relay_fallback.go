@@ -6,6 +6,7 @@ import (
 	"io"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -22,6 +23,11 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+const (
+	maxExtraAlphabeticalFallbacks = 6
+	maxFallbackWallClock          = 45 * time.Second
+)
+
 type fallbackState struct {
 	models           []string
 	idx              int
@@ -30,6 +36,8 @@ type fallbackState struct {
 	prompt           string
 	done             bool
 	configuredModels map[string]bool
+	extraAttempts    int
+	startedAt        time.Time
 }
 
 // isModelBlockedForUser reports whether the model is on the personal blocklist
@@ -472,8 +480,19 @@ func advanceFallbackModel(c *gin.Context, relayInfo *relaycommon.RelayInfo, retr
 	if fb == nil || !fb.on {
 		return false
 	}
+	if c != nil && c.Request != nil && c.Request.Context().Err() != nil {
+		return false
+	}
+	if fb.startedAt.IsZero() {
+		fb.startedAt = time.Now()
+	} else if time.Since(fb.startedAt) > maxFallbackWallClock {
+		return false
+	}
 
 	for {
+		if c != nil && c.Request != nil && c.Request.Context().Err() != nil {
+			return false
+		}
 		cand, ok := fb.currentModel()
 		if !ok {
 			return false
@@ -481,6 +500,12 @@ func advanceFallbackModel(c *gin.Context, relayInfo *relaycommon.RelayInfo, retr
 		fb.advance()
 		if cand == "" {
 			continue
+		}
+		if !fb.configuredModels[cand] {
+			if fb.extraAttempts >= maxExtraAlphabeticalFallbacks {
+				return false
+			}
+			fb.extraAttempts++
 		}
 		if err := switchRelayModel(c, relayInfo, cand); err != nil {
 			logger.LogError(c, err.Error())

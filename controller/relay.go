@@ -163,7 +163,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			if modelCopy == "" {
 				modelCopy = c.GetString("client_requested_model")
 			}
-			service.EnqueueSaveRelayLogPayload(requestId, modelCopy, reqCopy, respCopy, statusCode)
+			if c.Request.Context().Err() == nil || len(respBytes) > 0 {
+				service.EnqueueSaveRelayLogPayload(requestId, modelCopy, reqCopy, respCopy, statusCode)
+			}
 		}
 	}()
 
@@ -179,12 +181,12 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	}
 
 	// Snapshot the validated request body from BodyStorage BEFORE downstream
-	// cleanup releases it, bounded to 2 MB so concurrent long-running streams
-	// cannot accumulate gigabytes of heap while waiting for upstream tokens.
+	// cleanup releases it, bounded to 256 KB so concurrent long-running streams
+	// keep process RAM low.
 	if payloadCapture != nil {
 		if bs, bsErr := common.GetBodyStorage(c); bsErr == nil && bs != nil {
 			if _, seekErr := bs.Seek(0, io.SeekStart); seekErr == nil {
-				if rawBytes, readErr := io.ReadAll(io.LimitReader(bs, 2*1024*1024)); readErr == nil && len(rawBytes) > 0 {
+				if rawBytes, readErr := io.ReadAll(io.LimitReader(bs, 256*1024)); readErr == nil && len(rawBytes) > 0 {
 					capturedReqBody = rawBytes
 					if uid := c.GetInt("id"); uid > 0 {
 						uname := c.GetString("username")
@@ -325,6 +327,10 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	relayInfo.LastError = nil
 
 	for {
+		if ctxErr := c.Request.Context().Err(); ctxErr != nil {
+			newAPIError = types.NewErrorWithStatusCode(ctxErr, types.ErrorCodeReadRequestBodyFailed, 499, types.ErrOptionWithSkipRetry())
+			break
+		}
 		relayInfo.RetryIndex = retryParam.GetRetry()
 		channel, channelErr := getChannel(c, relayInfo, retryParam)
 		if channelErr != nil {

@@ -1,0 +1,73 @@
+package controller
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/QuantumNous/new-api/common"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/service"
+	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func newFallbackTestContext(ctx context.Context) *gin.Context {
+	gin.SetMode(gin.TestMode)
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil).WithContext(ctx)
+	c.Request = req
+	storage, err := common.CreateBodyStorage([]byte(`{"model":"orig-model","messages":[{"role":"user","content":"hi"}]}`))
+	if err == nil {
+		c.Set(common.KeyBodyStorage, storage)
+	}
+	return c
+}
+
+func TestAdvanceFallbackModelStopsOnCanceledContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	c := newFallbackTestContext(ctx)
+	info := &relaycommon.RelayInfo{OriginModelName: "orig-model", RequestedModelName: "orig-model"}
+	retryParam := &service.RetryParam{Ctx: c, Retry: common.GetPointer(0)}
+	fb := &fallbackState{
+		models:           []string{"fallback-1", "fallback-2"},
+		orig:             "orig-model",
+		on:               true,
+		configuredModels: map[string]bool{"fallback-1": true},
+	}
+
+	ok := advanceFallbackModel(c, info, retryParam, fb, "upstream error")
+	assert.False(t, ok, "fallback must abort immediately when client context is canceled")
+	assert.Equal(t, "orig-model", info.OriginModelName)
+}
+
+func TestAdvanceFallbackModelCapsUnconfiguredAlphabeticalAttempts(t *testing.T) {
+	c := newFallbackTestContext(context.Background())
+	info := &relaycommon.RelayInfo{OriginModelName: "orig-model", RequestedModelName: "orig-model"}
+	retryParam := &service.RetryParam{Ctx: c, Retry: common.GetPointer(0)}
+
+	models := []string{"cfg-1", "cfg-2"}
+	for i := 0; i < 40; i++ {
+		models = append(models, fmt.Sprintf("auto-model-%02d", i))
+	}
+	fb := &fallbackState{
+		models:           models,
+		orig:             "orig-model",
+		on:               true,
+		configuredModels: map[string]bool{"cfg-1": true, "cfg-2": true},
+	}
+
+	switched := 0
+	for advanceFallbackModel(c, info, retryParam, fb, "upstream error") {
+		switched++
+		require.LessOrEqual(t, switched, 20, "fallback must not walk dozens of unconfigured models")
+	}
+	// 2 configured + at most 6 unconfigured alphabetical fallbacks = 8 total.
+	assert.Equal(t, 8, switched)
+}

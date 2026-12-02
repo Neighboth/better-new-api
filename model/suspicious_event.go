@@ -574,6 +574,13 @@ func RecordBannedIPRegistrationEvent(userId int, username string, ip string, ban
 	}, now-3600)
 }
 
+var apiIPRecordThrottle = struct {
+	mu   sync.Mutex
+	seen map[string]int64
+}{
+	seen: make(map[string]int64),
+}
+
 // RecordUserIPAndDetect records a user's IP activity and evaluates multi-factor
 // risk signals so benign shared IPs remain low-risk instead of flooding alerts.
 func RecordUserIPAndDetect(userId int, username string, rawIP string, userAgent string, action string) {
@@ -589,6 +596,24 @@ func RecordUserIPAndDetect(userId int, username string, rawIP string, userAgent 
 	act := strings.TrimSpace(action)
 	if act == "" {
 		act = "login"
+	}
+	if act == "api" {
+		key := fmt.Sprintf("%d|%s", userId, ip)
+		apiIPRecordThrottle.mu.Lock()
+		if len(apiIPRecordThrottle.seen) > 8192 {
+			cutoff := now - 60
+			for k, ts := range apiIPRecordThrottle.seen {
+				if ts < cutoff {
+					delete(apiIPRecordThrottle.seen, k)
+				}
+			}
+		}
+		if last, ok := apiIPRecordThrottle.seen[key]; ok && now-last < 30 {
+			apiIPRecordThrottle.mu.Unlock()
+			return
+		}
+		apiIPRecordThrottle.seen[key] = now
+		apiIPRecordThrottle.mu.Unlock()
 	}
 
 	var existing UserIPActivity

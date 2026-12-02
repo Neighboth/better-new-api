@@ -20,7 +20,7 @@ import (
 
 const (
 	logPayloadDir            = "uploads/log_payloads"
-	maxCapturedPayloadBytes  = 2 * 1024 * 1024 // 2 MB cap per response stream
+	maxCapturedPayloadBytes  = 256 * 1024 // 256 KB cap per response stream to keep concurrent RAM low
 	LogPayloadInlineMaxChars = 4000
 	LogPayloadInlineMaxLines = 120
 )
@@ -94,8 +94,10 @@ func (w *LogPayloadResponseWriter) CapturedBytes() []byte {
 var base64DataURLRe = regexp.MustCompile(`data:[a-zA-Z0-9.+/-]+;base64,[A-Za-z0-9+/=]{120,}`)
 
 func sanitizePayloadText(s string) string {
-	s = base64DataURLRe.ReplaceAllString(s, "[base64 media omitted]")
-	return s
+	if !strings.Contains(s, ";base64,") {
+		return s
+	}
+	return base64DataURLRe.ReplaceAllString(s, "[base64 media omitted]")
 }
 
 func sanitizeRequestIDFilename(requestID string) string {
