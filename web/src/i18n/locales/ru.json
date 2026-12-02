@@ -9831,5 +9831,22 @@
     "Zhipu V4": "Zhipu V4",
     "ZIP archive": "ZIP-архив",
     "Zoom": "Zoom"
-  }
+  },
+  "Enable Live Support System": "Включить систему онлайн-поддержки",
+  "Enable or disable the live support system across the floating widget, support tickets page, and API.": "Включите или отключите систему онлайн-поддержки для виджета, страницы тикетов и API.",
+  "Please enter a valid email address or phone number": "Пожалуйста, введите корректный адрес электронной почты или номер телефона",
+  "Active web or script content is not permitted in support attachments": "Активный веб-контент или скрипты запрещены во вложениях поддержки",
+  "Daily email verification limit reached for this IP address (max 20 per day). Please try again tomorrow.": "Достигнут дневной лимит подтверждений по email для этого IP (макс. 20 в день). Попробуйте снова завтра.",
+  "Too many verification requests, please wait before trying again.": "Слишком много запросов на подтверждение, подождите перед повторной попыткой.",
+  "Tag language": "Язык метки",
+  "Single-file repos only": "Только репозитории с 1 файлом",
+  "Min GB": "Мин. ГБ",
+  "Max GB": "Макс. ГБ",
+  "From": "С",
+  "To": "По",
+  "Try another repository or adjust the size and date filters.": "Попробуйте другой репозиторий или измените фильтры размера и даты.",
+  "Customer rating": "Оценка клиента",
+  "This support ticket has been closed.": "Этот тикет поддержки был закрыт.",
+  "Thank you for your feedback!": "Спасибо за ваш отзыв!",
+  "Rate your support experience (optional)": "Оцените качество поддержки (необязательно)"
 }

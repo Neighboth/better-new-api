@@ -126,7 +126,15 @@ func TurnstileCheck() gin.HandlerFunc {
 			provider = captchaType
 		}
 		if provider != captchaType {
-			if !common.CaptchaFallbackEnabled() || !common.IsCaptchaProviderConfigured(provider) {
+			// Prevent bots from silently downgrading strong interactive captchas
+			// (Turnstile / reCAPTCHA / hCaptcha / MTCaptcha) to trivially solvable
+			// client-side PoW (ALTCHA) or image captchas via query parameters.
+			isPrimaryStrong := captchaType == common.CaptchaTypeTurnstile ||
+				captchaType == common.CaptchaTypeRecaptcha ||
+				captchaType == common.CaptchaTypeHCaptcha ||
+				captchaType == common.CaptchaTypeMTCaptcha
+			isRequestedWeak := provider == common.CaptchaTypeAltcha || provider == common.CaptchaTypeImage
+			if (isPrimaryStrong && isRequestedWeak) || !common.CaptchaFallbackEnabled() || !common.IsCaptchaProviderConfigured(provider) {
 				abortWithCaptchaError(c, i18n.T(c, i18n.MsgCaptchaProviderMismatch))
 				return
 			}

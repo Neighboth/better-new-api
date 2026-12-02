@@ -234,6 +234,28 @@ export async function adminBulkUpdateTicketStatus(
   return res.data
 }
 
+export async function rateTicket(
+  ticketId: number,
+  rating: number
+): Promise<ApiResponse<{ rating: number }>> {
+  const res = await api.post<ApiResponse<{ rating: number }>>(
+    `/api/ticket/${ticketId}/rate`,
+    { rating }
+  )
+  return res.data
+}
+
+export async function rateGuestTicket(
+  sessionKey: string,
+  rating: number
+): Promise<ApiResponse<{ rating: number }>> {
+  const res = await api.post<ApiResponse<{ rating: number }>>(
+    `/api/ticket/guest/${encodeURIComponent(sessionKey)}/rate`,
+    { rating }
+  )
+  return res.data
+}
+
 export async function adminListTicketTemplates(): Promise<
   ApiResponse<TicketReplyTemplate[]>
 > {

@@ -585,19 +585,24 @@ func TicketWebSocket(c *gin.Context) {
 	userId := c.GetInt("id")
 	role := c.GetInt("role")
 
+	// Authenticate WebSocket via HttpOnly refresh cookie or Authorization header
+	// instead of accepting long-lived tokens in URL query parameters.
 	if userId == 0 {
-		token := c.Query("token")
-		if token != "" {
-			if sess, err := model.GetUserSessionCached(token); err == nil && sess != nil && sess.ExpiresAt > time.Now().Unix() {
-				if user, uErr := model.GetUserById(sess.UserID, false); uErr == nil && user != nil && user.Status == common.UserStatusEnabled {
+		if authHeader := strings.TrimSpace(c.GetHeader("Authorization")); strings.HasPrefix(strings.ToLower(authHeader), "bearer ") {
+			bearer := strings.TrimSpace(authHeader[7:])
+			if identity, internal, err := service.ParseDashboardAccessToken(bearer); internal && err == nil {
+				if _, user, vErr := service.ValidateLoginSession(identity); vErr == nil && user != nil && user.Status == common.UserStatusEnabled {
 					userId = user.Id
 					role = user.Role
 				}
-			} else {
-				identity, internal, err := service.ParseDashboardAccessToken(token)
-				if internal && err == nil {
-					_, user, err := service.ValidateLoginSession(identity)
-					if err == nil && user != nil && user.Status == common.UserStatusEnabled {
+			}
+		}
+	}
+	if userId == 0 {
+		if rawCookie, err := c.Cookie(service.RefreshCookieName); err == nil && rawCookie != "" {
+			if sid, ok := service.RefreshTokenSID(rawCookie); ok && sid != "" {
+				if sess, sErr := model.GetUserSessionCached(sid); sErr == nil && sess != nil && sess.Status == model.UserSessionStatusActive && sess.ExpiresAt > time.Now().Unix() {
+					if user, uErr := model.GetUserById(sess.UserID, false); uErr == nil && user != nil && user.Status == common.UserStatusEnabled {
 						userId = user.Id
 						role = user.Role
 					}
@@ -692,7 +697,6 @@ func AdminUpdateTicket(c *gin.Context) {
 	}
 
 	if req.Status != "" {
-		ticket, _ := model.GetTicketById(ticketId)
 		if err := model.UpdateTicketStatus(ticketId, req.Status); err != nil {
 			c.JSON(http.StatusOK, gin.H{
 				"success": false,
@@ -703,11 +707,6 @@ func AdminUpdateTicket(c *gin.Context) {
 		service.GlobalTicketHub.BroadcastToTicket(ticketId, "status_changed", map[string]any{
 			"status": req.Status,
 		})
-		if ticket != nil && ticket.IsLiveSupport && req.Status == model.TicketStatusClosed {
-			if err := service.ArchiveAndDeleteLiveSupportTicket(ticketId, "closed_by_staff"); err != nil {
-				common.SysError("failed to archive closed live support ticket: " + err.Error())
-			}
-		}
 	}
 
 	if req.Priority != "" {
@@ -849,7 +848,6 @@ func AdminBulkUpdateTicketStatus(c *gin.Context) {
 			continue
 		}
 		seen[id] = struct{}{}
-		ticket, _ := model.GetTicketById(id)
 		if err := model.UpdateTicketStatus(id, status); err != nil {
 			continue
 		}
@@ -857,11 +855,6 @@ func AdminBulkUpdateTicketStatus(c *gin.Context) {
 		service.GlobalTicketHub.BroadcastToTicket(id, "status_changed", map[string]any{
 			"status": status,
 		})
-		if ticket != nil && ticket.IsLiveSupport && status == model.TicketStatusClosed {
-			if err := service.ArchiveAndDeleteLiveSupportTicket(id, "closed_by_staff"); err != nil {
-				common.SysError("failed to archive closed live support ticket: " + err.Error())
-			}
-		}
 	}
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
@@ -894,6 +887,14 @@ func CreateGuestTicket(c *gin.Context) {
 			"success": false,
 			"code":    "LIVE_SUPPORT_CONTACT_REQUIRED",
 			"message": "Please enter your contact information and message",
+		})
+		return
+	}
+	if strings.ContainsAny(req.Contact, "<>\"'`;()\\") || (strings.Contains(req.Contact, "@") && !isSafeEmailAddress(req.Contact)) {
+		c.JSON(http.StatusOK, gin.H{
+			"success": false,
+			"code":    "INVALID_CONTACT_FORMAT",
+			"message": "Please enter a valid email address or phone number",
 		})
 		return
 	}
@@ -1137,14 +1138,17 @@ func ConnectHuman(c *gin.Context) {
 	rawID := strings.TrimSpace(c.Param("id"))
 	ticketId, err := strconv.Atoi(rawID)
 	if err != nil || ticketId <= 0 {
-		// Support fallback if session key was passed in path or ticket_id in JSON body
-		if rawID != "" {
-			if guestTicket, gErr := model.GetTicketBySessionKey(rawID); gErr == nil && guestTicket != nil {
-				if role < common.RoleAdminUser && liveSupportDisabledBlocked(c) {
+		// Support fallback only for unauthenticated guest callers or admins
+		// so regular authenticated users cannot hijack another guest's session_key.
+		if userId == 0 || role >= common.RoleAdminUser {
+			if rawID != "" {
+				if guestTicket, gErr := model.GetTicketBySessionKey(rawID); gErr == nil && guestTicket != nil {
+					if role < common.RoleAdminUser && liveSupportDisabledBlocked(c) {
+						return
+					}
+					markTicketHumanConnected(c, guestTicket)
 					return
 				}
-				markTicketHumanConnected(c, guestTicket)
-				return
 			}
 		}
 		var body struct {
@@ -1152,7 +1156,7 @@ func ConnectHuman(c *gin.Context) {
 			SessionKey string `json:"session_key"`
 		}
 		if decErr := common.DecodeJson(c.Request.Body, &body); decErr == nil {
-			if body.SessionKey != "" {
+			if body.SessionKey != "" && (userId == 0 || role >= common.RoleAdminUser) {
 				if guestTicket, gErr := model.GetTicketBySessionKey(strings.TrimSpace(body.SessionKey)); gErr == nil && guestTicket != nil {
 					if role < common.RoleAdminUser && liveSupportDisabledBlocked(c) {
 						return
@@ -1186,6 +1190,62 @@ func ConnectHuman(c *gin.Context) {
 		}
 	}
 	markTicketHumanConnected(c, ticket)
+}
+
+type RateTicketRequest struct {
+	Rating int `json:"rating"`
+}
+
+func RateTicket(c *gin.Context) {
+	ticketId, err := strconv.Atoi(c.Param("id"))
+	if err != nil || ticketId <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid ticket ID"})
+		return
+	}
+	var req RateTicketRequest
+	if err := common.DecodeJson(c.Request.Body, &req); err != nil || req.Rating < 1 || req.Rating > 5 {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Rating must be between 1 and 5"})
+		return
+	}
+	ticket, err := model.GetTicketById(ticketId)
+	if err != nil || ticket == nil {
+		c.JSON(http.StatusNotFound, gin.H{"success": false, "message": "Ticket not found"})
+		return
+	}
+	userId := c.GetInt("id")
+	role := c.GetInt("role")
+	if role < common.RoleAdminUser && ticket.UserId != userId {
+		c.JSON(http.StatusForbidden, gin.H{"success": false, "message": "Permission denied"})
+		return
+	}
+	if err := model.UpdateTicketRating(ticketId, req.Rating); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{"rating": req.Rating}})
+}
+
+func RateGuestTicket(c *gin.Context) {
+	sessionKey := strings.TrimSpace(c.Param("sessionKey"))
+	if sessionKey == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Missing session key"})
+		return
+	}
+	var req RateTicketRequest
+	if err := common.DecodeJson(c.Request.Body, &req); err != nil || req.Rating < 1 || req.Rating > 5 {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Rating must be between 1 and 5"})
+		return
+	}
+	ticket, err := model.GetTicketBySessionKey(sessionKey)
+	if err != nil || ticket == nil {
+		c.JSON(http.StatusNotFound, gin.H{"success": false, "message": "Ticket not found"})
+		return
+	}
+	if err := model.UpdateTicketRating(ticket.Id, req.Rating); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{"rating": req.Rating}})
 }
 
 type SetTicketTypingRequest struct {

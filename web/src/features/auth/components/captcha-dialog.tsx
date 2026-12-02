@@ -298,6 +298,8 @@ export function InlineCaptchaChallenge({
   const { t } = useTranslation()
   const [providerIndex, setProviderIndex] = useState(0)
   const [widgetKey, setWidgetKey] = useState(0)
+  const [verified, setVerified] = useState(false)
+  const [showRefresh, setShowRefresh] = useState(false)
   const onChangeRef = useRef(onChange)
   onChangeRef.current = onChange
   const prevResetRef = useRef(resetCounter)
@@ -309,13 +311,31 @@ export function InlineCaptchaChallenge({
     if (prevResetRef.current === resetCounter) return
     prevResetRef.current = resetCounter
     setProviderIndex(0)
+    setVerified(false)
+    setShowRefresh(false)
     setWidgetKey((k) => k + 1)
     onChangeRef.current('', '')
   }, [resetCounter])
 
+  // Show a Refresh button only if verification hasn't succeeded within 30s.
+  // Clicking Refresh resets the widget and starts a fresh 30s timer.
+  useEffect(() => {
+    if (verified) {
+      setShowRefresh(false)
+      return
+    }
+    setShowRefresh(false)
+    const timer = window.setTimeout(() => {
+      setShowRefresh(true)
+    }, 30_000)
+    return () => window.clearTimeout(timer)
+  }, [widgetKey, providerIndex, verified])
+
   const handleVerify = useCallback(
     (tok: string) => {
       if (providerType) {
+        setVerified(Boolean(tok))
+        if (tok) setShowRefresh(false)
         onChangeRef.current(tok, providerType)
       }
     },
@@ -323,6 +343,7 @@ export function InlineCaptchaChallenge({
   )
 
   const handleError = useCallback(() => {
+    setVerified(false)
     setProviderIndex((current) => {
       if (current >= providers.length - 1) {
         return current
@@ -333,6 +354,7 @@ export function InlineCaptchaChallenge({
   }, [providers.length])
 
   const handleExpire = useCallback(() => {
+    setVerified(false)
     onChangeRef.current('', '')
     setWidgetKey((k) => k + 1)
   }, [])
@@ -340,21 +362,7 @@ export function InlineCaptchaChallenge({
   if (!provider) return null
 
   return (
-    <div className='bg-muted/30 flex flex-col items-center gap-2 rounded-lg border p-2.5'>
-      <div className='text-muted-foreground flex w-full items-center justify-between text-[11px] font-medium'>
-        <span>{t('Human verification')}</span>
-        <button
-          type='button'
-          className='hover:text-foreground inline-flex items-center gap-1 text-[10px]'
-          onClick={() => {
-            onChangeRef.current('', '')
-            setWidgetKey((k) => k + 1)
-          }}
-        >
-          <RefreshCw className='h-3 w-3' />
-          {t('Refresh')}
-        </button>
-      </div>
+    <div className='flex flex-col items-center gap-1.5'>
       <div className='flex w-full justify-center overflow-x-auto'>
         {provider.type === 'turnstile' && (
           <Turnstile
@@ -407,6 +415,23 @@ export function InlineCaptchaChallenge({
           />
         )}
       </div>
+      {showRefresh && !verified && (
+        <Button
+          type='button'
+          variant='ghost'
+          size='sm'
+          className='h-7 gap-1 text-xs'
+          onClick={() => {
+            setShowRefresh(false)
+            setVerified(false)
+            onChangeRef.current('', '')
+            setWidgetKey((k) => k + 1)
+          }}
+        >
+          <RefreshCw className='h-3 w-3' />
+          {t('Refresh')}
+        </Button>
+      )}
     </div>
   )
 }

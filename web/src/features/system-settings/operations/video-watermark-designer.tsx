@@ -280,7 +280,13 @@ export function VideoWatermarkDesigner({
   const [cfg, setCfg] = useState<VideoWatermarkConfig>(() =>
     parseWatermarkConfig(defaultConfigRaw)
   )
+  const cfgRef = useRef<VideoWatermarkConfig>(cfg)
+  cfgRef.current = cfg
+  const enabledRef = useRef<boolean>(enabled)
+  enabledRef.current = enabled
+  const savingRef = useRef<boolean>(false)
   const [logoImg, setLogoImg] = useState<HTMLImageElement | null>(null)
+  const [localLogoDataUrl, setLocalLogoDataUrl] = useState<string>('')
   const [uploadingLogo, setUploadingLogo] = useState(false)
   const [saving, setSaving] = useState(false)
   const [draggingTarget, setDraggingTarget] = useState<null | 'logo' | 'text'>(
@@ -289,34 +295,48 @@ export function VideoWatermarkDesigner({
   const [activeLayer, setActiveLayer] = useState<'auto' | 'logo' | 'text'>(
     'auto'
   )
+  const [editorTab, setEditorTab] = useState<'logo' | 'text' | 'exempt'>('logo')
 
   useEffect(() => {
+    if (savingRef.current) return
     setEnabled(defaultEnabled)
   }, [defaultEnabled])
 
   useEffect(() => {
+    if (savingRef.current) return
     setCfg(parseWatermarkConfig(defaultConfigRaw))
   }, [defaultConfigRaw])
 
   useEffect(() => {
-    if (!cfg.logo_url) {
+    const src = localLogoDataUrl || cfg.logo_url
+    if (!src) {
       setLogoImg(null)
       return
     }
     let cancelled = false
-    const img = new Image()
-    img.crossOrigin = 'anonymous'
-    img.onload = () => {
-      if (!cancelled) setLogoImg(img)
+    const loadImage = (useCors: boolean) => {
+      const img = new Image()
+      if (useCors && !src.startsWith('data:')) {
+        img.crossOrigin = 'anonymous'
+      }
+      img.onload = () => {
+        if (!cancelled) setLogoImg(img)
+      }
+      img.onerror = () => {
+        if (cancelled) return
+        if (useCors && !src.startsWith('data:')) {
+          loadImage(false)
+        } else {
+          setLogoImg(null)
+        }
+      }
+      img.src = src
     }
-    img.onerror = () => {
-      if (!cancelled) setLogoImg(null)
-    }
-    img.src = cfg.logo_url
+    loadImage(true)
     return () => {
       cancelled = true
     }
-  }, [cfg.logo_url])
+  }, [cfg.logo_url, localLogoDataUrl])
 
   const modelsQuery = useQuery({
     queryKey: ['all-models-watermark-exempt'],
@@ -494,6 +514,15 @@ export function VideoWatermarkDesigner({
   }
 
   const handleLogoUpload = async (file: File) => {
+    // Immediately render local preview while uploading so the logo shows up instantaneously.
+    const reader = new FileReader()
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setLocalLogoDataUrl(reader.result)
+      }
+    }
+    reader.readAsDataURL(file)
+
     const formData = new FormData()
     formData.append('file', file)
     setUploadingLogo(true)
@@ -509,9 +538,11 @@ export function VideoWatermarkDesigner({
         update({ logo_url: res.data.data.url })
         toast.success(t('Watermark logo uploaded'))
       } else {
+        setLocalLogoDataUrl('')
         toast.error(res.data?.message || t('Failed to upload image'))
       }
     } catch {
+      setLocalLogoDataUrl('')
       toast.error(t('Failed to upload image'))
     } finally {
       setUploadingLogo(false)
@@ -519,42 +550,50 @@ export function VideoWatermarkDesigner({
   }
 
   const handleSave = useCallback(async (): Promise<boolean> => {
+    savingRef.current = true
     setSaving(true)
     try {
       const refW = 1280
       let logoPNG = ''
       let textPNG = ''
+      const currentEnabled = enabledRef.current
       const nextCfg: VideoWatermarkConfig = {
-        ...cfg,
+        ...cfgRef.current,
         layout_mode: 'independent',
       }
 
-      if (enabled) {
-        if (logoImg) {
-          const lp = renderLogoStamp(logoImg, nextCfg, refW)
-          logoPNG = lp.canvas.toDataURL('image/png')
-          nextCfg.logo_width_pct = Number(lp.widthPct.toFixed(2))
-        }
-        if (nextCfg.text.trim()) {
-          const tp = renderTextStamp(nextCfg, refW)
-          if (tp) {
-            textPNG = tp.canvas.toDataURL('image/png')
-            nextCfg.text_width_pct = Number(tp.widthPct.toFixed(2))
+      if (currentEnabled) {
+        try {
+          if (logoImg) {
+            const lp = renderLogoStamp(logoImg, nextCfg, refW)
+            logoPNG = lp.canvas.toDataURL('image/png')
+            nextCfg.logo_width_pct = Number(lp.widthPct.toFixed(2))
           }
+          if (nextCfg.text.trim()) {
+            const tp = renderTextStamp(nextCfg, refW)
+            if (tp) {
+              textPNG = tp.canvas.toDataURL('image/png')
+              nextCfg.text_width_pct = Number(tp.widthPct.toFixed(2))
+            }
+          }
+          if (logoPNG || textPNG) {
+            await api.post('/api/admin/video/watermark/render', {
+              combined_png: '',
+              logo_png: logoPNG,
+              text_png: textPNG,
+            })
+          }
+        } catch {
+          // Do not block persisting coordinates/settings if canvas PNG export fails
         }
-
-        await api.post('/api/admin/video/watermark/render', {
-          combined_png: '',
-          logo_png: logoPNG,
-          text_png: textPNG,
-        })
       }
 
       await updateOptions.mutateAsync({
-        'video_storage_setting.watermark_enabled': enabled,
+        'video_storage_setting.watermark_enabled': currentEnabled,
         'video_storage_setting.watermark_config': JSON.stringify(nextCfg),
       })
       setCfg(nextCfg)
+      cfgRef.current = nextCfg
       toast.success(t('Video watermark settings saved'))
       return true
     } catch {
@@ -562,8 +601,11 @@ export function VideoWatermarkDesigner({
       return false
     } finally {
       setSaving(false)
+      window.setTimeout(() => {
+        savingRef.current = false
+      }, 300)
     }
-  }, [cfg, enabled, logoImg, t, updateOptions])
+  }, [logoImg, t, updateOptions])
 
   useEffect(() => {
     if (!onRegisterSave) return
@@ -627,11 +669,11 @@ export function VideoWatermarkDesigner({
         </div>
 
         {enabled && (
-          <div className='space-y-6'>
-            {/* Full-Width Interactive 16:9 Preview Canvas Card */}
-            <div className='bg-card space-y-3 rounded-xl border p-4 shadow-2xs sm:p-5'>
-              <div className='flex flex-wrap items-center justify-between gap-3'>
-                <div className='flex items-center gap-2.5'>
+          <div className='grid gap-5 lg:grid-cols-12 lg:items-start'>
+            {/* RIGHT: Sticky Interactive 16:9 Video Preview */}
+            <div className='bg-card space-y-3 rounded-xl border p-4 shadow-2xs lg:col-span-6 lg:order-2 lg:sticky lg:top-4'>
+              <div className='flex flex-wrap items-center justify-between gap-2'>
+                <div className='flex items-center gap-2'>
                   <IconBadge tone='primary' size='sm'>
                     <Sparkles />
                   </IconBadge>
@@ -682,7 +724,7 @@ export function VideoWatermarkDesigner({
                 </div>
               </div>
 
-              <div className='mx-auto max-w-3xl overflow-hidden rounded-xl border bg-slate-950 shadow-sm'>
+              <div className='overflow-hidden rounded-xl border bg-slate-950 shadow-sm'>
                 <canvas
                   ref={previewCanvasRef}
                   width={640}
@@ -696,10 +738,40 @@ export function VideoWatermarkDesigner({
               </div>
             </div>
 
-            {/* Spacious Side-by-Side Independent Logo & Text Controls */}
-            <div className='grid gap-5 md:grid-cols-2'>
+            {/* LEFT: Clean Non-Scrolling Settings Panel (Logo / Text / Exemptions) */}
+            <div className='space-y-3 lg:col-span-6 lg:order-1'>
+              <div className='bg-muted/60 grid grid-cols-3 gap-1 rounded-xl border p-1'>
+                <Button
+                  type='button'
+                  size='sm'
+                  variant={editorTab === 'logo' ? 'secondary' : 'ghost'}
+                  className='h-8 text-xs font-medium'
+                  onClick={() => setEditorTab('logo')}
+                >
+                  {t('Logo Watermark')}
+                </Button>
+                <Button
+                  type='button'
+                  size='sm'
+                  variant={editorTab === 'text' ? 'secondary' : 'ghost'}
+                  className='h-8 text-xs font-medium'
+                  onClick={() => setEditorTab('text')}
+                >
+                  {t('Text Watermark')}
+                </Button>
+                <Button
+                  type='button'
+                  size='sm'
+                  variant={editorTab === 'exempt' ? 'secondary' : 'ghost'}
+                  className='h-8 text-xs font-medium'
+                  onClick={() => setEditorTab('exempt')}
+                >
+                  {t('Watermark Exemptions')}
+                </Button>
+              </div>
+
               {/* Logo Card */}
-              <div className='bg-card space-y-4 rounded-xl border p-5 shadow-2xs'>
+              <div className={editorTab === 'logo' ? 'bg-card space-y-4 rounded-xl border p-4 shadow-2xs' : 'hidden'}>
                 <div className='flex flex-wrap items-center justify-between gap-2 border-b pb-3'>
                   <div className='flex items-center gap-2.5'>
                     <IconBadge tone='info' size='sm'>
@@ -891,7 +963,7 @@ export function VideoWatermarkDesigner({
               </div>
 
               {/* Text Card */}
-              <div className='bg-card space-y-4 rounded-xl border p-5 shadow-2xs'>
+              <div className={editorTab === 'text' ? 'bg-card space-y-4 rounded-xl border p-4 shadow-2xs' : 'hidden'}>
                 <div className='flex items-center gap-2.5 border-b pb-3'>
                   <IconBadge tone='chart-4' size='sm'>
                     <Type />
@@ -1104,10 +1176,9 @@ export function VideoWatermarkDesigner({
                   </div>
                 </div>
               </div>
-            </div>
 
-            {/* Exemption Selectors */}
-            <div className='bg-card space-y-4 rounded-xl border p-5 shadow-2xs'>
+              {/* Exemption Selectors */}
+              <div className={editorTab === 'exempt' ? 'bg-card space-y-4 rounded-xl border p-4 shadow-2xs' : 'hidden'}>
               <div className='flex items-center gap-2.5 border-b pb-3'>
                 <IconBadge tone='success' size='sm'>
                   <ShieldCheck />
@@ -1123,7 +1194,7 @@ export function VideoWatermarkDesigner({
                   </p>
                 </div>
               </div>
-              <div className='grid gap-4 sm:grid-cols-2'>
+              <div className='grid gap-4 sm:grid-cols-1'>
                 <div className='space-y-1.5'>
                   <Label>{t('Watermark-Free Models')}</Label>
                   <MultiSelect
@@ -1156,6 +1227,7 @@ export function VideoWatermarkDesigner({
                     )}
                   </p>
                 </div>
+              </div>
               </div>
             </div>
           </div>

@@ -10,10 +10,39 @@ import (
 )
 
 const (
-	EmailVerificationRateLimitMark = "EV"
-	EmailVerificationMaxRequests   = 2  // 30秒内最多2次
-	EmailVerificationDuration      = 30 // 30秒时间窗口
+	EmailVerificationRateLimitMark      = "EV"
+	EmailVerificationDailyRateLimitMark = "EVD"
+	EmailVerificationMaxRequests        = 2     // 30秒内最多2次
+	EmailVerificationDuration           = 30    // 30秒时间窗口
+	EmailVerificationDailyMaxRequests   = 20    // 同一IP每天最多20封注册验证邮件
+	EmailVerificationDailyDuration      = 86400 // 24小时时间窗口
 )
+
+func checkDailyEmailVerificationLimit(c *gin.Context) bool {
+	ip := c.ClientIP()
+	if common.RedisEnabled {
+		allowed, _, _, err := redisFixedWindowTake(
+			c.Request.Context(),
+			redisIPRateLimitKey(EmailVerificationDailyRateLimitMark, ip),
+			EmailVerificationDailyMaxRequests,
+			EmailVerificationDailyDuration,
+		)
+		if err == nil {
+			return allowed
+		}
+	}
+	key := EmailVerificationDailyRateLimitMark + ":" + ip
+	return inMemoryRateLimiter.Request(key, EmailVerificationDailyMaxRequests, EmailVerificationDailyDuration)
+}
+
+func abortDailyEmailVerificationLimit(c *gin.Context) {
+	c.JSON(http.StatusTooManyRequests, gin.H{
+		"success": false,
+		"code":    "EMAIL_VERIFICATION_DAILY_LIMIT",
+		"message": "Daily email verification limit reached for this IP address (max 20 per day). Please try again tomorrow.",
+	})
+	c.Abort()
+}
 
 func redisEmailVerificationRateLimiter(c *gin.Context) {
 	allowed, _, ttlSeconds, err := redisFixedWindowTake(
@@ -26,21 +55,24 @@ func redisEmailVerificationRateLimiter(c *gin.Context) {
 		memoryEmailVerificationRateLimiter(c)
 		return
 	}
-	if allowed {
-		c.Next()
+	if !allowed {
+		waitSeconds := int64(EmailVerificationDuration)
+		if ttlSeconds > 0 {
+			waitSeconds = ttlSeconds
+		}
+
+		c.JSON(http.StatusTooManyRequests, gin.H{
+			"success": false,
+			"message": fmt.Sprintf("发送过于频繁，请等待 %d 秒后再试", waitSeconds),
+		})
+		c.Abort()
 		return
 	}
-
-	waitSeconds := int64(EmailVerificationDuration)
-	if ttlSeconds > 0 {
-		waitSeconds = ttlSeconds
+	if !checkDailyEmailVerificationLimit(c) {
+		abortDailyEmailVerificationLimit(c)
+		return
 	}
-
-	c.JSON(http.StatusTooManyRequests, gin.H{
-		"success": false,
-		"message": fmt.Sprintf("发送过于频繁，请等待 %d 秒后再试", waitSeconds),
-	})
-	c.Abort()
+	c.Next()
 }
 
 func memoryEmailVerificationRateLimiter(c *gin.Context) {
@@ -52,6 +84,10 @@ func memoryEmailVerificationRateLimiter(c *gin.Context) {
 			"message": "发送过于频繁，请稍后再试",
 		})
 		c.Abort()
+		return
+	}
+	if !checkDailyEmailVerificationLimit(c) {
+		abortDailyEmailVerificationLimit(c)
 		return
 	}
 

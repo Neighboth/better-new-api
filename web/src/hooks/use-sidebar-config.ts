@@ -17,11 +17,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useMemo } from 'react'
+import { useTranslation } from 'react-i18next'
 
 import type { NavGroup, NavItem } from '@/components/layout/types'
 import {
   normalizeSidebarTagColor,
   parseSidebarModuleTags,
+  resolveSidebarModuleTag,
   type SidebarModuleTagsConfig,
 } from '@/features/system-settings/maintenance/config'
 import { useStatus } from '@/hooks/use-status'
@@ -216,12 +218,17 @@ function isNavItemVisible(
 
 function resolveModuleTag(
   urls: string[],
-  tags: SidebarModuleTagsConfig
+  tags: SidebarModuleTagsConfig,
+  lang?: string
 ): string | undefined {
   for (const url of urls) {
     const mapping = URL_TO_CONFIG_MAP[url]
     if (!mapping) continue
-    const tag = tags[`${mapping.section}.${mapping.module}`]
+    const tag = resolveSidebarModuleTag(
+      tags,
+      `${mapping.section}.${mapping.module}`,
+      lang
+    )
     if (tag) return tag
   }
   return undefined
@@ -234,13 +241,14 @@ function filterNavItems(
   items: NavItem[],
   adminConfig: SidebarModulesAdminConfig,
   moduleTags: SidebarModuleTagsConfig,
-  tagColor: string
+  tagColor: string,
+  lang?: string
 ): NavItem[] {
   return items
     .map((item) => {
       // Handle dynamic chat presets type
       if ('type' in item && item.type === 'chat-presets') {
-        const tag = moduleTags['chat.chat']
+        const tag = resolveSidebarModuleTag(moduleTags, 'chat.chat', lang)
         return tag
           ? { ...item, badge: tag, badgeColor: tagColor }
           : item
@@ -257,7 +265,8 @@ function filterNavItems(
               (subItem.configUrls as string[] | undefined) ?? [
                 subItem.url as string,
               ],
-              moduleTags
+              moduleTags,
+              lang
             )
             return subTag
               ? { ...subItem, badge: subTag, badgeColor: tagColor }
@@ -274,7 +283,7 @@ function filterNavItems(
         const configUrls = (item.configUrls as string[] | undefined) ?? [
           item.url as string,
         ]
-        const tag = resolveModuleTag(configUrls, moduleTags)
+        const tag = resolveModuleTag(configUrls, moduleTags, lang)
         if (tag) {
           return { ...item, badge: tag, badgeColor: tagColor }
         }
@@ -293,6 +302,7 @@ function filterNavItems(
  */
 export function useSidebarConfig(navGroups: NavGroup[]): NavGroup[] {
   const { status } = useStatus()
+  const { i18n } = useTranslation()
 
   const adminConfig = useMemo(
     () =>
@@ -323,10 +333,16 @@ export function useSidebarConfig(navGroups: NavGroup[]): NavGroup[] {
       navGroups
         .map((group) => ({
           ...group,
-          items: filterNavItems(group.items, adminConfig, moduleTags, tagColor),
+          items: filterNavItems(
+            group.items,
+            adminConfig,
+            moduleTags,
+            tagColor,
+            i18n.language
+          ),
         }))
         .filter((group) => group.items.length > 0), // Only show navigation groups with visible items
-    [navGroups, adminConfig, moduleTags, tagColor]
+    [navGroups, adminConfig, moduleTags, tagColor, i18n.language]
   )
 
   return filteredNavGroups

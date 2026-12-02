@@ -19,8 +19,8 @@ For commercial licensing, please contact support@quantumnous.com
 package controller
 
 import (
-	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -66,7 +66,7 @@ func GetCryptoWallets() []CryptoWalletItem {
 	jsonStr := common.OptionMap["CryptoWallets"]
 	common.OptionMapRWMutex.RUnlock()
 	if jsonStr != "" && jsonStr != "[]" {
-		_ = json.Unmarshal([]byte(jsonStr), &wallets)
+		_ = common.UnmarshalJsonStr(jsonStr, &wallets)
 	}
 	return wallets
 }
@@ -96,10 +96,17 @@ func CreateCryptoDeposit(c *gin.Context) {
 	}
 
 	minTopup := float64(getCryptoMinTopup())
+	if math.IsNaN(req.Amount) || math.IsInf(req.Amount, 0) || req.Amount <= 0 || req.Amount > 1000000 {
+		c.JSON(http.StatusOK, gin.H{
+			"success": false,
+			"message": "Invalid deposit amount",
+		})
+		return
+	}
 	if req.Amount < minTopup {
 		c.JSON(http.StatusOK, gin.H{
 			"success": false,
-			"message": fmt.Sprintf("Minimum yükleme tutarı $%.2f olmalıdır", minTopup),
+			"message": fmt.Sprintf("Minimum deposit amount is $%.2f", minTopup),
 		})
 		return
 	}

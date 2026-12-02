@@ -606,8 +606,9 @@ func FileManagerAPIRename(c *gin.Context) {
 	// If this was a directory, recursively rename all child entries in DB without
 	// loading or rewriting their BLOB content columns.
 	if rec.IsDir {
+		escapedPrefix := escapeFileLikePattern(oldClean) + "/%"
 		var children []model.ManagedFile
-		if err := model.DB.Select("id", "path").Where("path LIKE ?", oldClean+"/%").Find(&children).Error; err == nil {
+		if err := model.DB.Select("id", "path").Where("path LIKE ? ESCAPE '\\'", escapedPrefix).Find(&children).Error; err == nil {
 			prefix := oldClean + "/"
 			for i := range children {
 				suffix := strings.TrimPrefix(children[i].Path, prefix)
@@ -634,6 +635,11 @@ func FileManagerAPIRename(c *gin.Context) {
 	})
 }
 
+func escapeFileLikePattern(s string) string {
+	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return r.Replace(s)
+}
+
 // FileManagerAPIDelete removes a file or folder (recursively) from DB and disk.
 // DELETE /api/v1/files?path=folder/file.png
 func FileManagerAPIDelete(c *gin.Context) {
@@ -647,7 +653,8 @@ func FileManagerAPIDelete(c *gin.Context) {
 		return
 	}
 
-	res := model.DB.Where("path = ? OR path = ? OR path LIKE ? OR path LIKE ?", cleanPath, "/"+cleanPath, cleanPath+"/%", "/"+cleanPath+"/%").Delete(&model.ManagedFile{})
+	escaped := escapeFileLikePattern(cleanPath)
+	res := model.DB.Where("path = ? OR path = ? OR path LIKE ? ESCAPE '\\' OR path LIKE ? ESCAPE '\\'", cleanPath, "/"+cleanPath, escaped+"/%", "/"+escaped+"/%").Delete(&model.ManagedFile{})
 	diskPath := filepath.Join(managedFilesDir, filepath.FromSlash(cleanPath))
 	diskExisted := false
 	if _, statErr := os.Stat(diskPath); statErr == nil {

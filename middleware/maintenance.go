@@ -15,21 +15,19 @@ import (
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 )
 
-// maintenanceAllowedPrefixes are reachable while the installation is in
-// maintenance mode: static assets needed by the maintenance screen itself,
-// the login page and the login API, and the public status probes that
-// clients read before deciding to show anything.
+const maintenanceAdminBypassWindowSeconds = 15 * 60 // 15 minutes
+
+// maintenanceAllowedPrefixes are the minimal routes reachable while maintenance
+// mode is active so admins can still sign in and the maintenance screen can
+// load static assets and health probes.
 var maintenanceAllowedPrefixes = []string{
 	"/sign-in",
-	"/sign-up",
 	"/login",
-	"/register",
 	"/api/user/login",
 	"/api/user/auth/refresh",
 	"/api/user/logout",
-	"/api/user/register",
+	"/api/user/auth/logout",
 	"/api/status",
-	"/api/notice",
 	"/api/oauth",
 	"/api/captcha",
 	"/api/health",
@@ -44,18 +42,33 @@ var maintenanceAllowedPrefixes = []string{
 	"/maintenance",
 }
 
-// maintenanceAllowedPaths are exact matches that should remain reachable
-// (e.g. assets that would be served under the maintenance screen).
 var maintenanceAllowedPaths = map[string]bool{
 	"/manifest.json":    true,
 	"/site.webmanifest": true,
 }
 
-// MaintenanceMode blocks the whole dashboard in maintenance mode: public
-// pages serve a built-in HTML maintenance screen and API callers receive a
-// 503 JSON body. The administrator is identified the same way as everywhere
-// else in the codebase (dashboard JWT or PAT with an admin role); admins
-// always keep full access so they can flip the toggle back off.
+// isExternalRelayAPIPath reports whether the path is an AI relay / API-key
+// endpoint that must ALWAYS be rejected during maintenance mode.
+func isExternalRelayAPIPath(path string) bool {
+	return strings.HasPrefix(path, "/v1/") ||
+		path == "/v1" ||
+		strings.HasPrefix(path, "/v1beta/") ||
+		strings.HasPrefix(path, "/mj/") ||
+		strings.HasPrefix(path, "/suno/") ||
+		strings.HasPrefix(path, "/kling/") ||
+		strings.HasPrefix(path, "/aepi/") ||
+		strings.HasPrefix(path, "/jimeng/") ||
+		strings.HasPrefix(path, "/dashboard/billing/")
+}
+
+// MaintenanceMode enforces site-wide maintenance:
+//   - All external API / relay requests are always rejected with HTTP 503 and
+//     the maintenance message.
+//   - Regular users and unauthenticated visitors receive a 503 JSON error for
+//     API paths or the styled multi-language maintenance screen for web pages.
+//   - Administrators who signed in within the last 15 minutes keep full
+//     dashboard access (including `/` on refresh); after 15 minutes they are
+//     returned to the maintenance screen and must sign in again.
 func MaintenanceMode() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		s := operation_setting.GetMaintenanceModeSetting()
@@ -64,33 +77,32 @@ func MaintenanceMode() gin.HandlerFunc {
 			return
 		}
 
-		message := s.Message
+		message := strings.TrimSpace(s.Message)
 		if message == "" {
 			message = "We'll be back shortly. The installation is undergoing scheduled maintenance."
 		}
 
 		path := c.Request.URL.Path
 
-		// If visitor explicitly navigates to root `/`, ALWAYS render the maintenance page!
-		// Even for admins, so an admin can see the maintenance page without random SPA re-hydration,
-		// header flashes, or 503 toast errors.
-		if path == "/" || path == "" {
-			c.Abort()
+		// External API / relay endpoints are always blocked during maintenance mode.
+		if isExternalRelayAPIPath(path) {
 			c.Header("Retry-After", "300")
-			c.Header("Content-Type", "text/html; charset=utf-8")
-			c.String(http.StatusServiceUnavailable, renderMaintenancePage(message, s.ETA))
+			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{
+				"success": false,
+				"code":    "maintenance_mode",
+				"message": message,
+				"error": gin.H{
+					"code":    "maintenance_mode",
+					"message": message,
+					"type":    "maintenance",
+				},
+			})
 			return
 		}
 
-		// Administrators bypass the block, either with the Authorization
-		// header (the SPA keeps the JWT in memory) or with the refresh
-		// cookie (the SPA is re-hydrated by the refresh endpoint).
-		user, _, _, err := classifyDashboardCredential(c)
-		if err == nil && user != nil && user.Role >= common.RoleAdminUser {
-			c.Next()
-			return
-		}
-		if maintenanceAdminFromCookie(c) {
+		// Administrators with a fresh login session (<= 15 minutes old) bypass
+		// maintenance mode on all dashboard/web routes including `/`.
+		if hasFreshAdminMaintenanceBypass(c) {
 			c.Next()
 			return
 		}
@@ -112,8 +124,10 @@ func MaintenanceMode() gin.HandlerFunc {
 		}
 
 		if wantsJSON(c) {
+			c.Header("Retry-After", "300")
 			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{
 				"success": false,
+				"code":    "maintenance_mode",
 				"message": message,
 				"error": gin.H{
 					"code":    "maintenance_mode",
@@ -127,15 +141,37 @@ func MaintenanceMode() gin.HandlerFunc {
 		c.Abort()
 		c.Header("Retry-After", "300")
 		c.Header("Content-Type", "text/html; charset=utf-8")
-		c.String(http.StatusServiceUnavailable, renderMaintenancePage(message, s.ETA))
+		c.String(http.StatusServiceUnavailable, renderMaintenancePage(c, message, s.ETA))
 	}
 }
 
-// maintenanceAdminFromCookie maps the refresh cookie to a user row and
-// reports whether it belongs to an administrator. Anything that fails to
-// resolve - missing cookie, stale session, malformed payload, non-admin -
-// returns false so the visitor sees the maintenance screen.
-func maintenanceAdminFromCookie(c *gin.Context) bool {
+func isAdminSessionWithinMaintenanceWindow(session *model.UserSession, now int64) bool {
+	if session == nil || session.Status != model.UserSessionStatusActive || session.ExpiresAt <= now {
+		return false
+	}
+	if session.CreatedAt <= 0 {
+		return false
+	}
+	return now-session.CreatedAt < maintenanceAdminBypassWindowSeconds
+}
+
+func hasFreshAdminMaintenanceBypass(c *gin.Context) bool {
+	now := time.Now().Unix()
+
+	// 1. Check Bearer JWT / dashboard credential first.
+	user, identity, kind, err := classifyDashboardCredential(c)
+	if err == nil && user != nil && user.Role >= common.RoleAdminUser {
+		if kind == dashboardCredentialPAT {
+			return true
+		}
+		if identity.SessionID != "" {
+			if session, sErr := model.GetUserSessionCached(identity.SessionID); sErr == nil && isAdminSessionWithinMaintenanceWindow(session, now) {
+				return true
+			}
+		}
+	}
+
+	// 2. Check HttpOnly refresh cookie (used on full page loads / refreshes).
 	raw, err := c.Cookie(service.RefreshCookieName)
 	if err != nil || raw == "" {
 		return false
@@ -145,25 +181,18 @@ func maintenanceAdminFromCookie(c *gin.Context) bool {
 		return false
 	}
 	session, err := model.GetUserSessionCached(sid)
-	if err != nil || session == nil {
+	if err != nil || !isAdminSessionWithinMaintenanceWindow(session, now) {
 		return false
 	}
-	now := time.Now().Unix()
-	if session.ExpiresAt <= now || session.Status != model.UserSessionStatusActive {
+	cookieUser, err := model.GetUserById(session.UserID, false)
+	if err != nil || cookieUser == nil {
 		return false
 	}
-	user, err := model.GetUserById(session.UserID, false)
-	if err != nil || user == nil {
-		return false
-	}
-	return user.Role >= common.RoleAdminUser
+	return cookieUser.Role >= common.RoleAdminUser
 }
 
-// isMaintenanceAsset reports whether a static asset file exists under the
-// site's root directory: the maintenance screen itself fetches a few of
-// these (logo, favicon, webmanifest, fonts).
 func isMaintenanceAsset(path string) bool {
-	matched, err := regexp.MatchString(`^(/static/.+|/assets/.+|/fonts/.+|/img/.+|/images/.+|/files/.+)$`, strings.ToLower(path))
+	matched, err := regexp.MatchString(`^(/static/.+|/assets/.+|/fonts/.+|/img/.+|/images/.+|/files/.+|/uploads/.+)$`, strings.ToLower(path))
 	if err != nil {
 		return false
 	}
@@ -171,26 +200,56 @@ func isMaintenanceAsset(path string) bool {
 }
 
 func wantsJSON(c *gin.Context) bool {
-	if strings.Contains(c.Request.URL.Path, "/api/") || strings.HasPrefix(c.Request.URL.Path, "/v1") {
+	p := c.Request.URL.Path
+	if strings.HasPrefix(p, "/api/") || p == "/api" || isExternalRelayAPIPath(p) {
 		return true
 	}
 	accept := c.GetHeader("Accept")
 	return strings.Contains(accept, "application/json") && !strings.Contains(accept, "text/html")
 }
 
-// renderMaintenancePage emits a clean, self-contained maintenance screen
-// styled identically to the application's clean dashboard theme (zero AI slop,
-// exact button radius, borders, font weights and colors).
-func renderMaintenancePage(message string, eta int64) string {
-	etaBlock := ""
-	etaSeconds := int64(0)
-	if eta > 0 {
-		etaSeconds = eta
-		etaBlock = `<div class="eta" id="eta-box">
-        <div class="eta-value" id="eta-value">--:--:--</div>
-        <div class="eta-label">Tahmini Tamamlanma: <span id="eta-date"></span></div>
-      </div>`
+func detectMaintenanceLang(c *gin.Context) string {
+	if c != nil {
+		if lang := strings.TrimSpace(c.Query("lang")); lang != "" {
+			return normalizeMaintenanceLang(lang)
+		}
+		if cookie, err := c.Cookie("i18nextLng"); err == nil && strings.TrimSpace(cookie) != "" {
+			return normalizeMaintenanceLang(cookie)
+		}
+		if al := strings.TrimSpace(c.GetHeader("Accept-Language")); al != "" {
+			parts := strings.Split(al, ",")
+			if len(parts) > 0 {
+				return normalizeMaintenanceLang(strings.Split(parts[0], ";")[0])
+			}
+		}
 	}
+	return "en"
+}
+
+func normalizeMaintenanceLang(raw string) string {
+	lower := strings.ToLower(strings.TrimSpace(raw))
+	switch {
+	case strings.HasPrefix(lower, "tr"):
+		return "tr"
+	case strings.HasPrefix(lower, "zh-tw"), strings.HasPrefix(lower, "zh-hk"), strings.HasPrefix(lower, "zh-hant"):
+		return "zh-TW"
+	case strings.HasPrefix(lower, "zh"):
+		return "zh"
+	case strings.HasPrefix(lower, "fr"):
+		return "fr"
+	case strings.HasPrefix(lower, "ja"):
+		return "ja"
+	case strings.HasPrefix(lower, "ru"):
+		return "ru"
+	case strings.HasPrefix(lower, "vi"):
+		return "vi"
+	default:
+		return "en"
+	}
+}
+
+func renderMaintenancePage(c *gin.Context, message string, eta int64) string {
+	initialLang := detectMaintenanceLang(c)
 
 	siteName := strings.TrimSpace(common.OptionMap["SystemName"])
 	if siteName == "" {
@@ -205,266 +264,328 @@ func renderMaintenancePage(message string, eta int64) string {
 		logoDark = logoLight
 	}
 
-	logoHeight := 40
+	logoHeight := 36
 	if hStr := strings.TrimSpace(common.OptionMap["HeaderLogoHeight"]); hStr != "" {
-		if h, err := strconv.Atoi(hStr); err == nil && h >= 10 && h <= 200 {
+		if h, err := strconv.Atoi(hStr); err == nil && h >= 16 && h <= 120 {
 			logoHeight = h
 		}
 	}
 
 	logoTag := ""
 	if logoLight != "" && logoDark != "" {
-		if logoLight == logoDark {
-			logoTag = `<img class="logo" src="` + htmlEscape(logoLight) + `" alt="` + htmlEscape(siteName) + `" onerror="this.style.display='none'">`
-		} else {
-			logoTag = `<picture class="logo-picture">
-        <source media="(prefers-color-scheme: light)" srcset="` + htmlEscape(logoLight) + `">
-        <img class="logo" src="` + htmlEscape(logoDark) + `" alt="` + htmlEscape(siteName) + `" onerror="this.style.display='none'">
-      </picture>`
-		}
+		logoTag = `<img id="brand-logo" class="logo" data-light="` + htmlEscape(logoLight) + `" data-dark="` + htmlEscape(logoDark) + `" src="` + htmlEscape(logoLight) + `" alt="` + htmlEscape(siteName) + `" onerror="this.style.display='none'">`
 	}
 
 	hideSiteName := common.HideHeaderSiteName || common.OptionMap["HideHeaderSiteName"] == "true" || common.OptionMap["HideHeaderSiteName"] == "1"
 	siteNameTag := ""
 	if !hideSiteName || logoTag == "" {
-		siteNameTag = `<div class="brand-name">` + htmlEscape(siteName) + `</div>`
+		siteNameTag = `<span class="brand-name">` + htmlEscape(siteName) + `</span>`
 	}
 
-	page := `<!DOCTYPE html>
-<html lang="tr">
+	etaBlock := ""
+	if eta > 0 {
+		etaBlock = `<div class="eta-card" id="eta-box">
+        <div class="eta-value" id="eta-value">--:--:--</div>
+        <div class="eta-label"><span id="t-eta-label">Estimated completion</span>: <span id="eta-date"></span></div>
+      </div>`
+	}
+
+	return `<!DOCTYPE html>
+<html lang="` + htmlEscape(initialLang) + `">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
-<title>` + htmlEscape(siteName) + ` - Bakım Modu</title>
+<title>` + htmlEscape(siteName) + `</title>
 <style>
 :root {
+  --bg: #ffffff;
+  --muted-bg: #f4f4f5;
+  --card: #ffffff;
+  --border: #e4e4e7;
+  --text: #09090b;
+  --text-muted: #71717a;
+  --primary: #18181b;
+  --primary-fg: #fafafa;
+  --primary-hover: #27272a;
+  --accent-bg: #f4f4f5;
+  --accent-text: #18181b;
+  --ring: #a1a1aa;
+}
+html.dark {
   --bg: #09090b;
-  --card: #18181b;
-  --card-border: #27272a;
-  --text: #f4f4f5;
+  --muted-bg: #18181b;
+  --card: #09090b;
+  --border: #27272a;
+  --text: #fafafa;
   --text-muted: #a1a1aa;
-  --primary: #2563eb;
-  --primary-hover: #1d4ed8;
-  --primary-foreground: #ffffff;
-  --badge-bg: rgba(37, 99, 235, 0.1);
-  --badge-border: rgba(37, 99, 235, 0.25);
-  --badge-text: #60a5fa;
-  --eta-bg: #111114;
+  --primary: #fafafa;
+  --primary-fg: #18181b;
+  --primary-hover: #e4e4e7;
+  --accent-bg: #18181b;
+  --accent-text: #fafafa;
+  --ring: #52525b;
 }
-@media (prefers-color-scheme: light) {
-  :root {
-    --bg: #f8fafc;
-    --card: #ffffff;
-    --card-border: #e2e8f0;
-    --text: #0f172a;
-    --text-muted: #64748b;
-    --primary: #2563eb;
-    --primary-hover: #1d4ed8;
-    --primary-foreground: #ffffff;
-    --badge-bg: #eff6ff;
-    --badge-border: #bfdbfe;
-    --badge-text: #2563eb;
-    --eta-bg: #f1f5f9;
-  }
-}
-* { box-sizing: border-box; }
-html, body {
-  height: 100%;
-  margin: 0;
-  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  background-color: var(--bg);
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  min-height: 100vh;
+  background: var(--bg);
   color: var(--text);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 16px;
-  -webkit-font-smoothing: antialiased;
-}
-.card {
-  width: 100%;
-  max-width: 440px;
-  background-color: var(--card);
-  border: 1px solid var(--card-border);
-  border-radius: 16px;
-  padding: 36px 32px;
-  text-align: center;
-  box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.15), 0 8px 10px -6px rgba(0, 0, 0, 0.1);
-}
-.brand {
+  font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 24px;
+  -webkit-font-smoothing: antialiased;
 }
-.logo-picture {
-  display: block;
+.topbar {
+  width: 100%;
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 20px 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  text-decoration: none;
+  color: var(--text);
 }
 .logo {
   height: ` + strconv.Itoa(logoHeight) + `px;
-  max-width: 220px;
+  width: auto;
   object-fit: contain;
-  display: block;
 }
 .brand-name {
-  font-size: 1.125rem;
+  font-size: 16px;
   font-weight: 600;
-  letter-spacing: -0.015em;
+  letter-spacing: -0.01em;
+}
+.controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.lang-select {
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--card);
   color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  outline: none;
+}
+.lang-select:focus {
+  border-color: var(--ring);
+}
+main {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+.card {
+  width: 100%;
+  max-width: 480px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 32px 28px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  text-align: center;
 }
 .badge {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   padding: 4px 12px;
-  font-size: 0.75rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--muted-bg);
+  color: var(--text-muted);
+  font-size: 12px;
   font-weight: 500;
-  border-radius: 9999px;
-  background-color: var(--badge-bg);
-  border: 1px solid var(--badge-border);
-  color: var(--badge-text);
-  margin-bottom: 16px;
+  margin-bottom: 18px;
 }
-.badge .dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background-color: #3b82f6;
-  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.25);
+.dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #f59e0b;
 }
 h1 {
-  font-size: 1.25rem;
+  font-size: 22px;
   font-weight: 600;
-  margin: 0 0 8px;
   letter-spacing: -0.02em;
-  color: var(--text);
+  margin-bottom: 10px;
 }
-.msg {
+.desc {
+  font-size: 14px;
+  line-height: 1.6;
   color: var(--text-muted);
-  font-size: 0.875rem;
-  line-height: 1.5;
-  margin: 0 0 20px;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
-.eta {
-  background: var(--eta-bg);
-  border: 1px solid var(--card-border);
-  border-radius: 12px;
-  padding: 14px;
-  margin: 0 0 20px;
+.eta-card {
+  margin-top: 22px;
+  padding: 16px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--muted-bg);
 }
 .eta-value {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 1.25rem;
-  font-weight: 600;
-  color: #3b82f6;
-  margin-bottom: 4px;
+  font-size: 26px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
 }
 .eta-label {
-  font-size: 0.75rem;
+  margin-top: 6px;
+  font-size: 12px;
   color: var(--text-muted);
 }
-.divider {
-  height: 1px;
-  background-color: var(--card-border);
-  margin: 20px 0;
+.actions {
+  margin-top: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
 }
-.hint {
-  font-size: 0.8125rem;
-  color: var(--text-muted);
-  margin: 0 0 12px;
-}
-.admin-link {
+.btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  width: 100%;
-  padding: 10px 16px;
-  border-radius: 10px;
-  background-color: var(--primary);
-  color: var(--primary-foreground);
-  font-size: 0.875rem;
+  height: 38px;
+  padding: 0 16px;
+  border-radius: 8px;
+  font-size: 13px;
   font-weight: 500;
   text-decoration: none;
-  transition: background-color 0.15s ease, opacity 0.15s ease;
+  cursor: pointer;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--text);
+  transition: opacity 0.15s ease, background 0.15s ease;
 }
-.admin-link:hover {
-  background-color: var(--primary-hover);
+.btn:hover { background: var(--muted-bg); }
+.btn-primary {
+  background: var(--primary);
+  color: var(--primary-fg);
+  border-color: var(--primary);
 }
-.admin-link svg {
-  width: 15px;
-  height: 15px;
+.btn-primary:hover {
+  background: var(--primary-hover);
 }
-.foot {
-  margin-top: 18px;
-  font-size: 0.75rem;
+.footer-note {
+  margin-top: 20px;
+  font-size: 12px;
   color: var(--text-muted);
-}
-@media (max-width: 480px) {
-  .card {
-    padding: 24px 20px;
-    border-radius: 14px;
-  }
 }
 </style>
 </head>
 <body>
-<main class="card" role="main">
-  <div class="brand">
-    ` + logoTag + `
-    ` + siteNameTag + `
-  </div>
-  <div class="badge"><span class="dot"></span>Bakım Çalışması</div>
-  <h1>Kısa süreliğine bakımdayız</h1>
-  <p class="msg">` + htmlEscape(message) + `</p>
-  ` + etaBlock + `
-  <div class="divider"></div>
-  <p class="hint">Yönetici paneline erişmek için giriş yapın.</p>
-  <a class="admin-link" href="/sign-in" aria-label="Admin girişi">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
-      <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
-    </svg>
-    Admin Girişi
-  </a>
-  <div class="foot">503 - Service Unavailable</div>
-</main>
+  <header class="topbar">
+    <div class="brand">` + logoTag + siteNameTag + `</div>
+    <div class="controls">
+      <select id="lang-select" class="lang-select" aria-label="Language">
+        <option value="en">English</option>
+        <option value="tr">Türkçe</option>
+        <option value="zh">简体中文</option>
+        <option value="zh-TW">繁體中文</option>
+        <option value="fr">Français</option>
+        <option value="ja">日本語</option>
+        <option value="ru">Русский</option>
+        <option value="vi">Tiếng Việt</option>
+      </select>
+    </div>
+  </header>
+  <main>
+    <section class="card">
+      <div class="badge"><span class="dot"></span><span id="t-badge">Scheduled Maintenance</span></div>
+      <h1 id="t-title">System under maintenance</h1>
+      <p class="desc" id="t-message">` + htmlEscape(message) + `</p>
+      ` + etaBlock + `
+      <div class="actions">
+        <button type="button" class="btn btn-primary" id="t-refresh" onclick="window.location.reload()">Refresh Page</button>
+        <a href="/sign-in" class="btn" id="t-admin">Admin Sign In</a>
+      </div>
+      <p class="footer-note" id="t-footer">API requests are temporarily paused during maintenance.</p>
+    </section>
+  </main>
 <script>
-(function () {
-  var END = ` + strconv.FormatInt(etaSeconds, 10) + `;
-  if (!END || END <= 0) {
-    var etaBox = document.getElementById('eta-box');
-    if (etaBox) etaBox.style.display = 'none';
-    return;
+(function(){
+  var theme = null;
+  try { theme = localStorage.getItem('vite-ui-theme') || localStorage.getItem('theme'); } catch(e) {}
+  var isDark = theme === 'dark' || (theme !== 'light' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  if (isDark) document.documentElement.classList.add('dark');
+  var logo = document.getElementById('brand-logo');
+  if (logo) {
+    logo.src = isDark ? (logo.getAttribute('data-dark') || logo.getAttribute('data-light')) : (logo.getAttribute('data-light') || logo.getAttribute('data-dark'));
   }
-  var end = END * 1000;
-  var etaDate = document.getElementById('eta-date');
-  var valueEl = document.getElementById('eta-value');
-  if (etaDate) {
-    etaDate.textContent = new Date(end).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+
+  var dict = {
+    en: { badge: 'Scheduled Maintenance', title: 'System under maintenance', refresh: 'Refresh Page', admin: 'Admin Sign In', eta: 'Estimated completion', footer: 'API requests are temporarily paused during maintenance.' },
+    tr: { badge: 'Planlı Bakım', title: 'Sistem bakımda', refresh: 'Sayfayı Yenile', admin: 'Yönetici Girişi', eta: 'Tahmini tamamlanma', footer: 'Bakım süresince tüm API istekleri geçici olarak durdurulmuştur.' },
+    zh: { badge: '计划维护中', title: '系统正在维护', refresh: '刷新页面', admin: '管理员登录', eta: '预计完成时间', footer: '维护期间所有 API 请求已暂时停止。' },
+    'zh-TW': { badge: '排程維護中', title: '系統維護中', refresh: '重新整理', admin: '管理員登入', eta: '預計完成時間', footer: '維護期間所有 API 請求已暫時停止。' },
+    fr: { badge: 'Maintenance planifiée', title: 'Système en maintenance', refresh: 'Actualiser', admin: 'Connexion admin', eta: 'Fin estimée', footer: 'Les requêtes API sont temporairement suspendues pendant la maintenance.' },
+    ja: { badge: '定期メンテナンス', title: 'メンテナンス中です', refresh: '再読み込み', admin: '管理者ログイン', eta: '完了予定時刻', footer: 'メンテナンス中はすべての API リクエストが一時停止されます。' },
+    ru: { badge: 'Плановое обслуживание', title: 'Технические работы', refresh: 'Обновить', admin: 'Вход для админа', eta: 'Ожидаемое завершение', footer: 'Во время обслуживания все API-запросы временно приостановлены.' },
+    vi: { badge: 'Bảo trì định kỳ', title: 'Hệ thống đang bảo trì', refresh: 'Tải lại trang', admin: 'Đăng nhập quản trị', eta: 'Dự kiến hoàn tất', footer: 'Tất cả yêu cầu API tạm dừng trong thời gian bảo trì.' }
+  };
+
+  var sel = document.getElementById('lang-select');
+  var storedLang = '';
+  try { storedLang = localStorage.getItem('i18nextLng') || ''; } catch(e) {}
+  var lang = '` + htmlEscape(initialLang) + `';
+  if (storedLang && dict[storedLang]) lang = storedLang;
+  else if (storedLang && dict[storedLang.split('-')[0]]) lang = storedLang.split('-')[0];
+
+  function applyLang(code) {
+    var t = dict[code] || dict.en;
+    document.documentElement.lang = code;
+    document.getElementById('t-badge').textContent = t.badge;
+    document.getElementById('t-title').textContent = t.title;
+    document.getElementById('t-refresh').textContent = t.refresh;
+    document.getElementById('t-admin').textContent = t.admin;
+    document.getElementById('t-footer').textContent = t.footer;
+    var etaEl = document.getElementById('t-eta-label');
+    if (etaEl) etaEl.textContent = t.eta;
+    if (sel) sel.value = code;
+    try { localStorage.setItem('i18nextLng', code); } catch(e) {}
+    document.cookie = 'i18nextLng=' + encodeURIComponent(code) + '; path=/; max-age=31536000; SameSite=Lax';
   }
-  function tick() {
-    var left = Math.max(0, end - Date.now());
-    if (left === 0) {
-      if (valueEl) valueEl.textContent = '00:00:00';
-      return;
+  applyLang(lang);
+  if (sel) {
+    sel.addEventListener('change', function() { applyLang(sel.value); });
+  }
+
+  var etaTs = ` + strconv.FormatInt(eta, 10) + `;
+  if (etaTs > 0) {
+    var dateEl = document.getElementById('eta-date');
+    var valEl = document.getElementById('eta-value');
+    if (dateEl) dateEl.textContent = new Date(etaTs * 1000).toLocaleString();
+    function tick() {
+      var diff = Math.max(0, etaTs - Math.floor(Date.now() / 1000));
+      var h = String(Math.floor(diff / 3600)).padStart(2, '0');
+      var m = String(Math.floor((diff % 3600) / 60)).padStart(2, '0');
+      var s = String(diff % 60).padStart(2, '0');
+      if (valEl) valEl.textContent = h + ':' + m + ':' + s;
     }
-    var s = Math.floor(left / 1000);
-    var h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
-    if (valueEl) {
-      valueEl.textContent = (h > 0 ? (h < 10 ? '0' + h : String(h)) + ':' : '') +
-        String(m).padStart(2, '0') + ':' + String(sec).padStart(2, '0');
-    }
+    tick();
+    setInterval(tick, 1000);
   }
-  tick();
-  setInterval(tick, 1000);
 })();
 </script>
 </body>
 </html>`
-
-	return page
 }
 
 func htmlEscape(s string) string {
@@ -472,7 +593,7 @@ func htmlEscape(s string) string {
 		"&", "&amp;",
 		"<", "&lt;",
 		">", "&gt;",
-		"\"", "&quot;",
+		`"`, "&quot;",
 		"'", "&#39;",
 	)
 	return r.Replace(s)

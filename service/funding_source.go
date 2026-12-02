@@ -24,6 +24,16 @@ type FundingSource interface {
 	Refund() error
 }
 
+// FreeInternalFunding is a zero-cost funding source used exclusively by
+// authenticated in-process system flows such as Live Support AI replies so
+// neither guests nor logged-in users are ever charged.
+type FreeInternalFunding struct{}
+
+func (FreeInternalFunding) Source() string      { return "internal_free" }
+func (FreeInternalFunding) PreConsume(int) error { return nil }
+func (FreeInternalFunding) Settle(int) error     { return nil }
+func (FreeInternalFunding) Refund() error        { return nil }
+
 // ---------------------------------------------------------------------------
 // WalletFunding - 钱包资金来源实现
 // ---------------------------------------------------------------------------

@@ -33,7 +33,6 @@ import {
   Gift,
   Globe,
   Headphones,
-  KeyRound,
   Link2,
   Mail,
   MonitorSmartphone,
@@ -640,11 +639,9 @@ export function UserDetail() {
           <div className='overflow-x-auto pb-1'>
             <TabsList className='bg-muted/70 h-10 w-max min-w-full justify-start gap-1 rounded-xl p-1 sm:w-auto sm:min-w-0'>
               <TabsTrigger value='overview' className='gap-1.5 px-3'>
-                <UserCircle2 className='size-4 text-sky-500' />
                 {t('Overview')}
               </TabsTrigger>
               <TabsTrigger value='usage' className='gap-1.5 px-3'>
-                <KeyRound className='size-4 text-emerald-500' />
                 {t('Usage Logs & API Keys')}
                 {data.recent_logs_total > 0 && (
                   <Badge variant='secondary' className='px-1.5 py-0 text-[10px]'>
@@ -653,7 +650,6 @@ export function UserDetail() {
                 )}
               </TabsTrigger>
               <TabsTrigger value='security' className='gap-1.5 px-3'>
-                <ShieldCheck className='size-4 text-indigo-500' />
                 {t('Security & Sessions')}
                 {data.active_sessions_count > 0 && (
                   <Badge variant='secondary' className='px-1.5 py-0 text-[10px]'>
@@ -662,7 +658,6 @@ export function UserDetail() {
                 )}
               </TabsTrigger>
               <TabsTrigger value='subscriptions' className='gap-1.5 px-3'>
-                <CreditCard className='size-4 text-violet-500' />
                 {t('Subscriptions & Models')}
                 {data.subscriptions.length + fineTuningJobs.length > 0 && (
                   <Badge variant='secondary' className='px-1.5 py-0 text-[10px]'>
@@ -672,7 +667,6 @@ export function UserDetail() {
               </TabsTrigger>
               {canModerate && (
                 <TabsTrigger value='moderation' className='gap-1.5 px-3'>
-                  <AlertTriangle className='size-4 text-amber-500' />
                   {t('Moderation & Warnings')}
                   {warningCount > 0 && (
                     <Badge

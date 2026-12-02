@@ -9831,5 +9831,22 @@
     "Zhipu V4": "Zhipu V4",
     "ZIP archive": "Archive ZIP",
     "Zoom": "Zoom"
-  }
+  },
+  "Enable Live Support System": "Activer le système de support en direct",
+  "Enable or disable the live support system across the floating widget, support tickets page, and API.": "Activez ou désactivez le système de support en direct sur le widget flottant, la page des tickets et l’API.",
+  "Please enter a valid email address or phone number": "Veuillez saisir une adresse e-mail ou un numéro de téléphone valide",
+  "Active web or script content is not permitted in support attachments": "Le contenu web actif ou les scripts ne sont pas autorisés dans les pièces jointes du support",
+  "Daily email verification limit reached for this IP address (max 20 per day). Please try again tomorrow.": "Limite quotidienne de vérification par e-mail atteinte pour cette adresse IP (max 20 par jour). Veuillez réessayer demain.",
+  "Too many verification requests, please wait before trying again.": "Trop de demandes de vérification, veuillez patienter avant de réessayer.",
+  "Tag language": "Langue du tag",
+  "Single-file repos only": "Dépôts à fichier unique uniquement",
+  "Min GB": "Min Go",
+  "Max GB": "Max Go",
+  "From": "Du",
+  "To": "Au",
+  "Try another repository or adjust the size and date filters.": "Essayez un autre dépôt ou ajustez les filtres de taille et de date.",
+  "Customer rating": "Évaluation client",
+  "This support ticket has been closed.": "Ce ticket de support a été fermé.",
+  "Thank you for your feedback!": "Merci pour votre avis !",
+  "Rate your support experience (optional)": "Évaluez votre expérience de support (facultatif)"
 }

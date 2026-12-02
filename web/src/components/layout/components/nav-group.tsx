@@ -126,7 +126,7 @@ export function NavBadge({
       : children
   return (
     <span
-      className='ms-auto inline-flex shrink-0 items-center rounded-md border px-1.5 py-0.5 text-[10px] leading-none font-semibold tracking-tight'
+      className='ms-auto inline-flex shrink-0 items-center rounded-md border px-2 py-0.5 text-[11px] leading-tight font-semibold tracking-tight'
       style={{
         backgroundColor: `${safeColor}1a`,
         borderColor: `${safeColor}4d`,

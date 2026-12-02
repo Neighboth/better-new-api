@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -391,9 +392,21 @@ func GetHomePageContentRaw(c *gin.Context) {
 	c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(content))
 }
 
+var strictSafeEmailRe = regexp.MustCompile(`^[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,63}$`)
+
+func isSafeEmailAddress(email string) bool {
+	if len(email) == 0 || len(email) > 254 {
+		return false
+	}
+	if strings.ContainsAny(email, "<>\"'`;()\\ \t\r\n") {
+		return false
+	}
+	return strictSafeEmailRe.MatchString(email)
+}
+
 func SendEmailVerification(c *gin.Context) {
 	email := model.NormalizeEmail(c.Query("email"))
-	if err := common.Validate.Var(email, "required,email"); err != nil {
+	if !isSafeEmailAddress(email) || common.Validate.Var(email, "required,email") != nil {
 		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
 		return
 	}

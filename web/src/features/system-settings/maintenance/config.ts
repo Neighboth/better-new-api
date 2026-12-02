@@ -267,7 +267,19 @@ export function serializeSidebarModulesAdmin(
   return JSON.stringify(config)
 }
 
-export type SidebarModuleTagsConfig = Record<string, string>
+export type SidebarModuleTagValue = string | Record<string, string>
+export type SidebarModuleTagsConfig = Record<string, SidebarModuleTagValue>
+
+export const SIDEBAR_TAG_LANGUAGES = [
+  { code: 'en', label: 'English' },
+  { code: 'tr', label: 'Türkçe' },
+  { code: 'zh', label: '简体中文' },
+  { code: 'zh-TW', label: '繁體中文' },
+  { code: 'fr', label: 'Français' },
+  { code: 'ja', label: '日本語' },
+  { code: 'ru', label: 'Русский' },
+  { code: 'vi', label: 'Tiếng Việt' },
+] as const
 
 export const DEFAULT_SIDEBAR_TAG_COLOR = '#3b82f6'
 
@@ -295,6 +307,78 @@ export function normalizeSidebarTagColor(
   return DEFAULT_SIDEBAR_TAG_COLOR
 }
 
+export function normalizeSidebarTagLang(lang: string | null | undefined): string {
+  const raw = (lang ?? 'en').trim()
+  if (!raw) return 'en'
+  const lower = raw.toLowerCase()
+  if (lower === 'zh-tw' || lower === 'zh-hk' || lower === 'zh-hant') return 'zh-TW'
+  const base = lower.split('-')[0]
+  if (SIDEBAR_TAG_LANGUAGES.some((l) => l.code === base)) return base
+  return 'en'
+}
+
+export function resolveSidebarModuleTag(
+  tags: SidebarModuleTagsConfig,
+  moduleKey: string,
+  lang?: string
+): string {
+  const entry = tags[moduleKey]
+  if (!entry) return ''
+  if (typeof entry === 'string') return entry.trim()
+  const norm = normalizeSidebarTagLang(lang)
+  if (entry[norm]?.trim()) return entry[norm].trim()
+  if (entry.en?.trim()) return entry.en.trim()
+  for (const val of Object.values(entry)) {
+    if (val?.trim()) return val.trim()
+  }
+  return ''
+}
+
+export function getSidebarModuleTagForLang(
+  tags: SidebarModuleTagsConfig,
+  moduleKey: string,
+  lang: string
+): string {
+  const entry = tags[moduleKey]
+  if (!entry) return ''
+  const norm = normalizeSidebarTagLang(lang)
+  if (typeof entry === 'string') {
+    return norm === 'en' ? entry : ''
+  }
+  return entry[norm] ?? ''
+}
+
+export function setSidebarModuleTagForLang(
+  tags: SidebarModuleTagsConfig,
+  moduleKey: string,
+  lang: string,
+  value: string
+): SidebarModuleTagsConfig {
+  const norm = normalizeSidebarTagLang(lang)
+  const existing = tags[moduleKey]
+  const map: Record<string, string> =
+    typeof existing === 'string'
+      ? existing.trim()
+        ? { en: existing.trim() }
+        : {}
+      : existing && typeof existing === 'object'
+        ? { ...existing }
+        : {}
+  const trimmed = value.slice(0, 24)
+  if (trimmed.trim()) {
+    map[norm] = trimmed
+  } else {
+    delete map[norm]
+  }
+  const next: SidebarModuleTagsConfig = { ...tags }
+  if (Object.keys(map).length === 0) {
+    delete next[moduleKey]
+  } else {
+    next[moduleKey] = map
+  }
+  return next
+}
+
 export function parseSidebarModuleTags(
   value: string | null | undefined
 ): SidebarModuleTagsConfig {
@@ -306,10 +390,25 @@ export function parseSidebarModuleTags(
     }
     const result: SidebarModuleTagsConfig = {}
     Object.entries(parsed as Record<string, unknown>).forEach(([key, raw]) => {
-      if (typeof raw !== 'string') return
-      const trimmed = raw.trim().slice(0, 24)
-      if (trimmed) {
-        result[key] = trimmed
+      if (typeof raw === 'string') {
+        const trimmed = raw.trim().slice(0, 24)
+        if (trimmed) {
+          result[key] = trimmed
+        }
+        return
+      }
+      if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+        const langMap: Record<string, string> = {}
+        Object.entries(raw as Record<string, unknown>).forEach(([langKey, langVal]) => {
+          if (typeof langVal !== 'string') return
+          const trimmed = langVal.trim().slice(0, 24)
+          if (trimmed) {
+            langMap[langKey] = trimmed
+          }
+        })
+        if (Object.keys(langMap).length > 0) {
+          result[key] = langMap
+        }
       }
     })
     return result
@@ -325,9 +424,27 @@ export function serializeSidebarModuleTags(
   Object.keys(tags)
     .sort()
     .forEach((key) => {
-      const trimmed = (tags[key] ?? '').trim().slice(0, 24)
-      if (trimmed) {
-        cleaned[key] = trimmed
+      const entry = tags[key]
+      if (typeof entry === 'string') {
+        const trimmed = entry.trim().slice(0, 24)
+        if (trimmed) {
+          cleaned[key] = trimmed
+        }
+        return
+      }
+      if (entry && typeof entry === 'object') {
+        const langMap: Record<string, string> = {}
+        Object.keys(entry)
+          .sort()
+          .forEach((langKey) => {
+            const trimmed = (entry[langKey] ?? '').trim().slice(0, 24)
+            if (trimmed) {
+              langMap[langKey] = trimmed
+            }
+          })
+        if (Object.keys(langMap).length > 0) {
+          cleaned[key] = langMap
+        }
       }
     })
   if (Object.keys(cleaned).length === 0) return ''

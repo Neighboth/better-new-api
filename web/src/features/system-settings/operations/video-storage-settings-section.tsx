@@ -99,19 +99,19 @@ export function VideoStorageSettingsSection({
   const onSubmit = async (values: Values) => {
     setSavingAll(true)
     try {
+      // Save watermark FIRST before mutating storage options so React Query
+      // option refetch cannot overwrite unsaved watermark coordinates.
+      const watermarkSaved = await watermarkSaveRef.current?.()
+      if (watermarkSaved === false) {
+        toast.error(t('Failed to save video watermark settings'))
+        return
+      }
       await updateOptions.mutateAsync({
         'video_storage_setting.max_video_quota_bytes': Math.round(values.maxVideoQuotaGb * BYTES_PER_GB),
         'video_storage_setting.retention_days': values.retentionDays,
         'video_storage_setting.expiry_warn_days_before': values.expiryWarnDaysBefore,
         'video_storage_setting.max_video_asset_bytes': values.maxVideoAssetBytes,
       })
-      // One page-level Save persists both the storage limits and the watermark
-      // studio; the designer no longer has its own save button.
-      const watermarkSaved = await watermarkSaveRef.current?.()
-      if (watermarkSaved === false) {
-        toast.error(t('Failed to save video watermark settings'))
-        return
-      }
       form.reset(values)
       toast.success(t('Settings saved successfully'))
     } catch {

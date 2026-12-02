@@ -782,11 +782,47 @@ func (user *User) FinishInsert(inviterId int) {
 	user.finishInsert(inviterId)
 }
 
+// releaseSoftDeletedUsername renames any previously soft-deleted user rows
+// that still occupy the given username unique index so a deleted username can
+// be reused cleanly across SQLite, MySQL, and PostgreSQL.
+func releaseSoftDeletedUsername(tx *gorm.DB, username string) error {
+	trimmed := strings.TrimSpace(username)
+	if trimmed == "" {
+		return nil
+	}
+	var deletedUsers []User
+	if err := tx.Unscoped().
+		Select("id", "username").
+		Where("username = ? AND deleted_at IS NOT NULL", trimmed).
+		Find(&deletedUsers).Error; err != nil {
+		return err
+	}
+	now := time.Now().Unix()
+	for _, du := range deletedUsers {
+		archived := fmt.Sprintf("%s_del_%d_%d", du.Username, du.Id, now)
+		if len(archived) > 48 {
+			suffix := fmt.Sprintf("_d%d_%d", du.Id, now%100000)
+			keep := 48 - len(suffix)
+			if keep < 1 {
+				keep = 1
+			}
+			archived = du.Username[:keep] + suffix
+		}
+		if err := tx.Unscoped().Model(&User{}).Where("id = ?", du.Id).Update("username", archived).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // InsertWithTx inserts a new user within an existing transaction.
 // This is used for OAuth registration where user creation and binding need to be atomic.
 // Post-creation tasks (sidebar config, logs, inviter rewards) are handled after the transaction commits.
 func (user *User) InsertWithTx(tx *gorm.DB, inviterId int) error {
 	return withNormalizedEmailLock(tx, user.Email, func(tx *gorm.DB) error {
+		if err := releaseSoftDeletedUsername(tx, user.Username); err != nil {
+			return err
+		}
 		if err := user.prepareForInsert(tx); err != nil {
 			return err
 		}
@@ -1038,6 +1074,21 @@ func (user *User) Delete() error {
 		nextAuthVersion, err = IncrementUserAuthVersionWithTx(tx, user.Id)
 		if err != nil {
 			return err
+		}
+		var existing User
+		if err := tx.Select("id", "username").Where("id = ?", user.Id).First(&existing).Error; err == nil && existing.Username != "" {
+			archived := fmt.Sprintf("%s_del_%d_%d", existing.Username, user.Id, time.Now().Unix())
+			if len(archived) > 48 {
+				suffix := fmt.Sprintf("_d%d_%d", user.Id, time.Now().Unix()%100000)
+				keep := 48 - len(suffix)
+				if keep < 1 {
+					keep = 1
+				}
+				archived = existing.Username[:keep] + suffix
+			}
+			if err := tx.Model(&User{}).Where("id = ?", user.Id).Update("username", archived).Error; err != nil {
+				return err
+			}
 		}
 		return tx.Delete(user).Error
 	}); err != nil {

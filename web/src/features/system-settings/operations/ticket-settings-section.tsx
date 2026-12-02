@@ -179,9 +179,9 @@ export function TicketSettingsSection({
             render={({ field }) => (
               <SettingsSwitchItem>
                 <SettingsSwitchContent>
-                  <FormLabel>{t('Enable Live Chat Widget')}</FormLabel>
+                  <FormLabel>{t('Enable Live Support System')}</FormLabel>
                   <FormDescription>
-                    {t('Display a floating live support widget in the bottom-right corner for quick assistance.')}
+                    {t('Enable or disable the live support system across the floating widget, support tickets page, and API.')}
                   </FormDescription>
                 </SettingsSwitchContent>
                 <FormControl>

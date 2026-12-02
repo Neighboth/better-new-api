@@ -588,6 +588,7 @@ func SetApiRouter(router *gin.Engine) {
 			ticketPublicRoute.POST("/guest/:sessionKey/message", controller.AddGuestTicketMessage)
 			ticketPublicRoute.POST("/guest/:sessionKey/upload", controller.UploadGuestTicketMedia)
 			ticketPublicRoute.POST("/guest/:sessionKey/connect-human", controller.ConnectHumanGuest)
+			ticketPublicRoute.POST("/guest/:sessionKey/rate", controller.RateGuestTicket)
 			ticketPublicRoute.GET("/guest/:sessionKey/transcript", controller.DownloadGuestTicketTranscript)
 			ticketPublicRoute.POST("/:id/connect-human", middleware.TryUserAuth(), controller.ConnectHuman)
 		}
@@ -595,12 +596,13 @@ func SetApiRouter(router *gin.Engine) {
 		ticketRoute := apiRouter.Group("/ticket")
 		ticketRoute.Use(middleware.UserAuth())
 		{
-			ticketRoute.POST("", controller.CreateTicket)
-			ticketRoute.POST("/", controller.CreateTicket)
+			ticketRoute.POST("", middleware.CriticalRateLimit(), controller.CreateTicket)
+			ticketRoute.POST("/", middleware.CriticalRateLimit(), controller.CreateTicket)
 			ticketRoute.GET("/:id", controller.GetTicketDetail)
 			ticketRoute.POST("/:id/message", controller.AddTicketMessage)
 			ticketRoute.POST("/:id/upload", controller.UploadTicketMedia)
 			ticketRoute.PUT("/:id/close", controller.CloseTicket)
+			ticketRoute.POST("/:id/rate", controller.RateTicket)
 			ticketRoute.GET("/:id/transcript", controller.DownloadTicketTranscript)
 			ticketRoute.POST("/:id/claim", controller.ClaimTicket)
 		}

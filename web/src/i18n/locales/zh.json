@@ -9831,5 +9831,22 @@
     "Zhipu V4": "智谱 V4",
     "ZIP archive": "ZIP 压缩包",
     "Zoom": "缩放"
-  }
+  },
+  "Enable Live Support System": "启用实时客服系统",
+  "Enable or disable the live support system across the floating widget, support tickets page, and API.": "在悬浮组件、工单页面和 API 中全局启用或禁用实时客服系统。",
+  "Please enter a valid email address or phone number": "请输入有效的电子邮箱地址或手机号码",
+  "Active web or script content is not permitted in support attachments": "客服附件中不允许包含活动网页或脚本内容",
+  "Daily email verification limit reached for this IP address (max 20 per day). Please try again tomorrow.": "该 IP 地址今日的邮箱验证次数已达上限（每天最多 20 次），请明天再试。",
+  "Too many verification requests, please wait before trying again.": "验证请求过于频繁，请稍后再试。",
+  "Tag language": "标签语言",
+  "Single-file repos only": "仅显示单文件仓库",
+  "Min GB": "最小 GB",
+  "Max GB": "最大 GB",
+  "From": "开始日期",
+  "To": "结束日期",
+  "Try another repository or adjust the size and date filters.": "请尝试其他仓库或调整大小与日期筛选条件。",
+  "Customer rating": "客户评分",
+  "This support ticket has been closed.": "此客服工单已关闭。",
+  "Thank you for your feedback!": "感谢您的反馈！",
+  "Rate your support experience (optional)": "为本次客服体验评分（可选）"
 }

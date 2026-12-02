@@ -39,6 +39,46 @@ const (
 	siteStatsStaleTTL = 3 * time.Minute
 )
 
+var siteStatsWorkerOnce sync.Once
+
+// StartSiteStatsBackgroundWorker keeps the hourly rollup table up to date and
+// pre-warms the default admin statistics presets on startup so the first visit
+// to the Statistics page renders immediately with live current-hour numbers.
+func StartSiteStatsBackgroundWorker() {
+	siteStatsWorkerOnce.Do(func() {
+		go func() {
+			time.Sleep(3 * time.Second)
+			syncAndPrewarm := func() {
+				if err := model.SyncSiteStatsHourlyRollup(); err != nil {
+					common.SysError("site stats hourly rollup sync error: " + err.Error())
+				}
+				// Pre-warm common timezone offsets (UTC+3 / UTC+0) for default 30d view.
+				for _, tzOffsetMin := range []int{-180, 0} {
+					tzSec := int64(-tzOffsetMin) * 60
+					start, end := resolveSiteStatsRange("30d", 0, 0, tzOffsetMin)
+					granularity, bucketSize := resolveSiteStatsGranularity("", "30d", start, end)
+					filter := model.SiteStatsFilter{
+						StartTs:     start,
+						EndTs:       end,
+						TzOffsetSec: tzSec,
+					}
+					cacheKey := fmt.Sprintf("%p|%s|%s|%d||||0||requests|desc|20",
+						model.LOG_DB, "30d", granularity, tzOffsetMin)
+					_, _ = doSiteStatsSingleflight(cacheKey, func() (gin.H, error) {
+						return computeSiteStatisticsPayload("30d", granularity, bucketSize, tzOffsetMin, tzSec, start, end, filter, "requests", "desc", 20)
+					})
+				}
+			}
+			syncAndPrewarm()
+			ticker := time.NewTicker(60 * time.Second)
+			defer ticker.Stop()
+			for range ticker.C {
+				_ = model.SyncSiteStatsHourlyRollup()
+			}
+		}()
+	})
+}
+
 func getCachedSiteStats(key string) (payload gin.H, hit bool, needsRefresh bool) {
 	now := time.Now()
 	siteStatsCacheMu.RLock()
@@ -463,8 +503,8 @@ func computeSiteStatisticsPayload(
 	}
 
 	// Execute SQL GROUP BY aggregations directly inside the database with bounded
-	// concurrency (4 workers) so Go never streams millions of raw log rows into RAM.
-	sem := make(chan struct{}, 4)
+	// concurrency (8 workers) so Go never streams millions of raw log rows into RAM.
+	sem := make(chan struct{}, 8)
 	var wg sync.WaitGroup
 	run := func(fn func()) {
 		wg.Add(1)
@@ -485,16 +525,32 @@ func computeSiteStatisticsPayload(
 	run(func() { globalCounters, _ = model.GetSiteStatsGlobalCounters() })
 	run(func() { byogOnlineCount, _ = model.CountSiteStatsByogOnlineNodes(time.Now().Unix() - 180) })
 
-	// Log DB SQL GROUP BY aggregations (cross-DB compatible: SQLite, MySQL, PostgreSQL, ClickHouse)
+	// Log DB SQL GROUP BY aggregations (hybrid hourly rollup + live current-hour delta)
 	run(func() {
 		if granularity == "hour" || granularity == "day" {
+			if hybrid, ok, hErr := model.GetSiteStatsSeriesHybrid(filter, bucketSize); ok && hErr == nil {
+				seriesRows = hybrid
+				return
+			}
 			seriesRows, seriesErr = model.GetSiteStatsSeries(filter, bucketSize)
 		} else {
 			seriesPairs, seriesErr = model.GetSiteStatsDayUserPairs(filter)
 		}
 	})
-	run(func() { errorRows, _ = model.GetSiteStatsErrorSeries(filter, errorDiv) })
-	run(func() { hourRows, _ = model.GetSiteStatsHourOfDay(filter) })
+	run(func() {
+		if hybrid, ok, hErr := model.GetSiteStatsErrorsHybrid(filter, errorDiv); ok && hErr == nil {
+			errorRows = hybrid
+			return
+		}
+		errorRows, _ = model.GetSiteStatsErrorSeries(filter, errorDiv)
+	})
+	run(func() {
+		if hybrid, ok, hErr := model.GetSiteStatsHourOfDayHybrid(filter); ok && hErr == nil {
+			hourRows = hybrid
+			return
+		}
+		hourRows, _ = model.GetSiteStatsHourOfDay(filter)
+	})
 	if granularity != "day" {
 		run(func() { dayRows, _ = model.GetSiteStatsDayCounts(filter) })
 	}

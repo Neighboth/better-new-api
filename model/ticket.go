@@ -46,6 +46,7 @@ type Ticket struct {
 	IsClaimed       bool   `json:"is_claimed" gorm:"default:false;index"`
 	AssignedAdminId int    `json:"assigned_admin_id" gorm:"default:0;index"`
 	HumanConnected  bool   `json:"human_connected" gorm:"default:false;index"`
+	Rating          int    `json:"rating" gorm:"default:0"`
 	CreatedAt       int64  `json:"created_at" gorm:"bigint"`
 	UpdatedAt       int64  `json:"updated_at" gorm:"bigint"`
 
@@ -642,6 +643,16 @@ func CountTodayGuestLiveSupportTicketsByIP(clientIP string, dayStartUnix int64) 
 		Where("is_live_support = ? AND is_guest = ? AND client_ip = ? AND created_at >= ?", true, true, ip, dayStartUnix).
 		Count(&count).Error
 	return count, err
+}
+
+func UpdateTicketRating(ticketId int, rating int) error {
+	if rating < 1 || rating > 5 {
+		return errors.New("rating must be between 1 and 5")
+	}
+	return DB.Model(&Ticket{}).Where("id = ?", ticketId).Updates(map[string]any{
+		"rating":     rating,
+		"updated_at": time.Now().Unix(),
+	}).Error
 }
 
 func MigrateLegacyTicketStatus() {

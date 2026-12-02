@@ -448,8 +448,35 @@ func requestCarriesModelKey(c *gin.Context) bool {
 	return strings.TrimSpace(c.Query("key")) != ""
 }
 
+func isLoopbackRemoteAddr(remoteAddr string) bool {
+	host := remoteAddr
+	if h, _, err := net.SplitHostPort(remoteAddr); err == nil {
+		host = h
+	}
+	ip := net.ParseIP(strings.TrimSpace(host))
+	return ip != nil && ip.IsLoopback()
+}
+
 func TokenAuth() func(c *gin.Context) {
 	return func(c *gin.Context) {
+		if hdr := c.GetHeader(service.InternalLiveSupportHeader); hdr != "" &&
+			isLoopbackRemoteAddr(c.Request.RemoteAddr) &&
+			service.VerifyInternalLiveSupportHeader(hdr) {
+			c.Set("internal_free_relay", true)
+			c.Set("id", 1)
+			c.Set("username", "live-support-ai")
+			c.Set("role", common.RoleRootUser)
+			c.Set("token_id", 0)
+			c.Set("token_name", "live-support-ai")
+			c.Set("token_key", "")
+			c.Set("token_unlimited_quota", true)
+			c.Set(string(constant.ContextKeyTokenGroup), "default")
+			c.Set(string(constant.ContextKeyUserGroup), "default")
+			c.Set("user_group", "default")
+			c.Set("group", "default")
+			c.Next()
+			return
+		}
 		// 先检测是否为ws
 		if c.Request.Header.Get("Sec-WebSocket-Protocol") != "" {
 			// Sec-WebSocket-Protocol: realtime, openai-insecure-api-key.sk-xxx, openai-beta.realtime-v1

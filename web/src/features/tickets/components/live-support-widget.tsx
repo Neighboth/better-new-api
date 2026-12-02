@@ -26,6 +26,7 @@ import {
   Paperclip,
   PlusCircle,
   Send,
+  Star,
   X,
 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -53,6 +54,8 @@ import {
   getTicketConfig,
   getTicketDetail,
   getUserTickets,
+  rateGuestTicket,
+  rateTicket,
   uploadGuestTicketMedia,
   uploadTicketMedia,
 } from '../api'
@@ -148,6 +151,9 @@ export function LiveSupportWidget() {
   const [guestCaptchaToken, setGuestCaptchaToken] = useState('')
   const [guestCaptchaProvider, setGuestCaptchaProvider] = useState('')
   const [guestCaptchaReset, setGuestCaptchaReset] = useState(0)
+  const [csatHover, setCsatHover] = useState(0)
+  const [csatRating, setCsatRating] = useState(0)
+  const [csatSaving, setCsatSaving] = useState(false)
   const [optimisticUserMsgs, setOptimisticUserMsgs] = useState<
     Array<{ id: string; content: string; attachments?: string }>
   >([])
@@ -981,6 +987,66 @@ export function LiveSupportWidget() {
 
           {/* Footer Input Area with Attachment Preview Directly Above Input */}
           {!auth.user && guestSession && guestTicketResp?.data ? (
+            guestTicketResp.data.ticket?.status === 'closed' ? (
+              <CardFooter className='bg-card flex flex-col items-center gap-2 border-t p-3 text-center'>
+                <p className='text-xs font-medium text-foreground'>
+                  {t('This support ticket has been closed.')}
+                </p>
+                {(csatRating || guestTicketResp.data.ticket?.rating || 0) > 0 ? (
+                  <div className='flex items-center gap-1 text-xs text-amber-500'>
+                    {[1, 2, 3, 4, 5].map((s) => (
+                      <Star
+                        key={s}
+                        className={
+                          s <= (csatRating || guestTicketResp.data?.ticket?.rating || 0)
+                            ? 'h-4 w-4 fill-amber-500 text-amber-500'
+                            : 'h-4 w-4 text-muted-foreground/30'
+                        }
+                      />
+                    ))}
+                    <span className='ms-1 text-muted-foreground'>
+                      {t('Thank you for your feedback!')}
+                    </span>
+                  </div>
+                ) : (
+                  <div className='flex flex-col items-center gap-1'>
+                    <span className='text-[11px] text-muted-foreground'>
+                      {t('Rate your support experience (optional)')}
+                    </span>
+                    <div className='flex items-center gap-1'>
+                      {[1, 2, 3, 4, 5].map((s) => (
+                        <button
+                          key={s}
+                          type='button'
+                          disabled={csatSaving}
+                          onMouseEnter={() => setCsatHover(s)}
+                          onMouseLeave={() => setCsatHover(0)}
+                          onClick={async () => {
+                            setCsatSaving(true)
+                            try {
+                              const r = await rateGuestTicket(guestSession, s)
+                              if (r.success) setCsatRating(s)
+                            } finally {
+                              setCsatSaving(false)
+                            }
+                          }}
+                          className='p-0.5 transition-transform hover:scale-110'
+                          aria-label={`${s} / 5`}
+                        >
+                          <Star
+                            className={
+                              s <= (csatHover || csatRating)
+                                ? 'h-5 w-5 fill-amber-500 text-amber-500'
+                                : 'h-5 w-5 text-muted-foreground/40'
+                            }
+                          />
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </CardFooter>
+            ) : (
             <CardFooter className='bg-card flex flex-col items-stretch border-t p-3'>
               <TicketAttachmentPreviewBar
                 files={pendingGuestFiles}
@@ -1037,7 +1103,70 @@ export function LiveSupportWidget() {
                 </Button>
               </form>
             </CardFooter>
+            )
           ) : auth.user ? (
+            liveTicketDetail?.data?.ticket?.status === 'closed' ? (
+              <CardFooter className='bg-card flex flex-col items-center gap-2 border-t p-3 text-center'>
+                <p className='text-xs font-medium text-foreground'>
+                  {t('This support ticket has been closed.')}
+                </p>
+                {(csatRating || liveTicketDetail.data.ticket?.rating || 0) > 0 ? (
+                  <div className='flex items-center gap-1 text-xs text-amber-500'>
+                    {[1, 2, 3, 4, 5].map((s) => (
+                      <Star
+                        key={s}
+                        className={
+                          s <= (csatRating || liveTicketDetail.data?.ticket?.rating || 0)
+                            ? 'h-4 w-4 fill-amber-500 text-amber-500'
+                            : 'h-4 w-4 text-muted-foreground/30'
+                        }
+                      />
+                    ))}
+                    <span className='ms-1 text-muted-foreground'>
+                      {t('Thank you for your feedback!')}
+                    </span>
+                  </div>
+                ) : (
+                  <div className='flex flex-col items-center gap-1'>
+                    <span className='text-[11px] text-muted-foreground'>
+                      {t('Rate your support experience (optional)')}
+                    </span>
+                    <div className='flex items-center gap-1'>
+                      {[1, 2, 3, 4, 5].map((s) => (
+                        <button
+                          key={s}
+                          type='button'
+                          disabled={csatSaving}
+                          onMouseEnter={() => setCsatHover(s)}
+                          onMouseLeave={() => setCsatHover(0)}
+                          onClick={async () => {
+                            const tid = liveTicketDetail.data?.ticket?.id
+                            if (!tid) return
+                            setCsatSaving(true)
+                            try {
+                              const r = await rateTicket(tid, s)
+                              if (r.success) setCsatRating(s)
+                            } finally {
+                              setCsatSaving(false)
+                            }
+                          }}
+                          className='p-0.5 transition-transform hover:scale-110'
+                          aria-label={`${s} / 5`}
+                        >
+                          <Star
+                            className={
+                              s <= (csatHover || csatRating)
+                                ? 'h-5 w-5 fill-amber-500 text-amber-500'
+                                : 'h-5 w-5 text-muted-foreground/40'
+                            }
+                          />
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </CardFooter>
+            ) : (
             <CardFooter className='bg-card flex flex-col items-stretch border-t p-3'>
               <TicketAttachmentPreviewBar
                 files={pendingUserFiles}
@@ -1094,6 +1223,7 @@ export function LiveSupportWidget() {
                 </Button>
               </form>
             </CardFooter>
+            )
           ) : null}
         </Card>
       ) : (

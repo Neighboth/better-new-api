@@ -214,9 +214,9 @@ export function BannedAccountPage() {
                 </div>
               )}
 
-              <div className='flex flex-wrap items-center justify-between gap-2 text-[13px]'>
+              <div className='flex items-baseline gap-1.5 text-[13px]'>
                 <span className='text-muted-foreground'>
-                  {isBanned ? t('Restriction Ends') : t('Suspension Ends')}
+                  {isBanned ? t('Restriction Ends') : t('Suspension Ends')}:
                 </span>
                 <span className='text-foreground font-semibold'>
                   {untilTs > 0

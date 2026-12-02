@@ -23,9 +23,9 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -179,8 +179,19 @@ func ShopierNotify(c *gin.Context) {
 	}
 
 	if strings.ToLower(status) == "success" {
+		if totalOrderValStr := strings.TrimSpace(c.PostForm("total_order_value")); totalOrderValStr != "" {
+			if paidVal, parseErr := strconv.ParseFloat(totalOrderValStr, 64); parseErr == nil {
+				if existing := model.GetTopUpByTradeNo(platformOrderId); existing != nil && existing.Money > 0 && math.Abs(paidVal-existing.Money) > 0.05 {
+					logger.LogError(c.Request.Context(), fmt.Sprintf("Shopier amount mismatch: order=%s expected=%.2f got=%.2f", platformOrderId, existing.Money, paidVal))
+					c.String(http.StatusBadRequest, "Amount mismatch")
+					return
+				}
+			}
+		}
+		LockOrder(platformOrderId)
 		payload, _ := common.Marshal(c.Request.PostForm)
 		_, err := model.CompleteProviderPayment(platformOrderId, model.PaymentProviderShopier, string(payload), model.PaymentMethodShopier, c.ClientIP())
+		UnlockOrder(platformOrderId)
 		if err != nil {
 			logger.LogError(c.Request.Context(), fmt.Sprintf("Shopier payment completion error: %v", err))
 		}
@@ -210,8 +221,8 @@ func requestPayTRToken(tradeNo string, payMoney float64, productName string, use
 		email = fmt.Sprintf("user_%d@platform.local", userId)
 	}
 
-	paymentAmount := int(payMoney * 100) // PayTR expects amount in kuruş (cents)
-	basketJson, _ := json.Marshal([][]interface{}{
+	paymentAmount := int(math.Round(payMoney * 100)) // PayTR expects amount in kuruş (cents)
+	basketJson, _ := common.Marshal([][]interface{}{
 		{productName, fmt.Sprintf("%.2f", payMoney), 1},
 	})
 	userBasket := base64.StdEncoding.EncodeToString(basketJson)
@@ -253,7 +264,8 @@ func requestPayTRToken(tradeNo string, payMoney float64, productName string, use
 		"test_mode":         {testModeStr},
 	}
 
-	resp, err := http.PostForm("https://www.paytr.com/odeme/api/get-token", formParams)
+	paytrClient := &http.Client{Timeout: 15 * time.Second}
+	resp, err := paytrClient.PostForm("https://www.paytr.com/odeme/api/get-token", formParams)
 	if err != nil {
 		return "", fmt.Errorf("Failed to connect to PayTR")
 	}
@@ -265,7 +277,7 @@ func requestPayTRToken(tradeNo string, payMoney float64, productName string, use
 		Token  string `json:"token"`
 		Reason string `json:"reason"`
 	}
-	if err := json.Unmarshal(bodyBytes, &paytrRes); err != nil || paytrRes.Status != "success" {
+	if err := common.Unmarshal(bodyBytes, &paytrRes); err != nil || paytrRes.Status != "success" {
 		if paytrRes.Reason != "" {
 			return "", fmt.Errorf("%s", paytrRes.Reason)
 		}
@@ -401,7 +413,7 @@ func getPayPalAccessToken(clientId string, clientSecret string, baseUrl string) 
 	var tokenRes struct {
 		AccessToken string `json:"access_token"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&tokenRes); err != nil {
+	if err := common.DecodeJson(resp.Body, &tokenRes); err != nil {
 		return "", err
 	}
 	return tokenRes.AccessToken, nil
@@ -439,7 +451,7 @@ func createPayPalOrder(tradeNo string, payMoney float64, returnUrl, cancelUrl st
 		},
 	}
 
-	jsonBytes, _ := json.Marshal(orderBody)
+	jsonBytes, _ := common.Marshal(orderBody)
 	createReq, _ := http.NewRequest("POST", baseUrl+"/v2/checkout/orders", strings.NewReader(string(jsonBytes)))
 	createReq.Header.Set("Authorization", "Bearer "+accessToken)
 	createReq.Header.Set("Content-Type", "application/json")
@@ -458,7 +470,7 @@ func createPayPalOrder(tradeNo string, payMoney float64, returnUrl, cancelUrl st
 			Rel  string `json:"rel"`
 		} `json:"links"`
 	}
-	if err := json.NewDecoder(orderResp.Body).Decode(&orderData); err != nil {
+	if err := common.DecodeJson(orderResp.Body, &orderData); err != nil {
 		return "", "", fmt.Errorf("Failed to parse PayPal response")
 	}
 
@@ -566,12 +578,52 @@ func PayPalCapture(c *gin.Context) {
 	defer resp.Body.Close()
 
 	var capData struct {
-		Status string `json:"status"`
+		Status        string `json:"status"`
+		PurchaseUnits []struct {
+			ReferenceID string `json:"reference_id"`
+			Payments    struct {
+				Captures []struct {
+					Status string `json:"status"`
+					Amount struct {
+						CurrencyCode string `json:"currency_code"`
+						Value        string `json:"value"`
+					} `json:"amount"`
+				} `json:"captures"`
+			} `json:"payments"`
+		} `json:"purchase_units"`
 	}
-	json.NewDecoder(resp.Body).Decode(&capData)
+	if err := common.DecodeJson(resp.Body, &capData); err != nil {
+		c.JSON(http.StatusOK, gin.H{"success": false, "message": "Failed to parse PayPal capture response"})
+		return
+	}
 
 	if capData.Status == "COMPLETED" && tradeNo != "" {
+		// Verify that PayPal's authoritative reference_id and captured amount
+		// match the requested trade_no so an attacker cannot swap a $0.01 order
+		// onto a high-value pending trade_no.
+		if len(capData.PurchaseUnits) == 0 || capData.PurchaseUnits[0].ReferenceID != tradeNo {
+			logger.LogError(c.Request.Context(), fmt.Sprintf("PayPal reference_id mismatch: query=%s", tradeNo))
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "PayPal order reference mismatch"})
+			return
+		}
+		captures := capData.PurchaseUnits[0].Payments.Captures
+		if len(captures) == 0 || captures[0].Status != "COMPLETED" {
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "PayPal capture not completed"})
+			return
+		}
+		capturedVal, parseErr := strconv.ParseFloat(captures[0].Amount.Value, 64)
+		if parseErr != nil || capturedVal <= 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid captured PayPal amount"})
+			return
+		}
+		if existing := model.GetTopUpByTradeNo(tradeNo); existing != nil && existing.Money > 0 && math.Abs(capturedVal-existing.Money) > 0.02 {
+			logger.LogError(c.Request.Context(), fmt.Sprintf("PayPal amount mismatch: order=%s expected=%.2f got=%.2f", tradeNo, existing.Money, capturedVal))
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "PayPal amount mismatch"})
+			return
+		}
+		LockOrder(tradeNo)
 		_, err := model.CompleteProviderPayment(tradeNo, model.PaymentProviderPayPal, fmt.Sprintf("paypal:%s", orderId), model.PaymentMethodPayPal, c.ClientIP())
+		UnlockOrder(tradeNo)
 		if err != nil {
 			c.JSON(http.StatusOK, gin.H{"success": false, "message": err.Error()})
 			return
@@ -648,17 +700,20 @@ func initializeIyzicoCheckout(tradeNo string, payMoney float64, productName stri
 		},
 	}
 
-	bodyJson, _ := json.Marshal(initPayload)
+	bodyJson, _ := common.Marshal(initPayload)
 	endpoint := "/payment/iyzipay/checkoutform/initialize/auth/ecom"
 
-	// iyzico PKI authorization header
-	pkiString := fmt.Sprintf("apiKey=%s&randomKey=123456789&signature=%s", apiKey, secretKey)
-	h := sha256.New()
-	h.Write([]byte(pkiString + string(bodyJson)))
-	hashString := hex.EncodeToString(h.Sum(nil))
+	// iyzico IYZWSv2 HMAC-SHA256 authorization header
+	randomKey := common.GetRandomString(16)
+	mac := hmac.New(sha256.New, []byte(secretKey))
+	mac.Write([]byte(randomKey + endpoint + string(bodyJson)))
+	signature := hex.EncodeToString(mac.Sum(nil))
+	authParams := fmt.Sprintf("apiKey:%s&randomKey:%s&signature:%s", apiKey, randomKey, signature)
+	authHeader := "IYZWSv2 " + base64.StdEncoding.EncodeToString([]byte(authParams))
 
 	httpReq, _ := http.NewRequest("POST", baseUrl+endpoint, strings.NewReader(string(bodyJson)))
-	httpReq.Header.Set("Authorization", fmt.Sprintf("IYZWS %s:%s", apiKey, hashString))
+	httpReq.Header.Set("Authorization", authHeader)
+	httpReq.Header.Set("x-iyzi-rnd", randomKey)
 	httpReq.Header.Set("Content-Type", "application/json")
 
 	httpClient := &http.Client{Timeout: 10 * time.Second}
@@ -674,7 +729,9 @@ func initializeIyzicoCheckout(tradeNo string, payMoney float64, productName stri
 		Token          string `json:"token"`
 		ErrorMessage   string `json:"errorMessage"`
 	}
-	json.NewDecoder(res.Body).Decode(&iyzicoRes)
+	if err := common.DecodeJson(res.Body, &iyzicoRes); err != nil {
+		return "", "", fmt.Errorf("Failed to parse iyzico response")
+	}
 
 	if iyzicoRes.Status != "success" && iyzicoRes.PaymentPageUrl == "" {
 		if iyzicoRes.ErrorMessage != "" {
@@ -768,8 +825,15 @@ func IyzicoCallback(c *gin.Context) {
 			c.Redirect(http.StatusFound, paymentReturnPath("/wallet?pay=success"))
 			return
 		}
-		payload, _ := common.Marshal(c.Request.PostForm)
-		_, err := model.CompleteProviderPayment(tradeNo, model.PaymentProviderIyzico, string(payload), model.PaymentMethodIyzico, c.ClientIP())
+		verified, rawDetail := verifyIyzicoSubscriptionToken(tradeNo, token)
+		if !verified {
+			logger.LogError(c.Request.Context(), fmt.Sprintf("iyzico wallet verification failed: trade_no=%s", tradeNo))
+			c.Redirect(http.StatusFound, "/wallet?payment=fail")
+			return
+		}
+		LockOrder(tradeNo)
+		_, err := model.CompleteProviderPayment(tradeNo, model.PaymentProviderIyzico, rawDetail, model.PaymentMethodIyzico, c.ClientIP())
+		UnlockOrder(tradeNo)
 		if err != nil {
 			logger.LogError(c.Request.Context(), fmt.Sprintf("iyzico payment completion error: %v", err))
 		}
@@ -811,7 +875,7 @@ func createShopifyDraftOrder(tradeNo string, payMoney float64, productName strin
 		},
 	}
 
-	jsonBytes, _ := json.Marshal(draftPayload)
+	jsonBytes, _ := common.Marshal(draftPayload)
 	shopifyUrl := fmt.Sprintf("https://%s/admin/api/2024-01/draft_orders.json", storeDomain)
 	shopReq, _ := http.NewRequest("POST", shopifyUrl, strings.NewReader(string(jsonBytes)))
 	shopReq.Header.Set("X-Shopify-Access-Token", accessToken)
@@ -830,7 +894,7 @@ func createShopifyDraftOrder(tradeNo string, payMoney float64, productName strin
 			InvoiceUrl string `json:"invoice_url"`
 		} `json:"draft_order"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&shopRes); err != nil || shopRes.DraftOrder.InvoiceUrl == "" {
+	if err := common.DecodeJson(resp.Body, &shopRes); err != nil || shopRes.DraftOrder.InvoiceUrl == "" {
 		return "", fmt.Errorf("Failed to generate Shopify checkout URL")
 	}
 	return shopRes.DraftOrder.InvoiceUrl, nil
@@ -915,16 +979,29 @@ func ShopifyWebhook(c *gin.Context) {
 		return
 	}
 
+	topic := strings.ToLower(strings.TrimSpace(c.GetHeader("X-Shopify-Topic")))
+	if topic != "" && topic != "orders/paid" && topic != "orders/fulfilled" {
+		c.String(http.StatusOK, "Ignored topic")
+		return
+	}
+
 	var orderEvent struct {
-		NoteAttributes []struct {
+		FinancialStatus string `json:"financial_status"`
+		NoteAttributes  []struct {
 			Name  string `json:"name"`
 			Value string `json:"value"`
 		} `json:"note_attributes"`
 	}
-	if err := json.Unmarshal(data, &orderEvent); err == nil {
+	if err := common.Unmarshal(data, &orderEvent); err == nil {
+		if strings.ToLower(strings.TrimSpace(orderEvent.FinancialStatus)) != "paid" {
+			c.String(http.StatusOK, "Order not paid")
+			return
+		}
 		for _, attr := range orderEvent.NoteAttributes {
 			if attr.Name == "trade_no" && attr.Value != "" {
+				LockOrder(attr.Value)
 				_, err := model.CompleteProviderPayment(attr.Value, model.PaymentProviderShopify, string(data), model.PaymentMethodShopify, c.ClientIP())
+				UnlockOrder(attr.Value)
 				if err != nil {
 					logger.LogError(c.Request.Context(), fmt.Sprintf("Shopify payment completion error: %v", err))
 				}

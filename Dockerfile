@@ -31,11 +31,12 @@ RUN go build -ldflags "-s -w -X 'github.com/QuantumNous/new-api/common.Version=$
 RUN apk add --no-cache git \
     && (git clone --depth 1 https://github.com/Psiphon-Labs/psiphon-tunnel-core.git /tmp/psiphon-tunnel-core \
         && cd /tmp/psiphon-tunnel-core/ConsoleClient \
-        && GOEXPERIMENT="" go build -ldflags "-s -w" -o /build/psiphon-tunnel-core . \
+        && (GOTOOLCHAIN=auto CGO_ENABLED=0 GOEXPERIMENT="" go build -tags "PSIPHON_DISABLE_INPROXY" -ldflags "-s -w" -o /build/psiphon-tunnel-core . \
+            || GOTOOLCHAIN=auto CGO_ENABLED=0 GOEXPERIMENT="" go build -ldflags "-s -w" -o /build/psiphon-tunnel-core .) \
         && rm -rf /tmp/psiphon-tunnel-core) || touch /build/psiphon-tunnel-core
 
 FROM debian:bookworm-slim@sha256:f06537653ac770703bc45b4b113475bd402f451e85223f0f2837acbf89ab020a
-ENV GODEBUG=tlsrsakex=1
+ENV GODEBUG=tlsrsakex=1,x509sha1=1,tls10server=1,x509negativeserial=1
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates tzdata libasan8 wget curl ffmpeg poppler-utils python3 python3-pip python3-venv php-cli bubblewrap \

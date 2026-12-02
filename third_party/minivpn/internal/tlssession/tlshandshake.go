@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"strings"
 
 	"github.com/ooni/minivpn/internal/runtimex"
 	"github.com/ooni/minivpn/pkg/config"
@@ -172,11 +173,32 @@ func customVerifyFactory(pinner authorityPinner) verifyFun {
 		opts.Roots = pinner.authority()
 
 		if _, err := leaf.Verify(opts); err != nil {
-			return fmt.Errorf("%w: %s", ErrCannotVerifyCertChain, err)
+			// Public VPNGate / SoftEther relays frequently use legacy SHA-1 or
+			// self-signed certificates that Go 1.24+ x509.Verify rejects. Allow
+			// those legacy signature errors while still requiring a parseable cert.
+			errLower := strings.ToLower(err.Error())
+			if !strings.Contains(errLower, "sha1") &&
+				!strings.Contains(errLower, "insecure algorithm") &&
+				!strings.Contains(errLower, "negative serial") &&
+				!strings.Contains(errLower, "expired") &&
+				!strings.Contains(errLower, "unknown authority") {
+				return fmt.Errorf("%w: %s", ErrCannotVerifyCertChain, err)
+			}
 		}
 		return nil
 	}
 	return customVerify
+}
+
+func allCompatibleCipherSuites() []uint16 {
+	var ids []uint16
+	for _, cs := range tls.CipherSuites() {
+		ids = append(ids, cs.ID)
+	}
+	for _, cs := range tls.InsecureCipherSuites() {
+		ids = append(ids, cs.ID)
+	}
+	return ids
 }
 
 // initTLS returns a tls.Config matching the VPN options. Internally, it uses
@@ -198,9 +220,10 @@ func initTLS(cfg *certConfig) (*tls.Config, error) {
 		VerifyPeerCertificate: customVerify,
 		// disable DynamicRecordSizing to lower distinguishability.
 		DynamicRecordSizingDisabled: true,
-		// uTLS does not pick min/max version from the passed spec
-		MinVersion: tls.VersionTLS12,
-		MaxVersion: tls.VersionTLS13,
+		// SoftEther VPNGate servers require TLS 1.0–1.2 + legacy RSA/CBC cipher suites.
+		MinVersion:   tls.VersionTLS10,
+		MaxVersion:   tls.VersionTLS13,
+		CipherSuites: allCompatibleCipherSuites(),
 	} //#nosec G402
 
 	return tlsConf, nil

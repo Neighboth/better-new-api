@@ -2,6 +2,9 @@ package service
 
 import (
 	"bytes"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"net/http"
 	"os"
@@ -14,6 +17,46 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 )
+
+const InternalLiveSupportHeader = "X-Internal-Live-Support"
+
+// SignInternalLiveSupportHeader creates a short-lived HMAC token proving the
+// request originated from the in-process Live Support AI assistant so the relay
+// executes completely free of charge without deducting any user/token quota.
+func SignInternalLiveSupportHeader(now time.Time) string {
+	ts := strconv.FormatInt(now.Unix(), 10)
+	secret := strings.TrimSpace(common.CryptoSecret)
+	if secret == "" {
+		secret = common.SessionSecret
+	}
+	mac := hmac.New(sha256.New, []byte(secret+":internal_live_support"))
+	mac.Write([]byte(ts))
+	return ts + ":" + hex.EncodeToString(mac.Sum(nil))
+}
+
+// VerifyInternalLiveSupportHeader validates the signed internal header.
+func VerifyInternalLiveSupportHeader(headerVal string) bool {
+	parts := strings.SplitN(strings.TrimSpace(headerVal), ":", 2)
+	if len(parts) != 2 {
+		return false
+	}
+	ts, err := strconv.ParseInt(parts[0], 10, 64)
+	if err != nil {
+		return false
+	}
+	diff := time.Now().Unix() - ts
+	if diff < -60 || diff > 180 {
+		return false
+	}
+	secret := strings.TrimSpace(common.CryptoSecret)
+	if secret == "" {
+		secret = common.SessionSecret
+	}
+	mac := hmac.New(sha256.New, []byte(secret+":internal_live_support"))
+	mac.Write([]byte(parts[0]))
+	expected := hex.EncodeToString(mac.Sum(nil))
+	return hmac.Equal([]byte(parts[1]), []byte(expected))
+}
 
 const liveSupportMaxToolCallsPerMessage = 30
 
@@ -94,27 +137,8 @@ func InvokeAiAssistant(ticketId int) {
 	}
 	url := fmt.Sprintf("http://127.0.0.1:%s/v1/chat/completions", port)
 
-	// Find a usable token to make the API call. Prefer an enabled,
-	// unexpired root token with quota instead of the first row.
-	var rootToken string
-	var token model.Token
-	now := time.Now().Unix()
-	if err := model.DB.Where("user_id = 1 AND status = 1").Order("id ASC").First(&token).Error; err == nil {
-		if token.ExpiredTime == -1 || token.ExpiredTime == 0 || token.ExpiredTime > now || token.UnlimitedQuota {
-			rootToken = token.Key
-		}
-	}
-	if rootToken == "" {
-		var fallback model.Token
-		if err := model.DB.Where("status = 1").Order("id ASC").First(&fallback).Error; err == nil {
-			rootToken = fallback.Key
-		}
-	}
-	if rootToken == "" {
-		common.SysError(fmt.Sprintf("ticket #%d: AI assistant skipped, no usable API token found", ticketId))
-		return
-	}
-
+	// Internal Live Support AI calls always authenticate via a signed loopback
+	// header so they never deduct quota or money from any user (logged-in or guest).
 	client := &http.Client{Timeout: 90 * time.Second}
 	var replyContent string
 	totalToolCalls := 0
@@ -150,7 +174,7 @@ func InvokeAiAssistant(ticketId int) {
 		}
 
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Authorization", "Bearer "+rootToken)
+		req.Header.Set(InternalLiveSupportHeader, SignInternalLiveSupportHeader(time.Now()))
 
 		resp, err := client.Do(req)
 		if err != nil {

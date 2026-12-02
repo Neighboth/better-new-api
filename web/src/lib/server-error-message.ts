@@ -72,6 +72,14 @@ const serverErrorMessageKeys = {
     'Only image and video files are allowed in live support',
   LIVE_SUPPORT_CONTACT_REQUIRED:
     'Please enter your contact information and message',
+  INVALID_CONTACT_FORMAT:
+    'Please enter a valid email address or phone number',
+  TICKET_ATTACHMENT_ACTIVE_CONTENT:
+    'Active web or script content is not permitted in support attachments',
+  EMAIL_VERIFICATION_DAILY_LIMIT:
+    'Daily email verification limit reached for this IP address (max 20 per day). Please try again tomorrow.',
+  EMAIL_VERIFICATION_RATE_LIMIT:
+    'Too many verification requests, please wait before trying again.',
   AUTH_USER_RESTRICTED:
     'Live support is not available for restricted accounts.',
   RATE_LIMIT_EXCEEDED: 'Too many requests, please try again later.',

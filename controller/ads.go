@@ -2,6 +2,7 @@ package controller
 
 import (
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -449,11 +450,20 @@ func DownloadAdImpressionsCSV(c *gin.Context) {
 }
 
 func csvEscape(value string) string {
+	// Neutralize CSV/Excel formula injection on user-controlled values.
+	if len(value) > 0 {
+		switch value[0] {
+		case '=', '+', '-', '@', '\t', '\r':
+			value = "'" + value
+		}
+	}
 	if !strings.ContainsAny(value, `",`+"\n") {
 		return value
 	}
 	return `"` + strings.ReplaceAll(value, `"`, `""`) + `"`
 }
+
+const maxAdImageUploadBytes = 10 * 1024 * 1024 // 10 MB
 
 // UploadAdImage handles uploading an image file for custom ads.
 func UploadAdImage(c *gin.Context) {
@@ -462,9 +472,14 @@ func UploadAdImage(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"success": false, "message": "No file uploaded: " + err.Error()})
 		return
 	}
+	if file.Size <= 0 || file.Size > maxAdImageUploadBytes {
+		c.JSON(http.StatusOK, gin.H{"success": false, "message": "Image file must be under 10 MB"})
+		return
+	}
 
 	ext := strings.ToLower(filepath.Ext(file.Filename))
-	if ext != ".jpg" && ext != ".jpeg" && ext != ".png" && ext != ".webp" && ext != ".gif" && ext != ".svg" {
+	// Disallow .svg to prevent same-origin Stored XSS under /uploads/ads/.
+	if ext != ".jpg" && ext != ".jpeg" && ext != ".png" && ext != ".webp" && ext != ".gif" {
 		c.JSON(http.StatusOK, gin.H{"success": false, "message": "Unsupported file format"})
 		return
 	}
@@ -476,8 +491,15 @@ func UploadAdImage(c *gin.Context) {
 	}
 	defer f.Close()
 
-	fileBytes := make([]byte, file.Size)
-	_, _ = f.Read(fileBytes)
+	fileBytes, err := io.ReadAll(io.LimitReader(f, maxAdImageUploadBytes+1))
+	if err != nil {
+		c.JSON(http.StatusOK, gin.H{"success": false, "message": "Failed to read file: " + err.Error()})
+		return
+	}
+	if int64(len(fileBytes)) > maxAdImageUploadBytes {
+		c.JSON(http.StatusOK, gin.H{"success": false, "message": "Image file must be under 10 MB"})
+		return
+	}
 
 	fileName := fmt.Sprintf("%d_%s%s", time.Now().UnixNano(), common.GetRandomString(6), ext)
 	relPath := "uploads/ads/" + fileName
@@ -487,12 +509,15 @@ func UploadAdImage(c *gin.Context) {
 		Path:      relPath,
 		Name:      fileName,
 		IsDir:     false,
-		Size:      file.Size,
+		Size:      int64(len(fileBytes)),
 		Content:   fileBytes,
 		CreatedAt: now,
 		UpdatedAt: now,
 	}
-	model.DB.Create(&mf)
+	if err := model.DB.Create(&mf).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "Failed to save image"})
+		return
+	}
 
 	url := "/" + relPath
 	c.JSON(http.StatusOK, gin.H{
@@ -519,6 +544,17 @@ func CleanupUnusedAdImages(newCustomAdsJson string) {
 		for _, img := range ad.PopupImages {
 			if strings.HasPrefix(img, "/uploads/ads/") {
 				activeUploads[filepath.Base(img)] = true
+			}
+		}
+	}
+
+	// Clean up orphaned managed_files DB records under uploads/ads/.
+	var dbFiles []model.ManagedFile
+	if err := model.DB.Select("id", "name", "path").Where("path LIKE ?", "uploads/ads/%").Find(&dbFiles).Error; err == nil {
+		for _, mf := range dbFiles {
+			name := filepath.Base(mf.Path)
+			if !activeUploads[name] {
+				_ = model.DB.Where("id = ?", mf.Id).Delete(&model.ManagedFile{}).Error
 			}
 		}
 	}

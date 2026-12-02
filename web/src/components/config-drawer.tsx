@@ -242,6 +242,9 @@ function LanguageCurrencyConfig() {
   )
 
   const currentLanguage = normalizeInterfaceLanguage(i18n.language)
+  const selectedLanguageOption = INTERFACE_LANGUAGE_OPTIONS.find(
+    (lang) => lang.code === currentLanguage
+  )
   const activeCurrency =
     displayCurrencies?.find(
       (c) =>
@@ -308,7 +311,16 @@ function LanguageCurrencyConfig() {
             onValueChange={(v) => void handleLanguageChange(v)}
           >
             <SelectTrigger className='h-9 w-full text-xs'>
-              <SelectValue />
+              <SelectValue>
+                {selectedLanguageOption ? (
+                  <span className='inline-flex items-center gap-1.5 truncate'>
+                    <span>{selectedLanguageOption.flag}</span>
+                    <span>{selectedLanguageOption.label}</span>
+                  </span>
+                ) : (
+                  currentLanguage
+                )}
+              </SelectValue>
             </SelectTrigger>
             <SelectContent alignItemWithTrigger={false}>
               <SelectGroup>

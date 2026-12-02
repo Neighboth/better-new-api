@@ -62,6 +62,13 @@ interface HfRepoResult {
   private?: boolean
   parameter_size?: string
   pipeline_tag?: string
+  lastModified?: string
+  last_modified?: string
+  createdAt?: string
+  created_at?: string
+  file_count?: number
+  total_size_gb?: number
+  tags?: string[]
 }
 
 interface HfFileResult {
@@ -100,11 +107,18 @@ export function HfModelPickerDialog({
   const [hfToken, setHfToken] = useState('')
   const [searching, setSearching] = useState(false)
   const [repos, setRepos] = useState<HfRepoResult[]>([])
+  const [emptyRepoIds, setEmptyRepoIds] = useState<Record<string, boolean>>({})
+  const [repoFileCounts, setRepoFileCounts] = useState<Record<string, number>>({})
   const [selectedRepo, setSelectedRepo] = useState<HfRepoResult | null>(null)
   const [loadingFiles, setLoadingFiles] = useState(false)
   const [files, setFiles] = useState<HfFileResult[]>([])
   const [gatedWarning, setGatedWarning] = useState('')
   const [selectedItems, setSelectedItems] = useState<HfPickedModel[]>([])
+  const [singleFileOnly, setSingleFileOnly] = useState(false)
+  const [minSizeGb, setMinSizeGb] = useState('')
+  const [maxSizeGb, setMaxSizeGb] = useState('')
+  const [dateFrom, setDateFrom] = useState('')
+  const [dateTo, setDateTo] = useState('')
 
   function pickedKey(p: HfPickedModel) {
     return `${p.repoId}::${p.filename ?? ''}`
@@ -164,7 +178,18 @@ export function HfModelPickerDialog({
       if (res.gated) {
         setGatedWarning(res.message)
       } else if (res.success && res.data) {
-        setFiles(res.data.files || [])
+        const loaded: HfFileResult[] = res.data.files || []
+        const nonGguf = excludeGguf
+          ? loaded.filter((f) => !f.filename.toLowerCase().endsWith('.gguf'))
+          : loaded
+        setRepoFileCounts((prev) => ({ ...prev, [repo.id]: nonGguf.length }))
+        if (excludeGguf && nonGguf.length === 0) {
+          setEmptyRepoIds((prev) => ({ ...prev, [repo.id]: true }))
+          setSelectedRepo(null)
+          setFiles([])
+          return
+        }
+        setFiles(loaded)
       } else {
         toast.error(res.message || t('Failed to list repository files'))
       }
@@ -184,43 +209,6 @@ export function HfModelPickerDialog({
       return Math.round(f.size_mb * 1024 * 1024)
     }
     return 0
-  }
-
-  function handleSelectRepoDirectly(repo: HfRepoResult) {
-    if (repo.gated && !hfToken.trim()) {
-      toast.error(
-        t('This model is gated. Please enter a Hugging Face Access Token above.')
-      )
-      return
-    }
-    let repoWeightBytes: number | undefined
-    if (selectedRepo?.id === repo.id && files.length > 0) {
-      const weightFiles = files.filter((f) => {
-        const low = f.filename.toLowerCase()
-        if (excludeGguf && low.endsWith('.gguf')) return false
-        return (
-          low.endsWith('.safetensors') ||
-          low.endsWith('.bin') ||
-          low.endsWith('.pt') ||
-          low.endsWith('.ckpt')
-        )
-      })
-      const summed = weightFiles.reduce((acc, f) => acc + resolveFileBytes(f), 0)
-      if (summed > 0) repoWeightBytes = summed
-    }
-    const picked: HfPickedModel = {
-      repoId: repo.id,
-      fileSize: repoWeightBytes,
-      pipelineTag: repo.pipeline_tag,
-      parameterSize: repo.parameter_size,
-      taskType: mapPipelineTagToTask(repo.pipeline_tag),
-    }
-    if (multiSelect) {
-      toggleMultiItem(picked)
-      return
-    }
-    onSelect(picked)
-    onOpenChange(false)
   }
 
   function handleSelectFile(file: HfFileResult) {
@@ -257,11 +245,63 @@ export function HfModelPickerDialog({
     onOpenChange(false)
   }
 
-  const visibleFiles = excludeGguf
+  const minGbNum = minSizeGb.trim() ? Number(minSizeGb) : null
+  const maxGbNum = maxSizeGb.trim() ? Number(maxSizeGb) : null
+  const fromMs = dateFrom ? new Date(`${dateFrom}T00:00:00Z`).getTime() : null
+  const toMs = dateTo ? new Date(`${dateTo}T23:59:59Z`).getTime() : null
+
+  const filteredRepos = repos.filter((repo) => {
+    if (emptyRepoIds[repo.id]) return false
+    if (excludeGguf) {
+      const idLower = repo.id.toLowerCase()
+      const looksGgufOnly =
+        /(^|[-_/])gguf($|[-_/])/.test(idLower) && !idLower.includes('safetensors')
+      if (looksGgufOnly) return false
+    }
+    const knownCount = repoFileCounts[repo.id] ?? repo.file_count
+    if (singleFileOnly && typeof knownCount === 'number' && knownCount !== 1) {
+      return false
+    }
+    if (typeof repo.total_size_gb === 'number' && repo.total_size_gb > 0) {
+      if (minGbNum !== null && !Number.isNaN(minGbNum) && repo.total_size_gb < minGbNum) {
+        return false
+      }
+      if (maxGbNum !== null && !Number.isNaN(maxGbNum) && repo.total_size_gb > maxGbNum) {
+        return false
+      }
+    }
+    const rawDate =
+      repo.lastModified || repo.last_modified || repo.createdAt || repo.created_at
+    if (rawDate && (fromMs !== null || toMs !== null)) {
+      const ts = new Date(rawDate).getTime()
+      if (!Number.isNaN(ts)) {
+        if (fromMs !== null && ts < fromMs) return false
+        if (toMs !== null && ts > toMs) return false
+      }
+    }
+    return true
+  })
+
+  const nonGgufFiles = excludeGguf
     ? files.filter((f) => !f.filename.toLowerCase().endsWith('.gguf'))
     : files
+  const visibleFiles = nonGgufFiles.filter((f) => {
+    const gb =
+      typeof f.size_gb === 'number'
+        ? f.size_gb
+        : resolveFileBytes(f) / (1024 * 1024 * 1024)
+    if (gb > 0) {
+      if (minGbNum !== null && !Number.isNaN(minGbNum) && gb < minGbNum) {
+        return false
+      }
+      if (maxGbNum !== null && !Number.isNaN(maxGbNum) && gb > maxGbNum) {
+        return false
+      }
+    }
+    return true
+  })
   const filteredOutGgufCount = excludeGguf
-    ? files.length - visibleFiles.length
+    ? files.length - nonGgufFiles.length
     : 0
 
   return (
@@ -316,6 +356,60 @@ export function HfModelPickerDialog({
             </div>
           </div>
 
+          <div className='bg-muted/20 flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2 text-xs shrink-0'>
+            <label className='flex cursor-pointer items-center gap-1.5 font-medium'>
+              <input
+                type='checkbox'
+                className='h-3.5 w-3.5 rounded border'
+                checked={singleFileOnly}
+                onChange={(e) => setSingleFileOnly(e.target.checked)}
+              />
+              <span>{t('Single-file repos only')}</span>
+            </label>
+            <div className='flex items-center gap-1.5'>
+              <span className='text-muted-foreground'>{t('Min GB')}:</span>
+              <Input
+                type='number'
+                min={0}
+                step='0.1'
+                value={minSizeGb}
+                onChange={(e) => setMinSizeGb(e.target.value)}
+                placeholder='0'
+                className='h-7 w-20 text-xs'
+              />
+            </div>
+            <div className='flex items-center gap-1.5'>
+              <span className='text-muted-foreground'>{t('Max GB')}:</span>
+              <Input
+                type='number'
+                min={0}
+                step='0.1'
+                value={maxSizeGb}
+                onChange={(e) => setMaxSizeGb(e.target.value)}
+                placeholder='∞'
+                className='h-7 w-20 text-xs'
+              />
+            </div>
+            <div className='flex items-center gap-1.5'>
+              <span className='text-muted-foreground'>{t('From')}:</span>
+              <Input
+                type='date'
+                value={dateFrom}
+                onChange={(e) => setDateFrom(e.target.value)}
+                className='h-7 w-32 text-xs'
+              />
+            </div>
+            <div className='flex items-center gap-1.5'>
+              <span className='text-muted-foreground'>{t('To')}:</span>
+              <Input
+                type='date'
+                value={dateTo}
+                onChange={(e) => setDateTo(e.target.value)}
+                className='h-7 w-32 text-xs'
+              />
+            </div>
+          </div>
+
           {gatedWarning ? (
             <div className='bg-amber-500/10 border border-amber-500/30 text-amber-500 rounded-lg p-3 text-xs flex items-center gap-2 shrink-0'>
               <Lock className='h-4 w-4 shrink-0' />
@@ -328,7 +422,7 @@ export function HfModelPickerDialog({
             <div className='border rounded-xl p-3 flex flex-col bg-muted/10 min-h-[260px] md:min-h-0 overflow-hidden'>
               <div className='flex items-center justify-between text-xs font-semibold text-muted-foreground pb-2 border-b mb-2 shrink-0'>
                 <span>
-                  {t('Repositories Found')} ({repos.length})
+                  {t('Repositories Found')} ({filteredRepos.length})
                 </span>
                 {searching && (
                   <span className='text-primary animate-pulse text-[11px]'>
@@ -342,7 +436,7 @@ export function HfModelPickerDialog({
                     <Loader2 className='h-6 w-6 animate-spin text-primary' />
                     <span>{t('Scanning Hugging Face...')}</span>
                   </div>
-                ) : repos.length === 0 ? (
+                ) : filteredRepos.length === 0 ? (
                   <div className='flex flex-col items-center justify-center h-56 text-muted-foreground text-xs text-center px-4'>
                     <Search className='h-8 w-8 text-muted-foreground/40 mb-2' />
                     <p className='font-medium text-foreground'>
@@ -355,7 +449,7 @@ export function HfModelPickerDialog({
                     </p>
                   </div>
                 ) : (
-                  repos.map((repo) => (
+                  filteredRepos.map((repo) => (
                     <div
                       key={repo.id}
                       onClick={() => loadRepoFiles(repo)}
@@ -369,33 +463,6 @@ export function HfModelPickerDialog({
                         <div className='font-bold text-sm text-foreground break-all'>
                           {repo.id}
                         </div>
-                        <Button
-                          type='button'
-                          size='sm'
-                          variant={
-                            multiSelect &&
-                            isPicked({
-                              repoId: repo.id,
-                              taskType: mapPipelineTagToTask(repo.pipeline_tag),
-                            })
-                              ? 'default'
-                              : 'secondary'
-                          }
-                          className='h-7 text-[11px] shrink-0 gap-1'
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            handleSelectRepoDirectly(repo)
-                          }}
-                        >
-                          <Check className='h-3 w-3' />
-                          {multiSelect &&
-                          isPicked({
-                            repoId: repo.id,
-                            taskType: mapPipelineTagToTask(repo.pipeline_tag),
-                          })
-                            ? t('Selected')
-                            : t('Use Repo')}
-                        </Button>
                       </div>
                       <div className='flex flex-wrap items-center gap-2 text-muted-foreground text-[11px]'>
                         <span>
@@ -497,20 +564,10 @@ export function HfModelPickerDialog({
                               'This repository only contains GGUF inference files. Pick a base repository with .safetensors weights.'
                             )
                           : t(
-                              'Diffusers, video, and full-repo models can be deployed directly by repository ID.'
+                              'Try another repository or adjust the size and date filters.'
                             )}
                       </p>
                     </div>
-                    {!(excludeGguf && filteredOutGgufCount > 0) && (
-                      <Button
-                        type='button'
-                        size='sm'
-                        onClick={() => handleSelectRepoDirectly(selectedRepo)}
-                      >
-                        <Check className='h-3.5 w-3.5 mr-1.5' />
-                        {t('Use Repository')} ({selectedRepo.id})
-                      </Button>
-                    )}
                   </div>
                 ) : (
                   visibleFiles.map((file, idx) => (

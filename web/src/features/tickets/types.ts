@@ -51,6 +51,8 @@ export interface Ticket {
   is_claimed?: boolean
   assigned_admin_id?: number
   human_connected?: boolean
+  is_guest?: boolean
+  rating?: number
 }
 
 export interface TicketMessage {

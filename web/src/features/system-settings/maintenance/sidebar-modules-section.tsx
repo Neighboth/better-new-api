@@ -47,11 +47,15 @@ import {
   DEFAULT_SIDEBAR_TAG_COLOR,
   SIDEBAR_MODULES_DEFAULT,
   SIDEBAR_TAG_COLOR_PRESETS,
+  SIDEBAR_TAG_LANGUAGES,
   type SidebarModulesAdminConfig,
   type SidebarModuleTagsConfig,
+  getSidebarModuleTagForLang,
   normalizeSidebarTagColor,
+  normalizeSidebarTagLang,
   serializeSidebarModulesAdmin,
   serializeSidebarModuleTags,
+  setSidebarModuleTagForLang,
 } from './config'
 
 type SidebarModulesSectionProps = {
@@ -76,12 +80,15 @@ export function SidebarModulesSection({
   initialTagsSerialized,
   initialTagColor,
 }: SidebarModulesSectionProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const updateOptionsBulk = useUpdateOptionsBulk()
   const [moduleTags, setModuleTags] =
     useState<SidebarModuleTagsConfig>(initialTags)
   const [tagColor, setTagColor] = useState<string>(() =>
     normalizeSidebarTagColor(initialTagColor)
+  )
+  const [selectedTagLang, setSelectedTagLang] = useState<string>(() =>
+    normalizeSidebarTagLang(i18n.language)
   )
 
   const sectionMeta: Record<string, { title: string; description: string }> = {
@@ -313,7 +320,7 @@ export function SidebarModulesSection({
               <div className='bg-muted/40 inline-flex shrink-0 items-center gap-2.5 rounded-lg border px-3 py-1.5 text-xs font-medium'>
                 <span>{t('Playground')}</span>
                 <span
-                  className='inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10px] leading-none font-semibold tracking-tight'
+                  className='inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] leading-tight font-semibold tracking-tight'
                   style={{
                     backgroundColor: `${activeTagColor}1a`,
                     borderColor: `${activeTagColor}4d`,
@@ -325,36 +332,58 @@ export function SidebarModulesSection({
               </div>
             </div>
 
-            <div className='mt-3 flex flex-wrap items-center gap-2'>
-              {SIDEBAR_TAG_COLOR_PRESETS.map((preset) => {
-                const isSelected = activeTagColor === preset.value
-                return (
-                  <button
-                    key={preset.value}
-                    type='button'
-                    onClick={() => setTagColor(preset.value)}
-                    title={preset.label}
-                    aria-label={preset.label}
-                    aria-pressed={isSelected}
-                    className={`flex size-7 items-center justify-center rounded-full border-2 transition-transform hover:scale-105 ${
-                      isSelected
-                        ? 'border-foreground ring-ring/40 ring-2'
-                        : 'border-transparent'
-                    }`}
-                    style={{ backgroundColor: preset.value }}
+            <div className='mt-3 flex flex-wrap items-center justify-between gap-3 border-t pt-3'>
+              <div className='flex flex-wrap items-center gap-2'>
+                {SIDEBAR_TAG_COLOR_PRESETS.map((preset) => {
+                  const isSelected = activeTagColor === preset.value
+                  return (
+                    <button
+                      key={preset.value}
+                      type='button'
+                      onClick={() => setTagColor(preset.value)}
+                      title={preset.label}
+                      aria-label={preset.label}
+                      aria-pressed={isSelected}
+                      className={`flex size-7 items-center justify-center rounded-full border-2 transition-transform hover:scale-105 ${
+                        isSelected
+                          ? 'border-foreground ring-ring/40 ring-2'
+                          : 'border-transparent'
+                      }`}
+                      style={{ backgroundColor: preset.value }}
+                    />
+                  )
+                })}
+                <label className='bg-background hover:bg-muted/50 ml-1 inline-flex cursor-pointer items-center gap-2 rounded-md border px-2.5 py-1 text-xs font-medium'>
+                  <input
+                    type='color'
+                    value={activeTagColor}
+                    onChange={(e) => setTagColor(e.target.value)}
+                    className='size-4 cursor-pointer rounded border-0 bg-transparent p-0'
+                    aria-label={t('Custom color')}
                   />
-                )
-              })}
-              <label className='bg-background hover:bg-muted/50 ml-1 inline-flex cursor-pointer items-center gap-2 rounded-md border px-2.5 py-1 text-xs font-medium'>
-                <input
-                  type='color'
-                  value={activeTagColor}
-                  onChange={(e) => setTagColor(e.target.value)}
-                  className='size-4 cursor-pointer rounded border-0 bg-transparent p-0'
-                  aria-label={t('Custom color')}
-                />
-                <span className='font-mono uppercase'>{activeTagColor}</span>
-              </label>
+                  <span className='font-mono uppercase'>{activeTagColor}</span>
+                </label>
+              </div>
+
+              <div className='flex flex-wrap items-center gap-1.5'>
+                <span className='text-muted-foreground text-xs font-medium'>
+                  {t('Tag language')}:
+                </span>
+                {SIDEBAR_TAG_LANGUAGES.map((lang) => (
+                  <button
+                    key={lang.code}
+                    type='button'
+                    onClick={() => setSelectedTagLang(lang.code)}
+                    className={`rounded-md border px-2 py-1 text-xs font-medium transition-colors ${
+                      selectedTagLang === lang.code
+                        ? 'border-primary bg-primary text-primary-foreground'
+                        : 'border-border bg-background hover:bg-muted text-muted-foreground'
+                    }`}
+                  >
+                    {lang.label}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
@@ -398,7 +427,11 @@ export function SidebarModulesSection({
                       description: t('Custom module'),
                     }
                     const tagFieldKey = `${sectionKey}.${moduleKey}`
-                    const tagValue = moduleTags[tagFieldKey] ?? ''
+                    const tagValue = getSidebarModuleTagForLang(
+                      moduleTags,
+                      tagFieldKey,
+                      selectedTagLang
+                    )
                     return (
                       <FormField
                         key={tagFieldKey}
@@ -420,7 +453,7 @@ export function SidebarModulesSection({
                                     <FormLabel>{moduleInfo.title}</FormLabel>
                                     {tagValue.trim() && (
                                       <span
-                                        className='inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10px] leading-none font-semibold tracking-tight'
+                                        className='inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] leading-tight font-semibold tracking-tight'
                                         style={{
                                           backgroundColor: `${activeTagColor}1a`,
                                           borderColor: `${activeTagColor}4d`,
@@ -448,11 +481,14 @@ export function SidebarModulesSection({
                                 <Input
                                   value={tagValue}
                                   onChange={(e) => {
-                                    const nextVal = e.target.value.slice(0, 24)
-                                    setModuleTags((prev) => ({
-                                      ...prev,
-                                      [tagFieldKey]: nextVal,
-                                    }))
+                                    setModuleTags((prev) =>
+                                      setSidebarModuleTagForLang(
+                                        prev,
+                                        tagFieldKey,
+                                        selectedTagLang,
+                                        e.target.value
+                                      )
+                                    )
                                   }}
                                   maxLength={24}
                                   disabled={!isModuleActive}
@@ -460,7 +496,7 @@ export function SidebarModulesSection({
                                     'Optional tag (e.g. Free, Beta, New)'
                                   )}
                                   className='h-8 text-xs'
-                                  aria-label={`${moduleInfo.title} ${t('Tag')}`}
+                                  aria-label={`${moduleInfo.title} ${t('Tag')} (${selectedTagLang})`}
                                 />
                               </div>
                             </div>

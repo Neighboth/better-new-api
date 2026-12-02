@@ -587,36 +587,30 @@ export function AdminTicketsPage() {
                       </div>
                     </TableCell>
                     <TableCell>
-                      <div className='flex flex-col gap-0.5'>
-                        <span className='font-medium text-xs'>{tk.user_name || `User #${tk.user_id}`}</span>
-                        {tk.user_email && (
-                          <span className='text-[11px] text-muted-foreground truncate max-w-[160px]'>
-                            {tk.user_email}
-                          </span>
-                        )}
-                        {tk.client_ip && (
-                          <span className='font-mono text-[10px] text-muted-foreground'>
-                            IP: {tk.client_ip}
-                          </span>
-                        )}
-                        {tk.oauth_identities && tk.oauth_identities.length > 0 && (
-                          <div className='mt-0.5 flex flex-col gap-0.5'>
-                            {tk.oauth_identities.map((identity) => (
-                              <span
-                                key={`${identity.provider}-${identity.provider_user_id}`}
-                                className='text-[10px] text-muted-foreground'
-                                title={`${identity.provider}: ${identity.provider_user_id}`}
-                              >
-                                {identity.provider}:{' '}
-                                <span className='font-mono'>
-                                  {identity.provider_user_id}
-                                </span>
-                                {identity.username ? ` (${identity.username})` : ''}
+                      {(() => {
+                        const firstOAuth = tk.oauth_identities?.[0]
+                        const subLine = tk.user_email
+                          ? tk.user_email
+                          : firstOAuth
+                            ? `${firstOAuth.provider}: ${firstOAuth.username || firstOAuth.provider_user_id}`
+                            : tk.guest_contact
+                              ? tk.guest_contact
+                              : tk.client_ip
+                                ? `IP: ${tk.client_ip}`
+                                : ''
+                        return (
+                          <div className='flex flex-col gap-0.5'>
+                            <span className='font-medium text-xs'>
+                              {tk.user_name || (tk.is_guest ? t('Guest') : `User #${tk.user_id}`)}
+                            </span>
+                            {subLine && (
+                              <span className='text-[11px] text-muted-foreground truncate max-w-[180px]'>
+                                {subLine}
                               </span>
-                            ))}
+                            )}
                           </div>
-                        )}
-                      </div>
+                        )
+                      })()}
                     </TableCell>
                     <TableCell className='font-medium text-sm'>
                       <div className='flex items-center gap-2'>

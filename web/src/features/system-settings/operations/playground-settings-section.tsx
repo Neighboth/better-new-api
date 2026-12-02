@@ -1418,15 +1418,12 @@ export function PlaygroundSettingsSection({
               <div className='overflow-x-auto pb-1'>
                 <TabsList className='bg-muted/70 h-10 w-max min-w-full justify-start gap-1 rounded-xl p-1 sm:w-auto sm:min-w-0'>
                   <TabsTrigger value='playground' className='gap-1.5 px-3'>
-                    <MessageSquare className='size-4 text-sky-500' />
                     {t('Playground Chat')}
                   </TabsTrigger>
                   <TabsTrigger value='studio' className='gap-1.5 px-3'>
-                    <Sparkles className='size-4 text-violet-500' />
                     {t('Studio & Assistant')}
                   </TabsTrigger>
                   <TabsTrigger value='image' className='gap-1.5 px-3'>
-                    <ImageIcon className='size-4 text-emerald-500' />
                     {t('Image Models')}
                     <Badge
                       variant={imageEnabled ? 'secondary' : 'outline'}
@@ -1436,7 +1433,6 @@ export function PlaygroundSettingsSection({
                     </Badge>
                   </TabsTrigger>
                   <TabsTrigger value='video' className='gap-1.5 px-3'>
-                    <Film className='size-4 text-amber-500' />
                     {t('Video Models')}
                     <Badge
                       variant={videoEnabled ? 'secondary' : 'outline'}
@@ -1446,7 +1442,6 @@ export function PlaygroundSettingsSection({
                     </Badge>
                   </TabsTrigger>
                   <TabsTrigger value='sandbox' className='gap-1.5 px-3'>
-                    <Terminal className='size-4 text-cyan-500' />
                     {t('Code Sandbox')}
                     <Badge
                       variant={codeExecutionEnabled ? 'secondary' : 'outline'}

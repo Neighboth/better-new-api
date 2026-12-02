@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -332,8 +333,13 @@ func (c *TicketClient) readPump() {
 		msgType, _ := incoming["type"].(string)
 		switch msgType {
 		case "subscribe":
-			if tid, ok := incoming["ticket_id"].(float64); ok {
-				c.TicketId = int(tid)
+			if tid, ok := incoming["ticket_id"].(float64); ok && int(tid) > 0 {
+				requestedId := int(tid)
+				if c.Role >= common.RoleAdminUser {
+					c.TicketId = requestedId
+				} else if ticket, tErr := model.GetTicketById(requestedId); tErr == nil && ticket != nil && ticket.UserId == c.UserId && c.UserId > 0 {
+					c.TicketId = requestedId
+				}
 			}
 		case "ping":
 			pongBytes, _ := common.Marshal(map[string]string{"type": "pong"})
@@ -359,18 +365,22 @@ func (c *TicketClient) readPump() {
 				ticketId = int(tid)
 			}
 
-			if ticketId > 0 && content != "" {
+			if ticketId > 0 && strings.TrimSpace(content) != "" {
 				isAdmin := c.Role >= common.RoleAdminUser
+				ticket, tErr := model.GetTicketById(ticketId)
+				if tErr != nil || ticket == nil {
+					continue
+				}
+				if !isAdmin && (c.UserId <= 0 || ticket.UserId != c.UserId) {
+					continue
+				}
 				msg, err := model.AddTicketMessage(ticketId, c.UserId, isAdmin, content, attachments)
 				if err == nil {
 					c.Hub.BroadcastToTicket(ticketId, "new_message", msg)
-					ticket, _ := model.GetTicketById(ticketId)
-					if ticket != nil {
-						if isAdmin {
-							NotifyUserTicketReplyEmail(ticket, content)
-						} else {
-							NotifyAdminNewTicketEmail(ticket, content)
-						}
+					if isAdmin {
+						NotifyUserTicketReplyEmail(ticket, content)
+					} else {
+						NotifyAdminNewTicketEmail(ticket, content)
 					}
 				}
 			}

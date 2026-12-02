@@ -516,6 +516,16 @@ func NewBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preCons
 	if relayInfo == nil {
 		return nil, types.NewError(fmt.Errorf("relayInfo is nil"), types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
 	}
+	if c != nil && c.GetBool("internal_free_relay") {
+		relayInfo.IsPlayground = true
+		return &BillingSession{
+			relayInfo:      relayInfo,
+			funding:        FreeInternalFunding{},
+			trusted:        true,
+			fundingSettled: true,
+			settled:        true,
+		}, nil
+	}
 
 	tryRequests := func() (*BillingSession, *types.NewAPIError) {
 		if !model.IsBillingRequestsEnabled() || !model.IsModelAllowedInPool("requests", relayInfo.OriginModelName) {

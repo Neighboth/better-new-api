@@ -26,6 +26,7 @@ import {
   Paperclip,
   Send,
   ShieldCheck,
+  Star,
   User,
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
@@ -356,7 +357,7 @@ export function TicketDetailView({
     <div className='space-y-4'>
       {/* Header Bar */}
       <div className='flex flex-wrap items-center justify-between gap-3'>
-        <div className='flex items-center gap-3'>
+        <div className='flex flex-wrap items-center gap-3'>
           <Button variant='ghost' size='sm' onClick={onBack}>
             <ArrowLeft className='mr-1 h-4 w-4' />
             {t('Back to list')}
@@ -364,14 +365,54 @@ export function TicketDetailView({
           <h2 className='text-xl font-bold tracking-tight'>
             #{ticket.id} - {ticket.title}
           </h2>
+          {typeof ticket.rating === 'number' && ticket.rating > 0 && (
+            <div
+              className='inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 text-xs font-semibold text-amber-600 dark:text-amber-400'
+              title={t('Customer rating')}
+            >
+              {[1, 2, 3, 4, 5].map((star) => (
+                <Star
+                  key={star}
+                  className={
+                    star <= (ticket.rating ?? 0)
+                      ? 'h-3.5 w-3.5 fill-amber-500 text-amber-500'
+                      : 'h-3.5 w-3.5 text-muted-foreground/40'
+                  }
+                />
+              ))}
+              <span className='ms-1'>{ticket.rating}/5</span>
+            </div>
+          )}
         </div>
 
         <div className='flex flex-wrap items-center gap-2'>
+          {isAdminView && ticket.user_email && (
+            <span className='bg-muted text-muted-foreground inline-flex items-center rounded-md border px-2 py-0.5 text-xs'>
+              {ticket.user_email}
+            </span>
+          )}
+          {isAdminView && ticket.guest_contact && (
+            <span className='bg-muted text-muted-foreground inline-flex items-center rounded-md border px-2 py-0.5 text-xs'>
+              {ticket.guest_contact}
+            </span>
+          )}
           {isAdminView && ticket.client_ip && (
             <span className='bg-muted text-muted-foreground inline-flex items-center rounded-md border px-2 py-0.5 font-mono text-xs'>
               IP: {ticket.client_ip}
             </span>
           )}
+          {isAdminView &&
+            ticket.oauth_identities &&
+            ticket.oauth_identities.map((identity) => (
+              <span
+                key={`${identity.provider}-${identity.provider_user_id}`}
+                className='bg-muted text-muted-foreground inline-flex items-center rounded-md border px-2 py-0.5 text-xs'
+              >
+                {identity.provider}:{' '}
+                <span className='ms-1 font-mono'>{identity.provider_user_id}</span>
+                {identity.username ? ` (${identity.username})` : ''}
+              </span>
+            ))}
           <TicketCategoryBadge category={ticket.category} />
           <TicketPriorityBadge priority={ticket.priority} />
           <TicketStatusBadge status={ticket.status} />

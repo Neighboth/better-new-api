@@ -9831,5 +9831,22 @@
     "Zhipu V4": "智譜 V4",
     "ZIP archive": "ZIP 壓縮檔",
     "Zoom": "縮放"
-  }
+  },
+  "Enable Live Support System": "啟用即時客服系統",
+  "Enable or disable the live support system across the floating widget, support tickets page, and API.": "在懸浮元件、工單頁面與 API 中全域啟用或停用即時客服系統。",
+  "Please enter a valid email address or phone number": "請輸入有效的電子郵件地址或電話號碼",
+  "Active web or script content is not permitted in support attachments": "客服附件中不允許包含主動網頁或腳本內容",
+  "Daily email verification limit reached for this IP address (max 20 per day). Please try again tomorrow.": "此 IP 位址今日的電子郵件驗證次數已達上限（每天最多 20 次），請明天再試。",
+  "Too many verification requests, please wait before trying again.": "驗證請求過於頻繁，請稍後再試。",
+  "Tag language": "標籤語言",
+  "Single-file repos only": "僅顯示單檔案儲存庫",
+  "Min GB": "最小 GB",
+  "Max GB": "最大 GB",
+  "From": "開始日期",
+  "To": "結束日期",
+  "Try another repository or adjust the size and date filters.": "請嘗試其他儲存庫或調整大小與日期篩選條件。",
+  "Customer rating": "客戶評分",
+  "This support ticket has been closed.": "此客服工單已關閉。",
+  "Thank you for your feedback!": "感謝您的回饋！",
+  "Rate your support experience (optional)": "為本次客服體驗評分（選填）"
 }

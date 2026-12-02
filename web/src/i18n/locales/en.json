@@ -9831,5 +9831,22 @@
     "Zhipu V4": "Zhipu V4",
     "ZIP archive": "ZIP archive",
     "Zoom": "Zoom"
-  }
+  },
+  "Enable Live Support System": "Enable Live Support System",
+  "Enable or disable the live support system across the floating widget, support tickets page, and API.": "Enable or disable the live support system across the floating widget, support tickets page, and API.",
+  "Please enter a valid email address or phone number": "Please enter a valid email address or phone number",
+  "Active web or script content is not permitted in support attachments": "Active web or script content is not permitted in support attachments",
+  "Daily email verification limit reached for this IP address (max 20 per day). Please try again tomorrow.": "Daily email verification limit reached for this IP address (max 20 per day). Please try again tomorrow.",
+  "Too many verification requests, please wait before trying again.": "Too many verification requests, please wait before trying again.",
+  "Tag language": "Tag language",
+  "Single-file repos only": "Single-file repos only",
+  "Min GB": "Min GB",
+  "Max GB": "Max GB",
+  "From": "From",
+  "To": "To",
+  "Try another repository or adjust the size and date filters.": "Try another repository or adjust the size and date filters.",
+  "Customer rating": "Customer rating",
+  "This support ticket has been closed.": "This support ticket has been closed.",
+  "Thank you for your feedback!": "Thank you for your feedback!",
+  "Rate your support experience (optional)": "Rate your support experience (optional)"
 }

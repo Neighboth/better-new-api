@@ -364,6 +364,7 @@ func InitResources() error {
 
 	service.StartAuthArtifactCleanup()
 	service.StartLiveSupportCleanupTask()
+	controller.StartSiteStatsBackgroundWorker()
 
 	return nil
 }

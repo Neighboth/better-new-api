@@ -23,6 +23,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -178,8 +179,8 @@ func ApproveCryptoDeposit(depositId int, adminUsername string, callerIp string) 
 			return errors.New("bu ödeme zaten sonuçlandırılmış")
 		}
 
-		if deposit.Quota <= 0 {
-			return errors.New("geçersiz bakiye miktarı")
+		if deposit.Quota <= 0 || deposit.Quota > math.MaxInt32 {
+			return errors.New("invalid quota amount")
 		}
 
 		quotaToAdd = int(deposit.Quota)
@@ -226,19 +227,20 @@ func ApproveCryptoDeposit(depositId int, adminUsername string, callerIp string) 
 
 func RejectCryptoDeposit(depositId int, reason string) (*CryptoDeposit, error) {
 	deposit := &CryptoDeposit{}
-	err := DB.Where("id = ?", depositId).First(deposit).Error
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		if err := lockForUpdate(tx).Where("id = ?", depositId).First(deposit).Error; err != nil {
+			return errors.New("crypto deposit not found")
+		}
+		if deposit.Status != CryptoDepositStatusPending {
+			return errors.New("this deposit has already been finalized")
+		}
+		deposit.Status = CryptoDepositStatusRejected
+		deposit.RejectReason = strings.TrimSpace(reason)
+		deposit.CompleteTime = time.Now().Unix()
+		return tx.Save(deposit).Error
+	})
 	if err != nil {
-		return nil, errors.New("kripto ödeme kaydı bulunamadı")
+		return nil, err
 	}
-
-	if deposit.Status != CryptoDepositStatusPending {
-		return nil, errors.New("bu ödeme zaten sonuçlandırılmış")
-	}
-
-	deposit.Status = CryptoDepositStatusRejected
-	deposit.RejectReason = strings.TrimSpace(reason)
-	deposit.CompleteTime = time.Now().Unix()
-
-	err = DB.Save(deposit).Error
-	return deposit, err
+	return deposit, nil
 }

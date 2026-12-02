@@ -48,13 +48,15 @@ func (l *capturingMiniVPNLogger) record(msg string) {
 	if trimmed == "" {
 		return
 	}
+	lower := strings.ToLower(trimmed)
 	l.mu.Lock()
-	l.lastWarn = trimmed
+	// Do not overwrite an earlier root-cause warning with a generic cancel notice.
+	if l.lastWarn == "" || !strings.Contains(lower, "context canceled") {
+		l.lastWarn = trimmed
+	}
 	cancelFn := l.cancelFatal
 	l.mu.Unlock()
-	lower := strings.ToLower(trimmed)
 	if cancelFn != nil && (strings.Contains(lower, "handshake failure") ||
-		strings.Contains(lower, "cannot verify chain") ||
 		strings.Contains(lower, "bad keypair") ||
 		strings.Contains(lower, "bad ca") ||
 		strings.Contains(lower, "bad auth") ||

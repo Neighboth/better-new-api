@@ -134,11 +134,56 @@ var (
 	}
 )
 
+// hasVerifiedBinaryMediaMagic reports whether the leading bytes match a genuine
+// raster image or video container signature. Legitimate PNG/JPEG/WebP/MP4 files
+// routinely embed XMP/EXIF chunks containing "<?xml" headers; because we serve
+// them with X-Content-Type-Options: nosniff and a strict safe MIME type, we
+// must not false-positive reject real photos/screenshots on "<?xml".
+func hasVerifiedBinaryMediaMagic(head []byte) bool {
+	if len(head) >= 8 && bytes.Equal(head[:8], []byte{0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A}) {
+		return true // PNG
+	}
+	if len(head) >= 3 && head[0] == 0xFF && head[1] == 0xD8 && head[2] == 0xFF {
+		return true // JPEG
+	}
+	if len(head) >= 6 && (bytes.Equal(head[:6], []byte("GIF87a")) || bytes.Equal(head[:6], []byte("GIF89a"))) {
+		return true // GIF
+	}
+	if len(head) >= 12 && bytes.Equal(head[:4], []byte("RIFF")) && bytes.Equal(head[8:12], []byte("WEBP")) {
+		return true // WebP
+	}
+	if len(head) >= 2 && head[0] == 'B' && head[1] == 'M' {
+		return true // BMP
+	}
+	if len(head) >= 4 && bytes.Equal(head[:4], []byte{0x00, 0x00, 0x01, 0x00}) {
+		return true // ICO
+	}
+	if len(head) >= 12 && bytes.Equal(head[4:8], []byte("ftyp")) {
+		return true // MP4 / MOV / M4V / AVIF / HEIC
+	}
+	if len(head) >= 4 && bytes.Equal(head[:4], []byte{0x1A, 0x45, 0xDF, 0xA3}) {
+		return true // WebM / MKV (EBML)
+	}
+	if len(head) >= 12 && bytes.Equal(head[:4], []byte("RIFF")) && bytes.Equal(head[8:12], []byte("AVI ")) {
+		return true // AVI
+	}
+	if len(head) >= 4 && bytes.Equal(head[:4], []byte("OggS")) {
+		return true // Ogg / OGV
+	}
+	if len(head) >= 3 && bytes.Equal(head[:3], []byte("FLV")) {
+		return true // FLV
+	}
+	return false
+}
+
 // containsDangerousWebMarkup inspects the leading bytes of an uploaded file to
 // block HTML/SVG/XML/PHP/script payloads even when disguised under a benign extension
 // such as ".png" or ".txt" (polyglot / null-byte / content-sniffing XSS attacks).
 func containsDangerousWebMarkup(head []byte) bool {
 	if len(head) == 0 {
+		return false
+	}
+	if hasVerifiedBinaryMediaMagic(head) {
 		return false
 	}
 	detected := strings.ToLower(http.DetectContentType(head))
@@ -350,7 +395,11 @@ func handleTicketMediaUploadForTicket(c *gin.Context, ticket *model.Ticket, isAd
 			}
 		}
 		if len(head) > 0 && containsDangerousWebMarkup(head) {
-			c.JSON(http.StatusOK, gin.H{"success": false, "message": "Active web or script content is not permitted in support attachments"})
+			c.JSON(http.StatusOK, gin.H{
+				"success": false,
+				"code":    "TICKET_ATTACHMENT_ACTIVE_CONTENT",
+				"message": "Active web or script content is not permitted in support attachments",
+			})
 			return
 		}
 		if ticket.IsLiveSupport && !isAllowedLiveSupportMedia(ext, rawExt, head) {
