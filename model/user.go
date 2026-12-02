@@ -690,9 +690,6 @@ func ensureEmailAvailableWithTx(tx *gorm.DB, email string, excludeUserID int) er
 func (user *User) Insert(inviterId int) error {
 	if err := DB.Transaction(func(tx *gorm.DB) error {
 		return withNormalizedEmailLock(tx, user.Email, func(tx *gorm.DB) error {
-			if err := releaseSoftDeletedUsername(tx, user.Username); err != nil {
-				return err
-			}
 			if err := user.prepareForInsert(tx); err != nil {
 				return err
 			}
@@ -785,10 +782,10 @@ func (user *User) FinishInsert(inviterId int) {
 	user.finishInsert(inviterId)
 }
 
-// releaseSoftDeletedUsername renames any previously soft-deleted user rows
-// that still occupy the given username unique index so a deleted username can
-// be reused cleanly across SQLite, MySQL, and PostgreSQL.
-func releaseSoftDeletedUsername(tx *gorm.DB, username string) error {
+// ReleaseSoftDeletedUsername renames any previously soft-deleted user rows
+// that still occupy the given username unique index so an administrator can
+// recreate a deleted username cleanly across SQLite, MySQL, and PostgreSQL.
+func ReleaseSoftDeletedUsername(tx *gorm.DB, username string) error {
 	trimmed := strings.TrimSpace(username)
 	if trimmed == "" {
 		return nil
@@ -823,9 +820,6 @@ func releaseSoftDeletedUsername(tx *gorm.DB, username string) error {
 // Post-creation tasks (sidebar config, logs, inviter rewards) are handled after the transaction commits.
 func (user *User) InsertWithTx(tx *gorm.DB, inviterId int) error {
 	return withNormalizedEmailLock(tx, user.Email, func(tx *gorm.DB) error {
-		if err := releaseSoftDeletedUsername(tx, user.Username); err != nil {
-			return err
-		}
 		if err := user.prepareForInsert(tx); err != nil {
 			return err
 		}

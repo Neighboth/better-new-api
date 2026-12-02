@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -71,9 +73,98 @@ type aiToolCall struct {
 
 type aiMessage struct {
 	Role       string       `json:"role"`
-	Content    string       `json:"content"`
+	Content    any          `json:"content"`
 	ToolCalls  []aiToolCall `json:"tool_calls,omitempty"`
 	ToolCallID string       `json:"tool_call_id,omitempty"`
+}
+
+type ticketAIAttachment struct {
+	Filename string `json:"filename"`
+	URL      string `json:"url"`
+	MimeType string `json:"mime_type"`
+	Kind     string `json:"kind"`
+}
+
+func buildTicketAIMessageContent(text string, rawAttachments string) any {
+	if strings.TrimSpace(rawAttachments) == "" {
+		return text
+	}
+	var atts []ticketAIAttachment
+	if err := common.UnmarshalJsonStr(rawAttachments, &atts); err != nil || len(atts) == 0 {
+		return text
+	}
+	var parts []map[string]any
+	if strings.TrimSpace(text) != "" {
+		parts = append(parts, map[string]any{
+			"type": "text",
+			"text": text,
+		})
+	}
+	baseDir, _ := filepath.Abs("uploads/ticket_medias")
+	imageCount := 0
+	for _, att := range atts {
+		if imageCount >= 4 {
+			break
+		}
+		isImg := att.Kind == "image" || strings.HasPrefix(strings.ToLower(att.MimeType), "image/")
+		if !isImg {
+			continue
+		}
+		// Extract filename from URL like /api/ticket/media/<ticketId>/<file> or /uploads/ticket_medias/...
+		idx := strings.Index(att.URL, "/api/ticket/media/")
+		var relPath string
+		if idx >= 0 {
+			relPath = strings.TrimPrefix(att.URL[idx:], "/api/ticket/media/")
+			if q := strings.IndexByte(relPath, '?'); q >= 0 {
+				relPath = relPath[:q]
+			}
+		} else if idx2 := strings.Index(att.URL, "ticket_medias/"); idx2 >= 0 {
+			relPath = strings.TrimPrefix(att.URL[idx2:], "ticket_medias/")
+			if q := strings.IndexByte(relPath, '?'); q >= 0 {
+				relPath = relPath[:q]
+			}
+		}
+		if relPath == "" {
+			continue
+		}
+		absPath, err := filepath.Abs(filepath.Join(baseDir, filepath.FromSlash(relPath)))
+		if err != nil || !strings.HasPrefix(absPath, baseDir+string(filepath.Separator)) {
+			continue
+		}
+		info, err := os.Stat(absPath)
+		if err != nil || info.IsDir() || info.Size() == 0 || info.Size() > 6*1024*1024 {
+			continue
+		}
+		data, err := os.ReadFile(absPath)
+		if err != nil {
+			continue
+		}
+		mimeType := strings.TrimSpace(att.MimeType)
+		if !strings.HasPrefix(strings.ToLower(mimeType), "image/") {
+			mimeType = http.DetectContentType(data)
+		}
+		if !strings.HasPrefix(strings.ToLower(mimeType), "image/") {
+			continue
+		}
+		dataURI := fmt.Sprintf("data:%s;base64,%s", mimeType, base64.StdEncoding.EncodeToString(data))
+		parts = append(parts, map[string]any{
+			"type": "image_url",
+			"image_url": map[string]any{
+				"url": dataURI,
+			},
+		})
+		imageCount++
+	}
+	if imageCount == 0 {
+		return text
+	}
+	if strings.TrimSpace(text) == "" {
+		parts = append([]map[string]any{{
+			"type": "text",
+			"text": "The user attached an image. Please inspect it carefully and help them.",
+		}}, parts...)
+	}
+	return parts
 }
 
 type aiRequest struct {
@@ -117,12 +208,15 @@ func InvokeAiAssistant(ticketId int) {
 
 	for _, m := range messages {
 		role := "user"
+		var content any = m.Content
 		if m.IsAdmin {
 			role = "assistant"
+		} else {
+			content = buildTicketAIMessageContent(m.Content, m.Attachments)
 		}
 		chatMessages = append(chatMessages, aiMessage{
 			Role:    role,
-			Content: m.Content,
+			Content: content,
 		})
 	}
 

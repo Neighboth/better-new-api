@@ -9853,6 +9853,7 @@
     "Service temporarily unavailable. Please try again later.": "Сервис временно недоступен. Пожалуйста, повторите попытку позже.",
     "Access denied. Please refresh the page and try again.": "Доступ запрещён. Пожалуйста, обновите страницу и повторите попытку.",
     "Server error occurred. Please try again later.": "Произошла ошибка сервера. Пожалуйста, повторите попытку позже.",
-    "Network error. Please check your connection and try again.": "Ошибка сети. Проверьте подключение и повторите попытку."
+    "Network error. Please check your connection and try again.": "Ошибка сети. Проверьте подключение и повторите попытку.",
+    "Start New Conversation": "Начать новый чат"
   }
 }

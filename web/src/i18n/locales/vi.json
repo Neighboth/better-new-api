@@ -9853,6 +9853,7 @@
     "Service temporarily unavailable. Please try again later.": "Dịch vụ tạm thời không khả dụng. Vui lòng thử lại sau.",
     "Access denied. Please refresh the page and try again.": "Truy cập bị từ chối. Vui lòng tải lại trang và thử lại.",
     "Server error occurred. Please try again later.": "Đã xảy ra lỗi máy chủ. Vui lòng thử lại sau.",
-    "Network error. Please check your connection and try again.": "Lỗi mạng. Vui lòng kiểm tra kết nối của bạn và thử lại."
+    "Network error. Please check your connection and try again.": "Lỗi mạng. Vui lòng kiểm tra kết nối của bạn và thử lại.",
+    "Start New Conversation": "Bắt đầu cuộc trò chuyện mới"
   }
 }

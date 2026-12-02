@@ -552,7 +552,9 @@ func (t *EmbeddedVPNGateTunnel) DialContext(ctx context.Context, network, addr s
 		Addr: tcpip.AddrFrom4(ip4),
 		Port: uint16(port),
 	}
-	return gonet.DialContextTCP(ctx, t.netstack, fullAddr, ipv4.ProtocolNumber)
+	dialCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	return gonet.DialContextTCP(dialCtx, t.netstack, fullAddr, ipv4.ProtocolNumber)
 }
 
 // CloseEmbeddedVPNGateSlot closes and unregisters an in-process VPNGate tunnel by proxyURL.

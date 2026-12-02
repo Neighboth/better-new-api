@@ -48,6 +48,7 @@ import {
   connectHumanSupport,
   downloadTicketTranscript,
   getTicketDetail,
+  rateTicket,
   uploadTicketMedia,
 } from '../api'
 import type { Ticket, TicketMessage } from '../types'
@@ -84,6 +85,8 @@ export function TicketDetailView({
   const [replyText, setReplyText] = useState('')
   const [pendingFiles, setPendingFiles] = useState<PendingTicketFile[]>([])
   const [sending, setSending] = useState(false)
+  const [csatHover, setCsatHover] = useState(0)
+  const [csatSaving, setCsatSaving] = useState(false)
   const [closing, setClosing] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const messagesEndRef = useRef<HTMLDivElement>(null)
@@ -614,8 +617,66 @@ export function TicketDetailView({
         {/* Reply Area */}
         <div className='border-t p-4 bg-card'>
           {isClosed && !isAdminView ? (
-            <div className='rounded-md border border-dashed p-4 text-center text-sm text-muted-foreground'>
-              {t('This ticket is closed. To ask more questions, please create a new ticket.')}
+            <div className='rounded-md border border-dashed p-4 text-center text-sm text-muted-foreground space-y-3'>
+              <p>
+                {t('This ticket is closed. To ask more questions, please create a new ticket.')}
+              </p>
+              {(ticket.rating ?? 0) > 0 ? (
+                <div className='flex items-center justify-center gap-1.5 text-xs text-amber-500'>
+                  {[1, 2, 3, 4, 5].map((s) => (
+                    <Star
+                      key={s}
+                      className={
+                        s <= (ticket.rating ?? 0)
+                          ? 'h-4 w-4 fill-amber-500 text-amber-500'
+                          : 'h-4 w-4 text-muted-foreground/30'
+                      }
+                    />
+                  ))}
+                  <span className='ms-1 text-muted-foreground'>
+                    {t('Thank you for your feedback!')}
+                  </span>
+                </div>
+              ) : (
+                <div className='flex flex-col items-center gap-1.5'>
+                  <span className='text-xs text-muted-foreground'>
+                    {t('Rate your support experience (optional)')}
+                  </span>
+                  <div className='flex items-center gap-1'>
+                    {[1, 2, 3, 4, 5].map((s) => (
+                      <button
+                        key={s}
+                        type='button'
+                        disabled={csatSaving}
+                        onMouseEnter={() => setCsatHover(s)}
+                        onMouseLeave={() => setCsatHover(0)}
+                        onClick={async () => {
+                          setCsatSaving(true)
+                          try {
+                            const r = await rateTicket(ticket.id, s)
+                            if (r.success) {
+                              setTicket((prev) => (prev ? { ...prev, rating: s } : prev))
+                              toast.success(t('Thank you for your feedback!'))
+                            }
+                          } finally {
+                            setCsatSaving(false)
+                          }
+                        }}
+                        className='p-0.5 transition-transform hover:scale-110'
+                        aria-label={`${s} / 5`}
+                      >
+                        <Star
+                          className={
+                            s <= csatHover
+                              ? 'h-5 w-5 fill-amber-500 text-amber-500'
+                              : 'h-5 w-5 text-muted-foreground/40'
+                          }
+                        />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           ) : (
             <div className='space-y-2.5'>

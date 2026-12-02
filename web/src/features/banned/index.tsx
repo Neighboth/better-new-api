@@ -218,7 +218,7 @@ export function BannedAccountPage() {
                 <span className='text-muted-foreground'>
                   {isBanned ? t('Restriction Ends') : t('Suspension Ends')}:
                 </span>
-                <span className='text-foreground font-semibold'>
+                <span className='text-foreground font-medium'>
                   {untilTs > 0
                     ? formatTimestamp(untilTs)
                     : isBanned
@@ -240,11 +240,13 @@ export function BannedAccountPage() {
               )}
 
               {(user?.warning_count ?? 0) > 0 && (
-                <p className='text-muted-foreground text-center text-xs'>
-                  {t('Recorded warnings on this account: {{count}}', {
-                    count: user?.warning_count ?? 0,
-                  })}
-                </p>
+                <div className='flex items-baseline gap-1.5 text-[13px]'>
+                  <span className='text-muted-foreground'>
+                    {t('Recorded warnings on this account: {{count}}', {
+                      count: user?.warning_count ?? 0,
+                    })}
+                  </span>
+                </div>
               )}
             </div>
 

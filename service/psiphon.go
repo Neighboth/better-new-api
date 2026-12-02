@@ -625,7 +625,7 @@ func GetPsiphonProxyURL(channelID int) (string, bool) {
 	}
 	psiphonMu.Lock()
 	inst := psiphonInstances[channelID]
-	if inst != nil && inst.socksPort > 0 && inst.status != "error" {
+	if inst != nil && inst.socksPort > 0 && inst.status == "connected" {
 		url := fmt.Sprintf("socks5://127.0.0.1:%d", inst.socksPort)
 		psiphonMu.Unlock()
 		return url, true

@@ -16,17 +16,18 @@ import (
 )
 
 type HfRepoItem struct {
-	Id            string `json:"id"`
-	Author        string `json:"author"`
-	Downloads     int    `json:"downloads"`
-	Likes         int    `json:"likes"`
-	Gated         bool   `json:"gated"`
-	Private       bool   `json:"private"`
-	ParameterSize string `json:"parameter_size"`
-	PipelineTag   string `json:"pipeline_tag"`
-	LastModified  string `json:"last_modified,omitempty"`
-	FileCount     int    `json:"file_count,omitempty"`
-	NonGgufCount  int    `json:"non_gguf_file_count,omitempty"`
+	Id            string  `json:"id"`
+	Author        string  `json:"author"`
+	Downloads     int     `json:"downloads"`
+	Likes         int     `json:"likes"`
+	Gated         bool    `json:"gated"`
+	Private       bool    `json:"private"`
+	ParameterSize string  `json:"parameter_size"`
+	PipelineTag   string  `json:"pipeline_tag"`
+	LastModified  string  `json:"last_modified,omitempty"`
+	FileCount     int     `json:"file_count"`
+	NonGgufCount  int     `json:"non_gguf_file_count"`
+	TotalSizeGB   float64 `json:"total_size_gb,omitempty"`
 }
 
 type HfFileDetail struct {
@@ -124,6 +125,7 @@ func SearchHuggingFaceModels(c *gin.Context) {
 
 		fileCount := 0
 		nonGgufCount := 0
+		var totalBytes float64
 		if siblings, ok := r["siblings"].([]interface{}); ok {
 			for _, s := range siblings {
 				sm, ok := s.(map[string]interface{})
@@ -143,8 +145,15 @@ func SearchHuggingFaceModels(c *gin.Context) {
 					if !strings.HasSuffix(lower, ".gguf") {
 						nonGgufCount++
 					}
+					if sz, ok := sm["size"].(float64); ok && sz > 0 {
+						totalBytes += sz
+					}
 				}
 			}
+		}
+		var totalSizeGB float64
+		if totalBytes > 0 {
+			totalSizeGB = math.Round((totalBytes/(1024*1024*1024))*100) / 100
 		}
 
 		results = append(results, HfRepoItem{
@@ -159,6 +168,7 @@ func SearchHuggingFaceModels(c *gin.Context) {
 			LastModified:  lastModified,
 			FileCount:     fileCount,
 			NonGgufCount:  nonGgufCount,
+			TotalSizeGB:   totalSizeGB,
 		})
 	}
 

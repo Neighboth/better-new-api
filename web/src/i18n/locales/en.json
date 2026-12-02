@@ -9853,6 +9853,7 @@
     "Service temporarily unavailable. Please try again later.": "Service temporarily unavailable. Please try again later.",
     "Access denied. Please refresh the page and try again.": "Access denied. Please refresh the page and try again.",
     "Server error occurred. Please try again later.": "Server error occurred. Please try again later.",
-    "Network error. Please check your connection and try again.": "Network error. Please check your connection and try again."
+    "Network error. Please check your connection and try again.": "Network error. Please check your connection and try again.",
+    "Start New Conversation": "Start New Conversation"
   }
 }

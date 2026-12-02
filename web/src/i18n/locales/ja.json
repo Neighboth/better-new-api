@@ -9853,6 +9853,7 @@
     "Service temporarily unavailable. Please try again later.": "サービスが一時的に利用できません。しばらくしてからもう一度お試しください。",
     "Access denied. Please refresh the page and try again.": "アクセスが拒否されました。ページを更新して再試行してください。",
     "Server error occurred. Please try again later.": "サーバーエラーが発生しました。しばらくしてからもう一度お試しください。",
-    "Network error. Please check your connection and try again.": "ネットワークエラーです。接続を確認して再試行してください。"
+    "Network error. Please check your connection and try again.": "ネットワークエラーです。接続を確認して再試行してください。",
+    "Start New Conversation": "新しい会話を開始"
   }
 }

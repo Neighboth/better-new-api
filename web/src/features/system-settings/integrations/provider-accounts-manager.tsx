@@ -3,7 +3,6 @@ import {
   Loader2,
   LogOut,
   Plus,
-  RefreshCw,
   Trash2,
   Wand2,
   XCircle,
@@ -90,9 +89,6 @@ export function ProviderAccountsManager({
   )
   const [saving, setSaving] = useState(false)
   const [testingId, setTestingId] = useState<string | null>(null)
-  const [refreshingBalanceId, setRefreshingBalanceId] = useState<string | null>(
-    null
-  )
   const [testResults, setTestResults] = useState<
     Record<string, { ok: boolean; msg: string }>
   >({})
@@ -358,25 +354,6 @@ export function ProviderAccountsManager({
       toast.success(t('Google Colab disconnected'))
     } catch (e: any) {
       toast.error(e?.message || t('Disconnect failed'))
-    }
-  }
-
-  const handleRefreshColabBalance = async (accountId: string) => {
-    setRefreshingBalanceId(accountId)
-    try {
-      const res = await api.post('/api/deployments/colab/refresh-balance', {
-        account_id: accountId,
-      })
-      if (res.data?.success && res.data?.data?.accounts) {
-        onAccountsUpdated(provider, res.data.data.accounts)
-        toast.success(t('Compute units refreshed'))
-      } else {
-        toast.error(res.data?.message || t('Failed to refresh compute units'))
-      }
-    } catch (e: any) {
-      toast.error(e?.message || t('Failed to refresh compute units'))
-    } finally {
-      setRefreshingBalanceId(null)
     }
   }
 
@@ -672,23 +649,6 @@ export function ProviderAccountsManager({
                               <Loader2 className='h-3 w-3 mr-1 animate-spin' />
                             )}
                             {t('Test')}
-                          </Button>
-                          <Button
-                            type='button'
-                            variant='outline'
-                            size='sm'
-                            className='h-7 text-xs'
-                            disabled={refreshingBalanceId === acc.id}
-                            onClick={() => handleRefreshColabBalance(acc.id)}
-                          >
-                            <RefreshCw
-                              className={`h-3 w-3 mr-1 ${
-                                refreshingBalanceId === acc.id
-                                  ? 'animate-spin'
-                                  : ''
-                              }`}
-                            />
-                            {t('Refresh Units')}
                           </Button>
                           <Button
                             type='button'

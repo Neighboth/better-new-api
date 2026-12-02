@@ -154,6 +154,8 @@ export function LiveSupportWidget() {
   const [csatHover, setCsatHover] = useState(0)
   const [csatRating, setCsatRating] = useState(0)
   const [csatSaving, setCsatSaving] = useState(false)
+  const [lastLiveTicketId, setLastLiveTicketId] = useState<number | null>(null)
+  const [dismissedClosedTicketId, setDismissedClosedTicketId] = useState<number | null>(null)
   const [optimisticUserMsgs, setOptimisticUserMsgs] = useState<
     Array<{ id: string; content: string; attachments?: string }>
   >([])
@@ -237,16 +239,39 @@ export function LiveSupportWidget() {
   const activeLiveTicket = userTicketsResp?.data?.items?.find(
     (ticket) => ticket.status !== 'closed'
   )
+  const latestUnratedClosedTicket = !activeLiveTicket
+    ? userTicketsResp?.data?.items?.find(
+        (ticket) =>
+          ticket.status === 'closed' &&
+          !ticket.rating &&
+          ticket.id !== dismissedClosedTicketId
+      )
+    : undefined
+
+  useEffect(() => {
+    if (activeLiveTicket?.id) {
+      setLastLiveTicketId(activeLiveTicket.id)
+      setCsatRating(0)
+    }
+  }, [activeLiveTicket?.id])
+
+  const effectiveLiveTicketId =
+    activeLiveTicket?.id ??
+    (lastLiveTicketId && lastLiveTicketId !== dismissedClosedTicketId
+      ? lastLiveTicketId
+      : latestUnratedClosedTicket?.id)
+
   const {
     data: liveTicketDetail,
     isLoading: loadingLiveTicket,
     refetch: refetchLiveTicketDetail,
   } = useQuery({
-    queryKey: ['live-support-detail', activeLiveTicket?.id],
-    queryFn: () => getTicketDetail(activeLiveTicket!.id, { silent: true }),
-    enabled: Boolean(isEnabled && auth.user && open && activeLiveTicket),
+    queryKey: ['live-support-detail', effectiveLiveTicketId],
+    queryFn: () => getTicketDetail(effectiveLiveTicketId!, { silent: true }),
+    enabled: Boolean(isEnabled && auth.user && open && effectiveLiveTicketId),
     refetchInterval: (query) => {
-      if (!open || !activeLiveTicket) return false
+      if (!open || !effectiveLiveTicketId) return false
+      if (query.state.data?.data?.ticket?.status === 'closed') return false
       return query.state.data?.data?.is_typing ? 1500 : 3000
     },
     retry: false,
@@ -357,12 +382,15 @@ export function LiveSupportWidget() {
   }
 
   const clearFiles = (
-    setter: React.Dispatch<React.SetStateAction<PendingTicketFile[]>>
+    setter: React.Dispatch<React.SetStateAction<PendingTicketFile[]>>,
+    revoke = true
   ) => {
     setter((prev) => {
-      prev.forEach((f) => {
-        if (f.previewUrl) URL.revokeObjectURL(f.previewUrl)
-      })
+      if (revoke) {
+        prev.forEach((f) => {
+          if (f.previewUrl) URL.revokeObjectURL(f.previewUrl)
+        })
+      }
       return []
     })
   }
@@ -431,7 +459,7 @@ export function LiveSupportWidget() {
       { id: optimisticId, content: textToSend, attachments: localPreviewAttachments },
     ])
     setQuickMessage('')
-    clearFiles(setPendingUserFiles)
+    clearFiles(setPendingUserFiles, false)
     setWidgetError(null)
 
     try {
@@ -593,7 +621,7 @@ export function LiveSupportWidget() {
       { id: optimisticId, content: textToSend, attachments: localPreviewAttachments },
     ])
     setGuestReply('')
-    clearFiles(setPendingGuestFiles)
+    clearFiles(setPendingGuestFiles, false)
     setWidgetError(null)
 
     try {
@@ -1049,6 +1077,21 @@ export function LiveSupportWidget() {
                     </div>
                   </div>
                 )}
+                <Button
+                  type='button'
+                  variant='outline'
+                  size='sm'
+                  className='mt-1 h-7 text-xs'
+                  onClick={() => {
+                    setGuestSession('')
+                    try {
+                      localStorage.removeItem(GUEST_SESSION_KEY)
+                    } catch {}
+                    setCsatRating(0)
+                  }}
+                >
+                  {t('Start New Conversation')}
+                </Button>
               </CardFooter>
             ) : (
             <CardFooter className='bg-card flex flex-col items-stretch border-t p-3'>
@@ -1169,6 +1212,20 @@ export function LiveSupportWidget() {
                     </div>
                   </div>
                 )}
+                <Button
+                  type='button'
+                  variant='outline'
+                  size='sm'
+                  className='mt-1 h-7 text-xs'
+                  onClick={() => {
+                    const closedId = liveTicketDetail.data?.ticket?.id
+                    if (closedId) setDismissedClosedTicketId(closedId)
+                    setLastLiveTicketId(null)
+                    setCsatRating(0)
+                  }}
+                >
+                  {t('Start New Conversation')}
+                </Button>
               </CardFooter>
             ) : (
             <CardFooter className='bg-card flex flex-col items-stretch border-t p-3'>
