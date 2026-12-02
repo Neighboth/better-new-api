@@ -1420,6 +1420,13 @@ func CreateUser(c *gin.Context) {
 		common.ApiErrorI18n(c, i18n.MsgUserCannotCreateHigherLevel)
 		return
 	}
+	// Check if an active (non-deleted) user with this username already exists so
+	// administrators see a clean localized error instead of a raw SQL duplicate key error.
+	var existingActiveCount int64
+	if err := model.DB.Model(&model.User{}).Where("LOWER(username) = LOWER(?)", user.Username).Count(&existingActiveCount).Error; err == nil && existingActiveCount > 0 {
+		common.ApiErrorI18n(c, i18n.MsgAlreadyExists)
+		return
+	}
 	// Even for admin users, we cannot fully trust them!
 	cleanUser := model.User{
 		Username:    user.Username,

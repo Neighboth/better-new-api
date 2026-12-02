@@ -98,26 +98,41 @@ export function TicketDetailView({
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
   }
 
-  const fetchDetail = async () => {
+  const fetchDetail = async (opts?: { silent?: boolean }) => {
+    const silent = Boolean(opts?.silent)
     try {
-      setLoading(true)
-      const res = await getTicketDetail(ticketId)
+      if (!silent) setLoading(true)
+      const res = await getTicketDetail(ticketId, { silent })
       if (res.success && res.data) {
         setTicket(res.data.ticket)
         setMessages(res.data.messages || [])
-      } else {
+      } else if (!silent) {
         toast.error(res.message || t('Failed to load ticket details'))
       }
     } catch {
-      toast.error(t('Failed to load ticket details'))
+      if (!silent) toast.error(t('Failed to load ticket details'))
     } finally {
-      setLoading(false)
+      if (!silent) setLoading(false)
     }
   }
 
   useEffect(() => {
     void fetchDetail()
   }, [ticketId])
+
+  // Real-time polling fallback so admins viewing unclaimed live-support tickets
+  // always see user messages and AI replies immediately even if WS is interrupted.
+  useEffect(() => {
+    if (!ticketId || ticket?.status === 'closed') return
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        return
+      }
+      void fetchDetail({ silent: true })
+    }, 3000)
+    return () => clearInterval(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ticketId, ticket?.status])
 
   useEffect(() => {
     scrollToBottom()

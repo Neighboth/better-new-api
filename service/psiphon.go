@@ -211,7 +211,9 @@ func writePsiphonConfig(dir string, socksPort int, region string) (string, error
 	}
 
 	cfgMap["LocalSocksProxyPort"] = socksPort
-	cfgMap["ListenInterface"] = "127.0.0.1"
+	// ListenInterface in psiphon-tunnel-core expects an OS network interface name
+	// (not an IP address); omitting it safely binds 127.0.0.1 loopback on all OSes.
+	delete(cfgMap, "ListenInterface")
 	cfgMap["DisableLocalHTTPProxy"] = true
 	cfgMap["DataRootDirectory"] = dir
 	cfgMap["TunnelPoolSize"] = 1

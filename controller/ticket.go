@@ -266,6 +266,7 @@ type CreateTicketRequest struct {
 	Content     string `json:"content"`
 	Attachments string `json:"attachments"`
 	LiveSupport bool   `json:"live_support"`
+	DeferAI     bool   `json:"defer_ai"`
 }
 
 func CreateTicket(c *gin.Context) {
@@ -311,7 +312,7 @@ func CreateTicket(c *gin.Context) {
 		})
 		return
 	}
-	if req.Content == "" && strings.TrimSpace(req.Attachments) == "" {
+	if req.Content == "" && strings.TrimSpace(req.Attachments) == "" && !req.DeferAI {
 		c.JSON(http.StatusOK, gin.H{
 			"success": false,
 			"message": "Message content cannot be empty",
@@ -346,7 +347,7 @@ func CreateTicket(c *gin.Context) {
 	service.GlobalTicketHub.BroadcastToAdmins("new_ticket", ticket)
 	service.NotifyAdminNewTicketEmail(ticket, req.Content)
 
-	if ticket.IsLiveSupport {
+	if ticket.IsLiveSupport && !req.DeferAI {
 		// AI assists first unless human mode was connected
 		if !ticket.HumanConnected {
 			go service.InvokeAiAssistant(ticket.Id)

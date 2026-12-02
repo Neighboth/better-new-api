@@ -552,7 +552,7 @@ func (t *EmbeddedVPNGateTunnel) DialContext(ctx context.Context, network, addr s
 		Addr: tcpip.AddrFrom4(ip4),
 		Port: uint16(port),
 	}
-	dialCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	dialCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
 	return gonet.DialContextTCP(dialCtx, t.netstack, fullAddr, ipv4.ProtocolNumber)
 }

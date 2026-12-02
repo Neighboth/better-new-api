@@ -101,6 +101,9 @@ func CreateTicket(ticket *Ticket, initialMessage string, attachments string) err
 			return err
 		}
 
+		if strings.TrimSpace(initialMessage) == "" && strings.TrimSpace(attachments) == "" {
+			return nil
+		}
 		msg := &TicketMessage{
 			TicketId:    ticket.Id,
 			UserId:      ticket.UserId,

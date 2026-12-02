@@ -466,13 +466,15 @@ export function LiveSupportWidget() {
       setSending(true)
       let targetTicketId = activeLiveTicket?.id
       if (!targetTicketId) {
+        const hasFiles = filesToSend.length > 0
         const created = await createTicket(
           {
             title: 'Live Support',
             category: 'technical',
             priority: 'normal',
-            content: textToSend || t('Attachment'),
+            content: hasFiles ? '' : textToSend || t('Attachment'),
             live_support: true,
+            defer_ai: hasFiles,
           } as any,
           { silent: true }
         )
@@ -483,7 +485,7 @@ export function LiveSupportWidget() {
           return
         }
         targetTicketId = created.data.id
-        if (filesToSend.length > 0 && targetTicketId) {
+        if (hasFiles && targetTicketId) {
           const upRes = await uploadTicketMedia(
             targetTicketId,
             filesToSend.map((f) => f.file),
@@ -492,11 +494,17 @@ export function LiveSupportWidget() {
           if (upRes.success && upRes.data) {
             await addTicketMessage(
               targetTicketId,
-              '',
+              textToSend,
               JSON.stringify(upRes.data),
               { silent: true }
             )
           } else {
+            await addTicketMessage(
+              targetTicketId,
+              textToSend || t('Attachment'),
+              '',
+              { silent: true }
+            )
             setWidgetError(
               resolveSupportError(upRes, 'Failed to upload attachments')
             )
@@ -922,10 +930,10 @@ export function LiveSupportWidget() {
             ) : (
               // Authenticated User View
               <>
-                {activeLiveTicket ? (
+                {effectiveLiveTicketId ? (
                   <div className='space-y-2'>
                     <div className='text-muted-foreground border-b pb-2 text-[11px]'>
-                      {t('Live Support')} · #{activeLiveTicket.id}
+                      {t('Live Support')} · #{effectiveLiveTicketId}
                     </div>
                     <div className='max-h-[280px] space-y-2.5 overflow-y-auto pr-1'>
                       {loadingLiveTicket ? (

@@ -635,23 +635,31 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 
 	resp, err := relayClient.Do(req)
 	if err != nil && usingUnifiedTunnel && req.GetBody != nil {
-		// Dead/broken tunnel transport failure: report for isolated single-port replacement & failover immediately!
-		if activeTunnelSel != nil && activeTunnelSel.Provider == "vpngate" {
-			service.ReportVPNGateTunnelFailure(rawProxyURL, err.Error())
-		}
-		releaseActiveTunnel()
-		if nextSel, rotErr := service.RotateUnifiedAnonTunnel(info.ChannelId, triedTunnelProxies, rawProxyURL); rotErr == nil && nextSel != nil && nextSel.ProxyURL != "" {
+		// Dead/broken tunnel transport failure: report for isolated single-port replacement & failover across up to 3 fresh tunnels!
+		for failoverAttempt := 0; failoverAttempt < 3 && err != nil; failoverAttempt++ {
+			if activeTunnelSel != nil && activeTunnelSel.Provider == "vpngate" {
+				service.ReportVPNGateTunnelFailure(rawProxyURL, err.Error())
+			}
+			releaseActiveTunnel()
+			nextSel, rotErr := service.RotateUnifiedAnonTunnel(info.ChannelId, triedTunnelProxies, rawProxyURL)
+			if rotErr != nil || nextSel == nil || nextSel.ProxyURL == "" {
+				break
+			}
 			activeTunnelSel = nextSel
 			rawProxyURL = nextSel.ProxyURL
 			triedTunnelProxies[rawProxyURL] = true
-			if newBody, gErr := req.GetBody(); gErr == nil {
-				req.Body = newBody
-				if rClientBase, cErr := service.GetHttpClientWithProxySettings(rawProxyURL, info.ChannelSetting); cErr == nil {
-					rc := *rClientBase
-					rc.CheckRedirect = keepUpstreamRedirectResponse
-					resp, err = rc.Do(req)
-				}
+			newBody, gErr := req.GetBody()
+			if gErr != nil {
+				break
 			}
+			req.Body = newBody
+			rClientBase, cErr := service.GetHttpClientWithProxySettings(rawProxyURL, info.ChannelSetting)
+			if cErr != nil {
+				continue
+			}
+			rc := *rClientBase
+			rc.CheckRedirect = keepUpstreamRedirectResponse
+			resp, err = rc.Do(req)
 		}
 	}
 	if err != nil {
