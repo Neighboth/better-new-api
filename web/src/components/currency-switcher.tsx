@@ -94,7 +94,7 @@ export function CurrencySwitcher() {
           />
         }
       >
-        <Coins aria-hidden='true' className='h-4 w-4' />
+        <Coins aria-hidden='true' className='size-[18px]' strokeWidth={1.75} />
         <span className='sr-only'>{t('Display Currency')}</span>
       </DropdownMenuTrigger>
       <DropdownMenuContent align='end' className='min-w-[140px]'>

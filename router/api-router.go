@@ -60,7 +60,7 @@ func SetApiRouter(router *gin.Engine) {
 		apiRouter.GET("/captcha/image", middleware.CriticalRateLimit(), middleware.DisableCache(), middleware.TryUserAuth(), controller.GetImageCaptcha)
 		apiRouter.GET("/captcha/altcha", middleware.CriticalRateLimit(), middleware.DisableCache(), controller.GetAltchaChallenge)
 		apiRouter.GET("/legal", controller.GetLegalContent)
-		apiRouter.POST("/public/utm/track", anonymousRequestBodyLimit, controller.PublicTrackUTMCampaign)
+		apiRouter.POST("/public/utm/track", anonymousRequestBodyLimit, middleware.GlobalWebRateLimit(), controller.PublicTrackUTMCampaign)
 		apiRouter.POST("/public/heartbeat", anonymousRequestBodyLimit, middleware.TryUserAuth(), controller.PublicHeartbeat)
 		apiRouter.GET("/public/subscription/plans", controller.GetPublicSubscriptionPlans)
 
@@ -330,6 +330,11 @@ func SetApiRouter(router *gin.Engine) {
 			subscriptionRoute.POST("/stripe/pay", middleware.CriticalRateLimit(), controller.SubscriptionRequestStripePay)
 			subscriptionRoute.POST("/creem/pay", middleware.CriticalRateLimit(), controller.SubscriptionRequestCreemPay)
 			subscriptionRoute.POST("/waffo-pancake/pay", middleware.CriticalRateLimit(), controller.SubscriptionRequestWaffoPancakePay)
+			subscriptionRoute.POST("/waffo/pay", middleware.CriticalRateLimit(), controller.SubscriptionRequestWaffo)
+			subscriptionRoute.POST("/shopier/pay", middleware.CriticalRateLimit(), controller.SubscriptionRequestShopier)
+			subscriptionRoute.POST("/paytr/pay", middleware.CriticalRateLimit(), controller.SubscriptionRequestPayTR)
+			subscriptionRoute.POST("/paypal/pay", middleware.CriticalRateLimit(), controller.SubscriptionRequestPayPal)
+			subscriptionRoute.POST("/iyzico/pay", middleware.CriticalRateLimit(), controller.SubscriptionRequestIyzico)
 		}
 		subscriptionAdminRoute := apiRouter.Group("/subscription/admin")
 		subscriptionAdminRoute.Use(middleware.AdminAuth())
@@ -577,7 +582,7 @@ func SetApiRouter(router *gin.Engine) {
 			ticketPublicRoute.GET("/media/:ticketId/:filename", controller.ServeTicketMedia)
 			ticketPublicRoute.GET("", middleware.TryUserAuth(), controller.GetUserTickets)
 			ticketPublicRoute.GET("/", middleware.TryUserAuth(), controller.GetUserTickets)
-			ticketPublicRoute.POST("/guest", middleware.TurnstileCheck(), controller.CreateGuestTicket)
+			ticketPublicRoute.POST("/guest", anonymousRequestBodyLimit, middleware.CriticalRateLimit(), middleware.TurnstileCheck(), controller.CreateGuestTicket)
 			ticketPublicRoute.GET("/guest/:sessionKey", controller.GetGuestTicket)
 			ticketPublicRoute.POST("/guest/:sessionKey/message", controller.AddGuestTicketMessage)
 			ticketPublicRoute.POST("/guest/:sessionKey/upload", controller.UploadGuestTicketMedia)
@@ -610,6 +615,8 @@ func SetApiRouter(router *gin.Engine) {
 			adminTicketRoute.POST("/:id/typing", middleware.RequirePermission(authz.TicketWrite), controller.SetTicketTyping)
 			adminTicketRoute.DELETE("/:id", middleware.RequirePermission(authz.TicketDelete), controller.AdminDeleteTicket)
 			adminTicketRoute.DELETE("/:id/permanent", middleware.RequirePermission(authz.TicketDelete), controller.AdminDeleteTicketPermanently)
+			adminTicketRoute.POST("/bulk-delete", middleware.RequirePermission(authz.TicketDelete), controller.AdminBulkDeleteTickets)
+			adminTicketRoute.POST("/bulk-status", middleware.RequirePermission(authz.TicketWrite), controller.AdminBulkUpdateTicketStatus)
 		}
 
 		adminTicketTemplatesRoute := apiRouter.Group("/admin/ticket-templates")

@@ -266,3 +266,43 @@ func TestColabGetAccountInfoNestedGoogleAIProPayload(t *testing.T) {
 	assert.Equal(t, "SUBSCRIPTION_TIER_PRO", info.SubscriptionTier)
 	assert.Equal(t, []string{"T4", "L4"}, info.EligibleGPUs)
 }
+
+func TestColabGetAccountInfoSendsGetCCUParamAndParsesSnakeCaseAndProtobuf(t *testing.T) {
+	var sawCCUParam bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/user-info":
+			if r.URL.Query().Get("get_ccu_consumption_info") == "true" {
+				sawCCUParam = true
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(`{
+					"subscription_tier": "SUBSCRIPTION_TIER_PRO",
+					"paid_compute_units_balance": {"units": 98, "nanos": 500000000},
+					"eligible_accelerators": [{"variant": "GPU", "models": ["T4", "L4"]}]
+				}`))
+				return
+			}
+			// Without get_ccu_consumption_info=true Google omits balance
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"subscriptionTier": 1}`))
+		case "/ccu-info":
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"currentBalance": 0}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	client := NewClient("test-oauth-token")
+	client.TunnelBaseURL = srv.URL
+	client.UserInfoURL = srv.URL + "/v1/user-info"
+
+	info, err := client.GetAccountInfo()
+	require.NoError(t, err)
+	assert.True(t, sawCCUParam, "must pass get_ccu_consumption_info=true to /v1/user-info")
+	assert.True(t, info.BalanceKnown)
+	assert.InDelta(t, 98.5, info.CurrentBalance, 0.001)
+	assert.Equal(t, "SUBSCRIPTION_TIER_PRO", info.SubscriptionTier)
+	assert.Contains(t, info.EligibleGPUs, "L4")
+}

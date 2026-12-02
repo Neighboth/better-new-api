@@ -1,4 +1,6 @@
 import {
+  ArrowLeft,
+  ArrowRight,
   Check,
   Code2,
   Copy,
@@ -7,6 +9,7 @@ import {
   Eye,
   FileCode2,
   Globe,
+  Home,
   KeyRound,
   Loader2,
   Plus,
@@ -14,7 +17,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -31,6 +34,7 @@ import {
 import {
   buildArtifactPreviewHtml,
   buildServerRenderedArtifactHtml,
+  getArtifactDefaultPage,
   isServerRenderedArtifact,
 } from './artifact-preview-builder'
 
@@ -76,6 +80,115 @@ export function PlaygroundArtifactsPane({
   const [newFilePath, setNewFilePath] = useState('')
   const [newEnvKey, setNewEnvKey] = useState('')
   const [newEnvVal, setNewEnvVal] = useState('')
+  const iframeRef = useRef<HTMLIFrameElement | null>(null)
+  const defaultPage = useMemo(
+    () => getArtifactDefaultPage(workspace.files) ?? '',
+    [workspace.files]
+  )
+  const [navState, setNavState] = useState<{
+    history: string[]
+    index: number
+    hash: string
+  }>({ history: [], index: -1, hash: '' })
+
+  const activePage = useMemo(() => {
+    const current = navState.history[navState.index]
+    if (current && current in workspace.files) {
+      return current
+    }
+    return defaultPage
+  }, [defaultPage, navState.history, navState.index, workspace.files])
+
+  const pageFileCount = useMemo(
+    () =>
+      fileNames.filter((f) => {
+        const l = f.toLowerCase()
+        return l.endsWith('.html') || l.endsWith('.htm') || l.endsWith('.php')
+      }).length,
+    [fileNames]
+  )
+
+  useEffect(() => {
+    if (!defaultPage) {
+      setNavState({ history: [], index: -1, hash: '' })
+      return
+    }
+    setNavState((prev) => {
+      const cur = prev.history[prev.index]
+      if (cur && cur in workspace.files) {
+        return prev
+      }
+      return { history: [defaultPage], index: 0, hash: '' }
+    })
+  }, [defaultPage, workspace.files])
+
+  useEffect(() => {
+    const handleMessage = (event: MessageEvent) => {
+      if (
+        iframeRef.current?.contentWindow &&
+        event.source !== iframeRef.current.contentWindow
+      ) {
+        return
+      }
+      const data = event.data as
+        | { type?: string; path?: string; hash?: string }
+        | null
+      if (!data || data.type !== 'artifact:navigate') return
+      const target = typeof data.path === 'string' ? data.path : ''
+      if (!target || !(target in workspace.files)) return
+      const hash = typeof data.hash === 'string' ? data.hash : ''
+      setNavState((prev) => {
+        const baseHistory =
+          prev.history.length > 0
+            ? prev.history.slice(0, prev.index + 1)
+            : defaultPage
+              ? [defaultPage]
+              : []
+        if (baseHistory[baseHistory.length - 1] === target) {
+          return { ...prev, hash }
+        }
+        const nextHistory = [...baseHistory, target]
+        return {
+          history: nextHistory,
+          index: nextHistory.length - 1,
+          hash,
+        }
+      })
+    }
+    window.addEventListener('message', handleMessage)
+    return () => window.removeEventListener('message', handleMessage)
+  }, [defaultPage, workspace.files])
+
+  const canGoBack = navState.index > 0
+  const canGoForward =
+    navState.index >= 0 && navState.index < navState.history.length - 1
+
+  const handleGoBack = () => {
+    setNavState((prev) =>
+      prev.index > 0 ? { ...prev, index: prev.index - 1, hash: '' } : prev
+    )
+  }
+
+  const handleGoForward = () => {
+    setNavState((prev) =>
+      prev.index < prev.history.length - 1
+        ? { ...prev, index: prev.index + 1, hash: '' }
+        : prev
+    )
+  }
+
+  const handleGoHome = () => {
+    if (!defaultPage || activePage === defaultPage) return
+    setNavState((prev) => {
+      const baseHistory = prev.history.slice(0, prev.index + 1)
+      const nextHistory = [...baseHistory, defaultPage]
+      return {
+        history: nextHistory,
+        index: nextHistory.length - 1,
+        hash: '',
+      }
+    })
+  }
 
   const effectiveFile =
     selectedFile && selectedFile in workspace.files
@@ -105,6 +218,7 @@ export function PlaygroundArtifactsPane({
         chat_uuid: chatUUID || 'default',
         files: workspace.files,
         env: workspace.env,
+        entry: activePage || undefined,
       })
         .then((res) => {
           if (!cancelled) {
@@ -112,7 +226,9 @@ export function PlaygroundArtifactsPane({
               buildServerRenderedArtifactHtml(
                 res,
                 workspace.files,
-                workspace.env
+                workspace.env,
+                activePage || undefined,
+                navState.hash
               )
             )
           }
@@ -134,8 +250,10 @@ export function PlaygroundArtifactsPane({
       window.clearTimeout(timer)
     }
   }, [
+    activePage,
     chatUUID,
     fileNames.length,
+    navState.hash,
     needsServerRender,
     previewNonce,
     workspace.env,
@@ -146,8 +264,20 @@ export function PlaygroundArtifactsPane({
     () =>
       needsServerRender && serverHtml !== null
         ? serverHtml
-        : buildArtifactPreviewHtml(workspace.files, workspace.env),
-    [needsServerRender, serverHtml, workspace.files, workspace.env]
+        : buildArtifactPreviewHtml(
+            workspace.files,
+            workspace.env,
+            activePage || undefined,
+            navState.hash
+          ),
+    [
+      activePage,
+      navState.hash,
+      needsServerRender,
+      serverHtml,
+      workspace.env,
+      workspace.files,
+    ]
   )
 
   const handleDownloadZip = async () => {
@@ -258,11 +388,53 @@ export function PlaygroundArtifactsPane({
           </div>
         </div>
 
-        {/* Browser-style preview bar with shareable link & authenticated ZIP download */}
+        {/* Browser-style preview bar with multi-page nav, shareable link & ZIP download */}
         <div className='bg-muted/40 flex min-w-0 items-center gap-1.5 rounded-lg border px-2 py-1'>
+          {pageFileCount > 1 && (
+            <div className='flex shrink-0 items-center gap-0.5'>
+              <Button
+                type='button'
+                size='icon'
+                variant='ghost'
+                className='size-6'
+                disabled={!canGoBack}
+                onClick={handleGoBack}
+                title={t('Back')}
+                aria-label={t('Back')}
+              >
+                <ArrowLeft className='size-3' />
+              </Button>
+              <Button
+                type='button'
+                size='icon'
+                variant='ghost'
+                className='size-6'
+                disabled={!canGoForward}
+                onClick={handleGoForward}
+                title={t('Forward')}
+                aria-label={t('Forward')}
+              >
+                <ArrowRight className='size-3' />
+              </Button>
+              <Button
+                type='button'
+                size='icon'
+                variant='ghost'
+                className='size-6'
+                disabled={!defaultPage || activePage === defaultPage}
+                onClick={handleGoHome}
+                title={t('Home')}
+                aria-label={t('Home')}
+              >
+                <Home className='size-3' />
+              </Button>
+            </div>
+          )}
           <Globe className='text-muted-foreground size-3.5 shrink-0' />
           <span className='text-muted-foreground min-w-0 flex-1 truncate font-mono text-[11px]'>
-            {shareUrl || t('Save chat to generate shareable link')}
+            {pageFileCount > 1 && activePage
+              ? `/${activePage}`
+              : shareUrl || t('Save chat to generate shareable link')}
           </span>
           <Button
             type='button'
@@ -335,9 +507,10 @@ export function PlaygroundArtifactsPane({
               </div>
             ) : (
               <iframe
-                key={previewNonce}
+                ref={iframeRef}
+                key={`${previewNonce}:${activePage}`}
                 title={workspace.title || 'Artifact Preview'}
-                sandbox='allow-scripts'
+                sandbox='allow-scripts allow-forms allow-modals allow-popups'
                 srcDoc={previewHtml}
                 className='h-full w-full border-0 bg-white'
               />

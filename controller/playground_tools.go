@@ -228,7 +228,7 @@ func chargeSearchQuota(c *gin.Context, userId int, group string, query string) (
 	}
 	// Spend promotional referral balance before plain wallet quota so referral-funded
 	// searches never pollute paid quota or paid used_quota.
-	refTaken, _, refErr := model.ReserveReferralQuota(userId, int64(charged))
+	refTaken, refDispTaken, refErr := model.ReserveReferralQuota(userId, int64(charged))
 	if refErr != nil {
 		return 0, refErr
 	}
@@ -236,7 +236,7 @@ func chargeSearchQuota(c *gin.Context, userId int, group string, query string) (
 	if remaining > 0 {
 		if err := model.DecreaseUserQuota(userId, remaining, false); err != nil {
 			if refTaken > 0 {
-				_ = model.RefundReferralQuota(userId, refTaken)
+				_ = model.RefundReferralQuotaWithDisplay(userId, refTaken, refDispTaken)
 			}
 			return 0, err
 		}

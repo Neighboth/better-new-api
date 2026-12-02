@@ -113,12 +113,24 @@ function RootComponent() {
       saveAffiliateCode(aff)
     }
 
+    const sanitizeUtm = (raw: string | null): string => {
+      if (!raw) return ''
+      const cleaned = raw.trim().slice(0, 120)
+      if (!cleaned) return ''
+      if (
+        /[<>"'`\\{};\x00-\x1f\x7f]/.test(cleaned) ||
+        /(?:javascript|vbscript):|data:\s*text\/html|on[a-z]{2,20}\s*=/i.test(cleaned)
+      ) {
+        return ''
+      }
+      return cleaned
+    }
     const utmPayload = {
-      utm_source: params.get('utm_source')?.trim() || '',
-      utm_medium: params.get('utm_medium')?.trim() || '',
-      utm_campaign: params.get('utm_campaign')?.trim() || '',
-      utm_term: params.get('utm_term')?.trim() || '',
-      utm_content: params.get('utm_content')?.trim() || '',
+      utm_source: sanitizeUtm(params.get('utm_source')),
+      utm_medium: sanitizeUtm(params.get('utm_medium')),
+      utm_campaign: sanitizeUtm(params.get('utm_campaign')),
+      utm_term: sanitizeUtm(params.get('utm_term')),
+      utm_content: sanitizeUtm(params.get('utm_content')),
     }
     const hasUtm = Object.values(utmPayload).some((v) => v.length > 0)
     if (hasUtm) {

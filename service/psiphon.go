@@ -200,7 +200,9 @@ func writePsiphonConfig(dir string, socksPort int, region string) (string, error
 func startPsiphonInstanceLocked(channelID int, regionIdx int) (*psiphonTunnelInstance, error) {
 	binPath, err := findPsiphonBinary()
 	if err != nil {
-		_ = model.SetChannelPsiphon(channelID, true, "", "error", "", err.Error())
+		// Psiphon is an optional fallback alongside the pure-Go embedded VPNGate pool.
+		// Keep status in vpngate_only standby rather than red "error/unavailable" when binary is absent.
+		_ = model.SetChannelPsiphon(channelID, true, "", "vpngate_only", "", err.Error())
 		return nil, err
 	}
 	port, err := allocateLocalPort()
@@ -632,13 +634,23 @@ func GetPsiphonStatus(channelID int) PsiphonRuntimeStatus {
 	// so the proxy-pool page does not report "Connecting..." forever and the
 	// next relay request does not pay the cold-start cost.
 	defaultVPNGateManager.Start(channelID)
-	switch rec.Status {
-	case "stopped", "starting", "":
-		if _, binErr := findPsiphonBinary(); binErr == nil {
-			go func(id int) {
-				_, _ = StartPsiphonForChannel(id)
-			}(channelID)
+	_, binErr := findPsiphonBinary()
+	if binErr != nil {
+		// Binary is not installed on this host: report clean standby instead of red error.
+		if rec.Status == "error" || rec.Status == "" || rec.Status == "starting" {
+			_ = model.SetChannelPsiphon(channelID, true, "", "vpngate_only", "", "Optional psiphon-tunnel-core binary not installed; running embedded pure-Go VPNGate multi-tunnel pool")
 		}
+		return PsiphonRuntimeStatus{
+			Enabled:   true,
+			Status:    "vpngate_only",
+			LastError: "Optional psiphon-tunnel-core binary not installed; running embedded pure-Go VPNGate multi-tunnel pool",
+		}
+	}
+	switch rec.Status {
+	case "stopped", "starting", "error", "vpngate_only", "":
+		go func(id int) {
+			_, _ = StartPsiphonForChannel(id)
+		}(channelID)
 	}
 
 	return PsiphonRuntimeStatus{

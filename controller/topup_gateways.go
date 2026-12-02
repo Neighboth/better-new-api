@@ -176,6 +176,18 @@ func ShopierNotify(c *gin.Context) {
 	}
 
 	if strings.ToLower(status) == "success" {
+		if isSubscriptionTradeNo(platformOrderId) {
+			LockOrder(platformOrderId)
+			err := model.CompleteSubscriptionOrder(platformOrderId, fmt.Sprintf("shopier:%s", platformOrderId), model.PaymentProviderShopier, model.PaymentMethodShopier)
+			UnlockOrder(platformOrderId)
+			if err != nil {
+				logger.LogError(c.Request.Context(), fmt.Sprintf("Shopier subscription error: %v", err))
+				c.Redirect(http.StatusFound, paymentReturnPath("/wallet?pay=fail"))
+				return
+			}
+			c.Redirect(http.StatusFound, paymentReturnPath("/wallet?pay=success"))
+			return
+		}
 		_, err := model.RechargeByProvider(platformOrderId, model.PaymentProviderShopier, c.ClientIP())
 		if err != nil {
 			logger.LogError(c.Request.Context(), fmt.Sprintf("Shopier recharge error: %v", err))
@@ -342,9 +354,18 @@ func PayTRNotify(c *gin.Context) {
 	}
 
 	if status == "success" {
-		_, err := model.RechargeByProvider(merchantOid, model.PaymentProviderPayTR, c.ClientIP())
-		if err != nil {
-			logger.LogError(c.Request.Context(), fmt.Sprintf("PayTR recharge error: %v", err))
+		if isSubscriptionTradeNo(merchantOid) {
+			LockOrder(merchantOid)
+			err := model.CompleteSubscriptionOrder(merchantOid, fmt.Sprintf("paytr:%s:%s", merchantOid, totalAmount), model.PaymentProviderPayTR, model.PaymentMethodPayTR)
+			UnlockOrder(merchantOid)
+			if err != nil {
+				logger.LogError(c.Request.Context(), fmt.Sprintf("PayTR subscription error: %v", err))
+			}
+		} else {
+			_, err := model.RechargeByProvider(merchantOid, model.PaymentProviderPayTR, c.ClientIP())
+			if err != nil {
+				logger.LogError(c.Request.Context(), fmt.Sprintf("PayTR recharge error: %v", err))
+			}
 		}
 	}
 
@@ -546,6 +567,18 @@ func PayPalCapture(c *gin.Context) {
 	json.NewDecoder(resp.Body).Decode(&capData)
 
 	if capData.Status == "COMPLETED" && tradeNo != "" {
+		if isSubscriptionTradeNo(tradeNo) {
+			LockOrder(tradeNo)
+			err := model.CompleteSubscriptionOrder(tradeNo, fmt.Sprintf("paypal:%s", orderId), model.PaymentProviderPayPal, model.PaymentMethodPayPal)
+			UnlockOrder(tradeNo)
+			if err != nil {
+				logger.LogError(c.Request.Context(), fmt.Sprintf("PayPal subscription error: %v", err))
+				c.Redirect(http.StatusFound, paymentReturnPath("/wallet?pay=fail"))
+				return
+			}
+			c.Redirect(http.StatusFound, paymentReturnPath("/wallet?pay=success"))
+			return
+		}
 		_, err := model.RechargeByProvider(tradeNo, model.PaymentProviderPayPal, c.ClientIP())
 		if err != nil {
 			c.JSON(http.StatusOK, gin.H{"success": false, "message": err.Error()})
@@ -711,6 +744,24 @@ func IyzicoCallback(c *gin.Context) {
 	token := c.PostForm("token")
 
 	if token != "" && tradeNo != "" {
+		if isSubscriptionTradeNo(tradeNo) {
+			verified, rawDetail := verifyIyzicoSubscriptionToken(tradeNo, token)
+			if !verified {
+				logger.LogError(c.Request.Context(), fmt.Sprintf("iyzico subscription verification failed: trade_no=%s", tradeNo))
+				c.Redirect(http.StatusFound, paymentReturnPath("/wallet?pay=fail"))
+				return
+			}
+			LockOrder(tradeNo)
+			err := model.CompleteSubscriptionOrder(tradeNo, rawDetail, model.PaymentProviderIyzico, model.PaymentMethodIyzico)
+			UnlockOrder(tradeNo)
+			if err != nil {
+				logger.LogError(c.Request.Context(), fmt.Sprintf("iyzico subscription error: %v", err))
+				c.Redirect(http.StatusFound, paymentReturnPath("/wallet?pay=fail"))
+				return
+			}
+			c.Redirect(http.StatusFound, paymentReturnPath("/wallet?pay=success"))
+			return
+		}
 		_, err := model.RechargeByProvider(tradeNo, model.PaymentProviderIyzico, c.ClientIP())
 		if err != nil {
 			logger.LogError(c.Request.Context(), fmt.Sprintf("iyzico recharge error: %v", err))

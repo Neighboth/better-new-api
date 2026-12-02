@@ -233,8 +233,10 @@ func ExchangeColabOAuth(c *gin.Context) {
 	if info, infoErr := newColabClient(cred.AccessToken).GetAccountInfo(); infoErr == nil && info != nil {
 		eligibleGPUs = append(eligibleGPUs, info.EligibleGPUs...)
 		eligibleGPUs = append(eligibleGPUs, info.EligibleTPUs...)
-		bal := info.CurrentBalance
-		computeBalance = &bal
+		if info.BalanceKnown {
+			bal := info.CurrentBalance
+			computeBalance = &bal
+		}
 		subscriptionTier = strings.TrimSpace(info.SubscriptionTier)
 		balanceCheckedAt = time.Now().Unix()
 		if detectedTier == "" {
@@ -399,16 +401,25 @@ func TestColabConnection(c *gin.Context) {
 		res["eligible_gpus"] = info.EligibleGPUs
 		res["eligible_tpus"] = info.EligibleTPUs
 		res["subscription_tier"] = info.SubscriptionTier
-		res["compute_units_balance"] = info.CurrentBalance
+		if info.BalanceKnown {
+			res["compute_units_balance"] = info.CurrentBalance
+		}
 		// Persist fresh compute balance + eligible GPUs onto the tested account
 		if targetID := strings.TrimSpace(req.AccountID); targetID != "" {
 			accounts := GetProviderAccounts("colab")
 			changed := false
 			for i := range accounts {
 				if accounts[i].ID == targetID {
-					bal := info.CurrentBalance
-					accounts[i].ComputeUnitsBalance = &bal
-					accounts[i].SubscriptionTier = strings.TrimSpace(info.SubscriptionTier)
+					if info.BalanceKnown {
+						bal := info.CurrentBalance
+						accounts[i].ComputeUnitsBalance = &bal
+					}
+					if strings.TrimSpace(info.SubscriptionTier) != "" {
+						accounts[i].SubscriptionTier = strings.TrimSpace(info.SubscriptionTier)
+					}
+					if inferred := inferColabTierFromInfo(info); inferred != "" {
+						accounts[i].Tier = inferred
+					}
 					accounts[i].BalanceCheckedAt = time.Now().Unix()
 					if len(info.EligibleGPUs) > 0 || len(info.EligibleTPUs) > 0 {
 						merged := append([]string{}, info.EligibleGPUs...)
@@ -450,12 +461,13 @@ func refreshColabAccountBalances(parentCtx context.Context, onlyAccountID string
 	}
 	now := time.Now().Unix()
 	type update struct {
-		idx      int
-		balance  float64
-		tier     string
-		gpus     []string
-		checked  int64
-		hasValue bool
+		idx          int
+		balance      float64
+		balanceKnown bool
+		tier         string
+		gpus         []string
+		checked      int64
+		hasValue     bool
 	}
 	var (
 		wg      sync.WaitGroup
@@ -470,19 +482,19 @@ func refreshColabAccountBalances(parentCtx context.Context, onlyAccountID string
 		if !isAccountConfigured("colab", acc) {
 			continue
 		}
-		if !force && acc.ComputeUnitsBalance != nil && now-acc.BalanceCheckedAt < 120 {
+		if !force && acc.ComputeUnitsBalance != nil && *acc.ComputeUnitsBalance > 0 && now-acc.BalanceCheckedAt < 120 {
 			continue
 		}
 		wg.Add(1)
 		go func(idx int, accountID string) {
 			defer wg.Done()
-			ctx, cancel := context.WithTimeout(parentCtx, 4*time.Second)
+			ctx, cancel := context.WithTimeout(parentCtx, 12*time.Second)
 			defer cancel()
 			tok, err := getValidColabAccessTokenForAccount(ctx, accountID)
 			if err != nil || strings.TrimSpace(tok) == "" {
 				return
 			}
-			info, err := newColabClient(tok).GetAccountInfo()
+			info, err := newColabClient(tok).GetAccountInfoWithContext(ctx)
 			if err != nil || info == nil {
 				return
 			}
@@ -490,12 +502,13 @@ func refreshColabAccountBalances(parentCtx context.Context, onlyAccountID string
 			merged = append(merged, info.EligibleTPUs...)
 			mu.Lock()
 			updates = append(updates, update{
-				idx:      idx,
-				balance:  info.CurrentBalance,
-				tier:     strings.TrimSpace(info.SubscriptionTier),
-				gpus:     merged,
-				checked:  time.Now().Unix(),
-				hasValue: true,
+				idx:          idx,
+				balance:      info.CurrentBalance,
+				balanceKnown: info.BalanceKnown,
+				tier:         strings.TrimSpace(info.SubscriptionTier),
+				gpus:         merged,
+				checked:      time.Now().Unix(),
+				hasValue:     true,
 			})
 			mu.Unlock()
 		}(i, acc.ID)
@@ -515,8 +528,11 @@ func refreshColabAccountBalances(parentCtx context.Context, onlyAccountID string
 	changed := false
 	for i := range latest {
 		if u, ok := idToUpdate[latest[i].ID]; ok && u.hasValue {
-			bal := u.balance
-			latest[i].ComputeUnitsBalance = &bal
+			// Only write a 0 balance if the endpoint explicitly reported one AND we don't overwrite a known positive balance on partial failure.
+			if u.balance > 0 || (u.balanceKnown && (latest[i].ComputeUnitsBalance == nil || *latest[i].ComputeUnitsBalance == 0)) {
+				bal := u.balance
+				latest[i].ComputeUnitsBalance = &bal
+			}
 			if u.tier != "" {
 				latest[i].SubscriptionTier = u.tier
 			}

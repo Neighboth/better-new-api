@@ -123,13 +123,13 @@ func computeOverlayPlacement(videoW, videoH, stampW, stampH int, widthPct, cente
 		targetH = maxH
 		targetW = int(math.Round(float64(targetH) * ratio))
 	}
-	if targetW < 24 {
-		targetW = 24
-		targetH = int(math.Max(16, math.Round(float64(targetW)/ratio)))
+	if targetW < 10 {
+		targetW = 10
+		targetH = int(math.Max(8, math.Round(float64(targetW)/ratio)))
 	}
 	if targetW > videoW {
 		targetW = videoW
-		targetH = int(math.Max(16, math.Round(float64(targetW)/ratio)))
+		targetH = int(math.Max(8, math.Round(float64(targetW)/ratio)))
 	}
 	// Even dimensions keep chroma subsampling clean across codecs.
 	if targetW%2 != 0 {
@@ -172,36 +172,37 @@ type watermarkLayer struct {
 
 func resolveWatermarkLayers(cfg operation_setting.VideoWatermarkConfig) []watermarkLayer {
 	var layers []watermarkLayer
-	if cfg.LayoutMode == "independent" {
-		logoStamp := filepath.Join(VideoWatermarkDir, VideoWatermarkLogoFile)
-		if _, err := os.Stat(logoStamp); err == nil && strings.TrimSpace(cfg.LogoURL) != "" {
-			wPct := cfg.LogoWidthPct
-			if wPct <= 0 {
-				wPct = cfg.LogoScale
-			}
-			layers = append(layers, watermarkLayer{
-				path:     logoStamp,
-				widthPct: wPct,
-				centerX:  cfg.LogoX,
-				centerY:  cfg.LogoY,
-			})
+	// Always prefer independent logo + text layers when present so each element
+	// keeps its own independent position and scale; fall back to legacy combined
+	// stamp only for configs saved before independent-only mode.
+	logoStamp := filepath.Join(VideoWatermarkDir, VideoWatermarkLogoFile)
+	if _, err := os.Stat(logoStamp); err == nil && strings.TrimSpace(cfg.LogoURL) != "" {
+		wPct := cfg.LogoWidthPct
+		if wPct <= 0 {
+			wPct = cfg.LogoScale
 		}
-		textStamp := filepath.Join(VideoWatermarkDir, VideoWatermarkTextFile)
-		if _, err := os.Stat(textStamp); err == nil && strings.TrimSpace(cfg.Text) != "" {
-			wPct := cfg.TextWidthPct
-			if wPct <= 0 {
-				wPct = 24
-			}
-			layers = append(layers, watermarkLayer{
-				path:     textStamp,
-				widthPct: wPct,
-				centerX:  cfg.TextX,
-				centerY:  cfg.TextY,
-			})
+		layers = append(layers, watermarkLayer{
+			path:     logoStamp,
+			widthPct: wPct,
+			centerX:  cfg.LogoX,
+			centerY:  cfg.LogoY,
+		})
+	}
+	textStamp := filepath.Join(VideoWatermarkDir, VideoWatermarkTextFile)
+	if _, err := os.Stat(textStamp); err == nil && strings.TrimSpace(cfg.Text) != "" {
+		wPct := cfg.TextWidthPct
+		if wPct <= 0 {
+			wPct = 24
 		}
-		if len(layers) > 0 {
-			return layers
-		}
+		layers = append(layers, watermarkLayer{
+			path:     textStamp,
+			widthPct: wPct,
+			centerX:  cfg.TextX,
+			centerY:  cfg.TextY,
+		})
+	}
+	if len(layers) > 0 {
+		return layers
 	}
 	combined := filepath.Join(VideoWatermarkDir, VideoWatermarkCombinedFile)
 	if _, err := os.Stat(combined); err == nil {

@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
+import { useEffect } from 'react'
 import { useForm, type Resolver } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -43,7 +44,7 @@ import {
 } from '../components/settings-form-layout'
 import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
-import { useUpdateOption } from '../hooks/use-update-option'
+import { useUpdateOptionsBulk } from '../hooks/use-update-option'
 
 const schema = z.object({
   enabled: z.boolean(),
@@ -55,6 +56,8 @@ const schema = z.object({
   aiAssistantSystemPrompt: z.string(),
   mediaMaxGlobalGB: z.coerce.number().min(0),
   mediaMaxPerTicketMB: z.coerce.number().min(0),
+  liveSupportMaxConcurrentPerIP: z.coerce.number().int().min(0),
+  liveSupportDailyGuestLimit: z.coerce.number().int().min(0),
 })
 
 type Values = z.infer<typeof schema>
@@ -72,65 +75,70 @@ export function TicketSettingsSection({
     aiAssistantSystemPrompt?: string
     mediaMaxGlobalGB?: number
     mediaMaxPerTicketMB?: number
+    liveSupportMaxConcurrentPerIP?: number
+    liveSupportDailyGuestLimit?: number
   }
 }) {
   const { t } = useTranslation()
-  const updateOption = useUpdateOption()
+  const updateOptionsBulk = useUpdateOptionsBulk()
+
+  const buildInitialValues = (): Values => ({
+    enabled: defaultValues.enabled,
+    liveSupportEnabled: defaultValues.liveSupportEnabled,
+    notifyAdminOnNewTicket: defaultValues.notifyAdminOnNewTicket,
+    notifyUserOnReply: defaultValues.notifyUserOnReply,
+    aiAssistantEnabled: defaultValues.aiAssistantEnabled ?? true,
+    aiAssistantModel: defaultValues.aiAssistantModel ?? 'gemini-1.5-flash',
+    aiAssistantSystemPrompt:
+      defaultValues.aiAssistantSystemPrompt ??
+      'You are a helpful customer support agent for our API platform. Use markdown and BUTTON[Text](url) when directing users to external links.',
+    mediaMaxGlobalGB: defaultValues.mediaMaxGlobalGB ?? 50,
+    mediaMaxPerTicketMB: defaultValues.mediaMaxPerTicketMB ?? 500,
+    liveSupportMaxConcurrentPerIP:
+      defaultValues.liveSupportMaxConcurrentPerIP ?? 1,
+    liveSupportDailyGuestLimit: defaultValues.liveSupportDailyGuestLimit ?? 10,
+  })
 
   const form = useForm<Values>({
     resolver: zodResolver(schema) as unknown as Resolver<Values>,
-    defaultValues: {
-      enabled: defaultValues.enabled,
-      liveSupportEnabled: defaultValues.liveSupportEnabled,
-      notifyAdminOnNewTicket: defaultValues.notifyAdminOnNewTicket,
-      notifyUserOnReply: defaultValues.notifyUserOnReply,
-      aiAssistantEnabled: defaultValues.aiAssistantEnabled ?? true,
-      aiAssistantModel: defaultValues.aiAssistantModel ?? 'gemini-1.5-flash',
-      aiAssistantSystemPrompt:
-        defaultValues.aiAssistantSystemPrompt ??
-        'You are a helpful customer support agent for our API platform. Use markdown and BUTTON[Text](url) when directing users to external links.',
-      mediaMaxGlobalGB: defaultValues.mediaMaxGlobalGB ?? 50,
-      mediaMaxPerTicketMB: defaultValues.mediaMaxPerTicketMB ?? 500,
-    },
+    defaultValues: buildInitialValues(),
   })
+
+  useEffect(() => {
+    form.reset(buildInitialValues())
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    defaultValues.enabled,
+    defaultValues.liveSupportEnabled,
+    defaultValues.notifyAdminOnNewTicket,
+    defaultValues.notifyUserOnReply,
+    defaultValues.aiAssistantEnabled,
+    defaultValues.aiAssistantModel,
+    defaultValues.aiAssistantSystemPrompt,
+    defaultValues.mediaMaxGlobalGB,
+    defaultValues.mediaMaxPerTicketMB,
+    defaultValues.liveSupportMaxConcurrentPerIP,
+    defaultValues.liveSupportDailyGuestLimit,
+  ])
 
   const onSubmit = async (values: Values) => {
     try {
-      await updateOption.mutateAsync({
-        key: 'ticket_setting.enabled',
-        value: values.enabled,
-      })
-      await updateOption.mutateAsync({
-        key: 'ticket_setting.live_support_enabled',
-        value: values.liveSupportEnabled,
-      })
-      await updateOption.mutateAsync({
-        key: 'ticket_setting.notify_admin_on_new_ticket',
-        value: values.notifyAdminOnNewTicket,
-      })
-      await updateOption.mutateAsync({
-        key: 'ticket_setting.notify_user_on_reply',
-        value: values.notifyUserOnReply,
-      })
-      await updateOption.mutateAsync({
-        key: 'ticket_setting.ai_assistant_enabled',
-        value: values.aiAssistantEnabled,
-      })
-      await updateOption.mutateAsync({
-        key: 'ticket_setting.ai_assistant_model',
-        value: values.aiAssistantModel,
-      })
-      await updateOption.mutateAsync({
-        key: 'ticket_setting.ai_assistant_system_prompt',
-        value: values.aiAssistantSystemPrompt,
-      })
-      await updateOption.mutateAsync({
-        key: 'ticket_setting.media_max_global_gb',
-        value: values.mediaMaxGlobalGB,
-      })
-      await updateOption.mutateAsync({
-        key: 'ticket_setting.media_max_per_ticket_mb',
-        value: values.mediaMaxPerTicketMB,
+      await updateOptionsBulk.mutateAsync({
+        'ticket_setting.enabled': values.enabled,
+        'ticket_setting.live_support_enabled': values.liveSupportEnabled,
+        'ticket_setting.notify_admin_on_new_ticket':
+          values.notifyAdminOnNewTicket,
+        'ticket_setting.notify_user_on_reply': values.notifyUserOnReply,
+        'ticket_setting.ai_assistant_enabled': values.aiAssistantEnabled,
+        'ticket_setting.ai_assistant_model': values.aiAssistantModel,
+        'ticket_setting.ai_assistant_system_prompt':
+          values.aiAssistantSystemPrompt,
+        'ticket_setting.media_max_global_gb': values.mediaMaxGlobalGB,
+        'ticket_setting.media_max_per_ticket_mb': values.mediaMaxPerTicketMB,
+        'ticket_setting.live_support_max_concurrent_per_ip':
+          values.liveSupportMaxConcurrentPerIP,
+        'ticket_setting.live_support_daily_guest_limit':
+          values.liveSupportDailyGuestLimit,
       })
 
       form.reset(values)
@@ -313,6 +321,50 @@ export function TicketSettingsSection({
                 </FormItem>
               )}
             />
+            <FormField
+              control={form.control}
+              name='liveSupportMaxConcurrentPerIP'
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>{t('Max Concurrent Live Support per IP')}</FormLabel>
+                  <FormControl>
+                    <Input
+                      type='number'
+                      min={0}
+                      step={1}
+                      placeholder='1'
+                      {...field}
+                    />
+                  </FormControl>
+                  <FormDescription>
+                    {t('Maximum number of simultaneous active live support sessions allowed from the same IP address (0 = unlimited).')}
+                  </FormDescription>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            <FormField
+              control={form.control}
+              name='liveSupportDailyGuestLimit'
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>{t('Daily Guest Live Support Limit (per IP)')}</FormLabel>
+                  <FormControl>
+                    <Input
+                      type='number'
+                      min={0}
+                      step={1}
+                      placeholder='10'
+                      {...field}
+                    />
+                  </FormControl>
+                  <FormDescription>
+                    {t('Maximum number of live support sessions an unauthenticated visitor can open per day from the same IP address (0 = unlimited).')}
+                  </FormDescription>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
           </SettingsFormGrid>
 
           <FormField
@@ -338,7 +390,7 @@ export function TicketSettingsSection({
 
           <SettingsPageFormActions
             onSave={form.handleSubmit(onSubmit)}
-            isSaving={updateOption.isPending}
+            isSaving={updateOptionsBulk.isPending}
             isSaveDisabled={!form.formState.isDirty}
           />
         </SettingsForm>

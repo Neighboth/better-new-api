@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"mime"
@@ -122,6 +123,66 @@ func containsDangerousWebMarkup(head []byte) bool {
 	return false
 }
 
+func isImageOrVideoMagic(head []byte) bool {
+	if len(head) == 0 || containsDangerousWebMarkup(head) {
+		return false
+	}
+	detected := strings.ToLower(http.DetectContentType(head))
+	if strings.HasPrefix(detected, "image/") && !strings.HasPrefix(detected, "image/svg") {
+		return true
+	}
+	if strings.HasPrefix(detected, "video/") {
+		return true
+	}
+	// ISO BMFF containers: MP4, MOV, M4V, AVIF, HEIF/HEIC ("ftyp" at offset 4)
+	if len(head) >= 12 && bytes.Equal(head[4:8], []byte("ftyp")) {
+		return true
+	}
+	// QuickTime MOV variants ("moov", "mdat", "wide", "free" at offset 4)
+	if len(head) >= 8 && (bytes.Equal(head[4:8], []byte("moov")) || bytes.Equal(head[4:8], []byte("mdat")) || bytes.Equal(head[4:8], []byte("wide"))) {
+		return true
+	}
+	// WebM / Matroska MKV (EBML header)
+	if len(head) >= 4 && head[0] == 0x1A && head[1] == 0x45 && head[2] == 0xDF && head[3] == 0xA3 {
+		return true
+	}
+	// AVI / WebP (RIFF container)
+	if len(head) >= 12 && bytes.Equal(head[0:4], []byte("RIFF")) &&
+		(bytes.Equal(head[8:12], []byte("AVI ")) || bytes.Equal(head[8:12], []byte("WEBP"))) {
+		return true
+	}
+	// OGG video (OggS)
+	if len(head) >= 4 && bytes.Equal(head[0:4], []byte("OggS")) {
+		return true
+	}
+	// FLV
+	if len(head) >= 3 && bytes.Equal(head[0:3], []byte("FLV")) {
+		return true
+	}
+	// WMV / ASF
+	if len(head) >= 4 && head[0] == 0x30 && head[1] == 0x26 && head[2] == 0xB2 && head[3] == 0x75 {
+		return true
+	}
+	return false
+}
+
+// isAllowedLiveSupportMedia strictly restricts live support uploads to real
+// image and video files (both extension and leading magic bytes must match).
+func isAllowedLiveSupportMedia(ext string, rawExt string, head []byte) bool {
+	e := strings.ToLower(strings.TrimSpace(ext))
+	re := strings.ToLower(strings.TrimSpace(rawExt))
+	if e == "" || (re != "" && re != e) {
+		return false
+	}
+	if !ticketMediaImageExt[e] && !ticketMediaVideoExt[e] {
+		return false
+	}
+	if e == ".ico" {
+		return false
+	}
+	return isImageOrVideoMagic(head)
+}
+
 func classifyTicketAttachmentKind(ext string, mimeType string) string {
 	ext = strings.ToLower(ext)
 	mt := strings.ToLower(mimeType)
@@ -166,11 +227,23 @@ func dirTotalSizeBytes(root string) int64 {
 	return total
 }
 
-func handleTicketMediaUploadForTicket(c *gin.Context, ticketId int) {
+func handleTicketMediaUploadForTicket(c *gin.Context, ticket *model.Ticket, isAdmin bool) {
 	if !operation_setting.IsTicketEnabled() {
 		c.JSON(http.StatusForbidden, gin.H{"success": false, "message": "Ticket system is disabled"})
 		return
 	}
+	if ticket == nil {
+		c.JSON(http.StatusOK, gin.H{"success": false, "message": "Ticket not found"})
+		return
+	}
+	if !isAdmin && ticket.IsLiveSupport && liveSupportDisabledBlocked(c) {
+		return
+	}
+	if !isAdmin && ticket.Status == model.TicketStatusClosed {
+		c.JSON(http.StatusOK, gin.H{"success": false, "message": "Ticket is closed and cannot receive further replies"})
+		return
+	}
+	ticketId := ticket.Id
 
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, ticketMediaMaxPerMessageBytes+4*1024*1024)
 	if err := c.Request.ParseMultipartForm(32 << 20); err != nil {
@@ -203,15 +276,28 @@ func handleTicketMediaUploadForTicket(c *gin.Context, ticketId int) {
 			c.JSON(http.StatusOK, gin.H{"success": false, "message": fmt.Sprintf("File type %s is not permitted", ext)})
 			return
 		}
-		// Inspect file header bytes to reject disguised HTML/SVG/XML/script payloads.
+		// Inspect file header bytes to reject disguised HTML/SVG/XML/script payloads
+		// and enforce image/video-only uploads in Live Support.
+		var head []byte
 		if fProbe, err := fh.Open(); err == nil {
-			head := make([]byte, 2048)
-			n, _ := io.ReadFull(fProbe, head)
+			buf := make([]byte, 2048)
+			n, _ := io.ReadFull(fProbe, buf)
 			_ = fProbe.Close()
-			if n > 0 && containsDangerousWebMarkup(head[:n]) {
-				c.JSON(http.StatusOK, gin.H{"success": false, "message": "Active web or script content is not permitted in support attachments"})
-				return
+			if n > 0 {
+				head = buf[:n]
 			}
+		}
+		if len(head) > 0 && containsDangerousWebMarkup(head) {
+			c.JSON(http.StatusOK, gin.H{"success": false, "message": "Active web or script content is not permitted in support attachments"})
+			return
+		}
+		if ticket.IsLiveSupport && !isAllowedLiveSupportMedia(ext, rawExt, head) {
+			c.JSON(http.StatusBadRequest, gin.H{
+				"success": false,
+				"code":    "LIVE_SUPPORT_MEDIA_TYPE_NOT_ALLOWED",
+				"message": "Only image and video files are allowed in live support",
+			})
+			return
 		}
 		incomingTotal += fh.Size
 	}
@@ -311,14 +397,21 @@ func UploadTicketMedia(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"success": false, "message": "Ticket not found"})
 		return
 	}
-	if role < common.RoleAdminUser && ticket.UserId != userId {
+	isAdmin := role >= common.RoleAdminUser
+	if !isAdmin && ticket.UserId != userId {
 		c.JSON(http.StatusForbidden, gin.H{"success": false, "message": "Permission denied"})
 		return
 	}
-	handleTicketMediaUploadForTicket(c, ticketId)
+	if !isAdmin && ticket.IsLiveSupport && restrictedLiveSupportBlocked(c) {
+		return
+	}
+	handleTicketMediaUploadForTicket(c, ticket, isAdmin)
 }
 
 func UploadGuestTicketMedia(c *gin.Context) {
+	if liveSupportDisabledBlocked(c) {
+		return
+	}
 	sessionKey := strings.TrimSpace(c.Param("sessionKey"))
 	if sessionKey == "" {
 		c.JSON(http.StatusOK, gin.H{"success": false, "message": "Missing session key"})
@@ -329,7 +422,7 @@ func UploadGuestTicketMedia(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"success": false, "message": "Ticket not found"})
 		return
 	}
-	handleTicketMediaUploadForTicket(c, ticket.Id)
+	handleTicketMediaUploadForTicket(c, ticket, false)
 }
 
 func ServeTicketMedia(c *gin.Context) {

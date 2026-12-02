@@ -23,6 +23,8 @@ import {
   GlobeIcon,
   ImageIcon,
   LayersIcon,
+  PlusIcon,
+  SlidersHorizontalIcon,
   TerminalIcon,
   Trash2Icon,
   VideoIcon,
@@ -147,6 +149,10 @@ const TOOL_ITEMS: Array<{
 export function PlaygroundInputTools(props: PlaygroundInputToolsProps) {
   const { t } = useTranslation()
   const [confirmClearOpen, setConfirmClearOpen] = useState(false)
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+  const [mobileSubPanel, setMobileSubPanel] = useState<
+    null | 'tools' | 'reasoning'
+  >(null)
 
   const sliderValue: ReasoningSliderLevel = normalizeReasoningSliderLevel(
     props.thinkingEnabled,
@@ -167,10 +173,198 @@ export function PlaygroundInputTools(props: PlaygroundInputToolsProps) {
   const activeToolCount = availableTools.filter(
     (item) => props.toolsEnabled[item.id]
   ).length
+  const activeParamCount = Object.values(props.parameterEnabled).filter(
+    Boolean
+  ).length
+  const mobileBadgeCount =
+    activeToolCount + (sliderValue !== 'off' ? 1 : 0) + (activeParamCount > 0 ? 1 : 0)
+
+  const renderToolsSwitchList = () => (
+    <div className='space-y-1.5'>
+      {availableTools.map((item) => {
+        const Icon = item.icon
+        const checked = Boolean(props.toolsEnabled[item.id])
+        return (
+          <div
+            key={item.id}
+            className='hover:bg-muted/50 flex items-center justify-between gap-2.5 rounded-lg px-2 py-1.5 transition-colors'
+          >
+            <div className='flex min-w-0 items-start gap-2.5'>
+              <Icon className='text-muted-foreground mt-0.5 size-4 shrink-0' />
+              <div className='min-w-0'>
+                <div className='truncate text-xs font-medium'>
+                  {t(item.labelKey)}
+                </div>
+                <div className='text-muted-foreground line-clamp-1 text-[11px]'>
+                  {t(item.descKey)}
+                </div>
+              </div>
+            </div>
+            <Switch
+              checked={checked}
+              disabled={props.disabled}
+              onCheckedChange={(val) => props.onToggleTool(item.id, val)}
+              size='sm'
+            />
+          </div>
+        )
+      })}
+    </div>
+  )
 
   return (
     <>
-      <PromptInputTools className='bg-muted/40 border-border/60 flex shrink-0 flex-nowrap items-center gap-0.5 rounded-xl border p-1'>
+      {/* Mobile (< sm): single '+' button revealing all composer tools in a clean menu */}
+      <div className='sm:hidden'>
+        <Popover
+          open={mobileMenuOpen}
+          onOpenChange={(next) => {
+            setMobileMenuOpen(next)
+            if (!next) setMobileSubPanel(null)
+          }}
+        >
+          <PopoverTrigger
+            render={
+              <PromptInputButton
+                aria-label={t('More tools')}
+                className='bg-muted/40 border-border/60 text-foreground hover:bg-muted/70 relative size-9 shrink-0 rounded-xl border p-0'
+                disabled={props.disabled}
+                variant='ghost'
+              >
+                <PlusIcon size={17} />
+                {mobileBadgeCount > 0 && (
+                  <span className='bg-primary text-primary-foreground -top-1 -right-1 absolute flex size-4 items-center justify-center rounded-full text-[9px] font-bold'>
+                    {mobileBadgeCount}
+                  </span>
+                )}
+              </PromptInputButton>
+            }
+          />
+          <PopoverContent
+            align='start'
+            className='w-[min(20rem,calc(100vw-1.5rem))] space-y-2.5 p-2.5'
+            side='top'
+            sideOffset={8}
+          >
+            <div className='bg-muted/40 border-border/60 flex items-center justify-between gap-1 rounded-xl border p-1'>
+              <PlaygroundAttachmentMenu
+                chatUUID={props.chatUUID}
+                disabled={props.disabled}
+                onAddDocuments={props.onAddDocuments}
+                onAddExtractedImages={props.onAddExtractedImages}
+                onUploadingChange={props.onUploadingChange}
+              />
+
+              {availableTools.length > 0 && (
+                <PromptInputButton
+                  aria-label={t('Tools')}
+                  className={cn(
+                    'relative shrink-0 font-medium transition-colors',
+                    mobileSubPanel === 'tools'
+                      ? 'bg-background text-foreground shadow-xs'
+                      : 'text-muted-foreground hover:text-foreground hover:bg-muted/70'
+                  )}
+                  disabled={props.disabled}
+                  onClick={() =>
+                    setMobileSubPanel((prev) =>
+                      prev === 'tools' ? null : 'tools'
+                    )
+                  }
+                  variant='ghost'
+                >
+                  <WrenchIcon size={16} />
+                  {activeToolCount > 0 && (
+                    <span className='bg-primary text-primary-foreground -top-0.5 -right-0.5 absolute flex size-4 items-center justify-center rounded-full text-[10px] font-bold'>
+                      {activeToolCount}
+                    </span>
+                  )}
+                </PromptInputButton>
+              )}
+
+              <PlaygroundParameterPanel
+                config={props.config}
+                disabled={props.disabled}
+                onConfigChange={props.onConfigChange}
+                onParameterEnabledChange={props.onParameterEnabledChange}
+                parameterEnabled={props.parameterEnabled}
+              />
+
+              <PromptInputButton
+                aria-label={t('Reasoning Effort')}
+                aria-pressed={sliderValue !== 'off'}
+                className={cn(
+                  'shrink-0 font-medium transition-colors',
+                  mobileSubPanel === 'reasoning'
+                    ? 'bg-background text-foreground shadow-xs'
+                    : sliderValue !== 'off'
+                      ? 'text-foreground hover:bg-muted/70'
+                      : 'text-muted-foreground hover:text-foreground hover:bg-muted/70'
+                )}
+                disabled={props.disabled}
+                onClick={() =>
+                  setMobileSubPanel((prev) =>
+                    prev === 'reasoning' ? null : 'reasoning'
+                  )
+                }
+                variant='ghost'
+              >
+                <BrainIcon size={16} />
+              </PromptInputButton>
+
+              <PromptInputButton
+                aria-label={t('Clear conversation')}
+                className='text-muted-foreground hover:text-destructive hover:bg-destructive/10 shrink-0 font-medium'
+                disabled={
+                  props.disabled || !props.onNewChat || !props.hasMessages
+                }
+                onClick={() => {
+                  setMobileMenuOpen(false)
+                  setConfirmClearOpen(true)
+                }}
+                variant='ghost'
+              >
+                <Trash2Icon size={16} />
+              </PromptInputButton>
+            </div>
+
+            {mobileSubPanel === 'tools' && availableTools.length > 0 && (
+              <div className='space-y-2 border-t pt-2'>
+                <div className='flex items-center justify-between px-1'>
+                  <span className='text-xs font-semibold'>
+                    {t('Playground Tools')}
+                  </span>
+                  <span className='text-muted-foreground text-[11px]'>
+                    {activeToolCount}/{availableTools.length}
+                  </span>
+                </div>
+                {renderToolsSwitchList()}
+              </div>
+            )}
+
+            {mobileSubPanel === 'reasoning' && (
+              <div className='border-t pt-2.5 px-1'>
+                <ReasoningEffortSlider
+                  value={sliderValue}
+                  onChange={handleReasoningSliderChange}
+                  disabled={props.disabled}
+                />
+              </div>
+            )}
+
+            {!mobileSubPanel && (
+              <div className='text-muted-foreground flex items-center justify-between px-1 text-[11px]'>
+                <span className='flex items-center gap-1'>
+                  <SlidersHorizontalIcon className='size-3' />
+                  {t('Tap an icon above to attach files, toggle tools, or adjust settings.')}
+                </span>
+              </div>
+            )}
+          </PopoverContent>
+        </Popover>
+      </div>
+
+      {/* Desktop (>= sm): full inline horizontal toolbar */}
+      <PromptInputTools className='bg-muted/40 border-border/60 hidden shrink-0 flex-nowrap items-center gap-0.5 rounded-xl border p-1 sm:flex'>
         <PlaygroundAttachmentMenu
           chatUUID={props.chatUUID}
           disabled={props.disabled}

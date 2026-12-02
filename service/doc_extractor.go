@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/zlib"
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
@@ -11,7 +12,13 @@ import (
 	"encoding/xml"
 	"fmt"
 	"html"
+	"image"
+	"image/color"
+	"image/jpeg"
+	_ "image/png"
 	"io"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -27,8 +34,9 @@ import (
 
 const (
 	MaxExtractedDocChars       = 48000
-	maxExtractedDocImages      = 6
-	maxSingleExtractedImageLen = 2 * 1024 * 1024 // 2 MB per extracted embedded image
+	maxExtractedDocImages      = 12
+	maxSingleExtractedImageLen = 2 * 1024 * 1024 // 2 MB target cap per extracted embedded image
+	maxPDFImageDimension       = 1600
 	// The full PDF reader is exact but slow on large files. Stay under these
 	// bounds so a 7 MB PDF cannot make an upload request appear to hang.
 	maxPDFReaderBytes    = 4 * 1024 * 1024
@@ -742,8 +750,13 @@ func extractPDFRich(data []byte) (string, []ExtractedDocumentImage, error) {
 	}
 
 	if len(chunks) == 0 {
+		// If pure-Go embedded image extraction found nothing (e.g. JBIG2, CCITT Fax,
+		// JPEG2000, or vector-only scanned pages), rasterize PDF pages via host tools.
+		if len(images) == 0 {
+			images = rasterizePDFPagesFallback(data)
+		}
 		if len(images) > 0 {
-			return fmt.Sprintf("[PDF contains %d embedded image(s) with no selectable text layer. Embedded images have been attached for visual inspection and the original PDF is saved in the session workspace.]", len(images)), images, nil
+			return fmt.Sprintf("[PDF contains %d page/embedded image(s) with no selectable text layer. Visual page images have been attached directly to this message for inspection, and the original PDF is also saved in the session workspace.]", len(images)), images, nil
 		}
 		return "[PDF file contained no selectable text streams (it may be a scanned image PDF). File is saved in the session workspace.]", images, nil
 	}
@@ -824,12 +837,267 @@ func looksLikeGarbledPDFText(s string) bool {
 	return float64(weird)/float64(total) > 0.25
 }
 
-// extractEmbeddedPDFImages scans PDF object streams for embedded JPEG (DCTDecode) images.
+var (
+	pdfLooseStreamRe = regexp.MustCompile(`(?s)stream\r?\n(.*?)\r?\n?endstream`)
+	pdfImageObjRe    = regexp.MustCompile(`(?s)<<([^>]*?/Subtype\s*/Image[^>]*?)>>\s*stream\r?\n(.*?)\r?\n?endstream`)
+	pdfWidthRe       = regexp.MustCompile(`/Width\s+(\d+)`)
+	pdfHeightRe      = regexp.MustCompile(`/Height\s+(\d+)`)
+	pdfBpcRe         = regexp.MustCompile(`/BitsPerComponent\s+(\d+)`)
+	pdfPredictorRe   = regexp.MustCompile(`/Predictor\s+(\d+)`)
+)
+
+func downscaleAndEncodeJPEG(img image.Image) ([]byte, bool) {
+	if img == nil {
+		return nil, false
+	}
+	b := img.Bounds()
+	w, h := b.Dx(), b.Dy()
+	if w <= 0 || h <= 0 {
+		return nil, false
+	}
+	target := img
+	if w > maxPDFImageDimension || h > maxPDFImageDimension {
+		var nw, nh int
+		if w >= h {
+			nw = maxPDFImageDimension
+			nh = max(1, h*maxPDFImageDimension/w)
+		} else {
+			nh = maxPDFImageDimension
+			nw = max(1, w*maxPDFImageDimension/h)
+		}
+		dst := image.NewRGBA(image.Rect(0, 0, nw, nh))
+		for y := 0; y < nh; y++ {
+			sy := b.Min.Y + y*h/nh
+			for x := 0; x < nw; x++ {
+				sx := b.Min.X + x*w/nw
+				dst.Set(x, y, img.At(sx, sy))
+			}
+		}
+		target = dst
+	}
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, target, &jpeg.Options{Quality: 82}); err != nil {
+		return nil, false
+	}
+	if buf.Len() == 0 || buf.Len() > maxSingleExtractedImageLen {
+		buf.Reset()
+		if err := jpeg.Encode(&buf, target, &jpeg.Options{Quality: 65}); err != nil {
+			return nil, false
+		}
+	}
+	if buf.Len() == 0 || buf.Len() > maxSingleExtractedImageLen {
+		return nil, false
+	}
+	return buf.Bytes(), true
+}
+
+func normalizeExtractedImageToJPEG(raw []byte, isAlreadyJPEG bool) ([]byte, bool) {
+	if isAlreadyJPEG && len(raw) >= 512 && len(raw) <= maxSingleExtractedImageLen {
+		return raw, true
+	}
+	img, _, err := image.Decode(bytes.NewReader(raw))
+	if err != nil {
+		return nil, false
+	}
+	return downscaleAndEncodeJPEG(img)
+}
+
+func unfilterPNGPredictorRows(raw []byte, width, height, channels int) ([]byte, bool) {
+	rowBytes := width * channels
+	stride := rowBytes + 1
+	if len(raw) < stride*height {
+		return nil, false
+	}
+	out := make([]byte, height*rowBytes)
+	paeth := func(a, b, c byte) byte {
+		pa := int(a)
+		pb := int(b)
+		pc := int(c)
+		p := pa + pb - pc
+		da := p - pa
+		if da < 0 {
+			da = -da
+		}
+		db := p - pb
+		if db < 0 {
+			db = -db
+		}
+		dc := p - pc
+		if dc < 0 {
+			dc = -dc
+		}
+		if da <= db && da <= dc {
+			return a
+		}
+		if db <= dc {
+			return b
+		}
+		return c
+	}
+	for y := 0; y < height; y++ {
+		filter := raw[y*stride]
+		src := raw[y*stride+1 : y*stride+stride]
+		dst := out[y*rowBytes : (y+1)*rowBytes]
+		var prev []byte
+		if y > 0 {
+			prev = out[(y-1)*rowBytes : y*rowBytes]
+		}
+		for x := 0; x < rowBytes; x++ {
+			var left, up, upLeft byte
+			if x >= channels {
+				left = dst[x-channels]
+				if prev != nil {
+					upLeft = prev[x-channels]
+				}
+			}
+			if prev != nil {
+				up = prev[x]
+			}
+			switch filter {
+			case 0:
+				dst[x] = src[x]
+			case 1:
+				dst[x] = src[x] + left
+			case 2:
+				dst[x] = src[x] + up
+			case 3:
+				dst[x] = src[x] + byte((int(left)+int(up))/2)
+			case 4:
+				dst[x] = src[x] + paeth(left, up, upLeft)
+			default:
+				dst[x] = src[x]
+			}
+		}
+	}
+	return out, true
+}
+
+func decodeFlatePDFImageObject(dictBytes, streamBytes []byte) ([]byte, bool) {
+	dict := string(dictBytes)
+	// Skip tiny alpha masks (/ImageMask true) or non-8-bit streams
+	if strings.Contains(dict, "/ImageMask") && strings.Contains(dict, "true") {
+		return nil, false
+	}
+	wMatch := pdfWidthRe.FindStringSubmatch(dict)
+	hMatch := pdfHeightRe.FindStringSubmatch(dict)
+	if len(wMatch) < 2 || len(hMatch) < 2 {
+		return nil, false
+	}
+	w, _ := strconv.Atoi(wMatch[1])
+	h, _ := strconv.Atoi(hMatch[1])
+	// Ignore tiny icon/spacer masks and absurd dimensions
+	if w < 32 || h < 32 || w > 8192 || h > 8192 || int64(w)*int64(h) > 25_000_000 {
+		return nil, false
+	}
+	bpc := 8
+	if m := pdfBpcRe.FindStringSubmatch(dict); len(m) >= 2 {
+		if parsed, err := strconv.Atoi(m[1]); err == nil && parsed > 0 {
+			bpc = parsed
+		}
+	}
+	if bpc != 8 {
+		return nil, false
+	}
+
+	zr, err := zlib.NewReader(bytes.NewReader(streamBytes))
+	if err != nil {
+		return nil, false
+	}
+	defer func() { _ = zr.Close() }()
+	// Bound decompressed pixel buffer to 64 MB
+	decoded, err := io.ReadAll(io.LimitReader(zr, 64<<20))
+	if err != nil || len(decoded) == 0 {
+		return nil, false
+	}
+
+	// Some PDFs wrap JPEG or PNG inside FlateDecode
+	if len(decoded) >= 4 && decoded[0] == 0xFF && decoded[1] == 0xD8 && decoded[2] == 0xFF {
+		return normalizeExtractedImageToJPEG(decoded, true)
+	}
+	if len(decoded) >= 8 && bytes.Equal(decoded[:4], []byte{0x89, 0x50, 0x4E, 0x47}) {
+		return normalizeExtractedImageToJPEG(decoded, false)
+	}
+
+	channels := 3
+	if strings.Contains(dict, "/DeviceGray") || strings.Contains(dict, "/CalGray") {
+		channels = 1
+	} else if strings.Contains(dict, "/DeviceCMYK") {
+		channels = 4
+	} else if strings.Contains(dict, "/Indexed") {
+		return nil, false
+	}
+
+	predictor := 0
+	if m := pdfPredictorRe.FindStringSubmatch(dict); len(m) >= 2 {
+		predictor, _ = strconv.Atoi(m[1])
+	}
+	pixels := decoded
+	if predictor >= 10 || len(decoded) == h*(w*channels+1) {
+		if unfiltered, ok := unfilterPNGPredictorRows(decoded, w, h, channels); ok {
+			pixels = unfiltered
+		}
+	}
+	if len(pixels) < w*h*channels {
+		return nil, false
+	}
+
+	var img image.Image
+	switch channels {
+	case 1:
+		gray := image.NewGray(image.Rect(0, 0, w, h))
+		copy(gray.Pix, pixels[:w*h])
+		img = gray
+	case 3:
+		rgba := image.NewRGBA(image.Rect(0, 0, w, h))
+		for y := 0; y < h; y++ {
+			for x := 0; x < w; x++ {
+				si := (y*w + x) * 3
+				rgba.SetRGBA(x, y, color.RGBA{R: pixels[si], G: pixels[si+1], B: pixels[si+2], A: 255})
+			}
+		}
+		img = rgba
+	case 4:
+		rgba := image.NewRGBA(image.Rect(0, 0, w, h))
+		for y := 0; y < h; y++ {
+			for x := 0; x < w; x++ {
+				si := (y*w + x) * 4
+				c, m, yy, k := pixels[si], pixels[si+1], pixels[si+2], pixels[si+3]
+				r, g, b := color.CMYKToRGB(c, m, yy, k)
+				rgba.SetRGBA(x, y, color.RGBA{R: r, G: g, B: b, A: 255})
+			}
+		}
+		img = rgba
+	default:
+		return nil, false
+	}
+	return downscaleAndEncodeJPEG(img)
+}
+
+// extractEmbeddedPDFImages extracts JPEG (DCTDecode), embedded PNG, and FlateDecode
+// RGB/Grayscale/CMYK Image XObjects from PDF streams so vision models can read scanned
+// and image-only PDFs cleanly.
 func extractEmbeddedPDFImages(data []byte) []ExtractedDocumentImage {
-	matches := pdfStreamRe.FindAllSubmatch(data, -1)
 	var out []ExtractedDocumentImage
-	idx := 0
-	for _, m := range matches {
+	seen := make(map[[32]byte]bool)
+	addJPEG := func(imgBytes []byte) {
+		if len(out) >= maxExtractedDocImages || len(imgBytes) < 256 {
+			return
+		}
+		sum := sha256.Sum256(imgBytes)
+		if seen[sum] {
+			return
+		}
+		seen[sum] = true
+		out = append(out, ExtractedDocumentImage{
+			Filename: fmt.Sprintf("pdf-image-%d.jpg", len(out)+1),
+			MimeType: "image/jpeg",
+			DataURL:  "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(imgBytes),
+			Size:     len(imgBytes),
+		})
+	}
+
+	// Pass 1: Direct JPEG / PNG streams (tolerant of missing trailing newline before endstream)
+	for _, m := range pdfLooseStreamRe.FindAllSubmatch(data, -1) {
 		if len(out) >= maxExtractedDocImages {
 			break
 		}
@@ -837,21 +1105,126 @@ func extractEmbeddedPDFImages(data []byte) []ExtractedDocumentImage {
 			continue
 		}
 		raw := m[1]
-		// JPEG SOI (FF D8 FF) .. EOI (FF D9)
-		if len(raw) >= 1024 && len(raw) <= maxSingleExtractedImageLen &&
-			raw[0] == 0xFF && raw[1] == 0xD8 && raw[2] == 0xFF {
-			eoi := bytes.LastIndex(raw, []byte{0xFF, 0xD9})
-			if eoi > 512 {
-				imgBytes := raw[:eoi+2]
-				idx++
-				out = append(out, ExtractedDocumentImage{
-					Filename: fmt.Sprintf("pdf-image-%d.jpg", idx),
-					MimeType: "image/jpeg",
-					DataURL:  "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(imgBytes),
-					Size:     len(imgBytes),
-				})
+		if len(raw) >= 512 && raw[0] == 0xFF && raw[1] == 0xD8 && raw[2] == 0xFF {
+			if eoi := bytes.LastIndex(raw, []byte{0xFF, 0xD9}); eoi > 256 {
+				if normalized, ok := normalizeExtractedImageToJPEG(raw[:eoi+2], true); ok {
+					addJPEG(normalized)
+				}
+			}
+		} else if len(raw) >= 512 && bytes.Equal(raw[:4], []byte{0x89, 0x50, 0x4E, 0x47}) {
+			if normalized, ok := normalizeExtractedImageToJPEG(raw, false); ok {
+				addJPEG(normalized)
 			}
 		}
+	}
+
+	// Pass 2: FlateDecode Image XObjects (scanned PDFs, Chrome/Word/Canva exports, PNG-in-PDF)
+	if len(out) < maxExtractedDocImages {
+		for _, m := range pdfImageObjRe.FindAllSubmatch(data, -1) {
+			if len(out) >= maxExtractedDocImages {
+				break
+			}
+			if len(m) < 3 {
+				continue
+			}
+			dictStr := string(m[1])
+			if !strings.Contains(dictStr, "/FlateDecode") {
+				continue
+			}
+			if jpgBytes, ok := decodeFlatePDFImageObject(m[1], m[2]); ok {
+				addJPEG(jpgBytes)
+			}
+		}
+	}
+
+	return out
+}
+
+// rasterizePDFPagesFallback renders pages of scanned/vector-only PDFs using host
+// tools (pdftoppm from poppler-utils, Ghostscript, or Python PyMuPDF/pypdfium2)
+// when pure-Go stream extraction yielded no images and no text.
+func rasterizePDFPagesFallback(data []byte) []ExtractedDocumentImage {
+	if len(data) == 0 || len(data) > 25*1024*1024 {
+		return nil
+	}
+	tmpDir, err := os.MkdirTemp("", "pdf-raster-*")
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = os.RemoveAll(tmpDir) }()
+
+	pdfPath := filepath.Join(tmpDir, "input.pdf")
+	if err := os.WriteFile(pdfPath, data, 0o600); err != nil {
+		return nil
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel()
+
+	outPrefix := filepath.Join(tmpDir, "page")
+	rendered := false
+	if bin, err := exec.LookPath("pdftoppm"); err == nil {
+		cmd := exec.CommandContext(ctx, bin, "-jpeg", "-r", "144", "-f", "1", "-l", strconv.Itoa(maxExtractedDocImages), pdfPath, outPrefix)
+		if cmd.Run() == nil {
+			rendered = true
+		}
+	}
+	if !rendered {
+		if bin, err := exec.LookPath("gs"); err == nil {
+			cmd := exec.CommandContext(ctx, bin, "-dSAFER", "-dBATCH", "-dNOPAUSE", "-sDEVICE=jpeg", "-r144", "-dFirstPage=1", fmt.Sprintf("-dLastPage=%d", maxExtractedDocImages), fmt.Sprintf("-sOutputFile=%s-%%02d.jpg", outPrefix), pdfPath)
+			if cmd.Run() == nil {
+				rendered = true
+			}
+		}
+	}
+	if !rendered {
+		if pyBin, err := exec.LookPath("python3"); err == nil {
+			pyScript := `import sys, os
+pdf_path, prefix, max_p = sys.argv[1], sys.argv[2], int(sys.argv[3])
+try:
+    import fitz
+    doc = fitz.open(pdf_path)
+    for i in range(min(len(doc), max_p)):
+        pix = doc[i].get_pixmap(dpi=144)
+        pix.save(f"{prefix}-{i+1:02d}.jpg")
+except Exception:
+    import pypdfium2 as pdfium
+    pdf = pdfium.PdfDocument(pdf_path)
+    for i in range(min(len(pdf), max_p)):
+        img = pdf[i].render(scale=2.0).to_pil().convert("RGB")
+        img.save(f"{prefix}-{i+1:02d}.jpg", "JPEG", quality=82)
+`
+			cmd := exec.CommandContext(ctx, pyBin, "-c", pyScript, pdfPath, outPrefix, strconv.Itoa(maxExtractedDocImages))
+			if cmd.Run() == nil {
+				rendered = true
+			}
+		}
+	}
+	if !rendered {
+		return nil
+	}
+
+	matches, _ := filepath.Glob(filepath.Join(tmpDir, "page*.jpg"))
+	sort.Strings(matches)
+	var out []ExtractedDocumentImage
+	for i, path := range matches {
+		if i >= maxExtractedDocImages {
+			break
+		}
+		raw, rErr := os.ReadFile(path)
+		if rErr != nil || len(raw) < 256 {
+			continue
+		}
+		normalized, ok := normalizeExtractedImageToJPEG(raw, true)
+		if !ok {
+			continue
+		}
+		out = append(out, ExtractedDocumentImage{
+			Filename: fmt.Sprintf("pdf-page-%d.jpg", i+1),
+			MimeType: "image/jpeg",
+			DataURL:  "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(normalized),
+			Size:     len(normalized),
+		})
 	}
 	return out
 }

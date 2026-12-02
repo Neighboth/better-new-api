@@ -337,7 +337,7 @@ func SummarizeProviderAccounts(provider string) []DeploymentAccountSummary {
 }
 
 func GetAllDeploymentAccounts(c *gin.Context) {
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 12*time.Second)
 	defer cancel()
 	refreshColabAccountBalances(ctx, "", false)
 

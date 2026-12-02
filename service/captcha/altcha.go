@@ -4,6 +4,7 @@
 package captcha
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -14,7 +15,10 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/QuantumNous/new-api/common"
 )
 
 // AltchaChallenge is the JSON document the ALTCHA widget expects from its
@@ -38,10 +42,61 @@ type altchaPayload struct {
 }
 
 const (
-	altchaAlgorithm = "SHA-256"
-	altchaMaxNumber = 100000
-	altchaTTL       = 10 * time.Minute
+	altchaAlgorithm   = "SHA-256"
+	altchaMaxNumber   = 100000
+	altchaTTL         = 10 * time.Minute
+	altchaMaxUsedKeys = 20000
 )
+
+var altchaUsedStore = struct {
+	sync.Mutex
+	items map[string]time.Time
+}{items: make(map[string]time.Time)}
+
+func consumeAltchaSalt(salt string, expiresUnix int64) bool {
+	now := time.Now()
+	ttl := time.Until(time.Unix(expiresUnix, 0)) + time.Minute
+	if ttl < time.Minute {
+		ttl = time.Minute
+	}
+	if ttl > 2*altchaTTL {
+		ttl = 2 * altchaTTL
+	}
+
+	if common.RedisEnabled && common.RDB != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		sum := sha256.Sum256([]byte(salt))
+		redisKey := "altcha:used:" + hex.EncodeToString(sum[:])
+		ok, err := common.RDB.SetNX(ctx, redisKey, "1", ttl).Result()
+		if err == nil {
+			return ok
+		}
+	}
+
+	altchaUsedStore.Lock()
+	defer altchaUsedStore.Unlock()
+	if exp, exists := altchaUsedStore.items[salt]; exists && now.Before(exp) {
+		return false
+	}
+	if len(altchaUsedStore.items) >= altchaMaxUsedKeys {
+		for k, exp := range altchaUsedStore.items {
+			if now.After(exp) {
+				delete(altchaUsedStore.items, k)
+			}
+		}
+		if len(altchaUsedStore.items) >= altchaMaxUsedKeys {
+			for k := range altchaUsedStore.items {
+				delete(altchaUsedStore.items, k)
+				if len(altchaUsedStore.items) < altchaMaxUsedKeys/2 {
+					break
+				}
+			}
+		}
+	}
+	altchaUsedStore.items[salt] = now.Add(ttl)
+	return true
+}
 
 func randomHex(size int) (string, error) {
 	buf := make([]byte, size)
@@ -106,17 +161,18 @@ func altchaNumber(raw json.RawMessage) (int, error) {
 		return 0, errors.New("missing number")
 	}
 	var asNumber int
-	if err := json.Unmarshal(raw, &asNumber); err == nil {
+	if err := common.Unmarshal(raw, &asNumber); err == nil {
 		return asNumber, nil
 	}
 	var asString string
-	if err := json.Unmarshal(raw, &asString); err == nil {
+	if err := common.Unmarshal(raw, &asString); err == nil {
 		return strconv.Atoi(asString)
 	}
 	return 0, errors.New("invalid number")
 }
 
-// VerifyAltcha validates the base64 payload produced by the widget.
+// VerifyAltcha validates the base64 payload produced by the widget and
+// enforces single-use replay protection so a solved challenge cannot be reused.
 func VerifyAltcha(payload, key string) bool {
 	if strings.TrimSpace(payload) == "" || strings.TrimSpace(key) == "" {
 		return false
@@ -132,7 +188,7 @@ func VerifyAltcha(payload, key string) bool {
 	}
 
 	var parsed altchaPayload
-	if err := json.Unmarshal(decoded, &parsed); err != nil {
+	if err := common.Unmarshal(decoded, &parsed); err != nil {
 		return false
 	}
 	if parsed.Salt == "" || parsed.Challenge == "" || parsed.Signature == "" {
@@ -142,15 +198,17 @@ func VerifyAltcha(payload, key string) bool {
 		return false
 	}
 
-	if idx := strings.Index(parsed.Salt, "?expires="); idx >= 0 {
-		raw := parsed.Salt[idx+len("?expires="):]
-		if amp := strings.Index(raw, "&"); amp >= 0 {
-			raw = raw[:amp]
-		}
-		expires, convErr := strconv.ParseInt(raw, 10, 64)
-		if convErr != nil || time.Now().Unix() > expires {
-			return false
-		}
+	idx := strings.Index(parsed.Salt, "?expires=")
+	if idx < 0 {
+		return false
+	}
+	raw := parsed.Salt[idx+len("?expires="):]
+	if amp := strings.Index(raw, "&"); amp >= 0 {
+		raw = raw[:amp]
+	}
+	expires, convErr := strconv.ParseInt(raw, 10, 64)
+	if convErr != nil || time.Now().Unix() > expires {
+		return false
 	}
 
 	number, err := altchaNumber(parsed.Number)
@@ -158,5 +216,9 @@ func VerifyAltcha(payload, key string) bool {
 		return false
 	}
 
-	return hmac.Equal([]byte(parsed.Challenge), []byte(altchaDigest(parsed.Salt, number)))
+	if !hmac.Equal([]byte(parsed.Challenge), []byte(altchaDigest(parsed.Salt, number))) {
+		return false
+	}
+
+	return consumeAltchaSalt(parsed.Salt, expires)
 }

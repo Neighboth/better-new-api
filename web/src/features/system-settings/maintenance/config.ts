@@ -266,3 +266,70 @@ export function serializeSidebarModulesAdmin(
 ): string {
   return JSON.stringify(config)
 }
+
+export type SidebarModuleTagsConfig = Record<string, string>
+
+export const DEFAULT_SIDEBAR_TAG_COLOR = '#3b82f6'
+
+export const SIDEBAR_TAG_COLOR_PRESETS = [
+  { label: 'Blue', value: '#3b82f6' },
+  { label: 'Indigo', value: '#6366f1' },
+  { label: 'Violet', value: '#8b5cf6' },
+  { label: 'Cyan', value: '#06b6d4' },
+  { label: 'Emerald', value: '#10b981' },
+  { label: 'Amber', value: '#f59e0b' },
+  { label: 'Rose', value: '#f43f5e' },
+  { label: 'Slate', value: '#64748b' },
+] as const
+
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/
+
+export function normalizeSidebarTagColor(
+  value: string | null | undefined
+): string {
+  if (!value) return DEFAULT_SIDEBAR_TAG_COLOR
+  const trimmed = value.trim()
+  if (HEX_COLOR_RE.test(trimmed)) {
+    return trimmed.toLowerCase()
+  }
+  return DEFAULT_SIDEBAR_TAG_COLOR
+}
+
+export function parseSidebarModuleTags(
+  value: string | null | undefined
+): SidebarModuleTagsConfig {
+  if (!value || value.trim() === '') return {}
+  try {
+    const parsed = JSON.parse(value) as unknown
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return {}
+    }
+    const result: SidebarModuleTagsConfig = {}
+    Object.entries(parsed as Record<string, unknown>).forEach(([key, raw]) => {
+      if (typeof raw !== 'string') return
+      const trimmed = raw.trim().slice(0, 24)
+      if (trimmed) {
+        result[key] = trimmed
+      }
+    })
+    return result
+  } catch {
+    return {}
+  }
+}
+
+export function serializeSidebarModuleTags(
+  tags: SidebarModuleTagsConfig
+): string {
+  const cleaned: SidebarModuleTagsConfig = {}
+  Object.keys(tags)
+    .sort()
+    .forEach((key) => {
+      const trimmed = (tags[key] ?? '').trim().slice(0, 24)
+      if (trimmed) {
+        cleaned[key] = trimmed
+      }
+    })
+  if (Object.keys(cleaned).length === 0) return ''
+  return JSON.stringify(cleaned)
+}

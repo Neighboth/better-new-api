@@ -92,6 +92,12 @@ services:
 #    image: mysql:8.2
 #    container_name: mysql
 #    restart: always
+#    # Increase InnoDB redo log capacity (default 100MB stalls under write bursts)
+#    command:
+#      - --innodb-redo-log-capacity=1073741824
+#      - --innodb-buffer-pool-size=512M
+#      - --innodb-log-buffer-size=64M
+#      - --max-allowed-packet=256M
 #    environment:
 #      MYSQL_ROOT_PASSWORD: 123456  # ⚠️ IMPORTANT: Change this password in production!
 #      MYSQL_DATABASE: new-api

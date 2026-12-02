@@ -93,3 +93,27 @@ func TestGenerateFullFineTuningFP32MasterWeightsOnFP16GPU(t *testing.T) {
 	assert.Contains(t, script, `has_fp16_trainable = any(p.dtype == torch.float16 for p in trainable_params)`)
 	assert.Contains(t, script, `use_fp16_amp = use_cuda and amp_dtype == torch.float16 and not has_fp16_trainable`)
 }
+
+func TestGenerateLoRAEnablesGradientCheckpointingAndSmallVRAMBatching(t *testing.T) {
+	script := Generate(Config{
+		JobID:          "ftjob-lora-t4",
+		FineTunedModel: "my-qwen-lora",
+		BaseModel:      "Qwen/Qwen2.5-1.5B-Instruct",
+		DatasetURL:     "https://example.com/kivi.jsonl",
+		DatasetName:    "kivi_tam_openai.jsonl",
+		TaskType:       "text",
+		Method:         "lora",
+		Epochs:         3,
+		Accelerator:    "NVIDIA_TESLA_T4",
+		CallbackURL:    "https://example.com/cb",
+		UploadChunkURL: "https://example.com/chunk",
+		CallbackToken:  "tok-123",
+	})
+
+	require.NotEmpty(t, script)
+	assert.Contains(t, script, `PYTORCH_CUDA_ALLOC_CONF`)
+	assert.Contains(t, script, `expandable_segments:True`)
+	assert.Contains(t, script, `enable_input_require_grads`)
+	assert.Contains(t, script, `total_vram_gb`)
+	assert.Contains(t, script, `OutOfMemoryError`)
+}

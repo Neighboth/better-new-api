@@ -42,7 +42,12 @@ import {
   paySubscriptionStripe,
   paySubscriptionCreem,
   paySubscriptionEpay,
+  paySubscriptionWaffo,
   paySubscriptionWaffoPancake,
+  paySubscriptionShopier,
+  paySubscriptionPayTR,
+  paySubscriptionPayPal,
+  paySubscriptionIyzico,
   paySubscriptionBalance,
 } from '../../api'
 import { formatDuration, formatResetPeriod } from '../../lib'
@@ -53,13 +58,25 @@ interface PaymentMethod {
   name?: string
 }
 
+interface WaffoMethodOption {
+  name: string
+  payMethodType?: string
+  payMethodName?: string
+}
+
 interface Props {
   open: boolean
   onOpenChange: (open: boolean) => void
   plan: PlanRecord | null
   enableStripe?: boolean
   enableCreem?: boolean
+  enableWaffo?: boolean
+  waffoPayMethods?: WaffoMethodOption[]
   enableWaffoPancake?: boolean
+  enableShopier?: boolean
+  enablePayTR?: boolean
+  enablePayPal?: boolean
+  enableIyzico?: boolean
   enableOnlineTopUp?: boolean
   epayMethods?: PaymentMethod[]
   purchaseLimit?: number
@@ -87,11 +104,25 @@ export function SubscriptionPurchaseDialog(props: Props) {
 
   const hasStripe = props.enableStripe && !!plan.stripe_price_id
   const hasCreem = props.enableCreem && !!plan.creem_product_id
+  const hasWaffo = !!props.enableWaffo
   const hasWaffoPancake =
     props.enableWaffoPancake && !!plan.waffo_pancake_product_id
+  const hasShopier = !!props.enableShopier
+  const hasPayTR = !!props.enablePayTR
+  const hasPayPal = !!props.enablePayPal
+  const hasIyzico = !!props.enableIyzico
   const hasEpay =
     props.enableOnlineTopUp && (props.epayMethods || []).length > 0
-  const hasAnyPayment = hasStripe || hasCreem || hasWaffoPancake || hasEpay
+  const hasDirectGatewayButtons =
+    hasStripe ||
+    hasCreem ||
+    hasWaffo ||
+    hasWaffoPancake ||
+    hasShopier ||
+    hasPayTR ||
+    hasPayPal ||
+    hasIyzico
+  const hasAnyPayment = hasDirectGatewayButtons || hasEpay
   const selectedEpayMethodLabel =
     (props.epayMethods || []).find((m) => m.type === selectedEpayMethod)
       ?.name ||
@@ -171,6 +202,98 @@ export function SubscriptionPurchaseDialog(props: Props) {
         toast.error(
           res.message && res.message !== 'success'
             ? res.message
+            : t('Payment request failed')
+        )
+      }
+    } catch {
+      toast.error(t('Payment request failed'))
+    } finally {
+      setPaying(false)
+    }
+  }
+
+  const handlePayWaffo = async (methodIndex?: number) => {
+    setPaying(true)
+    try {
+      const res = await paySubscriptionWaffo({
+        plan_id: plan.id,
+        ...(methodIndex !== undefined ? { pay_method_index: methodIndex } : {}),
+      })
+      const redirectUrl =
+        res.data?.checkout_url ||
+        (res.data as { payment_url?: string } | undefined)?.payment_url
+      if (res.message === 'success' && redirectUrl) {
+        toast.success(t('Redirecting to payment page...'))
+        window.location.href = redirectUrl
+      } else {
+        toast.error(
+          res.message && res.message !== 'success'
+            ? t(res.message)
+            : t('Payment request failed')
+        )
+      }
+    } catch {
+      toast.error(t('Payment request failed'))
+    } finally {
+      setPaying(false)
+    }
+  }
+
+  const handlePayRedirectGateway = async (
+    requestFn: (payload: {
+      plan_id: number
+    }) => Promise<{
+      message?: string
+      url?: string
+      data?: { checkout_url?: string }
+    }>
+  ) => {
+    setPaying(true)
+    try {
+      const res = await requestFn({ plan_id: plan.id })
+      const redirectUrl = res.url || res.data?.checkout_url
+      if (res.message === 'success' && redirectUrl) {
+        toast.success(t('Redirecting to payment page...'))
+        window.location.href = redirectUrl
+      } else {
+        toast.error(
+          res.message && res.message !== 'success'
+            ? t(res.message)
+            : t('Payment request failed')
+        )
+      }
+    } catch {
+      toast.error(t('Payment request failed'))
+    } finally {
+      setPaying(false)
+    }
+  }
+
+  const handlePayShopier = async () => {
+    setPaying(true)
+    try {
+      const res = await paySubscriptionShopier({ plan_id: plan.id })
+      if (res.message === 'success' && res.url && res.data) {
+        const form = document.createElement('form')
+        form.action = res.url
+        form.method = 'POST'
+        Object.entries(res.data as Record<string, unknown>).forEach(
+          ([key, value]) => {
+            const input = document.createElement('input')
+            input.type = 'hidden'
+            input.name = key
+            input.value = String(value ?? '')
+            form.appendChild(input)
+          }
+        )
+        document.body.appendChild(form)
+        form.submit()
+        document.body.removeChild(form)
+        toast.success(t('Redirecting to payment page...'))
+      } else {
+        toast.error(
+          res.message && res.message !== 'success'
+            ? t(res.message)
             : t('Payment request failed')
         )
       }
@@ -369,12 +492,11 @@ export function SubscriptionPurchaseDialog(props: Props) {
             <p className='text-muted-foreground text-xs'>
               {t('Select payment method')}
             </p>
-            {(hasStripe || hasCreem || hasWaffoPancake) && (
-              <div className='grid grid-cols-2 gap-2 sm:flex'>
+            {hasDirectGatewayButtons && (
+              <div className='grid grid-cols-2 gap-2'>
                 {hasStripe && (
                   <Button
                     variant='outline'
-                    className='flex-1'
                     onClick={handlePayStripe}
                     disabled={paying || limitReached}
                   >
@@ -384,7 +506,6 @@ export function SubscriptionPurchaseDialog(props: Props) {
                 {hasCreem && (
                   <Button
                     variant='outline'
-                    className='flex-1'
                     onClick={handlePayCreem}
                     disabled={paying || limitReached}
                   >
@@ -394,11 +515,71 @@ export function SubscriptionPurchaseDialog(props: Props) {
                 {hasWaffoPancake && (
                   <Button
                     variant='outline'
-                    className='flex-1'
                     onClick={handlePayWaffoPancake}
                     disabled={paying || limitReached}
                   >
                     Waffo Pancake
+                  </Button>
+                )}
+                {hasWaffo &&
+                  ((props.waffoPayMethods || []).length > 0 ? (
+                    (props.waffoPayMethods || []).map((method, idx) => (
+                      <Button
+                        key={`${method.payMethodType || method.name}-${idx}`}
+                        variant='outline'
+                        onClick={() => handlePayWaffo(idx)}
+                        disabled={paying || limitReached}
+                      >
+                        {method.name || 'Waffo'}
+                      </Button>
+                    ))
+                  ) : (
+                    <Button
+                      variant='outline'
+                      onClick={() => handlePayWaffo()}
+                      disabled={paying || limitReached}
+                    >
+                      Waffo
+                    </Button>
+                  ))}
+                {hasShopier && (
+                  <Button
+                    variant='outline'
+                    onClick={handlePayShopier}
+                    disabled={paying || limitReached}
+                  >
+                    Shopier
+                  </Button>
+                )}
+                {hasPayTR && (
+                  <Button
+                    variant='outline'
+                    onClick={() => handlePayRedirectGateway(paySubscriptionPayTR)}
+                    disabled={paying || limitReached}
+                  >
+                    PayTR
+                  </Button>
+                )}
+                {hasPayPal && (
+                  <Button
+                    variant='outline'
+                    onClick={() =>
+                      handlePayRedirectGateway(paySubscriptionPayPal)
+                    }
+                    disabled={paying || limitReached}
+                  >
+                    PayPal
+                  </Button>
+                )}
+                {hasIyzico && (
+                  <Button
+                    variant='outline'
+                    onClick={() =>
+                      handlePayRedirectGateway(paySubscriptionIyzico)
+                    }
+                    disabled={paying || limitReached}
+                  >
+                    iyzico
                   </Button>
                 )}
               </div>

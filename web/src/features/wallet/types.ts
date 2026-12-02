@@ -152,6 +152,16 @@ export interface TopupInfo {
   enable_waffo_pancake_topup?: boolean
   /** Minimum topup amount for Waffo Pancake */
   waffo_pancake_min_topup?: number
+  /** Whether Shopier topup is enabled */
+  enable_shopier_topup?: boolean
+  /** Whether PayTR topup is enabled */
+  enable_paytr_topup?: boolean
+  /** Whether PayPal topup is enabled */
+  enable_paypal_topup?: boolean
+  /** Whether iyzico topup is enabled */
+  enable_iyzico_topup?: boolean
+  /** Whether Shopify topup is enabled */
+  enable_shopify_topup?: boolean
   /** Whether redemption code usage is enabled */
   enable_redemption?: boolean
   /** Whether compliance confirmation has been completed */

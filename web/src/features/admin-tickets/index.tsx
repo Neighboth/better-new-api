@@ -21,14 +21,16 @@ import {
   AlertCircle,
   CheckCircle2,
   Clock,
+  Copy,
   Download,
   Headphones,
   Loader2,
   MessageSquare,
   Search,
   Trash2,
+  X,
 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -36,6 +38,7 @@ import { SectionPageLayout } from '@/components/layout'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import {
   Select,
@@ -53,12 +56,15 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import {
+  adminBulkDeleteTickets,
+  adminBulkUpdateTicketStatus,
   adminDeleteTicket,
   adminGetAllTickets,
   adminPermanentDeleteTicket,
   adminUpdateTicket,
   downloadTicketTranscript,
 } from '@/features/tickets/api'
+import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import {
   TicketCategoryBadge,
   TicketPriorityBadge,
@@ -71,6 +77,7 @@ import { useAuthStore } from '@/stores/auth-store'
 export function AdminTicketsPage() {
   const { t } = useTranslation()
   const { auth } = useAuthStore()
+  const { copyToClipboard } = useCopyToClipboard()
   const [selectedTicketId, setSelectedTicketId] = useState<number | null>(null)
   const [tickets, setTickets] = useState<Ticket[]>([])
   const [total, setTotal] = useState(0)
@@ -81,9 +88,12 @@ export function AdminTicketsPage() {
   const [search, setSearch] = useState('')
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(20)
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set())
+  const [bulkStatusLoading, setBulkStatusLoading] = useState(false)
   const [confirmAction, setConfirmAction] = useState<{
-    kind: 'delete' | 'permanent'
-    id: number
+    kind: 'delete' | 'permanent' | 'bulk-delete'
+    id?: number
+    ids?: number[]
   } | null>(null)
   const [confirmLoading, setConfirmLoading] = useState(false)
 
@@ -115,6 +125,7 @@ export function AdminTicketsPage() {
         })
         setTickets(sorted)
         setTotal(res.data.total || 0)
+        setSelectedIds(new Set())
       } else {
         toast.error(res.message || t('Failed to load tickets'))
       }
@@ -167,21 +178,110 @@ export function AdminTicketsPage() {
     setConfirmAction({ kind: 'permanent', id: ticketId })
   }
 
+  const selectedTickets = useMemo(
+    () => tickets.filter((tk) => selectedIds.has(tk.id)),
+    [tickets, selectedIds]
+  )
+  const allPageSelected =
+    tickets.length > 0 && tickets.every((tk) => selectedIds.has(tk.id))
+
+  const toggleSelectAll = () => {
+    if (allPageSelected) {
+      setSelectedIds(new Set())
+    } else {
+      setSelectedIds(new Set(tickets.map((tk) => tk.id)))
+    }
+  }
+
+  const toggleSelectOne = (id: number) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) {
+        next.delete(id)
+      } else {
+        next.add(id)
+      }
+      return next
+    })
+  }
+
+  const handleBulkCopyUniqueIPs = async () => {
+    const uniqueIPs = Array.from(
+      new Set(
+        selectedTickets
+          .map((tk) => (tk.client_ip || '').trim())
+          .filter((ip) => ip.length > 0)
+      )
+    )
+    if (uniqueIPs.length === 0) {
+      toast.info(t('No IP addresses found in selected tickets'))
+      return
+    }
+    const ok = await copyToClipboard(uniqueIPs.join('\n'))
+    if (ok) {
+      toast.success(
+        t('Copied {{count}} unique IP addresses', { count: uniqueIPs.length })
+      )
+    }
+  }
+
+  const handleBulkStatus = async (status: string) => {
+    const ids = Array.from(selectedIds)
+    if (ids.length === 0) return
+    setBulkStatusLoading(true)
+    try {
+      const res = await adminBulkUpdateTicketStatus(ids, status)
+      if (res.success) {
+        toast.success(
+          t('Updated status for {{count}} tickets', {
+            count: res.data?.updated ?? ids.length,
+          })
+        )
+        setSelectedIds(new Set())
+        void fetchTickets(page, pageSize)
+      } else {
+        toast.error(res.message || t('Failed to update ticket status'))
+      }
+    } catch {
+      toast.error(t('Failed to update ticket status'))
+    } finally {
+      setBulkStatusLoading(false)
+    }
+  }
+
   const runConfirmedAction = async () => {
     if (!confirmAction) return
     setConfirmLoading(true)
     try {
+      if (confirmAction.kind === 'bulk-delete') {
+        const ids = confirmAction.ids ?? []
+        const res = await adminBulkDeleteTickets(ids)
+        if (res.success) {
+          toast.success(
+            t('Deleted {{count}} tickets', {
+              count: res.data?.deleted ?? ids.length,
+            })
+          )
+          setSelectedIds(new Set())
+          setConfirmAction(null)
+          void fetchTickets(page, pageSize)
+        } else {
+          toast.error(res.message || t('Failed to delete ticket'))
+        }
+        return
+      }
+      const targetId = confirmAction.id!
       const res =
         confirmAction.kind === 'permanent'
-          ? await adminPermanentDeleteTicket(confirmAction.id)
-          : await adminDeleteTicket(confirmAction.id)
+          ? await adminPermanentDeleteTicket(targetId)
+          : await adminDeleteTicket(targetId)
       if (res.success) {
         toast.success(
           confirmAction.kind === 'permanent'
             ? t('The ticket was permanently deleted from the database')
             : t('Ticket deleted successfully')
         )
-        setTickets((prev) => prev.filter((tk) => tk.id !== confirmAction.id))
+        setTickets((prev) => prev.filter((tk) => tk.id !== targetId))
         setTotal((prev) => Math.max(0, prev - 1))
         setConfirmAction(null)
         if (tickets.length <= 1 && page > 1) {
@@ -362,6 +462,72 @@ export function AdminTicketsPage() {
         </CardHeader>
 
         <CardContent className='p-0'>
+          {selectedIds.size > 0 && (
+            <div className='bg-muted/40 flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2.5'>
+              <div className='flex items-center gap-2 text-xs font-medium'>
+                <span>
+                  {t('{{count}} selected', { count: selectedIds.size })}
+                </span>
+                <Button
+                  type='button'
+                  variant='ghost'
+                  size='sm'
+                  className='h-7 px-2 text-xs'
+                  onClick={() => setSelectedIds(new Set())}
+                >
+                  <X className='mr-1 h-3.5 w-3.5' />
+                  {t('Clear')}
+                </Button>
+              </div>
+              <div className='flex flex-wrap items-center gap-2'>
+                <Button
+                  type='button'
+                  variant='outline'
+                  size='sm'
+                  className='h-7 text-xs'
+                  onClick={() => void handleBulkCopyUniqueIPs()}
+                >
+                  <Copy className='mr-1.5 h-3.5 w-3.5' />
+                  {t('Copy Unique IPs')}
+                </Button>
+                <Button
+                  type='button'
+                  variant='outline'
+                  size='sm'
+                  className='h-7 text-xs'
+                  disabled={bulkStatusLoading}
+                  onClick={() => void handleBulkStatus('answered')}
+                >
+                  {t('Mark Answered')}
+                </Button>
+                <Button
+                  type='button'
+                  variant='outline'
+                  size='sm'
+                  className='h-7 text-xs'
+                  disabled={bulkStatusLoading}
+                  onClick={() => void handleBulkStatus('closed')}
+                >
+                  {t('Close Selected')}
+                </Button>
+                <Button
+                  type='button'
+                  variant='destructive'
+                  size='sm'
+                  className='h-7 text-xs'
+                  onClick={() =>
+                    setConfirmAction({
+                      kind: 'bulk-delete',
+                      ids: Array.from(selectedIds),
+                    })
+                  }
+                >
+                  <Trash2 className='mr-1.5 h-3.5 w-3.5' />
+                  {t('Delete Selected')}
+                </Button>
+              </div>
+            </div>
+          )}
           {loading ? (
             <div className='flex h-48 items-center justify-center'>
               <Loader2 className='h-6 w-6 animate-spin text-muted-foreground' />
@@ -375,8 +541,15 @@ export function AdminTicketsPage() {
             <Table>
               <TableHeader>
                 <TableRow>
+                  <TableHead className='w-[40px]'>
+                    <Checkbox
+                      checked={allPageSelected}
+                      onCheckedChange={() => toggleSelectAll()}
+                      aria-label={t('Select all')}
+                    />
+                  </TableHead>
                   <TableHead className='w-[70px]'>ID</TableHead>
-                  <TableHead className='w-[160px]'>{t('User')}</TableHead>
+                  <TableHead className='w-[180px]'>{t('User')}</TableHead>
                   <TableHead>{t('Subject')}</TableHead>
                   <TableHead className='w-[130px]'>{t('Category')}</TableHead>
                   <TableHead className='w-[100px]'>{t('Priority')}</TableHead>
@@ -396,6 +569,13 @@ export function AdminTicketsPage() {
                     }`}
                     onClick={() => setSelectedTicketId(tk.id)}
                   >
+                    <TableCell onClick={(e) => e.stopPropagation()}>
+                      <Checkbox
+                        checked={selectedIds.has(tk.id)}
+                        onCheckedChange={() => toggleSelectOne(tk.id)}
+                        aria-label={`#${tk.id}`}
+                      />
+                    </TableCell>
                     <TableCell className='font-mono font-medium text-xs'>
                       <div className='flex items-center gap-1.5'>
                         <span>#{tk.id}</span>
@@ -412,6 +592,11 @@ export function AdminTicketsPage() {
                         {tk.user_email && (
                           <span className='text-[11px] text-muted-foreground truncate max-w-[160px]'>
                             {tk.user_email}
+                          </span>
+                        )}
+                        {tk.client_ip && (
+                          <span className='font-mono text-[10px] text-muted-foreground'>
+                            IP: {tk.client_ip}
                           </span>
                         )}
                         {tk.oauth_identities && tk.oauth_identities.length > 0 && (
@@ -582,21 +767,29 @@ export function AdminTicketsPage() {
             if (!open) setConfirmAction(null)
           }}
           title={
-            confirmAction?.kind === 'permanent'
-              ? t('Delete permanently (from the database)')
-              : t('Delete Ticket')
+            confirmAction?.kind === 'bulk-delete'
+              ? t('Delete Selected Tickets')
+              : confirmAction?.kind === 'permanent'
+                ? t('Delete permanently (from the database)')
+                : t('Delete Ticket')
           }
           desc={
-            confirmAction?.kind === 'permanent'
-              ? t(
-                  'This ticket will be deleted from the database permanently. This cannot be undone. Continue?'
-                )
-              : t('Are you sure you want to delete this ticket?')
+            confirmAction?.kind === 'bulk-delete'
+              ? t('Are you sure you want to delete {{count}} selected tickets? This cannot be undone.', {
+                  count: confirmAction.ids?.length ?? 0,
+                })
+              : confirmAction?.kind === 'permanent'
+                ? t(
+                    'This ticket will be deleted from the database permanently. This cannot be undone. Continue?'
+                  )
+                : t('Are you sure you want to delete this ticket?')
           }
           confirmText={
-            confirmAction?.kind === 'permanent'
-              ? t('Delete permanently (from the database)')
-              : t('Delete')
+            confirmAction?.kind === 'bulk-delete'
+              ? t('Delete Selected')
+              : confirmAction?.kind === 'permanent'
+                ? t('Delete permanently (from the database)')
+                : t('Delete')
           }
           destructive
           isLoading={confirmLoading}

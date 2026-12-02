@@ -461,6 +461,17 @@ export function ProviderAccountsManager({
                           {t('Compute Units')}
                         </Badge>
                       )}
+                    {provider === 'colab' &&
+                      acc.configured &&
+                      acc.subscription_tier &&
+                      acc.subscription_tier !== 'NONE' && (
+                        <Badge
+                          variant='outline'
+                          className='text-[10px] border-violet-500/40 text-violet-600 dark:text-violet-400 bg-violet-500/10'
+                        >
+                          {acc.subscription_tier}
+                        </Badge>
+                      )}
                     {acc.email && (
                       <span className='text-xs text-muted-foreground'>
                         {acc.email}

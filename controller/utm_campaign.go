@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 
@@ -19,11 +20,15 @@ func PublicTrackUTMCampaign(c *gin.Context) {
 		UtmContent  string `json:"utm_content"`
 	}
 	if err := common.DecodeJson(c.Request.Body, &req); err != nil {
-		c.JSON(http.StatusOK, gin.H{"success": false, "message": "invalid payload"})
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "invalid payload"})
 		return
 	}
 	row, err := model.TrackUTMCampaign(req.UtmSource, req.UtmMedium, req.UtmCampaign, req.UtmTerm, req.UtmContent)
 	if err != nil {
+		if errors.Is(err, model.ErrInvalidUTMParam) {
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": err.Error()})
+			return
+		}
 		common.ApiError(c, err)
 		return
 	}

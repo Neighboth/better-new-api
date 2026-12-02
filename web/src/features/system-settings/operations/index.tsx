@@ -94,6 +94,10 @@ const defaultOperationsSettings: OperationsSettings = {
   'ticket_setting.ai_assistant_model': 'gemini-1.5-flash',
   'ticket_setting.ai_assistant_system_prompt':
     'You are a helpful customer support agent for our API platform. Use markdown and BUTTON[Text](url) when directing users to external links.',
+  'ticket_setting.media_max_global_gb': 50,
+  'ticket_setting.media_max_per_ticket_mb': 500,
+  'ticket_setting.live_support_max_concurrent_per_ip': 1,
+  'ticket_setting.live_support_daily_guest_limit': 10,
   'byog_setting.enabled': true,
   'online_search_setting.searxng_url': '',
   'online_search_setting.price_per_search': 0,

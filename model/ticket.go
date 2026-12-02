@@ -620,6 +620,30 @@ func GenerateTicketTranscript(ticket *Ticket, messages []*TicketMessage) string 
 	return sb.String()
 }
 
+func CountActiveLiveSupportTicketsByIP(clientIP string) (int64, error) {
+	ip := NormalizeBannedIP(clientIP)
+	if ip == "" {
+		return 0, nil
+	}
+	var count int64
+	err := DB.Model(&Ticket{}).
+		Where("is_live_support = ? AND status <> ? AND client_ip = ?", true, TicketStatusClosed, ip).
+		Count(&count).Error
+	return count, err
+}
+
+func CountTodayGuestLiveSupportTicketsByIP(clientIP string, dayStartUnix int64) (int64, error) {
+	ip := NormalizeBannedIP(clientIP)
+	if ip == "" {
+		return 0, nil
+	}
+	var count int64
+	err := DB.Model(&Ticket{}).
+		Where("is_live_support = ? AND is_guest = ? AND client_ip = ? AND created_at >= ?", true, true, ip, dayStartUnix).
+		Count(&count).Error
+	return count, err
+}
+
 func MigrateLegacyTicketStatus() {
 	if DB != nil && DB.Migrator().HasTable("tickets") {
 		_ = DB.Model(&Ticket{}).Where("status = ?", "waiting_user").Update("status", TicketStatusAnswered).Error

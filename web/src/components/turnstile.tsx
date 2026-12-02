@@ -45,9 +45,12 @@ export function Turnstile({
 }: TurnstileProps) {
   const ref = useRef<HTMLDivElement | null>(null)
   const widgetIdRef = useRef<string | null>(null)
+  const callbacksRef = useRef({ onVerify, onExpire, onError })
+  callbacksRef.current = { onVerify, onExpire, onError }
 
   useEffect(() => {
     let unmounted = false
+    let rendered = false
 
     const cleanupWidget = () => {
       if (widgetIdRef.current && window.turnstile?.remove) {
@@ -61,7 +64,8 @@ export function Turnstile({
     }
 
     const render = () => {
-      if (unmounted || !ref.current || !window.turnstile) return
+      if (unmounted || rendered || !ref.current || !window.turnstile) return
+      rendered = true
       cleanupWidget()
       if (ref.current) {
         ref.current.innerHTML = ''
@@ -70,18 +74,21 @@ export function Turnstile({
         const id = window.turnstile.render(ref.current, {
           sitekey: siteKey,
           callback: (token: string) => {
-            if (!unmounted) onVerify(token)
+            if (!unmounted) callbacksRef.current.onVerify(token)
           },
           'error-callback': () => {
-            if (!unmounted) (onError ?? onExpire)?.()
+            if (!unmounted) {
+              ;(callbacksRef.current.onError ?? callbacksRef.current.onExpire)?.()
+            }
           },
           'expired-callback': () => {
-            if (!unmounted) onExpire?.()
+            if (!unmounted) callbacksRef.current.onExpire?.()
           },
         })
         widgetIdRef.current = id
       } catch {
-        if (!unmounted) onError?.()
+        rendered = false
+        if (!unmounted) callbacksRef.current.onError?.()
       }
     }
 
@@ -96,26 +103,33 @@ export function Turnstile({
 
     const existing = document.querySelector(`#${scriptId}`)
     if (existing) {
-      // Tag exists from an earlier mount: listen for completion, but never
-      // wait forever - on timeout drop the dead tag so a retry re-injects.
+      let pollTimer = 0
+      let timeout = 0
+      const onLoaded = () => {
+        window.clearInterval(pollTimer)
+        window.clearTimeout(timeout)
+        render()
+      }
       const giveUp = () => {
         window.clearInterval(pollTimer)
+        window.clearTimeout(timeout)
         existing.remove()
-        if (!unmounted) onError?.()
+        if (!unmounted) callbacksRef.current.onError?.()
       }
-      const pollTimer = window.setInterval(() => {
+      pollTimer = window.setInterval(() => {
         if (window.turnstile) {
-          window.clearInterval(pollTimer)
-          render()
+          onLoaded()
         }
       }, 200)
-      const timeout = window.setTimeout(giveUp, 10000)
-      existing.addEventListener('load', render, { once: true })
+      timeout = window.setTimeout(giveUp, 10000)
+      existing.addEventListener('load', onLoaded, { once: true })
       existing.addEventListener('error', giveUp, { once: true })
       return () => {
         unmounted = true
         window.clearInterval(pollTimer)
         window.clearTimeout(timeout)
+        existing.removeEventListener('load', onLoaded)
+        existing.removeEventListener('error', giveUp)
         cleanupWidget()
       }
     }
@@ -125,18 +139,21 @@ export function Turnstile({
       'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit'
     s.async = true
     s.defer = true
-    s.addEventListener('load', render)
-    s.addEventListener('error', () => {
+    const onScriptError = () => {
       s.remove()
-      if (!unmounted) onError?.()
-    })
+      if (!unmounted) callbacksRef.current.onError?.()
+    }
+    s.addEventListener('load', render, { once: true })
+    s.addEventListener('error', onScriptError, { once: true })
     document.head.appendChild(s)
 
     return () => {
       unmounted = true
+      s.removeEventListener('load', render)
+      s.removeEventListener('error', onScriptError)
       cleanupWidget()
     }
-  }, [siteKey, onVerify, onExpire, onError])
+  }, [siteKey])
 
   return <div ref={ref} className={className} />
 }

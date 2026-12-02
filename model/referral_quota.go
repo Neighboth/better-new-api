@@ -101,17 +101,29 @@ func ReserveReferralQuota(userID int, amount int64) (taken int64, displayTaken i
 			take = amount
 		}
 		var deltaDisplay int64
-		if take >= user.ReferralQuota {
-			deltaDisplay = user.ReferralDisplay
+		var usedDeltaDisplay int64
+		if user.ReferralDisplay > 0 {
+			if take >= user.ReferralQuota {
+				deltaDisplay = user.ReferralDisplay
+			} else {
+				deltaDisplay = referralDisplayDelta(user.ReferralQuota, user.ReferralDisplay, take)
+				if deltaDisplay <= 0 {
+					deltaDisplay = 1
+				}
+			}
+			usedDeltaDisplay = deltaDisplay
 		} else {
-			deltaDisplay = referralDisplayDelta(user.ReferralQuota, user.ReferralDisplay, take)
+			// Legacy or real-only grant without a separate display balance:
+			// avoid driving referral_display negative while still tracking used spend 1:1.
+			deltaDisplay = 0
+			usedDeltaDisplay = take
 		}
 		result := tx.Model(&User{}).
 			Where("id = ? AND referral_quota >= ?", userID, take).
 			Updates(map[string]interface{}{
 				"referral_quota":        gorm.Expr("referral_quota - ?", take),
 				"referral_display":      gorm.Expr("referral_display - ?", deltaDisplay),
-				"referral_used_display": gorm.Expr("referral_used_display + ?", deltaDisplay),
+				"referral_used_display": gorm.Expr("referral_used_display + ?", usedDeltaDisplay),
 			})
 		if result.Error != nil {
 			return result.Error
@@ -119,38 +131,65 @@ func ReserveReferralQuota(userID int, amount int64) (taken int64, displayTaken i
 		if result.RowsAffected != 1 {
 			return errors.New("referral balance changed during reservation")
 		}
-		taken, displayTaken = take, deltaDisplay
+		taken, displayTaken = take, usedDeltaDisplay
 		return nil
 	})
+	if err == nil && taken > 0 {
+		syncReferralBalanceCache(userID)
+	}
 	return taken, displayTaken, err
+}
+
+// refundReferralQuotaTx credits `realAmount` real quota units (and optional
+// exact `displayAmount` display units when > 0) back to the referral balance
+// inside an existing transaction.
+func refundReferralQuotaTx(tx *gorm.DB, userID int, realAmount, displayAmount int64) error {
+	if userID <= 0 || realAmount <= 0 {
+		return nil
+	}
+	var user User
+	if err := lockForUpdate(tx).Select("id", "referral_quota", "referral_display").Where("id = ?", userID).First(&user).Error; err != nil {
+		return err
+	}
+	addDisplay := displayAmount
+	if addDisplay <= 0 {
+		addDisplay = referralDisplayAdd(user.ReferralQuota, user.ReferralDisplay, realAmount)
+	}
+	result := tx.Model(&User{}).Where("id = ?", userID).Updates(map[string]interface{}{
+		"referral_quota":        gorm.Expr("referral_quota + ?", realAmount),
+		"referral_display":      gorm.Expr("referral_display + ?", addDisplay),
+		"referral_used_display": gorm.Expr("CASE WHEN referral_used_display >= ? THEN referral_used_display - ? ELSE 0 END", addDisplay, addDisplay),
+	})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
+}
+
+// RefundReferralQuotaWithDisplay credits `realAmount` real quota units and an
+// explicit `displayAmount` display quota back to the user's referral balance.
+// When `displayAmount <= 0`, the display portion is derived proportionally.
+func RefundReferralQuotaWithDisplay(userID int, realAmount, displayAmount int64) error {
+	if userID <= 0 || realAmount <= 0 {
+		return nil
+	}
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		return refundReferralQuotaTx(tx, userID, realAmount, displayAmount)
+	})
+	if err == nil {
+		syncReferralBalanceCache(userID)
+	}
+	return err
 }
 
 // RefundReferralQuota credits `amount` real quota units back to the referral
 // balance of the user. The display balance grows by the proportional amount.
 // It is used when a pre-reserved amount is returned.
 func RefundReferralQuota(userID int, amount int64) error {
-	if userID <= 0 || amount <= 0 {
-		return nil
-	}
-	return DB.Transaction(func(tx *gorm.DB) error {
-		var user User
-		if err := lockForUpdate(tx).Select("id", "referral_quota", "referral_display").Where("id = ?", userID).First(&user).Error; err != nil {
-			return err
-		}
-		addDisplay := referralDisplayAdd(user.ReferralQuota, user.ReferralDisplay, amount)
-		result := tx.Model(&User{}).Where("id = ?", userID).Updates(map[string]interface{}{
-			"referral_quota":        gorm.Expr("referral_quota + ?", amount),
-			"referral_display":      gorm.Expr("referral_display + ?", addDisplay),
-			"referral_used_display": gorm.Expr("CASE WHEN referral_used_display >= ? THEN referral_used_display - ? ELSE 0 END", addDisplay, addDisplay),
-		})
-		if result.Error != nil {
-			return result.Error
-		}
-		if result.RowsAffected != 1 {
-			return gorm.ErrRecordNotFound
-		}
-		return nil
-	})
+	return RefundReferralQuotaWithDisplay(userID, amount, 0)
 }
 
 // CreditReferralBalance grants a fixed amount of referral reward to the user:

@@ -130,7 +130,7 @@ export function UserTicketsPage() {
         <span className='truncate'>{t('Support Tickets')}</span>
       </SectionPageLayout.Title>
       <SectionPageLayout.Actions>
-        {ticketConfig?.data?.live_support_enabled && (
+        {ticketConfig?.data?.enabled && ticketConfig?.data?.live_support_enabled && (
           <Button variant='outline' onClick={() => window.dispatchEvent(new CustomEvent('open-live-support'))}>
             <Headphones className='mr-2 h-4 w-4' />{t('Live Support')}
           </Button>

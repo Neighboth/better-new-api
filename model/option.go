@@ -85,6 +85,8 @@ func InitOptionMap() {
 	common.OptionMap["PrivacyPolicy"] = ""
 	common.OptionMap["HideHeaderSiteName"] = strconv.FormatBool(common.HideHeaderSiteName)
 	common.OptionMap["HeaderLogoHeight"] = strconv.Itoa(common.HeaderLogoHeight)
+	common.OptionMap["SidebarModuleTags"] = ""
+	common.OptionMap["SidebarModuleTagColor"] = "#3b82f6"
 	common.OptionMap["GoogleAnalyticsId"] = ""
 	common.OptionMap["UmamiWebsiteId"] = ""
 	common.OptionMap["UmamiScriptUrl"] = "https://analytics.umami.is/script.js"

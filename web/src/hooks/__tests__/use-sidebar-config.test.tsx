@@ -96,6 +96,19 @@ describe('useSidebarConfig', () => {
 
     expect(result.current.map((group) => group.title)).toEqual(['Console'])
   })
+
+  it('attaches configured sidebar module tags and global tag color', () => {
+    statusMock.current = {
+      SidebarModuleTags: JSON.stringify({ 'chat.playground': 'Free' }),
+      SidebarModuleTagColor: '#10b981',
+    }
+
+    const { result } = renderHook(() => useSidebarConfig(navGroups))
+
+    const playgroundItem = result.current[0]?.items[0]
+    expect(playgroundItem?.badge).toBe('Free')
+    expect(playgroundItem?.badgeColor).toBe('#10b981')
+  })
 })
 
 describe('useIsSidebarModuleVisible', () => {

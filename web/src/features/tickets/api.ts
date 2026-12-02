@@ -213,6 +213,27 @@ export async function adminPermanentDeleteTicket(id: number): Promise<ApiRespons
   return res.data
 }
 
+export async function adminBulkDeleteTickets(
+  ids: number[]
+): Promise<ApiResponse<{ deleted: number }>> {
+  const res = await api.post<ApiResponse<{ deleted: number }>>(
+    '/api/admin/ticket/bulk-delete',
+    { ids }
+  )
+  return res.data
+}
+
+export async function adminBulkUpdateTicketStatus(
+  ids: number[],
+  status: string
+): Promise<ApiResponse<{ updated: number }>> {
+  const res = await api.post<ApiResponse<{ updated: number }>>(
+    '/api/admin/ticket/bulk-status',
+    { ids, status }
+  )
+  return res.data
+}
+
 export async function adminListTicketTemplates(): Promise<
   ApiResponse<TicketReplyTemplate[]>
 > {

@@ -19,6 +19,11 @@ For commercial licensing, please contact support@quantumnous.com
 import { useMemo } from 'react'
 
 import type { NavGroup, NavItem } from '@/components/layout/types'
+import {
+  normalizeSidebarTagColor,
+  parseSidebarModuleTags,
+  type SidebarModuleTagsConfig,
+} from '@/features/system-settings/maintenance/config'
 import { useStatus } from '@/hooks/use-status'
 
 type SidebarSectionConfig = {
@@ -127,6 +132,7 @@ const URL_TO_CONFIG_MAP: Record<string, { section: string; module: string }> = {
   '/redemption-codes': { section: 'admin', module: 'redemption' },
   '/subscriptions': { section: 'admin', module: 'subscription' },
   '/byog-admin': { section: 'admin', module: 'byog' },
+  '/byog-admin/nodes': { section: 'admin', module: 'byog' },
   '/reseller': { section: 'admin', module: 'reseller' },
   '/blog-management': { section: 'admin', module: 'blog' },
   '/statistics': { section: 'admin', module: 'statistics' },
@@ -208,26 +214,72 @@ function isNavItemVisible(
   return true
 }
 
+function resolveModuleTag(
+  urls: string[],
+  tags: SidebarModuleTagsConfig
+): string | undefined {
+  for (const url of urls) {
+    const mapping = URL_TO_CONFIG_MAP[url]
+    if (!mapping) continue
+    const tag = tags[`${mapping.section}.${mapping.module}`]
+    if (tag) return tag
+  }
+  return undefined
+}
+
 /**
- * Filter navigation items
+ * Filter navigation items and attach optional admin-configured module tags
  */
 function filterNavItems(
   items: NavItem[],
-  adminConfig: SidebarModulesAdminConfig
+  adminConfig: SidebarModulesAdminConfig,
+  moduleTags: SidebarModuleTagsConfig,
+  tagColor: string
 ): NavItem[] {
   return items
     .map((item) => {
-      // If collapsible item, also filter its sub-items
+      // Handle dynamic chat presets type
+      if ('type' in item && item.type === 'chat-presets') {
+        const tag = moduleTags['chat.chat']
+        return tag
+          ? { ...item, badge: tag, badgeColor: tagColor }
+          : item
+      }
+
+      // If collapsible item, also filter and decorate its sub-items
       if ('items' in item && item.items) {
-        const filteredSubItems = item.items.filter((subItem) =>
-          isModuleEnabled(subItem.url as string, adminConfig)
-        )
+        const filteredSubItems = item.items
+          .filter((subItem) =>
+            isModuleEnabled(subItem.url as string, adminConfig)
+          )
+          .map((subItem) => {
+            const subTag = resolveModuleTag(
+              (subItem.configUrls as string[] | undefined) ?? [
+                subItem.url as string,
+              ],
+              moduleTags
+            )
+            return subTag
+              ? { ...subItem, badge: subTag, badgeColor: tagColor }
+              : subItem
+          })
 
         return {
           ...item,
           items: filteredSubItems,
         }
       }
+
+      if ('url' in item && item.url) {
+        const configUrls = (item.configUrls as string[] | undefined) ?? [
+          item.url as string,
+        ]
+        const tag = resolveModuleTag(configUrls, moduleTags)
+        if (tag) {
+          return { ...item, badge: tag, badgeColor: tagColor }
+        }
+      }
+
       return item
     })
     .filter((item) => isNavItemVisible(item, adminConfig))
@@ -250,15 +302,31 @@ export function useSidebarConfig(navGroups: NavGroup[]): NavGroup[] {
     [status?.SidebarModulesAdmin]
   )
 
+  const moduleTags = useMemo(
+    () =>
+      parseSidebarModuleTags(
+        status?.SidebarModuleTags as string | null | undefined
+      ),
+    [status?.SidebarModuleTags]
+  )
+
+  const tagColor = useMemo(
+    () =>
+      normalizeSidebarTagColor(
+        status?.SidebarModuleTagColor as string | null | undefined
+      ),
+    [status?.SidebarModuleTagColor]
+  )
+
   const filteredNavGroups = useMemo(
     () =>
       navGroups
         .map((group) => ({
           ...group,
-          items: filterNavItems(group.items, adminConfig),
+          items: filterNavItems(group.items, adminConfig, moduleTags, tagColor),
         }))
         .filter((group) => group.items.length > 0), // Only show navigation groups with visible items
-    [navGroups, adminConfig]
+    [navGroups, adminConfig, moduleTags, tagColor]
   )
 
   return filteredNavGroups

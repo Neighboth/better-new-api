@@ -1118,6 +1118,16 @@ func RotateChannelPsiphon(c *gin.Context) {
 	}
 	sel, rotErr := service.RotateUnifiedAnonTunnel(id, nil, "")
 	if rotErr != nil {
+		// If Psiphon is unavailable/absent, attempt refreshing VPNGate feed & slot 0 gracefully
+		vgAfter, vgErr := service.RefreshVPNGatePoolFeed(c.Request.Context())
+		if vgErr == nil && vgAfter.ActiveSlots > 0 {
+			if retrySel, retryErr := service.RotateUnifiedAnonTunnel(id, nil, ""); retryErr == nil {
+				sel = retrySel
+				rotErr = nil
+			}
+		}
+	}
+	if rotErr != nil {
 		common.ApiErrorMsg(c, rotErr.Error())
 		return
 	}

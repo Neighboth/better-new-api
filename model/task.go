@@ -120,11 +120,13 @@ type TaskPrivateData struct {
 	NextAttemptAt       int64           `json:"next_attempt_at,omitempty"`
 	EnqueuedAt          int64           `json:"enqueued_at,omitempty"`
 	// 计费上下文：用于异步退款/差额结算（轮询阶段读取）
-	BillingSource  string              `json:"billing_source,omitempty"`  // "wallet" 或 "subscription"
-	SubscriptionId int                 `json:"subscription_id,omitempty"` // 订阅 ID，用于订阅退款
-	TokenId        int                 `json:"token_id,omitempty"`        // 令牌 ID，用于令牌额度退款
-	NodeName       string              `json:"node_name,omitempty"`       // 发起任务的节点名，轮询结算阶段据此归属日志而非最后查询节点
-	BillingContext *TaskBillingContext `json:"billing_context,omitempty"` // 计费参数快照（用于轮询阶段重新计算）
+	BillingSource   string              `json:"billing_source,omitempty"`   // "wallet" 或 "subscription"
+	SubscriptionId  int                 `json:"subscription_id,omitempty"`  // 订阅 ID，用于订阅退款
+	TokenId         int                 `json:"token_id,omitempty"`         // 令牌 ID，用于令牌额度退款
+	NodeName        string              `json:"node_name,omitempty"`        // 发起任务的节点名，轮询结算阶段据此归属日志而非最后查询节点
+	ReferralQuota   int                 `json:"referral_quota,omitempty"`   // 异步任务从邀请奖励余额扣减的真实额度，失败退款时原路退回邀请奖励
+	ReferralDisplay int64               `json:"referral_display,omitempty"` // 异步任务从邀请奖励余额扣减的展示额度，失败退款时原路恢复
+	BillingContext  *TaskBillingContext `json:"billing_context,omitempty"`  // 计费参数快照（用于轮询阶段重新计算）
 }
 
 // TaskBillingContext 记录任务提交时的计费参数，以便轮询阶段可以重新计算额度。

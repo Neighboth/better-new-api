@@ -127,6 +127,8 @@ export type SiteSettings = {
   'legal.privacy_policy': string
   HeaderNavModules: string
   SidebarModulesAdmin: string
+  SidebarModuleTags: string
+  SidebarModuleTagColor: string
   CustomNavItems: string
   SEOTitlePrefix: string
   SEODescription: string
@@ -781,6 +783,8 @@ export type OperationsSettings = {
   'ticket_setting.ai_assistant_system_prompt'?: string
   'ticket_setting.media_max_global_gb'?: number
   'ticket_setting.media_max_per_ticket_mb'?: number
+  'ticket_setting.live_support_max_concurrent_per_ip'?: number
+  'ticket_setting.live_support_daily_guest_limit'?: number
   'byog_setting.enabled'?: boolean
   'online_search_setting.searxng_url'?: string
   'online_search_setting.price_per_search'?: number

@@ -431,7 +431,14 @@ export function ProxyPool() {
       return res.data
     },
     enabled: detailChannelId !== null,
-    staleTime: 10_000,
+    staleTime: 4_000,
+    refetchInterval: (query) => {
+      const data = query.state.data
+      if (!data?.psiphon?.enabled) return false
+      const activeSlots = data.vpngate?.active_slots ?? 0
+      const warmingSlots = data.vpngate?.warming_slots ?? 0
+      return activeSlots === 0 || warmingSlots > 0 ? 5_000 : false
+    },
     placeholderData: (previous) => previous,
   })
   const channelDetailData = channelDetailQuery.data

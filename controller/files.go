@@ -5,7 +5,6 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/subtle"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -115,7 +114,7 @@ func findManagedFileWithProtection(cleanPath string) (model.ManagedFile, bool) {
 		dir := filepath.ToSlash(filepath.Dir(cleanPath))
 		for dir != "." && dir != "/" && dir != "" {
 			var parentMf model.ManagedFile
-			if model.DB.Where("path = ? OR path = ?", dir, "/"+dir).First(&parentMf).RowsAffected > 0 {
+			if model.DB.Select("id", "path", "password", "enable_captcha", "updated_at").Where("path = ? OR path = ?", dir, "/"+dir).First(&parentMf).RowsAffected > 0 {
 				if parentMf.Password != "" || parentMf.EnableCaptcha {
 					mf.Password = parentMf.Password
 					mf.EnableCaptcha = parentMf.EnableCaptcha
@@ -162,8 +161,53 @@ func fileAuthFailedAttempt(key string) {
 	fileAuthLimiter.tries[key] = append(fileAuthLimiter.tries[key], time.Now().Unix())
 }
 
-// scanDirectoryToDB recursively scans disk directory and syncs metadata to DB
+var (
+	managedFilesSyncMu     sync.Mutex
+	lastManagedFilesSyncAt time.Time
+)
+
+const managedFilesSyncCooldown = 30 * time.Second
+
+func syncManagedFilesIfNeeded(force bool) {
+	managedFilesSyncMu.Lock()
+	if !force && time.Since(lastManagedFilesSyncAt) < managedFilesSyncCooldown {
+		managedFilesSyncMu.Unlock()
+		return
+	}
+	lastManagedFilesSyncAt = time.Now()
+	managedFilesSyncMu.Unlock()
+
+	ensureUploadFoldersExist()
+	if _, err := os.Stat(managedFilesDir); err == nil {
+		syncDiskDirToDB(managedFilesDir, "")
+	}
+	if _, err := os.Stat("uploads"); err == nil {
+		syncDiskDirToDB("uploads", "uploads")
+	}
+}
+
+// syncDiskDirToDB recursively scans a disk directory and registers missing metadata
+// rows in DB in batch. Disk files are NEVER duplicated into managed_files.content
+// BLOBs: serving/downloading falls back directly to disk when Content is empty,
+// avoiding massive MySQL InnoDB redo log writes and multi-second list stalls.
 func syncDiskDirToDB(baseDir string, prefix string) {
+	if _, err := os.Stat(baseDir); err != nil {
+		return
+	}
+	var existingPaths []string
+	q := model.DB.Model(&model.ManagedFile{})
+	if prefix != "" {
+		q = q.Where("path = ? OR path LIKE ?", prefix, prefix+"/%")
+	}
+	_ = q.Pluck("path", &existingPaths).Error
+
+	existing := make(map[string]struct{}, len(existingPaths))
+	for _, p := range existingPaths {
+		existing[strings.TrimPrefix(filepath.ToSlash(p), "/")] = struct{}{}
+	}
+
+	now := common.GetTimestamp()
+	var toCreate []model.ManagedFile
 	_ = filepath.Walk(baseDir, func(path string, info os.FileInfo, err error) error {
 		if err != nil || path == baseDir {
 			return nil
@@ -176,37 +220,38 @@ func syncDiskDirToDB(baseDir string, prefix string) {
 		if prefix != "" {
 			relPath = prefix + "/" + relPath
 		}
-		var fileRecord model.ManagedFile
-		res := model.DB.Where("path = ?", relPath).First(&fileRecord)
-		now := common.GetTimestamp()
-		if res.RowsAffected == 0 {
-			fileRecord = model.ManagedFile{
-				Path:      relPath,
-				Name:      info.Name(),
-				IsDir:     info.IsDir(),
-				Size:      info.Size(),
-				CreatedAt: now,
-				UpdatedAt: now,
-			}
-			if !info.IsDir() {
-				data, err := os.ReadFile(path)
-				if err == nil && len(data) < 10*1024*1024 { // max 10MB stored in DB
-					fileRecord.Content = data
-				}
-			}
-			model.DB.Create(&fileRecord)
+		if _, ok := existing[relPath]; ok {
+			return nil
 		}
+		existing[relPath] = struct{}{}
+		toCreate = append(toCreate, model.ManagedFile{
+			Path:      relPath,
+			Name:      info.Name(),
+			IsDir:     info.IsDir(),
+			Size:      info.Size(),
+			CreatedAt: now,
+			UpdatedAt: now,
+		})
 		return nil
 	})
+	if len(toCreate) > 0 {
+		_ = model.DB.CreateInBatches(&toCreate, 100).Error
+	}
 }
 
 func ensureUploadFoldersExist() {
 	now := common.GetTimestamp()
 	dirs := []string{"uploads", "uploads/avatars", "uploads/ads", "uploads/vendors"}
+	var existing []string
+	_ = model.DB.Model(&model.ManagedFile{}).Where("path IN ?", dirs).Pluck("path", &existing).Error
+	existingSet := make(map[string]struct{}, len(existing))
+	for _, p := range existing {
+		existingSet[p] = struct{}{}
+	}
+	var missing []model.ManagedFile
 	for _, dir := range dirs {
-		var mf model.ManagedFile
-		if model.DB.Where("path = ?", dir).First(&mf).RowsAffected == 0 {
-			model.DB.Create(&model.ManagedFile{
+		if _, ok := existingSet[dir]; !ok {
+			missing = append(missing, model.ManagedFile{
 				Path:      dir,
 				Name:      filepath.Base(dir),
 				IsDir:     true,
@@ -215,20 +260,18 @@ func ensureUploadFoldersExist() {
 			})
 		}
 	}
+	if len(missing) > 0 {
+		_ = model.DB.Create(&missing).Error
+	}
 }
 
-// ListManagedFiles returns file metadata for admin
+// ListManagedFiles returns file metadata for admin without loading BLOB contents.
 func ListManagedFiles(c *gin.Context) {
-	ensureUploadFoldersExist()
-
-	// Sync disk files from managed_files and uploads if present
-	syncDiskDirToDB(managedFilesDir, "")
-	if _, err := os.Stat("uploads"); err == nil {
-		syncDiskDirToDB("uploads", "uploads")
-	}
+	forceSync := strings.EqualFold(strings.TrimSpace(c.Query("sync")), "true") || c.Query("sync") == "1"
+	syncManagedFilesIfNeeded(forceSync)
 
 	var files []model.ManagedFile
-	if err := model.DB.Order("is_dir DESC, name ASC").Find(&files).Error; err != nil {
+	if err := model.DB.Omit("content").Order("is_dir DESC, name ASC").Find(&files).Error; err != nil {
 		c.JSON(http.StatusOK, gin.H{"success": false, "message": err.Error()})
 		return
 	}
@@ -307,33 +350,36 @@ func UploadManagedFile(c *gin.Context) {
 	}
 	defer f.Close()
 
-	fileBytes := make([]byte, fileHeader.Size)
-	_, _ = f.Read(fileBytes)
-
-	// File content is stored 100% in database DB. No physical files/folders created on disk.
-
-	var fileRecord model.ManagedFile
-	res := model.DB.Where("path = ?", cleanPath).First(&fileRecord)
-	now := common.GetTimestamp()
-	if res.RowsAffected == 0 {
-		fileRecord = model.ManagedFile{
-			Path:      cleanPath,
-			Name:      filepath.Base(cleanPath),
-			IsDir:     false,
-			Size:      fileHeader.Size,
-			Content:   fileBytes,
-			CreatedAt: now,
-			UpdatedAt: now,
-		}
-		model.DB.Create(&fileRecord)
-	} else {
-		fileRecord.Size = fileHeader.Size
-		fileRecord.Content = fileBytes
-		fileRecord.UpdatedAt = now
-		model.DB.Save(&fileRecord)
+	fileBytes, err := io.ReadAll(io.LimitReader(f, maxFileManagerAPIUploadBytes+1))
+	if err != nil {
+		c.JSON(http.StatusOK, gin.H{"success": false, "message": "Failed to read file: " + err.Error()})
+		return
+	}
+	if int64(len(fileBytes)) > maxFileManagerAPIUploadBytes {
+		c.JSON(http.StatusOK, gin.H{"success": false, "message": "File exceeds maximum allowed size (200MB)"})
+		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"success": true, "data": fileRecord})
+	fileRecord, err := saveManagedFileViaAPI(cleanPath, fileBytes)
+	if err != nil {
+		c.JSON(http.StatusOK, gin.H{"success": false, "message": "Failed to save file: " + err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"data": gin.H{
+			"id":             fileRecord.Id,
+			"path":           fileRecord.Path,
+			"name":           fileRecord.Name,
+			"is_dir":         fileRecord.IsDir,
+			"size":           fileRecord.Size,
+			"created_at":     fileRecord.CreatedAt,
+			"updated_at":     fileRecord.UpdatedAt,
+			"has_password":   strings.TrimSpace(fileRecord.Password) != "",
+			"enable_captcha": fileRecord.EnableCaptcha,
+		},
+	})
 }
 
 // GetManagedFileContent returns the raw text content of a managed file
@@ -415,7 +461,7 @@ func SaveManagedFileContent(c *gin.Context) {
 
 	now := common.GetTimestamp()
 	var record model.ManagedFile
-	if model.DB.Where("path = ?", cleanPath).First(&record).RowsAffected == 0 {
+	if model.DB.Omit("content").Where("path = ?", cleanPath).First(&record).RowsAffected == 0 {
 		fileRecord := model.ManagedFile{
 			Path:      cleanPath,
 			Name:      filepath.Base(cleanPath),
@@ -458,7 +504,7 @@ func UpdateManagedFileSettings(c *gin.Context) {
 
 	now := common.GetTimestamp()
 	var fileRecord model.ManagedFile
-	res := model.DB.Where("path = ?", cleanPath).First(&fileRecord)
+	res := model.DB.Omit("content").Where("path = ?", cleanPath).First(&fileRecord)
 	passwordToStore := strings.TrimSpace(req.Password)
 	if req.RemovePassword {
 		// The administrator explicitly asked to drop the stored password.
@@ -538,11 +584,12 @@ func RenameManagedFile(c *gin.Context) {
 	}
 
 	var record model.ManagedFile
-	if model.DB.Where("path = ? OR path = ?", oldClean, "/"+oldClean).First(&record).RowsAffected > 0 {
-		record.Path = newClean
-		record.Name = filepath.Base(newClean)
-		record.UpdatedAt = common.GetTimestamp()
-		model.DB.Save(&record)
+	if model.DB.Omit("content").Where("path = ? OR path = ?", oldClean, "/"+oldClean).First(&record).RowsAffected > 0 {
+		model.DB.Model(&model.ManagedFile{}).Where("id = ?", record.Id).Updates(map[string]interface{}{
+			"path":       newClean,
+			"name":       filepath.Base(newClean),
+			"updated_at": common.GetTimestamp(),
+		})
 
 		oldFullPath := filepath.Join(managedFilesDir, oldClean)
 		newFullPath := filepath.Join(managedFilesDir, newClean)
@@ -772,7 +819,7 @@ func verifyMTCaptchaForFiles(privateKey, token, remoteIP string) bool {
 	if privateKey == "" || token == "" {
 		return false
 	}
-	payload, err := json.Marshal(map[string]string{
+	payload, err := common.Marshal(map[string]string{
 		"privatekey": privateKey,
 		"token":      token,
 		"remoteip":   remoteIP,
@@ -795,7 +842,7 @@ func verifyMTCaptchaForFiles(privateKey, token, remoteIP string) bool {
 		Success bool   `json:"success"`
 		Status  string `json:"status"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&parsed); err != nil {
+	if err := common.DecodeJson(resp.Body, &parsed); err != nil {
 		return false
 	}
 	return parsed.Success || strings.EqualFold(parsed.Status, "OK")

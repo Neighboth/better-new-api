@@ -37,7 +37,7 @@ FROM debian:bookworm-slim@sha256:f06537653ac770703bc45b4b113475bd402f451e85223f0
 ENV GODEBUG=tlsrsakex=1
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates tzdata libasan8 wget curl ffmpeg python3 python3-pip python3-venv php-cli bubblewrap \
+    && apt-get install -y --no-install-recommends ca-certificates tzdata libasan8 wget curl ffmpeg poppler-utils python3 python3-pip python3-venv php-cli bubblewrap \
     && pip3 install --no-cache-dir --break-system-packages modal \
     && rm -rf /var/lib/apt/lists/* \
     && update-ca-certificates

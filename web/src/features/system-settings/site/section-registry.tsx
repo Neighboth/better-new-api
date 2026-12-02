@@ -19,10 +19,13 @@ For commercial licensing, please contact support@quantumnous.com
 import { SystemInfoSection } from '../general/system-info-section'
 import { MaintenanceModeSection } from '../general/maintenance-mode-section'
 import {
+  normalizeSidebarTagColor,
   parseHeaderNavModules,
   parseSidebarModulesAdmin,
+  parseSidebarModuleTags,
   serializeHeaderNavModules,
   serializeSidebarModulesAdmin,
+  serializeSidebarModuleTags,
 } from '../maintenance/config'
 import {
   parseCustomNavItems,
@@ -91,10 +94,18 @@ const SITE_SECTIONS = [
         settings.SidebarModulesAdmin
       )
       const sidebarSerialized = serializeSidebarModulesAdmin(sidebarConfig)
+      const sidebarTags = parseSidebarModuleTags(settings.SidebarModuleTags)
+      const sidebarTagsSerialized = serializeSidebarModuleTags(sidebarTags)
+      const sidebarTagColor = normalizeSidebarTagColor(
+        settings.SidebarModuleTagColor
+      )
       return (
         <SidebarModulesSection
           config={sidebarConfig}
           initialSerialized={sidebarSerialized}
+          initialTags={sidebarTags}
+          initialTagsSerialized={sidebarTagsSerialized}
+          initialTagColor={sidebarTagColor}
         />
       )
     },

@@ -214,6 +214,19 @@ export function Playground() {
 
   const artifactFileCount = Object.keys(artifactWorkspace.files).length
 
+  const hasUsedArtifacts = useMemo(() => {
+    if (artifactFileCount > 0) return true
+    return messages.some((msg) =>
+      msg.toolEvents?.some((ev) => ev.name.startsWith('artifact_'))
+    )
+  }, [artifactFileCount, messages])
+
+  useEffect(() => {
+    if (hasUsedArtifacts && editingMessageKey) {
+      handleEditOpenChange(false)
+    }
+  }, [hasUsedArtifacts, editingMessageKey, handleEditOpenChange])
+
   return (
     <div className='relative flex size-full min-h-0 flex-col overflow-hidden'>
       {/* Floating slim Artifacts toggle only when an artifact exists */}
@@ -247,8 +260,10 @@ export function Playground() {
             <PlaygroundChat
               messages={messages}
               isLoadingMessages={isLoadingMessages}
-              onRegenerateMessage={handleRegenerateMessage}
-              onEditMessage={handleEditMessage}
+              onRegenerateMessage={
+                hasUsedArtifacts ? undefined : handleRegenerateMessage
+              }
+              onEditMessage={hasUsedArtifacts ? undefined : handleEditMessage}
               onDeleteMessage={handleDeleteMessage}
               onSelectPrompt={(prompt) => handleSendMessage({ text: prompt })}
               isGenerating={isBusy}

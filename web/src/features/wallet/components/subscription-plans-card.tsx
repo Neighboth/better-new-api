@@ -184,7 +184,13 @@ export function SubscriptionPlansCard({
 
   const enableStripe = !!topupInfo?.enable_stripe_topup
   const enableCreem = !!topupInfo?.enable_creem_topup
+  const enableWaffo = !!topupInfo?.enable_waffo_topup
+  const waffoPayMethods = topupInfo?.waffo_pay_methods || []
   const enableWaffoPancake = !!topupInfo?.enable_waffo_pancake_topup
+  const enableShopier = !!topupInfo?.enable_shopier_topup
+  const enablePayTR = !!topupInfo?.enable_paytr_topup
+  const enablePayPal = !!topupInfo?.enable_paypal_topup
+  const enableIyzico = !!topupInfo?.enable_iyzico_topup
   const enableOnlineTopUp = !!topupInfo?.enable_online_topup
   const epayMethods = useMemo(
     () =>
@@ -644,7 +650,13 @@ export function SubscriptionPlansCard({
         plan={selectedPlan}
         enableStripe={enableStripe}
         enableCreem={enableCreem}
+        enableWaffo={enableWaffo}
+        waffoPayMethods={waffoPayMethods}
         enableWaffoPancake={enableWaffoPancake}
+        enableShopier={enableShopier}
+        enablePayTR={enablePayTR}
+        enablePayPal={enablePayPal}
+        enableIyzico={enableIyzico}
         enableOnlineTopUp={enableOnlineTopUp}
         epayMethods={epayMethods}
         userQuota={userQuota}

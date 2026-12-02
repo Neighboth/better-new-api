@@ -28,7 +28,7 @@ import {
   Send,
   X,
 } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
@@ -73,6 +73,18 @@ const stripThinkTags = (text: string) =>
     .replace(/<think>[\s\S]*$/gi, '')
     .trim()
 
+function isSafeButtonUrl(raw: string): boolean {
+  const trimmed = raw.trim()
+  if (!trimmed) return false
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return true
+  try {
+    const parsed = new URL(trimmed)
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:'
+  } catch {
+    return false
+  }
+}
+
 const MessageContent = ({
   content,
   attachments,
@@ -91,7 +103,7 @@ const MessageContent = ({
   if (match) {
     cleanContent = withoutThink.replace(buttonRegex, '')
     btnText = match[1]
-    btnUrl = match[2]
+    btnUrl = isSafeButtonUrl(match[2]) ? match[2].trim() : ''
   }
   const normalized = cleanContent.replace(/\s+$/, '').trim()
   return (
@@ -144,6 +156,11 @@ export function LiveSupportWidget() {
   >([])
   const userFileInputRef = useRef<HTMLInputElement>(null)
   const guestFileInputRef = useRef<HTMLInputElement>(null)
+
+  const handleGuestCaptchaChange = useCallback((tok: string, prov: string) => {
+    setGuestCaptchaToken(tok)
+    setGuestCaptchaProvider(prov)
+  }, [])
 
   const resolveSupportError = (errOrRes: unknown, fallbackKey: string): string => {
     const codeKey = getServerErrorMessageKey(errOrRes)
@@ -294,12 +311,16 @@ export function LiveSupportWidget() {
     let total = current.reduce((sum, f) => sum + f.file.size, 0)
     const added: PendingTicketFile[] = []
     for (const file of Array.from(fileList)) {
+      const kind = classifyLocalFile(file)
+      if (kind !== 'image' && kind !== 'video') {
+        setWidgetError(t('Only image and video files are allowed in live support'))
+        continue
+      }
       if (total + file.size > TICKET_MAX_MESSAGE_BYTES) {
         setWidgetError(t('Total attachment size per message cannot exceed 100 MB'))
         break
       }
       total += file.size
-      const kind = classifyLocalFile(file)
       const previewUrl =
         kind === 'image' || kind === 'video' ? URL.createObjectURL(file) : undefined
       added.push({
@@ -842,10 +863,7 @@ export function LiveSupportWidget() {
                     <InlineCaptchaChallenge
                       providers={captchaProviders}
                       resetCounter={guestCaptchaReset}
-                      onChange={(tok, prov) => {
-                        setGuestCaptchaToken(tok)
-                        setGuestCaptchaProvider(prov)
-                      }}
+                      onChange={handleGuestCaptchaChange}
                     />
                   )}
                   <Button
@@ -976,6 +994,7 @@ export function LiveSupportWidget() {
                 <input
                   ref={guestFileInputRef}
                   type='file'
+                  accept='image/*,video/*'
                   multiple
                   className='hidden'
                   onChange={(e) => {
@@ -1032,6 +1051,7 @@ export function LiveSupportWidget() {
                 <input
                   ref={userFileInputRef}
                   type='file'
+                  accept='image/*,video/*'
                   multiple
                   className='hidden'
                   onChange={(e) => {

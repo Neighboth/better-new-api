@@ -146,6 +146,12 @@ const OPERATIONS_SECTIONS = [
           mediaMaxPerTicketMB: Number(
             settings['ticket_setting.media_max_per_ticket_mb'] ?? 500
           ),
+          liveSupportMaxConcurrentPerIP: Number(
+            settings['ticket_setting.live_support_max_concurrent_per_ip'] ?? 1
+          ),
+          liveSupportDailyGuestLimit: Number(
+            settings['ticket_setting.live_support_daily_guest_limit'] ?? 10
+          ),
         }}
       />
     ),

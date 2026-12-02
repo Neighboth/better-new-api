@@ -83,7 +83,25 @@ func RefundHeldTaskWalletOnce(userID int, taskID int64, holdID string) (int, err
 			return errors.New("task hold has another reservation requiring reconciliation")
 		}
 		quota := task.Quota
-		if int64(user.Quota)+int64(quota) > int64(common.MaxQuota) || int64(user.UsedQuota)-int64(quota) < int64(common.MinQuota) {
+		refPart := task.PrivateData.ReferralQuota
+		if refPart < 0 {
+			refPart = 0
+		}
+		if refPart > quota {
+			refPart = quota
+		}
+		walletPart := quota - refPart
+		var refDispPart int64
+		if refPart > 0 {
+			if task.PrivateData.ReferralQuota > 0 && task.PrivateData.ReferralDisplay > 0 {
+				if refPart == task.PrivateData.ReferralQuota {
+					refDispPart = task.PrivateData.ReferralDisplay
+				} else {
+					refDispPart = task.PrivateData.ReferralDisplay * int64(refPart) / int64(task.PrivateData.ReferralQuota)
+				}
+			}
+		}
+		if int64(user.Quota)+int64(walletPart) > int64(common.MaxQuota) || int64(user.UsedQuota)-int64(walletPart) < int64(common.MinQuota) {
 			return errors.New("task refund exceeds wallet accounting range")
 		}
 		var token Token
@@ -117,12 +135,19 @@ func RefundHeldTaskWalletOnce(userID int, taskID int64, holdID string) (int, err
 		if result.RowsAffected != 1 {
 			return errors.New("task refund marker changed")
 		}
-		result = tx.Model(&User{}).Where("id = ?", userID).Updates(map[string]interface{}{"quota": gorm.Expr("quota + ?", quota), "used_quota": gorm.Expr("used_quota - ?", quota)})
-		if result.Error != nil {
-			return result.Error
+		if refPart > 0 {
+			if err := refundReferralQuotaTx(tx, userID, int64(refPart), refDispPart); err != nil {
+				return err
+			}
 		}
-		if result.RowsAffected != 1 {
-			return gorm.ErrRecordNotFound
+		if walletPart > 0 {
+			result = tx.Model(&User{}).Where("id = ?", userID).Updates(map[string]interface{}{"quota": gorm.Expr("quota + ?", walletPart), "used_quota": gorm.Expr("used_quota - ?", walletPart)})
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected != 1 {
+				return gorm.ErrRecordNotFound
+			}
 		}
 		if task.PrivateData.TokenId > 0 {
 			result = tx.Unscoped().Model(&Token{}).Where("id = ? AND user_id = ?", task.PrivateData.TokenId, userID).Updates(map[string]interface{}{"remain_quota": gorm.Expr("remain_quota + ?", quota), "used_quota": gorm.Expr("used_quota - ?", quota), "accessed_time": common.GetTimestamp()})

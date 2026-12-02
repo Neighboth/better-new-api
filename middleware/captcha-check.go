@@ -2,7 +2,6 @@ package middleware
 
 import (
 	"bytes"
-	"encoding/json"
 	"net/http"
 	"net/url"
 	"strings"
@@ -14,12 +13,14 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+var captchaHTTPClient = &http.Client{Timeout: 10 * time.Second}
+
 type captchaVerifyResponse struct {
 	Success bool `json:"success"`
 }
 
 func verifyCaptchaToken(verifyURL string, secret string, response string, remoteIP string) (bool, error) {
-	rawRes, err := http.PostForm(verifyURL, url.Values{
+	rawRes, err := captchaHTTPClient.PostForm(verifyURL, url.Values{
 		"secret":   {secret},
 		"response": {response},
 		"remoteip": {remoteIP},
@@ -47,7 +48,7 @@ func verifyMTCaptcha(privateKey, token, remoteIP string) (bool, error) {
 	if strings.TrimSpace(privateKey) == "" || strings.TrimSpace(token) == "" {
 		return false, nil
 	}
-	body, err := json.Marshal(map[string]string{
+	body, err := common.Marshal(map[string]string{
 		"privatekey": privateKey,
 		"token":      token,
 		"remoteip":   remoteIP,
@@ -67,8 +68,7 @@ func verifyMTCaptcha(privateKey, token, remoteIP string) (bool, error) {
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 
-	client := &http.Client{Timeout: 10 * time.Second}
-	resp, err := client.Do(req)
+	resp, err := captchaHTTPClient.Do(req)
 	if err != nil {
 		return false, err
 	}
@@ -109,13 +109,19 @@ func TurnstileCheck() gin.HandlerFunc {
 			return
 		}
 
-		token := c.Query("turnstile")
+		token := strings.TrimSpace(c.Query("turnstile"))
+		if token == "" {
+			token = strings.TrimSpace(c.GetHeader("X-Captcha-Token"))
+		}
 		if token == "" {
 			abortWithCaptchaError(c, i18n.T(c, i18n.MsgCaptchaTokenRequired))
 			return
 		}
 
-		provider := c.Query("captcha_provider")
+		provider := strings.TrimSpace(c.Query("captcha_provider"))
+		if provider == "" {
+			provider = strings.TrimSpace(c.GetHeader("X-Captcha-Provider"))
+		}
 		if provider == "" {
 			provider = captchaType
 		}

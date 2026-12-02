@@ -3,10 +3,19 @@ package model
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"regexp"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"gorm.io/gorm"
+)
+
+var (
+	utmForbiddenPattern = regexp.MustCompile(`(?i)(<\s*/?\s*[a-z!/?]|javascript\s*:|vbscript\s*:|data\s*:\s*text/html|expression\s*\(|on[a-z]{2,20}\s*=)`)
+	ErrInvalidUTMParam  = errors.New("invalid utm parameter")
 )
 
 type UTMCampaign struct {
@@ -23,12 +32,33 @@ type UTMCampaign struct {
 	CreatedAt    int64  `json:"created_at" gorm:"type:bigint;index"`
 }
 
-func cleanUTMParam(v string) string {
+// SanitizeUTMParam validates and cleans a single UTM tracking parameter to
+// prevent stored/reflected XSS payloads and control-character injection.
+func SanitizeUTMParam(v string) (string, error) {
 	s := strings.TrimSpace(v)
-	if len(s) > 120 {
-		s = s[:120]
+	if s == "" {
+		return "", nil
 	}
-	return s
+	if !utf8.ValidString(s) {
+		return "", ErrInvalidUTMParam
+	}
+	if utmForbiddenPattern.MatchString(s) {
+		return "", ErrInvalidUTMParam
+	}
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f || unicode.IsControl(r) {
+			return "", ErrInvalidUTMParam
+		}
+		switch r {
+		case '<', '>', '"', '\'', '`', '\\', '{', '}', ';':
+			return "", ErrInvalidUTMParam
+		}
+	}
+	runes := []rune(s)
+	if len(runes) > 120 {
+		s = string(runes[:120])
+	}
+	return s, nil
 }
 
 func computeUTMHash(src, med, camp, term, content string) string {
@@ -37,11 +67,22 @@ func computeUTMHash(src, med, camp, term, content string) string {
 }
 
 func TrackUTMCampaign(src, med, camp, term, content string) (*UTMCampaign, error) {
-	src = cleanUTMParam(src)
-	med = cleanUTMParam(med)
-	camp = cleanUTMParam(camp)
-	term = cleanUTMParam(term)
-	content = cleanUTMParam(content)
+	var err error
+	if src, err = SanitizeUTMParam(src); err != nil {
+		return nil, err
+	}
+	if med, err = SanitizeUTMParam(med); err != nil {
+		return nil, err
+	}
+	if camp, err = SanitizeUTMParam(camp); err != nil {
+		return nil, err
+	}
+	if term, err = SanitizeUTMParam(term); err != nil {
+		return nil, err
+	}
+	if content, err = SanitizeUTMParam(content); err != nil {
+		return nil, err
+	}
 	if src == "" && med == "" && camp == "" && term == "" && content == "" {
 		return nil, nil
 	}
@@ -49,7 +90,7 @@ func TrackUTMCampaign(src, med, camp, term, content string) (*UTMCampaign, error
 	now := time.Now().Unix()
 
 	var existing UTMCampaign
-	err := DB.Where("unique_hash = ?", hash).First(&existing).Error
+	err = DB.Where("unique_hash = ?", hash).First(&existing).Error
 	if err == nil && existing.Id > 0 {
 		if uErr := DB.Model(&UTMCampaign{}).Where("id = ?", existing.Id).Updates(map[string]interface{}{
 			"clicks":        gorm.Expr("clicks + 1"),

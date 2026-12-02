@@ -385,6 +385,52 @@ func canManageTargetRole(myRole int, targetRole int) bool {
 	return myRole == common.RoleRootUser || myRole > targetRole
 }
 
+func effectiveReferralUsedDisplay(user *model.User) int64 {
+	if user == nil {
+		return 0
+	}
+	if user.ReferralUsedDisplay > 0 {
+		return user.ReferralUsedDisplay
+	}
+	// Historical fallback for users whose referral credits were spent before
+	// the referral_used_display column was added.
+	if user.RequestCount <= 0 {
+		return 0
+	}
+	rset := operation_setting.GetReferralSetting()
+	if rset == nil {
+		return 0
+	}
+	var grantedReal int64
+	var grantedDisplay int64
+	if user.InviterId > 0 {
+		invReal := int64(rset.InviteeReal)
+		invDisp := int64(rset.InviteeDisplay)
+		if !rset.Enabled || invDisp <= 0 {
+			invDisp = invReal
+		}
+		grantedReal += invReal
+		grantedDisplay += invDisp
+	}
+	if user.AffHistoryQuota > 0 {
+		inviterReal := int64(rset.InviterReal)
+		inviterDisp := int64(rset.InviterDisplay)
+		if !rset.Enabled || inviterDisp <= 0 {
+			inviterDisp = inviterReal
+		}
+		grantedReal += int64(user.AffHistoryQuota)
+		if inviterReal > 0 && inviterDisp > 0 {
+			grantedDisplay += int64(user.AffHistoryQuota) * inviterDisp / inviterReal
+		} else {
+			grantedDisplay += int64(user.AffHistoryQuota)
+		}
+	}
+	if grantedDisplay > 0 && user.ReferralDisplay < grantedDisplay && user.ReferralQuota < grantedReal {
+		return grantedDisplay - user.ReferralDisplay
+	}
+	return 0
+}
+
 func GetUser(c *gin.Context) {
 	id, err := strconv.Atoi(c.Param("id"))
 	if err != nil {
@@ -401,6 +447,7 @@ func GetUser(c *gin.Context) {
 		common.ApiErrorI18n(c, i18n.MsgUserNoPermissionSameLevel)
 		return
 	}
+	user.ReferralUsedDisplay = effectiveReferralUsedDisplay(user)
 	user.AdminPermissions = authz.Capabilities(user.Id, user.Role)
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
@@ -584,7 +631,7 @@ func buildSelfUserData(user *model.User) map[string]interface{} {
 			}
 			return 0
 		}(),
-		"referral_used_display": user.ReferralUsedDisplay,
+		"referral_used_display": effectiveReferralUsedDisplay(user),
 		"referral_excluded_channels": func() interface{} {
 			if user.Role >= common.RoleAdminUser {
 				return referralExcludedChannelSummaries()

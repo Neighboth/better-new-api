@@ -144,8 +144,10 @@ export function AppHeader({
                 loading={notifications.loading}
               />
             )}
-            <CurrencySwitcher />
-            <LanguageSwitcher />
+            <div className='hidden items-center sm:inline-flex sm:gap-2'>
+              <CurrencySwitcher />
+              <LanguageSwitcher />
+            </div>
             {showConfigDrawer && <ConfigDrawer />}
             {showProfileDropdown && <ProfileDropdown />}
           </div>

@@ -189,7 +189,7 @@ export function PlaygroundInput(props: PlaygroundInputProps) {
           value={text}
         />
 
-        <PromptInputFooter className='border-border/60 bg-card min-w-0 flex-wrap border-t px-2.5 py-2 sm:px-3 sm:py-2.5'>
+        <PromptInputFooter className='border-border/60 bg-card min-w-0 flex-nowrap border-t px-2 py-2 sm:flex-wrap sm:px-3 sm:py-2.5'>
           <PlaygroundInputControls
             disabled={props.disabled}
             groups={props.groups}

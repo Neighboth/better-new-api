@@ -298,15 +298,29 @@ export function InlineCaptchaChallenge({
   const { t } = useTranslation()
   const [providerIndex, setProviderIndex] = useState(0)
   const [widgetKey, setWidgetKey] = useState(0)
+  const onChangeRef = useRef(onChange)
+  onChangeRef.current = onChange
+  const prevResetRef = useRef(resetCounter)
 
   const provider = providers[Math.min(providerIndex, Math.max(0, providers.length - 1))]
+  const providerType = provider?.type ?? ''
 
   useEffect(() => {
+    if (prevResetRef.current === resetCounter) return
+    prevResetRef.current = resetCounter
     setProviderIndex(0)
     setWidgetKey((k) => k + 1)
-    onChange('', '')
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    onChangeRef.current('', '')
   }, [resetCounter])
+
+  const handleVerify = useCallback(
+    (tok: string) => {
+      if (providerType) {
+        onChangeRef.current(tok, providerType)
+      }
+    },
+    [providerType]
+  )
 
   const handleError = useCallback(() => {
     setProviderIndex((current) => {
@@ -315,13 +329,13 @@ export function InlineCaptchaChallenge({
       }
       return current + 1
     })
-    onChange('', '')
-  }, [providers.length, onChange])
+    onChangeRef.current('', '')
+  }, [providers.length])
 
   const handleExpire = useCallback(() => {
-    onChange('', '')
+    onChangeRef.current('', '')
     setWidgetKey((k) => k + 1)
-  }, [onChange])
+  }, [])
 
   if (!provider) return null
 
@@ -333,7 +347,7 @@ export function InlineCaptchaChallenge({
           type='button'
           className='hover:text-foreground inline-flex items-center gap-1 text-[10px]'
           onClick={() => {
-            onChange('', '')
+            onChangeRef.current('', '')
             setWidgetKey((k) => k + 1)
           }}
         >
@@ -346,7 +360,7 @@ export function InlineCaptchaChallenge({
           <Turnstile
             key={`inline-turnstile-${widgetKey}`}
             siteKey={provider.siteKey}
-            onVerify={(tok) => onChange(tok, provider.type)}
+            onVerify={handleVerify}
             onExpire={handleExpire}
             onError={handleError}
           />
@@ -355,7 +369,7 @@ export function InlineCaptchaChallenge({
           <RecaptchaWidget
             key={`inline-recaptcha-${widgetKey}`}
             siteKey={provider.siteKey}
-            onVerify={(tok) => onChange(tok, provider.type)}
+            onVerify={handleVerify}
             onExpire={handleExpire}
             onError={handleError}
           />
@@ -364,7 +378,7 @@ export function InlineCaptchaChallenge({
           <HCaptchaWidget
             key={`inline-hcaptcha-${widgetKey}`}
             siteKey={provider.siteKey}
-            onVerify={(tok) => onChange(tok, provider.type)}
+            onVerify={handleVerify}
             onExpire={handleExpire}
             onError={handleError}
           />
@@ -372,7 +386,7 @@ export function InlineCaptchaChallenge({
         {provider.type === 'altcha' && (
           <AltchaWidget
             key={`inline-altcha-${widgetKey}`}
-            onVerify={(tok) => onChange(tok, provider.type)}
+            onVerify={handleVerify}
             onExpire={handleExpire}
             onError={handleError}
           />
@@ -381,7 +395,7 @@ export function InlineCaptchaChallenge({
           <MTCaptchaWidget
             key={`inline-mtcaptcha-${widgetKey}`}
             siteKey={provider.siteKey}
-            onVerify={(tok) => onChange(tok, provider.type)}
+            onVerify={handleVerify}
             onExpire={handleExpire}
             onError={handleError}
           />
@@ -389,7 +403,7 @@ export function InlineCaptchaChallenge({
         {provider.type === 'image' && (
           <ImageChallenge
             key={`inline-image-${widgetKey}`}
-            onChange={(tok) => onChange(tok, provider.type)}
+            onChange={handleVerify}
           />
         )}
       </div>

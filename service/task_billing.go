@@ -67,7 +67,13 @@ func LogTaskConsumption(c *gin.Context, info *relaycommon.RelayInfo) {
 		Group:     info.UsingGroup,
 		Other:     other,
 	})
-	model.UpdateUserUsedQuotaAndRequestCount(info.UserId, info.PriceData.Quota)
+	userUsedDelta := info.PriceData.Quota
+	if bs, ok := info.Billing.(*BillingSession); ok {
+		if ref := bs.ReferralConsumedQuota(); ref > 0 {
+			userUsedDelta = max(0, info.PriceData.Quota-ref)
+		}
+	}
+	model.UpdateUserUsedQuotaAndRequestCount(info.UserId, userUsedDelta)
 	model.UpdateChannelUsedQuota(info.ChannelId, info.PriceData.Quota)
 }
 
@@ -91,22 +97,86 @@ func taskIsSubscription(task *model.Task) bool {
 	return task.PrivateData.BillingSource == BillingSourceSubscription && task.PrivateData.SubscriptionId > 0
 }
 
-// taskAdjustFunding 调整任务的资金来源（钱包或订阅），delta > 0 表示扣费，delta < 0 表示退还。
-func taskAdjustFunding(task *model.Task, delta int) error {
+// taskAdjustFunding 调整任务的资金来源（钱包/邀请奖励或订阅），delta > 0 表示扣费，delta < 0 表示退还。
+// 返回本次变更作用于主钱包 (users.quota / users.used_quota) 的净额，便于准确回减或累加用户已用额度。
+func taskAdjustFunding(task *model.Task, delta int) (int, error) {
 	if taskIsSubscription(task) {
-		return model.PostConsumeUserSubscriptionDelta(task.PrivateData.SubscriptionId, int64(delta))
-	}
-	if task.PrivateData.WalletHoldID != "" && !common.BatchUpdateEnabled {
-		eventKey := "task-settlement"
-		if delta < 0 && task.Status == model.TaskStatusFailure {
-			eventKey = "task-refund"
-		}
-		return model.ApplyWalletHoldDelta(task.UserId, task.PrivateData.WalletHoldID, eventKey, -delta)
+		return delta, model.PostConsumeUserSubscriptionDelta(task.PrivateData.SubscriptionId, int64(delta))
 	}
 	if delta > 0 {
-		return model.DecreaseUserQuota(task.UserId, delta, false)
+		// 补扣同样优先从邀请奖励扣除，其余从主钱包扣除
+		extraRef, extraRefDisp, rErr := model.ReserveReferralQuota(task.UserId, int64(delta))
+		if rErr != nil {
+			return 0, rErr
+		}
+		walletDelta := delta - int(extraRef)
+		if walletDelta > 0 {
+			var err error
+			if task.PrivateData.WalletHoldID != "" && !common.BatchUpdateEnabled {
+				err = model.ApplyWalletHoldDelta(task.UserId, task.PrivateData.WalletHoldID, "task-settlement", -walletDelta)
+			} else {
+				err = model.DecreaseUserQuota(task.UserId, walletDelta, false)
+			}
+			if err != nil {
+				if extraRef > 0 {
+					_ = model.RefundReferralQuotaWithDisplay(task.UserId, extraRef, extraRefDisp)
+				}
+				return 0, err
+			}
+		}
+		if extraRef > 0 {
+			task.PrivateData.ReferralQuota += int(extraRef)
+			task.PrivateData.ReferralDisplay += extraRefDisp
+		}
+		return walletDelta, nil
 	}
-	return model.IncreaseUserQuota(task.UserId, -delta, false)
+
+	// delta < 0: 原路退回 — 邀请奖励扣的部分退回 referral_quota/referral_display，主钱包扣的部分退回 users.quota
+	refundTotal := -delta
+	refPart := task.PrivateData.ReferralQuota
+	if refPart < 0 {
+		refPart = 0
+	}
+	if refPart > refundTotal {
+		refPart = refundTotal
+	}
+	var refDispPart int64
+	if refPart > 0 {
+		if task.PrivateData.ReferralQuota > 0 && task.PrivateData.ReferralDisplay > 0 {
+			if refPart == task.PrivateData.ReferralQuota {
+				refDispPart = task.PrivateData.ReferralDisplay
+			} else {
+				refDispPart = task.PrivateData.ReferralDisplay * int64(refPart) / int64(task.PrivateData.ReferralQuota)
+			}
+		}
+		if err := model.RefundReferralQuotaWithDisplay(task.UserId, int64(refPart), refDispPart); err != nil {
+			return 0, err
+		}
+		task.PrivateData.ReferralQuota -= refPart
+		task.PrivateData.ReferralDisplay -= refDispPart
+		if task.PrivateData.ReferralDisplay < 0 {
+			task.PrivateData.ReferralDisplay = 0
+		}
+	}
+
+	walletRefund := refundTotal - refPart
+	if walletRefund <= 0 {
+		return 0, nil
+	}
+	var err error
+	if task.PrivateData.WalletHoldID != "" && !common.BatchUpdateEnabled {
+		eventKey := "task-settlement"
+		if task.Status == model.TaskStatusFailure {
+			eventKey = "task-refund"
+		}
+		err = model.ApplyWalletHoldDelta(task.UserId, task.PrivateData.WalletHoldID, eventKey, walletRefund)
+	} else {
+		err = model.IncreaseUserQuota(task.UserId, walletRefund, false)
+	}
+	if err != nil {
+		return 0, err
+	}
+	return -walletRefund, nil
 }
 
 // taskAdjustTokenQuota 调整任务的令牌额度，delta > 0 表示扣费，delta < 0 表示退还。
@@ -213,8 +283,9 @@ func RefundTaskQuota(ctx context.Context, task *model.Task, reason string) bool 
 		return true
 	}
 
-	// 1. 退还资金来源（钱包或订阅）
-	if err := taskAdjustFunding(task, -quota); err != nil {
+	// 1. 退还资金来源（钱包/邀请奖励或订阅）
+	walletDelta, err := taskAdjustFunding(task, -quota)
+	if err != nil {
 		logger.LogWarn(ctx, fmt.Sprintf("退还资金来源失败 task %s: %s", task.TaskID, err.Error()))
 		return false
 	}
@@ -222,8 +293,10 @@ func RefundTaskQuota(ctx context.Context, task *model.Task, reason string) bool 
 	// 2. 退还令牌额度
 	taskAdjustTokenQuota(ctx, task, -quota)
 
-	// 3. 回减预扣时累计的用户和渠道用量，请求次数保持不变
-	model.UpdateUserUsedQuota(task.UserId, -quota)
+	// 3. 回减预扣时累计的用户主钱包用量和渠道用量，请求次数保持不变
+	if walletDelta != 0 {
+		model.UpdateUserUsedQuota(task.UserId, walletDelta)
+	}
 	model.UpdateChannelUsedQuota(task.ChannelId, -quota)
 
 	// 4. 记录日志
@@ -278,7 +351,8 @@ func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 	))
 
 	// 调整资金来源
-	if err := taskAdjustFunding(task, quotaDelta); err != nil {
+	walletDelta, err := taskAdjustFunding(task, quotaDelta)
+	if err != nil {
 		logger.LogError(ctx, fmt.Sprintf("差额结算资金调整失败 task %s: %s", task.TaskID, err.Error()))
 		return false
 	}
@@ -291,9 +365,12 @@ func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 		logger.LogError(ctx, fmt.Sprintf("差额结算回写 quota 失败 task %s: %s", task.TaskID, err.Error()))
 		return false
 	}
+	_ = task.Update()
 
 	// 提交阶段已经累计过一次请求；结算阶段只调整最终用量。
-	model.UpdateUserUsedQuota(task.UserId, quotaDelta)
+	if walletDelta != 0 {
+		model.UpdateUserUsedQuota(task.UserId, walletDelta)
+	}
 	model.UpdateChannelUsedQuota(task.ChannelId, quotaDelta)
 
 	var logType int

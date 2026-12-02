@@ -28,22 +28,34 @@ export function UtmCampaignsSection() {
   const generatedUrl = useMemo(() => {
     const trimmedBase = baseUrl.trim()
     if (!trimmedBase) return ''
+    if (/^(?:javascript|vbscript|data):/i.test(trimmedBase)) return ''
+    const cleanUtm = (val: string) =>
+      val
+        .trim()
+        .replace(/[<>"'`\\{};\x00-\x1f\x7f]/g, '')
+        .slice(0, 120)
     try {
       const url = new URL(
         trimmedBase.startsWith('http://') || trimmedBase.startsWith('https://')
           ? trimmedBase
           : `https://${trimmedBase}`
       )
-      if (utmSource.trim()) url.searchParams.set('utm_source', utmSource.trim())
-      if (utmMedium.trim()) url.searchParams.set('utm_medium', utmMedium.trim())
-      if (utmCampaign.trim())
-        url.searchParams.set('utm_campaign', utmCampaign.trim())
-      if (utmTerm.trim()) url.searchParams.set('utm_term', utmTerm.trim())
-      if (utmContent.trim())
-        url.searchParams.set('utm_content', utmContent.trim())
+      if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+        return ''
+      }
+      const src = cleanUtm(utmSource)
+      const med = cleanUtm(utmMedium)
+      const camp = cleanUtm(utmCampaign)
+      const term = cleanUtm(utmTerm)
+      const content = cleanUtm(utmContent)
+      if (src) url.searchParams.set('utm_source', src)
+      if (med) url.searchParams.set('utm_medium', med)
+      if (camp) url.searchParams.set('utm_campaign', camp)
+      if (term) url.searchParams.set('utm_term', term)
+      if (content) url.searchParams.set('utm_content', content)
       return url.toString()
     } catch {
-      return trimmedBase
+      return ''
     }
   }, [baseUrl, utmSource, utmMedium, utmCampaign, utmTerm, utmContent])
 

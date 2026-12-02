@@ -25,7 +25,7 @@ import {
   clearAuthentication,
   refreshAuthentication,
 } from '@/lib/auth-session'
-import { getServerErrorMessageKey } from '@/lib/server-error-message'
+import { getLocalizedServerErrorMessage } from '@/lib/server-error-message'
 import { useAuthStore } from '@/stores/auth-store'
 
 declare module 'axios' {
@@ -108,12 +108,8 @@ api.interceptors.response.use(
       typeof response.data?.success === 'boolean' &&
       !response.data.success
     ) {
-      const messageKey = getServerErrorMessageKey(response.data)
-      toastErrorOnce(
-        messageKey
-          ? t(messageKey)
-          : response.data.message || t('Request failed')
-      )
+      const localized = getLocalizedServerErrorMessage(response.data, t)
+      toastErrorOnce(localized ?? response.data.message ?? t('Request failed'))
     }
     return response
   },
@@ -174,12 +170,12 @@ api.interceptors.response.use(
       }
       // Never trigger generic toast notifications for 503 maintenance mode
     } else if (!skipErrorHandler) {
-      const messageKey = getServerErrorMessageKey(error)
-      const message = messageKey
-        ? t(messageKey)
-        : error?.response?.data?.message ||
-          error?.message ||
-          t('Request failed')
+      const localized = getLocalizedServerErrorMessage(error, t)
+      const message =
+        localized ??
+        error?.response?.data?.message ??
+        error?.message ??
+        t('Request failed')
       toastErrorOnce(message)
     }
     throw error

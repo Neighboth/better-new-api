@@ -22,11 +22,15 @@ import (
 	"sync"
 	"time"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 )
 
 const (
-	vpngateFeedURL             = "https://www.vpngate.net/api/iphone/"
+	vpngateFeedURL             = "http://www.vpngate.net/api/iphone/"
+	vpngateFeedHTTPSURL        = "https://www.vpngate.net/api/iphone/"
+	vpngateFeedMirrorCSVURL    = "https://raw.githubusercontent.com/GeorgeXie2333/vpngate-list-mirror/main/vpngate.csv"
+	vpngateFeedMirrorJSONURL   = "https://raw.githubusercontent.com/fdciabdul/Vpngate-Scraper-API/main/json/data.json"
 	vpngateRefreshInterval     = 10 * time.Minute
 	vpngateWatchdogInterval    = 20 * time.Second
 	vpngateDefaultWarmPoolSize = 24
@@ -244,30 +248,147 @@ func ParseVPNGateCSV(raw []byte) []VPNGateServer {
 	return servers
 }
 
+// ParseVPNGateJSON parses JSON mirror payloads of VPNGate servers into validated VPNGateServer structs.
+func ParseVPNGateJSON(raw []byte) []VPNGateServer {
+	type jsonRow struct {
+		HostName       string `json:"HostName"`
+		IP             string `json:"IP"`
+		Score          any    `json:"Score"`
+		Ping           any    `json:"Ping"`
+		Speed          any    `json:"Speed"`
+		CountryLong    string `json:"CountryLong"`
+		CountryShort   string `json:"CountryShort"`
+		NumVpnSessions any    `json:"NumVpnSessions"`
+		Uptime         any    `json:"Uptime"`
+		TotalUsers     any    `json:"TotalUsers"`
+		TotalTraffic   any    `json:"TotalTraffic"`
+		Operator       string `json:"Operator"`
+		OVPNBase64     string `json:"OpenVPN_ConfigData_Base64"`
+	}
+	var rows []jsonRow
+	if err := common.Unmarshal(raw, &rows); err != nil || len(rows) == 0 {
+		var wrapper struct {
+			Data    []jsonRow `json:"data"`
+			Servers []jsonRow `json:"servers"`
+		}
+		if err2 := common.Unmarshal(raw, &wrapper); err2 == nil {
+			if len(wrapper.Data) > 0 {
+				rows = wrapper.Data
+			} else {
+				rows = wrapper.Servers
+			}
+		}
+	}
+	toInt64 := func(v any) int64 {
+		switch x := v.(type) {
+		case float64:
+			return int64(x)
+		case int64:
+			return x
+		case int:
+			return int64(x)
+		case string:
+			n, _ := strconv.ParseInt(strings.TrimSpace(x), 10, 64)
+			return n
+		}
+		return 0
+	}
+	servers := make([]VPNGateServer, 0, len(rows))
+	seenIP := map[string]bool{}
+	for _, row := range rows {
+		ip := strings.TrimSpace(row.IP)
+		if net.ParseIP(ip) == nil || seenIP[ip] {
+			continue
+		}
+		ovpnB64 := strings.TrimSpace(row.OVPNBase64)
+		if ovpnB64 == "" {
+			continue
+		}
+		ovpnBytes, err := base64.StdEncoding.DecodeString(ovpnB64)
+		if err != nil {
+			ovpnBytes, err = base64.RawStdEncoding.DecodeString(ovpnB64)
+			if err != nil {
+				continue
+			}
+		}
+		ovpnText := string(ovpnBytes)
+		if !strings.Contains(ovpnText, "remote ") {
+			continue
+		}
+		sessions := int(toInt64(row.NumVpnSessions))
+		if sessions < 0 {
+			sessions = 0
+		}
+		seenIP[ip] = true
+		servers = append(servers, VPNGateServer{
+			HostName:       strings.TrimSpace(row.HostName),
+			IP:             ip,
+			Score:          toInt64(row.Score),
+			Ping:           int(toInt64(row.Ping)),
+			Speed:          toInt64(row.Speed),
+			CountryLong:    strings.TrimSpace(row.CountryLong),
+			CountryShort:   strings.TrimSpace(row.CountryShort),
+			NumVpnSessions: sessions,
+			Uptime:         toInt64(row.Uptime),
+			TotalUsers:     toInt64(row.TotalUsers),
+			TotalTraffic:   toInt64(row.TotalTraffic),
+			Operator:       strings.TrimSpace(row.Operator),
+			OVPNConfig:     ovpnText,
+		})
+	}
+	return servers
+}
+
 func fetchVPNGateServersFromAPI(ctx context.Context) ([]VPNGateServer, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, vpngateFeedURL, nil)
-	if err != nil {
-		return nil, err
+	urls := make([]string, 0, 5)
+	if custom := strings.TrimSpace(os.Getenv("VPNGATE_FEED_URL")); custom != "" {
+		urls = append(urls, custom)
 	}
-	req.Header.Set("User-Agent", "new-api-vpngate-pool/1.0")
-	client := &http.Client{Timeout: 25 * time.Second}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
+	urls = append(urls,
+		vpngateFeedURL,
+		vpngateFeedHTTPSURL,
+		vpngateFeedMirrorCSVURL,
+		vpngateFeedMirrorJSONURL,
+	)
+
+	var errs []string
+	for _, feedURL := range urls {
+		reqCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
+		req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, feedURL, nil)
+		if err != nil {
+			cancel()
+			errs = append(errs, fmt.Sprintf("%s: %v", feedURL, err))
+			continue
+		}
+		req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; VPNGateClient/1.0)")
+		req.Header.Set("Accept", "*/*")
+		client := &http.Client{Timeout: 12 * time.Second}
+		resp, err := client.Do(req)
+		if err != nil {
+			cancel()
+			errs = append(errs, fmt.Sprintf("%s: %v", feedURL, err))
+			continue
+		}
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, 20<<20))
+		_ = resp.Body.Close()
+		cancel()
+		if readErr != nil || resp.StatusCode != http.StatusOK {
+			errs = append(errs, fmt.Sprintf("%s: HTTP %d", feedURL, resp.StatusCode))
+			continue
+		}
+		trimmed := bytes.TrimSpace(body)
+		var servers []VPNGateServer
+		if len(trimmed) > 0 && (trimmed[0] == '[' || trimmed[0] == '{') {
+			servers = ParseVPNGateJSON(trimmed)
+		} else {
+			servers = ParseVPNGateCSV(body)
+		}
+		if len(servers) > 0 {
+			return servers, nil
+		}
+		errs = append(errs, fmt.Sprintf("%s: 0 valid servers", feedURL))
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("vpngate feed returned HTTP %d", resp.StatusCode)
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 20<<20))
-	if err != nil {
-		return nil, err
-	}
-	servers := ParseVPNGateCSV(body)
-	if len(servers) == 0 {
-		return nil, errors.New("vpngate feed returned zero valid OpenVPN servers")
-	}
-	return servers, nil
+	return nil, fmt.Errorf("all vpngate feed sources failed (%s)", strings.Join(errs, "; "))
 }
 
 // SelectVPNGateCandidates prioritizes servers with NumVpnSessions <= 5.
@@ -441,7 +562,14 @@ func (m *VPNGateManager) Start(channelID int) {
 		m.activeChannels[channelID] = true
 	}
 	if m.running {
+		needsImmediateRefresh := len(m.servers) == 0
 		m.mu.Unlock()
+		if needsImmediateRefresh {
+			go func() {
+				_ = m.RefreshServerList(context.Background())
+				m.EnsureWarmSlots()
+			}()
+		}
 		return
 	}
 	m.running = true
@@ -746,6 +874,7 @@ func (m *VPNGateManager) RunHealthWatchdog(ctx context.Context) {
 	m.mu.Lock()
 	prober := m.prober
 	maxLatency := m.maxLatencyMs
+	noServers := len(m.servers) == 0
 	snapshot := make([]*vpngateTunnelSlot, 0, len(m.slots))
 	hasMissingOrErrored := len(m.slots) < m.targetSlots
 	for _, s := range m.slots {
@@ -758,6 +887,13 @@ func (m *VPNGateManager) RunHealthWatchdog(ctx context.Context) {
 		}
 	}
 	m.mu.Unlock()
+
+	// If initial feed fetch failed (0 candidates), retry immediately on each watchdog tick
+	// instead of leaving the pool stuck at 0 / 24 (0 candidates) for 10 minutes.
+	if noServers {
+		_ = m.RefreshServerList(ctx)
+		hasMissingOrErrored = true
+	}
 
 	if hasMissingOrErrored {
 		m.EnsureWarmSlots()

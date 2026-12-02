@@ -172,9 +172,11 @@ func GetStatus(c *gin.Context) {
 		"byog_enabled":                 model.IsByogGloballyEnabled(),
 
 		// 模块管理配置
-		"HeaderNavModules":    common.OptionMap["HeaderNavModules"],
-		"SidebarModulesAdmin": common.OptionMap["SidebarModulesAdmin"],
-		"CustomNavItems":      common.OptionMap["CustomNavItems"],
+		"HeaderNavModules":      common.OptionMap["HeaderNavModules"],
+		"SidebarModulesAdmin":   common.OptionMap["SidebarModulesAdmin"],
+		"SidebarModuleTags":     common.OptionMap["SidebarModuleTags"],
+		"SidebarModuleTagColor": common.OptionMap["SidebarModuleTagColor"],
+		"CustomNavItems":        common.OptionMap["CustomNavItems"],
 
 		"oidc_enabled":                system_setting.GetOIDCSettings().Enabled,
 		"oidc_client_id":              system_setting.GetOIDCSettings().ClientId,
@@ -416,6 +418,7 @@ func SendEmailVerification(c *gin.Context) {
 		if !allowed {
 			c.JSON(http.StatusOK, gin.H{
 				"success": false,
+				"code":    "EMAIL_DOMAIN_WHITELIST",
 				"message": "The administrator has enabled the email domain name whitelist, and your email address is not allowed due to special symbols or it's not in the whitelist.",
 			})
 			return
@@ -426,7 +429,8 @@ func SendEmailVerification(c *gin.Context) {
 		if containsSpecialSymbols {
 			c.JSON(http.StatusOK, gin.H{
 				"success": false,
-				"message": "管理员已启用邮箱地址别名限制，您的邮箱地址由于包含特殊符号而被拒绝。",
+				"code":    "EMAIL_ALIAS_RESTRICTED",
+				"message": "The administrator has enabled email alias restriction, and your email address was rejected because it contains special symbols.",
 			})
 			return
 		}

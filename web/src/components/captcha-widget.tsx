@@ -100,6 +100,8 @@ export function RecaptchaWidget({
 }: ThirdPartyCaptchaProps) {
   const ref = useRef<HTMLDivElement | null>(null)
   const widgetIdRef = useRef<number | null>(null)
+  const callbacksRef = useRef({ onVerify, onExpire, onError })
+  callbacksRef.current = { onVerify, onExpire, onError }
 
   useCaptchaScript(
     'google-recaptcha',
@@ -115,14 +117,14 @@ export function RecaptchaWidget({
         try {
           widgetIdRef.current = window.grecaptcha.render(ref.current, {
             sitekey: siteKey,
-            callback: (token: string) => onVerify(token),
-            'expired-callback': () => onExpire?.(),
-            'error-callback': () => onError?.(),
+            callback: (token: string) => callbacksRef.current.onVerify(token),
+            'expired-callback': () => callbacksRef.current.onExpire?.(),
+            'error-callback': () => callbacksRef.current.onError?.(),
           })
         } catch (e) {
           // If already rendered, do not trigger error
           if (!ref.current?.hasChildNodes()) {
-            onError?.()
+            callbacksRef.current.onError?.()
           }
         }
       }
@@ -132,8 +134,8 @@ export function RecaptchaWidget({
         doRender()
       }
     },
-    onError,
-    [siteKey, onVerify, onExpire, onError]
+    () => callbacksRef.current.onError?.(),
+    [siteKey]
   )
 
   useEffect(() => {
@@ -153,6 +155,8 @@ export function HCaptchaWidget({
 }: ThirdPartyCaptchaProps) {
   const ref = useRef<HTMLDivElement | null>(null)
   const widgetIdRef = useRef<number | null>(null)
+  const callbacksRef = useRef({ onVerify, onExpire, onError })
+  callbacksRef.current = { onVerify, onExpire, onError }
 
   useCaptchaScript(
     'hcaptcha-script',
@@ -164,18 +168,18 @@ export function HCaptchaWidget({
       try {
         widgetIdRef.current = window.hcaptcha.render(ref.current, {
           sitekey: siteKey,
-          callback: (token: string) => onVerify(token),
-          'expired-callback': () => onExpire?.(),
-          'error-callback': () => onError?.(),
+          callback: (token: string) => callbacksRef.current.onVerify(token),
+          'expired-callback': () => callbacksRef.current.onExpire?.(),
+          'error-callback': () => callbacksRef.current.onError?.(),
         })
       } catch {
         if (!ref.current?.hasChildNodes()) {
-          onError?.()
+          callbacksRef.current.onError?.()
         }
       }
     },
-    onError,
-    [siteKey, onVerify, onExpire, onError]
+    () => callbacksRef.current.onError?.(),
+    [siteKey]
   )
 
   useEffect(() => {
@@ -201,6 +205,8 @@ export function AltchaWidget({
   const containerRef = useRef<HTMLDivElement | null>(null)
   const [attempt, setAttempt] = useState(0)
   const [failed, setFailed] = useState(false)
+  const callbacksRef = useRef({ onVerify, onExpire, onError })
+  callbacksRef.current = { onVerify, onExpire, onError }
 
   useEffect(() => {
     const container = containerRef.current
@@ -229,22 +235,22 @@ export function AltchaWidget({
         const fromInput = widget.querySelector('input')?.value ?? ''
         const payload = detail.payload || fromInput
         if (payload) {
-          onVerify(payload)
+          callbacksRef.current.onVerify(payload)
         } else {
           setFailed(true)
-          onError?.()
+          callbacksRef.current.onError?.()
         }
         return
       }
       if (detail?.state === 'expired') {
-        onExpire?.()
+        callbacksRef.current.onExpire?.()
         return
       }
       if (detail?.state === 'error') {
         // The widget could not fetch or solve the challenge (offline, blocked
         // CDN, server error). Show a retry instead of an empty box.
         setFailed(true)
-        onError?.()
+        callbacksRef.current.onError?.()
       }
     }
 
@@ -255,7 +261,7 @@ export function AltchaWidget({
       widget.removeEventListener('statechange', handleStateChange)
       widget.remove()
     }
-  }, [attempt, i18n.language, onVerify, onExpire, onError])
+  }, [attempt, i18n.language])
 
   return (
     <div className='space-y-2'>
@@ -360,6 +366,8 @@ export function MTCaptchaWidget({
   const { t } = useTranslation()
   const ref = useRef<HTMLDivElement | null>(null)
   const [rendered, setRendered] = useState(false)
+  const callbacksRef = useRef({ onVerify, onExpire, onError })
+  callbacksRef.current = { onVerify, onExpire, onError }
 
   useEffect(() => {
     const container = ref.current
@@ -376,7 +384,7 @@ export function MTCaptchaWidget({
     if (!siteKey) {
       // Without a site key the provider cannot render anything: report it so
       // the dialog can fall back instead of showing an empty box.
-      onError?.()
+      callbacksRef.current.onError?.()
       return
     }
 
@@ -391,13 +399,13 @@ export function MTCaptchaWidget({
       'verified-callback': (state: { verifiedToken?: string }) => {
         const token = state?.verifiedToken
         if (typeof token === 'string' && token) {
-          onVerify(token)
+          callbacksRef.current.onVerify(token)
         } else {
-          onError?.()
+          callbacksRef.current.onError?.()
         }
       },
-      'verifyexpired-callback': () => onExpire?.(),
-      'error-callback': () => onError?.(),
+      'verifyexpired-callback': () => callbacksRef.current.onExpire?.(),
+      'error-callback': () => callbacksRef.current.onError?.(),
     }
 
     let sourceIndex = 0
@@ -419,11 +427,6 @@ export function MTCaptchaWidget({
       document.head.appendChild(script)
     }
 
-    // Late loads were the complaint: the client arrived after the reader had
-    // already given up on the empty box. The watchdog draws the widget as soon
-    // as the client is there, moves on to the mirror host when the first one
-    // does not answer, and finally reports the failure so the dialog can fall
-    // back to the next provider.
     const watchdog = window.setInterval(() => {
       if (disposed) return
       if (isDrawn()) {
@@ -432,8 +435,6 @@ export function MTCaptchaWidget({
         return
       }
       if (mtcaptchaLoaded()) {
-        // The client is here but the render queue was drained before this
-        // widget existed: render it explicitly.
         try {
           globalWindow.mtcaptcha?.render?.({ target: widgetId, sitekey: siteKey })
         } catch {
@@ -441,7 +442,7 @@ export function MTCaptchaWidget({
         }
         if (Date.now() - startedAt > 20000) {
           window.clearInterval(watchdog)
-          onError?.()
+          callbacksRef.current.onError?.()
         }
         return
       }
@@ -457,12 +458,10 @@ export function MTCaptchaWidget({
         return
       }
       window.clearInterval(watchdog)
-      onError?.()
+      callbacksRef.current.onError?.()
     }, 500)
 
     if (mtcaptchaLoaded()) {
-      // The script was preloaded before the dialog opened: render at once so
-      // the reader sees the challenge without waiting for a queue drain.
       try {
         globalWindow.mtcaptcha?.render?.({ target: widgetId, sitekey: siteKey })
       } catch {
@@ -471,15 +470,13 @@ export function MTCaptchaWidget({
     } else if (!document.querySelector('#mtcaptcha-client')) {
       loadSource(0)
     }
-    // A script tag from an earlier mount (or from the preload) is still in
-    // flight: the watchdog takes over from here.
 
     return () => {
       disposed = true
       window.clearInterval(watchdog)
       container.innerHTML = ''
     }
-  }, [siteKey, onVerify, onExpire, onError])
+  }, [siteKey])
 
   return (
     <div className='w-full space-y-2'>

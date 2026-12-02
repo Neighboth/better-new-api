@@ -15,45 +15,117 @@ import (
 )
 
 type siteStatsCacheEntry struct {
-	payload   gin.H
-	expiresAt time.Time
+	payload      gin.H
+	freshUntil   time.Time
+	staleUntil   time.Time
+	revalidating bool
+}
+
+type siteStatsFlightCall struct {
+	done    chan struct{}
+	payload gin.H
+	err     error
 }
 
 var (
-	siteStatsCacheMu sync.RWMutex
-	siteStatsCache   = map[string]siteStatsCacheEntry{}
+	siteStatsCacheMu   sync.RWMutex
+	siteStatsCache     = map[string]*siteStatsCacheEntry{}
+	siteStatsFlightMu  sync.Mutex
+	siteStatsInFlights = map[string]*siteStatsFlightCall{}
 )
 
-const siteStatsCacheTTL = 5 * time.Minute
+const (
+	siteStatsFreshTTL = 15 * time.Second
+	siteStatsStaleTTL = 3 * time.Minute
+)
 
-func getCachedSiteStats(key string) (gin.H, bool) {
+func getCachedSiteStats(key string) (payload gin.H, hit bool, needsRefresh bool) {
+	now := time.Now()
 	siteStatsCacheMu.RLock()
 	entry, ok := siteStatsCache[key]
-	siteStatsCacheMu.RUnlock()
-	if !ok || time.Now().After(entry.expiresAt) {
-		return nil, false
+	if !ok || now.After(entry.staleUntil) {
+		siteStatsCacheMu.RUnlock()
+		return nil, false, false
 	}
-	return entry.payload, true
+	payload = entry.payload
+	stale := now.After(entry.freshUntil) && !entry.revalidating
+	siteStatsCacheMu.RUnlock()
+	if stale {
+		siteStatsCacheMu.Lock()
+		if e, exists := siteStatsCache[key]; exists && !e.revalidating && now.After(e.freshUntil) {
+			e.revalidating = true
+			needsRefresh = true
+		}
+		siteStatsCacheMu.Unlock()
+	}
+	return payload, true, needsRefresh
 }
 
 func setCachedSiteStats(key string, payload gin.H) {
+	now := time.Now()
 	siteStatsCacheMu.Lock()
 	if len(siteStatsCache) >= 64 {
-		now := time.Now()
 		for k, v := range siteStatsCache {
-			if now.After(v.expiresAt) {
+			if now.After(v.staleUntil) {
 				delete(siteStatsCache, k)
 			}
 		}
 		if len(siteStatsCache) >= 64 {
-			siteStatsCache = map[string]siteStatsCacheEntry{}
+			siteStatsCache = map[string]*siteStatsCacheEntry{}
 		}
 	}
-	siteStatsCache[key] = siteStatsCacheEntry{
-		payload:   payload,
-		expiresAt: time.Now().Add(siteStatsCacheTTL),
+	siteStatsCache[key] = &siteStatsCacheEntry{
+		payload:    payload,
+		freshUntil: now.Add(siteStatsFreshTTL),
+		staleUntil: now.Add(siteStatsStaleTTL),
 	}
 	siteStatsCacheMu.Unlock()
+}
+
+func clearSiteStatsRevalidating(key string) {
+	siteStatsCacheMu.Lock()
+	if e, ok := siteStatsCache[key]; ok {
+		e.revalidating = false
+	}
+	siteStatsCacheMu.Unlock()
+}
+
+func doSiteStatsSingleflight(key string, fn func() (gin.H, error)) (gin.H, error) {
+	siteStatsFlightMu.Lock()
+	if existing, ok := siteStatsInFlights[key]; ok {
+		siteStatsFlightMu.Unlock()
+		<-existing.done
+		return existing.payload, existing.err
+	}
+	call := &siteStatsFlightCall{done: make(chan struct{})}
+	siteStatsInFlights[key] = call
+	siteStatsFlightMu.Unlock()
+
+	call.payload, call.err = fn()
+	if call.err == nil && call.payload != nil {
+		setCachedSiteStats(key, call.payload)
+	} else {
+		clearSiteStatsRevalidating(key)
+	}
+	close(call.done)
+
+	siteStatsFlightMu.Lock()
+	delete(siteStatsInFlights, key)
+	siteStatsFlightMu.Unlock()
+
+	return call.payload, call.err
+}
+
+func cloneSiteStatsWithLiveOnline(cached gin.H) gin.H {
+	out := make(gin.H, len(cached))
+	for k, v := range cached {
+		out[k] = v
+	}
+	if cachedCounters, ok := cached["counters"].(model.SiteStatsGlobalCounters); ok {
+		cachedCounters.ActiveOnlineUsers = service.CountActiveOnlineUsers()
+		out["counters"] = cachedCounters
+	}
+	return out
 }
 
 // The site wide statistics of the administration.
@@ -310,32 +382,56 @@ func GetSiteStatistics(c *gin.Context) {
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
 	bypassCache := strings.EqualFold(strings.TrimSpace(c.Query("refresh")), "true")
 
-	// Key presets by preset name (not exact unix second) so repeat visits hit cache cleanly.
+	// Key presets by DB instance + preset name (not exact unix second) so repeat visits hit cache cleanly
+	// without leaking cached payloads across isolated test databases.
 	rangeCacheKey := preset
 	if explicitStart > 0 && explicitEnd > explicitStart {
 		rangeCacheKey = fmt.Sprintf("custom:%d:%d", explicitStart, explicitEnd)
 	}
-	cacheKey := fmt.Sprintf("%s|%s|%d|%s|%s|%s|%d|%s|%s|%s|%d",
-		rangeCacheKey, granularity, tzOffsetMin,
+	cacheKey := fmt.Sprintf("%p|%s|%s|%d|%s|%s|%s|%d|%s|%s|%s|%d",
+		model.LOG_DB, rangeCacheKey, granularity, tzOffsetMin,
 		c.Query("user_ids"), c.Query("exclude_user_ids"),
 		filter.ModelName, filter.ChannelId, filter.Group,
 		sortKey, order, limit,
 	)
+
+	compute := func() (gin.H, error) {
+		return computeSiteStatisticsPayload(preset, granularity, bucketSize, tzOffsetMin, tzSec, start, end, filter, sortKey, order, limit)
+	}
+
 	if !bypassCache {
-		if cached, ok := getCachedSiteStats(cacheKey); ok {
-			out := make(gin.H, len(cached))
-			for k, v := range cached {
-				out[k] = v
+		if cached, ok, needsRefresh := getCachedSiteStats(cacheKey); ok {
+			if needsRefresh {
+				go func() {
+					_, _ = doSiteStatsSingleflight(cacheKey, compute)
+				}()
 			}
-			if cachedCounters, ok := cached["counters"].(model.SiteStatsGlobalCounters); ok {
-				cachedCounters.ActiveOnlineUsers = service.CountActiveOnlineUsers()
-				out["counters"] = cachedCounters
-			}
-			common.ApiSuccess(c, out)
+			common.ApiSuccess(c, cloneSiteStatsWithLiveOnline(cached))
 			return
 		}
 	}
 
+	payload, err := doSiteStatsSingleflight(cacheKey, compute)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, cloneSiteStatsWithLiveOnline(payload))
+}
+
+func computeSiteStatisticsPayload(
+	preset string,
+	granularity string,
+	bucketSize int64,
+	tzOffsetMin int,
+	tzSec int64,
+	start int64,
+	end int64,
+	filter model.SiteStatsFilter,
+	sortKey string,
+	order string,
+	limit int,
+) (gin.H, error) {
 	var (
 		seriesRows       []model.SiteStatsBucket
 		seriesPairs      []model.SiteStatsDayUser
@@ -366,7 +462,9 @@ func GetSiteStatistics(c *gin.Context) {
 		errorDiv = 86400
 	}
 
-	sem := make(chan struct{}, 6)
+	// Execute SQL GROUP BY aggregations directly inside the database with bounded
+	// concurrency (4 workers) so Go never streams millions of raw log rows into RAM.
+	sem := make(chan struct{}, 4)
 	var wg sync.WaitGroup
 	run := func(fn func()) {
 		wg.Add(1)
@@ -387,59 +485,33 @@ func GetSiteStatistics(c *gin.Context) {
 	run(func() { globalCounters, _ = model.GetSiteStatsGlobalCounters() })
 	run(func() { byogOnlineCount, _ = model.CountSiteStatsByogOnlineNodes(time.Now().Unix() - 180) })
 
-	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
-		run(func() {
-			if granularity == "hour" || granularity == "day" {
-				seriesRows, seriesErr = model.GetSiteStatsSeries(filter, bucketSize)
-			} else {
-				seriesPairs, seriesErr = model.GetSiteStatsDayUserPairs(filter)
-			}
-		})
-		run(func() { errorRows, _ = model.GetSiteStatsErrorSeries(filter, errorDiv) })
-		run(func() { hourRows, _ = model.GetSiteStatsHourOfDay(filter) })
-		if granularity != "day" {
-			run(func() { dayRows, _ = model.GetSiteStatsDayCounts(filter) })
+	// Log DB SQL GROUP BY aggregations (cross-DB compatible: SQLite, MySQL, PostgreSQL, ClickHouse)
+	run(func() {
+		if granularity == "hour" || granularity == "day" {
+			seriesRows, seriesErr = model.GetSiteStatsSeries(filter, bucketSize)
+		} else {
+			seriesPairs, seriesErr = model.GetSiteStatsDayUserPairs(filter)
 		}
-		run(func() { topUsers, _ = model.GetSiteStatsTopUsers(filter, sortKey, order, limit) })
-		run(func() { topModels, _ = model.GetSiteStatsTopModels(filter, sortKey, order, limit) })
-		run(func() { topChannels, _ = model.GetSiteStatsTopChannels(filter, sortKey, order, limit) })
-		run(func() { topClients, _ = model.GetSiteStatsTopClients(filter, sortKey, order, limit) })
-		run(func() { topTokens, _ = model.GetSiteStatsTopTokens(filter, sortKey, order, limit) })
-		run(func() { topGroups, _ = model.GetSiteStatsTopGroups(filter, sortKey, order, limit) })
-		run(func() { topIps, _ = model.GetSiteStatsTopIps(filter, limit) })
-		run(func() { logTypes, _ = model.GetSiteStatsLogTypeCounts(filter) })
-		run(func() { summaryRow, _ = model.GetSiteStatsSummary(filter) })
-	} else {
-		// Single-pass sequential scan over logs (replaces 12 full-table scans & GROUP BY sorts)
-		run(func() {
-			sp, err := model.AggregateSiteStatsSinglePass(filter, granularity, bucketSize, errorDiv, sortKey, order, limit)
-			if err != nil {
-				seriesErr = err
-				return
-			}
-			seriesRows = sp.Series
-			seriesPairs = sp.DayUserPairs
-			errorRows = sp.ErrorRows
-			hourRows = sp.HourRows
-			dayRows = sp.DayRows
-			logTypes = sp.LogTypes
-			sumCopy := sp.Summary
-			summaryRow = &sumCopy
-			topUsers = sp.TopUsers
-			topModels = sp.TopModels
-			topChannels = sp.TopChannels
-			topClients = sp.TopClients
-			topTokens = sp.TopTokens
-			topGroups = sp.TopGroups
-			topIps = sp.TopIps
-		})
+	})
+	run(func() { errorRows, _ = model.GetSiteStatsErrorSeries(filter, errorDiv) })
+	run(func() { hourRows, _ = model.GetSiteStatsHourOfDay(filter) })
+	if granularity != "day" {
+		run(func() { dayRows, _ = model.GetSiteStatsDayCounts(filter) })
 	}
+	run(func() { topUsers, _ = model.GetSiteStatsTopUsers(filter, sortKey, order, limit) })
+	run(func() { topModels, _ = model.GetSiteStatsTopModels(filter, sortKey, order, limit) })
+	run(func() { topChannels, _ = model.GetSiteStatsTopChannels(filter, sortKey, order, limit) })
+	run(func() { topClients, _ = model.GetSiteStatsTopClients(filter, sortKey, order, limit) })
+	run(func() { topTokens, _ = model.GetSiteStatsTopTokens(filter, sortKey, order, limit) })
+	run(func() { topGroups, _ = model.GetSiteStatsTopGroups(filter, sortKey, order, limit) })
+	run(func() { topIps, _ = model.GetSiteStatsTopIps(filter, limit) })
+	run(func() { logTypes, _ = model.GetSiteStatsLogTypeCounts(filter) })
+	run(func() { summaryRow, _ = model.GetSiteStatsSummary(filter) })
 
 	wg.Wait()
 
 	if seriesErr != nil {
-		common.ApiError(c, seriesErr)
-		return
+		return nil, seriesErr
 	}
 
 	seriesMap := make(map[int64]*siteStatsSeriesPoint)
@@ -699,8 +771,7 @@ func GetSiteStatistics(c *gin.Context) {
 		"distributions": distributions,
 		"rankings":      rankings,
 	}
-	setCachedSiteStats(cacheKey, payload)
-	common.ApiSuccess(c, payload)
+	return payload, nil
 }
 
 // GetActiveOnlineUsers returns a paginated list of currently online accounts

@@ -6,6 +6,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/i18n"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service/authz"
 
@@ -85,6 +86,8 @@ func GetUserDetail(c *gin.Context) {
 		warningsTotal = 0
 	}
 
+	rateLimitStatus := middleware.GetUserRateLimitStatus(user.Id, user.Group)
+
 	common.ApiSuccess(c, gin.H{
 		"user":                  user,
 		"recent_logs":           recentLogs,
@@ -98,6 +101,7 @@ func GetUserDetail(c *gin.Context) {
 		"fine_tuning_jobs":      ftJobs,
 		"warnings":              warnings,
 		"warnings_total":        warningsTotal,
+		"rate_limit":            rateLimitStatus,
 		"server_time":           now,
 	})
 }

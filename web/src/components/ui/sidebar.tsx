@@ -297,7 +297,11 @@ function SidebarTrigger({
       }}
       {...props}
     >
-      <HugeiconsIcon icon={SidebarLeftIcon} strokeWidth={2} />
+      <HugeiconsIcon
+        icon={SidebarLeftIcon}
+        className='size-[18px]'
+        strokeWidth={1.75}
+      />
       <span className='sr-only'>Toggle Sidebar</span>
     </Button>
   )

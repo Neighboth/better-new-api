@@ -89,6 +89,7 @@ from pathlib import Path
 os.environ["TQDM_DISABLE"] = "1"
 os.environ["HF_HUB_DISABLE_PROGRESS_BARS"] = "1"
 os.environ["TOKENIZERS_PARALLELISM"] = "false"
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 
 JOB_ID = %s
 FINE_TUNED_MODEL = %s
@@ -875,6 +876,21 @@ def train_text_or_vision(dataset_path, base_model_ref, resume_state=None):
                     model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
                 except Exception:
                     pass
+        elif use_cuda:
+            # Always enable gradient checkpointing for LoRA/SFT/DPO on CUDA GPUs
+            # (essential on 16GB T4/L4 GPUs to avoid storing all transformer activations in VRAM).
+            try:
+                model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+            except Exception:
+                try:
+                    model.gradient_checkpointing_enable()
+                except Exception:
+                    pass
+            if hasattr(model, "enable_input_require_grads"):
+                try:
+                    model.enable_input_require_grads()
+                except Exception:
+                    pass
         if resumed_model_dir and (resumed_model_dir / "adapter_config.json").exists():
             log("resume", "Re-attaching saved PEFT adapter weights from checkpoint...", progress=26)
             model = PeftModel.from_pretrained(model, str(resumed_model_dir), is_trainable=True)
@@ -897,6 +913,11 @@ def train_text_or_vision(dataset_path, base_model_ref, resume_state=None):
                 target_modules=target_modules,
             )
             model = get_peft_model(model, lora_cfg)
+        if use_cuda and hasattr(model, "enable_input_require_grads"):
+            try:
+                model.enable_input_require_grads()
+            except Exception:
+                pass
         trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
         total_p = sum(p.numel() for p in model.parameters())
         log("model", f"PEFT {METHOD.upper()} adapter ready: trainable={trainable:,} / {total_p:,} ({100.0 * trainable / max(1, total_p):.2f}%%)", progress=28)
@@ -951,8 +972,29 @@ def train_text_or_vision(dataset_path, base_model_ref, resume_state=None):
             "labels": torch.tensor(label_rows, dtype=torch.long),
         }
 
-    batch_size = 4 if use_cuda else 1
-    grad_accum = 4 if len(samples) >= 16 else 1
+    total_vram_gb = 0.0
+    if use_cuda:
+        try:
+            total_vram_gb = torch.cuda.get_device_properties(0).total_memory / (1024.0 ** 3)
+        except Exception:
+            total_vram_gb = 16.0
+    vocab_size = int(getattr(model.config, "vocab_size", 0) or getattr(getattr(model.config, "text_config", None), "vocab_size", 0) or 0)
+    if use_cuda:
+        # Large-vocabulary models (e.g. Qwen2.5 151k vocab) allocate batch_size * seq_len * vocab_size * 4 bytes
+        # for FP32 cross-entropy logits (~1.16 GiB at batch_size=4, seq_len=512). Scale micro-batch to VRAM.
+        if total_vram_gb <= 18.0 or (total_vram_gb <= 26.0 and vocab_size >= 100000):
+            batch_size = 1
+            grad_accum = 16 if len(samples) >= 16 else max(1, len(samples))
+        elif total_vram_gb <= 28.0:
+            batch_size = 2
+            grad_accum = 8 if len(samples) >= 16 else max(1, len(samples) // 2)
+        else:
+            batch_size = 4
+            grad_accum = 4 if len(samples) >= 16 else 1
+        log("env", f"Memory plan: vram={total_vram_gb:.1f}GiB vocab={vocab_size} batch_size={batch_size} grad_accum={grad_accum} max_len={max_len}")
+    else:
+        batch_size = 1
+        grad_accum = 4 if len(samples) >= 16 else 1
     gen = torch.Generator()
     gen.manual_seed(42)
     loader = DataLoader(
@@ -1016,7 +1058,25 @@ def train_text_or_vision(dataset_path, base_model_ref, resume_state=None):
             scheduler.last_epoch = resumed_global_step
 
     model.train()
+    if use_cuda:
+        torch.cuda.empty_cache()
     last_ckpt_time = time.time()
+
+    def _forward_backward_micro(sub_batch, scale_div):
+        if use_fp16_amp or use_bf16_amp:
+            with torch.amp.autocast("cuda", dtype=dtype):
+                sub_out = model(**sub_batch)
+                sub_loss = sub_out.loss / scale_div
+        else:
+            sub_out = model(**sub_batch)
+            sub_loss = sub_out.loss / scale_div
+        if use_fp16_amp:
+            scaler.scale(sub_loss).backward()
+        else:
+            sub_loss.backward()
+        val = float(sub_out.loss.detach().cpu().item())
+        del sub_out, sub_loss
+        return val
 
     for ep in range(resumed_completed_epoch + 1, EPOCHS + 1):
         ep_loss_sum = 0.0
@@ -1031,19 +1091,31 @@ def train_text_or_vision(dataset_path, base_model_ref, resume_state=None):
         for b_idx, batch in enumerate(loader, start=1):
             if b_idx <= skip_batches:
                 continue
-            batch = {k: v.to(device, non_blocking=True) for k, v in batch.items()}
-            if use_fp16_amp or use_bf16_amp:
-                with torch.amp.autocast("cuda", dtype=dtype):
-                    out = model(**batch)
-                    loss = out.loss / grad_accum
-            else:
-                out = model(**batch)
-                loss = out.loss / grad_accum
-            if use_fp16_amp:
-                scaler.scale(loss).backward()
-            else:
-                loss.backward()
-            raw_loss = float(out.loss.detach().cpu().item())
+            batch_dev = {k: v.to(device, non_blocking=True) for k, v in batch.items()}
+            try:
+                raw_loss = _forward_backward_micro(batch_dev, grad_accum)
+            except torch.cuda.OutOfMemoryError:
+                del batch_dev
+                gc.collect()
+                torch.cuda.empty_cache()
+                bsz = int(batch["input_ids"].shape[0])
+                seq_cur = int(batch["input_ids"].shape[1])
+                if bsz > 1:
+                    log("env", f"CUDA OOM on batch_size={bsz}; retrying as single-sample micro-batches")
+                    losses = []
+                    for s_i in range(bsz):
+                        mb = {k: v[s_i:s_i+1].to(device, non_blocking=True) for k, v in batch.items()}
+                        losses.append(_forward_backward_micro(mb, grad_accum * bsz))
+                        del mb
+                    raw_loss = sum(losses) / max(1, len(losses))
+                elif seq_cur > 256:
+                    trimmed_len = max(128, seq_cur // 2)
+                    log("env", f"CUDA OOM at seq_len={seq_cur}; retrying truncated to {trimmed_len} tokens")
+                    mb = {k: v[:, :trimmed_len].to(device, non_blocking=True) for k, v in batch.items()}
+                    raw_loss = _forward_backward_micro(mb, grad_accum)
+                    del mb
+                else:
+                    raise
             last_loss = raw_loss
             ep_loss_sum += raw_loss
             ep_batches += 1

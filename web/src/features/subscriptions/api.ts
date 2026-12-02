@@ -160,6 +160,45 @@ export async function paySubscriptionWaffoPancake(
   return res.data
 }
 
+export async function paySubscriptionWaffo(
+  data: SubscriptionPayRequest & {
+    pay_method_index?: number
+    pay_method_type?: string
+    pay_method_name?: string
+  }
+): Promise<SubscriptionPayResponse> {
+  const res = await api.post('/api/subscription/waffo/pay', data)
+  return res.data
+}
+
+export async function paySubscriptionShopier(
+  data: SubscriptionPayRequest
+): Promise<SubscriptionPayResponse & { url?: string }> {
+  const res = await api.post('/api/subscription/shopier/pay', data)
+  return res.data
+}
+
+export async function paySubscriptionPayTR(
+  data: SubscriptionPayRequest
+): Promise<SubscriptionPayResponse & { url?: string }> {
+  const res = await api.post('/api/subscription/paytr/pay', data)
+  return res.data
+}
+
+export async function paySubscriptionPayPal(
+  data: SubscriptionPayRequest
+): Promise<SubscriptionPayResponse & { url?: string }> {
+  const res = await api.post('/api/subscription/paypal/pay', data)
+  return res.data
+}
+
+export async function paySubscriptionIyzico(
+  data: SubscriptionPayRequest
+): Promise<SubscriptionPayResponse & { url?: string }> {
+  const res = await api.post('/api/subscription/iyzico/pay', data)
+  return res.data
+}
+
 export async function paySubscriptionBalance(
   data: SubscriptionPayRequest
 ): Promise<SubscriptionPayResponse> {

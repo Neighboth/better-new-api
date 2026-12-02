@@ -26,7 +26,7 @@ import { IconBadge } from '@/components/ui/icon-badge'
 import { Progress } from '@/components/ui/progress'
 import { api } from '@/lib/api'
 
-interface RateLimitStatus {
+export interface RateLimitStatus {
   enabled: boolean
   group: string
   limit: number
@@ -54,11 +54,17 @@ function formatRemainingDuration(
   return `${secs}${t('s')}`
 }
 
-export function GroupRateLimitCard() {
+export function GroupRateLimitCard({
+  statusOverride,
+  syncedAtMs,
+}: {
+  statusOverride?: RateLimitStatus | null
+  syncedAtMs?: number
+} = {}) {
   const { t } = useTranslation()
   const [nowMs, setNowMs] = useState(() => Date.now())
 
-  const { data, dataUpdatedAt, refetch } = useQuery({
+  const { data: selfData, dataUpdatedAt, refetch } = useQuery({
     queryKey: ['user-rate-limit'],
     queryFn: async () => {
       const res = await api.get<{ success: boolean; data?: RateLimitStatus }>(
@@ -67,13 +73,18 @@ export function GroupRateLimitCard() {
       )
       return res.data?.data ?? null
     },
+    enabled: statusOverride === undefined,
     refetchInterval: 30 * 1000,
   })
+
+  const data = statusOverride !== undefined ? statusOverride : selfData
+  const anchorUpdatedAt =
+    statusOverride !== undefined ? (syncedAtMs ?? Date.now()) : dataUpdatedAt
 
   // Anchor countdown to server-computed reset_in_seconds to eliminate client-server clock skew
   const targetMs =
     data && typeof data.reset_in_seconds === 'number' && data.reset_in_seconds > 0
-      ? dataUpdatedAt + data.reset_in_seconds * 1000
+      ? anchorUpdatedAt + data.reset_in_seconds * 1000
       : data?.reset_at
         ? data.reset_at * 1000
         : 0
@@ -89,11 +100,13 @@ export function GroupRateLimitCard() {
       setNowMs(current)
       if (current >= targetMs) {
         window.clearInterval(id)
-        void refetch()
+        if (statusOverride === undefined) {
+          void refetch()
+        }
       }
     }, 1000)
     return () => window.clearInterval(id)
-  }, [targetMs, refetch])
+  }, [targetMs, refetch, statusOverride])
 
   if (!data || !data.enabled || data.limit <= 0) {
     return null
@@ -117,10 +130,10 @@ export function GroupRateLimitCard() {
       <div className='space-y-3 p-4 sm:p-5'>
         <div className='flex flex-wrap items-baseline justify-between gap-2'>
           <div className='text-sm font-semibold tabular-nums'>
-            {data.remaining.toLocaleString()} / {data.limit.toLocaleString()}{' '}
-            <span className='text-muted-foreground font-normal'>
-              {t('remaining')}
-            </span>
+            {t('{{remaining}} / {{limit}} remaining', {
+              remaining: data.remaining.toLocaleString(),
+              limit: data.limit.toLocaleString(),
+            })}
           </div>
           <div className='text-muted-foreground flex items-center gap-1.5 text-xs tabular-nums'>
             <Clock className='h-3.5 w-3.5 shrink-0' />

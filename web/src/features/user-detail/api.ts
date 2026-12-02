@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import type { RateLimitStatus } from '@/components/group-rate-limit-card'
 import { api } from '@/lib/api'
 
 export interface UserDetailLog {
@@ -116,6 +117,7 @@ export interface UserDetailPayload {
     inviter_id?: number
     referral_quota?: number
     referral_display?: number
+    referral_used_display?: number
     requests_balance?: number
     tokens_balance?: number
     created_at?: number
@@ -149,6 +151,7 @@ export interface UserDetailPayload {
   fine_tuning_jobs?: UserDetailFineTuningJob[]
   warnings?: UserDetailWarning[]
   warnings_total?: number
+  rate_limit?: RateLimitStatus | null
   server_time: number
 }
 

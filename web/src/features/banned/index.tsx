@@ -190,14 +190,14 @@ export function BannedAccountPage() {
             </div>
 
             <div className='border-border/70 mt-6 space-y-4 border-t pt-5 text-sm'>
-              <div className='grid grid-cols-1 gap-2 text-[13px] sm:grid-cols-2'>
+              <div className='flex flex-col gap-2 text-[13px]'>
                 <div className='flex items-baseline gap-1.5'>
                   <span className='text-muted-foreground'>{t('Account')}:</span>
                   <span className='text-foreground font-mono font-medium'>
                     @{user?.username}
                   </span>
                 </div>
-                <div className='flex items-baseline gap-1.5 sm:justify-end'>
+                <div className='flex items-baseline gap-1.5'>
                   <span className='text-muted-foreground'>{t('Reviewed')}:</span>
                   <span className='text-foreground font-medium'>
                     {issuedAt > 0 ? formatTimestamp(issuedAt) : '-'}
@@ -213,17 +213,6 @@ export function BannedAccountPage() {
                   </span>
                 </div>
               )}
-
-              <div className='bg-muted/50 border-border/60 rounded-xl border px-4 py-3.5'>
-                <div className='text-muted-foreground text-[11px] font-semibold uppercase tracking-wider'>
-                  {t('Moderator Note')}
-                </div>
-                <p className='text-foreground mt-1.5 text-sm font-medium leading-relaxed whitespace-pre-wrap'>
-                  {t(
-                    'This decision was made after reviewing your account activity. If something does not look right, send us an appeal and we will take another look.'
-                  )}
-                </p>
-              </div>
 
               <div className='flex flex-wrap items-center justify-between gap-2 text-[13px]'>
                 <span className='text-muted-foreground'>

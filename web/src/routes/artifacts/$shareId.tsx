@@ -1,7 +1,7 @@
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
-import { ExternalLink, Loader2 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { ArrowLeft, ArrowRight, ExternalLink, Home, Loader2 } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
@@ -10,6 +10,7 @@ import { renderPublicPlaygroundArtifact } from '@/features/playground/api'
 import {
   buildArtifactPreviewHtml,
   buildServerRenderedArtifactHtml,
+  getArtifactDefaultPage,
   isServerRenderedArtifact,
 } from '@/features/playground/components/artifacts/artifact-preview-builder'
 
@@ -24,8 +25,14 @@ interface PublicArtifactPayload {
 function PublicArtifactPage() {
   const { shareId } = Route.useParams()
   const { t } = useTranslation()
+  const iframeRef = useRef<HTMLIFrameElement | null>(null)
   const [serverHtml, setServerHtml] = useState<string | null>(null)
   const [renderingServer, setRenderingServer] = useState(false)
+  const [navState, setNavState] = useState<{
+    history: string[]
+    index: number
+    hash: string
+  }>({ history: [], index: -1, hash: '' })
 
   const query = useQuery({
     queryKey: ['public-artifact', shareId],
@@ -48,6 +55,70 @@ function PublicArtifactPage() {
     retry: false,
   })
 
+  const files = query.data?.files ?? {}
+  const defaultPage = useMemo(() => getArtifactDefaultPage(files) ?? '', [files])
+  const pageFileCount = useMemo(
+    () =>
+      Object.keys(files).filter((f) => {
+        const l = f.toLowerCase()
+        return l.endsWith('.html') || l.endsWith('.htm') || l.endsWith('.php')
+      }).length,
+    [files]
+  )
+
+  const activePage = useMemo(() => {
+    const current = navState.history[navState.index]
+    if (current && current in files) {
+      return current
+    }
+    return defaultPage
+  }, [defaultPage, files, navState.history, navState.index])
+
+  useEffect(() => {
+    if (!defaultPage) {
+      setNavState({ history: [], index: -1, hash: '' })
+      return
+    }
+    setNavState((prev) => {
+      const cur = prev.history[prev.index]
+      if (cur && cur in files) return prev
+      return { history: [defaultPage], index: 0, hash: '' }
+    })
+  }, [defaultPage, files])
+
+  useEffect(() => {
+    const handleMessage = (event: MessageEvent) => {
+      if (
+        iframeRef.current?.contentWindow &&
+        event.source !== iframeRef.current.contentWindow
+      ) {
+        return
+      }
+      const data = event.data as
+        | { type?: string; path?: string; hash?: string }
+        | null
+      if (!data || data.type !== 'artifact:navigate') return
+      const target = typeof data.path === 'string' ? data.path : ''
+      if (!target || !(target in files)) return
+      const hash = typeof data.hash === 'string' ? data.hash : ''
+      setNavState((prev) => {
+        const base =
+          prev.history.length > 0
+            ? prev.history.slice(0, prev.index + 1)
+            : defaultPage
+              ? [defaultPage]
+              : []
+        if (base[base.length - 1] === target) {
+          return { ...prev, hash }
+        }
+        const nextHistory = [...base, target]
+        return { history: nextHistory, index: nextHistory.length - 1, hash }
+      })
+    }
+    window.addEventListener('message', handleMessage)
+    return () => window.removeEventListener('message', handleMessage)
+  }, [defaultPage, files])
+
   const needsServerRender = query.data
     ? isServerRenderedArtifact(query.data.files)
     : false
@@ -59,14 +130,16 @@ function PublicArtifactPage() {
     }
     let cancelled = false
     setRenderingServer(true)
-    void renderPublicPlaygroundArtifact(shareId)
+    void renderPublicPlaygroundArtifact(shareId, activePage || undefined)
       .then((res) => {
         if (!cancelled && query.data) {
           setServerHtml(
             buildServerRenderedArtifactHtml(
               res,
               query.data.files,
-              query.data.env
+              query.data.env,
+              activePage || undefined,
+              navState.hash
             )
           )
         }
@@ -84,7 +157,7 @@ function PublicArtifactPage() {
     return () => {
       cancelled = true
     }
-  }, [needsServerRender, query.data, shareId])
+  }, [activePage, navState.hash, needsServerRender, query.data, shareId])
 
   if (query.isLoading || renderingServer) {
     return (
@@ -111,20 +184,92 @@ function PublicArtifactPage() {
   const html =
     needsServerRender && serverHtml
       ? serverHtml
-      : buildArtifactPreviewHtml(query.data.files, query.data.env)
+      : buildArtifactPreviewHtml(
+          query.data.files,
+          query.data.env,
+          activePage || undefined,
+          navState.hash
+        )
+
+  const canGoBack = navState.index > 0
+  const canGoForward =
+    navState.index >= 0 && navState.index < navState.history.length - 1
 
   return (
     <div className='flex h-screen w-screen flex-col overflow-hidden'>
-      <header className='bg-card flex h-11 shrink-0 items-center justify-between border-b px-4'>
+      <header className='bg-card flex h-11 shrink-0 items-center justify-between gap-2 border-b px-4'>
         <div className='flex min-w-0 items-center gap-2'>
+          {pageFileCount > 1 && (
+            <div className='flex shrink-0 items-center gap-0.5'>
+              <Button
+                type='button'
+                size='icon'
+                variant='ghost'
+                className='size-7'
+                disabled={!canGoBack}
+                onClick={() =>
+                  setNavState((p) =>
+                    p.index > 0 ? { ...p, index: p.index - 1, hash: '' } : p
+                  )
+                }
+                aria-label={t('Back')}
+              >
+                <ArrowLeft className='size-3.5' />
+              </Button>
+              <Button
+                type='button'
+                size='icon'
+                variant='ghost'
+                className='size-7'
+                disabled={!canGoForward}
+                onClick={() =>
+                  setNavState((p) =>
+                    p.index < p.history.length - 1
+                      ? { ...p, index: p.index + 1, hash: '' }
+                      : p
+                  )
+                }
+                aria-label={t('Forward')}
+              >
+                <ArrowRight className='size-3.5' />
+              </Button>
+              <Button
+                type='button'
+                size='icon'
+                variant='ghost'
+                className='size-7'
+                disabled={!defaultPage || activePage === defaultPage}
+                onClick={() => {
+                  if (!defaultPage) return
+                  setNavState((p) => {
+                    const base = p.history.slice(0, p.index + 1)
+                    const nextHistory = [...base, defaultPage]
+                    return {
+                      history: nextHistory,
+                      index: nextHistory.length - 1,
+                      hash: '',
+                    }
+                  })
+                }}
+                aria-label={t('Home')}
+              >
+                <Home className='size-3.5' />
+              </Button>
+            </div>
+          )}
           <span className='truncate text-sm font-semibold'>
             {query.data.title || t('Shared Artifact')}
           </span>
+          {pageFileCount > 1 && activePage && (
+            <span className='bg-muted text-muted-foreground hidden rounded px-1.5 py-0.5 font-mono text-[11px] sm:inline-block'>
+              /{activePage}
+            </span>
+          )}
         </div>
         <Button
           size='sm'
           variant='outline'
-          className='h-7 gap-1.5 text-xs'
+          className='h-7 shrink-0 gap-1.5 text-xs'
           render={<Link to='/playground' />}
         >
           <ExternalLink className='size-3.5' />
@@ -132,8 +277,10 @@ function PublicArtifactPage() {
         </Button>
       </header>
       <iframe
+        ref={iframeRef}
+        key={activePage}
         title={query.data.title || 'Shared Artifact'}
-        sandbox='allow-scripts'
+        sandbox='allow-scripts allow-forms allow-modals allow-popups'
         srcDoc={html}
         className='min-h-0 w-full flex-1 border-0 bg-white'
       />

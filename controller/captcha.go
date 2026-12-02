@@ -13,6 +13,14 @@ import (
 // widget. The widget fetches this endpoint through its `challengeurl`
 // attribute, so the body is the bare challenge document.
 func GetAltchaChallenge(c *gin.Context) {
+	captchaType := common.GetEffectiveCaptchaType()
+	if captchaType != common.CaptchaTypeAltcha && !common.CaptchaFallbackEnabled() {
+		c.JSON(http.StatusForbidden, gin.H{
+			"success": false,
+			"message": "altcha provider is not enabled",
+		})
+		return
+	}
 	key := common.AltchaSigningKey()
 
 	challenge, err := captcha.GenerateAltcha(key, 0, 0)

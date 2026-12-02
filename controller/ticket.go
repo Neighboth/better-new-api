@@ -1,10 +1,12 @@
 package controller
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -13,6 +15,129 @@ import (
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 )
+
+var liveSupportGuestDailyStore = struct {
+	sync.Mutex
+	counts map[string]int64
+}{counts: make(map[string]int64)}
+
+func resetLiveSupportGuestDailyCountersForTest() {
+	liveSupportGuestDailyStore.Lock()
+	liveSupportGuestDailyStore.counts = make(map[string]int64)
+	liveSupportGuestDailyStore.Unlock()
+}
+
+func liveSupportUTCDateWindow(now time.Time) (dayKey string, dayStartUnix int64, ttl time.Duration) {
+	u := now.UTC()
+	dayStart := time.Date(u.Year(), u.Month(), u.Day(), 0, 0, 0, 0, time.UTC)
+	nextDay := dayStart.Add(24 * time.Hour)
+	return dayStart.Format("2006-01-02"), dayStart.Unix(), time.Until(nextDay) + time.Minute
+}
+
+func liveSupportDisabledBlocked(c *gin.Context) bool {
+	if operation_setting.IsLiveSupportEnabled() {
+		return false
+	}
+	c.JSON(http.StatusForbidden, gin.H{
+		"success": false,
+		"code":    "LIVE_SUPPORT_DISABLED",
+		"message": "Live support is disabled.",
+	})
+	return true
+}
+
+func liveSupportConcurrentBlocked(c *gin.Context, clientIP string) bool {
+	limit := operation_setting.GetLiveSupportMaxConcurrentPerIP()
+	if limit <= 0 || clientIP == "" {
+		return false
+	}
+	active, err := model.CountActiveLiveSupportTicketsByIP(clientIP)
+	if err != nil {
+		return false
+	}
+	if active >= int64(limit) {
+		c.JSON(http.StatusTooManyRequests, gin.H{
+			"success": false,
+			"code":    "LIVE_SUPPORT_CONCURRENT_LIMIT",
+			"message": "An active live support session already exists from your IP address. Please continue your existing conversation or wait until it is closed.",
+		})
+		return true
+	}
+	return false
+}
+
+func getGuestDailyLiveSupportCount(clientIP string, now time.Time) int64 {
+	if clientIP == "" {
+		return 0
+	}
+	dayKey, dayStartUnix, _ := liveSupportUTCDateWindow(now)
+	dbCount, _ := model.CountTodayGuestLiveSupportTicketsByIP(clientIP, dayStartUnix)
+
+	var memOrRedis int64
+	if common.RedisEnabled && common.RDB != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		redisKey := fmt.Sprintf("live_support:guest_daily:%s:%s", dayKey, clientIP)
+		if val, err := common.RDB.Get(ctx, redisKey).Int64(); err == nil {
+			memOrRedis = val
+		}
+	} else {
+		storeKey := dayKey + ":" + clientIP
+		liveSupportGuestDailyStore.Lock()
+		memOrRedis = liveSupportGuestDailyStore.counts[storeKey]
+		liveSupportGuestDailyStore.Unlock()
+	}
+
+	if dbCount > memOrRedis {
+		return dbCount
+	}
+	return memOrRedis
+}
+
+func recordGuestDailyLiveSupportCreation(clientIP string, now time.Time) {
+	if clientIP == "" {
+		return
+	}
+	dayKey, _, ttl := liveSupportUTCDateWindow(now)
+	if common.RedisEnabled && common.RDB != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		redisKey := fmt.Sprintf("live_support:guest_daily:%s:%s", dayKey, clientIP)
+		if cnt, err := common.RDB.Incr(ctx, redisKey).Result(); err == nil && cnt == 1 {
+			_ = common.RDB.Expire(ctx, redisKey, ttl).Err()
+		}
+		return
+	}
+	storeKey := dayKey + ":" + clientIP
+	liveSupportGuestDailyStore.Lock()
+	// Prune stale dates occasionally
+	if len(liveSupportGuestDailyStore.counts) > 10000 {
+		prefix := dayKey + ":"
+		for k := range liveSupportGuestDailyStore.counts {
+			if !strings.HasPrefix(k, prefix) {
+				delete(liveSupportGuestDailyStore.counts, k)
+			}
+		}
+	}
+	liveSupportGuestDailyStore.counts[storeKey]++
+	liveSupportGuestDailyStore.Unlock()
+}
+
+func liveSupportGuestDailyBlocked(c *gin.Context, clientIP string) bool {
+	limit := operation_setting.GetLiveSupportDailyGuestLimit()
+	if limit <= 0 || clientIP == "" {
+		return false
+	}
+	if getGuestDailyLiveSupportCount(clientIP, time.Now()) >= int64(limit) {
+		c.JSON(http.StatusTooManyRequests, gin.H{
+			"success": false,
+			"code":    "LIVE_SUPPORT_DAILY_GUEST_LIMIT",
+			"message": "Daily guest live support limit reached for your IP address. Please sign in or try again tomorrow.",
+		})
+		return true
+	}
+	return false
+}
 
 func captureTicketClientTimezone(c *gin.Context, ticketId int) {
 	if c == nil || ticketId <= 0 {
@@ -79,12 +204,14 @@ func GetTicketConfig(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"data": gin.H{
-			"enabled":                    setting.Enabled,
-			"live_support_enabled":       setting.LiveSupportEnabled,
-			"notify_admin_on_new_ticket": setting.NotifyAdminOnNewTicket,
-			"notify_user_on_reply":       setting.NotifyUserOnReply,
-			"media_max_global_gb":        setting.MediaMaxGlobalGB,
-			"media_max_per_ticket_mb":    setting.MediaMaxPerTicketMB,
+			"enabled":                           setting.Enabled,
+			"live_support_enabled":              setting.LiveSupportEnabled,
+			"notify_admin_on_new_ticket":        setting.NotifyAdminOnNewTicket,
+			"notify_user_on_reply":              setting.NotifyUserOnReply,
+			"media_max_global_gb":               setting.MediaMaxGlobalGB,
+			"media_max_per_ticket_mb":           setting.MediaMaxPerTicketMB,
+			"live_support_max_concurrent_per_ip": operation_setting.GetLiveSupportMaxConcurrentPerIP(),
+			"live_support_daily_guest_limit":     operation_setting.GetLiveSupportDailyGuestLimit(),
 		},
 	})
 }
@@ -163,8 +290,18 @@ func CreateTicket(c *gin.Context) {
 	req.Title = strings.TrimSpace(req.Title)
 	req.Content = strings.TrimSpace(req.Content)
 
-	if req.LiveSupport && restrictedLiveSupportBlocked(c) {
-		return
+	clientIP := model.NormalizeBannedIP(c.ClientIP())
+	role := c.GetInt("role")
+	if req.LiveSupport {
+		if liveSupportDisabledBlocked(c) {
+			return
+		}
+		if restrictedLiveSupportBlocked(c) {
+			return
+		}
+		if role < common.RoleAdminUser && liveSupportConcurrentBlocked(c, clientIP) {
+			return
+		}
 	}
 
 	if req.Title == "" {
@@ -188,7 +325,7 @@ func CreateTicket(c *gin.Context) {
 		Category:      req.Category,
 		Priority:      req.Priority,
 		IsLiveSupport: req.LiveSupport,
-		ClientIP:      c.ClientIP(),
+		ClientIP:      clientIP,
 	}
 
 	if err := model.CreateTicket(ticket, req.Content, req.Attachments); err != nil {
@@ -330,8 +467,13 @@ func AddTicketMessage(c *gin.Context) {
 		return
 	}
 
-	if !isAdmin && ticket.IsLiveSupport && restrictedLiveSupportBlocked(c) {
-		return
+	if !isAdmin && ticket.IsLiveSupport {
+		if liveSupportDisabledBlocked(c) {
+			return
+		}
+		if restrictedLiveSupportBlocked(c) {
+			return
+		}
 	}
 
 	if ticket.Status == model.TicketStatusClosed && !isAdmin {
@@ -464,18 +606,14 @@ func TicketWebSocket(c *gin.Context) {
 		}
 	}
 
-	if userId == 0 {
-		ticketIdStr := c.Query("ticket_id")
-		if ticketIdStr != "" {
-			ticketId, _ := strconv.Atoi(ticketIdStr)
+	if userId > 0 && role < common.RoleAdminUser {
+		if ticketId, _ := strconv.Atoi(c.Query("ticket_id")); ticketId > 0 {
 			if ticket, tErr := model.GetTicketById(ticketId); tErr == nil && ticket != nil && ticket.IsLiveSupport {
-				userId = ticket.UserId
-				role = common.RoleCommonUser
+				if liveSupportDisabledBlocked(c) {
+					return
+				}
 			}
 		}
-	}
-
-	if userId > 0 {
 		if user, uErr := model.GetUserById(userId, false); uErr == nil && user != nil && common.IsUserRestrictedStatus(user.Status) {
 			if ticketId, _ := strconv.Atoi(c.Query("ticket_id")); ticketId > 0 {
 				if ticket, tErr := model.GetTicketById(ticketId); tErr == nil && ticket != nil && ticket.IsLiveSupport {
@@ -651,6 +789,86 @@ func AdminDeleteTicketPermanently(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"success": true})
 }
 
+type AdminBulkTicketIDsRequest struct {
+	IDs    []int  `json:"ids"`
+	Status string `json:"status,omitempty"`
+}
+
+func AdminBulkDeleteTickets(c *gin.Context) {
+	var req AdminBulkTicketIDsRequest
+	if err := common.DecodeJson(c.Request.Body, &req); err != nil || len(req.IDs) == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid request payload"})
+		return
+	}
+	if len(req.IDs) > 200 {
+		req.IDs = req.IDs[:200]
+	}
+	deleted := 0
+	seen := make(map[int]struct{}, len(req.IDs))
+	for _, id := range req.IDs {
+		if id <= 0 {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		if err := model.DeleteTicket(id); err == nil {
+			deleted++
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"data":    gin.H{"deleted": deleted},
+	})
+}
+
+func AdminBulkUpdateTicketStatus(c *gin.Context) {
+	var req AdminBulkTicketIDsRequest
+	if err := common.DecodeJson(c.Request.Body, &req); err != nil || len(req.IDs) == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid request payload"})
+		return
+	}
+	status := strings.TrimSpace(req.Status)
+	switch status {
+	case model.TicketStatusOpen, model.TicketStatusAnswered, model.TicketStatusClosed:
+	default:
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid ticket status"})
+		return
+	}
+	if len(req.IDs) > 200 {
+		req.IDs = req.IDs[:200]
+	}
+	updated := 0
+	seen := make(map[int]struct{}, len(req.IDs))
+	for _, id := range req.IDs {
+		if id <= 0 {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		ticket, _ := model.GetTicketById(id)
+		if err := model.UpdateTicketStatus(id, status); err != nil {
+			continue
+		}
+		updated++
+		service.GlobalTicketHub.BroadcastToTicket(id, "status_changed", map[string]any{
+			"status": status,
+		})
+		if ticket != nil && ticket.IsLiveSupport && status == model.TicketStatusClosed {
+			if err := service.ArchiveAndDeleteLiveSupportTicket(id, "closed_by_staff"); err != nil {
+				common.SysError("failed to archive closed live support ticket: " + err.Error())
+			}
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"data":    gin.H{"updated": updated},
+	})
+}
+
 type CreateGuestTicketRequest struct {
 	Contact string `json:"contact"`
 	Content string `json:"content"`
@@ -661,6 +879,9 @@ func CreateGuestTicket(c *gin.Context) {
 		c.JSON(http.StatusForbidden, gin.H{"success": false, "message": "Ticket system is disabled"})
 		return
 	}
+	if liveSupportDisabledBlocked(c) {
+		return
+	}
 	var req CreateGuestTicketRequest
 	if err := common.DecodeJson(c.Request.Body, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid request payload"})
@@ -669,21 +890,34 @@ func CreateGuestTicket(c *gin.Context) {
 	req.Contact = strings.TrimSpace(req.Contact)
 	req.Content = strings.TrimSpace(req.Content)
 	if req.Contact == "" || req.Content == "" {
-		c.JSON(http.StatusOK, gin.H{"success": false, "message": "İletişim bilgisi (E-posta veya Telefon) ve mesaj zorunludur."})
+		c.JSON(http.StatusOK, gin.H{
+			"success": false,
+			"code":    "LIVE_SUPPORT_CONTACT_REQUIRED",
+			"message": "Please enter your contact information and message",
+		})
 		return
 	}
 	if !guestContactAllowed(req.Contact) {
 		c.JSON(http.StatusOK, gin.H{
 			"success": false,
+			"code":    "EMAIL_DOMAIN_WHITELIST_LIVE_SUPPORT",
 			"message": "The administrator has enabled the email domain whitelist, and this email address is not allowed. Use a whitelisted email address or a phone number.",
 		})
 		return
 	}
-	ticket, err := model.CreateGuestTicket(req.Contact, req.Content, c.ClientIP())
+	clientIP := model.NormalizeBannedIP(c.ClientIP())
+	if liveSupportConcurrentBlocked(c, clientIP) {
+		return
+	}
+	if liveSupportGuestDailyBlocked(c, clientIP) {
+		return
+	}
+	ticket, err := model.CreateGuestTicket(req.Contact, req.Content, clientIP)
 	if err != nil {
 		c.JSON(http.StatusOK, gin.H{"success": false, "message": err.Error()})
 		return
 	}
+	recordGuestDailyLiveSupportCreation(clientIP, time.Now())
 	captureTicketClientTimezone(c, ticket.Id)
 	service.GlobalTicketHub.BroadcastToAdmins("new_ticket", ticket)
 	service.NotifyAdminNewTicketEmail(ticket, req.Content)
@@ -697,6 +931,13 @@ func CreateGuestTicket(c *gin.Context) {
 }
 
 func GetGuestTicket(c *gin.Context) {
+	if !operation_setting.IsTicketEnabled() {
+		c.JSON(http.StatusForbidden, gin.H{"success": false, "message": "Ticket system is disabled"})
+		return
+	}
+	if liveSupportDisabledBlocked(c) {
+		return
+	}
 	sessionKey := c.Param("sessionKey")
 	if sessionKey == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Missing session key"})
@@ -726,6 +967,13 @@ type AddGuestMessageRequest struct {
 }
 
 func AddGuestTicketMessage(c *gin.Context) {
+	if !operation_setting.IsTicketEnabled() {
+		c.JSON(http.StatusForbidden, gin.H{"success": false, "message": "Ticket system is disabled"})
+		return
+	}
+	if liveSupportDisabledBlocked(c) {
+		return
+	}
 	sessionKey := c.Param("sessionKey")
 	if sessionKey == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Missing session key"})
@@ -756,6 +1004,13 @@ func AddGuestTicketMessage(c *gin.Context) {
 }
 
 func DownloadGuestTicketTranscript(c *gin.Context) {
+	if !operation_setting.IsTicketEnabled() {
+		c.JSON(http.StatusForbidden, gin.H{"success": false, "message": "Ticket system is disabled"})
+		return
+	}
+	if liveSupportDisabledBlocked(c) {
+		return
+	}
 	sessionKey := c.Param("sessionKey")
 	if sessionKey == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Missing session key"})
@@ -830,6 +1085,13 @@ func markTicketHumanConnected(c *gin.Context, ticket *model.Ticket) {
 }
 
 func ConnectHumanGuest(c *gin.Context) {
+	if !operation_setting.IsTicketEnabled() {
+		c.JSON(http.StatusForbidden, gin.H{"success": false, "message": "Ticket system is disabled"})
+		return
+	}
+	if liveSupportDisabledBlocked(c) {
+		return
+	}
 	sessionKey := strings.TrimSpace(c.Param("sessionKey"))
 	if sessionKey == "" {
 		c.JSON(http.StatusOK, gin.H{"success": false, "message": "Missing session key"})
@@ -844,6 +1106,10 @@ func ConnectHumanGuest(c *gin.Context) {
 }
 
 func ConnectHuman(c *gin.Context) {
+	if !operation_setting.IsTicketEnabled() {
+		c.JSON(http.StatusForbidden, gin.H{"success": false, "message": "Ticket system is disabled"})
+		return
+	}
 	userId := c.GetInt("id")
 	role := c.GetInt("role")
 	rawID := strings.TrimSpace(c.Param("id"))
@@ -852,6 +1118,9 @@ func ConnectHuman(c *gin.Context) {
 		// Support fallback if session key was passed in path or ticket_id in JSON body
 		if rawID != "" {
 			if guestTicket, gErr := model.GetTicketBySessionKey(rawID); gErr == nil && guestTicket != nil {
+				if role < common.RoleAdminUser && liveSupportDisabledBlocked(c) {
+					return
+				}
 				markTicketHumanConnected(c, guestTicket)
 				return
 			}
@@ -863,6 +1132,9 @@ func ConnectHuman(c *gin.Context) {
 		if decErr := common.DecodeJson(c.Request.Body, &body); decErr == nil {
 			if body.SessionKey != "" {
 				if guestTicket, gErr := model.GetTicketBySessionKey(strings.TrimSpace(body.SessionKey)); gErr == nil && guestTicket != nil {
+					if role < common.RoleAdminUser && liveSupportDisabledBlocked(c) {
+						return
+					}
 					markTicketHumanConnected(c, guestTicket)
 					return
 				}
@@ -882,9 +1154,14 @@ func ConnectHuman(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"success": false, "message": "Ticket not found"})
 		return
 	}
-	if role < common.RoleAdminUser && ticket.UserId != userId && !ticket.IsGuest {
-		c.JSON(http.StatusForbidden, gin.H{"success": false, "message": "Permission denied"})
-		return
+	if role < common.RoleAdminUser {
+		if ticket.IsLiveSupport && liveSupportDisabledBlocked(c) {
+			return
+		}
+		if ticket.IsGuest || userId == 0 || ticket.UserId != userId {
+			c.JSON(http.StatusForbidden, gin.H{"success": false, "message": "Permission denied"})
+			return
+		}
 	}
 	markTicketHumanConnected(c, ticket)
 }

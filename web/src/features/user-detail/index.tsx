@@ -17,34 +17,44 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQuery } from '@tanstack/react-query'
+import { useNavigate, useParams } from '@tanstack/react-router'
 import {
+  Activity,
   AlertTriangle,
   ArrowLeft,
   BadgeCheck,
   Ban,
+  Calendar,
   CheckCircle2,
   Clock,
   Coins,
+  CreditCard,
   Download,
+  Gift,
+  Globe,
   Headphones,
+  KeyRound,
+  Link2,
+  Mail,
   MonitorSmartphone,
   RefreshCw,
+  Shield,
+  ShieldAlert,
   ShieldCheck,
+  Sparkles,
   Terminal,
   Trash2,
-  Users,
-  UsersRound,
+  UserCircle2,
   Wallet,
 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useNavigate, useParams } from '@tanstack/react-router'
 import { toast } from 'sonner'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
+import { GroupRateLimitCard } from '@/components/group-rate-limit-card'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import {
   Dialog,
   DialogContent,
@@ -53,6 +63,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { IconBadge, type IconBadgeTone } from '@/components/ui/icon-badge'
+import { Progress } from '@/components/ui/progress'
 import { Separator } from '@/components/ui/separator'
 import {
   Table,
@@ -62,9 +74,15 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { UserGovernanceActionDialog, type GovernanceActionMode } from '@/features/users/components/user-governance-dialogs'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { TitledCard } from '@/components/ui/titled-card'
+import {
+  UserGovernanceActionDialog,
+  type GovernanceActionMode,
+} from '@/features/users/components/user-governance-dialogs'
 import { USER_ROLE, USER_ROLES, USER_STATUS } from '@/features/users/constants'
 import { api } from '@/lib/api'
+import { getUserAvatarStyle } from '@/lib/avatar'
 import { formatCurrencyFromUSD } from '@/lib/currency'
 import {
   formatQuota,
@@ -83,28 +101,61 @@ import {
 import { UserApiKeysCard } from './components/user-api-keys-card'
 import { UserUsageLogsCard } from './components/user-usage-logs-card'
 
-
-function DetailRow(props: { label: string; value: React.ReactNode; mono?: boolean }) {
+function DetailRow(props: {
+  label: string
+  value: React.ReactNode
+  mono?: boolean
+}) {
   return (
-    <div className='grid grid-cols-[130px_minmax(0,1fr)] items-baseline gap-3 py-1.5 text-sm'>
-      <dt className='text-muted-foreground text-xs'>{props.label}</dt>
-      <dd className={cn('min-w-0 break-words', props.mono && 'font-mono text-xs')}>
+    <div className='grid grid-cols-[140px_minmax(0,1fr)] items-baseline gap-3 py-2.5 text-sm'>
+      <dt className='text-muted-foreground text-xs font-medium'>
+        {props.label}
+      </dt>
+      <dd
+        className={cn(
+          'min-w-0 break-words font-medium',
+          props.mono && 'font-mono text-xs'
+        )}
+      >
         {props.value}
       </dd>
     </div>
   )
 }
 
-function StatChip(props: {
+function MetricCard(props: {
   icon: React.ReactNode
+  tone: IconBadgeTone
+  accentBorder: string
   label: string
   value: React.ReactNode
+  subtitle?: React.ReactNode
 }) {
   return (
-    <div className='bg-card flex flex-col items-center gap-1 rounded-xl border p-3 text-center shadow-sm'>
-      <span className='text-muted-foreground'>{props.icon}</span>
-      <span className='text-lg leading-6 font-semibold tabular-nums'>{props.value}</span>
-      <span className='text-muted-foreground text-[11px]'>{props.label}</span>
+    <div
+      className={cn(
+        'bg-card flex flex-col justify-between gap-2.5 rounded-2xl border p-4 shadow-xs transition-colors',
+        props.accentBorder
+      )}
+    >
+      <div className='flex items-center justify-between gap-2'>
+        <span className='text-muted-foreground text-xs font-medium'>
+          {props.label}
+        </span>
+        <IconBadge tone={props.tone} size='sm'>
+          {props.icon}
+        </IconBadge>
+      </div>
+      <div className='space-y-0.5'>
+        <div className='text-xl leading-tight font-bold tracking-tight tabular-nums'>
+          {props.value}
+        </div>
+        {props.subtitle && (
+          <div className='text-muted-foreground truncate text-[11px] tabular-nums'>
+            {props.subtitle}
+          </div>
+        )}
+      </div>
     </div>
   )
 }
@@ -114,9 +165,8 @@ export function UserDetail() {
   const navigate = useNavigate()
   const { id: rawId } = useParams({ from: '/_authenticated/users/$id' })
   const userId = Number(rawId)
-  const [ftLogTarget, setFtLogTarget] = useState<UserDetailFineTuningJob | null>(
-    null
-  )
+  const [ftLogTarget, setFtLogTarget] =
+    useState<UserDetailFineTuningJob | null>(null)
   const [ftDeleteTarget, setFtDeleteTarget] =
     useState<UserDetailFineTuningJob | null>(null)
   const [govMode, setGovMode] = useState<GovernanceActionMode>(null)
@@ -131,18 +181,19 @@ export function UserDetail() {
     }
   }, [userId, navigate])
 
-  const { data, isLoading, isError, refetch, isFetching } = useQuery({
-    queryKey: ['user-detail', userId],
-    queryFn: async (): Promise<UserDetailPayload | null> => {
-      const res: UserDetailResponse = await getUserDetail(userId)
-      if (!res.success || !res.data) {
-        throw new Error(res.message || t('User could not be loaded.'))
-      }
-      return res.data
-    },
-    enabled: Number.isFinite(userId) && userId > 0,
-    staleTime: 15_000,
-  })
+  const { data, dataUpdatedAt, isLoading, isError, refetch, isFetching } =
+    useQuery({
+      queryKey: ['user-detail', userId],
+      queryFn: async (): Promise<UserDetailPayload | null> => {
+        const res: UserDetailResponse = await getUserDetail(userId)
+        if (!res.success || !res.data) {
+          throw new Error(res.message || t('User could not be loaded.'))
+        }
+        return res.data
+      },
+      enabled: Number.isFinite(userId) && userId > 0,
+      staleTime: 15_000,
+    })
 
   const handleLiftRestriction = async (kind: 'unban' | 'unsuspend') => {
     try {
@@ -150,7 +201,9 @@ export function UserDetail() {
         `/api/user/${userId}/${kind}`
       )
       if (res.data?.success) {
-        toast.success(kind === 'unban' ? t('User unbanned') : t('User unsuspended'))
+        toast.success(
+          kind === 'unban' ? t('User unbanned') : t('User unsuspended')
+        )
         void refetch()
       } else {
         toast.error(res.data?.message || t('Operation failed'))
@@ -242,7 +295,9 @@ export function UserDetail() {
   if (isError || !data) {
     return (
       <div className='flex h-full flex-col items-center justify-center gap-4 p-8'>
-        <p className='text-muted-foreground text-sm'>{t('User could not be loaded.')}</p>
+        <p className='text-muted-foreground text-sm'>
+          {t('User could not be loaded.')}
+        </p>
         <Button variant='outline' onClick={() => navigate({ to: '/users' })}>
           <ArrowLeft className='size-4' />
           {t('Back to users')}
@@ -254,13 +309,52 @@ export function UserDetail() {
   const user = data.user
   const roleConfig = USER_ROLES[user.role as keyof typeof USER_ROLES]
   const isDeleted = Boolean(user.DeletedAt)
+  const isBanned = user.status === USER_STATUS.BANNED
+  const isSuspended = user.status === USER_STATUS.SUSPENDED
+  const isEnabled = user.status === USER_STATUS.ENABLED && !isDeleted
+  const canModerate = !isDeleted && user.role < USER_ROLE.ROOT
   const requestsBalance = user.requests_balance
   const tokensBalance = user.tokens_balance
   const fineTuningJobs = data.fine_tuning_jobs ?? []
+  const warnings = data.warnings ?? []
+  const warningCount = data.warnings_total ?? user.warning_count ?? 0
   const lastKnownIp =
     (data.recent_logs ?? []).find((log) => log.ip)?.ip ||
     data.active_sessions.find((session) => session.ip)?.ip ||
     '-'
+
+  const remainingQuota = user.quota ?? 0
+  const usedQuota = user.used_quota ?? 0
+  const totalQuota = remainingQuota + usedQuota
+  const quotaUsedPct =
+    totalQuota > 0 ? Math.min(100, Math.round((usedQuota / totalQuota) * 100)) : 0
+
+  const avatarStyle = getUserAvatarStyle(user.username || String(user.id))
+  const heroAccentClass = isDeleted || isBanned
+    ? 'from-red-500/12 via-red-500/4 to-transparent border-red-500/25'
+    : isSuspended
+      ? 'from-amber-500/12 via-amber-500/4 to-transparent border-amber-500/25'
+      : isEnabled
+        ? 'from-emerald-500/10 via-primary/5 to-transparent border-border'
+        : 'from-muted/60 via-muted/20 to-transparent border-border'
+
+  const statusBadgeClass = isDeleted || isBanned
+    ? 'border-red-500/30 bg-red-500/10 text-red-700 dark:text-red-400'
+    : isSuspended
+      ? 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-400'
+      : isEnabled
+        ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
+        : 'border-border bg-muted text-muted-foreground'
+
+  const statusLabel = isDeleted
+    ? t('Deleted')
+    : isBanned
+      ? t('Banned')
+      : isSuspended
+        ? t('Suspended')
+        : isEnabled
+          ? t('Enabled')
+          : t('Disabled')
 
   return (
     <div className='flex h-full min-h-0 w-full flex-col overflow-y-auto overscroll-contain'>
@@ -287,623 +381,1005 @@ export function UserDetail() {
           </Button>
         </div>
 
-        {/* Hero */}
-        <div className='bg-card rounded-xl border p-5 shadow-sm'>
-          <div className='flex flex-wrap items-center gap-4'>
-            <div className='bg-muted text-foreground flex size-14 shrink-0 items-center justify-center rounded-xl font-mono text-xl font-semibold'>
-              {user.username.slice(0, 2).toUpperCase()}
-            </div>
-            <div className='min-w-0 flex-1 space-y-1.5'>
-              <div className='flex flex-wrap items-center gap-2'>
-                <h1 className='text-xl font-semibold tracking-tight'>
-                  {user.display_name || user.username}
-                </h1>
-                {roleConfig && (
-                  <Badge variant='secondary' className='gap-1'>
-                    <roleConfig.icon size={12} />
-                    {t(roleConfig.labelKey)}
-                  </Badge>
-                )}
-                <Badge
-                  variant='outline'
-                  className={cn(
-                    isDeleted || user.status === USER_STATUS.BANNED
-                      ? 'text-destructive border-destructive/40'
-                      : user.status === USER_STATUS.SUSPENDED
-                        ? 'border-amber-500/40 text-amber-600 dark:text-amber-400'
-                        : user.status === USER_STATUS.ENABLED
-                          ? 'text-emerald-600'
-                          : 'text-muted-foreground'
-                  )}
+        {/* Vibrant Hero Header */}
+        <div
+          className={cn(
+            'bg-card relative overflow-hidden rounded-2xl border bg-gradient-to-br p-5 shadow-xs sm:p-6',
+            heroAccentClass
+          )}
+        >
+          <div className='flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between'>
+            <div className='flex min-w-0 items-start gap-4'>
+              <div className='relative shrink-0'>
+                <div
+                  className='flex size-16 items-center justify-center rounded-2xl font-mono text-xl font-bold shadow-sm ring-4 ring-background'
+                  style={avatarStyle}
                 >
-                  {isDeleted
-                    ? t('Deleted')
-                    : user.status === USER_STATUS.BANNED
-                      ? t('Banned')
-                      : user.status === USER_STATUS.SUSPENDED
-                        ? t('Suspended')
-                        : user.status === USER_STATUS.ENABLED
-                          ? t('Enabled')
-                          : t('Disabled')}
-                </Badge>
-                {(user.warning_count ?? 0) > 0 && (
+                  {user.username.slice(0, 2).toUpperCase()}
+                </div>
+                <span
+                  className={cn(
+                    'absolute -right-0.5 -bottom-0.5 size-4 rounded-full border-2 border-background',
+                    isDeleted || isBanned
+                      ? 'bg-red-500'
+                      : isSuspended
+                        ? 'bg-amber-500'
+                        : isEnabled
+                          ? 'bg-emerald-500'
+                          : 'bg-muted-foreground'
+                  )}
+                />
+              </div>
+
+              <div className='min-w-0 flex-1 space-y-2'>
+                <div className='flex flex-wrap items-center gap-2'>
+                  <h1 className='truncate text-2xl font-bold tracking-tight'>
+                    {user.display_name || user.username}
+                  </h1>
+                  {roleConfig && (
+                    <Badge
+                      variant='secondary'
+                      className='gap-1 bg-primary/10 text-primary border border-primary/20'
+                    >
+                      <roleConfig.icon size={12} />
+                      {t(roleConfig.labelKey)}
+                    </Badge>
+                  )}
                   <Badge
                     variant='outline'
-                    className='gap-1 border-amber-500/40 text-amber-700 dark:text-amber-400'
+                    className={cn('font-semibold', statusBadgeClass)}
                   >
-                    <AlertTriangle className='size-3' />
-                    {t('{{count}} warnings', { count: user.warning_count })}
+                    {statusLabel}
                   </Badge>
-                )}
-                {data.two_fa_enabled && (
-                  <Badge variant='outline' className='gap-1 text-emerald-600'>
-                    <ShieldCheck className='size-3' />
-                    2FA
-                  </Badge>
-                )}
-              </div>
-              <p className='text-muted-foreground font-mono text-xs'>
-                @{user.username} · #{user.id}
-                {user.email ? ` · ${user.email}` : ''}
-              </p>
-              {user.remark && (
-                <p className='text-muted-foreground bg-muted/50 inline-block max-w-full truncate rounded-md px-2 py-1 text-xs'>
-                  {user.remark}
-                </p>
-              )}
-            </div>
-            <div className='flex shrink-0 flex-col items-end gap-1 text-xs'>
-              <span className='text-muted-foreground'>{t('Created At')}</span>
-              <span>{user.created_at ? formatTimestamp(user.created_at) : '-'}</span>
-              <span className='text-muted-foreground mt-1'>{t('Last Login')}</span>
-              <span>
-                {user.last_login_at ? formatTimestampRelative(user.last_login_at) : '-'}
-              </span>
-            </div>
-          </div>
-        </div>
+                  {user.group && (
+                    <Badge
+                      variant='outline'
+                      className='border-indigo-500/30 bg-indigo-500/10 font-mono text-xs text-indigo-700 dark:text-indigo-300'
+                    >
+                      {user.group}
+                    </Badge>
+                  )}
+                  {data.two_fa_enabled && (
+                    <Badge
+                      variant='outline'
+                      className='gap-1 border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
+                    >
+                      <ShieldCheck className='size-3' />
+                      2FA
+                    </Badge>
+                  )}
+                  {warningCount > 0 && (
+                    <Badge
+                      variant='outline'
+                      className='gap-1 border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-400'
+                    >
+                      <AlertTriangle className='size-3' />
+                      {t('{{count}} warnings', { count: warningCount })}
+                    </Badge>
+                  )}
+                </div>
 
-        {/* Stats strip */}
-        <div className='grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6'>
-          <StatChip
-            icon={<Users className='size-5' />}
-            label={t('Requests')}
-            value={String(user.request_count ?? 0)}
-          />
-          <StatChip
-            icon={<Coins className='size-5' />}
-            label={t('Remaining quota')}
-            value={formatQuota(user.quota ?? 0)}
-          />
-          <StatChip
-            icon={<Wallet className='size-5' />}
-            label={t('Used quota')}
-            value={formatQuota(user.used_quota ?? 0)}
-          />
-          <StatChip
-            icon={<UsersRound className='size-5' />}
-            label={t('Invited users')}
-            value={String(user.aff_count ?? 0)}
-          />
-          <StatChip
-            icon={<Headphones className='size-5' />}
-            label={t('Tickets')}
-            value={String(data.tickets_count)}
-          />
-          <StatChip
-            icon={<MonitorSmartphone className='size-5' />}
-            label={t('Active sessions')}
-            value={String(data.active_sessions_count)}
-          />
-        </div>
-
-        <div className='grid items-start gap-4 xl:grid-cols-2'>
-          {/* Account */}
-          <Card>
-            <CardHeader className='pb-3'>
-              <CardTitle className='text-sm'>
-                {t('Account')}
-              </CardTitle>
-            </CardHeader>
-            <CardContent className='pt-0'>
-              <dl className='divide-border divide-y'>
-                <DetailRow label={t('ID')} value={<span className='font-mono'>{user.id}</span>} />
-                <DetailRow label={t('Username')} value={<span className='font-mono'>{user.username}</span>} />
-                <DetailRow label={t('Display name')} value={user.display_name || '-'} />
-                <DetailRow label={t('Email')} value={user.email || '-'} />
-                <DetailRow
-                  label={t('IP address')}
-                  value={<span className='font-mono'>{lastKnownIp}</span>}
-                />
-                <DetailRow label={t('Group')} value={<span className='font-mono'>{user.group || 'default'}</span>} />
-                <DetailRow
-                  label={t('Role')}
-                  value={roleConfig ? t(roleConfig.labelKey) : String(user.role)}
-                />
-                <DetailRow
-                  label={t('Created At')}
-                  value={user.created_at ? formatTimestamp(user.created_at) : '-'}
-                />
-                <DetailRow
-                  label={t('Last Login')}
-                  value={user.last_login_at ? formatTimestamp(user.last_login_at) : '-'}
-                />
-                <DetailRow
-                  label={t('Affiliate code')}
-                  value={<span className='font-mono'>{user.aff_code || '-'}</span>}
-                />
-                <DetailRow
-                  label={t('Stripe customer')}
-                  value={<span className='font-mono'>{user.stripe_customer || '-'}</span>}
-                />
-                {user.github_id && <DetailRow label={t('GitHub')} value={<span className='font-mono'>{user.github_id}</span>} />}
-                {user.oidc_id && <DetailRow label={t('OIDC')} value={<span className='font-mono'>{user.oidc_id}</span>} />}
-                {user.wechat_id && <DetailRow label={t('WeChat')} value={<span className='font-mono'>{user.wechat_id}</span>} />}
-                {user.telegram_id && <DetailRow label={t('Telegram')} value={<span className='font-mono'>{user.telegram_id}</span>} />}
-                {user.linux_do_id && <DetailRow label={t('Linux.do')} value={<span className='font-mono'>{user.linux_do_id}</span>} />}
-                <DetailRow
-                  label={t('Deleted')}
-                  value={isDeleted ? t('Yes') : t('No')}
-                />
-              </dl>
-            </CardContent>
-          </Card>
-
-          {/* Quota & balance */}
-          <Card>
-            <CardHeader className='pb-3'>
-              <CardTitle className='text-sm'>
-                {t('Quota & balance')}
-              </CardTitle>
-            </CardHeader>
-            <CardContent className='pt-0'>
-              <dl className='divide-border divide-y'>
-                <DetailRow
-                  label={t('Remaining quota')}
-                  value={<span className='font-semibold'>{formatQuota(user.quota ?? 0)}</span>}
-                />
-                <DetailRow
-                  label={t('Used quota')}
-                  value={formatQuota(user.used_quota ?? 0)}
-                />
-                <DetailRow
-                  label={t('Total quota')}
-                  value={formatQuota((user.quota ?? 0) + (user.used_quota ?? 0))}
-                />
-                <DetailRow
-                  label={t('Requests')}
-                  value={String(user.request_count ?? 0)}
-                />
-                {requestsBalance !== undefined && (
-                  <DetailRow label={t('Requests balance')} value={String(requestsBalance)} />
-                )}
-                {tokensBalance !== undefined && (
-                  <DetailRow label={t('Tokens balance')} value={String(tokensBalance)} />
-                )}
-                <Separator className='my-2' />
-                <DetailRow
-                  label={t('Referral balance')}
-                  value={
-                    <span>
-                      {formatQuota(user.referral_quota ?? 0)}
-                      <span className='text-muted-foreground'> / {formatQuota(user.referral_display ?? 0)}</span>
+                <div className='text-muted-foreground flex flex-wrap items-center gap-x-4 gap-y-1 text-xs'>
+                  <span className='font-mono font-medium text-foreground/80'>
+                    @{user.username} · #{user.id}
+                  </span>
+                  {user.email && (
+                    <span className='inline-flex items-center gap-1'>
+                      <Mail className='size-3.5 text-sky-500' />
+                      {user.email}
                     </span>
-                  }
-                />
-                <DetailRow
-                  label={t('Referral (available to spend)')}
-                  value={formatQuota(user.aff_quota ?? 0)}
-                />
-                <DetailRow
-                  label={t('Invitation revenue (all time)')}
-                  value={formatQuota(user.aff_history_quota ?? 0)}
-                />
-                {(user.inviter_id ?? 0) > 0 && (
-                  <DetailRow
-                    label={t('Invited by')}
-                    value={
-                      <button
-                        className='text-primary font-mono underline-offset-2 hover:underline'
-                        onClick={() => navigate({ to: '/users/$id', params: { id: String(user.inviter_id) } })}
-                        type='button'
-                      >
-                        #{user.inviter_id}
-                      </button>
-                    }
-                  />
-                )}
-              </dl>
-            </CardContent>
-          </Card>
-
-          {/* Security */}
-          <Card>
-            <CardHeader className='pb-3'>
-              <CardTitle className='text-sm'>
-                {t('Security')}
-              </CardTitle>
-            </CardHeader>
-            <CardContent className='space-y-3 pt-0'>
-              <dl className='divide-border divide-y'>
-                <DetailRow
-                  label={t('Two-factor authentication')}
-                  value={
-                    data.two_fa_enabled ? (
-                      <span className='inline-flex items-center gap-1 font-medium text-emerald-600'>
-                        <BadgeCheck className='size-3.5' />
-                        {t('Enabled')}
-                      </span>
-                    ) : (
-                      <span className='text-muted-foreground'>{t('Disabled')}</span>
-                    )
-                  }
-                />
-                <DetailRow
-                  label={t('Active sessions')}
-                  value={String(data.active_sessions_count)}
-                />
-              </dl>
-              {data.active_sessions.length > 0 && (
-                <div className='rounded-lg border'>
-                  <div className='text-muted-foreground border-b bg-muted/40 px-3 py-1.5 text-[11px] font-medium'>
-                    {t('Active sessions')}
-                  </div>
-                  <ul className='divide-y'>
-                    {data.active_sessions.map((session) => (
-                      <li key={session.sid} className='px-3 py-2 text-xs'>
-                        <div className='flex flex-wrap items-center justify-between gap-2'>
-                          <span className='font-mono'>{session.sid.slice(0, 8)}…</span>
-                          <span className='text-muted-foreground'>{session.ip || '-'}</span>
-                        </div>
-                        <div className='mt-0.5 line-clamp-1 font-mono text-[11px] text-muted-foreground'>
-                          {session.login_method} · {session.user_agent}
-                        </div>
-                        <div className='mt-0.5 flex justify-between text-[11px] text-muted-foreground'>
-                          <span>{t('Last active')}: {formatTimestampRelative(session.last_active_at)}</span>
-                          <span>{t('Expires')}: {formatTimestamp(session.expires_at)}</span>
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
+                  )}
+                  <span className='inline-flex items-center gap-1 font-mono'>
+                    <Globe className='size-3.5 text-indigo-500' />
+                    {lastKnownIp}
+                  </span>
+                  <span className='inline-flex items-center gap-1'>
+                    <Calendar className='size-3.5 text-emerald-500' />
+                    {t('Created At')}:{' '}
+                    {user.created_at ? formatTimestamp(user.created_at) : '-'}
+                  </span>
+                  <span className='inline-flex items-center gap-1'>
+                    <Clock className='size-3.5 text-amber-500' />
+                    {t('Last Login')}:{' '}
+                    {user.last_login_at
+                      ? formatTimestampRelative(user.last_login_at)
+                      : '-'}
+                  </span>
                 </div>
-              )}
-              {data.oauth_bindings.length > 0 && (
-                <div className='rounded-lg border'>
-                  <div className='text-muted-foreground border-b bg-muted/40 px-3 py-1.5 text-[11px] font-medium'>
-                    {t('OAuth bindings')}
-                  </div>
-                  <ul className='divide-y'>
-                    {data.oauth_bindings.map((binding) => (
-                      <li
-                        key={binding.id}
-                        className='flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs'
-                      >
-                        <span className='font-mono'>{t('Provider')} #{binding.provider_id}</span>
-                        <span className='max-w-[45%] truncate font-mono text-[11px]'>
-                          {binding.provider_user_id}
-                        </span>
-                        <span className='text-muted-foreground text-[11px]'>
-                          {binding.created_at ? formatTimestamp(Date.parse(binding.created_at) / 1000) : '-'}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-            </CardContent>
-          </Card>
 
-          {/* Subscriptions */}
-          <Card>
-            <CardHeader className='pb-3'>
-              <CardTitle className='text-sm'>
-                {t('Subscriptions')}
-              </CardTitle>
-            </CardHeader>
-            <CardContent className='pt-0'>
-              {data.subscriptions.length === 0 ? (
-                <p className='text-muted-foreground text-sm'>
-                  {t('This user has no subscriptions.')}
-                </p>
-              ) : (
-                <ul className='space-y-2'>
-                  {data.subscriptions.map((entry) => {
-                    const sub = entry.subscription
-                    const used = sub.amount_total > 0 ? Math.round((sub.amount_used / sub.amount_total) * 100) : 0
-                    return (
-                      <li key={sub.id} className='rounded-lg border p-3 text-xs'>
-                        <div className='flex flex-wrap items-center justify-between gap-2'>
-                          <span className='font-medium'>
-                            {t('Plan')} #{sub.plan_id}
-                          </span>
-                          <Badge
-                            variant={sub.status === 'active' ? 'outline' : 'secondary'}
-                            className={cn(sub.status === 'active' && 'text-emerald-600')}
-                          >
-                            {sub.status}
-                          </Badge>
-                        </div>
-                        <div className='mt-2 grid grid-cols-2 gap-2 text-muted-foreground sm:grid-cols-4'>
-                          <div>
-                            <div className='text-[10px] uppercase'>{t('Quota')}</div>
-                            <div className='text-foreground font-mono'>{used}%</div>
-                          </div>
-                          <div>
-                            <div className='text-[10px] uppercase'>{t('Source')}</div>
-                            <div className='text-foreground font-mono'>{sub.source}</div>
-                          </div>
-                          <div>
-                            <div className='text-[10px] uppercase'>{t('Starts')}</div>
-                            <div className='text-foreground font-mono'>{formatTimestamp(sub.start_time)}</div>
-                          </div>
-                          <div>
-                            <div className='text-[10px] uppercase'>{t('Ends')}</div>
-                            <div className='text-foreground font-mono'>{formatTimestamp(sub.end_time)}</div>
-                          </div>
-                        </div>
-                      </li>
-                    )
-                  })}
-                </ul>
-              )}
-            </CardContent>
-          </Card>
-        </div>
-
-        {/* Admin permissions */}
-        {user.admin_permissions && Object.keys(user.admin_permissions).length > 0 && (
-          <Card>
-            <CardHeader className='pb-3'>
-              <CardTitle className='text-sm'>
-                {t('Admin permissions')}
-              </CardTitle>
-            </CardHeader>
-            <CardContent className='pt-0'>
-              <div className='flex flex-wrap gap-1.5'>
-                {Object.entries(user.admin_permissions).flatMap(([resource, actions]) =>
-                  Object.entries(actions)
-                    .filter(([, granted]) => granted)
-                    .map(([action]) => (
-                      <Badge key={`${resource}:${action}`} variant='secondary' className='font-mono text-[10px]'>
-                        {resource}:{action}
-                      </Badge>
-                    ))
+                {user.remark && (
+                  <p className='bg-background/70 text-muted-foreground inline-flex max-w-full items-center rounded-lg border px-2.5 py-1 text-xs'>
+                    {user.remark}
+                  </p>
                 )}
               </div>
-            </CardContent>
-          </Card>
-        )}
+            </div>
 
-        {/* Fine-Tuned Models */}
-        <Card>
-          <CardHeader className='flex-row items-center justify-between gap-2 pb-3'>
-            <CardTitle className='text-sm'>
-              {t('Fine-Tuned Models')}
-            </CardTitle>
-            <span className='text-muted-foreground text-xs tabular-nums'>
-              {fineTuningJobs.length}
-            </span>
-          </CardHeader>
-          <CardContent className='pt-0'>
-            {fineTuningJobs.length === 0 ? (
-              <p className='text-muted-foreground text-sm'>
-                {t('No fine-tuning jobs yet.')}
-              </p>
-            ) : (
-              <div className='overflow-x-auto'>
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>{t('Model')}</TableHead>
-                      <TableHead>{t('Base Model')}</TableHead>
-                      <TableHead>{t('Method')}</TableHead>
-                      <TableHead>{t('Accelerator')}</TableHead>
-                      <TableHead>{t('Status')}</TableHead>
-                      <TableHead className='text-right'>{t('Estimated Cost')}</TableHead>
-                      <TableHead className='text-right'>{t('Actions')}</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {fineTuningJobs.map((job) => (
-                      <TableRow key={job.job_id}>
-                        <TableCell className='font-mono text-xs font-medium'>
-                          <div className='max-w-[240px] truncate' title={job.fine_tuned_model}>
-                            {job.fine_tuned_model || job.job_id}
-                          </div>
-                          <div className='text-muted-foreground text-[11px]'>
-                            {job.job_id} · {formatTimestamp(job.created_at)}
-                          </div>
-                        </TableCell>
-                        <TableCell className='max-w-[180px] truncate text-xs' title={job.model}>
-                          {job.model}
-                        </TableCell>
-                        <TableCell className='text-xs uppercase'>
-                          {job.method || 'lora'}
-                          {job.task_type ? ` / ${job.task_type}` : ''}
-                        </TableCell>
-                        <TableCell className='text-xs'>
-                          {job.gpu || 'CPU'}
-                        </TableCell>
-                        <TableCell>
-                          <Badge
-                            variant={
-                              job.status === 'succeeded'
-                                ? 'default'
-                                : job.status === 'failed'
-                                  ? 'destructive'
-                                  : 'secondary'
-                            }
-                            className='text-[10px]'
-                          >
-                            {job.status === 'running' && job.progress
-                              ? `${t('Running')} (${job.progress}%)`
-                              : t(
-                                  job.status.charAt(0).toUpperCase() +
-                                    job.status.slice(1)
-                                )}
-                          </Badge>
-                        </TableCell>
-                        <TableCell className='text-right font-mono text-xs tabular-nums'>
-                          {formatCurrencyFromUSD(job.estimated_cost_usd)}
-                        </TableCell>
-                        <TableCell className='text-right'>
-                          <div className='flex items-center justify-end gap-1'>
-                            <Button
-                              variant='ghost'
-                              size='icon'
-                              title={t('View Console')}
-                              onClick={() => setFtLogTarget(job)}
-                            >
-                              <Terminal className='h-4 w-4' />
-                            </Button>
-                            {job.status === 'succeeded' && job.has_model_file && (
-                              <Button
-                                variant='ghost'
-                                size='icon'
-                                title={t('Download (.zip)')}
-                                onClick={() => void handleDownloadFtModel(job.job_id)}
-                              >
-                                <Download className='h-4 w-4' />
-                              </Button>
-                            )}
-                            <Button
-                              variant='ghost'
-                              size='icon'
-                              className='text-destructive hover:text-destructive'
-                              title={t('Delete')}
-                              onClick={() => setFtDeleteTarget(job)}
-                            >
-                              <Trash2 className='h-4 w-4' />
-                            </Button>
-                          </div>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </div>
-            )}
-          </CardContent>
-        </Card>
-
-        {/* Moderation & Warnings History */}
-        {!isDeleted && user.role < USER_ROLE.ROOT && (
-          <Card>
-            <CardHeader className='flex flex-col gap-3 pb-3 sm:flex-row sm:items-center sm:justify-between'>
-              <CardTitle className='flex items-center gap-2 text-sm'>
-                <AlertTriangle className='h-4 w-4' />
-                {t('Moderation & Warnings')} ({data.warnings_total ?? user.warning_count ?? 0})
-              </CardTitle>
-              <div className='flex flex-wrap items-center gap-2'>
+            {canModerate && (
+              <div className='flex shrink-0 flex-wrap items-center gap-2'>
                 <Button
                   size='sm'
                   variant='outline'
+                  className='border-amber-500/35 bg-amber-500/10 text-amber-700 hover:bg-amber-500/20 dark:text-amber-300'
                   onClick={() => setGovMode('warn')}
                 >
-                  <AlertTriangle className='mr-1.5 h-3.5 w-3.5' />
+                  <AlertTriangle className='size-3.5' />
                   {t('Send Warning')}
                 </Button>
-                {user.status === USER_STATUS.SUSPENDED ? (
+                {isSuspended ? (
                   <Button
                     size='sm'
                     variant='outline'
+                    className='border-emerald-500/35 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300'
                     onClick={() => void handleLiftRestriction('unsuspend')}
                   >
-                    <CheckCircle2 className='mr-1.5 h-3.5 w-3.5' />
+                    <CheckCircle2 className='size-3.5' />
                     {t('Unsuspend')}
                   </Button>
                 ) : (
                   <Button
                     size='sm'
                     variant='outline'
+                    className='border-orange-500/35 bg-orange-500/10 text-orange-700 hover:bg-orange-500/20 dark:text-orange-300'
                     onClick={() => setGovMode('suspend')}
                   >
-                    <Clock className='mr-1.5 h-3.5 w-3.5' />
+                    <Clock className='size-3.5' />
                     {t('Suspend')}
                   </Button>
                 )}
-                {user.status === USER_STATUS.BANNED ? (
+                {isBanned ? (
                   <Button
                     size='sm'
                     variant='outline'
+                    className='border-emerald-500/35 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300'
                     onClick={() => void handleLiftRestriction('unban')}
                   >
-                    <CheckCircle2 className='mr-1.5 h-3.5 w-3.5' />
+                    <CheckCircle2 className='size-3.5' />
                     {t('Unban')}
                   </Button>
                 ) : (
                   <Button
                     size='sm'
-                    variant='outline'
+                    variant='destructive'
                     onClick={() => setGovMode('ban')}
                   >
-                    <Ban className='mr-1.5 h-3.5 w-3.5' />
+                    <Ban className='size-3.5' />
                     {t('Ban')}
                   </Button>
                 )}
               </div>
-            </CardHeader>
-            <CardContent className='space-y-3 pt-0'>
-              {(user.status === USER_STATUS.BANNED || user.status === USER_STATUS.SUSPENDED) && (
-                <div className='rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-xs'>
-                  <div className='font-semibold text-red-700 dark:text-red-400'>
-                    {user.status === USER_STATUS.BANNED
-                      ? t('Active Ban')
-                      : t('Active Suspension')}
-                    {((user.status === USER_STATUS.BANNED ? user.ban_until : user.suspended_until) ?? 0) > 0
-                      ? ` · ${t('Until')} ${formatTimestamp((user.status === USER_STATUS.BANNED ? user.ban_until : user.suspended_until) ?? 0)}`
-                      : ` · ${t('Permanent / Indefinite')}`}
-                  </div>
-                  <p className='text-foreground mt-1 whitespace-pre-wrap'>
-                    {(user.status === USER_STATUS.BANNED ? user.ban_reason : user.suspend_reason) || '-'}
-                  </p>
-                </div>
-              )}
+            )}
+          </div>
 
-              {(data.warnings ?? []).length === 0 ? (
-                <p className='text-muted-foreground text-sm'>
-                  {t('No warnings recorded for this account.')}
-                </p>
-              ) : (
-                <div className='space-y-2'>
-                  {(data.warnings ?? []).map((w) => (
-                    <div
-                      key={w.id}
-                      className='bg-muted/25 flex flex-col gap-1 rounded-lg border px-3 py-2 text-xs sm:flex-row sm:items-center sm:justify-between'
-                    >
-                      <div className='space-y-0.5'>
-                        <div className='font-medium'>{w.reason}</div>
-                        <div className='text-muted-foreground text-[11px]'>
-                          {t('Issued by')} {w.admin_name || `#${w.admin_id}`}
-                        </div>
-                      </div>
-                      <div className='flex shrink-0 items-center gap-2'>
-                        <span className='text-muted-foreground font-mono text-[11px]'>
-                          {formatTimestamp(w.created_at)}
-                        </span>
-                        <Button
-                          type='button'
-                          variant='ghost'
-                          size='icon'
-                          className='h-7 w-7 text-muted-foreground hover:text-destructive'
-                          title={t('Delete warning')}
-                          onClick={() => setWarningToDelete(w)}
-                        >
-                          <Trash2 className='h-3.5 w-3.5' />
-                        </Button>
-                      </div>
-                    </div>
-                  ))}
+          {(isBanned || isSuspended) && (
+            <div className='mt-4 flex items-start gap-3 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs'>
+              <ShieldAlert className='mt-0.5 size-4 shrink-0 text-red-600 dark:text-red-400' />
+              <div className='min-w-0 flex-1 space-y-0.5'>
+                <div className='font-semibold text-red-700 dark:text-red-300'>
+                  {isBanned ? t('Active Ban') : t('Active Suspension')}
+                  {((isBanned ? user.ban_until : user.suspended_until) ?? 0) > 0
+                    ? ` · ${t('Until')} ${formatTimestamp((isBanned ? user.ban_until : user.suspended_until) ?? 0)}`
+                    : ` · ${t('Permanent / Indefinite')}`}
                 </div>
-              )}
-            </CardContent>
-          </Card>
+                <p className='text-foreground/90 whitespace-pre-wrap'>
+                  {(isBanned ? user.ban_reason : user.suspend_reason) || '-'}
+                </p>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Colorful 6-Card KPI Strip */}
+        <div className='grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6'>
+          <MetricCard
+            icon={<Coins />}
+            tone='success'
+            accentBorder='border-emerald-500/20'
+            label={t('Remaining quota')}
+            value={formatQuota(remainingQuota)}
+            subtitle={`${t('Total quota')}: ${formatQuota(totalQuota)}`}
+          />
+          <MetricCard
+            icon={<Wallet />}
+            tone='info'
+            accentBorder='border-sky-500/20'
+            label={t('Used quota')}
+            value={formatQuota(usedQuota)}
+            subtitle={`${quotaUsedPct}% ${t('Used')}`}
+          />
+          <MetricCard
+            icon={<Gift />}
+            tone='chart-4'
+            accentBorder='border-violet-500/20'
+            label={t('Referral balance')}
+            value={formatQuota(user.referral_quota ?? 0)}
+            subtitle={`${t('Used')}: ${formatQuota(user.referral_used_display ?? 0)}`}
+          />
+          <MetricCard
+            icon={<Activity />}
+            tone='warning'
+            accentBorder='border-amber-500/20'
+            label={t('Requests')}
+            value={(user.request_count ?? 0).toLocaleString()}
+            subtitle={
+              requestsBalance !== undefined
+                ? `${t('Requests balance')}: ${requestsBalance.toLocaleString()}`
+                : `${t('Logs')}: ${data.recent_logs_total.toLocaleString()}`
+            }
+          />
+          <MetricCard
+            icon={<MonitorSmartphone />}
+            tone='primary'
+            accentBorder='border-indigo-500/20'
+            label={t('Active sessions')}
+            value={String(data.active_sessions_count)}
+            subtitle={
+              data.two_fa_enabled ? `2FA ${t('Enabled')}` : `2FA ${t('Disabled')}`
+            }
+          />
+          <MetricCard
+            icon={<Headphones />}
+            tone='chart-5'
+            accentBorder='border-rose-500/20'
+            label={t('Tickets')}
+            value={String(data.tickets_count)}
+            subtitle={`${t('Invited users')}: ${user.aff_count ?? 0}`}
+          />
+        </div>
+
+        {/* Live Group Request Rate Limit Box */}
+        {data.rate_limit?.enabled && (
+          <GroupRateLimitCard
+            statusOverride={data.rate_limit}
+            syncedAtMs={dataUpdatedAt}
+          />
         )}
 
-        {/* Usage logs: same columns, same detail popup as the usage-logs page */}
-        <UserUsageLogsCard userId={user.id} totalHint={data.recent_logs_total} />
+        {/* Tabbed Detail Workspace */}
+        <Tabs defaultValue='overview' className='space-y-4'>
+          <div className='overflow-x-auto pb-1'>
+            <TabsList className='bg-muted/70 h-10 w-max min-w-full justify-start gap-1 rounded-xl p-1 sm:w-auto sm:min-w-0'>
+              <TabsTrigger value='overview' className='gap-1.5 px-3'>
+                <UserCircle2 className='size-4 text-sky-500' />
+                {t('Overview')}
+              </TabsTrigger>
+              <TabsTrigger value='usage' className='gap-1.5 px-3'>
+                <KeyRound className='size-4 text-emerald-500' />
+                {t('Usage Logs & API Keys')}
+                {data.recent_logs_total > 0 && (
+                  <Badge variant='secondary' className='px-1.5 py-0 text-[10px]'>
+                    {data.recent_logs_total}
+                  </Badge>
+                )}
+              </TabsTrigger>
+              <TabsTrigger value='security' className='gap-1.5 px-3'>
+                <ShieldCheck className='size-4 text-indigo-500' />
+                {t('Security & Sessions')}
+                {data.active_sessions_count > 0 && (
+                  <Badge variant='secondary' className='px-1.5 py-0 text-[10px]'>
+                    {data.active_sessions_count}
+                  </Badge>
+                )}
+              </TabsTrigger>
+              <TabsTrigger value='subscriptions' className='gap-1.5 px-3'>
+                <CreditCard className='size-4 text-violet-500' />
+                {t('Subscriptions & Models')}
+                {data.subscriptions.length + fineTuningJobs.length > 0 && (
+                  <Badge variant='secondary' className='px-1.5 py-0 text-[10px]'>
+                    {data.subscriptions.length + fineTuningJobs.length}
+                  </Badge>
+                )}
+              </TabsTrigger>
+              {canModerate && (
+                <TabsTrigger value='moderation' className='gap-1.5 px-3'>
+                  <AlertTriangle className='size-4 text-amber-500' />
+                  {t('Moderation & Warnings')}
+                  {warningCount > 0 && (
+                    <Badge
+                      variant='destructive'
+                      className='px-1.5 py-0 text-[10px]'
+                    >
+                      {warningCount}
+                    </Badge>
+                  )}
+                </TabsTrigger>
+              )}
+            </TabsList>
+          </div>
 
-        <UserApiKeysCard userId={user.id} />
+          {/* Overview Tab */}
+          <TabsContent value='overview' className='space-y-4'>
+            <div className='grid items-start gap-4 xl:grid-cols-2'>
+              <TitledCard
+                title={t('Account')}
+                description={t('Profile identity, access role, and linked providers')}
+                icon={<UserCircle2 />}
+                iconTone='info'
+                disableHoverEffect
+              >
+                <dl className='divide-border divide-y'>
+                  <DetailRow label={t('ID')} value={`#${user.id}`} mono />
+                  <DetailRow
+                    label={t('Username')}
+                    value={`@${user.username}`}
+                    mono
+                  />
+                  <DetailRow
+                    label={t('Display name')}
+                    value={user.display_name || '-'}
+                  />
+                  <DetailRow label={t('Email')} value={user.email || '-'} />
+                  <DetailRow label={t('IP address')} value={lastKnownIp} mono />
+                  <DetailRow
+                    label={t('Group')}
+                    value={
+                      <Badge
+                        variant='secondary'
+                        className='font-mono text-xs'
+                      >
+                        {user.group || 'default'}
+                      </Badge>
+                    }
+                  />
+                  <DetailRow
+                    label={t('Role')}
+                    value={
+                      roleConfig ? t(roleConfig.labelKey) : String(user.role)
+                    }
+                  />
+                  <DetailRow
+                    label={t('Created At')}
+                    value={
+                      user.created_at ? formatTimestamp(user.created_at) : '-'
+                    }
+                  />
+                  <DetailRow
+                    label={t('Last Login')}
+                    value={
+                      user.last_login_at
+                        ? formatTimestamp(user.last_login_at)
+                        : '-'
+                    }
+                  />
+                  <DetailRow
+                    label={t('Affiliate code')}
+                    value={user.aff_code || '-'}
+                    mono
+                  />
+                  <DetailRow
+                    label={t('Stripe customer')}
+                    value={user.stripe_customer || '-'}
+                    mono
+                  />
+                  {user.github_id && (
+                    <DetailRow label={t('GitHub')} value={user.github_id} mono />
+                  )}
+                  {user.oidc_id && (
+                    <DetailRow label={t('OIDC')} value={user.oidc_id} mono />
+                  )}
+                  {user.wechat_id && (
+                    <DetailRow label={t('WeChat')} value={user.wechat_id} mono />
+                  )}
+                  {user.telegram_id && (
+                    <DetailRow
+                      label={t('Telegram')}
+                      value={user.telegram_id}
+                      mono
+                    />
+                  )}
+                  {user.linux_do_id && (
+                    <DetailRow
+                      label={t('Linux.do')}
+                      value={user.linux_do_id}
+                      mono
+                    />
+                  )}
+                  <DetailRow
+                    label={t('Deleted')}
+                    value={
+                      isDeleted ? (
+                        <Badge variant='destructive'>{t('Yes')}</Badge>
+                      ) : (
+                        <Badge
+                          variant='outline'
+                          className='border-emerald-500/30 text-emerald-600'
+                        >
+                          {t('No')}
+                        </Badge>
+                      )
+                    }
+                  />
+                </dl>
+              </TitledCard>
+
+              <TitledCard
+                title={t('Quota & balance')}
+                description={t('Wallet funds, consumption progress, and referral balances')}
+                icon={<Wallet />}
+                iconTone='success'
+                disableHoverEffect
+              >
+                <div className='bg-muted/35 mb-4 space-y-2 rounded-xl border p-3.5'>
+                  <div className='flex items-center justify-between text-xs'>
+                    <span className='text-muted-foreground font-medium'>
+                      {t('Quota utilization')}
+                    </span>
+                    <span className='font-semibold tabular-nums'>
+                      {quotaUsedPct}%
+                    </span>
+                  </div>
+                  <Progress value={quotaUsedPct} className='h-2' />
+                  <div className='text-muted-foreground flex justify-between text-[11px] tabular-nums'>
+                    <span>
+                      {t('Used quota')}: {formatQuota(usedQuota)}
+                    </span>
+                    <span>
+                      {t('Remaining quota')}: {formatQuota(remainingQuota)}
+                    </span>
+                  </div>
+                </div>
+
+                <dl className='divide-border divide-y'>
+                  <DetailRow
+                    label={t('Remaining quota')}
+                    value={
+                      <span className='font-semibold text-emerald-600 dark:text-emerald-400'>
+                        {formatQuota(remainingQuota)}
+                      </span>
+                    }
+                  />
+                  <DetailRow
+                    label={t('Used quota')}
+                    value={formatQuota(usedQuota)}
+                  />
+                  <DetailRow
+                    label={t('Total quota')}
+                    value={formatQuota(totalQuota)}
+                  />
+                  <DetailRow
+                    label={t('Requests')}
+                    value={(user.request_count ?? 0).toLocaleString()}
+                  />
+                  {requestsBalance !== undefined && (
+                    <DetailRow
+                      label={t('Requests balance')}
+                      value={requestsBalance.toLocaleString()}
+                    />
+                  )}
+                  {tokensBalance !== undefined && (
+                    <DetailRow
+                      label={t('Tokens balance')}
+                      value={tokensBalance.toLocaleString()}
+                    />
+                  )}
+                  <Separator className='my-2' />
+                  <DetailRow
+                    label={t('Referral balance')}
+                    value={
+                      <span className='font-semibold text-violet-600 dark:text-violet-400'>
+                        {formatQuota(user.referral_quota ?? 0)}
+                        <span className='text-muted-foreground font-normal'>
+                          {' '}
+                          / {formatQuota(user.referral_display ?? 0)}
+                        </span>
+                      </span>
+                    }
+                  />
+                  <DetailRow
+                    label={t('Used Referral Balance')}
+                    value={formatQuota(user.referral_used_display ?? 0)}
+                  />
+                  <DetailRow
+                    label={t('Referral (available to spend)')}
+                    value={formatQuota(user.aff_quota ?? 0)}
+                  />
+                  <DetailRow
+                    label={t('Invitation revenue (all time)')}
+                    value={formatQuota(user.aff_history_quota ?? 0)}
+                  />
+                  {(user.inviter_id ?? 0) > 0 && (
+                    <DetailRow
+                      label={t('Invited by')}
+                      value={
+                        <button
+                          className='text-primary font-mono underline-offset-2 hover:underline'
+                          onClick={() =>
+                            navigate({
+                              to: '/users/$id',
+                              params: { id: String(user.inviter_id) },
+                            })
+                          }
+                          type='button'
+                        >
+                          #{user.inviter_id}
+                        </button>
+                      }
+                    />
+                  )}
+                </dl>
+              </TitledCard>
+            </div>
+
+            {user.admin_permissions &&
+              Object.keys(user.admin_permissions).length > 0 && (
+                <TitledCard
+                  title={t('Admin permissions')}
+                  description={t('Explicitly granted administrative capabilities')}
+                  icon={<Shield />}
+                  iconTone='primary'
+                  disableHoverEffect
+                >
+                  <div className='flex flex-wrap gap-1.5'>
+                    {Object.entries(user.admin_permissions).flatMap(
+                      ([resource, actions]) =>
+                        Object.entries(actions)
+                          .filter(([, granted]) => granted)
+                          .map(([action]) => (
+                            <Badge
+                              key={`${resource}:${action}`}
+                              variant='secondary'
+                              className='border border-primary/20 bg-primary/10 font-mono text-[11px] text-primary'
+                            >
+                              {resource}:{action}
+                            </Badge>
+                          ))
+                    )}
+                  </div>
+                </TitledCard>
+              )}
+          </TabsContent>
+
+          {/* Usage & API Keys Tab */}
+          <TabsContent value='usage' className='space-y-4'>
+            <UserUsageLogsCard
+              userId={user.id}
+              totalHint={data.recent_logs_total}
+            />
+            <UserApiKeysCard userId={user.id} />
+          </TabsContent>
+
+          {/* Security & Sessions Tab */}
+          <TabsContent value='security' className='space-y-4'>
+            <div className='grid items-start gap-4 xl:grid-cols-2'>
+              <TitledCard
+                title={t('Security')}
+                description={t('Two-factor authentication and active dashboard sessions')}
+                icon={<ShieldCheck />}
+                iconTone='info'
+                disableHoverEffect
+              >
+                <div className='space-y-4'>
+                  <div className='bg-muted/35 flex items-center justify-between rounded-xl border px-4 py-3'>
+                    <div className='space-y-0.5'>
+                      <div className='text-sm font-medium'>
+                        {t('Two-factor authentication')}
+                      </div>
+                      <div className='text-muted-foreground text-xs'>
+                        {data.two_fa_enabled
+                          ? t('Protected with TOTP verification')
+                          : t('Not configured on this account')}
+                      </div>
+                    </div>
+                    {data.two_fa_enabled ? (
+                      <Badge className='gap-1 bg-emerald-600 text-white hover:bg-emerald-600'>
+                        <BadgeCheck className='size-3.5' />
+                        {t('Enabled')}
+                      </Badge>
+                    ) : (
+                      <Badge variant='secondary'>{t('Disabled')}</Badge>
+                    )}
+                  </div>
+
+                  {data.active_sessions.length === 0 ? (
+                    <p className='text-muted-foreground text-sm'>
+                      {t('No active sessions.')}
+                    </p>
+                  ) : (
+                    <div className='space-y-2.5'>
+                      <div className='text-muted-foreground text-xs font-semibold uppercase tracking-wide'>
+                        {t('Active sessions')} ({data.active_sessions_count})
+                      </div>
+                      {data.active_sessions.map((session) => (
+                        <div
+                          key={session.sid}
+                          className='bg-muted/20 space-y-1.5 rounded-xl border p-3 text-xs'
+                        >
+                          <div className='flex flex-wrap items-center justify-between gap-2'>
+                            <div className='flex items-center gap-2'>
+                              <Badge
+                                variant='outline'
+                                className='border-sky-500/30 bg-sky-500/10 font-mono text-[10px] text-sky-700 dark:text-sky-300'
+                              >
+                                {session.login_method || 'web'}
+                              </Badge>
+                              <span className='font-mono font-medium'>
+                                {session.sid.slice(0, 10)}…
+                              </span>
+                            </div>
+                            <span className='font-mono text-muted-foreground'>
+                              {session.ip || '-'}
+                            </span>
+                          </div>
+                          <div className='text-muted-foreground line-clamp-1 font-mono text-[11px]'>
+                            {session.user_agent || '-'}
+                          </div>
+                          <div className='text-muted-foreground flex flex-wrap justify-between gap-2 text-[11px]'>
+                            <span>
+                              {t('Last active')}:{' '}
+                              {formatTimestampRelative(session.last_active_at)}
+                            </span>
+                            <span>
+                              {t('Expires')}:{' '}
+                              {formatTimestamp(session.expires_at)}
+                            </span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </TitledCard>
+
+              <TitledCard
+                title={t('OAuth bindings')}
+                description={t('External identity providers linked to this user')}
+                icon={<Link2 />}
+                iconTone='primary'
+                disableHoverEffect
+              >
+                {data.oauth_bindings.length === 0 ? (
+                  <p className='text-muted-foreground text-sm'>
+                    {t('No OAuth bindings linked to this account.')}
+                  </p>
+                ) : (
+                  <div className='space-y-2.5'>
+                    {data.oauth_bindings.map((binding) => (
+                      <div
+                        key={binding.id}
+                        className='bg-muted/20 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs'
+                      >
+                        <Badge variant='secondary' className='font-mono'>
+                          {t('Provider')} #{binding.provider_id}
+                        </Badge>
+                        <span className='max-w-[45%] truncate font-mono text-[11px]'>
+                          {binding.provider_user_id}
+                        </span>
+                        <span className='text-muted-foreground text-[11px]'>
+                          {binding.created_at
+                            ? formatTimestamp(Date.parse(binding.created_at) / 1000)
+                            : '-'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </TitledCard>
+            </div>
+          </TabsContent>
+
+          {/* Subscriptions & Fine-Tuned Models Tab */}
+          <TabsContent value='subscriptions' className='space-y-4'>
+            <TitledCard
+              title={t('Subscriptions')}
+              description={t('Active and historical subscription plans')}
+              icon={<CreditCard />}
+              iconTone='chart-4'
+              disableHoverEffect
+            >
+              {data.subscriptions.length === 0 ? (
+                <p className='text-muted-foreground text-sm'>
+                  {t('This user has no subscriptions.')}
+                </p>
+              ) : (
+                <div className='grid gap-3 md:grid-cols-2'>
+                  {data.subscriptions.map((entry) => {
+                    const sub = entry.subscription
+                    const usedPct =
+                      sub.amount_total > 0
+                        ? Math.min(
+                            100,
+                            Math.round((sub.amount_used / sub.amount_total) * 100)
+                          )
+                        : 0
+                    const isActive = sub.status === 'active'
+                    return (
+                      <div
+                        key={sub.id}
+                        className={cn(
+                          'space-y-3 rounded-xl border p-4 text-xs',
+                          isActive
+                            ? 'border-emerald-500/25 bg-emerald-500/5'
+                            : 'bg-muted/20'
+                        )}
+                      >
+                        <div className='flex flex-wrap items-center justify-between gap-2'>
+                          <span className='text-sm font-semibold'>
+                            {t('Plan')} #{sub.plan_id}
+                          </span>
+                          <Badge
+                            variant={isActive ? 'outline' : 'secondary'}
+                            className={cn(
+                              isActive &&
+                                'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
+                            )}
+                          >
+                            {sub.status}
+                          </Badge>
+                        </div>
+                        <div className='space-y-1'>
+                          <div className='flex justify-between text-[11px]'>
+                            <span className='text-muted-foreground'>
+                              {t('Quota')}
+                            </span>
+                            <span className='font-mono font-semibold'>
+                              {usedPct}%
+                            </span>
+                          </div>
+                          <Progress value={usedPct} className='h-1.5' />
+                        </div>
+                        <div className='text-muted-foreground grid grid-cols-3 gap-2'>
+                          <div>
+                            <div className='text-[10px] uppercase'>
+                              {t('Source')}
+                            </div>
+                            <div className='text-foreground font-mono'>
+                              {sub.source}
+                            </div>
+                          </div>
+                          <div>
+                            <div className='text-[10px] uppercase'>
+                              {t('Starts')}
+                            </div>
+                            <div className='text-foreground font-mono'>
+                              {formatTimestamp(sub.start_time)}
+                            </div>
+                          </div>
+                          <div>
+                            <div className='text-[10px] uppercase'>
+                              {t('Ends')}
+                            </div>
+                            <div className='text-foreground font-mono'>
+                              {formatTimestamp(sub.end_time)}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </TitledCard>
+
+            <TitledCard
+              title={t('Fine-Tuned Models')}
+              description={t('Training jobs, artifacts, and console output')}
+              icon={<Sparkles />}
+              iconTone='primary'
+              action={
+                <Badge variant='secondary' className='tabular-nums'>
+                  {fineTuningJobs.length}
+                </Badge>
+              }
+              disableHoverEffect
+            >
+              {fineTuningJobs.length === 0 ? (
+                <p className='text-muted-foreground text-sm'>
+                  {t('No fine-tuning jobs yet.')}
+                </p>
+              ) : (
+                <div className='overflow-x-auto'>
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>{t('Model')}</TableHead>
+                        <TableHead>{t('Base Model')}</TableHead>
+                        <TableHead>{t('Method')}</TableHead>
+                        <TableHead>{t('Accelerator')}</TableHead>
+                        <TableHead>{t('Status')}</TableHead>
+                        <TableHead className='text-right'>
+                          {t('Estimated Cost')}
+                        </TableHead>
+                        <TableHead className='text-right'>
+                          {t('Actions')}
+                        </TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {fineTuningJobs.map((job) => (
+                        <TableRow key={job.job_id}>
+                          <TableCell className='font-mono text-xs font-medium'>
+                            <div
+                              className='max-w-[240px] truncate'
+                              title={job.fine_tuned_model}
+                            >
+                              {job.fine_tuned_model || job.job_id}
+                            </div>
+                            <div className='text-muted-foreground text-[11px]'>
+                              {job.job_id} · {formatTimestamp(job.created_at)}
+                            </div>
+                          </TableCell>
+                          <TableCell
+                            className='max-w-[180px] truncate text-xs'
+                            title={job.model}
+                          >
+                            {job.model}
+                          </TableCell>
+                          <TableCell className='text-xs uppercase'>
+                            {job.method || 'lora'}
+                            {job.task_type ? ` / ${job.task_type}` : ''}
+                          </TableCell>
+                          <TableCell className='text-xs'>
+                            {job.gpu || 'CPU'}
+                          </TableCell>
+                          <TableCell>
+                            <Badge
+                              variant={
+                                job.status === 'succeeded'
+                                  ? 'default'
+                                  : job.status === 'failed'
+                                    ? 'destructive'
+                                    : 'secondary'
+                              }
+                              className='text-[10px]'
+                            >
+                              {job.status === 'running' && job.progress
+                                ? `${t('Running')} (${job.progress}%)`
+                                : t(
+                                    job.status.charAt(0).toUpperCase() +
+                                      job.status.slice(1)
+                                  )}
+                            </Badge>
+                          </TableCell>
+                          <TableCell className='text-right font-mono text-xs tabular-nums'>
+                            {formatCurrencyFromUSD(job.estimated_cost_usd)}
+                          </TableCell>
+                          <TableCell className='text-right'>
+                            <div className='flex items-center justify-end gap-1'>
+                              <Button
+                                variant='ghost'
+                                size='icon'
+                                title={t('View Console')}
+                                onClick={() => setFtLogTarget(job)}
+                              >
+                                <Terminal className='h-4 w-4' />
+                              </Button>
+                              {job.status === 'succeeded' &&
+                                job.has_model_file && (
+                                  <Button
+                                    variant='ghost'
+                                    size='icon'
+                                    title={t('Download (.zip)')}
+                                    onClick={() =>
+                                      void handleDownloadFtModel(job.job_id)
+                                    }
+                                  >
+                                    <Download className='h-4 w-4' />
+                                  </Button>
+                                )}
+                              <Button
+                                variant='ghost'
+                                size='icon'
+                                className='text-destructive hover:text-destructive'
+                                title={t('Delete')}
+                                onClick={() => setFtDeleteTarget(job)}
+                              >
+                                <Trash2 className='h-4 w-4' />
+                              </Button>
+                            </div>
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              )}
+            </TitledCard>
+          </TabsContent>
+
+          {/* Moderation & Warnings Tab */}
+          {canModerate && (
+            <TabsContent value='moderation' className='space-y-4'>
+              <TitledCard
+                title={`${t('Moderation & Warnings')} (${warningCount})`}
+                description={t('Account restrictions and recorded moderator warnings')}
+                icon={<AlertTriangle />}
+                iconTone='warning'
+                disableHoverEffect
+                action={
+                  <div className='flex flex-wrap items-center gap-2'>
+                    <Button
+                      size='sm'
+                      variant='outline'
+                      onClick={() => setGovMode('warn')}
+                    >
+                      <AlertTriangle className='size-3.5' />
+                      {t('Send Warning')}
+                    </Button>
+                    {isSuspended ? (
+                      <Button
+                        size='sm'
+                        variant='outline'
+                        onClick={() => void handleLiftRestriction('unsuspend')}
+                      >
+                        <CheckCircle2 className='size-3.5' />
+                        {t('Unsuspend')}
+                      </Button>
+                    ) : (
+                      <Button
+                        size='sm'
+                        variant='outline'
+                        onClick={() => setGovMode('suspend')}
+                      >
+                        <Clock className='size-3.5' />
+                        {t('Suspend')}
+                      </Button>
+                    )}
+                    {isBanned ? (
+                      <Button
+                        size='sm'
+                        variant='outline'
+                        onClick={() => void handleLiftRestriction('unban')}
+                      >
+                        <CheckCircle2 className='size-3.5' />
+                        {t('Unban')}
+                      </Button>
+                    ) : (
+                      <Button
+                        size='sm'
+                        variant='destructive'
+                        onClick={() => setGovMode('ban')}
+                      >
+                        <Ban className='size-3.5' />
+                        {t('Ban')}
+                      </Button>
+                    )}
+                  </div>
+                }
+              >
+                <div className='space-y-3'>
+                  {warnings.length === 0 ? (
+                    <p className='text-muted-foreground text-sm'>
+                      {t('No warnings recorded for this account.')}
+                    </p>
+                  ) : (
+                    <div className='space-y-2.5'>
+                      {warnings.map((w) => (
+                        <div
+                          key={w.id}
+                          className='flex flex-col gap-2 rounded-xl border border-amber-500/25 bg-amber-500/5 px-4 py-3 text-xs sm:flex-row sm:items-center sm:justify-between'
+                        >
+                          <div className='space-y-1'>
+                            <div className='text-sm font-medium'>
+                              {w.reason}
+                            </div>
+                            <div className='text-muted-foreground text-[11px]'>
+                              {t('Issued by')} {w.admin_name || `#${w.admin_id}`}
+                            </div>
+                          </div>
+                          <div className='flex shrink-0 items-center gap-2'>
+                            <span className='text-muted-foreground font-mono text-[11px]'>
+                              {formatTimestamp(w.created_at)}
+                            </span>
+                            <Button
+                              type='button'
+                              variant='ghost'
+                              size='icon'
+                              className='text-muted-foreground hover:text-destructive h-7 w-7'
+                              title={t('Delete warning')}
+                              onClick={() => setWarningToDelete(w)}
+                            >
+                              <Trash2 className='h-3.5 w-3.5' />
+                            </Button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </TitledCard>
+            </TabsContent>
+          )}
+        </Tabs>
       </div>
 
       <UserGovernanceActionDialog
@@ -934,7 +1410,7 @@ export function UserDetail() {
               {ftLogTarget?.fine_tuned_model || ftLogTarget?.job_id}
             </DialogDescription>
           </DialogHeader>
-          <pre className='h-96 overflow-y-auto rounded-lg border bg-zinc-950 p-3.5 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-zinc-100'>
+          <pre className='h-96 overflow-y-auto rounded-lg border bg-zinc-950 p-3.5 font-mono text-xs leading-relaxed break-words whitespace-pre-wrap text-zinc-100'>
             {ftLogsQuery.isLoading
               ? t('Loading logs...')
               : ftLogsQuery.data?.logs ||

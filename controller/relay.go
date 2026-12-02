@@ -1024,6 +1024,10 @@ func RelayTask(c *gin.Context) {
 		task.PrivateData.SubscriptionId = relayInfo.SubscriptionId
 		task.PrivateData.TokenId = relayInfo.TokenId
 		task.PrivateData.NodeName = common.NodeName
+		if bs, ok := relayInfo.Billing.(*service.BillingSession); ok {
+			task.PrivateData.ReferralQuota = bs.ReferralConsumedQuota()
+			task.PrivateData.ReferralDisplay = bs.ReferralConsumedDisplay()
+		}
 		task.PrivateData.BillingContext = &model.TaskBillingContext{
 			ModelPrice:      relayInfo.PriceData.ModelPrice,
 			GroupRatio:      relayInfo.PriceData.GroupRatioInfo.GroupRatio,

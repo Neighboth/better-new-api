@@ -75,6 +75,22 @@ func recordRedisRequest(ctx context.Context, rdb *redis.Client, key string, maxC
 	rdb.Expire(ctx, key, time.Duration(setting.ModelRequestRateLimitDurationMinutes)*time.Minute)
 }
 
+func abortWithRateLimitError(c *gin.Context, code string, message string, limit int, windowMinutes int) {
+	c.JSON(http.StatusTooManyRequests, gin.H{
+		"success": false,
+		"code":    code,
+		"message": message,
+		"error": gin.H{
+			"message":        message,
+			"type":           "rate_limit_error",
+			"code":           code,
+			"limit":          limit,
+			"window_minutes": windowMinutes,
+		},
+	})
+	c.Abort()
+}
+
 // Redis限流处理器
 func redisRateLimitHandler(duration int64, totalMaxCount, successMaxCount int) gin.HandlerFunc {
 	return func(c *gin.Context) {
@@ -91,7 +107,13 @@ func redisRateLimitHandler(duration int64, totalMaxCount, successMaxCount int) g
 			return
 		}
 		if !allowed {
-			abortWithOpenAiMessage(c, http.StatusTooManyRequests, fmt.Sprintf("您已达到请求数限制：%d分钟内最多请求%d次", setting.ModelRequestRateLimitDurationMinutes, successMaxCount))
+			abortWithRateLimitError(
+				c,
+				"MODEL_RATE_LIMIT_EXCEEDED",
+				fmt.Sprintf("Rate limit exceeded: at most %d requests per %d minutes", successMaxCount, setting.ModelRequestRateLimitDurationMinutes),
+				successMaxCount,
+				setting.ModelRequestRateLimitDurationMinutes,
+			)
 			return
 		}
 
@@ -123,7 +145,13 @@ func redisRateLimitHandler(duration int64, totalMaxCount, successMaxCount int) g
 			}
 
 			if !allowed {
-				abortWithOpenAiMessage(c, http.StatusTooManyRequests, fmt.Sprintf("您已达到总请求数限制：%d分钟内最多请求%d次，包括失败次数，请检查您的请求是否正确", setting.ModelRequestRateLimitDurationMinutes, totalMaxCount))
+				abortWithRateLimitError(
+					c,
+					"MODEL_TOTAL_RATE_LIMIT_EXCEEDED",
+					fmt.Sprintf("Total request rate limit exceeded: at most %d requests (including failed requests) per %d minutes", totalMaxCount, setting.ModelRequestRateLimitDurationMinutes),
+					totalMaxCount,
+					setting.ModelRequestRateLimitDurationMinutes,
+				)
 				return
 			}
 		}
@@ -149,8 +177,13 @@ func memoryRateLimitHandler(duration int64, totalMaxCount, successMaxCount int) 
 
 		// 1. 检查总请求数限制（当totalMaxCount为0时跳过）
 		if totalMaxCount > 0 && !inMemoryRateLimiter.Request(totalKey, totalMaxCount, duration) {
-			c.Status(http.StatusTooManyRequests)
-			c.Abort()
+			abortWithRateLimitError(
+				c,
+				"MODEL_TOTAL_RATE_LIMIT_EXCEEDED",
+				fmt.Sprintf("Total request rate limit exceeded: at most %d requests (including failed requests) per %d minutes", totalMaxCount, setting.ModelRequestRateLimitDurationMinutes),
+				totalMaxCount,
+				setting.ModelRequestRateLimitDurationMinutes,
+			)
 			return
 		}
 
@@ -158,8 +191,13 @@ func memoryRateLimitHandler(duration int64, totalMaxCount, successMaxCount int) 
 		// 使用一个临时key来检查限制，这样可以避免实际记录
 		checkKey := successKey + "_check"
 		if successMaxCount > 0 && !inMemoryRateLimiter.Request(checkKey, successMaxCount, duration) {
-			c.Status(http.StatusTooManyRequests)
-			c.Abort()
+			abortWithRateLimitError(
+				c,
+				"MODEL_RATE_LIMIT_EXCEEDED",
+				fmt.Sprintf("Rate limit exceeded: at most %d requests per %d minutes", successMaxCount, setting.ModelRequestRateLimitDurationMinutes),
+				successMaxCount,
+				setting.ModelRequestRateLimitDurationMinutes,
+			)
 			return
 		}
 

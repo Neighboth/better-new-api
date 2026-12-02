@@ -181,6 +181,21 @@ func (s *BillingSession) ReferralConsumedQuota() int {
 	return 0
 }
 
+// ReferralConsumedDisplay returns the display-equivalent referral balance
+// deducted during this billing session so async task refunds restore the exact
+// display amount.
+func (s *BillingSession) ReferralConsumedDisplay() int64 {
+	if s == nil {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if wallet, ok := s.funding.(*WalletFunding); ok && wallet.referralDisplayConsumed > 0 {
+		return wallet.referralDisplayConsumed
+	}
+	return 0
+}
+
 func (s *BillingSession) Reserve(targetQuota int) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -361,13 +376,27 @@ func (s *BillingSession) rollbackFundingReserve(delta int) {
 			referralPart = delta
 		}
 		if referralPart > 0 {
-			if err := model.RefundReferralQuota(funding.userId, int64(referralPart)); err != nil {
+			var dispPart int64
+			if referralPart == funding.referralConsumed {
+				dispPart = funding.referralDisplayConsumed
+			} else if funding.referralConsumed > 0 {
+				dispPart = funding.referralDisplayConsumed * int64(referralPart) / int64(funding.referralConsumed)
+			}
+			if err := model.RefundReferralQuotaWithDisplay(funding.userId, int64(referralPart), dispPart); err != nil {
 				common.SysLog("error rolling back referral portion of wallet funding reserve: " + err.Error())
 			} else {
 				funding.referralConsumed -= referralPart
+				funding.referralDisplayConsumed -= dispPart
+				if funding.referralDisplayConsumed < 0 {
+					funding.referralDisplayConsumed = 0
+				}
 			}
 		}
 		walletPart := delta - referralPart
+		if walletPart <= 0 {
+			funding.consumed -= delta
+			return
+		}
 
 		var err error
 		if funding.holdID != "" && !common.BatchUpdateEnabled {

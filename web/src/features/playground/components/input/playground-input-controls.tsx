@@ -113,13 +113,13 @@ export function PlaygroundInputControls({
     )
 
   return (
-    <div className='flex w-full min-w-0 flex-wrap items-center justify-between gap-2'>
-      <div className='flex min-w-0 flex-1 flex-wrap items-center gap-1.5'>
+    <div className='flex w-full min-w-0 flex-nowrap items-center justify-between gap-1.5 sm:flex-wrap sm:gap-2'>
+      <div className='flex shrink-0 items-center gap-1.5 sm:min-w-0 sm:flex-1 sm:flex-wrap'>
         {tools}
       </div>
 
-      <div className='flex min-w-0 shrink-0 items-center gap-1.5 sm:gap-2'>
-        <div className='min-w-0 max-w-[120px] sm:max-w-none'>
+      <div className='flex min-w-0 flex-1 items-center justify-end gap-1.5 sm:flex-initial sm:shrink-0 sm:gap-2'>
+        <div className='min-w-0 flex-1 sm:flex-initial sm:max-w-none [&_button]:max-sm:w-full [&_button]:max-sm:justify-between'>
           {renderSelector()}
         </div>
         {renderSubmitButton()}

@@ -19,7 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { Radio as RadioPrimitive } from '@base-ui/react/radio'
 import { RadioGroup as Radio } from '@base-ui/react/radio-group'
 import { CircleCheck, Palette, RotateCcw } from 'lucide-react'
-import type { SVGProps } from 'react'
+import { type SVGProps, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { IconDir } from '@/assets/custom/icon-dir'
@@ -40,6 +40,14 @@ import {
 } from '@/components/drawer-layout'
 import { Button } from '@/components/ui/button'
 import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import {
   Sheet,
   SheetContent,
   SheetDescription,
@@ -53,6 +61,11 @@ import { type Collapsible, useLayout } from '@/context/layout-provider'
 import { useThemeCustomization } from '@/context/theme-customization-provider'
 import { useTheme } from '@/context/theme-provider'
 import {
+  INTERFACE_LANGUAGE_OPTIONS,
+  normalizeInterfaceLanguage,
+} from '@/i18n/languages'
+import { api } from '@/lib/api'
+import {
   type ContentLayout,
   THEME_PRESETS,
   type ThemeFont,
@@ -61,6 +74,8 @@ import {
   type ThemeScale,
 } from '@/lib/theme-customization'
 import { cn } from '@/lib/utils'
+import { useAuthStore } from '@/stores/auth-store'
+import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import { useSidebar } from './ui/sidebar'
 
@@ -91,11 +106,11 @@ export function ConfigDrawer() {
             variant='ghost'
             aria-label={t('Open theme settings')}
             aria-describedby='config-drawer-description'
-            className='max-md:hidden'
+            className='size-9'
           />
         }
       >
-        <Palette className='size-[1.2rem]' aria-hidden='true' />
+        <Palette className='size-[18px]' strokeWidth={1.75} aria-hidden='true' />
       </SheetTrigger>
       <SheetContent className={sideDrawerContentClassName('sm:max-w-md')}>
         <SheetHeader className={sideDrawerHeaderClassName()}>
@@ -105,6 +120,7 @@ export function ConfigDrawer() {
           </SheetDescription>
         </SheetHeader>
         <div className={sideDrawerFormClassName()}>
+          <LanguageCurrencyConfig />
           <ThemeConfig />
           <PresetConfig />
           <FontConfig />
@@ -208,6 +224,134 @@ function RadioGroupItem(props: {
         {props.item.label}
       </div>
     </Item>
+  )
+}
+
+function LanguageCurrencyConfig() {
+  const { i18n, t } = useTranslation()
+  const user = useAuthStore((s) => s.auth.user)
+  const setUser = useAuthStore((s) => s.auth.setUser)
+  const displayCurrencies = useSystemConfigStore(
+    (s) => s.config.currency.displayCurrencies
+  )
+  const selectedCurrencyCode = useSystemConfigStore(
+    (s) => s.config.currency.selectedCurrencyCode
+  )
+  const setSelectedCurrencyCode = useSystemConfigStore(
+    (s) => s.setSelectedCurrencyCode
+  )
+
+  const currentLanguage = normalizeInterfaceLanguage(i18n.language)
+  const activeCurrency =
+    displayCurrencies?.find(
+      (c) =>
+        c.code.toUpperCase() === (selectedCurrencyCode ?? '').toUpperCase()
+    ) ?? displayCurrencies?.[0]
+
+  const handleLanguageChange = useCallback(
+    async (code: string | null) => {
+      if (!code) return
+      await i18n.changeLanguage(code)
+      if (user) {
+        try {
+          await api.put('/api/user/self', { language: code })
+        } catch {
+          // Best-effort persistence
+        }
+      }
+    },
+    [i18n, user]
+  )
+
+  const handleCurrencyChange = useCallback(
+    async (code: string | null) => {
+      if (!code) return
+      const normalized = code.toUpperCase()
+      setSelectedCurrencyCode(normalized)
+      i18n.emit('languageChanged', i18n.language)
+      if (user) {
+        try {
+          const parsedSetting =
+            typeof user.setting === 'string'
+              ? JSON.parse(user.setting || '{}')
+              : { ...(user.setting ?? {}) }
+          setUser({
+            ...user,
+            setting: { ...parsedSetting, preferred_currency: normalized },
+          })
+          await api.put('/api/user/self', { preferred_currency: normalized })
+        } catch {
+          // Best-effort persistence
+        }
+      }
+    },
+    [i18n, setSelectedCurrencyCode, setUser, user]
+  )
+
+  const hasMultipleCurrencies = Boolean(
+    displayCurrencies && displayCurrencies.length > 1
+  )
+
+  return (
+    <div>
+      <SectionTitle title={t('Language & Currency')} />
+      <div
+        className={cn(
+          'grid gap-3',
+          hasMultipleCurrencies ? 'grid-cols-2' : 'grid-cols-1'
+        )}
+      >
+        <div className='space-y-1'>
+          <span className='text-muted-foreground text-xs'>{t('Language')}</span>
+          <Select
+            value={currentLanguage}
+            onValueChange={(v) => void handleLanguageChange(v)}
+          >
+            <SelectTrigger className='h-9 w-full text-xs'>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent alignItemWithTrigger={false}>
+              <SelectGroup>
+                {INTERFACE_LANGUAGE_OPTIONS.map((lang) => (
+                  <SelectItem key={lang.code} value={lang.code}>
+                    <span className='me-1.5'>{lang.flag}</span>
+                    {lang.label}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+        </div>
+
+        {hasMultipleCurrencies && activeCurrency && (
+          <div className='space-y-1'>
+            <span className='text-muted-foreground text-xs'>
+              {t('Display Currency')}
+            </span>
+            <Select
+              value={activeCurrency.code}
+              onValueChange={(v) => void handleCurrencyChange(v)}
+            >
+              <SelectTrigger className='h-9 w-full text-xs'>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent alignItemWithTrigger={false}>
+                <SelectGroup>
+                  {(displayCurrencies ?? []).map((option) => (
+                    <SelectItem key={option.code} value={option.code}>
+                      <span className='me-1.5'>
+                        {option.icon || option.symbol || option.code}
+                      </span>
+                      {option.code}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          </div>
+        )}
+      </div>
+    </div>
   )
 }
 

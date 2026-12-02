@@ -16,9 +16,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useEffect, useMemo } from 'react'
+import { Palette, Tag } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 
 import {
   Form,
@@ -27,6 +29,8 @@ import {
   FormField,
   FormLabel,
 } from '@/components/ui/form'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 
 import {
@@ -38,16 +42,24 @@ import {
 } from '../components/settings-form-layout'
 import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
-import { useUpdateOption } from '../hooks/use-update-option'
+import { useUpdateOptionsBulk } from '../hooks/use-update-option'
 import {
+  DEFAULT_SIDEBAR_TAG_COLOR,
   SIDEBAR_MODULES_DEFAULT,
+  SIDEBAR_TAG_COLOR_PRESETS,
   type SidebarModulesAdminConfig,
+  type SidebarModuleTagsConfig,
+  normalizeSidebarTagColor,
   serializeSidebarModulesAdmin,
+  serializeSidebarModuleTags,
 } from './config'
 
 type SidebarModulesSectionProps = {
   config: SidebarModulesAdminConfig
   initialSerialized: string
+  initialTags: SidebarModuleTagsConfig
+  initialTagsSerialized: string
+  initialTagColor: string
 }
 
 type SidebarFormValues = SidebarModulesAdminConfig
@@ -60,9 +72,17 @@ const toTitleCase = (value: string) =>
 export function SidebarModulesSection({
   config,
   initialSerialized,
+  initialTags,
+  initialTagsSerialized,
+  initialTagColor,
 }: SidebarModulesSectionProps) {
   const { t } = useTranslation()
-  const updateOption = useUpdateOption()
+  const updateOptionsBulk = useUpdateOptionsBulk()
+  const [moduleTags, setModuleTags] =
+    useState<SidebarModuleTagsConfig>(initialTags)
+  const [tagColor, setTagColor] = useState<string>(() =>
+    normalizeSidebarTagColor(initialTagColor)
+  )
 
   const sectionMeta: Record<string, { title: string; description: string }> = {
     chat: {
@@ -212,23 +232,53 @@ export function SidebarModulesSection({
     form.reset(formDefaults)
   }, [formDefaults, form])
 
+  useEffect(() => {
+    setModuleTags(initialTags)
+  }, [initialTags])
+
+  useEffect(() => {
+    setTagColor(normalizeSidebarTagColor(initialTagColor))
+  }, [initialTagColor])
+
   const onSubmit = async (values: SidebarFormValues) => {
     const serialized = serializeSidebarModulesAdmin(values)
-    if (serialized === initialSerialized) {
+    const serializedTags = serializeSidebarModuleTags(moduleTags)
+    const normalizedColor = normalizeSidebarTagColor(tagColor)
+    const payload: Record<string, string> = {}
+
+    if (serialized !== initialSerialized) {
+      payload.SidebarModulesAdmin = serialized
+    }
+    if (serializedTags !== initialTagsSerialized) {
+      payload.SidebarModuleTags = serializedTags
+    }
+    if (normalizedColor !== normalizeSidebarTagColor(initialTagColor)) {
+      payload.SidebarModuleTagColor = normalizedColor
+    }
+    if (Object.keys(payload).length === 0) {
       return
     }
 
-    await updateOption.mutateAsync({
-      key: 'SidebarModulesAdmin',
-      value: serialized,
-    })
+    try {
+      await updateOptionsBulk.mutateAsync(payload)
+      toast.success(t('Setting updated successfully'))
+    } catch (error) {
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : t('Failed to update setting')
+      )
+    }
   }
 
   const resetToDefault = () => {
     form.reset(SIDEBAR_MODULES_DEFAULT)
+    setModuleTags({})
+    setTagColor(DEFAULT_SIDEBAR_TAG_COLOR)
   }
 
   const sections = Object.entries(config)
+  const activeTagColor = normalizeSidebarTagColor(tagColor)
 
   return (
     <SettingsSection title={t('Sidebar modules')}>
@@ -237,10 +287,77 @@ export function SidebarModulesSection({
           <SettingsPageFormActions
             onSave={form.handleSubmit(onSubmit)}
             onReset={resetToDefault}
-            isSaving={updateOption.isPending}
+            isSaving={updateOptionsBulk.isPending}
             resetLabel='Reset to default'
             saveLabel='Save sidebar modules'
           />
+
+          <div
+            data-settings-form-span='full'
+            className='bg-card rounded-xl border p-4 shadow-xs'
+          >
+            <div className='flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between'>
+              <div className='space-y-1'>
+                <div className='flex items-center gap-2'>
+                  <Palette className='text-primary size-4' />
+                  <Label className='text-sm font-semibold'>
+                    {t('Sidebar Tag Color')}
+                  </Label>
+                </div>
+                <p className='text-muted-foreground text-xs'>
+                  {t(
+                    'Choose the accent color for optional right-aligned module tags displayed on sidebar buttons.'
+                  )}
+                </p>
+              </div>
+              <div className='bg-muted/40 inline-flex shrink-0 items-center gap-2.5 rounded-lg border px-3 py-1.5 text-xs font-medium'>
+                <span>{t('Playground')}</span>
+                <span
+                  className='inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10px] leading-none font-semibold tracking-tight'
+                  style={{
+                    backgroundColor: `${activeTagColor}1a`,
+                    borderColor: `${activeTagColor}4d`,
+                    color: activeTagColor,
+                  }}
+                >
+                  {t('Free')}
+                </span>
+              </div>
+            </div>
+
+            <div className='mt-3 flex flex-wrap items-center gap-2'>
+              {SIDEBAR_TAG_COLOR_PRESETS.map((preset) => {
+                const isSelected = activeTagColor === preset.value
+                return (
+                  <button
+                    key={preset.value}
+                    type='button'
+                    onClick={() => setTagColor(preset.value)}
+                    title={preset.label}
+                    aria-label={preset.label}
+                    aria-pressed={isSelected}
+                    className={`flex size-7 items-center justify-center rounded-full border-2 transition-transform hover:scale-105 ${
+                      isSelected
+                        ? 'border-foreground ring-ring/40 ring-2'
+                        : 'border-transparent'
+                    }`}
+                    style={{ backgroundColor: preset.value }}
+                  />
+                )
+              })}
+              <label className='bg-background hover:bg-muted/50 ml-1 inline-flex cursor-pointer items-center gap-2 rounded-md border px-2.5 py-1 text-xs font-medium'>
+                <input
+                  type='color'
+                  value={activeTagColor}
+                  onChange={(e) => setTagColor(e.target.value)}
+                  className='size-4 cursor-pointer rounded border-0 bg-transparent p-0'
+                  aria-label={t('Custom color')}
+                />
+                <span className='font-mono uppercase'>{activeTagColor}</span>
+              </label>
+            </div>
+          </div>
+
           {sections.map(([sectionKey, sectionConfig]) => {
             const sectionInfo = sectionMeta[sectionKey] ?? {
               title: toTitleCase(sectionKey),
@@ -280,32 +397,75 @@ export function SidebarModulesSection({
                       title: toTitleCase(moduleKey),
                       description: t('Custom module'),
                     }
+                    const tagFieldKey = `${sectionKey}.${moduleKey}`
+                    const tagValue = moduleTags[tagFieldKey] ?? ''
                     return (
                       <FormField
-                        key={`${sectionKey}.${moduleKey}`}
+                        key={tagFieldKey}
                         control={form.control}
                         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                        name={`${sectionKey}.${moduleKey}` as any}
-                        render={({ field }) => (
-                          <SettingsSwitchItem className='py-2'>
-                            <SettingsSwitchContent>
-                              <FormLabel>{moduleInfo.title}</FormLabel>
-                              <FormDescription>
-                                {moduleInfo.description}
-                              </FormDescription>
-                            </SettingsSwitchContent>
-                            <FormControl>
-                              <Switch
-                                checked={Boolean(field.value)}
-                                onCheckedChange={field.onChange}
-                                disabled={
-                                  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                                  !form.watch(`${sectionKey}.enabled` as any)
-                                }
-                              />
-                            </FormControl>
-                          </SettingsSwitchItem>
-                        )}
+                        name={tagFieldKey as any}
+                        render={({ field }) => {
+                          const sectionEnabled = Boolean(
+                            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                            form.watch(`${sectionKey}.enabled` as any)
+                          )
+                          const isModuleActive =
+                            sectionEnabled && Boolean(field.value)
+                          return (
+                            <div className='bg-card/50 flex flex-col gap-2.5 rounded-lg border px-3.5 py-3'>
+                              <SettingsSwitchItem className='py-0'>
+                                <SettingsSwitchContent>
+                                  <div className='flex items-center gap-2'>
+                                    <FormLabel>{moduleInfo.title}</FormLabel>
+                                    {tagValue.trim() && (
+                                      <span
+                                        className='inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10px] leading-none font-semibold tracking-tight'
+                                        style={{
+                                          backgroundColor: `${activeTagColor}1a`,
+                                          borderColor: `${activeTagColor}4d`,
+                                          color: activeTagColor,
+                                        }}
+                                      >
+                                        {tagValue.trim()}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <FormDescription>
+                                    {moduleInfo.description}
+                                  </FormDescription>
+                                </SettingsSwitchContent>
+                                <FormControl>
+                                  <Switch
+                                    checked={Boolean(field.value)}
+                                    onCheckedChange={field.onChange}
+                                    disabled={!sectionEnabled}
+                                  />
+                                </FormControl>
+                              </SettingsSwitchItem>
+                              <div className='flex items-center gap-2 border-t pt-2'>
+                                <Tag className='text-muted-foreground size-3.5 shrink-0' />
+                                <Input
+                                  value={tagValue}
+                                  onChange={(e) => {
+                                    const nextVal = e.target.value.slice(0, 24)
+                                    setModuleTags((prev) => ({
+                                      ...prev,
+                                      [tagFieldKey]: nextVal,
+                                    }))
+                                  }}
+                                  maxLength={24}
+                                  disabled={!isModuleActive}
+                                  placeholder={t(
+                                    'Optional tag (e.g. Free, Beta, New)'
+                                  )}
+                                  className='h-8 text-xs'
+                                  aria-label={`${moduleInfo.title} ${t('Tag')}`}
+                                />
+                              </div>
+                            </div>
+                          )
+                        }}
                       />
                     )
                   })}

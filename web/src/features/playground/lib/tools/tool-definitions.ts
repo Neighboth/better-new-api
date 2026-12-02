@@ -155,7 +155,7 @@ const TOOL_DEFINITIONS: Record<
     function: {
       name: 'artifact_create',
       description:
-        'Create or replace a live interactive Artifact project shown in the split-screen preview pane (supports multi-file HTML/CSS/JS, React JSX/TSX, Vue SFC, PHP server-rendered pages, Python/Go/Ruby/Lua/SQL runnable scripts, SVG, Markdown, CSV/JSON interactive tables, and zoomable Mermaid diagrams).',
+        'Create or replace an Artifact project shown in the split-screen pane. Live executable / rendered languages: browser preview (HTML, CSS, JavaScript, React JSX/TSX, Vue SFC, SVG, Mermaid diagrams, Markdown, interactive CSV/TSV/JSON tables) and server sandbox execution (PHP, Python, Go, Ruby, Lua, SQL). All other languages (such as C, C++, C#, Java, Kotlin, Swift, Rust, Dart, Shell/Bash, YAML, TOML, etc.) are NOT executed in Artifacts and are only displayed to the user as read-only source code.',
       parameters: {
         type: 'object',
         properties: {
@@ -403,7 +403,7 @@ export function buildToolAvailabilityPrompt(
   }
   if (toolsEnabled.artifacts) {
     available.push(
-      '`artifact_create`, `artifact_update_file`, `artifact_delete_file`, `artifact_delete_all`, `artifact_set_env`, `artifact_diagram` - build, edit, and live-preview interactive multi-file HTML/CSS/JS, React, Vue, PHP, Python/Go/Ruby/Lua/SQL, Markdown, CSV/JSON tables, SVG, and zoomable Mermaid diagrams in the split-screen Artifacts workspace'
+      '`artifact_create`, `artifact_update_file`, `artifact_delete_file`, `artifact_delete_all`, `artifact_set_env`, `artifact_diagram` - create and edit projects in the split-screen Artifacts pane. Artifacts can LIVE-EXECUTE and preview ONLY: browser-rendered HTML/CSS/JS, React (JSX/TSX), Vue SFC, SVG, Mermaid diagrams, Markdown, CSV/TSV/JSON tables, plus server-sandboxed PHP, Python, Go, Ruby, Lua, and SQL. Any other language (C, C++, C#, Java, Kotlin, Swift, Rust, Dart, Bash/Shell, YAML, Dockerfile, etc.) CANNOT be executed in Artifacts — its files are only shown to the user as read-only code in the Code tab; never tell the user those non-executable languages are running live'
     )
   }
   if (toolsEnabled.create_download_file) {

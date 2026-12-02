@@ -300,7 +300,6 @@ export function useStudioGeneration() {
   const abortRef = useRef<AbortController | null>(null)
   const controllersRef = useRef<Map<string, AbortController>>(new Map())
   const activePollingTasks = useRef<Set<string>>(new Set())
-  const hasMountedResumeRef = useRef(false)
   const syncedIdsRef = useRef<Set<string>>(new Set())
 
   // Seed the tombstone watermark from the previous session.
@@ -439,11 +438,10 @@ export function useStudioGeneration() {
     )
   }, [])
 
-  // Auto-resume background polling for any pending video items on mount once
+  // Auto-resume background polling for any pending video items whenever items load
+  // (including asynchronously hydrated items fetched from /api/studio/items).
+  // activePollingTasks and controllersRef deduplicate each item individually.
   useEffect(() => {
-    if (hasMountedResumeRef.current) return
-    hasMountedResumeRef.current = true
-
     const pendingVideos = items.filter(
       (item) => item.status === 'pending' && item.mode === 'video'
     )

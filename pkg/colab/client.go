@@ -2,7 +2,9 @@ package colab
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -230,15 +232,18 @@ func doWithRetry(fn func() error) error {
 	return err
 }
 
-func (c *Client) doTunnel(method, fullURL, xsrfToken string, out any) error {
+func (c *Client) doTunnelWithContext(ctx context.Context, method, fullURL, xsrfToken, clientAgent string, out any) error {
+	if clientAgent == "" {
+		clientAgent = "colab-cli"
+	}
 	return doWithRetry(func() error {
-		req, err := http.NewRequest(method, fullURL, nil)
+		req, err := http.NewRequestWithContext(ctx, method, fullURL, nil)
 		if err != nil {
 			return err
 		}
 		req.Header.Set("Authorization", "Bearer "+c.AccessToken)
 		req.Header.Set("Accept", "application/json")
-		req.Header.Set("X-Colab-Client-Agent", "colab-cli")
+		req.Header.Set("X-Colab-Client-Agent", clientAgent)
 		if xsrfToken != "" {
 			req.Header.Set("X-Goog-Colab-Token", xsrfToken)
 		}
@@ -268,12 +273,22 @@ func (c *Client) doTunnel(method, fullURL, xsrfToken string, out any) error {
 	})
 }
 
+func (c *Client) doTunnel(method, fullURL, xsrfToken string, out any) error {
+	return c.doTunnelWithContext(context.Background(), method, fullURL, xsrfToken, "colab-cli", out)
+}
+
 // AccountInfo describes eligible accelerators and balance from Colab user-info / ccu-info.
 type AccountInfo struct {
 	EligibleGPUs     []string `json:"eligibleGpus"`
 	EligibleTPUs     []string `json:"eligibleTpus"`
 	SubscriptionTier string   `json:"subscriptionTier"`
 	CurrentBalance   float64  `json:"currentBalance"`
+	BalanceKnown     bool     `json:"balanceKnown"`
+}
+
+func normalizeColabKey(key string) string {
+	key = strings.ToLower(strings.TrimSpace(key))
+	return strings.NewReplacer("_", "", "-", "").Replace(key)
 }
 
 func parseColabFloat(v any) (float64, bool) {
@@ -284,6 +299,10 @@ func parseColabFloat(v any) (float64, bool) {
 		return float64(val), true
 	case int64:
 		return float64(val), true
+	case json.Number:
+		if parsed, err := val.Float64(); err == nil {
+			return parsed, true
+		}
 	case string:
 		trimmed := strings.TrimSpace(val)
 		if trimmed == "" {
@@ -292,6 +311,20 @@ func parseColabFloat(v any) (float64, bool) {
 		var parsed float64
 		if _, err := fmt.Sscanf(trimmed, "%f", &parsed); err == nil {
 			return parsed, true
+		}
+	case map[string]any:
+		// Support Protobuf Decimal / Money / Wrapper objects ({units, nanos}, {value}, {amount}, {balance})
+		units, hasUnits := parseColabFloat(val["units"])
+		nanos, hasNanos := parseColabFloat(val["nanos"])
+		if hasUnits || hasNanos {
+			return units + nanos/1e9, true
+		}
+		for _, k := range []string{"value", "amount", "balance", "remaining"} {
+			if sub, ok := val[k]; ok {
+				if f, ok2 := parseColabFloat(sub); ok2 {
+					return f, true
+				}
+			}
 		}
 	}
 	return 0, false
@@ -342,85 +375,122 @@ func extractColabAccountInfoFromMap(raw map[string]any, target *AccountInfo) {
 		}
 	}
 
-	if gpus, ok := raw["eligibleGpus"].([]any); ok {
-		for _, item := range gpus {
-			if s, ok := item.(string); ok {
-				appendUnique(&target.EligibleGPUs, s)
+	lookupNorm := func(m map[string]any, normKey string) (any, bool) {
+		for k, v := range m {
+			if normalizeColabKey(k) == normKey {
+				return v, true
+			}
+		}
+		return nil, false
+	}
+
+	if rawGPUs, ok := lookupNorm(raw, "eligiblegpus"); ok {
+		if gpus, ok := rawGPUs.([]any); ok {
+			for _, item := range gpus {
+				if s, ok := item.(string); ok {
+					appendUnique(&target.EligibleGPUs, s)
+				}
 			}
 		}
 	}
-	if tpus, ok := raw["eligibleTpus"].([]any); ok {
-		for _, item := range tpus {
-			if s, ok := item.(string); ok {
-				appendUnique(&target.EligibleTPUs, s)
+	if rawTPUs, ok := lookupNorm(raw, "eligibletpus"); ok {
+		if tpus, ok := rawTPUs.([]any); ok {
+			for _, item := range tpus {
+				if s, ok := item.(string); ok {
+					appendUnique(&target.EligibleTPUs, s)
+				}
 			}
 		}
 	}
-	if accels, ok := raw["eligibleAccelerators"].([]any); ok {
-		for _, entry := range accels {
-			m, ok := entry.(map[string]any)
-			if !ok {
-				continue
-			}
-			variant := strings.ToUpper(strings.TrimSpace(fmt.Sprint(m["variant"])))
-			models, _ := m["models"].([]any)
-			for _, modelItem := range models {
-				modelStr, ok := modelItem.(string)
-				if !ok || strings.TrimSpace(modelStr) == "" {
+	if rawAccels, ok := lookupNorm(raw, "eligibleaccelerators"); ok {
+		if accels, ok := rawAccels.([]any); ok {
+			for _, entry := range accels {
+				m, ok := entry.(map[string]any)
+				if !ok {
 					continue
 				}
-				if strings.Contains(variant, "TPU") {
-					appendUnique(&target.EligibleTPUs, modelStr)
-				} else {
-					appendUnique(&target.EligibleGPUs, modelStr)
+				variant := strings.ToUpper(strings.TrimSpace(fmt.Sprint(m["variant"])))
+				models, _ := m["models"].([]any)
+				for _, modelItem := range models {
+					modelStr, ok := modelItem.(string)
+					if !ok || strings.TrimSpace(modelStr) == "" {
+						continue
+					}
+					if strings.Contains(variant, "TPU") {
+						appendUnique(&target.EligibleTPUs, modelStr)
+					} else {
+						appendUnique(&target.EligibleGPUs, modelStr)
+					}
 				}
 			}
 		}
 	}
 
-	if tier := parseColabTier(raw["subscriptionTier"]); tier != "" {
-		if target.SubscriptionTier == "" || strings.EqualFold(target.SubscriptionTier, "SUBSCRIPTION_TIER_NONE") {
-			target.SubscriptionTier = tier
+	if rawTier, ok := lookupNorm(raw, "subscriptiontier"); ok {
+		if tier := parseColabTier(rawTier); tier != "" {
+			if target.SubscriptionTier == "" || strings.EqualFold(target.SubscriptionTier, "SUBSCRIPTION_TIER_NONE") {
+				target.SubscriptionTier = tier
+			}
 		}
 	}
 
-	// Google AI Pro / Colab Pro / PAYG expose balance across different fields depending on endpoint version.
+	// Google AI Pro / Colab Pro / PAYG expose balance across different camelCase or snake_case fields.
 	balanceKeys := []string{
-		"paidComputeUnitsBalance",
-		"currentBalance",
-		"remainingBalance",
-		"computeUnitsBalance",
-		"ccuBalance",
-		"totalBalance",
+		"paidcomputeunitsbalance",
+		"procomputeunitsbalance",
+		"computeunitsbalance",
+		"currentbalance",
+		"remainingbalance",
+		"ccubalance",
+		"totalbalance",
+		"remainingcomputeunits",
+		"availablecomputeunits",
+		"freecomputeunitsbalance",
 	}
 	for _, key := range balanceKeys {
-		if val, ok := parseColabFloat(raw[key]); ok && val > target.CurrentBalance {
-			target.CurrentBalance = val
+		if rawVal, exists := lookupNorm(raw, key); exists {
+			if val, ok := parseColabFloat(rawVal); ok {
+				target.BalanceKnown = true
+				if val > target.CurrentBalance {
+					target.CurrentBalance = val
+				}
+			}
 		}
 	}
 
 	// Sum nested paid/free quota blocks if present.
 	nestedSum := 0.0
-	for _, blockKey := range []string{"paidCcuQuotaInfo", "freeCcuQuotaInfo", "ccuQuotaInfo", "computeUnitsQuota"} {
-		if block, ok := raw[blockKey].(map[string]any); ok {
-			for _, subKey := range []string{"remainingTokens", "remainingCcu", "remainingBalance", "currentBalance", "balance", "paidComputeUnitsBalance"} {
-				if val, ok := parseColabFloat(block[subKey]); ok && val > 0 {
-					nestedSum += val
-					break
+	nestedFound := false
+	for _, blockKey := range []string{"paidccuquotainfo", "freeccuquotainfo", "ccuquotainfo", "computeunitsquota", "computeunits", "ccuinfo", "ccuconsumptioninfo"} {
+		if rawBlock, exists := lookupNorm(raw, blockKey); exists {
+			if block, ok := rawBlock.(map[string]any); ok {
+				for _, subKey := range []string{"paidcomputeunitsbalance", "procomputeunitsbalance", "remainingccu", "remainingbalance", "currentbalance", "remainingcomputeunits", "balance", "remainingtokens"} {
+					if rawSub, ok2 := lookupNorm(block, subKey); ok2 {
+						if val, ok3 := parseColabFloat(rawSub); ok3 {
+							nestedFound = true
+							if val > 0 {
+								nestedSum += val
+								break
+							}
+						}
+					}
 				}
 			}
 		}
 	}
-	if nestedSum > target.CurrentBalance {
-		target.CurrentBalance = nestedSum
+	if nestedFound {
+		target.BalanceKnown = true
+		if nestedSum > target.CurrentBalance {
+			target.CurrentBalance = nestedSum
+		}
 	}
 
 	// Endpoint versions wrap the account payload differently (data, user,
-	// accounts, subscription, ccu, quota...). Walk the tree so the balance is
-	// still found instead of rendering "0.00 Compute Units" for Google AI Pro
-	// and Colab Pro accounts.
-	if target.CurrentBalance <= 0 {
-		if val, ok := findColabBalanceDeep(raw, 0); ok && val > target.CurrentBalance {
+	// accounts, subscription, ccu, quota...). Walk the entire tree taking the
+	// highest balance so Google AI Pro / Colab Pro accounts never drop to 0.00.
+	if val, found := findColabBalanceDeep(raw, 0); found {
+		target.BalanceKnown = true
+		if val > target.CurrentBalance {
 			target.CurrentBalance = val
 		}
 	}
@@ -445,10 +515,11 @@ func findColabStringListDeep(node any, key string, depth int) []string {
 	if depth > 4 {
 		return nil
 	}
+	targetNorm := normalizeColabKey(key)
 	switch v := node.(type) {
 	case map[string]any:
 		for mapKey, value := range v {
-			if strings.EqualFold(mapKey, key) {
+			if normalizeColabKey(mapKey) == targetNorm {
 				if items, ok := value.([]any); ok {
 					out := make([]string, 0, len(items))
 					for _, item := range items {
@@ -479,10 +550,14 @@ func findColabStringListDeep(node any, key string, depth int) []string {
 
 var colabBalanceKeys = map[string]bool{
 	"paidcomputeunitsbalance": true,
+	"procomputeunitsbalance":  true,
+	"freecomputeunitsbalance": true,
 	"currentbalance":          true,
 	"remainingbalance":        true,
 	"computeunitsbalance":     true,
 	"computebalance":          true,
+	"remainingcomputeunits":   true,
+	"availablecomputeunits":   true,
 	"ccubalance":              true,
 	"totalbalance":            true,
 	"remainingccu":            true,
@@ -491,31 +566,42 @@ var colabBalanceKeys = map[string]bool{
 }
 
 func findColabBalanceDeep(node any, depth int) (float64, bool) {
-	if depth > 4 {
+	if depth > 5 {
 		return 0, false
 	}
+	best := 0.0
+	found := false
 	switch v := node.(type) {
 	case map[string]any:
 		for key, value := range v {
-			if colabBalanceKeys[strings.ToLower(strings.TrimSpace(key))] {
-				if val, ok := parseColabFloat(value); ok && val > 0 {
-					return val, true
+			if colabBalanceKeys[normalizeColabKey(key)] {
+				if val, ok := parseColabFloat(value); ok {
+					if !found || val > best {
+						best = val
+						found = true
+					}
 				}
 			}
 		}
 		for _, value := range v {
 			if val, ok := findColabBalanceDeep(value, depth+1); ok {
-				return val, true
+				if !found || val > best {
+					best = val
+					found = true
+				}
 			}
 		}
 	case []any:
 		for _, value := range v {
 			if val, ok := findColabBalanceDeep(value, depth+1); ok {
-				return val, true
+				if !found || val > best {
+					best = val
+					found = true
+				}
 			}
 		}
 	}
-	return 0, false
+	return best, found
 }
 
 func findColabTierDeep(node any, depth int) string {
@@ -524,9 +610,12 @@ func findColabTierDeep(node any, depth int) string {
 	}
 	switch v := node.(type) {
 	case map[string]any:
-		for _, key := range []string{"subscriptionTier", "subscription_tier", "colabTier", "colab_tier", "tier"} {
-			if tier := parseColabTier(v[key]); tier != "" && !strings.EqualFold(tier, "SUBSCRIPTION_TIER_NONE") {
-				return tier
+		for k, val := range v {
+			nk := normalizeColabKey(k)
+			if nk == "subscriptiontier" || nk == "colabtier" || nk == "tier" {
+				if tier := parseColabTier(val); tier != "" && !strings.EqualFold(tier, "SUBSCRIPTION_TIER_NONE") {
+					return tier
+				}
 			}
 		}
 		for _, value := range v {
@@ -544,10 +633,29 @@ func findColabTierDeep(node any, depth int) string {
 	return ""
 }
 
+func appendQueryParam(rawURL, key, val string) string {
+	if strings.Contains(rawURL, key+"=") {
+		return rawURL
+	}
+	sep := "?"
+	if strings.Contains(rawURL, "?") {
+		sep = "&"
+	}
+	return rawURL + sep + key + "=" + val
+}
+
 // GetAccountInfo fetches eligible GPUs/TPUs, subscription tier, and live Compute Units balance
-// by querying Colab's modern /v1/user-info endpoint (used for Google AI Pro / Colab Pro) and
-// merging with the consumer tunnel /tun/m/ccu-info endpoint.
+// by querying Colab's modern /v1/user-info?get_ccu_consumption_info=true endpoint (used for
+// Google AI Pro / Colab Pro) and merging with the consumer tunnel /tun/m/ccu-info endpoint.
 func (c *Client) GetAccountInfo() (*AccountInfo, error) {
+	return c.GetAccountInfoWithContext(context.Background())
+}
+
+// GetAccountInfoWithContext is the context-aware version of GetAccountInfo.
+func (c *Client) GetAccountInfoWithContext(ctx context.Context) (*AccountInfo, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	tunnelBase := strings.TrimRight(c.TunnelBaseURL, "/")
 	if tunnelBase == "" {
 		tunnelBase = DefaultTunnelBaseURL
@@ -563,10 +671,22 @@ func (c *Client) GetAccountInfo() (*AccountInfo, error) {
 		firstErr error
 	)
 
-	// 1. Query modern Colab PA user-info endpoint (reports paidComputeUnitsBalance for Google AI Pro / Colab Pro).
+	// 1. Query modern Colab PA user-info endpoint with get_ccu_consumption_info=true
+	//    so paidComputeUnitsBalance is populated for Google AI Pro / Colab Pro accounts.
 	if userInfoURL != "" && (tunnelBase == DefaultTunnelBaseURL || userInfoURL != DefaultUserInfoURL) {
+		ccuUserInfoURL := appendQueryParam(userInfoURL, "get_ccu_consumption_info", "true")
 		var userInfoRaw map[string]any
-		if err := c.doTunnel(http.MethodGet, userInfoURL, "", &userInfoRaw); err == nil && len(userInfoRaw) > 0 {
+		err := c.doTunnelWithContext(ctx, http.MethodGet, ccuUserInfoURL, "", "vscode", &userInfoRaw)
+		if err != nil || len(userInfoRaw) == 0 {
+			// Fallback with colab-cli agent and/or plain URL
+			userInfoRaw = nil
+			err = c.doTunnelWithContext(ctx, http.MethodGet, ccuUserInfoURL, "", "colab-cli", &userInfoRaw)
+		}
+		if err != nil || len(userInfoRaw) == 0 {
+			userInfoRaw = nil
+			err = c.doTunnelWithContext(ctx, http.MethodGet, userInfoURL, "", "colab-cli", &userInfoRaw)
+		}
+		if err == nil && len(userInfoRaw) > 0 {
 			extractColabAccountInfoFromMap(userInfoRaw, info)
 			gotAny = true
 		} else if err != nil {
@@ -576,7 +696,7 @@ func (c *Client) GetAccountInfo() (*AccountInfo, error) {
 
 	// 2. Query tunnel /ccu-info endpoint and merge highest balance + full eligible GPUs/TPUs.
 	var ccuRaw map[string]any
-	if err := c.doTunnel(http.MethodGet, tunnelBase+"/ccu-info?authuser=0", "", &ccuRaw); err == nil && len(ccuRaw) > 0 {
+	if err := c.doTunnelWithContext(ctx, http.MethodGet, tunnelBase+"/ccu-info?authuser=0", "", "colab-cli", &ccuRaw); err == nil && len(ccuRaw) > 0 {
 		extractColabAccountInfoFromMap(ccuRaw, info)
 		gotAny = true
 	} else if err != nil && firstErr == nil {

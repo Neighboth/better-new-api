@@ -17,7 +17,7 @@ import (
 
 const (
 	maxFileManagerAPIUploadBytes = 200 << 20 // 200 MB upload cap
-	maxFileManagerDBBlobBytes    = 10 << 20  // <= 10 MB stored in DB; larger mirrored on disk in managed_files/
+	maxFileManagerDBBlobBytes    = 2 << 20   // <= 2 MB stored in DB; larger kept on disk in managed_files/ to protect MySQL redo logs
 )
 
 func buildFileManagerPublicURL(c *gin.Context, relPath string) string {
@@ -84,7 +84,7 @@ func ensureManagedParentDirs(relPath string) {
 			acc += "/" + p
 		}
 		var existing model.ManagedFile
-		if model.DB.Where("path = ?", acc).First(&existing).RowsAffected == 0 {
+		if model.DB.Select("id").Where("path = ?", acc).First(&existing).RowsAffected == 0 {
 			_ = model.DB.Create(&model.ManagedFile{
 				Path:      acc,
 				Name:      p,
@@ -118,7 +118,7 @@ func saveManagedFileViaAPI(cleanPath string, data []byte) (*model.ManagedFile, e
 	}
 
 	var rec model.ManagedFile
-	res := model.DB.Where("path = ?", cleanPath).First(&rec)
+	res := model.DB.Omit("content").Where("path = ?", cleanPath).First(&rec)
 	if res.RowsAffected == 0 {
 		rec = model.ManagedFile{
 			Path:      cleanPath,
@@ -133,14 +133,19 @@ func saveManagedFileViaAPI(cleanPath string, data []byte) (*model.ManagedFile, e
 			return nil, err
 		}
 	} else {
+		if err := model.DB.Model(&model.ManagedFile{}).Where("id = ?", rec.Id).Updates(map[string]interface{}{
+			"name":       filepath.Base(cleanPath),
+			"is_dir":     false,
+			"size":       size,
+			"content":    dbContent,
+			"updated_at": now,
+		}).Error; err != nil {
+			return nil, err
+		}
 		rec.Name = filepath.Base(cleanPath)
 		rec.IsDir = false
 		rec.Size = size
-		rec.Content = dbContent
 		rec.UpdatedAt = now
-		if err := model.DB.Save(&rec).Error; err != nil {
-			return nil, err
-		}
 	}
 	return &rec, nil
 }
@@ -183,11 +188,8 @@ func readManagedFileBytesViaAPI(cleanPath string) ([]byte, *model.ManagedFile, e
 // FileManagerAPIList lists managed files/folders inside an optional folder path.
 // GET /api/v1/files?path=folder/sub&recursive=false
 func FileManagerAPIList(c *gin.Context) {
-	ensureUploadFoldersExist()
-	syncDiskDirToDB(managedFilesDir, "")
-	if _, err := os.Stat("uploads"); err == nil {
-		syncDiskDirToDB("uploads", "uploads")
-	}
+	forceSync := strings.EqualFold(strings.TrimSpace(c.Query("sync")), "true") || c.Query("sync") == "1"
+	syncManagedFilesIfNeeded(forceSync)
 
 	rawDir := c.Query("path")
 	cleanDir, err := sanitizeRelPath(rawDir)
@@ -198,7 +200,7 @@ func FileManagerAPIList(c *gin.Context) {
 	recursive := strings.EqualFold(strings.TrimSpace(c.Query("recursive")), "true") || c.Query("recursive") == "1"
 
 	var files []model.ManagedFile
-	q := model.DB.Order("is_dir DESC, path ASC")
+	q := model.DB.Omit("content").Order("is_dir DESC, path ASC")
 	if cleanDir != "" {
 		q = q.Where("path LIKE ?", cleanDir+"/%")
 	}
@@ -244,7 +246,7 @@ func FileManagerAPIInfo(c *gin.Context) {
 		return
 	}
 	var rec model.ManagedFile
-	if model.DB.Where("path = ? OR path = ?", cleanPath, "/"+cleanPath).First(&rec).RowsAffected == 0 {
+	if model.DB.Omit("content").Where("path = ? OR path = ?", cleanPath, "/"+cleanPath).First(&rec).RowsAffected == 0 {
 		// Check disk fallback
 		diskPath := resolveManagedFileDiskPath(cleanPath)
 		info, statErr := os.Stat(diskPath)

@@ -20,7 +20,6 @@ import { Link, useLocation } from '@tanstack/react-router'
 import { ChevronRight } from 'lucide-react'
 import { type ReactNode, useState, useEffect } from 'react'
 
-import { Badge } from '@/components/ui/badge'
 import {
   Collapsible,
   CollapsibleContent,
@@ -113,8 +112,30 @@ export function NavGroup({ title, items }: NavGroupProps) {
 /**
  * Navigation badge component
  */
-function NavBadge({ children }: { children: ReactNode }) {
-  return <Badge className='shrink-0 px-1 py-0 text-xs'>{children}</Badge>
+export function NavBadge({
+  children,
+  color = '#3b82f6',
+}: {
+  children: ReactNode
+  color?: string
+}) {
+  const safeColor = /^#[0-9a-fA-F]{6}$/.test(color) ? color : '#3b82f6'
+  const content =
+    typeof children === 'string'
+      ? children.replace(/^\((.*)\)$/, '$1').trim()
+      : children
+  return (
+    <span
+      className='ms-auto inline-flex shrink-0 items-center rounded-md border px-1.5 py-0.5 text-[10px] leading-none font-semibold tracking-tight'
+      style={{
+        backgroundColor: `${safeColor}1a`,
+        borderColor: `${safeColor}4d`,
+        color: safeColor,
+      }}
+    >
+      {content}
+    </span>
+  )
 }
 
 /**
@@ -159,7 +180,9 @@ function SidebarMenuLink({ item, href }: { item: NavLink; href: string }) {
       >
         {item.icon && <item.icon className='shrink-0' />}
         <span className='min-w-0 flex-1 truncate'>{item.title}</span>
-        {item.badge && <NavBadge>{item.badge}</NavBadge>}
+        {item.badge && (
+          <NavBadge color={item.badgeColor}>{item.badge}</NavBadge>
+        )}
       </SidebarMenuButton>
     </SidebarMenuItem>
   )
@@ -202,7 +225,9 @@ function SidebarMenuCollapsible({
       >
         {item.icon && <item.icon className='shrink-0' />}
         <span className='min-w-0 flex-1 truncate'>{item.title}</span>
-        {item.badge && <NavBadge>{item.badge}</NavBadge>}
+        {item.badge && (
+          <NavBadge color={item.badgeColor}>{item.badge}</NavBadge>
+        )}
         <ChevronRight className='ms-auto size-4 shrink-0 transition-transform duration-200 group-data-[panel-open]/collapsible-trigger:rotate-90' />
       </CollapsibleTrigger>
       <CollapsibleContent className='CollapsibleContent'>
@@ -221,7 +246,11 @@ function SidebarMenuCollapsible({
               >
                 {subItem.icon && <subItem.icon className='shrink-0' />}
                 <span className='min-w-0 flex-1 truncate'>{subItem.title}</span>
-                {subItem.badge && <NavBadge>{subItem.badge}</NavBadge>}
+                {subItem.badge && (
+                  <NavBadge color={subItem.badgeColor}>
+                    {subItem.badge}
+                  </NavBadge>
+                )}
               </SidebarMenuSubButton>
             </SidebarMenuSubItem>
           ))}
@@ -255,13 +284,18 @@ function SidebarMenuCollapsedDropdown({
         >
           {item.icon && <item.icon className='shrink-0' />}
           <span className='min-w-0 flex-1 truncate'>{item.title}</span>
-          {item.badge && <NavBadge>{item.badge}</NavBadge>}
+          {item.badge && (
+            <NavBadge color={item.badgeColor}>{item.badge}</NavBadge>
+          )}
           <ChevronRight className='ms-auto size-4 shrink-0 transition-transform duration-200 group-data-[popup-open]/dropdown-trigger:rotate-90' />
         </DropdownMenuTrigger>
         <DropdownMenuContent side='right' align='start' sideOffset={4}>
           <DropdownMenuGroup>
-            <DropdownMenuLabel>
-              {item.title} {item.badge ? `(${item.badge})` : ''}
+            <DropdownMenuLabel className='flex items-center gap-2'>
+              <span>{item.title}</span>
+              {item.badge && (
+                <NavBadge color={item.badgeColor}>{item.badge}</NavBadge>
+              )}
             </DropdownMenuLabel>
             <DropdownMenuSeparator />
             {item.items.map((sub) => (
@@ -277,7 +311,7 @@ function SidebarMenuCollapsedDropdown({
                 {sub.icon && <sub.icon />}
                 <span className='max-w-52 text-wrap'>{sub.title}</span>
                 {sub.badge && (
-                  <span className='ms-auto text-xs'>{sub.badge}</span>
+                  <NavBadge color={sub.badgeColor}>{sub.badge}</NavBadge>
                 )}
               </DropdownMenuItem>
             ))}

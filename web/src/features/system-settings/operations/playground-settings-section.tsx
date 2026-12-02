@@ -1,5 +1,21 @@
 import { useQuery } from '@tanstack/react-query'
-import { AlertTriangle, Braces, LayoutList, PlusIcon, XIcon } from 'lucide-react'
+import {
+  AlertTriangle,
+  Bot,
+  Braces,
+  ChevronDown,
+  ChevronUp,
+  Film,
+  HardDrive,
+  Image as ImageIcon,
+  LayoutList,
+  MessageSquare,
+  PlusIcon,
+  ShieldCheck,
+  Sparkles,
+  Terminal,
+  XIcon,
+} from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { nanoid } from 'nanoid'
@@ -9,6 +25,7 @@ import { JsonCodeEditor } from '@/components/json-code-editor'
 import { MultiSelect } from '@/components/multi-select'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { IconBadge } from '@/components/ui/icon-badge'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
@@ -20,6 +37,7 @@ import {
 } from '@/components/ui/select'
 import { Separator } from '@/components/ui/separator'
 import { Switch } from '@/components/ui/switch'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { getAllModels } from '@/features/channels/api'
 import { useStatus } from '@/hooks/use-status'
@@ -29,7 +47,6 @@ import {
   SettingsForm,
   SettingsFormGrid,
   SettingsSwitchContent,
-  SettingsSwitchItem,
   SettingsSwitchRow,
 } from '../components/settings-form-layout'
 import { SettingsPageFormActions } from '../components/settings-page-context'
@@ -633,6 +650,7 @@ type ModelCardProps = {
 function ModelCard(props: ModelCardProps) {
   const { t } = useTranslation()
   const { value, mode } = props
+  const [expanded, setExpanded] = useState(() => !value.model.trim())
 
   const update = (patch: Partial<MediaModelConfig>) =>
     props.onChange({ ...value, ...patch })
@@ -646,41 +664,127 @@ function ModelCard(props: ModelCardProps) {
   )
 
   return (
-    <div className='bg-muted/25 space-y-4 rounded-lg p-4'>
-      <div className='flex items-start gap-3'>
-        <div className='flex-1 space-y-1.5'>
-          <Label className='text-sm font-medium'>{t('Model')}</Label>
-          <Input
-            list={`playground-media-models-${mode}`}
-            onChange={(event) => update({ model: event.target.value })}
-            placeholder={mode === 'image' ? 'dall-e-3' : 'kling-v1'}
-            value={value.model}
-          />
-          <datalist id={`playground-media-models-${mode}`}>
-            {props.modelOptions.map((model) => (
-              <option key={model} value={model} />
-            ))}
-          </datalist>
-        </div>
-        <div className='w-32 space-y-1.5 sm:w-40'>
-          <Label className='text-sm font-medium'>{t('Tag (optional)')}</Label>
-          <Input
-            placeholder='Fast, Pro, HQ...'
-            value={value.tag ?? ''}
-            onChange={(event) => update({ tag: event.target.value })}
-          />
-        </div>
-        <Button
-          aria-label={t('Remove model')}
-          className='mt-6'
-          onClick={props.onRemove}
-          size='icon-sm'
+    <div className='bg-card overflow-hidden rounded-xl border shadow-2xs'>
+      <div className='bg-muted/30 flex items-center justify-between gap-3 border-b px-4 py-2.5'>
+        <button
           type='button'
-          variant='ghost'
+          onClick={() => setExpanded((prev) => !prev)}
+          className='flex min-w-0 flex-1 items-center gap-2.5 text-left'
         >
-          <XIcon className='size-4' />
-        </Button>
+          <span className='bg-background text-muted-foreground inline-flex size-6 shrink-0 items-center justify-center rounded-md border text-xs font-semibold tabular-nums'>
+            {props.index + 1}
+          </span>
+          <span className='truncate font-mono text-sm font-semibold'>
+            {value.model.trim() || t('Untitled model')}
+          </span>
+          {value.tag?.trim() && (
+            <Badge
+              variant='secondary'
+              className='border-primary/25 bg-primary/10 text-primary shrink-0 border text-[10px]'
+            >
+              {value.tag.trim()}
+            </Badge>
+          )}
+          <div className='text-muted-foreground hidden flex-wrap items-center gap-1.5 text-[11px] sm:flex'>
+            {mode === 'image' ? (
+              <>
+                {sizeOptions.length > 0 && (
+                  <Badge variant='outline' className='text-[10px] font-normal'>
+                    {sizeOptions.length} {t('Sizes')}
+                  </Badge>
+                )}
+                {qualityOptions.length > 0 && (
+                  <Badge variant='outline' className='text-[10px] font-normal'>
+                    {qualityOptions.length} {t('Quality levels')}
+                  </Badge>
+                )}
+              </>
+            ) : (
+              <>
+                {durationOptions.length > 0 && (
+                  <Badge variant='outline' className='text-[10px] font-normal'>
+                    {durationOptions.map((d) => `${d}s`).join('/')}
+                  </Badge>
+                )}
+                {ratioOptions.length > 0 && (
+                  <Badge variant='outline' className='text-[10px] font-normal'>
+                    {ratioOptions.length} {t('Aspect ratios')}
+                  </Badge>
+                )}
+                {value.audio && (
+                  <Badge variant='outline' className='text-[10px] font-normal'>
+                    {t('Audio')}
+                  </Badge>
+                )}
+              </>
+            )}
+            {value.reference_image && (
+              <Badge variant='outline' className='text-[10px] font-normal'>
+                {t('Reference images')}
+              </Badge>
+            )}
+            {(value.constraints?.length ?? 0) > 0 && (
+              <Badge variant='outline' className='text-[10px] font-normal'>
+                {value.constraints?.length} {t('Option rules')}
+              </Badge>
+            )}
+          </div>
+        </button>
+        <div className='flex shrink-0 items-center gap-1'>
+          <Button
+            type='button'
+            size='icon-sm'
+            variant='ghost'
+            aria-label={expanded ? t('Collapse') : t('Expand')}
+            onClick={() => setExpanded((prev) => !prev)}
+          >
+            {expanded ? (
+              <ChevronUp className='size-4' />
+            ) : (
+              <ChevronDown className='size-4' />
+            )}
+          </Button>
+          <Button
+            aria-label={t('Remove model')}
+            className='text-muted-foreground hover:text-destructive'
+            onClick={props.onRemove}
+            size='icon-sm'
+            type='button'
+            variant='ghost'
+          >
+            <XIcon className='size-4' />
+          </Button>
+        </div>
       </div>
+
+      {expanded && (
+        <div className='space-y-4 p-4'>
+          <div className='flex flex-col gap-3 sm:flex-row sm:items-start'>
+            <div className='flex-1 space-y-1.5'>
+              <Label className='text-sm font-medium'>{t('Model')}</Label>
+              <Input
+                list={`playground-media-models-${mode}`}
+                onChange={(event) => update({ model: event.target.value })}
+                placeholder={mode === 'image' ? 'dall-e-3' : 'kling-v1'}
+                value={value.model}
+              />
+              <datalist id={`playground-media-models-${mode}`}>
+                {props.modelOptions.map((model) => (
+                  <option key={model} value={model} />
+                ))}
+              </datalist>
+            </div>
+            <div className='w-full space-y-1.5 sm:w-44'>
+              <Label className='text-sm font-medium'>
+                {t('Tag (optional)')}
+              </Label>
+              <Input
+                placeholder='Fast, Pro, HQ...'
+                value={value.tag ?? ''}
+                onChange={(event) => update({ tag: event.target.value })}
+              />
+            </div>
+          </div>
 
       {mode === 'image' ? (
         <>
@@ -860,6 +964,8 @@ function ModelCard(props: ModelCardProps) {
           <Separator />
           <VideoCapabilitiesBlock onChange={update} value={value} />
         </>
+      )}
+        </div>
       )}
     </div>
   )
@@ -1307,265 +1413,325 @@ export function PlaygroundSettingsSection({
             </div>
           </div>
         ) : (
-          <div data-settings-form-span='full' className='space-y-6'>
-            {/* Image Generation */}
-            <div className='space-y-4'>
-              <SettingsSwitchItem>
-                <SettingsSwitchContent>
-                  <Label className='text-sm font-medium'>
-                    {t('Image generation')}
-                  </Label>
-                  <SettingsDescription>
-                    {t(
-                      'Offers the image tool in the playground and the image tab of the studio.'
-                    )}
-                  </SettingsDescription>
-                </SettingsSwitchContent>
-                <Switch
-                  checked={imageEnabled}
-                  onCheckedChange={setImageEnabled}
-                />
-              </SettingsSwitchItem>
-
-              {imageEnabled && (
-                <div className='space-y-3'>
-                  {imageModels.length === 0 && (
-                    <SettingsDescription>
-                      {t('No image model configured yet.')}
-                    </SettingsDescription>
-                  )}
-                  {imageModels.map((model, index) => (
-                    <ModelCard
-                      index={index}
-                      key={model._rowId}
-                      mode='image'
-                      modelOptions={modelOptions}
-                      onChange={(next) =>
-                        setImageModels((prev) =>
-                          prev.map((item, i) => (i === index ? next : item))
-                        )
-                      }
-                      onRemove={() =>
-                        setImageModels((prev) =>
-                          prev.filter((_, i) => i !== index)
-                        )
-                      }
-                      value={model}
-                    />
-                  ))}
-                  <Button
-                    onClick={() => addModel('image')}
-                    size='sm'
-                    type='button'
-                    variant='outline'
-                  >
-                    <PlusIcon className='size-4' />
-                    {t('Add image model')}
-                  </Button>
-                </div>
-              )}
-            </div>
-
-            <Separator />
-
-            {/* Video Generation */}
-            <div className='space-y-4'>
-              <SettingsSwitchItem>
-                <SettingsSwitchContent>
-                  <Label className='text-sm font-medium'>
-                    {t('Video generation')}
-                  </Label>
-                  <SettingsDescription>
-                    {t(
-                      'Offers the video tool in the playground and the video tab of the studio.'
-                    )}
-                  </SettingsDescription>
-                </SettingsSwitchContent>
-                <Switch
-                  checked={videoEnabled}
-                  onCheckedChange={setVideoEnabled}
-                />
-              </SettingsSwitchItem>
-
-              {videoEnabled && (
-                <div className='space-y-3'>
-                  {videoModels.length === 0 && (
-                    <SettingsDescription>
-                      {t('No video model configured yet.')}
-                    </SettingsDescription>
-                  )}
-                  {videoModels.map((model, index) => (
-                    <ModelCard
-                      index={index}
-                      key={model._rowId}
-                      mode='video'
-                      modelOptions={modelOptions}
-                      onChange={(next) =>
-                        setVideoModels((prev) =>
-                          prev.map((item, i) => (i === index ? next : item))
-                        )
-                      }
-                      onRemove={() =>
-                        setVideoModels((prev) =>
-                          prev.filter((_, i) => i !== index)
-                        )
-                      }
-                      value={model}
-                    />
-                  ))}
-                  <Button
-                    onClick={() => addModel('video')}
-                    size='sm'
-                    type='button'
-                    variant='outline'
-                  >
-                    <PlusIcon className='size-4' />
-                    {t('Add video model')}
-                  </Button>
-                </div>
-              )}
-            </div>
-
-            <Separator />
-
-            {/* Generation Assistant Model */}
-            <div className='space-y-4'>
-              <SettingsSwitchRow>
-                <SettingsSwitchContent>
-                  <Label className='text-sm font-medium'>
-                    {t('Generation Assistant Model')}
-                    <span className='text-destructive' aria-hidden='true'>
-                      {' '}
-                      *
-                    </span>
-                  </Label>
-                  <SettingsDescription>
-                    {t(
-                      'Required - always on. Assists every generation in the Studio - it rewrites each prompt into an exhaustive, physics-consistent scene description before the job is submitted. Dialogue and quotes are preserved verbatim, in their original language. The model must support image (vision) input.'
-                    )}
-                  </SettingsDescription>
-                </SettingsSwitchContent>
-                <Badge variant='secondary' className='shrink-0 font-normal'>
-                  {t('Always on')}
-                </Badge>
-              </SettingsSwitchRow>
-
-              <div className='space-y-2'>
-                <Label className='text-sm font-medium'>
-                  {t('Assistant Model')}
-                  <span className='text-destructive' aria-hidden='true'>
-                    {' '}
-                    *
-                  </span>
-                </Label>
-                <TagField
-                  onChange={(values) => {
-                    setPromptOptimizerModel(
-                      [
-                        ...new Set(
-                          values.map((v) => v.trim()).filter(Boolean)
-                        ),
-                      ].join(', ')
-                    )
-                  }}
-                  options={modelOptions}
-                  placeholder='gpt-4o-mini, gemini-2.5-flash'
-                  values={promptOptimizerModel
-                    .split(',')
-                    .map((v) => v.trim())
-                    .filter(Boolean)}
-                />
-                <SettingsDescription>
-                  {t(
-                    'Required. One or more vision-capable chat models. With several configured, the Studio shows a selector in the composer - the first model is the default.'
-                  )}
-                </SettingsDescription>
-                <div className='rounded-lg bg-amber-500/10 px-3 py-2 text-xs leading-relaxed text-amber-800 dark:text-amber-300'>
-                  {t(
-                    'Note: Requests to this prompt enhancement model (and its internal search steps) are exempt from user rate limits and do not deduct from user balance.'
-                  )}
-                </div>
+          <div data-settings-form-span='full'>
+            <Tabs defaultValue='playground' className='space-y-4'>
+              <div className='overflow-x-auto pb-1'>
+                <TabsList className='bg-muted/70 h-10 w-max min-w-full justify-start gap-1 rounded-xl p-1 sm:w-auto sm:min-w-0'>
+                  <TabsTrigger value='playground' className='gap-1.5 px-3'>
+                    <MessageSquare className='size-4 text-sky-500' />
+                    {t('Playground Chat')}
+                  </TabsTrigger>
+                  <TabsTrigger value='studio' className='gap-1.5 px-3'>
+                    <Sparkles className='size-4 text-violet-500' />
+                    {t('Studio & Assistant')}
+                  </TabsTrigger>
+                  <TabsTrigger value='image' className='gap-1.5 px-3'>
+                    <ImageIcon className='size-4 text-emerald-500' />
+                    {t('Image Models')}
+                    <Badge
+                      variant={imageEnabled ? 'secondary' : 'outline'}
+                      className='px-1.5 py-0 text-[10px]'
+                    >
+                      {imageEnabled ? imageModels.length : t('Off')}
+                    </Badge>
+                  </TabsTrigger>
+                  <TabsTrigger value='video' className='gap-1.5 px-3'>
+                    <Film className='size-4 text-amber-500' />
+                    {t('Video Models')}
+                    <Badge
+                      variant={videoEnabled ? 'secondary' : 'outline'}
+                      className='px-1.5 py-0 text-[10px]'
+                    >
+                      {videoEnabled ? videoModels.length : t('Off')}
+                    </Badge>
+                  </TabsTrigger>
+                  <TabsTrigger value='sandbox' className='gap-1.5 px-3'>
+                    <Terminal className='size-4 text-cyan-500' />
+                    {t('Code Sandbox')}
+                    <Badge
+                      variant={codeExecutionEnabled ? 'secondary' : 'outline'}
+                      className='px-1.5 py-0 text-[10px]'
+                    >
+                      {codeExecutionEnabled ? t('On') : t('Off')}
+                    </Badge>
+                  </TabsTrigger>
+                </TabsList>
               </div>
 
-              <div className='space-y-2'>
-                <Label className='text-sm font-medium'>
-                  {t('Assistant System Prompt')}
-                </Label>
-                <Textarea
-                  rows={4}
-                  value={promptOptimizerSystemPrompt}
-                  onChange={(e) =>
-                    setPromptOptimizerSystemPrompt(e.target.value)
-                  }
-                  placeholder={t('System instructions for prompt rewriting...')}
-                />
-                <SettingsDescription>
-                  {t(
-                    'Instructs the assistant. Dialogue and quotes are preserved verbatim, in their original language.'
+              {/* Tab 1: Playground Chat & Downloads */}
+              <TabsContent value='playground' className='space-y-4'>
+                <div className='bg-card space-y-4 rounded-xl border p-5 shadow-2xs'>
+                  <div className='flex items-center gap-3 border-b pb-3'>
+                    <IconBadge tone='info' size='sm'>
+                      <MessageSquare />
+                    </IconBadge>
+                    <div>
+                      <h3 className='text-sm font-semibold'>
+                        {t('Playground Chat Defaults')}
+                      </h3>
+                      <SettingsDescription>
+                        {t(
+                          'Configure the default model and hide specific model IDs in Playground.'
+                        )}
+                      </SettingsDescription>
+                    </div>
+                  </div>
+                  <SettingsFormGrid>
+                    <div className='space-y-1.5'>
+                      <Label className='text-sm font-medium'>
+                        {t('Playground Default Model')}
+                      </Label>
+                      <Input
+                        placeholder='gpt-4o, claude-3-5-sonnet...'
+                        value={playgroundDefaultModel}
+                        onChange={(e) =>
+                          setPlaygroundDefaultModel(e.target.value)
+                        }
+                      />
+                      <SettingsDescription>
+                        {t(
+                          'Default model preselected when opening the Playground chat.'
+                        )}
+                      </SettingsDescription>
+                    </div>
+                    <div className='space-y-1.5'>
+                      <Label className='text-sm font-medium'>
+                        {t('Hidden Models in Playground')}
+                      </Label>
+                      <Input
+                        placeholder='whisper-1, tts-1, text-embedding-3-small'
+                        value={playgroundHiddenModelsText}
+                        onChange={(e) =>
+                          setPlaygroundHiddenModelsText(e.target.value)
+                        }
+                      />
+                      <SettingsDescription>
+                        {t(
+                          'Comma-separated model IDs to hide from the Playground model selector.'
+                        )}
+                      </SettingsDescription>
+                    </div>
+                  </SettingsFormGrid>
+                </div>
+
+                <div className='bg-card space-y-4 rounded-xl border p-5 shadow-2xs'>
+                  <div className='flex items-center gap-3 border-b pb-3'>
+                    <IconBadge tone='primary' size='sm'>
+                      <HardDrive />
+                    </IconBadge>
+                    <div>
+                      <h3 className='text-sm font-semibold'>
+                        {t('Downloads Storage & Retention')}
+                      </h3>
+                      <SettingsDescription>
+                        {t(
+                          'Control disk limits and expiration for generated Playground files and archives.'
+                        )}
+                      </SettingsDescription>
+                    </div>
+                  </div>
+                  <SettingsFormGrid>
+                    <div className='space-y-1.5'>
+                      <Label className='text-sm font-medium'>
+                        {t('Max Playground Downloads Storage (GB)')}
+                      </Label>
+                      <Input
+                        type='text'
+                        inputMode='numeric'
+                        value={downloadsMaxGlobalGBText}
+                        onChange={(e) =>
+                          setDownloadsMaxGlobalGBText(
+                            e.target.value.replace(/[^0-9]/g, '')
+                          )
+                        }
+                      />
+                      <SettingsDescription>
+                        {t(
+                          'Global disk quota for downloadable files and ZIP archives generated in Playground chats.'
+                        )}
+                      </SettingsDescription>
+                    </div>
+                    <div className='space-y-1.5'>
+                      <Label className='text-sm font-medium'>
+                        {t('Download Retention Period (Hours)')}
+                      </Label>
+                      <Input
+                        type='text'
+                        inputMode='numeric'
+                        value={downloadsRetentionHoursText}
+                        onChange={(e) =>
+                          setDownloadsRetentionHoursText(
+                            e.target.value.replace(/[^0-9]/g, '')
+                          )
+                        }
+                      />
+                      <SettingsDescription>
+                        {t(
+                          'Generated download files expire and are automatically removed after this duration without notification.'
+                        )}
+                      </SettingsDescription>
+                    </div>
+                  </SettingsFormGrid>
+                </div>
+              </TabsContent>
+
+              {/* Tab 2: Studio & Prompt Assistant */}
+              <TabsContent value='studio' className='space-y-4'>
+                <div className='bg-card space-y-4 rounded-xl border p-5 shadow-2xs'>
+                  <div className='flex items-center gap-3 border-b pb-3'>
+                    <IconBadge tone='chart-4' size='sm'>
+                      <Sparkles />
+                    </IconBadge>
+                    <div className='min-w-0 flex-1'>
+                      <h3 className='text-sm font-semibold'>
+                        {t('Studio page')}
+                      </h3>
+                      <SettingsDescription>
+                        {t('Shows the studio page in the dashboard menu.')}
+                      </SettingsDescription>
+                    </div>
+                    <Switch
+                      checked={studioEnabled}
+                      onCheckedChange={setStudioEnabled}
+                    />
+                  </div>
+
+                  {studioEnabled && (
+                    <div className='space-y-1.5'>
+                      <Label className='text-sm font-medium'>
+                        {t('Studio Default Model')}
+                      </Label>
+                      <Input
+                        list='playground-all-studio-models'
+                        placeholder='seedance-2.5, dall-e-3...'
+                        value={studioDefaultModel}
+                        onChange={(e) => setStudioDefaultModel(e.target.value)}
+                      />
+                      <datalist id='playground-all-studio-models'>
+                        {[
+                          ...videoModels.map((m) => m.model),
+                          ...imageModels.map((m) => m.model),
+                        ]
+                          .filter(Boolean)
+                          .map((m) => (
+                            <option key={m} value={m} />
+                          ))}
+                      </datalist>
+                      <SettingsDescription>
+                        {t(
+                          'When configured, opening Studio automatically preselects this model and its corresponding mode (video or image).'
+                        )}
+                      </SettingsDescription>
+                    </div>
                   )}
-                </SettingsDescription>
-              </div>
-            </div>
+                </div>
 
-            <Separator />
+                {/* Generation Assistant Model */}
+                <div className='bg-card space-y-4 rounded-xl border p-5 shadow-2xs'>
+                  <div className='flex items-start gap-3 border-b pb-3'>
+                    <IconBadge tone='success' size='sm'>
+                      <Bot />
+                    </IconBadge>
+                    <div className='min-w-0 flex-1'>
+                      <div className='flex items-center gap-2'>
+                        <h3 className='text-sm font-semibold'>
+                          {t('Generation Assistant Model')}
+                          <span className='text-destructive' aria-hidden='true'>
+                            {' '}
+                            *
+                          </span>
+                        </h3>
+                        <Badge
+                          variant='secondary'
+                          className='border-emerald-500/30 bg-emerald-500/10 text-[11px] font-medium text-emerald-700 dark:text-emerald-400'
+                        >
+                          {t('Always on')}
+                        </Badge>
+                      </div>
+                      <SettingsDescription className='mt-0.5'>
+                        {t(
+                          'Required - always on. Assists every generation in the Studio - it rewrites each prompt into an exhaustive, physics-consistent scene description before the job is submitted. Dialogue and quotes are preserved verbatim, in their original language. The model must support image (vision) input.'
+                        )}
+                      </SettingsDescription>
+                    </div>
+                  </div>
 
-            {/* Studio Page & Default Model */}
-            <div className='space-y-4'>
-              <SettingsSwitchItem>
-                <SettingsSwitchContent>
-                  <Label className='text-sm font-medium'>
-                    {t('Studio page')}
-                  </Label>
-                  <SettingsDescription>
-                    {t('Shows the studio page in the dashboard menu.')}
-                  </SettingsDescription>
-                </SettingsSwitchContent>
-                <Switch
-                  checked={studioEnabled}
-                  onCheckedChange={setStudioEnabled}
-                />
-              </SettingsSwitchItem>
-
-              {studioEnabled && (
-                <div className='space-y-5'>
-                  <div className='space-y-1.5'>
+                  <div className='space-y-2'>
                     <Label className='text-sm font-medium'>
-                      {t('Studio Default Model')}
+                      {t('Assistant Model')}
+                      <span className='text-destructive' aria-hidden='true'>
+                        {' '}
+                        *
+                      </span>
                     </Label>
-                    <Input
-                      list='playground-all-studio-models'
-                      placeholder='seedance-2.5, dall-e-3...'
-                      value={studioDefaultModel}
-                      onChange={(e) => setStudioDefaultModel(e.target.value)}
+                    <TagField
+                      onChange={(values) => {
+                        setPromptOptimizerModel(
+                          [
+                            ...new Set(
+                              values.map((v) => v.trim()).filter(Boolean)
+                            ),
+                          ].join(', ')
+                        )
+                      }}
+                      options={modelOptions}
+                      placeholder='gpt-4o-mini, gemini-2.5-flash'
+                      values={promptOptimizerModel
+                        .split(',')
+                        .map((v) => v.trim())
+                        .filter(Boolean)}
                     />
-                    <datalist id='playground-all-studio-models'>
-                      {[
-                        ...videoModels.map((m) => m.model),
-                        ...imageModels.map((m) => m.model),
-                      ]
-                        .filter(Boolean)
-                        .map((m) => (
-                          <option key={m} value={m} />
-                        ))}
-                    </datalist>
                     <SettingsDescription>
                       {t(
-                        'When configured, opening Studio automatically preselects this model and its corresponding mode (video or image).'
+                        'Required. One or more vision-capable chat models. With several configured, the Studio shows a selector in the composer - the first model is the default.'
+                      )}
+                    </SettingsDescription>
+                    <div className='rounded-lg bg-amber-500/10 px-3 py-2 text-xs leading-relaxed text-amber-800 dark:text-amber-300'>
+                      {t(
+                        'Note: Requests to this prompt enhancement model (and its internal search steps) are exempt from user rate limits and do not deduct from user balance.'
+                      )}
+                    </div>
+                  </div>
+
+                  <div className='space-y-2'>
+                    <Label className='text-sm font-medium'>
+                      {t('Assistant System Prompt')}
+                    </Label>
+                    <Textarea
+                      rows={4}
+                      value={promptOptimizerSystemPrompt}
+                      onChange={(e) =>
+                        setPromptOptimizerSystemPrompt(e.target.value)
+                      }
+                      placeholder={t(
+                        'System instructions for prompt rewriting...'
+                      )}
+                    />
+                    <SettingsDescription>
+                      {t(
+                        'Instructs the assistant. Dialogue and quotes are preserved verbatim, in their original language.'
                       )}
                     </SettingsDescription>
                   </div>
+                </div>
 
-                  {/* Conditional Studio Models (Discord Server Gate) */}
-                  <div className='space-y-3'>
-                    <div className='space-y-1'>
-                      <Label className='text-sm font-medium'>
-                        {t('Conditional Studio Models (Discord Server Gate)')}
-                      </Label>
-                      <SettingsDescription>
-                        {t(
-                          'Require users to link their Discord account and join your Discord server before using specific Studio models. Enter comma-separated model IDs of any type (video or image).'
-                        )}
-                      </SettingsDescription>
+                {/* Conditional Studio Models (Discord Server Gate) */}
+                {studioEnabled && (
+                  <div className='bg-card space-y-4 rounded-xl border p-5 shadow-2xs'>
+                    <div className='flex items-start gap-3 border-b pb-3'>
+                      <IconBadge tone='warning' size='sm'>
+                        <ShieldCheck />
+                      </IconBadge>
+                      <div className='min-w-0 flex-1'>
+                        <h3 className='text-sm font-semibold'>
+                          {t('Conditional Studio Models (Discord Server Gate)')}
+                        </h3>
+                        <SettingsDescription className='mt-0.5'>
+                          {t(
+                            'Require users to link their Discord account and join your Discord server before using specific Studio models. Enter comma-separated model IDs of any type (video or image).'
+                          )}
+                        </SettingsDescription>
+                      </div>
                     </div>
 
                     {!discordGatePrereqsMet && (
@@ -1653,295 +1819,345 @@ export function PlaygroundSettingsSection({
                       </SettingsFormGrid>
                     )}
                   </div>
+                )}
+              </TabsContent>
+
+              {/* Tab 3: Image Generation Models */}
+              <TabsContent value='image' className='space-y-4'>
+                <div className='bg-card space-y-4 rounded-xl border p-5 shadow-2xs'>
+                  <div className='flex items-center gap-3 border-b pb-3'>
+                    <IconBadge tone='success' size='sm'>
+                      <ImageIcon />
+                    </IconBadge>
+                    <div className='min-w-0 flex-1'>
+                      <h3 className='text-sm font-semibold'>
+                        {t('Image generation')}
+                      </h3>
+                      <SettingsDescription>
+                        {t(
+                          'Offers the image tool in the playground and the image tab of the studio.'
+                        )}
+                      </SettingsDescription>
+                    </div>
+                    <Switch
+                      checked={imageEnabled}
+                      onCheckedChange={setImageEnabled}
+                    />
+                  </div>
+
+                  {imageEnabled && (
+                    <div className='space-y-3'>
+                      {imageModels.length === 0 && (
+                        <div className='bg-muted/25 rounded-lg border border-dashed px-4 py-6 text-center'>
+                          <SettingsDescription>
+                            {t('No image model configured yet.')}
+                          </SettingsDescription>
+                        </div>
+                      )}
+                      {imageModels.map((model, index) => (
+                        <ModelCard
+                          index={index}
+                          key={model._rowId}
+                          mode='image'
+                          modelOptions={modelOptions}
+                          onChange={(next) =>
+                            setImageModels((prev) =>
+                              prev.map((item, i) => (i === index ? next : item))
+                            )
+                          }
+                          onRemove={() =>
+                            setImageModels((prev) =>
+                              prev.filter((_, i) => i !== index)
+                            )
+                          }
+                          value={model}
+                        />
+                      ))}
+                      <Button
+                        onClick={() => addModel('image')}
+                        size='sm'
+                        type='button'
+                        variant='outline'
+                      >
+                        <PlusIcon className='size-4' />
+                        {t('Add image model')}
+                      </Button>
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
+              </TabsContent>
 
-            <Separator />
+              {/* Tab 4: Video Generation Models */}
+              <TabsContent value='video' className='space-y-4'>
+                <div className='bg-card space-y-4 rounded-xl border p-5 shadow-2xs'>
+                  <div className='flex items-center gap-3 border-b pb-3'>
+                    <IconBadge tone='warning' size='sm'>
+                      <Film />
+                    </IconBadge>
+                    <div className='min-w-0 flex-1'>
+                      <h3 className='text-sm font-semibold'>
+                        {t('Video generation')}
+                      </h3>
+                      <SettingsDescription>
+                        {t(
+                          'Offers the video tool in the playground and the video tab of the studio.'
+                        )}
+                      </SettingsDescription>
+                    </div>
+                    <Switch
+                      checked={videoEnabled}
+                      onCheckedChange={setVideoEnabled}
+                    />
+                  </div>
 
-            {/* Playground Chat Defaults */}
-            <SettingsFormGrid>
-              <div className='space-y-1.5'>
-                <Label className='text-sm font-medium'>
-                  {t('Playground Default Model')}
-                </Label>
-                <Input
-                  placeholder='gpt-4o, claude-3-5-sonnet...'
-                  value={playgroundDefaultModel}
-                  onChange={(e) => setPlaygroundDefaultModel(e.target.value)}
-                />
-                <SettingsDescription>
-                  {t(
-                    'Default model preselected when opening the Playground chat.'
+                  {videoEnabled && (
+                    <div className='space-y-3'>
+                      {videoModels.length === 0 && (
+                        <div className='bg-muted/25 rounded-lg border border-dashed px-4 py-6 text-center'>
+                          <SettingsDescription>
+                            {t('No video model configured yet.')}
+                          </SettingsDescription>
+                        </div>
+                      )}
+                      {videoModels.map((model, index) => (
+                        <ModelCard
+                          index={index}
+                          key={model._rowId}
+                          mode='video'
+                          modelOptions={modelOptions}
+                          onChange={(next) =>
+                            setVideoModels((prev) =>
+                              prev.map((item, i) => (i === index ? next : item))
+                            )
+                          }
+                          onRemove={() =>
+                            setVideoModels((prev) =>
+                              prev.filter((_, i) => i !== index)
+                            )
+                          }
+                          value={model}
+                        />
+                      ))}
+                      <Button
+                        onClick={() => addModel('video')}
+                        size='sm'
+                        type='button'
+                        variant='outline'
+                      >
+                        <PlusIcon className='size-4' />
+                        {t('Add video model')}
+                      </Button>
+                    </div>
                   )}
-                </SettingsDescription>
-              </div>
-              <div className='space-y-1.5'>
-                <Label className='text-sm font-medium'>
-                  {t('Hidden Models in Playground')}
-                </Label>
-                <Input
-                  placeholder='whisper-1, tts-1, text-embedding-3-small'
-                  value={playgroundHiddenModelsText}
-                  onChange={(e) =>
-                    setPlaygroundHiddenModelsText(e.target.value)
-                  }
-                />
-                <SettingsDescription>
-                  {t(
-                    'Comma-separated model IDs to hide from the Playground model selector.'
-                  )}
-                </SettingsDescription>
-              </div>
-            </SettingsFormGrid>
+                </div>
+              </TabsContent>
 
-            <Separator />
+              {/* Tab 5: Code Execution Sandbox */}
+              <TabsContent value='sandbox' className='space-y-4'>
+                <div className='bg-card space-y-4 rounded-xl border p-5 shadow-2xs'>
+                  <div className='flex items-center gap-3 border-b pb-3'>
+                    <IconBadge tone='info' size='sm'>
+                      <Terminal />
+                    </IconBadge>
+                    <div className='min-w-0 flex-1'>
+                      <h3 className='text-sm font-semibold'>
+                        {t('Code Execution Sandbox (Wazero)')}
+                      </h3>
+                      <SettingsDescription>
+                        {t(
+                          'Allow Playground models to execute code in an embedded pure-Go sandbox (WebAssembly/WASI, JavaScript, TypeScript, Python, Go, Lua, SQL, virtual shell) with zero external dependencies.'
+                        )}
+                      </SettingsDescription>
+                    </div>
+                    <Switch
+                      checked={codeExecutionEnabled}
+                      onCheckedChange={setCodeExecutionEnabled}
+                    />
+                  </div>
 
-            {/* Code Execution Sandbox (Embedded Pure-Go Wazero) & Downloads Storage */}
-            <div className='space-y-4'>
-              <SettingsSwitchItem>
-                <SettingsSwitchContent>
-                  <Label className='text-sm font-medium'>
-                    {t('Code Execution Sandbox (Wazero)')}
-                  </Label>
-                  <SettingsDescription>
-                    {t(
-                      'Allow Playground models to execute code in an embedded pure-Go sandbox (WebAssembly/WASI, JavaScript, TypeScript, Python, Go, Lua, SQL, virtual shell) with zero external dependencies.'
-                    )}
-                  </SettingsDescription>
-                </SettingsSwitchContent>
-                <Switch
-                  checked={codeExecutionEnabled}
-                  onCheckedChange={setCodeExecutionEnabled}
-                />
-              </SettingsSwitchItem>
-
-              {codeExecutionEnabled && (
-                <div className='bg-muted/20 space-y-5 rounded-xl border p-4'>
-                  <div className='space-y-3'>
-                    <Label className='text-xs font-semibold uppercase tracking-wide text-muted-foreground'>
-                      {t('Per-container resource limits')}
-                    </Label>
-                    <SettingsFormGrid>
-                      <div className='space-y-1.5'>
-                        <Label className='text-sm font-medium'>
-                          {t('RAM Limit per Container (MB)')}
+                  {codeExecutionEnabled && (
+                    <div className='grid gap-4 lg:grid-cols-2'>
+                      <div className='bg-muted/20 space-y-3 rounded-xl border p-4'>
+                        <Label className='text-muted-foreground text-xs font-semibold tracking-wide uppercase'>
+                          {t('Per-container resource limits')}
                         </Label>
-                        <Input
-                          type='text'
-                          inputMode='numeric'
-                          value={codeExecPerRAMText}
-                          onChange={(e) =>
-                            setCodeExecPerRAMText(
-                              e.target.value.replace(/[^0-9]/g, '')
-                            )
-                          }
-                          aria-invalid={sandboxLimitErrors.ram}
-                        />
-                        {codeExecPerRAM > codeExecGlobalRAM && (
-                          <p className='text-destructive text-xs'>
-                            {t('Cannot exceed Global Max RAM')}
-                          </p>
-                        )}
-                      </div>
-                      <div className='space-y-1.5'>
-                        <Label className='text-sm font-medium'>
-                          {t('Storage Limit per Container (MB)')}
-                        </Label>
-                        <Input
-                          type='text'
-                          inputMode='numeric'
-                          value={codeExecPerStorageText}
-                          onChange={(e) =>
-                            setCodeExecPerStorageText(
-                              e.target.value.replace(/[^0-9]/g, '')
-                            )
-                          }
-                          aria-invalid={sandboxLimitErrors.storage}
-                        />
-                        {codeExecPerStorage > codeExecGlobalStorage && (
-                          <p className='text-destructive text-xs'>
-                            {t('Cannot exceed Global Max Storage')}
-                          </p>
-                        )}
-                      </div>
-                      <div className='space-y-1.5'>
-                        <Label className='text-sm font-medium'>
-                          {t('CPU Limit per Container (%)')}
-                        </Label>
-                        <Input
-                          type='text'
-                          inputMode='numeric'
-                          value={codeExecPerCPUText}
-                          onChange={(e) =>
-                            setCodeExecPerCPUText(
-                              e.target.value.replace(/[^0-9]/g, '')
-                            )
-                          }
-                          aria-invalid={sandboxLimitErrors.cpu}
-                        />
-                        {codeExecPerCPU > codeExecGlobalCPU && (
-                          <p className='text-destructive text-xs'>
-                            {t('Cannot exceed Global Max CPU')}
-                          </p>
-                        )}
-                      </div>
-                      <div className='space-y-1.5'>
-                        <Label className='text-sm font-medium'>
-                          {t('Execution Timeout')}
-                        </Label>
-                        <div className='flex items-center gap-2'>
-                          <Input
-                            type='text'
-                            inputMode='numeric'
-                            value={codeExecTimeoutValText}
-                            onChange={(e) =>
-                              setCodeExecTimeoutValText(
-                                e.target.value.replace(/[^0-9]/g, '')
-                              )
-                            }
-                            className='flex-1'
-                          />
-                          <Select
-                            value={codeExecTimeoutUnit}
-                            onValueChange={(v) => {
-                              if (
-                                v === 'seconds' ||
-                                v === 'minutes' ||
-                                v === 'hours'
-                              ) {
-                                setCodeExecTimeoutUnit(v)
+                        <div className='grid gap-3 sm:grid-cols-2'>
+                          <div className='space-y-1.5'>
+                            <Label className='text-sm font-medium'>
+                              {t('RAM Limit per Container (MB)')}
+                            </Label>
+                            <Input
+                              type='text'
+                              inputMode='numeric'
+                              value={codeExecPerRAMText}
+                              onChange={(e) =>
+                                setCodeExecPerRAMText(
+                                  e.target.value.replace(/[^0-9]/g, '')
+                                )
                               }
-                            }}
-                          >
-                            <SelectTrigger className='w-32'>
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectItem value='seconds'>
-                                {t('Seconds')}
-                              </SelectItem>
-                              <SelectItem value='minutes'>
-                                {t('Minutes')}
-                              </SelectItem>
-                              <SelectItem value='hours'>
-                                {t('Hours')}
-                              </SelectItem>
-                            </SelectContent>
-                          </Select>
+                              aria-invalid={sandboxLimitErrors.ram}
+                            />
+                            {codeExecPerRAM > codeExecGlobalRAM && (
+                              <p className='text-destructive text-xs'>
+                                {t('Cannot exceed Global Max RAM')}
+                              </p>
+                            )}
+                          </div>
+                          <div className='space-y-1.5'>
+                            <Label className='text-sm font-medium'>
+                              {t('Storage Limit per Container (MB)')}
+                            </Label>
+                            <Input
+                              type='text'
+                              inputMode='numeric'
+                              value={codeExecPerStorageText}
+                              onChange={(e) =>
+                                setCodeExecPerStorageText(
+                                  e.target.value.replace(/[^0-9]/g, '')
+                                )
+                              }
+                              aria-invalid={sandboxLimitErrors.storage}
+                            />
+                            {codeExecPerStorage > codeExecGlobalStorage && (
+                              <p className='text-destructive text-xs'>
+                                {t('Cannot exceed Global Max Storage')}
+                              </p>
+                            )}
+                          </div>
+                          <div className='space-y-1.5'>
+                            <Label className='text-sm font-medium'>
+                              {t('CPU Limit per Container (%)')}
+                            </Label>
+                            <Input
+                              type='text'
+                              inputMode='numeric'
+                              value={codeExecPerCPUText}
+                              onChange={(e) =>
+                                setCodeExecPerCPUText(
+                                  e.target.value.replace(/[^0-9]/g, '')
+                                )
+                              }
+                              aria-invalid={sandboxLimitErrors.cpu}
+                            />
+                            {codeExecPerCPU > codeExecGlobalCPU && (
+                              <p className='text-destructive text-xs'>
+                                {t('Cannot exceed Global Max CPU')}
+                              </p>
+                            )}
+                          </div>
+                          <div className='space-y-1.5'>
+                            <Label className='text-sm font-medium'>
+                              {t('Execution Timeout')}
+                            </Label>
+                            <div className='flex items-center gap-2'>
+                              <Input
+                                type='text'
+                                inputMode='numeric'
+                                value={codeExecTimeoutValText}
+                                onChange={(e) =>
+                                  setCodeExecTimeoutValText(
+                                    e.target.value.replace(/[^0-9]/g, '')
+                                  )
+                                }
+                                className='flex-1'
+                              />
+                              <Select
+                                value={codeExecTimeoutUnit}
+                                onValueChange={(v) => {
+                                  if (
+                                    v === 'seconds' ||
+                                    v === 'minutes' ||
+                                    v === 'hours'
+                                  ) {
+                                    setCodeExecTimeoutUnit(v)
+                                  }
+                                }}
+                              >
+                                <SelectTrigger className='w-28'>
+                                  <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  <SelectItem value='seconds'>
+                                    {t('Seconds')}
+                                  </SelectItem>
+                                  <SelectItem value='minutes'>
+                                    {t('Minutes')}
+                                  </SelectItem>
+                                  <SelectItem value='hours'>
+                                    {t('Hours')}
+                                  </SelectItem>
+                                </SelectContent>
+                              </Select>
+                            </div>
+                          </div>
                         </div>
                       </div>
-                    </SettingsFormGrid>
-                  </div>
 
-                  <Separator />
-
-                  <div className='space-y-3'>
-                    <Label className='text-xs font-semibold uppercase tracking-wide text-muted-foreground'>
-                      {t('Global server resource caps')}
-                    </Label>
-                    <SettingsFormGrid>
-                      <div className='space-y-1.5'>
-                        <Label className='text-sm font-medium'>
-                          {t('Global Max RAM (MB)')}
+                      <div className='bg-muted/20 space-y-3 rounded-xl border p-4'>
+                        <Label className='text-muted-foreground text-xs font-semibold tracking-wide uppercase'>
+                          {t('Global server resource caps')}
                         </Label>
-                        <Input
-                          type='text'
-                          inputMode='numeric'
-                          value={codeExecGlobalRAMText}
-                          onChange={(e) =>
-                            setCodeExecGlobalRAMText(
-                              e.target.value.replace(/[^0-9]/g, '')
-                            )
-                          }
-                          aria-invalid={sandboxLimitErrors.ram}
-                        />
+                        <div className='grid gap-3 sm:grid-cols-2'>
+                          <div className='space-y-1.5'>
+                            <Label className='text-sm font-medium'>
+                              {t('Global Max RAM (MB)')}
+                            </Label>
+                            <Input
+                              type='text'
+                              inputMode='numeric'
+                              value={codeExecGlobalRAMText}
+                              onChange={(e) =>
+                                setCodeExecGlobalRAMText(
+                                  e.target.value.replace(/[^0-9]/g, '')
+                                )
+                              }
+                              aria-invalid={sandboxLimitErrors.ram}
+                            />
+                          </div>
+                          <div className='space-y-1.5'>
+                            <Label className='text-sm font-medium'>
+                              {t('Global Max Storage (MB)')}
+                            </Label>
+                            <Input
+                              type='text'
+                              inputMode='numeric'
+                              value={codeExecGlobalStorageText}
+                              onChange={(e) =>
+                                setCodeExecGlobalStorageText(
+                                  e.target.value.replace(/[^0-9]/g, '')
+                                )
+                              }
+                              aria-invalid={sandboxLimitErrors.storage}
+                            />
+                          </div>
+                          <div className='space-y-1.5 sm:col-span-2'>
+                            <Label className='text-sm font-medium'>
+                              {t('Global Max CPU (%)')}
+                            </Label>
+                            <Input
+                              type='text'
+                              inputMode='numeric'
+                              value={codeExecGlobalCPUText}
+                              onChange={(e) =>
+                                setCodeExecGlobalCPUText(
+                                  e.target.value.replace(/[^0-9]/g, '')
+                                )
+                              }
+                              aria-invalid={sandboxLimitErrors.cpu}
+                            />
+                            <SettingsDescription>
+                              {t(
+                                'Multi-core total percentage (e.g. 400% = 4 CPU cores, max 6400%).'
+                              )}
+                            </SettingsDescription>
+                          </div>
+                        </div>
                       </div>
-                      <div className='space-y-1.5'>
-                        <Label className='text-sm font-medium'>
-                          {t('Global Max Storage (MB)')}
-                        </Label>
-                        <Input
-                          type='text'
-                          inputMode='numeric'
-                          value={codeExecGlobalStorageText}
-                          onChange={(e) =>
-                            setCodeExecGlobalStorageText(
-                              e.target.value.replace(/[^0-9]/g, '')
-                            )
-                          }
-                          aria-invalid={sandboxLimitErrors.storage}
-                        />
-                      </div>
-                      <div className='space-y-1.5'>
-                        <Label className='text-sm font-medium'>
-                          {t('Global Max CPU (%)')}
-                        </Label>
-                        <Input
-                          type='text'
-                          inputMode='numeric'
-                          value={codeExecGlobalCPUText}
-                          onChange={(e) =>
-                            setCodeExecGlobalCPUText(
-                              e.target.value.replace(/[^0-9]/g, '')
-                            )
-                          }
-                          aria-invalid={sandboxLimitErrors.cpu}
-                        />
-                        <SettingsDescription>
-                          {t(
-                            'Multi-core total percentage (e.g. 400% = 4 CPU cores, max 6400%).'
-                          )}
-                        </SettingsDescription>
-                      </div>
-                    </SettingsFormGrid>
-                  </div>
+                    </div>
+                  )}
                 </div>
-              )}
-
-              <SettingsFormGrid>
-                <div className='space-y-1.5'>
-                  <Label className='text-sm font-medium'>
-                    {t('Max Playground Downloads Storage (GB)')}
-                  </Label>
-                  <Input
-                    type='text'
-                    inputMode='numeric'
-                    value={downloadsMaxGlobalGBText}
-                    onChange={(e) =>
-                      setDownloadsMaxGlobalGBText(
-                        e.target.value.replace(/[^0-9]/g, '')
-                      )
-                    }
-                  />
-                  <SettingsDescription>
-                    {t(
-                      'Global disk quota for downloadable files and ZIP archives generated in Playground chats.'
-                    )}
-                  </SettingsDescription>
-                </div>
-                <div className='space-y-1.5'>
-                  <Label className='text-sm font-medium'>
-                    {t('Download Retention Period (Hours)')}
-                  </Label>
-                  <Input
-                    type='text'
-                    inputMode='numeric'
-                    value={downloadsRetentionHoursText}
-                    onChange={(e) =>
-                      setDownloadsRetentionHoursText(
-                        e.target.value.replace(/[^0-9]/g, '')
-                      )
-                    }
-                  />
-                  <SettingsDescription>
-                    {t(
-                      'Generated download files expire and are automatically removed after this duration without notification.'
-                    )}
-                  </SettingsDescription>
-                </div>
-              </SettingsFormGrid>
-            </div>
+              </TabsContent>
+            </Tabs>
           </div>
         )}
       </SettingsForm>

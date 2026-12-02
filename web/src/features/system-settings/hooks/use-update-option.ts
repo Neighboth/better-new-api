@@ -37,6 +37,8 @@ const STATUS_RELATED_KEYS = new Set([
   'general_setting.footer',
   'HeaderNavModules',
   'SidebarModulesAdmin',
+  'SidebarModuleTags',
+  'SidebarModuleTagColor',
   'CustomNavItems',
   'Notice',
   'LogConsumeEnabled',
@@ -112,6 +114,9 @@ export function useUpdateOption() {
         // Always refresh system-options and system-config
         queryClient.invalidateQueries({ queryKey: ['system-options'] })
         queryClient.invalidateQueries({ queryKey: ['system-config'] })
+        if (variables.key.startsWith('ticket_setting.')) {
+          queryClient.invalidateQueries({ queryKey: ['ticket-config'] })
+        }
 
         // If updating frontend-display-related config, also refresh status
         if (isStatusRelated(variables.key)) {
@@ -163,6 +168,9 @@ export function useUpdateOptionsBulk() {
         queryClient.invalidateQueries({ queryKey: ['system-options'] })
         queryClient.invalidateQueries({ queryKey: ['system-config'] })
         queryClient.invalidateQueries({ queryKey: ['playground-runtime-config'] })
+        if (Object.keys(variables).some((k) => k.startsWith('ticket_setting.'))) {
+          queryClient.invalidateQueries({ queryKey: ['ticket-config'] })
+        }
         if (Object.keys(variables).some(isStatusRelated)) {
           queryClient.invalidateQueries({ queryKey: ['status'] })
           try {

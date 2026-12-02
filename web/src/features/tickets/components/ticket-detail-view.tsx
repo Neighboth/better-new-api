@@ -224,12 +224,16 @@ export function TicketDetailView({
     let nextTotal = existingTotal
     const added: PendingTicketFile[] = []
     for (const file of Array.from(fileList)) {
+      const kind = classifyLocalFile(file)
+      if (ticket?.is_live_support && kind !== 'image' && kind !== 'video') {
+        toast.error(t('Only image and video files are allowed in live support'))
+        continue
+      }
       if (nextTotal + file.size > TICKET_MAX_MESSAGE_BYTES) {
         toast.error(t('Total attachment size per message cannot exceed 100 MB'))
         break
       }
       nextTotal += file.size
-      const kind = classifyLocalFile(file)
       const previewUrl =
         kind === 'image' || kind === 'video' ? URL.createObjectURL(file) : undefined
       added.push({
@@ -602,6 +606,7 @@ export function TicketDetailView({
                   <input
                     ref={fileInputRef}
                     type='file'
+                    accept={ticket?.is_live_support ? 'image/*,video/*' : undefined}
                     multiple
                     className='hidden'
                     onChange={(e) => {

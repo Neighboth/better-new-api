@@ -3,8 +3,29 @@ package model
 import (
 	"fmt"
 
+	"github.com/QuantumNous/new-api/common"
 	"gorm.io/gorm"
 )
+
+func safeLogGroupCol() string {
+	if logGroupCol != "" {
+		return logGroupCol
+	}
+	if common.UsingLogDatabase(common.DatabaseTypePostgreSQL) {
+		return `"group"`
+	}
+	return "`group`"
+}
+
+func safeCommonGroupCol() string {
+	if commonGroupCol != "" {
+		return commonGroupCol
+	}
+	if common.UsingMainDatabase(common.DatabaseTypePostgreSQL) {
+		return `"group"`
+	}
+	return "`group`"
+}
 
 // The site wide statistics of the administration.
 //
@@ -183,7 +204,7 @@ func (f SiteStatsFilter) applyLogsRequest(tx *gorm.DB) *gorm.DB {
 		tx = tx.Where("channel_id = ?", f.ChannelId)
 	}
 	if f.Group != "" {
-		tx = tx.Where(logGroupCol+" = ?", f.Group)
+		tx = tx.Where(safeLogGroupCol()+" = ?", f.Group)
 	}
 	return tx
 }
@@ -213,6 +234,8 @@ func rankingLimit(limit int) int {
 }
 
 // GetSiteStatsSeries returns the buckets of the consume logs of the range.
+// BYOG counts are queried separately scoped to channel_id = 0 so the main
+// aggregation avoids scanning off-page TEXT/other payloads across millions of rows.
 func GetSiteStatsSeries(f SiteStatsFilter, divSeconds int64) ([]SiteStatsBucket, error) {
 	expr := bucketExpr("created_at", f.TzOffsetSec, divSeconds)
 	var rows []SiteStatsBucket
@@ -222,13 +245,31 @@ func GetSiteStatsSeries(f SiteStatsFilter, divSeconds int64) ([]SiteStatsBucket,
 			"COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens, "+
 			"COALESCE(SUM(completion_tokens), 0) AS completion_tokens, "+
 			"COALESCE(SUM(quota), 0) AS quota, "+
-			"COUNT(DISTINCT user_id) AS unique_users, "+
-			"COALESCE(SUM(CASE WHEN channel_id = 0 AND other LIKE ? THEN 1 ELSE 0 END), 0) AS byog_requests",
-			byogLogLikePattern).
+			"COUNT(DISTINCT user_id) AS unique_users").
 		Where("type = ?", LogTypeConsume)
 	tx = f.applyLogsRequest(tx)
-	err := tx.Group(expr).Order("bucket ASC").Scan(&rows).Error
-	return rows, err
+	if err := tx.Group(expr).Order("bucket ASC").Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	if len(rows) > 0 && f.ChannelId == 0 {
+		var byogRows []SiteStatsCount
+		btx := LOG_DB.Table("logs").
+			Select(expr+" AS bucket, COUNT(*) AS count").
+			Where("type = ? AND channel_id = 0 AND other LIKE ?", LogTypeConsume, byogLogLikePattern)
+		btx = f.applyLogsRequest(btx)
+		if err := btx.Group(expr).Scan(&byogRows).Error; err == nil && len(byogRows) > 0 {
+			byBucket := make(map[int64]int64, len(byogRows))
+			for _, b := range byogRows {
+				byBucket[b.Bucket] = b.Count
+			}
+			for i := range rows {
+				if cnt, ok := byBucket[rows[i].Bucket]; ok {
+					rows[i].ByogRequests = cnt
+				}
+			}
+		}
+	}
+	return rows, nil
 }
 
 // GetSiteStatsDayUserPairs returns the traffic of every user of every day of
@@ -242,13 +283,40 @@ func GetSiteStatsDayUserPairs(f SiteStatsFilter) ([]SiteStatsDayUser, error) {
 			"COALESCE(SUM(prompt_tokens + completion_tokens), 0) AS tokens, "+
 			"COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens, "+
 			"COALESCE(SUM(completion_tokens), 0) AS completion_tokens, "+
-			"COALESCE(SUM(quota), 0) AS quota, "+
-			"COALESCE(SUM(CASE WHEN channel_id = 0 AND other LIKE ? THEN 1 ELSE 0 END), 0) AS byog_requests",
-			byogLogLikePattern).
+			"COALESCE(SUM(quota), 0) AS quota").
 		Where("type = ?", LogTypeConsume)
 	tx = f.applyLogsRequest(tx)
-	err := tx.Group(expr + ", user_id").Order("bucket ASC").Scan(&rows).Error
-	return rows, err
+	if err := tx.Group(expr + ", user_id").Order("bucket ASC").Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	if len(rows) > 0 && f.ChannelId == 0 {
+		type dayUserCount struct {
+			Bucket int64 `gorm:"column:bucket"`
+			UserId int   `gorm:"column:user_id"`
+			Count  int64 `gorm:"column:count"`
+		}
+		var byogRows []dayUserCount
+		btx := LOG_DB.Table("logs").
+			Select(expr+" AS bucket, user_id, COUNT(*) AS count").
+			Where("type = ? AND channel_id = 0 AND other LIKE ?", LogTypeConsume, byogLogLikePattern)
+		btx = f.applyLogsRequest(btx)
+		if err := btx.Group(expr + ", user_id").Scan(&byogRows).Error; err == nil && len(byogRows) > 0 {
+			type key struct {
+				bucket int64
+				userId int
+			}
+			byKey := make(map[key]int64, len(byogRows))
+			for _, b := range byogRows {
+				byKey[key{bucket: b.Bucket, userId: b.UserId}] = b.Count
+			}
+			for i := range rows {
+				if cnt, ok := byKey[key{bucket: rows[i].Bucket, userId: rows[i].UserId}]; ok {
+					rows[i].ByogRequests = cnt
+				}
+			}
+		}
+	}
+	return rows, nil
 }
 
 // GetSiteStatsErrorSeries returns the buckets of the error logs of the range.
@@ -306,7 +374,7 @@ func GetSiteStatsVideoSeries(f SiteStatsFilter, divSeconds int64) ([]SiteStatsCo
 		tx = tx.Where("channel_id = ?", f.ChannelId)
 	}
 	if f.Group != "" {
-		tx = tx.Where(commonGroupCol+" = ?", f.Group)
+		tx = tx.Where(safeCommonGroupCol()+" = ?", f.Group)
 	}
 	err := tx.Group(expr).Order("bucket ASC").Scan(&rows).Error
 	return rows, err
@@ -339,19 +407,25 @@ func GetSiteStatsLogTypeCounts(f SiteStatsFilter) ([]SiteStatsLogTypeCount, erro
 func GetSiteStatsSummary(f SiteStatsFilter) (*SiteStatsSummary, error) {
 	var row SiteStatsSummary
 	tx := LOG_DB.Table("logs").
-		Select("COUNT(*) AS requests, "+
-			"COALESCE(SUM(prompt_tokens + completion_tokens), 0) AS tokens, "+
-			"COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens, "+
-			"COALESCE(SUM(completion_tokens), 0) AS completion_tokens, "+
-			"COALESCE(SUM(quota), 0) AS quota, "+
-			"COUNT(DISTINCT user_id) AS unique_users, "+
-			"COALESCE(AVG(use_time), 0) AS avg_use_time, "+
-			"COALESCE(SUM(CASE WHEN channel_id = 0 AND other LIKE ? THEN 1 ELSE 0 END), 0) AS byog_requests",
-			byogLogLikePattern)
+		Select("COUNT(*) AS requests, " +
+			"COALESCE(SUM(prompt_tokens + completion_tokens), 0) AS tokens, " +
+			"COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens, " +
+			"COALESCE(SUM(completion_tokens), 0) AS completion_tokens, " +
+			"COALESCE(SUM(quota), 0) AS quota, " +
+			"COUNT(DISTINCT user_id) AS unique_users, " +
+			"COALESCE(AVG(use_time), 0) AS avg_use_time")
 	tx = f.applyLogsRequest(tx.Where("type = ?", LogTypeConsume))
-	err := tx.Scan(&row).Error
-	if err != nil {
+	if err := tx.Scan(&row).Error; err != nil {
 		return nil, err
+	}
+	if row.Requests > 0 && f.ChannelId == 0 {
+		var byogCount int64
+		btx := LOG_DB.Table("logs").
+			Where("type = ? AND channel_id = 0 AND other LIKE ?", LogTypeConsume, byogLogLikePattern)
+		btx = f.applyLogsRequest(btx)
+		if err := btx.Count(&byogCount).Error; err == nil {
+			row.ByogRequests = byogCount
+		}
 	}
 	return &row, nil
 }
@@ -469,16 +543,17 @@ func GetSiteStatsTopClients(f SiteStatsFilter, sort string, order string, limit 
 // GetSiteStatsTopGroups returns the ranking of the groups of the range.
 func GetSiteStatsTopGroups(f SiteStatsFilter, sort string, order string, limit int) ([]SiteStatsTopGroup, error) {
 	var rows []SiteStatsTopGroup
+	groupCol := safeLogGroupCol()
 	tx := LOG_DB.Table("logs").
-		Select(logGroupCol+" AS group_name, COUNT(*) AS requests, " +
+		Select(groupCol+" AS group_name, COUNT(*) AS requests, " +
 			"COALESCE(SUM(prompt_tokens + completion_tokens), 0) AS tokens, " +
 			"COALESCE(SUM(quota), 0) AS quota").
 		Where("type = ?", LogTypeConsume).
-		Where(logGroupCol + " <> ''")
+		Where(groupCol + " <> ''")
 	tx = f.applyLogsRequest(tx)
 	// The column is already quoted; use a raw expression to avoid GORM
 	// quoting it a second time. Repeating the column is valid in every dialect.
-	err := tx.Group(logGroupCol + ", " + logGroupCol).
+	err := tx.Group(groupCol + ", " + groupCol).
 		Order(rankingOrder(sort, order)).
 		Limit(rankingLimit(limit)).
 		Scan(&rows).Error
