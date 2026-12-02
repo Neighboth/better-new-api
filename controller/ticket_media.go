@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
@@ -19,9 +20,57 @@ import (
 )
 
 const (
-	ticketMediaBaseDir            = "uploads/ticket_medias"
-	ticketMediaMaxPerMessageBytes = int64(100 * 1024 * 1024) // 100 MB per message
+	ticketMediaBaseDir              = "uploads/ticket_medias"
+	ticketMediaMaxPerMessageBytes   = int64(100 * 1024 * 1024) // 100 MB per message
+	ticketMediaMultipartMemBytes    = int64(4 << 20)           // 4 MB in RAM, rest spooled to temp files
+	ticketUploadMaxConcurrentPerIP  = 2
+	ticketUploadMaxConcurrentGuests = 8
 )
+
+var ticketUploadGate = struct {
+	mu          sync.Mutex
+	perIP       map[string]int
+	guestActive int
+}{
+	perIP: make(map[string]int),
+}
+
+// acquireTicketUploadSlot bounds concurrent multipart uploads per IP (and globally
+// for unauthenticated guest tickets) so slow-upload floods cannot exhaust server RAM.
+func acquireTicketUploadSlot(clientIP string, isGuest bool) (func(), bool) {
+	ip := strings.TrimSpace(clientIP)
+	if ip == "" {
+		ip = "unknown"
+	}
+	ticketUploadGate.mu.Lock()
+	defer ticketUploadGate.mu.Unlock()
+
+	if isGuest && ticketUploadGate.guestActive >= ticketUploadMaxConcurrentGuests {
+		return nil, false
+	}
+	if ticketUploadGate.perIP[ip] >= ticketUploadMaxConcurrentPerIP {
+		return nil, false
+	}
+	ticketUploadGate.perIP[ip]++
+	if isGuest {
+		ticketUploadGate.guestActive++
+	}
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			ticketUploadGate.mu.Lock()
+			defer ticketUploadGate.mu.Unlock()
+			if ticketUploadGate.perIP[ip] <= 1 {
+				delete(ticketUploadGate.perIP, ip)
+			} else {
+				ticketUploadGate.perIP[ip]--
+			}
+			if isGuest && ticketUploadGate.guestActive > 0 {
+				ticketUploadGate.guestActive--
+			}
+		})
+	}, true
+}
 
 type TicketAttachmentItem struct {
 	ID       string `json:"id"`
@@ -243,13 +292,26 @@ func handleTicketMediaUploadForTicket(c *gin.Context, ticket *model.Ticket, isAd
 		c.JSON(http.StatusOK, gin.H{"success": false, "message": "Ticket is closed and cannot receive further replies"})
 		return
 	}
+	if !isAdmin {
+		releaseSlot, ok := acquireTicketUploadSlot(c.ClientIP(), ticket.IsGuest)
+		if !ok {
+			c.JSON(http.StatusTooManyRequests, gin.H{"success": false, "message": "Too many concurrent uploads. Please wait for your current upload to finish."})
+			return
+		}
+		defer releaseSlot()
+	}
 	ticketId := ticket.Id
 
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, ticketMediaMaxPerMessageBytes+4*1024*1024)
-	if err := c.Request.ParseMultipartForm(32 << 20); err != nil {
+	if err := c.Request.ParseMultipartForm(ticketMediaMultipartMemBytes); err != nil {
 		c.JSON(http.StatusOK, gin.H{"success": false, "message": "Uploaded files exceed the 100 MB per-message limit"})
 		return
 	}
+	defer func() {
+		if c.Request.MultipartForm != nil {
+			_ = c.Request.MultipartForm.RemoveAll()
+		}
+	}()
 
 	files := c.Request.MultipartForm.File["files"]
 	if len(files) == 0 {

@@ -9,7 +9,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -999,11 +1001,64 @@ func GetLogPayloadStorageStats() (*LogPayloadStorageStats, error) {
 	return stats, err
 }
 
+type relayLogPayloadJob struct {
+	requestID  string
+	modelName  string
+	reqBody    []byte
+	respBody   []byte
+	statusCode int
+}
+
+var (
+	relayLogPayloadOnce sync.Once
+	relayLogPayloadCh   chan relayLogPayloadJob
+)
+
+// EnqueueSaveRelayLogPayload dispatches payload persistence onto a bounded
+// worker pool so traffic bursts never spawn thousands of goroutines holding
+// request/response buffers in RAM.
+func EnqueueSaveRelayLogPayload(requestID string, modelName string, reqBody []byte, respBody []byte, statusCode int) {
+	if requestID == "" {
+		return
+	}
+	relayLogPayloadOnce.Do(func() {
+		relayLogPayloadCh = make(chan relayLogPayloadJob, 64)
+		for i := 0; i < 4; i++ {
+			go func() {
+				for job := range relayLogPayloadCh {
+					SaveRelayLogPayload(job.requestID, job.modelName, job.reqBody, job.respBody, job.statusCode)
+				}
+			}()
+		}
+	})
+	select {
+	case relayLogPayloadCh <- relayLogPayloadJob{
+		requestID:  requestID,
+		modelName:  modelName,
+		reqBody:    reqBody,
+		respBody:   respBody,
+		statusCode: statusCode,
+	}:
+	default:
+		// Drop gracefully under extreme burst to protect process memory.
+	}
+}
+
 // CleanupLogPayloads removes payload files older than keepDays (or ALL files if
 // keepDays <= 0) and prunes empty date/hash subdirectories.
 func CleanupLogPayloads(keepDays int) (*LogPayloadCleanupResult, error) {
+	return cleanupLogPayloadsInDir(logPayloadDir, keepDays, 0)
+}
+
+type logPayloadFileMeta struct {
+	path    string
+	size    int64
+	modTime int64
+}
+
+func cleanupLogPayloadsInDir(root string, keepDays int, maxBytes int64) (*LogPayloadCleanupResult, error) {
 	res := &LogPayloadCleanupResult{}
-	if _, err := os.Stat(logPayloadDir); os.IsNotExist(err) {
+	if _, err := os.Stat(root); os.IsNotExist(err) {
 		return res, nil
 	}
 	var cutoff time.Time
@@ -1011,12 +1066,14 @@ func CleanupLogPayloads(keepDays int) (*LogPayloadCleanupResult, error) {
 		cutoff = time.Now().Add(-time.Duration(keepDays) * 24 * time.Hour)
 	}
 	var dirs []string
-	err := filepath.Walk(logPayloadDir, func(path string, info os.FileInfo, walkErr error) error {
+	var kept []logPayloadFileMeta
+	var keptBytes int64
+	err := filepath.Walk(root, func(path string, info os.FileInfo, walkErr error) error {
 		if walkErr != nil || info == nil {
 			return nil
 		}
 		if info.IsDir() {
-			if path != logPayloadDir {
+			if path != root {
 				dirs = append(dirs, path)
 			}
 			return nil
@@ -1024,19 +1081,74 @@ func CleanupLogPayloads(keepDays int) (*LogPayloadCleanupResult, error) {
 		if !strings.HasSuffix(strings.ToLower(info.Name()), ".json") {
 			return nil
 		}
+		size := info.Size()
 		if keepDays <= 0 || info.ModTime().Before(cutoff) {
-			size := info.Size()
 			if rmErr := os.Remove(path); rmErr == nil {
 				res.DeletedFiles++
 				res.FreedBytes += size
 			}
+			return nil
+		}
+		if maxBytes > 0 {
+			kept = append(kept, logPayloadFileMeta{
+				path:    path,
+				size:    size,
+				modTime: info.ModTime().UnixNano(),
+			})
+			keptBytes += size
 		}
 		return nil
 	})
+	if maxBytes > 0 && keptBytes > maxBytes {
+		sort.Slice(kept, func(i, j int) bool { return kept[i].modTime < kept[j].modTime })
+		for _, f := range kept {
+			if keptBytes <= maxBytes {
+				break
+			}
+			if rmErr := os.Remove(f.path); rmErr == nil {
+				keptBytes -= f.size
+				res.DeletedFiles++
+				res.FreedBytes += f.size
+			}
+		}
+	}
 	// Prune empty directories bottom-up
 	sort.Slice(dirs, func(i, j int) bool { return len(dirs[i]) > len(dirs[j]) })
 	for _, d := range dirs {
 		_ = os.Remove(d)
 	}
 	return res, err
+}
+
+var logPayloadRetentionOnce sync.Once
+
+// StartLogPayloadRetentionWorker enforces age and disk size budgets on
+// uploads/log_payloads periodically so relay payload captures never fill disk.
+func StartLogPayloadRetentionWorker() {
+	logPayloadRetentionOnce.Do(func() {
+		go func() {
+			runOnce := func() {
+				keepDays := 3
+				if v := strings.TrimSpace(os.Getenv("LOG_PAYLOAD_RETENTION_DAYS")); v != "" {
+					if n, err := strconv.Atoi(v); err == nil && n > 0 {
+						keepDays = n
+					}
+				}
+				maxGB := 4
+				if v := strings.TrimSpace(os.Getenv("LOG_PAYLOAD_MAX_GB")); v != "" {
+					if n, err := strconv.Atoi(v); err == nil && n > 0 {
+						maxGB = n
+					}
+				}
+				_, _ = cleanupLogPayloadsInDir(logPayloadDir, keepDays, int64(maxGB)*1024*1024*1024)
+			}
+			time.Sleep(2 * time.Minute)
+			runOnce()
+			ticker := time.NewTicker(30 * time.Minute)
+			defer ticker.Stop()
+			for range ticker.C {
+				runOnce()
+			}
+		}()
+	})
 }

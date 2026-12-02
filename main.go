@@ -145,6 +145,10 @@ func main() {
 	// expired fine-tuning artifacts + orphaned staged uploads
 	service.StartFineTuningRetentionWorker()
 
+	// Log payloads: automatically enforce age & disk size retention on
+	// uploads/log_payloads so high relay traffic never exhausts server disk.
+	service.StartLogPayloadRetentionWorker()
+
 	// Report this process as a system instance so the System Info page can show
 	// all currently alive nodes in multi-instance deployments.
 	service.StartSystemInstanceReporter()
@@ -309,9 +313,9 @@ func InitResources() error {
 		}
 	}
 	model.InitOptionMap()
-	// Options are loaded: the ad cleanup can see the custom ads of the option
-	// map and keeps every image the site still references.
-	model.CleanupOrphanUploadFiles()
+	// Options are loaded: run orphan upload cleanup asynchronously so startup
+	// never blocks HTTP port binding on large databases.
+	go model.CleanupOrphanUploadFiles()
 
 	// 清理旧的磁盘缓存文件
 	common.CleanupOldCacheFiles()

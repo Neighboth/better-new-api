@@ -277,23 +277,23 @@ func FileManagerAPIDownload(c *gin.Context) {
 		return
 	}
 	var rec model.ManagedFile
-	found := model.DB.Where("path = ? OR path = ?", cleanPath, "/"+cleanPath).First(&rec).RowsAffected > 0
+	found := model.DB.Omit("content").Where("path = ? OR path = ?", cleanPath, "/"+cleanPath).First(&rec).RowsAffected > 0
 	if found && rec.IsDir {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Cannot download a directory"})
 		return
 	}
 	filename := filepath.Base(cleanPath)
 	c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename=%q`, filename))
-	if found && len(rec.Content) > 0 {
-		c.Data(http.StatusOK, http.DetectContentType(rec.Content), rec.Content)
-		return
-	}
 	diskPath := resolveManagedFileDiskPath(cleanPath)
 	if info, statErr := os.Stat(diskPath); statErr == nil && !info.IsDir() {
 		http.ServeFile(c.Writer, c.Request, diskPath)
 		return
 	}
 	if found {
+		if content := loadManagedFileContentByID(rec.Id); len(content) > 0 {
+			c.Data(http.StatusOK, http.DetectContentType(content), content)
+			return
+		}
 		c.Data(http.StatusOK, "application/octet-stream", []byte{})
 		return
 	}
@@ -570,7 +570,7 @@ func FileManagerAPIRename(c *gin.Context) {
 	}
 	if oldClean == newClean {
 		var rec model.ManagedFile
-		if model.DB.Where("path = ?", oldClean).First(&rec).RowsAffected == 0 {
+		if model.DB.Omit("content").Where("path = ?", oldClean).First(&rec).RowsAffected == 0 {
 			c.JSON(http.StatusNotFound, gin.H{"success": false, "message": "Source path not found"})
 			return
 		}
@@ -583,7 +583,7 @@ func FileManagerAPIRename(c *gin.Context) {
 	}
 
 	var rec model.ManagedFile
-	if model.DB.Where("path = ? OR path = ?", oldClean, "/"+oldClean).First(&rec).RowsAffected == 0 {
+	if model.DB.Omit("content").Where("path = ? OR path = ?", oldClean, "/"+oldClean).First(&rec).RowsAffected == 0 {
 		c.JSON(http.StatusNotFound, gin.H{"success": false, "message": "Source path not found"})
 		return
 	}
@@ -594,22 +594,29 @@ func FileManagerAPIRename(c *gin.Context) {
 	rec.Path = newClean
 	rec.Name = filepath.Base(newClean)
 	rec.UpdatedAt = now
-	if err := model.DB.Save(&rec).Error; err != nil {
+	if err := model.DB.Model(&model.ManagedFile{}).Where("id = ?", rec.Id).Updates(map[string]interface{}{
+		"path":       rec.Path,
+		"name":       rec.Name,
+		"updated_at": now,
+	}).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": err.Error()})
 		return
 	}
 
-	// If this was a directory, recursively rename all child entries in DB.
+	// If this was a directory, recursively rename all child entries in DB without
+	// loading or rewriting their BLOB content columns.
 	if rec.IsDir {
 		var children []model.ManagedFile
-		if err := model.DB.Where("path LIKE ?", oldClean+"/%").Find(&children).Error; err == nil {
+		if err := model.DB.Select("id", "path").Where("path LIKE ?", oldClean+"/%").Find(&children).Error; err == nil {
 			prefix := oldClean + "/"
 			for i := range children {
 				suffix := strings.TrimPrefix(children[i].Path, prefix)
-				children[i].Path = newClean + "/" + suffix
-				children[i].Name = filepath.Base(children[i].Path)
-				children[i].UpdatedAt = now
-				_ = model.DB.Save(&children[i]).Error
+				nextPath := newClean + "/" + suffix
+				_ = model.DB.Model(&model.ManagedFile{}).Where("id = ?", children[i].Id).Updates(map[string]interface{}{
+					"path":       nextPath,
+					"name":       filepath.Base(nextPath),
+					"updated_at": now,
+				}).Error
 			}
 		}
 	}

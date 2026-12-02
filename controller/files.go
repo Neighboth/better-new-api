@@ -101,13 +101,13 @@ func fileAuthVerify(path string, passwordHash string, updatedAt int64, value str
 	return subtle.ConstantTimeCompare([]byte(expected), []byte(value)) == 1
 }
 
-// findManagedFileWithProtection retrieves a managed file and walks parent directories
-// using normalized forward-slash paths so inherited password or captcha settings apply
-// on all platforms (including Windows).
+// findManagedFileWithProtection retrieves a managed file's metadata (never its
+// BLOB content) and walks parent directories using normalized forward-slash paths
+// so inherited password or captcha settings apply on all platforms.
 func findManagedFileWithProtection(cleanPath string) (model.ManagedFile, bool) {
 	cleanPath = strings.Trim(strings.ReplaceAll(cleanPath, "\\", "/"), "/")
 	var mf model.ManagedFile
-	res := model.DB.Where("path = ? OR path = ?", cleanPath, "/"+cleanPath).First(&mf)
+	res := model.DB.Omit("content").Where("path = ? OR path = ?", cleanPath, "/"+cleanPath).First(&mf)
 	exists := res.RowsAffected > 0
 
 	if mf.Password == "" && !mf.EnableCaptcha {
@@ -132,6 +132,19 @@ func findManagedFileWithProtection(cleanPath string) (model.ManagedFile, bool) {
 		}
 	}
 	return mf, exists
+}
+
+func loadManagedFileContentByID(id int) []byte {
+	if id <= 0 || model.DB == nil {
+		return nil
+	}
+	var rec struct {
+		Content []byte
+	}
+	if err := model.DB.Model(&model.ManagedFile{}).Select("content").Where("id = ?", id).First(&rec).Error; err != nil {
+		return nil
+	}
+	return rec.Content
 }
 
 // fileAuthLimiter throttles repeated failed attempts against one file path.
@@ -186,6 +199,18 @@ func syncManagedFilesIfNeeded(force bool) {
 	}
 }
 
+// privateUploadSyncSkipDirs lists high-volume internal upload subdirectories that
+// are managed exclusively on disk and must never be mirrored into managed_files.
+var privateUploadSyncSkipDirs = map[string]bool{
+	"log_payloads":          true,
+	"ticket_medias":         true,
+	"playground_workspaces": true,
+	"playground_downloads":  true,
+	"fine_tuning":           true,
+	"batch_files":           true,
+	"bin":                   true,
+}
+
 // syncDiskDirToDB recursively scans a disk directory and registers missing metadata
 // rows in DB in batch. Disk files are NEVER duplicated into managed_files.content
 // BLOBs: serving/downloading falls back directly to disk when Content is empty,
@@ -217,6 +242,15 @@ func syncDiskDirToDB(baseDir string, prefix string) {
 			return nil
 		}
 		relPath := filepath.ToSlash(rel)
+		if prefix == "uploads" && info.IsDir() {
+			top := relPath
+			if idx := strings.IndexByte(top, '/'); idx >= 0 {
+				top = top[:idx]
+			}
+			if privateUploadSyncSkipDirs[top] {
+				return filepath.SkipDir
+			}
+		}
 		if prefix != "" {
 			relPath = prefix + "/" + relPath
 		}
@@ -407,31 +441,36 @@ func GetManagedFileContent(c *gin.Context) {
 		}
 	}
 
-	if exists && len(mf.Content) > 0 {
-		c.JSON(http.StatusOK, gin.H{
-			"success": true,
-			"data":    string(mf.Content),
-		})
-		return
-	}
-
-	// Fallback to disk read
+	// Prefer physical disk file when present; lazily fetch DB BLOB only if needed.
 	var fullPath string
 	if strings.HasPrefix(cleanPath, "uploads/") {
 		fullPath = cleanPath
 	} else {
 		fullPath = filepath.Join(managedFilesDir, cleanPath)
 	}
-	content, err := os.ReadFile(fullPath)
-	if err != nil {
-		c.JSON(http.StatusOK, gin.H{"success": false, "message": err.Error()})
+	if content, err := os.ReadFile(fullPath); err == nil {
+		c.JSON(http.StatusOK, gin.H{
+			"success": true,
+			"data":    string(content),
+		})
+		return
+	}
+	if exists {
+		if dbContent := loadManagedFileContentByID(mf.Id); len(dbContent) > 0 {
+			c.JSON(http.StatusOK, gin.H{
+				"success": true,
+				"data":    string(dbContent),
+			})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{
+			"success": true,
+			"data":    "",
+		})
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{
-		"success": true,
-		"data":    string(content),
-	})
+	c.JSON(http.StatusOK, gin.H{"success": false, "message": "File not found"})
 }
 
 // SaveManagedFileContent updates text content of a managed file
@@ -698,12 +737,14 @@ func ServePublicUploads(c *gin.Context) {
 func ServeManagedFileMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		reqPath := c.Request.URL.Path
-		// Skip /api, /v1, /pg, /mj, /suno, etc.
+		// Skip /api, /v1, /pg, /mj, /suno, and embedded frontend bundles
 		if strings.HasPrefix(reqPath, "/api") ||
 			strings.HasPrefix(reqPath, "/v1") ||
 			strings.HasPrefix(reqPath, "/pg") ||
 			strings.HasPrefix(reqPath, "/mj") ||
-			strings.HasPrefix(reqPath, "/suno") {
+			strings.HasPrefix(reqPath, "/suno") ||
+			strings.HasPrefix(reqPath, "/static/") ||
+			strings.HasPrefix(reqPath, "/assets/") {
 			c.Next()
 			return
 		}
@@ -798,18 +839,32 @@ func ServeManagedFileMiddleware() gin.HandlerFunc {
 			}
 		}
 
-		// Serve file content from DB or disk
-		if len(mf.Content) > 0 {
-			serveManagedContent(c, cleanPath, mf.Content)
+		// Serve file from physical disk first (zero-copy with Range support), and
+		// lazily fetch DB BLOB content only when no disk file exists.
+		fullPath := filepath.Join(managedFilesDir, cleanPath)
+		if info, err := os.Stat(fullPath); err != nil || info.IsDir() {
+			if strings.HasPrefix(cleanPath, "uploads/") || cleanPath == "uploads" {
+				if upInfo, upErr := os.Stat(cleanPath); upErr == nil && !upInfo.IsDir() {
+					fullPath = cleanPath
+				} else {
+					fullPath = ""
+				}
+			} else {
+				fullPath = ""
+			}
+		}
+		if fullPath != "" {
+			http.ServeFile(c.Writer, c.Request, fullPath)
+			c.Abort()
 			return
 		}
-
-		fullPath := filepath.Join(managedFilesDir, cleanPath)
-		if _, err := os.Stat(fullPath); os.IsNotExist(err) && (strings.HasPrefix(cleanPath, "uploads/") || cleanPath == "uploads") {
-			fullPath = cleanPath
+		if exists {
+			if dbContent := loadManagedFileContentByID(mf.Id); len(dbContent) > 0 {
+				serveManagedContent(c, cleanPath, dbContent)
+				return
+			}
 		}
-		http.ServeFile(c.Writer, c.Request, fullPath)
-		c.Abort()
+		c.Next()
 	}
 }
 

@@ -147,8 +147,12 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 				reqCopy = capturedReqBody
 			} else if rawReq, exists := c.Get(common.KeyRequestBody); exists {
 				if b, ok := rawReq.([]byte); ok && len(b) > 0 {
-					reqCopy = make([]byte, len(b))
-					copy(reqCopy, b)
+					limit := len(b)
+					if limit > 2*1024*1024 {
+						limit = 2 * 1024 * 1024
+					}
+					reqCopy = make([]byte, limit)
+					copy(reqCopy, b[:limit])
 				}
 			}
 			respBytes := payloadCapture.CapturedBytes()
@@ -159,7 +163,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			if modelCopy == "" {
 				modelCopy = c.GetString("client_requested_model")
 			}
-			go service.SaveRelayLogPayload(requestId, modelCopy, reqCopy, respCopy, statusCode)
+			service.EnqueueSaveRelayLogPayload(requestId, modelCopy, reqCopy, respCopy, statusCode)
 		}
 	}()
 
@@ -175,19 +179,17 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	}
 
 	// Snapshot the validated request body from BodyStorage BEFORE downstream
-	// cleanup releases it, so Usage Logs always capture system prompts & messages
-	// even for large requests (up to 16 MB).
+	// cleanup releases it, bounded to 2 MB so concurrent long-running streams
+	// cannot accumulate gigabytes of heap while waiting for upstream tokens.
 	if payloadCapture != nil {
 		if bs, bsErr := common.GetBodyStorage(c); bsErr == nil && bs != nil {
 			if _, seekErr := bs.Seek(0, io.SeekStart); seekErr == nil {
-				if rawBytes, readErr := io.ReadAll(io.LimitReader(bs, 16*1024*1024)); readErr == nil && len(rawBytes) > 0 {
+				if rawBytes, readErr := io.ReadAll(io.LimitReader(bs, 2*1024*1024)); readErr == nil && len(rawBytes) > 0 {
 					capturedReqBody = rawBytes
 					if uid := c.GetInt("id"); uid > 0 {
 						uname := c.GetString("username")
 						clientIP := c.ClientIP()
-						reqSnap := make([]byte, len(rawBytes))
-						copy(reqSnap, rawBytes)
-						go model.ObserveRelayConversationForAbuse(uid, uname, clientIP, reqSnap)
+						go model.ObserveRelayConversationForAbuse(uid, uname, clientIP, capturedReqBody)
 					}
 				}
 				_, _ = bs.Seek(0, io.SeekStart)

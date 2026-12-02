@@ -24,8 +24,7 @@ func initManagedFileDB() {
 }
 
 func CleanupOrphanUploadFiles() {
-	var files []ManagedFile
-	if err := DB.Where("path LIKE 'uploads/%' AND is_dir = false").Find(&files).Error; err != nil {
+	if DB == nil {
 		return
 	}
 
@@ -35,7 +34,7 @@ func CleanupOrphanUploadFiles() {
 	var activeVendorLogos []string
 	DB.Model(&Vendor{}).Where("icon LIKE '/uploads/%' OR icon LIKE 'uploads/%'").Pluck("icon", &activeVendorLogos)
 
-	activeMap := make(map[string]bool)
+	activeMap := make(map[string]bool, len(activeAvatars)+len(activeVendorLogos))
 	for _, a := range activeAvatars {
 		activeMap[strings.TrimPrefix(a, "/")] = true
 	}
@@ -43,11 +42,13 @@ func CleanupOrphanUploadFiles() {
 		activeMap[strings.TrimPrefix(v, "/")] = true
 	}
 
+	common.OptionMapRWMutex.RLock()
 	customAdsRaw := common.OptionMap["CustomAds"]
+	common.OptionMapRWMutex.RUnlock()
 	if customAdsRaw != "" {
 		var ads []struct {
-			Image      string            `json:"image"`
-			Images     map[string]string `json:"images"`
+			Image       string            `json:"image"`
+			Images      map[string]string `json:"images"`
 			PopupImages map[string]string `json:"popup_images"`
 		}
 		if err := common.UnmarshalJsonStr(customAdsRaw, &ads); err == nil {
@@ -69,9 +70,38 @@ func CleanupOrphanUploadFiles() {
 		}
 	}
 
-	for _, file := range files {
-		if !activeMap[file.Path] {
-			DB.Delete(&ManagedFile{}, file.Id)
+	// Never select the content LONGBLOB column: iterate id+path in bounded keyset
+	// batches so startup cleanup stays O(batch) memory even on huge tables.
+	const batchSize = 500
+	lastID := 0
+	for {
+		var files []struct {
+			Id   int
+			Path string
+		}
+		err := DB.Model(&ManagedFile{}).
+			Select("id", "path").
+			Where("id > ? AND path LIKE 'uploads/%' AND is_dir = ?", lastID, false).
+			Order("id ASC").
+			Limit(batchSize).
+			Find(&files).Error
+		if err != nil || len(files) == 0 {
+			break
+		}
+		var orphanIDs []int
+		for _, f := range files {
+			if f.Id > lastID {
+				lastID = f.Id
+			}
+			if !activeMap[strings.TrimPrefix(f.Path, "/")] {
+				orphanIDs = append(orphanIDs, f.Id)
+			}
+		}
+		if len(orphanIDs) > 0 {
+			_ = DB.Where("id IN ?", orphanIDs).Delete(&ManagedFile{}).Error
+		}
+		if len(files) < batchSize {
+			break
 		}
 	}
 }
