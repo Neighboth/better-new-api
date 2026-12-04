@@ -36,6 +36,8 @@ type AepiJobRequest struct {
 	Duration        int      `json:"duration,omitempty"`
 	Aspect          string   `json:"aspect,omitempty"`
 	Resolution      string   `json:"resolution,omitempty"`
+	FPS             int      `json:"fps,omitempty"`
+	Factor          int      `json:"factor,omitempty"`
 	Style           string   `json:"style,omitempty"`
 	Fit             string   `json:"fit,omitempty"`
 	Engine          string   `json:"engine,omitempty"`
@@ -137,11 +139,11 @@ func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycom
 	}
 
 	// Rescale, upscale and dub operations do not require a prompt
-	isMediaTool := req.Model == "rescale" || req.Model == "upscale" || req.Model == "image-upscale" || req.Model == "image_upscale" || req.Model == "dub"
+	isMediaTool := req.Model == "rescale" || req.Model == "upscale" || req.Model == "video_upscale" || req.Model == "image-upscale" || req.Model == "image_upscale" || req.Model == "dub"
 	if req.Metadata != nil {
 		if op, ok := req.Metadata["operation"].(string); ok {
 			op = strings.ToLower(op)
-			if op == "rescale" || op == "upscale" || op == "image_upscale" || op == "dub" {
+			if op == "rescale" || op == "upscale" || op == "video_upscale" || op == "image_upscale" || op == "dub" {
 				isMediaTool = true
 			}
 		}
@@ -161,7 +163,7 @@ func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycom
 
 	// Validate the aspect and the resolution against the catalog of the model
 	// before anything is billed: a bad combination is a clear 400.
-	if taskErr := normalizeAndValidateVideoRequest(&req); taskErr != nil {
+	if taskErr := normalizeAndValidateVideoRequest(&req, info.UpstreamModelName); taskErr != nil {
 		return taskErr
 	}
 
@@ -299,6 +301,17 @@ func (a *TaskAdaptor) FetchTask(baseUrl, key string, body map[string]any, proxy 
 	return client.Do(req)
 }
 
+func (a *TaskAdaptor) absoluteOutputURL(u string) string {
+	if !strings.HasPrefix(u, "/") {
+		return u
+	}
+	base := strings.TrimRight(a.baseURL, "/")
+	if base == "" {
+		base = "https://videoapi.aerobox.eu.cc"
+	}
+	return base + u
+}
+
 func (a *TaskAdaptor) ParseTaskResult(respBody []byte) (*relaycommon.TaskInfo, error) {
 	taskInfo := &relaycommon.TaskInfo{}
 	var job AepiJobResponse
@@ -320,11 +333,7 @@ func (a *TaskAdaptor) ParseTaskResult(respBody []byte) (*relaycommon.TaskInfo, e
 		taskInfo.Status = model.TaskStatusSuccess
 		taskInfo.Progress = "100%"
 		if job.Output != nil && job.Output.Url != "" {
-			u := job.Output.Url
-			if strings.HasPrefix(u, "/") {
-				u = "https://videoapi.aerobox.eu.cc" + u
-			}
-			taskInfo.Url = u
+			taskInfo.Url = a.absoluteOutputURL(job.Output.Url)
 		}
 	case "error":
 		taskInfo.Status = model.TaskStatusFailure
@@ -366,10 +375,7 @@ func (a *TaskAdaptor) ConvertToOpenAIVideo(originTask *model.Task) ([]byte, erro
 
 	resultUrl := originTask.GetResultURL()
 	if resultUrl == "" && job.Output != nil && job.Output.Url != "" {
-		resultUrl = job.Output.Url
-		if strings.HasPrefix(resultUrl, "/") {
-			resultUrl = "https://videoapi.aerobox.eu.cc" + resultUrl
-		}
+		resultUrl = a.absoluteOutputURL(job.Output.Url)
 	}
 
 	if resultUrl != "" {
@@ -453,7 +459,7 @@ func (a *TaskAdaptor) convertToAepiJobRequest(c *gin.Context, req *relaycommon.T
 		} else if modelName == "rescale" {
 			operation = "rescale"
 		} else if modelName == "upscale" || modelName == "video_upscale" {
-			operation = "upscale"
+			operation = "video_upscale"
 		} else if modelName == "image_upscale" || modelName == "image-upscale" {
 			operation = "image_upscale"
 		} else if modelName == "dub" {
@@ -473,9 +479,9 @@ func (a *TaskAdaptor) convertToAepiJobRequest(c *gin.Context, req *relaycommon.T
 	job.Operation = operation
 
 	// 3. Determine Model (Music, Rescale, Upscale, Image Upscale, Dub must have NO model!)
-	if operation == "music" || operation == "rescale" || operation == "upscale" || operation == "image_upscale" || operation == "dub" {
+	if operation == "music" || operation == "rescale" || operation == "upscale" || operation == "video_upscale" || operation == "image_upscale" || operation == "dub" {
 		job.Model = ""
-	} else if modelName != "" && modelName != "music" && modelName != "rescale" && modelName != "upscale" && modelName != "image_upscale" && modelName != "dub" {
+	} else if modelName != "" && modelName != "music" && modelName != "rescale" && modelName != "upscale" && modelName != "video_upscale" && modelName != "image_upscale" && modelName != "dub" {
 		job.Model = modelName
 	} else {
 		if strings.HasPrefix(operation, "image") {
@@ -541,6 +547,18 @@ func (a *TaskAdaptor) convertToAepiJobRequest(c *gin.Context, req *relaycommon.T
 		}
 		if audio, ok := req.Metadata["audio"].(bool); ok {
 			job.Audio = &audio
+		}
+		if operation == "upscale" || operation == "video_upscale" {
+			if fps, ok := req.Metadata["fps"].(float64); ok && fps > 0 {
+				job.FPS = int(fps)
+			} else if fps, ok := req.Metadata["fps"].(int); ok && fps > 0 {
+				job.FPS = fps
+			}
+			if factor, ok := req.Metadata["factor"].(float64); ok && factor > 0 {
+				job.Factor = int(factor)
+			} else if factor, ok := req.Metadata["factor"].(int); ok && factor > 0 {
+				job.Factor = factor
+			}
 		}
 	}
 	if aspect != "" {

@@ -28,19 +28,22 @@ import (
 )
 
 // normalizeAndValidateVideoRequest fills the aspect and the resolution of a
-// video task request from the catalog of the model and rejects the values the
-// model does not support. It runs before the request is billed, so a
-// misconfigured request is answered with a clear 400 instead of an opaque
-// 422 halfway through the render.
+// video task request from the catalog of the model and coerces unsupported
+// values back to the first supported one. It runs before the request is
+// billed, so a misconfigured request still renders instead of failing with an
+// opaque 422 halfway through.
 //
 // When the catalog of the model is known, an empty aspect or an empty
 // resolution is filled with the first supported one: the provider default
 // ("auto") is rejected by the Veo family, and the request used to fail with
 // "Aepi generation failed: Unexpected status code: 422".
-func normalizeAndValidateVideoRequest(req *relaycommon.TaskSubmitReq) *taskdto.TaskError {
+func normalizeAndValidateVideoRequest(req *relaycommon.TaskSubmitReq, modelName string) *taskdto.TaskError {
 	ratio := strings.TrimSpace(strings.ToLower(req.Ratio))
 	quality := strings.TrimSpace(strings.ToLower(req.Quality))
-	modelName := strings.ToLower(strings.TrimSpace(req.Model))
+	modelName = strings.ToLower(strings.TrimSpace(modelName))
+	if modelName == "" {
+		modelName = strings.ToLower(strings.TrimSpace(req.Model))
+	}
 
 	if entry, known := videoModelConstraints[modelName]; known {
 		if ratio == "" && len(entry.Aspects) > 0 {

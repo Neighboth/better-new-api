@@ -4,12 +4,29 @@ import (
 	"testing"
 
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // The Aepi catalog drifts: values this code clamped in the past can stop being
 // valid (minimax-h3-max-turbo moved from 720p to 480p/768p on 2026-11-17).
 // The request must fall back to values the model supports instead of bouncing
 // off the upstream with an opaque error.
+func TestNormalizeAndValidateVideoRequestUsesUpstreamModelForAliasedPublicName(t *testing.T) {
+	req := &relaycommon.TaskSubmitReq{
+		Model:    "aepi/minimax-h3-max-turbo",
+		Duration: 20,
+		Ratio:    "16:9",
+		Quality:  "720p",
+	}
+	got := normalizeAndValidateVideoRequest(req, "minimax-h3-max-turbo")
+	require.Nil(t, got)
+	assert.Equal(t, "16:9", req.Ratio)
+	assert.Equal(t, "480p", req.Quality)
+	assert.Equal(t, 15, req.Duration)
+}
+
 func TestNormalizeAndValidateVideoRequestClampsToCatalog(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -80,7 +97,7 @@ func TestNormalizeAndValidateVideoRequestClampsToCatalog(t *testing.T) {
 				Ratio:    tt.ratio,
 				Quality:  tt.quality,
 			}
-			got := normalizeAndValidateVideoRequest(req)
+			got := normalizeAndValidateVideoRequest(req, tt.model)
 			if got != nil {
 				t.Fatalf("normalizeAndValidateVideoRequest returned error: %+v", got)
 			}

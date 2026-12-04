@@ -30,7 +30,9 @@ func encryptAndEncodePayloadAEAD(log model.Logger, padded []byte, session *sessi
 	// - 4 bytes: packet-id
 	aead := &bytes.Buffer{}
 	aead.WriteByte(opcodeAndKeyHeader(session))
-	bytesx.WriteUint24(aead, uint32(session.TunnelInfo().PeerID))
+	if session.TunnelInfo().UsePeerID {
+		bytesx.WriteUint24(aead, uint32(session.TunnelInfo().PeerID))
+	}
 	bytesx.WriteUint32(aead, uint32(nextPacketID))
 
 	// the iv is the packetID (again) concatenated with the 8 bytes of the
@@ -97,7 +99,9 @@ func encryptAndEncodePayloadNonAEAD(log model.Logger, padded []byte, session *se
 
 	out := &bytes.Buffer{}
 	out.WriteByte(opcodeAndKeyHeader(session))
-	bytesx.WriteUint24(out, uint32(session.TunnelInfo().PeerID))
+	if session.TunnelInfo().UsePeerID {
+		bytesx.WriteUint24(out, uint32(session.TunnelInfo().PeerID))
+	}
 
 	out.Write(computedMAC)
 	out.Write(iv)
@@ -165,7 +169,12 @@ func prependPacketID(p model.PacketID, buf []byte) []byte {
 }
 
 // opcodeAndKeyHeader returns the header byte encoding the opcode and keyID (3 upper
-// and 5 lower bits, respectively)
+// and 5 lower bits, respectively). Servers that never pushed a peer-id expect
+// P_DATA_V1, whose packets carry no 3-byte peer-id field.
 func opcodeAndKeyHeader(session *session.Manager) byte {
-	return byte((byte(model.P_DATA_V2) << 3) | (byte(session.CurrentKeyID()) & 0x07))
+	opcode := model.P_DATA_V1
+	if session.TunnelInfo().UsePeerID {
+		opcode = model.P_DATA_V2
+	}
+	return byte((byte(opcode) << 3) | (byte(session.CurrentKeyID()) & 0x07))
 }

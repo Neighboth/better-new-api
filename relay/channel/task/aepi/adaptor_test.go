@@ -126,6 +126,39 @@ func TestConvertToAepiJobRequest_Rescale(t *testing.T) {
 	assert.Equal(t, "1:1", job.Aspect)
 }
 
+func TestParseTaskResultUsesChannelBaseURL(t *testing.T) {
+	adaptor := &TaskAdaptor{baseURL: "https://aepi-mirror.example"}
+	info, err := adaptor.ParseTaskResult([]byte(`{
+		"id": "job_123",
+		"status": "done",
+		"progress": 100,
+		"output": {"url": "/v1/files/out-123.mp4"}
+	}`))
+	assert.NoError(t, err)
+	assert.Equal(t, model.TaskStatusSuccess, info.Status)
+	assert.Equal(t, "https://aepi-mirror.example/v1/files/out-123.mp4", info.Url)
+}
+
+func TestConvertToAepiJobRequest_UpscaleForwardsFPS(t *testing.T) {
+	adaptor := &TaskAdaptor{baseURL: "https://videoapi.aerobox.eu.cc"}
+	req := &relaycommon.TaskSubmitReq{
+		Model: "upscale",
+		Metadata: map[string]interface{}{
+			"source": "upload_abc123",
+			"fps":    float64(60),
+			"factor": float64(4),
+		},
+	}
+	info := &relaycommon.RelayInfo{
+		ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: "upscale"},
+	}
+	job, err := adaptor.convertToAepiJobRequest(nil, req, info)
+	assert.NoError(t, err)
+	assert.Equal(t, "video_upscale", job.Operation)
+	assert.Equal(t, 60, job.FPS)
+	assert.Equal(t, 4, job.Factor)
+}
+
 func TestConvertToOpenAIVideo(t *testing.T) {
 	adaptor := &TaskAdaptor{}
 	originTask := &model.Task{

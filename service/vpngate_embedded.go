@@ -254,6 +254,8 @@ type EmbeddedVPNGateTunnel struct {
 	endpoint  *channel.Endpoint
 	cancel    context.CancelFunc
 	closeOnce sync.Once
+	dnsMu     sync.Mutex
+	dnsCache  map[string][4]byte
 }
 
 func StartEmbeddedVPNGateTunnel(parentCtx context.Context, ovpnText string) (*EmbeddedVPNGateTunnel, error) {
@@ -268,8 +270,8 @@ func StartEmbeddedVPNGateTunnel(parentCtx context.Context, ovpnText string) (*Em
 		// 3.5s probe used to reject healthy but distant relays (and any node
 		// behind a slow link) as unreachable. Allow a little more slack so the
 		// slot launcher keeps the node instead of needlessly rotating again.
-		probeCtx, probeCancel := context.WithTimeout(parentCtx, 6*time.Second)
-		probeDialer := &net.Dialer{Timeout: 6 * time.Second}
+		probeCtx, probeCancel := context.WithTimeout(parentCtx, 4*time.Second)
+		probeDialer := &net.Dialer{Timeout: 4 * time.Second}
 		probeConn, probeErr := probeDialer.DialContext(probeCtx, "tcp", targetAddr)
 		probeCancel()
 		if probeErr != nil {
@@ -278,7 +280,7 @@ func StartEmbeddedVPNGateTunnel(parentCtx context.Context, ovpnText string) (*Em
 		_ = probeConn.Close()
 	}
 
-	dialCtx, dialCancel := context.WithTimeout(parentCtx, 22*time.Second)
+	dialCtx, dialCancel := context.WithTimeout(parentCtx, 14*time.Second)
 	defer dialCancel()
 
 	captureLog := &capturingMiniVPNLogger{cancelFatal: dialCancel}
@@ -343,6 +345,7 @@ func StartEmbeddedVPNGateTunnel(parentCtx context.Context, ovpnText string) (*Em
 		netstack: s,
 		endpoint: ep,
 		cancel:   cancel,
+		dnsCache: map[string][4]byte{},
 	}
 
 	// Pump 1: VPN TUN -> gVisor netstack
@@ -419,26 +422,37 @@ func (t *EmbeddedVPNGateTunnel) resolveIPv4(ctx context.Context, host string) ([
 			return [4]byte{ip4[0], ip4[1], ip4[2], ip4[3]}, nil
 		}
 	}
-	// Resolve via in-tunnel UDP DNS first (prevents DNS leak)
+	if t.dnsCache != nil {
+		t.dnsMu.Lock()
+		cached, ok := t.dnsCache[host]
+		t.dnsMu.Unlock()
+		if ok {
+			return cached, nil
+		}
+	}
+	// Resolve through the host resolver first. Most VPNGate relays block or
+	// throttle port 53, and the old order (1.1.1.1 then 8.8.8.8 over the
+	// tunnel, 3s each) added up to 6s to every new host, which made healthy
+	// slots fail their first traffic probe. Fall back to in-tunnel DNS only
+	// when the host resolver has no answer.
+	if ips, err := net.DefaultResolver.LookupIP(ctx, "ip4", host); err == nil && len(ips) > 0 {
+		if ip4 := ips[0].To4(); ip4 != nil {
+			out := [4]byte{ip4[0], ip4[1], ip4[2], ip4[3]}
+			if t.dnsCache != nil {
+				t.dnsMu.Lock()
+				t.dnsCache[host] = out
+				t.dnsMu.Unlock()
+			}
+			return out, nil
+		}
+	}
 	if ip4, err := t.lookupAOverTunnel(ctx, host, [4]byte{1, 1, 1, 1}); err == nil {
 		return ip4, nil
 	}
 	if ip4, err := t.lookupAOverTunnel(ctx, host, [4]byte{8, 8, 8, 8}); err == nil {
 		return ip4, nil
 	}
-	// Fallback to system IPv4 resolver if relay blocks port 53
-	ips, err := net.DefaultResolver.LookupIP(ctx, "ip4", host)
-	if err != nil || len(ips) == 0 {
-		if err == nil {
-			err = fmt.Errorf("no IPv4 address for %s", host)
-		}
-		return [4]byte{}, err
-	}
-	ip4 := ips[0].To4()
-	if ip4 == nil {
-		return [4]byte{}, fmt.Errorf("no IPv4 address for %s", host)
-	}
-	return [4]byte{ip4[0], ip4[1], ip4[2], ip4[3]}, nil
+	return [4]byte{}, fmt.Errorf("no IPv4 address for %s", host)
 }
 
 func (t *EmbeddedVPNGateTunnel) lookupAOverTunnel(ctx context.Context, host string, dnsServer [4]byte) ([4]byte, error) {
@@ -452,7 +466,7 @@ func (t *EmbeddedVPNGateTunnel) lookupAOverTunnel(ctx context.Context, host stri
 	}
 	defer conn.Close()
 
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(1500 * time.Millisecond)
 	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
 		deadline = d
 	}

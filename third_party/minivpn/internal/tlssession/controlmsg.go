@@ -129,6 +129,11 @@ var errBadServerReply = errors.New("bad server reply")
 func parseServerPushReply(logger model.Logger, resp []byte) (*model.TunnelInfo, error) {
 	// make sure the server's response contains the expected result
 	if bytes.HasPrefix(resp, serverBadAuth) {
+		reason := strings.TrimSpace(string(resp[len(serverBadAuth):]))
+		reason = strings.TrimPrefix(reason, ",")
+		if reason != "" {
+			return nil, fmt.Errorf("%w: %s", errBadAuth, reason)
+		}
 		return nil, errBadAuth
 	}
 	if !bytes.HasPrefix(resp, serverPushReply) {
@@ -166,6 +171,7 @@ func newTunnelInfoFromPushedOptions(opts remoteOptions) *model.TunnelInfo {
 			log.Println("Cannot parse peer-id:", err.Error())
 		} else {
 			t.PeerID = peer
+			t.UsePeerID = true
 		}
 	}
 	return t

@@ -51,6 +51,8 @@ export interface ProxyPoolChannel {
   psiphon_egress_ip?: string
   psiphon_region?: string
   psiphon_error?: string
+  psiphon_tunnel_count?: number
+  psiphon_target_tunnels?: number
   vpngate_active_slots?: number
   vpngate_target_slots?: number
   vpngate_total_candidates?: number
@@ -244,6 +246,8 @@ export interface ProxyChannelDetailData {
     egress_ip?: string
     region?: string
     last_error?: string
+    tunnel_count?: number
+    target_tunnels?: number
   }
   vpngate?: VPNGatePoolStatus | null
 }

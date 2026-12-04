@@ -9887,6 +9887,10 @@
     "Access denied. Please refresh the page and try again.": "存取被拒絕，請重新整理頁面後重試。",
     "Server error occurred. Please try again later.": "伺服器發生錯誤，請稍後重試。",
     "Network error. Please check your connection and try again.": "網路錯誤，請檢查您的網路連線後重試。",
-    "Start New Conversation": "開始新對話"
+    "Start New Conversation": "開始新對話",
+    "Psiphon Primary Tunnel Pool": "Psiphon 主隧道池",
+    "VPNGate Backup Tunnel Pool": "VPNGate 備用隧道池",
+    "tunnels": "條隧道",
+    "Reconnecting...": "正在重新連線..."
   }
 }

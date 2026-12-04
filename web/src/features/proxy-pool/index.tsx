@@ -491,6 +491,9 @@ export function ProxyPool() {
   } else if (channelDetailData?.psiphon?.status === 'vpngate_only') {
     psiphonBadgeClass = 'text-muted-foreground'
     psiphonStatusLabel = t('Standby (VPNGate Active)')
+  } else if (channelDetailData?.psiphon?.status === 'reconnecting') {
+    psiphonBadgeClass = 'text-amber-600'
+    psiphonStatusLabel = t('Reconnecting...')
   } else if (channelDetailData?.psiphon?.status === 'error') {
     psiphonBadgeClass = 'border-destructive/40 text-destructive'
     psiphonStatusLabel = t('Unavailable')
@@ -1341,6 +1344,10 @@ export function ProxyPool() {
                                       channel.vpngate_active_slots ?? 0
                                     const vgTarget =
                                       channel.vpngate_target_slots || 24
+                                    const psCount =
+                                      channel.psiphon_tunnel_count ?? 0
+                                    const psTarget =
+                                      channel.psiphon_target_tunnels || 24
                                     const psConnected =
                                       channel.psiphon_status === 'connected'
                                     const psError =
@@ -1356,6 +1363,10 @@ export function ProxyPool() {
                                       channel.psiphon_status === 'vpngate_only'
                                     ) {
                                       psShortLabel = t('Standby')
+                                    } else if (
+                                      channel.psiphon_status === 'reconnecting'
+                                    ) {
+                                      psShortLabel = t('Reconnecting...')
                                     } else if (psError) {
                                       psShortLabel = t('Unavailable')
                                     }
@@ -1374,12 +1385,12 @@ export function ProxyPool() {
                                         className={cn(psBadgeClass)}
                                         title={
                                           channel.psiphon_error ||
-                                          `VPNGate ${vgActive}/${vgTarget} · Psiphon: ${psShortLabel}`
+                                          `Psiphon ${psCount}/${psTarget} · VPNGate ${vgActive}/${vgTarget} · ${psShortLabel}`
                                         }
                                       >
                                         <Shield className='mr-1 h-3 w-3 shrink-0' />
-                                        VPNGate {vgActive}/{vgTarget} · Psiphon
-                                        ({psShortLabel})
+                                        Psiphon {psCount}/{psTarget} · VPNGate{' '}
+                                        {vgActive}/{vgTarget}
                                       </Badge>
                                     )
                                   })()
@@ -2529,7 +2540,7 @@ export function ProxyPool() {
                           <div className='flex flex-wrap items-center gap-2'>
                             <Waypoints className='size-4 text-emerald-600' />
                             <span className='text-sm font-medium'>
-                              {t('VPNGate Embedded Multi-Tunnel Pool')}
+                              {t('VPNGate Backup Tunnel Pool')}
                             </span>
                             <Badge
                               variant='outline'
@@ -2722,13 +2733,18 @@ export function ProxyPool() {
                           <div className='flex items-center gap-2'>
                             <Shield className='text-foreground size-4' />
                             <span className='text-sm font-medium'>
-                              {t('Psiphon Fallback Tunnel')}
+                              {t('Psiphon Primary Tunnel Pool')}
                             </span>
                             <Badge
                               variant='outline'
                               className={cn(psiphonBadgeClass)}
                             >
                               {psiphonStatusLabel}
+                            </Badge>
+                            <Badge variant='secondary' className='text-[10px]'>
+                              {channelDetailData.psiphon.tunnel_count ?? 0} /{' '}
+                              {channelDetailData.psiphon.target_tunnels ?? 24}{' '}
+                              {t('tunnels')}
                             </Badge>
                           </div>
                           <Button

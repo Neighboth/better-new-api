@@ -9887,6 +9887,10 @@
     "Access denied. Please refresh the page and try again.": "Accès refusé. Veuillez actualiser la page et réessayer.",
     "Server error occurred. Please try again later.": "Une erreur serveur est survenue. Veuillez réessayer plus tard.",
     "Network error. Please check your connection and try again.": "Erreur réseau. Veuillez vérifier votre connexion et réessayer.",
-    "Start New Conversation": "Démarrer une nouvelle conversation"
+    "Start New Conversation": "Démarrer une nouvelle conversation",
+    "Psiphon Primary Tunnel Pool": "Pool de tunnels Psiphon principal",
+    "VPNGate Backup Tunnel Pool": "Pool de tunnels VPNGate de secours",
+    "tunnels": "tunnels",
+    "Reconnecting...": "Reconnexion..."
   }
 }

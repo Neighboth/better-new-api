@@ -22,12 +22,14 @@ import (
 
 // PsiphonRuntimeStatus captures the live tunnel status for an OpenCode channel.
 type PsiphonRuntimeStatus struct {
-	Enabled   bool   `json:"enabled"`
-	Status    string `json:"status"` // stopped | starting | connected | rotating | error
-	ProxyURL  string `json:"proxy_url"`
-	EgressIP  string `json:"egress_ip"`
-	Region    string `json:"region"`
-	LastError string `json:"last_error"`
+	Enabled       bool   `json:"enabled"`
+	Status        string `json:"status"` // stopped | starting | connected | reconnecting | rotating | error
+	ProxyURL      string `json:"proxy_url"`
+	EgressIP      string `json:"egress_ip"`
+	Region        string `json:"region"`
+	LastError     string `json:"last_error"`
+	TunnelCount   int    `json:"tunnel_count"`
+	TargetTunnels int    `json:"target_tunnels"`
 }
 
 var psiphonRotationRegions = []string{
@@ -47,8 +49,10 @@ type psiphonTunnelInstance struct {
 	region      string
 	status      string
 	egressIP    string
+	tunnelCount int
 	lastError   string
 	rotatedAt   time.Time
+	lastProbeAt time.Time
 	connectedCh chan struct{}
 	onceReady   sync.Once
 }
@@ -366,16 +370,31 @@ func startPsiphonInstanceLocked(channelID int, regionIdx int) (*psiphonTunnelIns
 					psiphonMu.Unlock()
 				}
 			case "Tunnels":
-				if cnt, ok := notice.Data["count"].(float64); ok && int(cnt) >= 1 {
+				if cnt, ok := notice.Data["count"].(float64); ok {
 					psiphonMu.Lock()
-					inst.status = "connected"
-					inst.lastError = ""
-					proxyURL := fmt.Sprintf("socks5://127.0.0.1:%d", inst.socksPort)
+					inst.tunnelCount = int(cnt)
 					curRegion := inst.region
+					curEgress := inst.egressIP
+					if int(cnt) >= 1 {
+						inst.status = "connected"
+						inst.lastError = ""
+						proxyURL := fmt.Sprintf("socks5://127.0.0.1:%d", inst.socksPort)
+						psiphonMu.Unlock()
+						inst.onceReady.Do(func() { close(inst.connectedCh) })
+						_ = model.SetChannelPsiphon(channelID, true, curRegion, "connected", "", "")
+						go probePsiphonEgressIP(channelID, inst, proxyURL)
+						break
+					}
+					// All tunnels dropped. Keep the process alive: the core
+					// re-establishes the pool by itself, and requests should
+					// fall through to VPNGate while that happens.
+					inst.status = "reconnecting"
+					if inst.lastError == "" {
+						inst.lastError = "psiphon tunnel pool is empty; reconnecting"
+					}
+					errStr := inst.lastError
 					psiphonMu.Unlock()
-					inst.onceReady.Do(func() { close(inst.connectedCh) })
-					_ = model.SetChannelPsiphon(channelID, true, curRegion, "connected", "", "")
-					go probePsiphonEgressIP(channelID, inst, proxyURL)
+					_ = model.SetChannelPsiphon(channelID, true, curRegion, "reconnecting", curEgress, errStr)
 				}
 			case "ClientRegion":
 				if reg, ok := notice.Data["region"].(string); ok && reg != "" {
@@ -534,6 +553,13 @@ func probePsiphonEgressIPSync(channelID int, inst *psiphonTunnelInstance, proxyU
 }
 
 func probePsiphonEgressIP(channelID int, inst *psiphonTunnelInstance, proxyURL string) {
+	psiphonMu.Lock()
+	if !inst.lastProbeAt.IsZero() && time.Since(inst.lastProbeAt) < 15*time.Second {
+		psiphonMu.Unlock()
+		return
+	}
+	inst.lastProbeAt = time.Now()
+	psiphonMu.Unlock()
 	_ = probePsiphonEgressIPSync(channelID, inst, proxyURL, 10*time.Second)
 }
 
@@ -557,12 +583,14 @@ func StartPsiphonForChannel(channelID int) (PsiphonRuntimeStatus, error) {
 	existing := psiphonInstances[channelID]
 	if existing != nil && (existing.status == "connected" || existing.status == "starting") {
 		st := PsiphonRuntimeStatus{
-			Enabled:   true,
-			Status:    existing.status,
-			ProxyURL:  fmt.Sprintf("socks5://127.0.0.1:%d", existing.socksPort),
-			EgressIP:  existing.egressIP,
-			Region:    existing.region,
-			LastError: existing.lastError,
+			Enabled:       true,
+			Status:        existing.status,
+			ProxyURL:      fmt.Sprintf("socks5://127.0.0.1:%d", existing.socksPort),
+			EgressIP:      existing.egressIP,
+			Region:        existing.region,
+			LastError:     existing.lastError,
+			TunnelCount:   existing.tunnelCount,
+			TargetTunnels: psiphonTunnelPoolSize,
 		}
 		psiphonMu.Unlock()
 		return st, nil
@@ -572,9 +600,10 @@ func StartPsiphonForChannel(channelID int) (PsiphonRuntimeStatus, error) {
 	psiphonMu.Unlock()
 	if err != nil {
 		return PsiphonRuntimeStatus{
-			Enabled:   true,
-			Status:    "error",
-			LastError: err.Error(),
+			Enabled:       true,
+			Status:        "error",
+			LastError:     err.Error(),
+			TargetTunnels: psiphonTunnelPoolSize,
 		}, err
 	}
 
@@ -699,12 +728,14 @@ func GetPsiphonStatus(channelID int) PsiphonRuntimeStatus {
 	inst := psiphonInstances[channelID]
 	if inst != nil {
 		st := PsiphonRuntimeStatus{
-			Enabled:   true,
-			Status:    inst.status,
-			ProxyURL:  fmt.Sprintf("socks5://127.0.0.1:%d", inst.socksPort),
-			EgressIP:  inst.egressIP,
-			Region:    inst.region,
-			LastError: inst.lastError,
+			Enabled:       true,
+			Status:        inst.status,
+			ProxyURL:      fmt.Sprintf("socks5://127.0.0.1:%d", inst.socksPort),
+			EgressIP:      inst.egressIP,
+			Region:        inst.region,
+			LastError:     inst.lastError,
+			TunnelCount:   inst.tunnelCount,
+			TargetTunnels: psiphonTunnelPoolSize,
 		}
 		psiphonMu.Unlock()
 		return st
@@ -713,7 +744,7 @@ func GetPsiphonStatus(channelID int) PsiphonRuntimeStatus {
 
 	rec, err := model.GetChannelPsiphon(channelID)
 	if err != nil || rec == nil || !rec.Enabled {
-		return PsiphonRuntimeStatus{Enabled: false, Status: "stopped"}
+		return PsiphonRuntimeStatus{Enabled: false, Status: "stopped", TargetTunnels: psiphonTunnelPoolSize}
 	}
 
 	// The persisted assignment survives restarts but the in-process tunnel
@@ -728,23 +759,25 @@ func GetPsiphonStatus(channelID int) PsiphonRuntimeStatus {
 			_ = model.SetChannelPsiphon(channelID, true, "", "vpngate_only", "", "Optional psiphon-tunnel-core binary not installed; running embedded pure-Go VPNGate multi-tunnel pool")
 		}
 		return PsiphonRuntimeStatus{
-			Enabled:   true,
-			Status:    "vpngate_only",
-			LastError: "Optional psiphon-tunnel-core binary not installed; running embedded pure-Go VPNGate multi-tunnel pool",
+			Enabled:       true,
+			Status:        "vpngate_only",
+			LastError:     "Optional psiphon-tunnel-core binary not installed; running embedded pure-Go VPNGate multi-tunnel pool",
+			TargetTunnels: psiphonTunnelPoolSize,
 		}
 	}
 	switch rec.Status {
-	case "stopped", "starting", "error", "vpngate_only", "":
+	case "stopped", "starting", "reconnecting", "error", "vpngate_only", "":
 		go func(id int) {
 			_, _ = StartPsiphonForChannel(id)
 		}(channelID)
 	}
 
 	return PsiphonRuntimeStatus{
-		Enabled:   rec.Enabled,
-		Status:    rec.Status,
-		EgressIP:  rec.EgressIP,
-		Region:    rec.Region,
-		LastError: rec.LastError,
+		Enabled:       rec.Enabled,
+		Status:        rec.Status,
+		EgressIP:      rec.EgressIP,
+		Region:        rec.Region,
+		LastError:     rec.LastError,
+		TargetTunnels: psiphonTunnelPoolSize,
 	}
 }

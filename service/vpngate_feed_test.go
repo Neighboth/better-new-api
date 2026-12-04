@@ -30,6 +30,9 @@ func TestVPNGateJSONParserAndWatchdogRetriesEmptyFeed(t *testing.T) {
 	mgr.launcher = func(ctx context.Context, slotIdx int, srv VPNGateServer) (string, int, *exec.Cmd, error) {
 		return "vpngate://slot-test-0", 0, nil, nil
 	}
+	mgr.prober = func(ctx context.Context, proxyURL string) (int64, error) {
+		return 5, nil
+	}
 	// Trigger watchdog with empty servers
 	mgr.RunHealthWatchdog(context.Background())
 	assert.GreaterOrEqual(t, fetchCalls, 1, "watchdog must retry fetching feed when candidate list is empty")

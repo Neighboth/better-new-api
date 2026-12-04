@@ -71,6 +71,9 @@ func TestWave7VPNGateWeightedLoadBalancingAndIsolatedSlotReplacement(t *testing.
 		p := int(atomic.AddInt32(&nextPort, 1))
 		return fmt.Sprintf("socks5://127.0.0.1:%d", p), p, nil, nil
 	}
+	mgr.prober = func(ctx context.Context, proxyURL string) (int64, error) {
+		return 50, nil
+	}
 
 	require.NoError(t, mgr.RefreshServerList(context.Background()))
 	mgr.EnsureWarmSlots()
@@ -106,6 +109,11 @@ func TestWave7VPNGateWeightedLoadBalancingAndIsolatedSlotReplacement(t *testing.
 		}
 		return 80, nil
 	}
+	mgr.mu.Lock()
+	for _, s := range mgr.slots {
+		s.lastProbed = time.Time{}
+	}
+	mgr.mu.Unlock()
 	mgr.RunHealthWatchdog(context.Background())
 
 	after := mgr.Status()
@@ -129,6 +137,9 @@ func TestWave7VPNGateSpinUpFreshUntestedServerWhenExcluded(t *testing.T) {
 	mgr.launcher = func(ctx context.Context, slotIdx int, srv VPNGateServer) (string, int, *exec.Cmd, error) {
 		p := int(atomic.AddInt32(&nextPort, 1))
 		return fmt.Sprintf("socks5://127.0.0.1:%d", p), p, nil, nil
+	}
+	mgr.prober = func(ctx context.Context, proxyURL string) (int64, error) {
+		return 50, nil
 	}
 
 	require.NoError(t, mgr.RefreshServerList(context.Background()))

@@ -104,6 +104,15 @@ func StoreVideoFromURL(ctx context.Context, userID int, taskID string, upstreamU
 // the site watermark (respecting model and user-group exemptions), and stores
 // it under uploads/videos/<uid>/.
 func StoreVideoFromURLForModel(ctx context.Context, userID int, taskID string, upstreamURL string, kind string, modelName string) (string, error) {
+	return StoreVideoFromURLForModelWithProxy(ctx, userID, taskID, upstreamURL, kind, modelName, "")
+}
+
+// StoreVideoFromURLForModelWithProxy is the same as StoreVideoFromURLForModel
+// but downloads through the channel proxy when one is configured. Providers
+// such as Aepi serve outputs from hosts that can be unreachable (or blocked)
+// from the gateway's own network, and a direct fetch would then fail and leave
+// the short-lived upstream URL as the task result.
+func StoreVideoFromURLForModelWithProxy(ctx context.Context, userID int, taskID string, upstreamURL string, kind string, modelName string, proxyURL string) (string, error) {
 	if userID <= 0 || upstreamURL == "" {
 		return "", errors.New("invalid storage request")
 	}
@@ -123,20 +132,40 @@ func StoreVideoFromURLForModel(ctx context.Context, userID int, taskID string, u
 	if err == nil && head > maxBytes {
 		return "", fmt.Errorf("video exceeds the maximum asset size of %d bytes", maxBytes)
 	}
-	client := GetSSRFProtectedHTTPClient()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, upstreamURL, nil)
-	if err != nil {
-		return "", err
+	clients := []*http.Client{GetSSRFProtectedHTTPClient()}
+	if strings.TrimSpace(proxyURL) != "" {
+		if proxied, proxyErr := GetHttpClientWithProxy(proxyURL); proxyErr == nil {
+			clients = []*http.Client{proxied, GetSSRFProtectedHTTPClient()}
+		}
 	}
-	req.Header.Set("User-Agent", "curl/8.4.0")
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", err
+	var (
+		resp    *http.Response
+		lastErr error
+	)
+	for _, client := range clients {
+		req, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, upstreamURL, nil)
+		if reqErr != nil {
+			return "", reqErr
+		}
+		req.Header.Set("User-Agent", "curl/8.4.0")
+		resp, lastErr = client.Do(req)
+		if lastErr == nil && resp.StatusCode == http.StatusOK {
+			break
+		}
+		status := 0
+		if resp != nil {
+			status = resp.StatusCode
+			_ = resp.Body.Close()
+			resp = nil
+		}
+		if lastErr == nil {
+			lastErr = fmt.Errorf("upstream returned HTTP %d", status)
+		}
+	}
+	if resp == nil {
+		return "", lastErr
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("upstream returned HTTP %d", resp.StatusCode)
-	}
 
 	if kind == "" {
 		kind = "video"

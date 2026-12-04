@@ -214,6 +214,13 @@ func initTLS(cfg *certConfig) (*tls.Config, error) {
 	tlsConf := &tls.Config{
 		// the certificate we've loaded from the config file
 		Certificates: []tls.Certificate{cfg.cert},
+		// OpenVPN servers commonly request a client certificate with a CA hint
+		// that does not list the self-signed VPNGate client cert. Go's default
+		// selection then silently sends an empty certificate and the server
+		// answers AUTH_FAILED. Always present the configured certificate.
+		GetClientCertificate: func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
+			return &cfg.cert, nil
+		},
 		// crypto/tls wants either ServerName or InsecureSkipVerify set ...
 		InsecureSkipVerify: true,
 		// ...but we pass our own verification function that verifies against the CA and ignores the ServerName

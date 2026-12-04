@@ -595,7 +595,16 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 			if videoModelName == "" {
 				videoModelName = strings.TrimSpace(task.Properties.UpstreamModelName)
 			}
-			storedURL, storeErr := StoreVideoFromURLForModel(storeCtx, task.UserId, task.GetUpstreamTaskID(), taskResult.Url, "video", videoModelName)
+			storageProxy := proxy
+			releaseStorageTunnel := func() {}
+			if storageProxy == "" && IsUnifiedTunnelEnabledForChannel(ch.Id) {
+				if sel, ok := AcquireUnifiedAnonTunnel(ch.Id, nil); ok && sel != nil {
+					storageProxy = sel.ProxyURL
+					releaseStorageTunnel = sel.Release
+				}
+			}
+			storedURL, storeErr := StoreVideoFromURLForModelWithProxy(storeCtx, task.UserId, task.GetUpstreamTaskID(), taskResult.Url, "video", videoModelName, storageProxy)
+			releaseStorageTunnel()
 			cancel()
 			if errors.Is(storeErr, ErrVideoStorageQuotaExceeded) {
 				logger.LogInfo(ctx, fmt.Sprintf("task %s: user over video storage quota, keeping upstream URL for IndexedDB import", task.TaskID))

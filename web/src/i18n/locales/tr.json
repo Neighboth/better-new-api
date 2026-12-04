@@ -9888,6 +9888,10 @@
     "Access denied. Please refresh the page and try again.": "Erişim reddedildi. Lütfen sayfayı yenileyip tekrar deneyin.",
     "Server error occurred. Please try again later.": "Sunucu hatası oluştu. Lütfen daha sonra tekrar deneyin.",
     "Network error. Please check your connection and try again.": "Ağ hatası. Lütfen bağlantınızı kontrol edip tekrar deneyin.",
-    "Start New Conversation": "Yeni Sohbet Başlat"
+    "Start New Conversation": "Yeni Sohbet Başlat",
+    "Psiphon Primary Tunnel Pool": "Psiphon Birincil Tünel Havuzu",
+    "VPNGate Backup Tunnel Pool": "VPNGate Yedek Tünel Havuzu",
+    "tunnels": "tünel",
+    "Reconnecting...": "Yeniden bağlanıyor..."
   }
 }

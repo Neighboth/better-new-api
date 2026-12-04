@@ -9888,6 +9888,10 @@
     "Access denied. Please refresh the page and try again.": "Access denied. Please refresh the page and try again.",
     "Server error occurred. Please try again later.": "Server error occurred. Please try again later.",
     "Network error. Please check your connection and try again.": "Network error. Please check your connection and try again.",
-    "Start New Conversation": "Start New Conversation"
+    "Start New Conversation": "Start New Conversation",
+    "Psiphon Primary Tunnel Pool": "Psiphon Primary Tunnel Pool",
+    "VPNGate Backup Tunnel Pool": "VPNGate Backup Tunnel Pool",
+    "tunnels": "tunnels",
+    "Reconnecting...": "Reconnecting..."
   }
 }

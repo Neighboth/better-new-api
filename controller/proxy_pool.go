@@ -326,6 +326,8 @@ func ListProxyPoolChannels(c *gin.Context) {
 		PsiphonEgressIP        string `json:"psiphon_egress_ip,omitempty"`
 		PsiphonRegion          string `json:"psiphon_region,omitempty"`
 		PsiphonError           string `json:"psiphon_error,omitempty"`
+		PsiphonTunnelCount     int    `json:"psiphon_tunnel_count,omitempty"`
+		PsiphonTargetTunnels   int    `json:"psiphon_target_tunnels,omitempty"`
 		VPNGateActiveSlots     int    `json:"vpngate_active_slots,omitempty"`
 		VPNGateTargetSlots     int    `json:"vpngate_target_slots,omitempty"`
 		VPNGateTotalCandidates int    `json:"vpngate_total_candidates,omitempty"`
@@ -344,6 +346,8 @@ func ListProxyPoolChannels(c *gin.Context) {
 			item.PsiphonEgressIP = ps.EgressIP
 			item.PsiphonRegion = ps.Region
 			item.PsiphonError = ps.LastError
+			item.PsiphonTunnelCount = ps.TunnelCount
+			item.PsiphonTargetTunnels = ps.TargetTunnels
 			if ps.Enabled {
 				item.VPNGateActiveSlots = vgPool.ActiveSlots
 				item.VPNGateTargetSlots = vgPool.TargetSlots
@@ -514,10 +518,10 @@ func AssignProxyPoolManual(c *gin.Context) {
 	service.InvalidateProxyPoolCache()
 	model.RecordProxyPoolEvent(id, -1, 0, "", "assign_manual", fmt.Sprintf("Manual assignment: bound %d proxy(ies) across %d key slot(s)", len(ordered), len(mapping)))
 	common.ApiSuccess(c, gin.H{
-		"channel_id": id,
-		"key_count":  len(keyLines),
+		"channel_id":  id,
+		"key_count":   len(keyLines),
 		"proxy_count": len(ordered),
-		"assigned":   len(mapping),
+		"assigned":    len(mapping),
 	})
 }
 

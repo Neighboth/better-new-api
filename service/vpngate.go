@@ -36,8 +36,8 @@ const (
 	vpngateWatchdogInterval    = 20 * time.Second
 	vpngateDefaultWarmPoolSize = 24
 	vpngatePrimaryMaxSessions  = 5
-	vpngateDefaultMaxLatencyMs = 4500
-	vpngateSlotConnectTimeout  = 20 * time.Second
+	vpngateDefaultMaxLatencyMs = 8000
+	vpngateSlotConnectTimeout  = 15 * time.Second
 )
 
 // VPNGateServer represents one relay parsed from VPNGate's public CSV feed.
@@ -107,6 +107,7 @@ type vpngateTunnelSlot struct {
 	inflight   int
 	lastUsedAt time.Time
 	startedAt  time.Time
+	lastProbed time.Time
 	lastError  string
 	cancel     context.CancelFunc
 	cmd        *exec.Cmd
@@ -673,7 +674,15 @@ func (m *VPNGateManager) EnsureWarmSlots() {
 	usedIPs := m.currentSlotIPsLocked()
 	missingIndices := make([]int, 0, target)
 	for idx := 0; idx < target; idx++ {
-		if slot, ok := m.slots[idx]; !ok || slot == nil || slot.status == "error" || slot.status == "degraded" {
+		slot, ok := m.slots[idx]
+		if !ok || slot == nil || slot.status == "error" || slot.status == "degraded" {
+			missingIndices = append(missingIndices, idx)
+			continue
+		}
+		// A slot that has been warming for too long is stuck in a slow or
+		// dead relay handshake. Recycle it instead of letting one index block
+		// the pool until all retry attempts are exhausted.
+		if slot.status == "warming" && time.Since(slot.startedAt) > 50*time.Second {
 			missingIndices = append(missingIndices, idx)
 		}
 	}
@@ -787,7 +796,7 @@ func (m *VPNGateManager) startSlot(slotIdx int, srv VPNGateServer) *vpngateTunne
 		err      error
 	)
 	currentSrv := srv
-	const maxSlotAttempts = 5
+	const maxSlotAttempts = 3
 	for attempt := 0; attempt < maxSlotAttempts; attempt++ {
 		if ctx.Err() != nil {
 			err = ctx.Err()
@@ -795,7 +804,38 @@ func (m *VPNGateManager) startSlot(slotIdx int, srv VPNGateServer) *vpngateTunne
 		}
 		proxyURL, port, cmd, err = launcher(ctx, slotIdx, currentSrv)
 		if err == nil {
-			break
+			// A completed OpenVPN handshake does not guarantee that the relay
+			// forwards traffic: some VPNGate nodes accept the session and then
+			// silently blackhole every packet. Probe through the new tunnel
+			// before exposing it to callers, otherwise a slot reports
+			// "connected" while every request through it times out.
+			if m.prober != nil {
+				probeCtx, probeCancel := context.WithTimeout(ctx, 8*time.Second)
+				latency, probeErr := m.prober(probeCtx, proxyURL)
+				probeCancel()
+				if probeErr == nil {
+					m.mu.Lock()
+					if m.slots[slotIdx] == slot {
+						slot.latencyMs = latency
+						slot.lastProbed = time.Now()
+					}
+					m.mu.Unlock()
+					break
+				}
+				err = fmt.Errorf("traffic probe failed: %w", probeErr)
+				if cmd != nil && cmd.Process != nil {
+					_ = cmd.Process.Kill()
+				}
+				CloseEmbeddedVPNGateSlot(proxyURL)
+				proxyURL = ""
+			} else {
+				m.mu.Lock()
+				if m.slots[slotIdx] == slot {
+					slot.lastProbed = time.Now()
+				}
+				m.mu.Unlock()
+				break
+			}
 		}
 		if attempt+1 >= maxSlotAttempts || ctx.Err() != nil {
 			break
@@ -892,6 +932,16 @@ func (m *VPNGateManager) RunHealthWatchdog(ctx context.Context) {
 		wg.Add(1)
 		go func(slot *vpngateTunnelSlot) {
 			defer wg.Done()
+			// Slots that just passed the start-up traffic probe get a grace
+			// window: the first HTTPS probe through a cold tunnel is slow even
+			// on healthy long-haul relays, and degrading them immediately
+			// caused the pool to churn forever.
+			m.mu.Lock()
+			recentlyProbed := !slot.lastProbed.IsZero() && time.Since(slot.lastProbed) < 60*time.Second
+			m.mu.Unlock()
+			if recentlyProbed {
+				return
+			}
 			probeCtx, cancel := context.WithTimeout(ctx, time.Duration(maxLatency+1000)*time.Millisecond)
 			defer cancel()
 			lat, err := prober(probeCtx, slot.proxyURL)
@@ -906,6 +956,7 @@ func (m *VPNGateManager) RunHealthWatchdog(ctx context.Context) {
 			m.mu.Lock()
 			if m.slots[slot.index] == slot {
 				slot.latencyMs = lat
+				slot.lastProbed = time.Now()
 			}
 			m.mu.Unlock()
 		}(s)
@@ -1193,9 +1244,10 @@ func StartUnifiedTunnelForChannel(channelID int) (PsiphonRuntimeStatus, VPNGateP
 	}
 
 	psStatus := PsiphonRuntimeStatus{
-		Enabled:   true,
-		Status:    "vpngate_only",
-		LastError: "Optional psiphon-tunnel-core binary not installed; running embedded pure-Go VPNGate multi-tunnel pool",
+		Enabled:       true,
+		Status:        "vpngate_only",
+		LastError:     "Optional psiphon-tunnel-core binary not installed; running embedded pure-Go VPNGate multi-tunnel pool",
+		TargetTunnels: psiphonTunnelPoolSize,
 	}
 	_ = model.SetChannelPsiphon(channelID, true, "", "vpngate_only", "", psStatus.LastError)
 	return psStatus, defaultVPNGateManager.Status(), nil
