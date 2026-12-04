@@ -25,6 +25,9 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	if RunPlaygroundSandboxWorker() {
+		os.Exit(0)
+	}
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	if err != nil {
 		panic("failed to open test db: " + err.Error())

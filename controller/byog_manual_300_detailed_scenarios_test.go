@@ -32,10 +32,11 @@ func setupManual300TestEnvironment(t *testing.T) (*gorm.DB, *gin.Engine, []*mode
 	common.RedisEnabled = false
 
 	dbPath := filepath.Join(t.TempDir(), "byog-manual-300.db")
-	db, err := gorm.Open(sqlite.Open(dbPath), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(dbPath+"?_busy_timeout=30000"), &gorm.Config{})
 	require.NoError(t, err)
 	sqlDB, err := db.DB()
 	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(4)
 
 	origDB := model.DB
 	origLogDB := model.LOG_DB
@@ -226,6 +227,10 @@ func TestManual300DetailedScenarios(t *testing.T) {
 			CloseChan:  make(chan struct{}),
 		}
 		client.IsConnected.Store(true)
+		t.Cleanup(func() {
+			_ = wsConn.Close()
+			byogservice.GlobalHub.Unregister(client.NodeId)
+		})
 
 		hbPayload, _ := json.Marshal(map[string]interface{}{
 			"model_status":      "ready",
@@ -304,7 +309,12 @@ func TestManual300DetailedScenarios(t *testing.T) {
 
 		require.Eventually(t, func() bool {
 			sess, ok := byogservice.GlobalHub.GetSession(client.NodeId)
-			return ok && sess != nil
+			if !ok || sess == nil {
+				return false
+			}
+			var node model.ByogNode
+			return db.Where("node_id = ?", client.NodeId).First(&node).Error == nil &&
+				node.ModelStatus == "ready" && strings.Contains(node.InstalledModels, testModelId)
 		}, 3*time.Second, 10*time.Millisecond)
 
 		return client, nil
@@ -425,8 +435,8 @@ func TestManual300DetailedScenarios(t *testing.T) {
 				AllocatedDiskGB: totalAlloc,
 				FreeDiskGB:      totalFree,
 				PhysicalRamMB:   16384,
-				AllocatedRamGB:  float64(4 + (i%8)),
-				CpuCores:        8 + (i%8),
+				AllocatedRamGB:  float64(4 + (i % 8)),
+				CpuCores:        8 + (i % 8),
 			}
 			ramAvail := byogservice.AvailableRamMB(node)
 			assert.Greater(t, ramAvail, 0)
@@ -518,7 +528,11 @@ func TestManual300DetailedScenarios(t *testing.T) {
 			if err == nil && cw != nil {
 				// Abruptly sever WebSocket connection
 				_ = cw.WsConn.Close()
-				time.Sleep(10 * time.Millisecond)
+				require.Eventually(t, func() bool {
+					_, online := byogservice.GlobalHub.GetSession(cw.NodeId)
+					var node model.ByogNode
+					return !online && db.Where("node_id = ?", cw.NodeId).First(&node).Error == nil && node.Status == "offline"
+				}, 3*time.Second, 10*time.Millisecond)
 			}
 
 			// Surviving cluster immediately handles requests without interruption

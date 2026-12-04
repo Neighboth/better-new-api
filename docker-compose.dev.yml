@@ -22,6 +22,14 @@ services:
     image: new-api-dev:local
     container_name: new-api-dev
     restart: unless-stopped
+    user: "10001:10001"
+    privileged: false
+    cap_drop:
+      - ALL
+    # Extends the pinned Moby default profile for bwrap's unprivileged namespaces.
+    security_opt:
+      - no-new-privileges:true
+      - seccomp:./sandbox-seccomp.json
     ports:
       - "3000:3000"
     volumes:

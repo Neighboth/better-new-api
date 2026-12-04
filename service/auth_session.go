@@ -1,6 +1,7 @@
 package service
 
 import (
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"net/http"
@@ -164,6 +165,28 @@ func ValidateSessionReference(userID int, sid string) (AuthIdentity, error) {
 		return AuthIdentity{}, err
 	}
 	return identity, nil
+}
+
+// ValidateRefreshCredential authenticates the complete cookie without rotating
+// it. A SID is an identifier, never an authentication credential on its own.
+func ValidateRefreshCredential(raw string) (AuthIdentity, error) {
+	sid, secret, ok := splitRefreshToken(raw)
+	if !ok {
+		return AuthIdentity{}, ErrRefreshTokenInvalid
+	}
+	session, err := model.GetUserSessionBySID(sid)
+	if err != nil {
+		return AuthIdentity{}, ErrRefreshTokenInvalid
+	}
+	presented := hashRefreshSecret(secret)
+	valid := subtle.ConstantTimeCompare([]byte(presented), []byte(session.RefreshHash)) == 1
+	if !valid && session.PreviousValidUntil >= time.Now().Unix() {
+		valid = subtle.ConstantTimeCompare([]byte(presented), []byte(session.PreviousRefreshHash)) == 1
+	}
+	if !valid {
+		return AuthIdentity{}, ErrRefreshTokenInvalid
+	}
+	return ValidateSessionReference(session.UserID, sid)
 }
 
 // AdvanceCurrentSessionSecurity increments the user's global auth version,

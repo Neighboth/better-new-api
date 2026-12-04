@@ -46,6 +46,9 @@ var buildFS embed.FS
 var indexPage []byte
 
 func main() {
+	if service.RunPlaygroundSandboxWorker() {
+		return
+	}
 	startTime := time.Now()
 	kitutil.SetLogging(common.SysLog, func(message string) {
 		logger.LogError(nil, message)

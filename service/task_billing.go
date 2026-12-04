@@ -269,12 +269,6 @@ func RefundTaskQuota(ctx context.Context, task *model.Task, reason string) bool 
 		return false
 	}
 	if task.RefundPending && task.PrivateData.WalletHoldID != "" && task.PrivateData.BillingSource == BillingSourceWallet && !common.BatchUpdateEnabled {
-		// The referral share was spent before the wallet hold was created, so
-		// it is not part of the hold and has to be restored separately.
-		if _, err := refundTaskReferral(task, quota); err != nil {
-			logger.LogWarn(ctx, fmt.Sprintf("task %s referral refund failed: %v", task.TaskID, err))
-			return false
-		}
 		refunded, err := model.RefundHeldTaskWalletOnce(task.UserId, task.ID, task.PrivateData.WalletHoldID)
 		if err != nil {
 			logger.LogWarn(ctx, fmt.Sprintf("task %s atomic refund failed: %v", task.TaskID, err))
@@ -282,6 +276,8 @@ func RefundTaskQuota(ctx context.Context, task *model.Task, reason string) bool 
 		}
 		task.Quota = 0
 		task.RefundPending = false
+		task.PrivateData.ReferralQuota = 0
+		task.PrivateData.ReferralDisplay = 0
 		if refunded > 0 {
 			other := taskBillingOther(task)
 			other["task_id"] = task.TaskID

@@ -44,7 +44,9 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates tzdata libasan8 wget curl ffmpeg poppler-utils python3 python3-pip python3-venv php-cli bubblewrap \
     && pip3 install --no-cache-dir --break-system-packages modal \
     && rm -rf /var/lib/apt/lists/* \
-    && update-ca-certificates
+    && update-ca-certificates \
+    && mkdir -p /data /app/logs \
+    && chown -R 10001:10001 /data /app/logs
 
 COPY --from=builder2 /build/new-api /
 COPY --from=builder2 /build/psiphon-tunnel-core /usr/local/bin/psiphon-tunnel-core
@@ -52,6 +54,8 @@ RUN if [ -s /usr/local/bin/psiphon-tunnel-core ]; then chmod +x /usr/local/bin/p
 COPY --from=builder2 /build/worker/binaries /worker/binaries
 COPY --from=builder2 /build/worker/binaries /data/worker/binaries
 COPY LICENSE NOTICE THIRD-PARTY-LICENSES.md /licenses/
+RUN chown -R 10001:10001 /data /app/logs
 EXPOSE 3000
 WORKDIR /data
+USER 10001:10001
 ENTRYPOINT ["/new-api"]

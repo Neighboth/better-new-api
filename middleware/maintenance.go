@@ -176,11 +176,11 @@ func hasFreshAdminMaintenanceBypass(c *gin.Context) bool {
 	if err != nil || raw == "" {
 		return false
 	}
-	sid, ok := service.RefreshTokenSID(raw)
-	if !ok || sid == "" {
+	identity, err = service.ValidateRefreshCredential(raw)
+	if err != nil {
 		return false
 	}
-	session, err := model.GetUserSessionCached(sid)
+	session, err := model.GetUserSessionCached(identity.SessionID)
 	if err != nil || !isAdminSessionWithinMaintenanceWindow(session, now) {
 		return false
 	}

@@ -44,7 +44,6 @@ import {
 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { api } from '@/lib/api'
 import {
   Area,
   AreaChart,
@@ -62,7 +61,13 @@ import { SectionPageLayout } from '@/components/layout'
 import { StatusBadge } from '@/components/status-badge'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
   Dialog,
@@ -75,8 +80,6 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { Textarea } from '@/components/ui/textarea'
 import {
   Table,
   TableBody,
@@ -85,12 +88,15 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Textarea } from '@/components/ui/textarea'
 import {
   Tooltip,
   TooltipContent,
   TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { api } from '@/lib/api'
 import { formatTimestampRelative } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
@@ -118,7 +124,10 @@ import {
   type ProxyPoolProxy,
 } from './api'
 
-function getProxyProtocol(proxy: { url?: string; is_cf_worker?: boolean }): string {
+function getProxyProtocol(proxy: {
+  url?: string
+  is_cf_worker?: boolean
+}): string {
   if (proxy.is_cf_worker) return 'Worker'
   const u = (proxy.url || '').toLowerCase()
   if (u.startsWith('socks5h://')) return 'Socks5H'
@@ -149,7 +158,9 @@ export function ProxyPool() {
   const [testingId, setTestingId] = useState<number | null>(null)
   const [detailTarget, setDetailTarget] = useState<ProxyPoolProxy | null>(null)
 
-  const [proxyTab, setProxyTab] = useState<'line' | 'cloudflare' | 'bulk'>('line')
+  const [proxyTab, setProxyTab] = useState<'line' | 'cloudflare' | 'bulk'>(
+    'line'
+  )
   const [cfAccountId, setCfAccountId] = useState('')
   const [cfApiToken, setCfApiToken] = useState('')
   const [cfWorkerName, setCfWorkerName] = useState('better-api-proxy')
@@ -159,7 +170,10 @@ export function ProxyPool() {
   const [bulkText, setBulkText] = useState('')
   const [bulkEnabled, setBulkEnabled] = useState(true)
   const [isBulkSaving, setIsBulkSaving] = useState(false)
-  const [bulkProgress, setBulkProgress] = useState<{ done: number; total: number } | null>(null)
+  const [bulkProgress, setBulkProgress] = useState<{
+    done: number
+    total: number
+  } | null>(null)
   const [bulkFileName, setBulkFileName] = useState<string | null>(null)
   const [bulkFileLines, setBulkFileLines] = useState<string[] | null>(null)
   const [togglingProxyId, setTogglingProxyId] = useState<number | null>(null)
@@ -171,7 +185,9 @@ export function ProxyPool() {
   const [batchNameValue, setBatchNameValue] = useState('')
   const [batchDeleteDialogOpen, setBatchDeleteDialogOpen] = useState(false)
   const [deleteAllOpen, setDeleteAllOpen] = useState(false)
-  const [manualAssignTarget, setManualAssignTarget] = useState<number | null>(null)
+  const [manualAssignTarget, setManualAssignTarget] = useState<number | null>(
+    null
+  )
   const [isBatchTesting, setIsBatchTesting] = useState(false)
   const [isBatchRenaming, setIsBatchRenaming] = useState(false)
   const [isBatchDeleting, setIsBatchDeleting] = useState(false)
@@ -218,11 +234,14 @@ export function ProxyPool() {
     try {
       await Promise.all(
         selectedProxyIds.map(async (id, idx) => {
-          const name = selectedProxyIds.length > 1 ? `${baseName} ${idx + 1}` : baseName
+          const name =
+            selectedProxyIds.length > 1 ? `${baseName} ${idx + 1}` : baseName
           await updateProxy(id, { name })
         })
       )
-      toast.success(t('Renamed {{count}} proxies', { count: selectedProxyIds.length }))
+      toast.success(
+        t('Renamed {{count}} proxies', { count: selectedProxyIds.length })
+      )
       setBatchNameDialogOpen(false)
       void queryClient.invalidateQueries({ queryKey: ['proxy-pool-proxies'] })
     } catch {
@@ -236,7 +255,9 @@ export function ProxyPool() {
     setIsBatchDeleting(true)
     try {
       await Promise.all(selectedProxyIds.map((id) => deleteProxy(id)))
-      toast.success(t('Deleted {{count}} proxies', { count: selectedProxyIds.length }))
+      toast.success(
+        t('Deleted {{count}} proxies', { count: selectedProxyIds.length })
+      )
       setSelectedProxyIds([])
       setBatchDeleteDialogOpen(false)
       void queryClient.invalidateQueries({ queryKey: ['proxy-pool-proxies'] })
@@ -278,14 +299,16 @@ export function ProxyPool() {
         enabled: form.enabled,
       })
       if (res.data?.success) {
-        toast.success(t('Cloudflare Worker deployed and added as proxy successfully'))
+        toast.success(
+          t('Cloudflare Worker deployed and added as proxy successfully')
+        )
         setDialogOpen(false)
         invalidateAll()
       } else {
         toast.error(res.data?.message || t('Deployment failed'))
       }
-    } catch (err: any) {
-      toast.error(err?.response?.data?.message || t('Deployment failed'))
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : t('Deployment failed'))
     } finally {
       setCfDeploying(false)
     }
@@ -316,7 +339,10 @@ export function ProxyPool() {
         const slice = lines.slice(start, start + CHUNK)
         const proxies = slice.map((url, idx) => ({
           url,
-          name: lines.length === 1 ? (bulkBaseName.trim() || 'Proxy') : `${bulkBaseName.trim() || 'Proxy'}-${start + idx + 1}`,
+          name:
+            lines.length === 1
+              ? bulkBaseName.trim() || 'Proxy'
+              : `${bulkBaseName.trim() || 'Proxy'}-${start + idx + 1}`,
           enabled: bulkEnabled,
         }))
         const res = await batchCreateProxies({
@@ -331,14 +357,18 @@ export function ProxyPool() {
         imported += proxies.length
         setBulkProgress({ done: imported, total: lines.length })
       }
-      toast.success(t('Successfully imported {{count}} proxies', { count: imported }))
+      toast.success(
+        t('Successfully imported {{count}} proxies', { count: imported })
+      )
       setDialogOpen(false)
       setBulkText('')
       setBulkFileLines(null)
       setBulkFileName(null)
       invalidateAll()
-    } catch (err: any) {
-      toast.error(err?.response?.data?.message || err?.message || t('Failed to import proxies'))
+    } catch (err: unknown) {
+      toast.error(
+        err instanceof Error ? err.message : t('Failed to import proxies')
+      )
     } finally {
       setIsBulkSaving(false)
       setBulkProgress(null)
@@ -353,12 +383,12 @@ export function ProxyPool() {
         toast.error(res.message || t('Proxy could not be updated'))
         return
       }
-      toast.success(
-        !proxy.enabled ? t('Proxy enabled') : t('Proxy disabled')
-      )
+      toast.success(!proxy.enabled ? t('Proxy enabled') : t('Proxy disabled'))
       invalidateAll()
-    } catch (err: any) {
-      toast.error(err?.message || t('Proxy could not be updated'))
+    } catch (err: unknown) {
+      toast.error(
+        err instanceof Error ? err.message : t('Proxy could not be updated')
+      )
     } finally {
       setTogglingProxyId(null)
     }
@@ -404,7 +434,9 @@ export function ProxyPool() {
   const proxyList = proxiesQuery.data?.items ?? []
   const totalProxies = proxiesQuery.data?.total ?? 0
   const totalPages = proxiesQuery.data?.total_pages ?? 1
-  const enabledCount = proxiesQuery.data?.enabled_count ?? proxyList.filter((p) => p.enabled).length
+  const enabledCount =
+    proxiesQuery.data?.enabled_count ??
+    proxyList.filter((p) => p.enabled).length
 
   const [detailChannelId, setDetailChannelId] = useState<number | null>(null)
   const [assignmentsPage, setAssignmentsPage] = useState(1)
@@ -445,9 +477,24 @@ export function ProxyPool() {
   const assignmentsPageCount = channelDetailData
     ? Math.max(
         1,
-        Math.ceil((channelDetailData.assignments_total || 0) / Math.max(1, channelDetailData.assignments_page_size || 20))
+        Math.ceil(
+          (channelDetailData.assignments_total || 0) /
+            Math.max(1, channelDetailData.assignments_page_size || 20)
+        )
       )
     : 1
+  let psiphonBadgeClass = 'text-amber-600'
+  let psiphonStatusLabel = t('Connecting...')
+  if (channelDetailData?.psiphon?.status === 'connected') {
+    psiphonBadgeClass = 'border-emerald-500/40 text-emerald-600'
+    psiphonStatusLabel = t('Connected')
+  } else if (channelDetailData?.psiphon?.status === 'vpngate_only') {
+    psiphonBadgeClass = 'text-muted-foreground'
+    psiphonStatusLabel = t('Standby (VPNGate Active)')
+  } else if (channelDetailData?.psiphon?.status === 'error') {
+    psiphonBadgeClass = 'border-destructive/40 text-destructive'
+    psiphonStatusLabel = t('Unavailable')
+  }
 
   const invalidateAll = () => {
     queryClient.invalidateQueries({ queryKey: ['proxy-pool-proxies'] })
@@ -463,7 +510,11 @@ export function ProxyPool() {
           enabled: state.enabled,
         })
       }
-      return createProxy({ name: state.name, url: state.url, enabled: state.enabled })
+      return createProxy({
+        name: state.name,
+        url: state.url,
+        enabled: state.enabled,
+      })
     },
     onSuccess: (res) => {
       if (!res.success) {
@@ -506,11 +557,14 @@ export function ProxyPool() {
       }
       const data = res.data
       toast.success(
-        t('{{assigned}} key(s) bound to {{proxies}} proxies ({{perProxy}} keys per proxy)', {
-          assigned: data.assigned,
-          proxies: data.proxy_count,
-          perProxy: data.per_proxy,
-        })
+        t(
+          '{{assigned}} key(s) bound to {{proxies}} proxies ({{perProxy}} keys per proxy)',
+          {
+            assigned: data.assigned,
+            proxies: data.proxy_count,
+            perProxy: data.per_proxy,
+          }
+        )
       )
       invalidateAll()
     },
@@ -526,7 +580,9 @@ export function ProxyPool() {
         toast.error(res.message || t('Proxies could not be deleted'))
         return
       }
-      toast.success(t('Deleted all {{count}} proxies', { count: res.data.deleted }))
+      toast.success(
+        t('Deleted all {{count}} proxies', { count: res.data.deleted })
+      )
       setDeleteAllOpen(false)
       setSelectedProxyIds([])
       invalidateAll()
@@ -564,8 +620,13 @@ export function ProxyPool() {
   })
 
   const manualAssignMutation = useMutation({
-    mutationFn: ({ channelId, proxyIds }: { channelId: number; proxyIds: number[] }) =>
-      assignProxiesManual(channelId, proxyIds),
+    mutationFn: ({
+      channelId,
+      proxyIds,
+    }: {
+      channelId: number
+      proxyIds: number[]
+    }) => assignProxiesManual(channelId, proxyIds),
     onSuccess: (res) => {
       if (!res.success) {
         toast.error(res.message || t('Proxies could not be assigned'))
@@ -625,7 +686,9 @@ export function ProxyPool() {
       }
       toast.success(
         res.data?.psiphon?.egress_ip
-          ? t('VPNGate + Psiphon IP rotated: {{ip}}', { ip: res.data.psiphon.egress_ip })
+          ? t('VPNGate + Psiphon IP rotated: {{ip}}', {
+              ip: res.data.psiphon.egress_ip,
+            })
           : t('VPNGate + Psiphon IP rotated')
       )
       invalidateAll()
@@ -660,11 +723,14 @@ export function ProxyPool() {
       }
       const data = res.data
       toast.success(
-        t('Balanced {{keys}} keys across {{proxies}} proxies for {{channels}} channels', {
-          channels: data.rebalanced_channels,
-          keys: data.total_keys_assigned,
-          proxies: data.proxy_count,
-        })
+        t(
+          'Balanced {{keys}} keys across {{proxies}} proxies for {{channels}} channels',
+          {
+            channels: data.rebalanced_channels,
+            keys: data.total_keys_assigned,
+            proxies: data.proxy_count,
+          }
+        )
       )
       invalidateAll()
     },
@@ -686,7 +752,9 @@ export function ProxyPool() {
           })
         )
       } else {
-        toast.error(t('Proxy unreachable: {{error}}', { error: data.error ?? 'unknown' }))
+        toast.error(
+          t('Proxy unreachable: {{error}}', { error: data.error ?? 'unknown' })
+        )
       }
       invalidateAll()
     } catch (error) {
@@ -704,7 +772,12 @@ export function ProxyPool() {
   }
 
   const openEditDialog = (proxy: ProxyPoolProxy) => {
-    setForm({ id: proxy.id, name: proxy.name, url: proxy.url, enabled: proxy.enabled })
+    setForm({
+      id: proxy.id,
+      name: proxy.name,
+      url: proxy.url,
+      enabled: proxy.enabled,
+    })
     setDialogOpen(true)
   }
 
@@ -728,9 +801,7 @@ export function ProxyPool() {
             <Card>
               <CardHeader className='flex flex-row flex-wrap items-center justify-between gap-3'>
                 <div>
-                  <CardTitle>
-                    {t('Proxies')}
-                  </CardTitle>
+                  <CardTitle>{t('Proxies')}</CardTitle>
                   <CardDescription className='mt-1.5'>
                     {t(
                       'Register http, https, socks5 or socks5h proxies. Only enabled proxies are used for key assignments.'
@@ -754,665 +825,832 @@ export function ProxyPool() {
                   </Button>
                 </div>
               </CardHeader>
-            <CardContent>
-              {(() => {
-                if (proxiesQuery.isLoading) {
+              <CardContent>
+                {(() => {
+                  if (proxiesQuery.isLoading) {
+                    return (
+                      <div className='text-muted-foreground flex h-24 items-center justify-center text-sm'>
+                        <Loader2 className='mr-2 h-4 w-4 animate-spin' />
+                        {t('Loading')}
+                      </div>
+                    )
+                  }
+                  if (proxiesQuery.isError) {
+                    return (
+                      <div className='border-destructive/40 bg-destructive/5 rounded-lg border p-4 text-sm'>
+                        {t('Proxies could not be loaded')}
+                      </div>
+                    )
+                  }
+                  if (totalProxies === 0) {
+                    return (
+                      <div className='flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed p-8 text-center'>
+                        <Waypoints className='text-muted-foreground h-8 w-8' />
+                        <p className='text-sm font-medium'>
+                          {t('No proxies in the pool yet')}
+                        </p>
+                        <p className='text-muted-foreground text-xs'>
+                          {t(
+                            'Add your first proxy to start routing keys through it.'
+                          )}
+                        </p>
+                      </div>
+                    )
+                  }
                   return (
-                    <div className='flex h-24 items-center justify-center text-muted-foreground text-sm'>
-                      <Loader2 className='mr-2 h-4 w-4 animate-spin' />
-                      {t('Loading')}
-                    </div>
-                  )
-                }
-                if (proxiesQuery.isError) {
-                  return (
-                    <div className='rounded-lg border border-destructive/40 bg-destructive/5 p-4 text-sm'>
-                      {t('Proxies could not be loaded')}
-                    </div>
-                  )
-                }
-                if (totalProxies === 0) {
-                  return (
-                    <div className='flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed p-8 text-center'>
-                      <Waypoints className='h-8 w-8 text-muted-foreground' />
-                      <p className='text-sm font-medium'>{t('No proxies in the pool yet')}</p>
-                      <p className='text-muted-foreground text-xs'>
-                        {t('Add your first proxy to start routing keys through it.')}
-                      </p>
-                    </div>
-                  )
-                }
-                return (
-                <>
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead className='w-[40px]'>
-                        <Checkbox
-                          checked={
-                            proxyList.length > 0 &&
-                            selectedProxyIds.length === proxyList.length
-                          }
-                          onCheckedChange={(checked) => {
-                            if (checked) {
-                              setSelectedProxyIds(proxyList.map((p) => p.id))
-                            } else {
-                              setSelectedProxyIds([])
-                            }
-                          }}
-                          aria-label={t('Select all')}
-                        />
-                      </TableHead>
-                      <TableHead>{t('Name')}</TableHead>
-                      <TableHead>{t('URL')}</TableHead>
-                      <TableHead>{t('Type')}</TableHead>
-                      <TableHead>{t('Status')}</TableHead>
-                      <TableHead>{t('Last test')}</TableHead>
-                      <TableHead className='w-[160px] text-right'>
-                        {t('Actions')}
-                      </TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {proxyList.map((proxy) => (
-                      <TableRow
-                        key={proxy.id}
-                        className={cn(
-                          !proxy.enabled && DISABLED_ROW_DESKTOP,
-                          proxy.enabled && selectedProxyIds.includes(proxy.id) && 'bg-muted/40'
-                        )}
-                      >
-                        <TableCell>
-                          <Checkbox
-                            checked={selectedProxyIds.includes(proxy.id)}
-                            onCheckedChange={(checked) => {
-                              setSelectedProxyIds((prev) =>
-                                checked ? [...prev, proxy.id] : prev.filter((id) => id !== proxy.id)
-                              )
-                            }}
-                            aria-label={`Select ${proxy.name}`}
-                          />
-                        </TableCell>
-                        <TableCell className='font-medium'>
-                          <div className='flex items-center gap-2'>
-                            <span>{proxy.name || t('Unnamed')}</span>
-                            {proxy.assigned_keys !== undefined && proxy.assigned_keys > 0 ? (
-                              <Badge
-                                variant='outline'
-                                className='font-medium text-[11px]'
-                              >
-                                {proxy.assigned_keys} / {t('Assigned')}
-                              </Badge>
-                            ) : (
-                              <Badge
-                                variant='secondary'
-                                className='font-normal text-[11px]'
-                              >
-                                {t('Backup')}
-                              </Badge>
-                            )}
-                          </div>
-                        </TableCell>
-                        <TableCell
-                          className='max-w-[280px] truncate font-mono text-xs'
-                          title={proxy.url}
-                        >
-                          {proxy.url}
-                        </TableCell>
-                        <TableCell>
-                          <div className='flex items-center gap-1.5'>
-                            <Badge variant='outline' className='text-[10px] font-mono px-1.5 py-0 uppercase'>
-                              {getProxyProtocol(proxy)}
-                            </Badge>
-                            {proxy.country_code ? (
-                              <img
-                                src={`https://flagcdn.com/20x15/${proxy.country_code.toLowerCase()}.png`}
-                                alt={proxy.country_code}
-                                title={(() => {
-                                  let t1 = proxy.country_name || proxy.country_code
-                                  if (proxy.city) t1 += ` - ${proxy.city}`
-                                  if (proxy.isp) t1 += ` (${proxy.isp})`
-                                  return t1
-                                })()}
-                                className='inline-block h-3.5 w-auto rounded-xs shadow-xs shrink-0'
-                                onError={(e) => {
-                                  ;(e.target as HTMLElement).style.display = 'none'
+                    <>
+                      <Table>
+                        <TableHeader>
+                          <TableRow>
+                            <TableHead className='w-[40px]'>
+                              <Checkbox
+                                checked={
+                                  proxyList.length > 0 &&
+                                  selectedProxyIds.length === proxyList.length
+                                }
+                                onCheckedChange={(checked) => {
+                                  if (checked) {
+                                    setSelectedProxyIds(
+                                      proxyList.map((p) => p.id)
+                                    )
+                                  } else {
+                                    setSelectedProxyIds([])
+                                  }
                                 }}
+                                aria-label={t('Select all')}
                               />
-                            ) : null}
-                          </div>
-                        </TableCell>
-                        <TableCell>
-                          {(() => {
-                            if (proxy.enabled) {
-                              return (
-                                <StatusBadge
-                                  label={t('Enabled')}
-                                  variant='success'
-                                  size='sm'
-                                  copyable={false}
-                                />
-                              )
-                            }
-                            if (proxy.last_test_status === 'fail') {
-                              return (
-                                <StatusBadge
-                                  label={t('Auto-disabled')}
-                                  variant='warning'
-                                  size='sm'
-                                  copyable={false}
-                                />
-                              )
-                            }
-                            return (
-                              <StatusBadge
-                                label={t('Disabled')}
-                                variant='danger'
-                                size='sm'
-                                copyable={false}
-                              />
-                            )
-                          })()}
-                        </TableCell>
-                        <TableCell>
-                          {(() => {
-                            if (proxy.last_tested_at === 0) {
-                              return (
-                                <span className='text-muted-foreground text-xs'>
-                                  {t('Never')}
-                                </span>
-                              )
-                            }
-                            if (proxy.last_test_status === 'ok') {
-                              return (
-                                <span
-                                  className='text-xs text-emerald-600'
-                                  title={
-                                    proxy.last_test_error ||
-                                    formatTimestampRelative(proxy.last_tested_at)
-                                  }
-                                >
-                                  {t('OK')} · {formatTimestampRelative(proxy.last_tested_at)}
-                                </span>
-                              )
-                            }
-                            return (
-                              <span
-                                className='text-xs text-destructive'
-                                title={proxy.last_test_error}
-                              >
-                                {t('Fail')} · {formatTimestampRelative(proxy.last_tested_at)}
-                              </span>
-                            )
-                          })()}
-                        </TableCell>
-                        <TableCell>
-                          <div className='flex justify-end gap-1'>
-                            <TooltipProvider>
-                              <Tooltip>
-                                <TooltipTrigger
-                                  render={
-                                    <Button
-                                      size='icon'
-                                      variant='ghost'
-                                      disabled={togglingProxyId === proxy.id}
-                                      onClick={() => void handleToggleProxyEnabled(proxy)}
-                                      aria-label={proxy.enabled ? t('Disable') : t('Enable')}
-                                      className={
-                                        proxy.enabled
-                                          ? 'text-destructive hover:text-destructive'
-                                          : 'text-emerald-600 hover:text-emerald-600'
-                                      }
-                                    >
-                                      {(() => {
-                                        if (togglingProxyId === proxy.id) {
-                                          return <Loader2 className='h-4 w-4 animate-spin' />
-                                        }
-                                        if (proxy.enabled) {
-                                          return <PowerOff className='h-4 w-4' />
-                                        }
-                                        return <Power className='h-4 w-4' />
-                                      })()}
-                                    </Button>
-                                  }
-                                />
-                                <TooltipContent>
-                                  {proxy.enabled ? t('Disable') : t('Enable')}
-                                </TooltipContent>
-                              </Tooltip>
-                              <Tooltip>
-                                <TooltipTrigger
-                                  render={
-                                    <Button
-                                      size='icon'
-                                      variant='ghost'
-                                      onClick={() => openEditDialog(proxy)}
-                                      aria-label={t('Edit proxy')}
-                                    >
-                                      <Pencil className='h-4 w-4' />
-                                    </Button>
-                                  }
-                                />
-                                <TooltipContent>{t('Edit')}</TooltipContent>
-                              </Tooltip>
-                              <Tooltip>
-                                <TooltipTrigger
-                                  render={
-                                    <Button
-                                      size='icon'
-                                      variant='ghost'
-                                      disabled={testingId === proxy.id}
-                                      onClick={() => void handleTest(proxy.id)}
-                                      aria-label={t('Test proxy speed')}
-                                    >
-                                      {testingId === proxy.id ? (
-                                        <Loader2 className='h-4 w-4 animate-spin' />
-                                      ) : (
-                                        <Gauge className='h-4 w-4' />
-                                      )}
-                                    </Button>
-                                  }
-                                />
-                                <TooltipContent>{t('Test speed / egress')}</TooltipContent>
-                              </Tooltip>
-                              <Tooltip>
-                                <TooltipTrigger
-                                  render={
-                                    <Button
-                                      size='icon'
-                                      variant='ghost'
-                                      onClick={() => setDetailTarget(proxy)}
-                                      aria-label={t('Proxy details')}
-                                    >
-                                      <Eye className='h-4 w-4' />
-                                    </Button>
-                                  }
-                                />
-                                <TooltipContent>{t('Proxy details & usage')}</TooltipContent>
-                              </Tooltip>
-                              <Tooltip>
-                                <TooltipTrigger
-                                  render={
-                                    <Button
-                                      size='icon'
-                                      variant='ghost'
-                                      onClick={() => setDeleteTarget(proxy)}
-                                      aria-label={t('Delete proxy')}
-                                    >
-                                      <Trash2 className='h-4 w-4' />
-                                    </Button>
-                                  }
-                                />
-                                <TooltipContent>{t('Delete')}</TooltipContent>
-                              </Tooltip>
-                            </TooltipProvider>
-                          </div>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-                {totalPages > 1 && (
-                  <div className='flex flex-wrap items-center justify-between gap-3 px-2 pt-4 border-t'>
-                    <div className='text-xs text-muted-foreground'>
-                      {t('Showing page {{page}} of {{totalPages}} ({{total}} total proxies)', {
-                        page: currentPage,
-                        totalPages,
-                        total: totalProxies,
-                      })}
-                    </div>
-                    <div className='flex items-center gap-2'>
-                      <Button
-                        variant='outline'
-                        size='sm'
-                        disabled={currentPage <= 1 || proxiesQuery.isLoading}
-                        onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                        className='h-8 text-xs'
-                      >
-                        {t('Previous')}
-                      </Button>
-                      <span className='text-xs font-medium px-2'>
-                        {currentPage} / {totalPages}
-                      </span>
-                      <Button
-                        variant='outline'
-                        size='sm'
-                        disabled={currentPage >= totalPages || proxiesQuery.isLoading}
-                        onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                        className='h-8 text-xs'
-                      >
-                        {t('Next')}
-                      </Button>
-                    </div>
-                  </div>
-                )}
-                </>
-                )
-              })()}
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className='flex flex-row flex-wrap items-center justify-between gap-3'>
-              <div>
-                <CardTitle>
-                  {t('Multi-key channel assignments')}
-                </CardTitle>
-                <CardDescription className='mt-1.5'>
-                  {t(
-                    'Keys are handed out round-robin across enabled proxies. If a channel has more keys than you have proxies, each proxy serves multiple keys.'
-                  )}
-                </CardDescription>
-              </div>
-              <Button
-                variant='outline'
-                size='sm'
-                disabled={
-                  rebalanceMutation.isPending ||
-                  enabledCount === 0
-                }
-                onClick={() => rebalanceMutation.mutate()}
-                className='shrink-0'
-              >
-                {rebalanceMutation.isPending ? (
-                  <Loader2 className='mr-1.5 h-3.5 w-3.5 animate-spin' />
-                ) : (
-                  <RefreshCw className='mr-1.5 h-3.5 w-3.5' />
-                )}
-                {t('Rebalance All')}
-              </Button>
-            </CardHeader>
-            <CardContent>
-              {(() => {
-                if (channelsQuery.isLoading) {
-                  return (
-                    <div className='flex h-24 items-center justify-center text-muted-foreground text-sm'>
-                      <Loader2 className='mr-2 h-4 w-4 animate-spin' />
-                      {t('Loading')}
-                    </div>
-                  )
-                }
-                if (channelsQuery.isError) {
-                  return (
-                    <div className='rounded-lg border border-destructive/40 bg-destructive/5 p-4 text-sm'>
-                      {t('Channels could not be loaded')}
-                    </div>
-                  )
-                }
-                if ((channelsQuery.data ?? []).length === 0) {
-                  return (
-                    <p className='text-muted-foreground text-sm'>
-                      {t('No multi-key channels found. Create one from the Channels page first.')}
-                    </p>
-                  )
-                }
-                return (
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>{t('Channel')}</TableHead>
-                      <TableHead>{t('Keys')}</TableHead>
-                      <TableHead>{t('Assigned')}</TableHead>
-                      <TableHead className='w-[180px] text-right'>
-                        {t('Actions')}
-                      </TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {(channelsQuery.data ?? []).map((channel) => {
-                      const isAnon = channel.type === 65 || channel.type === 68 || channel.type === 69
-                      const isPsiphon = isAnon && Boolean(channel.psiphon_enabled)
-                      const hasProxies = channel.assigned_keys > 0
-                      const isComplete = isPsiphon
-                        ? channel.psiphon_status === 'connected' ||
-                          (channel.vpngate_active_slots ?? 0) > 0
-                        : isAnon
-                          ? hasProxies
-                          : channel.assigned_keys === channel.multi_key_size
-                      const canRevert = hasProxies || isPsiphon
-                      return (
-                      <TableRow key={channel.id}>
-                        <TableCell>
-                          <div className='font-medium'>{channel.name}</div>
-                          <div className='text-muted-foreground text-xs'>#{channel.id}</div>
-                        </TableCell>
-                        <TableCell>{isAnon ? '∞' : channel.multi_key_size}</TableCell>
-                        <TableCell>
-                          {isPsiphon ? (
-                            (() => {
-                              const vgActive = channel.vpngate_active_slots ?? 0
-                              const vgTarget = channel.vpngate_target_slots || 24
-                              const psConnected = channel.psiphon_status === 'connected'
-                              const psError = channel.psiphon_status === 'error'
-                              const hasAnyHealthy = vgActive > 0 || psConnected
-                              const psShortLabel = channel.psiphon_egress_ip
-                                ? channel.psiphon_egress_ip
-                                : psConnected
-                                  ? t('Connected')
-                                  : channel.psiphon_status === 'vpngate_only'
-                                    ? t('Standby')
-                                    : psError
-                                      ? t('Unavailable')
-                                      : t('Connecting...')
-                              return (
-                                <Badge
-                                  variant='outline'
-                                  className={cn(
-                                    hasAnyHealthy
-                                      ? 'border-emerald-500/40 bg-emerald-500/5 text-emerald-600 dark:text-emerald-400'
-                                      : psError
-                                        ? 'border-destructive/40 text-destructive'
-                                        : 'border-amber-500/40 text-amber-600 dark:text-amber-400'
-                                  )}
-                                  title={
-                                    channel.psiphon_error ||
-                                    `VPNGate ${vgActive}/${vgTarget} · Psiphon: ${psShortLabel}`
-                                  }
-                                >
-                                  <Shield className='mr-1 h-3 w-3 shrink-0' />
-                                  VPNGate {vgActive}/{vgTarget} · Psiphon ({psShortLabel})
-                                </Badge>
-                              )
-                            })()
-                          ) : (
-                            <Badge
-                              variant={
-                                channel.assigned_keys === 0 ? 'secondary' : 'outline'
-                              }
+                            </TableHead>
+                            <TableHead>{t('Name')}</TableHead>
+                            <TableHead>{t('URL')}</TableHead>
+                            <TableHead>{t('Type')}</TableHead>
+                            <TableHead>{t('Status')}</TableHead>
+                            <TableHead>{t('Last test')}</TableHead>
+                            <TableHead className='w-[160px] text-right'>
+                              {t('Actions')}
+                            </TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {proxyList.map((proxy) => (
+                            <TableRow
+                              key={proxy.id}
                               className={cn(
-                                isComplete
-                                  ? 'text-emerald-600'
-                                  : undefined
+                                !proxy.enabled && DISABLED_ROW_DESKTOP,
+                                proxy.enabled &&
+                                  selectedProxyIds.includes(proxy.id) &&
+                                  'bg-muted/40'
                               )}
                             >
-                              {channel.assigned_keys} / {isAnon ? '∞' : channel.multi_key_size}
-                            </Badge>
-                          )}
-                        </TableCell>
-                        <TableCell>
-                          <div className='flex justify-end gap-1'>
-                            <TooltipProvider>
-                              <Tooltip>
-                                <TooltipTrigger
-                                  render={
-                                    <Button
-                                      size='icon'
-                                      variant='ghost'
-                                      onClick={() => {
-                                        setAssignmentsPage(1)
-                                        setDetailChannelId(channel.id)
+                              <TableCell>
+                                <Checkbox
+                                  checked={selectedProxyIds.includes(proxy.id)}
+                                  onCheckedChange={(checked) => {
+                                    setSelectedProxyIds((prev) =>
+                                      checked
+                                        ? [...prev, proxy.id]
+                                        : prev.filter((id) => id !== proxy.id)
+                                    )
+                                  }}
+                                  aria-label={`Select ${proxy.name}`}
+                                />
+                              </TableCell>
+                              <TableCell className='font-medium'>
+                                <div className='flex items-center gap-2'>
+                                  <span>{proxy.name || t('Unnamed')}</span>
+                                  {proxy.assigned_keys !== undefined &&
+                                  proxy.assigned_keys > 0 ? (
+                                    <Badge
+                                      variant='outline'
+                                      className='text-[11px] font-medium'
+                                    >
+                                      {proxy.assigned_keys} / {t('Assigned')}
+                                    </Badge>
+                                  ) : (
+                                    <Badge
+                                      variant='secondary'
+                                      className='text-[11px] font-normal'
+                                    >
+                                      {t('Backup')}
+                                    </Badge>
+                                  )}
+                                </div>
+                              </TableCell>
+                              <TableCell
+                                className='max-w-[280px] truncate font-mono text-xs'
+                                title={proxy.url}
+                              >
+                                {proxy.url}
+                              </TableCell>
+                              <TableCell>
+                                <div className='flex items-center gap-1.5'>
+                                  <Badge
+                                    variant='outline'
+                                    className='px-1.5 py-0 font-mono text-[10px] uppercase'
+                                  >
+                                    {getProxyProtocol(proxy)}
+                                  </Badge>
+                                  {proxy.country_code ? (
+                                    <img
+                                      src={`https://flagcdn.com/20x15/${proxy.country_code.toLowerCase()}.png`}
+                                      alt={proxy.country_code}
+                                      title={(() => {
+                                        let t1 =
+                                          proxy.country_name ||
+                                          proxy.country_code
+                                        if (proxy.city) t1 += ` - ${proxy.city}`
+                                        if (proxy.isp) t1 += ` (${proxy.isp})`
+                                        return t1
+                                      })()}
+                                      className='inline-block h-3.5 w-auto shrink-0 rounded-xs shadow-xs'
+                                      onError={(e) => {
+                                        ;(
+                                          e.target as HTMLElement
+                                        ).style.display = 'none'
                                       }}
-                                      aria-label={t('Channel detail')}
-                                    >
-                                      <Info className='h-4 w-4' />
-                                    </Button>
-                                  }
-                                />
-                                <TooltipContent>{t('Channel detail')}</TooltipContent>
-                              </Tooltip>
-
-                              {/* Anonymous channels (OpenCode, Kilo Code, OHVCloud): Unified VPNGate + Psiphon button */}
-                              {isAnon && !isPsiphon && !hasProxies && (
-                                <Tooltip>
-                                  <TooltipTrigger
-                                    render={
-                                      <Button
-                                        size='icon'
-                                        variant='ghost'
-                                        disabled={
-                                          psiphonAssignMutation.isPending &&
-                                          psiphonAssignMutation.variables === channel.id
-                                        }
-                                        onClick={() =>
-                                          psiphonAssignMutation.mutate(channel.id)
-                                        }
-                                        aria-label={t('Enable VPNGate + Psiphon')}
-                                      >
-                                        {psiphonAssignMutation.isPending &&
-                                        psiphonAssignMutation.variables === channel.id ? (
-                                          <Loader2 className='h-4 w-4 animate-spin' />
-                                        ) : (
-                                          <Shield className='h-4 w-4' />
-                                        )}
-                                      </Button>
-                                    }
-                                  />
-                                  <TooltipContent>
-                                    {t('Enable VPNGate + Psiphon (Multi-Tunnel Pool + Failover)')}
-                                  </TooltipContent>
-                                </Tooltip>
-                              )}
-
-                              {/* Unified VPNGate + Psiphon active: Rotate IP button (Manual & Evenly hidden) */}
-                              {isPsiphon && (
-                                <Tooltip>
-                                  <TooltipTrigger
-                                    render={
-                                      <Button
-                                        size='icon'
-                                        variant='ghost'
-                                        disabled={
-                                          psiphonRotateMutation.isPending &&
-                                          psiphonRotateMutation.variables === channel.id
-                                        }
-                                        onClick={() =>
-                                          psiphonRotateMutation.mutate(channel.id)
-                                        }
-                                        aria-label={t('Rotate VPNGate + Psiphon IP')}
-                                      >
-                                        {psiphonRotateMutation.isPending &&
-                                        psiphonRotateMutation.variables === channel.id ? (
-                                          <Loader2 className='h-4 w-4 animate-spin' />
-                                        ) : (
-                                          <RefreshCw className='h-4 w-4' />
-                                        )}
-                                      </Button>
-                                    }
-                                  />
-                                  <TooltipContent>{t('Rotate VPNGate + Psiphon IP')}</TooltipContent>
-                                </Tooltip>
-                              )}
-
-                              {/* Manual & Evenly assign hidden when Psiphon is bound */}
-                              {!isPsiphon && (
-                                <>
-                                  <Tooltip>
-                                    <TooltipTrigger
-                                      render={
-                                        <Button
-                                          size='icon'
-                                          variant='ghost'
-                                          disabled={manualAssignMutation.isPending}
-                                          onClick={() => {
-                                            setManualAssignTarget(channel.id)
-                                          }}
-                                          aria-label={t('Assign manually')}
-                                        >
-                                          <ListChecks className='h-4 w-4' />
-                                        </Button>
-                                      }
                                     />
-                                    <TooltipContent>{t('Assign manually')}</TooltipContent>
-                                  </Tooltip>
-                                  <Tooltip>
-                                    <TooltipTrigger
-                                      render={
-                                        <Button
-                                          size='icon'
-                                          variant='ghost'
-                                          disabled={
-                                            (assignMutation.isPending &&
-                                              assignMutation.variables === channel.id) ||
-                                            enabledCount === 0
-                                          }
-                                          onClick={() => assignMutation.mutate(channel.id)}
-                                          aria-label={t('Assign evenly')}
-                                        >
-                                          {assignMutation.isPending &&
-                                          assignMutation.variables === channel.id ? (
-                                            <Loader2 className='h-4 w-4 animate-spin' />
-                                          ) : isComplete ? (
-                                            <CheckCircle2 className='h-4 w-4 text-emerald-600' />
-                                          ) : (
-                                            <Waypoints className='h-4 w-4' />
-                                          )}
-                                        </Button>
-                                      }
-                                    />
-                                    <TooltipContent>{t('Assign evenly')}</TooltipContent>
-                                  </Tooltip>
-                                </>
-                              )}
-
-                              <Tooltip>
-                                <TooltipTrigger
-                                  render={
-                                    <Button
-                                      size='icon'
-                                      variant='ghost'
-                                      disabled={clearMutation.isPending || !canRevert}
-                                      onClick={() => setClearTarget(channel)}
-                                      aria-label={t('Revert Distribution')}
-                                    >
-                                      <Undo2 className='h-4 w-4' />
-                                    </Button>
+                                  ) : null}
+                                </div>
+                              </TableCell>
+                              <TableCell>
+                                {(() => {
+                                  if (proxy.enabled) {
+                                    return (
+                                      <StatusBadge
+                                        label={t('Enabled')}
+                                        variant='success'
+                                        size='sm'
+                                        copyable={false}
+                                      />
+                                    )
                                   }
-                                />
-                                <TooltipContent>{t('Revert Distribution')}</TooltipContent>
-                              </Tooltip>
-                            </TooltipProvider>
+                                  if (proxy.last_test_status === 'fail') {
+                                    return (
+                                      <StatusBadge
+                                        label={t('Auto-disabled')}
+                                        variant='warning'
+                                        size='sm'
+                                        copyable={false}
+                                      />
+                                    )
+                                  }
+                                  return (
+                                    <StatusBadge
+                                      label={t('Disabled')}
+                                      variant='danger'
+                                      size='sm'
+                                      copyable={false}
+                                    />
+                                  )
+                                })()}
+                              </TableCell>
+                              <TableCell>
+                                {(() => {
+                                  if (proxy.last_tested_at === 0) {
+                                    return (
+                                      <span className='text-muted-foreground text-xs'>
+                                        {t('Never')}
+                                      </span>
+                                    )
+                                  }
+                                  if (proxy.last_test_status === 'ok') {
+                                    return (
+                                      <span
+                                        className='text-xs text-emerald-600'
+                                        title={
+                                          proxy.last_test_error ||
+                                          formatTimestampRelative(
+                                            proxy.last_tested_at
+                                          )
+                                        }
+                                      >
+                                        {t('OK')} ·{' '}
+                                        {formatTimestampRelative(
+                                          proxy.last_tested_at
+                                        )}
+                                      </span>
+                                    )
+                                  }
+                                  return (
+                                    <span
+                                      className='text-destructive text-xs'
+                                      title={proxy.last_test_error}
+                                    >
+                                      {t('Fail')} ·{' '}
+                                      {formatTimestampRelative(
+                                        proxy.last_tested_at
+                                      )}
+                                    </span>
+                                  )
+                                })()}
+                              </TableCell>
+                              <TableCell>
+                                <div className='flex justify-end gap-1'>
+                                  <TooltipProvider>
+                                    <Tooltip>
+                                      <TooltipTrigger
+                                        render={
+                                          <Button
+                                            size='icon'
+                                            variant='ghost'
+                                            disabled={
+                                              togglingProxyId === proxy.id
+                                            }
+                                            onClick={() =>
+                                              void handleToggleProxyEnabled(
+                                                proxy
+                                              )
+                                            }
+                                            aria-label={
+                                              proxy.enabled
+                                                ? t('Disable')
+                                                : t('Enable')
+                                            }
+                                            className={
+                                              proxy.enabled
+                                                ? 'text-destructive hover:text-destructive'
+                                                : 'text-emerald-600 hover:text-emerald-600'
+                                            }
+                                          >
+                                            {(() => {
+                                              if (
+                                                togglingProxyId === proxy.id
+                                              ) {
+                                                return (
+                                                  <Loader2 className='h-4 w-4 animate-spin' />
+                                                )
+                                              }
+                                              if (proxy.enabled) {
+                                                return (
+                                                  <PowerOff className='h-4 w-4' />
+                                                )
+                                              }
+                                              return (
+                                                <Power className='h-4 w-4' />
+                                              )
+                                            })()}
+                                          </Button>
+                                        }
+                                      />
+                                      <TooltipContent>
+                                        {proxy.enabled
+                                          ? t('Disable')
+                                          : t('Enable')}
+                                      </TooltipContent>
+                                    </Tooltip>
+                                    <Tooltip>
+                                      <TooltipTrigger
+                                        render={
+                                          <Button
+                                            size='icon'
+                                            variant='ghost'
+                                            onClick={() =>
+                                              openEditDialog(proxy)
+                                            }
+                                            aria-label={t('Edit proxy')}
+                                          >
+                                            <Pencil className='h-4 w-4' />
+                                          </Button>
+                                        }
+                                      />
+                                      <TooltipContent>
+                                        {t('Edit')}
+                                      </TooltipContent>
+                                    </Tooltip>
+                                    <Tooltip>
+                                      <TooltipTrigger
+                                        render={
+                                          <Button
+                                            size='icon'
+                                            variant='ghost'
+                                            disabled={testingId === proxy.id}
+                                            onClick={() =>
+                                              void handleTest(proxy.id)
+                                            }
+                                            aria-label={t('Test proxy speed')}
+                                          >
+                                            {testingId === proxy.id ? (
+                                              <Loader2 className='h-4 w-4 animate-spin' />
+                                            ) : (
+                                              <Gauge className='h-4 w-4' />
+                                            )}
+                                          </Button>
+                                        }
+                                      />
+                                      <TooltipContent>
+                                        {t('Test speed / egress')}
+                                      </TooltipContent>
+                                    </Tooltip>
+                                    <Tooltip>
+                                      <TooltipTrigger
+                                        render={
+                                          <Button
+                                            size='icon'
+                                            variant='ghost'
+                                            onClick={() =>
+                                              setDetailTarget(proxy)
+                                            }
+                                            aria-label={t('Proxy details')}
+                                          >
+                                            <Eye className='h-4 w-4' />
+                                          </Button>
+                                        }
+                                      />
+                                      <TooltipContent>
+                                        {t('Proxy details & usage')}
+                                      </TooltipContent>
+                                    </Tooltip>
+                                    <Tooltip>
+                                      <TooltipTrigger
+                                        render={
+                                          <Button
+                                            size='icon'
+                                            variant='ghost'
+                                            onClick={() =>
+                                              setDeleteTarget(proxy)
+                                            }
+                                            aria-label={t('Delete proxy')}
+                                          >
+                                            <Trash2 className='h-4 w-4' />
+                                          </Button>
+                                        }
+                                      />
+                                      <TooltipContent>
+                                        {t('Delete')}
+                                      </TooltipContent>
+                                    </Tooltip>
+                                  </TooltipProvider>
+                                </div>
+                              </TableCell>
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
+                      {totalPages > 1 && (
+                        <div className='flex flex-wrap items-center justify-between gap-3 border-t px-2 pt-4'>
+                          <div className='text-muted-foreground text-xs'>
+                            {t(
+                              'Showing page {{page}} of {{totalPages}} ({{total}} total proxies)',
+                              {
+                                page: currentPage,
+                                totalPages,
+                                total: totalProxies,
+                              }
+                            )}
                           </div>
-                        </TableCell>
-                      </TableRow>
-                    )})}
-                  </TableBody>
-                </Table>
-                )
-              })()}
-            </CardContent>
-          </Card>
-        </div>
-      </SectionPageLayout.Content>
-    </SectionPageLayout>
+                          <div className='flex items-center gap-2'>
+                            <Button
+                              variant='outline'
+                              size='sm'
+                              disabled={
+                                currentPage <= 1 || proxiesQuery.isLoading
+                              }
+                              onClick={() =>
+                                setCurrentPage((p) => Math.max(1, p - 1))
+                              }
+                              className='h-8 text-xs'
+                            >
+                              {t('Previous')}
+                            </Button>
+                            <span className='px-2 text-xs font-medium'>
+                              {currentPage} / {totalPages}
+                            </span>
+                            <Button
+                              variant='outline'
+                              size='sm'
+                              disabled={
+                                currentPage >= totalPages ||
+                                proxiesQuery.isLoading
+                              }
+                              onClick={() =>
+                                setCurrentPage((p) =>
+                                  Math.min(totalPages, p + 1)
+                                )
+                              }
+                              className='h-8 text-xs'
+                            >
+                              {t('Next')}
+                            </Button>
+                          </div>
+                        </div>
+                      )}
+                    </>
+                  )
+                })()}
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader className='flex flex-row flex-wrap items-center justify-between gap-3'>
+                <div>
+                  <CardTitle>{t('Multi-key channel assignments')}</CardTitle>
+                  <CardDescription className='mt-1.5'>
+                    {t(
+                      'Keys are handed out round-robin across enabled proxies. If a channel has more keys than you have proxies, each proxy serves multiple keys.'
+                    )}
+                  </CardDescription>
+                </div>
+                <Button
+                  variant='outline'
+                  size='sm'
+                  disabled={rebalanceMutation.isPending || enabledCount === 0}
+                  onClick={() => rebalanceMutation.mutate()}
+                  className='shrink-0'
+                >
+                  {rebalanceMutation.isPending ? (
+                    <Loader2 className='mr-1.5 h-3.5 w-3.5 animate-spin' />
+                  ) : (
+                    <RefreshCw className='mr-1.5 h-3.5 w-3.5' />
+                  )}
+                  {t('Rebalance All')}
+                </Button>
+              </CardHeader>
+              <CardContent>
+                {(() => {
+                  if (channelsQuery.isLoading) {
+                    return (
+                      <div className='text-muted-foreground flex h-24 items-center justify-center text-sm'>
+                        <Loader2 className='mr-2 h-4 w-4 animate-spin' />
+                        {t('Loading')}
+                      </div>
+                    )
+                  }
+                  if (channelsQuery.isError) {
+                    return (
+                      <div className='border-destructive/40 bg-destructive/5 rounded-lg border p-4 text-sm'>
+                        {t('Channels could not be loaded')}
+                      </div>
+                    )
+                  }
+                  if ((channelsQuery.data ?? []).length === 0) {
+                    return (
+                      <p className='text-muted-foreground text-sm'>
+                        {t(
+                          'No multi-key channels found. Create one from the Channels page first.'
+                        )}
+                      </p>
+                    )
+                  }
+                  return (
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>{t('Channel')}</TableHead>
+                          <TableHead>{t('Keys')}</TableHead>
+                          <TableHead>{t('Assigned')}</TableHead>
+                          <TableHead className='w-[180px] text-right'>
+                            {t('Actions')}
+                          </TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {(channelsQuery.data ?? []).map((channel) => {
+                          const isAnon =
+                            channel.type === 65 ||
+                            channel.type === 68 ||
+                            channel.type === 69
+                          const isPsiphon =
+                            isAnon && Boolean(channel.psiphon_enabled)
+                          const hasProxies = channel.assigned_keys > 0
+                          let isComplete =
+                            channel.assigned_keys === channel.multi_key_size
+                          if (isPsiphon) {
+                            isComplete =
+                              channel.psiphon_status === 'connected' ||
+                              (channel.vpngate_active_slots ?? 0) > 0
+                          } else if (isAnon) {
+                            isComplete = hasProxies
+                          }
+                          const canRevert = hasProxies || isPsiphon
+                          return (
+                            <TableRow key={channel.id}>
+                              <TableCell>
+                                <div className='font-medium'>
+                                  {channel.name}
+                                </div>
+                                <div className='text-muted-foreground text-xs'>
+                                  #{channel.id}
+                                </div>
+                              </TableCell>
+                              <TableCell>
+                                {isAnon ? '∞' : channel.multi_key_size}
+                              </TableCell>
+                              <TableCell>
+                                {isPsiphon ? (
+                                  (() => {
+                                    const vgActive =
+                                      channel.vpngate_active_slots ?? 0
+                                    const vgTarget =
+                                      channel.vpngate_target_slots || 24
+                                    const psConnected =
+                                      channel.psiphon_status === 'connected'
+                                    const psError =
+                                      channel.psiphon_status === 'error'
+                                    const hasAnyHealthy =
+                                      vgActive > 0 || psConnected
+                                    let psShortLabel = t('Connecting...')
+                                    if (channel.psiphon_egress_ip) {
+                                      psShortLabel = channel.psiphon_egress_ip
+                                    } else if (psConnected) {
+                                      psShortLabel = t('Connected')
+                                    } else if (
+                                      channel.psiphon_status === 'vpngate_only'
+                                    ) {
+                                      psShortLabel = t('Standby')
+                                    } else if (psError) {
+                                      psShortLabel = t('Unavailable')
+                                    }
+                                    let psBadgeClass =
+                                      'border-amber-500/40 text-amber-600 dark:text-amber-400'
+                                    if (hasAnyHealthy) {
+                                      psBadgeClass =
+                                        'border-emerald-500/40 bg-emerald-500/5 text-emerald-600 dark:text-emerald-400'
+                                    } else if (psError) {
+                                      psBadgeClass =
+                                        'border-destructive/40 text-destructive'
+                                    }
+                                    return (
+                                      <Badge
+                                        variant='outline'
+                                        className={cn(psBadgeClass)}
+                                        title={
+                                          channel.psiphon_error ||
+                                          `VPNGate ${vgActive}/${vgTarget} · Psiphon: ${psShortLabel}`
+                                        }
+                                      >
+                                        <Shield className='mr-1 h-3 w-3 shrink-0' />
+                                        VPNGate {vgActive}/{vgTarget} · Psiphon
+                                        ({psShortLabel})
+                                      </Badge>
+                                    )
+                                  })()
+                                ) : (
+                                  <Badge
+                                    variant={
+                                      channel.assigned_keys === 0
+                                        ? 'secondary'
+                                        : 'outline'
+                                    }
+                                    className={cn(
+                                      isComplete
+                                        ? 'text-emerald-600'
+                                        : undefined
+                                    )}
+                                  >
+                                    {channel.assigned_keys} /{' '}
+                                    {isAnon ? '∞' : channel.multi_key_size}
+                                  </Badge>
+                                )}
+                              </TableCell>
+                              <TableCell>
+                                <div className='flex justify-end gap-1'>
+                                  <TooltipProvider>
+                                    <Tooltip>
+                                      <TooltipTrigger
+                                        render={
+                                          <Button
+                                            size='icon'
+                                            variant='ghost'
+                                            onClick={() => {
+                                              setAssignmentsPage(1)
+                                              setDetailChannelId(channel.id)
+                                            }}
+                                            aria-label={t('Channel detail')}
+                                          >
+                                            <Info className='h-4 w-4' />
+                                          </Button>
+                                        }
+                                      />
+                                      <TooltipContent>
+                                        {t('Channel detail')}
+                                      </TooltipContent>
+                                    </Tooltip>
+
+                                    {/* Anonymous channels (OpenCode, Kilo Code, OHVCloud): Unified VPNGate + Psiphon button */}
+                                    {isAnon && !isPsiphon && !hasProxies && (
+                                      <Tooltip>
+                                        <TooltipTrigger
+                                          render={
+                                            <Button
+                                              size='icon'
+                                              variant='ghost'
+                                              disabled={
+                                                psiphonAssignMutation.isPending &&
+                                                psiphonAssignMutation.variables ===
+                                                  channel.id
+                                              }
+                                              onClick={() =>
+                                                psiphonAssignMutation.mutate(
+                                                  channel.id
+                                                )
+                                              }
+                                              aria-label={t(
+                                                'Enable VPNGate + Psiphon'
+                                              )}
+                                            >
+                                              {psiphonAssignMutation.isPending &&
+                                              psiphonAssignMutation.variables ===
+                                                channel.id ? (
+                                                <Loader2 className='h-4 w-4 animate-spin' />
+                                              ) : (
+                                                <Shield className='h-4 w-4' />
+                                              )}
+                                            </Button>
+                                          }
+                                        />
+                                        <TooltipContent>
+                                          {t(
+                                            'Enable VPNGate + Psiphon (Multi-Tunnel Pool + Failover)'
+                                          )}
+                                        </TooltipContent>
+                                      </Tooltip>
+                                    )}
+
+                                    {/* Unified VPNGate + Psiphon active: Rotate IP button (Manual & Evenly hidden) */}
+                                    {isPsiphon && (
+                                      <Tooltip>
+                                        <TooltipTrigger
+                                          render={
+                                            <Button
+                                              size='icon'
+                                              variant='ghost'
+                                              disabled={
+                                                psiphonRotateMutation.isPending &&
+                                                psiphonRotateMutation.variables ===
+                                                  channel.id
+                                              }
+                                              onClick={() =>
+                                                psiphonRotateMutation.mutate(
+                                                  channel.id
+                                                )
+                                              }
+                                              aria-label={t(
+                                                'Rotate VPNGate + Psiphon IP'
+                                              )}
+                                            >
+                                              {psiphonRotateMutation.isPending &&
+                                              psiphonRotateMutation.variables ===
+                                                channel.id ? (
+                                                <Loader2 className='h-4 w-4 animate-spin' />
+                                              ) : (
+                                                <RefreshCw className='h-4 w-4' />
+                                              )}
+                                            </Button>
+                                          }
+                                        />
+                                        <TooltipContent>
+                                          {t('Rotate VPNGate + Psiphon IP')}
+                                        </TooltipContent>
+                                      </Tooltip>
+                                    )}
+
+                                    {/* Manual & Evenly assign hidden when Psiphon is bound */}
+                                    {!isPsiphon && (
+                                      <>
+                                        <Tooltip>
+                                          <TooltipTrigger
+                                            render={
+                                              <Button
+                                                size='icon'
+                                                variant='ghost'
+                                                disabled={
+                                                  manualAssignMutation.isPending
+                                                }
+                                                onClick={() => {
+                                                  setManualAssignTarget(
+                                                    channel.id
+                                                  )
+                                                }}
+                                                aria-label={t(
+                                                  'Assign manually'
+                                                )}
+                                              >
+                                                <ListChecks className='h-4 w-4' />
+                                              </Button>
+                                            }
+                                          />
+                                          <TooltipContent>
+                                            {t('Assign manually')}
+                                          </TooltipContent>
+                                        </Tooltip>
+                                        <Tooltip>
+                                          <TooltipTrigger
+                                            render={
+                                              <Button
+                                                size='icon'
+                                                variant='ghost'
+                                                disabled={
+                                                  (assignMutation.isPending &&
+                                                    assignMutation.variables ===
+                                                      channel.id) ||
+                                                  enabledCount === 0
+                                                }
+                                                onClick={() =>
+                                                  assignMutation.mutate(
+                                                    channel.id
+                                                  )
+                                                }
+                                                aria-label={t('Assign evenly')}
+                                              >
+                                                {assignMutation.isPending &&
+                                                  assignMutation.variables ===
+                                                    channel.id && (
+                                                    <Loader2 className='h-4 w-4 animate-spin' />
+                                                  )}
+                                                {(!assignMutation.isPending ||
+                                                  assignMutation.variables !==
+                                                    channel.id) &&
+                                                  isComplete && (
+                                                    <CheckCircle2 className='h-4 w-4 text-emerald-600' />
+                                                  )}
+                                                {(!assignMutation.isPending ||
+                                                  assignMutation.variables !==
+                                                    channel.id) &&
+                                                  !isComplete && (
+                                                    <Waypoints className='h-4 w-4' />
+                                                  )}
+                                              </Button>
+                                            }
+                                          />
+                                          <TooltipContent>
+                                            {t('Assign evenly')}
+                                          </TooltipContent>
+                                        </Tooltip>
+                                      </>
+                                    )}
+
+                                    <Tooltip>
+                                      <TooltipTrigger
+                                        render={
+                                          <Button
+                                            size='icon'
+                                            variant='ghost'
+                                            disabled={
+                                              clearMutation.isPending ||
+                                              !canRevert
+                                            }
+                                            onClick={() =>
+                                              setClearTarget(channel)
+                                            }
+                                            aria-label={t(
+                                              'Revert Distribution'
+                                            )}
+                                          >
+                                            <Undo2 className='h-4 w-4' />
+                                          </Button>
+                                        }
+                                      />
+                                      <TooltipContent>
+                                        {t('Revert Distribution')}
+                                      </TooltipContent>
+                                    </Tooltip>
+                                  </TooltipProvider>
+                                </div>
+                              </TableCell>
+                            </TableRow>
+                          )
+                        })}
+                      </TableBody>
+                    </Table>
+                  )
+                })()}
+              </CardContent>
+            </Card>
+          </div>
+        </SectionPageLayout.Content>
+      </SectionPageLayout>
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className='max-w-lg w-[95vw] sm:w-full max-h-[90vh] sm:max-h-[85vh] flex flex-col p-0 overflow-hidden'>
-          <DialogHeader className='p-5 sm:p-6 pb-3 border-b shrink-0'>
+        <DialogContent className='flex max-h-[90vh] w-[95vw] max-w-lg flex-col overflow-hidden p-0 sm:max-h-[85vh] sm:w-full'>
+          <DialogHeader className='shrink-0 border-b p-5 pb-3 sm:p-6'>
             <DialogTitle>
               {form.id !== undefined ? t('Edit proxy') : t('Add proxy')}
             </DialogTitle>
             <DialogDescription>
-              {t('Add an HTTP/HTTPS/SOCKS5/SOCKS5H proxy or a Cloudflare Worker proxy.')}
+              {t(
+                'Add an HTTP/HTTPS/SOCKS5/SOCKS5H proxy or a Cloudflare Worker proxy.'
+              )}
             </DialogDescription>
           </DialogHeader>
 
-          <div className='flex-1 overflow-y-auto px-5 sm:px-6 py-4 space-y-4'>
+          <div className='flex-1 space-y-4 overflow-y-auto px-5 py-4 sm:px-6'>
             {form.id === undefined && (
-              <Tabs value={proxyTab} onValueChange={(v) => setProxyTab(v as any)} className='w-full'>
-                <TabsList className='grid grid-cols-3 w-full'>
-                  <TabsTrigger value='line' className='text-xs'>{t('Proxy URL')}</TabsTrigger>
-                  <TabsTrigger value='cloudflare' className='text-xs'>{t('Cloudflare Worker')}</TabsTrigger>
-                  <TabsTrigger value='bulk' className='text-xs'>{t('Bulk Import')}</TabsTrigger>
+              <Tabs
+                value={proxyTab}
+                onValueChange={(v) =>
+                  setProxyTab(v as 'line' | 'cloudflare' | 'bulk')
+                }
+                className='w-full'
+              >
+                <TabsList className='grid w-full grid-cols-3'>
+                  <TabsTrigger value='line' className='text-xs'>
+                    {t('Proxy URL')}
+                  </TabsTrigger>
+                  <TabsTrigger value='cloudflare' className='text-xs'>
+                    {t('Cloudflare Worker')}
+                  </TabsTrigger>
+                  <TabsTrigger value='bulk' className='text-xs'>
+                    {t('Bulk Import')}
+                  </TabsTrigger>
                 </TabsList>
 
                 <TabsContent value='line' className='mt-3'>
@@ -1422,7 +1660,9 @@ export function ProxyPool() {
                       <Input
                         id='proxy-name'
                         value={form.name}
-                        onChange={(event) => setForm({ ...form, name: event.target.value })}
+                        onChange={(event) =>
+                          setForm({ ...form, name: event.target.value })
+                        }
                         placeholder={t('Residential DE 01')}
                         autoComplete='off'
                       />
@@ -1432,7 +1672,9 @@ export function ProxyPool() {
                       <Input
                         id='proxy-url'
                         value={form.url}
-                        onChange={(event) => setForm({ ...form, url: event.target.value })}
+                        onChange={(event) =>
+                          setForm({ ...form, url: event.target.value })
+                        }
                         placeholder='http://user:password@host:port, [ipv6]:port, socks5:// or socks5h://...'
                         autoComplete='off'
                         spellCheck={false}
@@ -1440,58 +1682,82 @@ export function ProxyPool() {
                     </div>
                     <div className='flex items-center justify-between rounded-lg border p-3'>
                       <div>
-                        <Label htmlFor='proxy-enabled' className='cursor-pointer text-xs font-medium'>
+                        <Label
+                          htmlFor='proxy-enabled'
+                          className='cursor-pointer text-xs font-medium'
+                        >
                           {t('Enabled')}
                         </Label>
                         <p className='text-muted-foreground text-[11px]'>
-                          {t('Disabled proxies keep their URLs but receive no keys.')}
+                          {t(
+                            'Disabled proxies keep their URLs but receive no keys.'
+                          )}
                         </p>
                       </div>
                       <Switch
                         id='proxy-enabled'
                         checked={form.enabled}
-                        onCheckedChange={(checked) => setForm({ ...form, enabled: checked })}
+                        onCheckedChange={(checked) =>
+                          setForm({ ...form, enabled: checked })
+                        }
                       />
                     </div>
                   </div>
                 </TabsContent>
 
                 <TabsContent value='cloudflare' className='mt-3 space-y-4'>
-                  <div className='flex items-start gap-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-amber-700 dark:text-amber-400 text-xs'>
-                    <AlertTriangle className='size-4 shrink-0 mt-0.5' />
+                  <div className='flex items-start gap-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-700 dark:text-amber-400'>
+                    <AlertTriangle className='mt-0.5 size-4 shrink-0' />
                     <p className='leading-relaxed'>
-                      {t('Cloudflare worker proxies may have high latency and IP instability, not recommended for high performance requirements.')}
+                      {t(
+                        'Cloudflare worker proxies may have high latency and IP instability, not recommended for high performance requirements.'
+                      )}
                     </p>
                   </div>
 
-                  <div className='rounded-xl border p-3 bg-muted/20 space-y-2'>
+                  <div className='bg-muted/20 space-y-2 rounded-xl border p-3'>
                     <div className='flex items-center justify-between'>
-                      <div className='text-xs font-semibold'>{t('1. Worker Script')}</div>
-                      <Button size='sm' variant='outline' type='button' onClick={() => void copyWorkerScript()}>
+                      <div className='text-xs font-semibold'>
+                        {t('1. Worker Script')}
+                      </div>
+                      <Button
+                        size='sm'
+                        variant='outline'
+                        type='button'
+                        onClick={() => void copyWorkerScript()}
+                      >
                         <Copy className='me-1.5 h-3.5 w-3.5' />
                         {t('Copy Script')}
                       </Button>
                     </div>
-                    <p className='text-xs text-muted-foreground'>
-                      {t('You can create a new Worker in the Cloudflare dashboard and paste this script to deploy it.')}
+                    <p className='text-muted-foreground text-xs'>
+                      {t(
+                        'You can create a new Worker in the Cloudflare dashboard and paste this script to deploy it.'
+                      )}
                     </p>
                   </div>
 
-                  <div className='rounded-xl border p-3 space-y-3'>
-                    <div className='text-xs font-semibold'>{t('2. One-Click Auto Deploy')}</div>
+                  <div className='space-y-3 rounded-xl border p-3'>
+                    <div className='text-xs font-semibold'>
+                      {t('2. One-Click Auto Deploy')}
+                    </div>
                     <div className='space-y-2'>
-                      <Label className='text-xs'>{t('Cloudflare Account ID')}</Label>
+                      <Label className='text-xs'>
+                        {t('Cloudflare Account ID')}
+                      </Label>
                       <Input
-                        className='text-xs font-mono'
+                        className='font-mono text-xs'
                         value={cfAccountId}
                         onChange={(e) => setCfAccountId(e.target.value)}
                         placeholder='e.g. 1a2b3c4d5e...'
                       />
                     </div>
                     <div className='space-y-2'>
-                      <Label className='text-xs'>{t('Cloudflare API Token')}</Label>
+                      <Label className='text-xs'>
+                        {t('Cloudflare API Token')}
+                      </Label>
                       <Input
-                        className='text-xs font-mono'
+                        className='font-mono text-xs'
                         type='password'
                         value={cfApiToken}
                         onChange={(e) => setCfApiToken(e.target.value)}
@@ -1528,35 +1794,53 @@ export function ProxyPool() {
                   </div>
 
                   <div className='space-y-2'>
-                    <Label className='text-xs'>{t('Or Enter Existing Worker URL')}</Label>
+                    <Label className='text-xs'>
+                      {t('Or Enter Existing Worker URL')}
+                    </Label>
                     <Input
-                      className='text-xs font-mono'
+                      className='font-mono text-xs'
                       value={form.url}
-                      onChange={(e) => setForm({ ...form, url: e.target.value, name: form.name || 'Cloudflare Worker' })}
+                      onChange={(e) =>
+                        setForm({
+                          ...form,
+                          url: e.target.value,
+                          name: form.name || 'Cloudflare Worker',
+                        })
+                      }
                       placeholder='https://my-proxy.workers.dev'
                     />
                   </div>
 
                   <div className='flex items-center justify-between rounded-lg border p-3'>
                     <div>
-                      <Label htmlFor='cf-proxy-enabled' className='cursor-pointer text-xs font-medium'>
+                      <Label
+                        htmlFor='cf-proxy-enabled'
+                        className='cursor-pointer text-xs font-medium'
+                      >
                         {t('Enabled')}
                       </Label>
                       <p className='text-muted-foreground text-[11px]'>
-                        {t('Disabled proxies keep their URLs but receive no keys.')}
+                        {t(
+                          'Disabled proxies keep their URLs but receive no keys.'
+                        )}
                       </p>
                     </div>
                     <Switch
                       id='cf-proxy-enabled'
                       checked={form.enabled}
-                      onCheckedChange={(checked) => setForm({ ...form, enabled: checked })}
+                      onCheckedChange={(checked) =>
+                        setForm({ ...form, enabled: checked })
+                      }
                     />
                   </div>
                 </TabsContent>
 
                 <TabsContent value='bulk' className='mt-3 space-y-4'>
                   <div className='space-y-2'>
-                    <Label htmlFor='bulk-base-name' className='text-xs font-medium'>
+                    <Label
+                      htmlFor='bulk-base-name'
+                      className='text-xs font-medium'
+                    >
                       {t('Base Name')}
                     </Label>
                     <Input
@@ -1570,10 +1854,13 @@ export function ProxyPool() {
 
                   <div className='space-y-2'>
                     <div className='flex items-center justify-between'>
-                      <Label htmlFor='bulk-text' className='text-xs font-medium'>
+                      <Label
+                        htmlFor='bulk-text'
+                        className='text-xs font-medium'
+                      >
                         {t('Proxies (One per line)')}
                       </Label>
-                      <label className='cursor-pointer text-xs text-primary hover:underline flex items-center gap-1'>
+                      <label className='text-primary flex cursor-pointer items-center gap-1 text-xs hover:underline'>
                         <Upload className='size-3.5' />
                         <span>{t('Upload .txt file')}</span>
                         <input
@@ -1584,14 +1871,14 @@ export function ProxyPool() {
                             const file = e.target.files?.[0]
                             if (file) {
                               const reader = new FileReader()
-                              reader.onload = () => {
+                              reader.addEventListener('load', () => {
                                 if (typeof reader.result === 'string') {
                                   const parsed = parseBulkLines(reader.result)
                                   setBulkFileLines(parsed)
                                   setBulkFileName(file.name)
                                   setBulkText('')
                                 }
-                              }
+                              })
                               reader.readAsText(file)
                             }
                             // allow picking the same file again after removing it
@@ -1601,18 +1888,22 @@ export function ProxyPool() {
                       </label>
                     </div>
                     {bulkFileLines !== null ? (
-                      <div className='rounded-md border border-border bg-muted/40 p-3 space-y-2'>
+                      <div className='border-border bg-muted/40 space-y-2 rounded-md border p-3'>
                         <div className='flex items-center gap-2'>
-                          <FileText className='size-4 shrink-0 text-muted-foreground' />
+                          <FileText className='text-muted-foreground size-4 shrink-0' />
                           <div className='min-w-0 flex-1'>
-                            <p className='truncate text-xs font-medium'>{bulkFileName ?? t('Pasted text')}</p>
-                            <p className='text-[11px] text-muted-foreground'>
-                              {t('{{count}} proxies ready to import', { count: bulkFileLines.length })}
+                            <p className='truncate text-xs font-medium'>
+                              {bulkFileName ?? t('Pasted text')}
+                            </p>
+                            <p className='text-muted-foreground text-[11px]'>
+                              {t('{{count}} proxies ready to import', {
+                                count: bulkFileLines.length,
+                              })}
                             </p>
                           </div>
                           <button
                             type='button'
-                            className='rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground'
+                            className='text-muted-foreground hover:bg-muted hover:text-foreground rounded p-1'
                             onClick={() => {
                               setBulkFileLines(null)
                               setBulkFileName(null)
@@ -1622,9 +1913,11 @@ export function ProxyPool() {
                             <X className='size-4' />
                           </button>
                         </div>
-                        <pre className='max-h-28 overflow-auto rounded bg-background/60 p-2 font-mono text-[10px] leading-4 text-muted-foreground'>
+                        <pre className='bg-background/60 text-muted-foreground max-h-28 overflow-auto rounded p-2 font-mono text-[10px] leading-4'>
                           {bulkFileLines.slice(0, 6).join('\n')}
-                          {bulkFileLines.length > 6 ? `\n… +${bulkFileLines.length - 6}` : ''}
+                          {bulkFileLines.length > 6
+                            ? `\n… +${bulkFileLines.length - 6}`
+                            : ''}
                         </pre>
                       </div>
                     ) : (
@@ -1644,23 +1937,30 @@ export function ProxyPool() {
                           }
                           setBulkText(value)
                         }}
-                        placeholder="socks5://1.2.3.4:1080, socks5h://user:pass@1.2.3.4:1080, socks4://user:pass@1.2.3.4:1080, 1.2.3.4:8080:user:pass, http://1.2.3.4:8080 (one per line)"
+                        placeholder='socks5://1.2.3.4:1080, socks5h://user:pass@1.2.3.4:1080, socks4://user:pass@1.2.3.4:1080, 1.2.3.4:8080:user:pass, http://1.2.3.4:8080 (one per line)'
                         rows={5}
                         className='font-mono text-xs'
                       />
                     )}
-                    <p className='text-[11px] text-muted-foreground'>
-                      {t('Supports socks5, socks5h, socks4, http, https, host:port:user:pass or host:port formats.')}
+                    <p className='text-muted-foreground text-[11px]'>
+                      {t(
+                        'Supports socks5, socks5h, socks4, http, https, host:port:user:pass or host:port formats.'
+                      )}
                     </p>
                   </div>
 
                   <div className='flex items-center justify-between rounded-lg border p-3'>
                     <div>
-                      <Label htmlFor='bulk-enabled' className='cursor-pointer text-xs font-medium'>
+                      <Label
+                        htmlFor='bulk-enabled'
+                        className='cursor-pointer text-xs font-medium'
+                      >
                         {t('Enabled')}
                       </Label>
                       <p className='text-muted-foreground text-[11px]'>
-                        {t('Disabled proxies keep their URLs but receive no keys.')}
+                        {t(
+                          'Disabled proxies keep their URLs but receive no keys.'
+                        )}
                       </p>
                     </div>
                     <Switch
@@ -1675,7 +1975,9 @@ export function ProxyPool() {
                     className='w-full'
                     disabled={
                       isBulkSaving ||
-                      (bulkFileLines !== null ? bulkFileLines.length === 0 : !bulkText.trim())
+                      (bulkFileLines !== null
+                        ? bulkFileLines.length === 0
+                        : !bulkText.trim())
                     }
                     onClick={() => void handleBulkSave()}
                   >
@@ -1707,7 +2009,9 @@ export function ProxyPool() {
                   <Input
                     id='proxy-name'
                     value={form.name}
-                    onChange={(event) => setForm({ ...form, name: event.target.value })}
+                    onChange={(event) =>
+                      setForm({ ...form, name: event.target.value })
+                    }
                     placeholder={t('Residential DE 01')}
                     autoComplete='off'
                   />
@@ -1717,7 +2021,9 @@ export function ProxyPool() {
                   <Input
                     id='proxy-url'
                     value={form.url}
-                    onChange={(event) => setForm({ ...form, url: event.target.value })}
+                    onChange={(event) =>
+                      setForm({ ...form, url: event.target.value })
+                    }
                     placeholder='http://user:password@host:port, [ipv6]:port, socks5:// or socks5h://...'
                     autoComplete='off'
                     spellCheck={false}
@@ -1725,24 +2031,31 @@ export function ProxyPool() {
                 </div>
                 <div className='flex items-center justify-between rounded-lg border p-3'>
                   <div>
-                    <Label htmlFor='proxy-enabled' className='cursor-pointer text-xs font-medium'>
+                    <Label
+                      htmlFor='proxy-enabled'
+                      className='cursor-pointer text-xs font-medium'
+                    >
                       {t('Enabled')}
                     </Label>
                     <p className='text-muted-foreground text-[11px]'>
-                      {t('Disabled proxies keep their URLs but receive no keys.')}
+                      {t(
+                        'Disabled proxies keep their URLs but receive no keys.'
+                      )}
                     </p>
                   </div>
                   <Switch
                     id='proxy-enabled'
                     checked={form.enabled}
-                    onCheckedChange={(checked) => setForm({ ...form, enabled: checked })}
+                    onCheckedChange={(checked) =>
+                      setForm({ ...form, enabled: checked })
+                    }
                   />
                 </div>
               </div>
             )}
           </div>
 
-          <DialogFooter className='px-6 py-4 border-t bg-muted/20 flex flex-row items-center justify-end gap-3 shrink-0'>
+          <DialogFooter className='bg-muted/20 flex shrink-0 flex-row items-center justify-end gap-3 border-t px-6 py-4'>
             <Button variant='ghost' onClick={() => setDialogOpen(false)}>
               {t('Cancel')}
             </Button>
@@ -1757,7 +2070,11 @@ export function ProxyPool() {
                   } else if (cfAccountId.trim() && cfApiToken.trim()) {
                     void handleDeployWorker()
                   } else {
-                    toast.error(t('Please enter a Worker URL or provide Cloudflare credentials to deploy'))
+                    toast.error(
+                      t(
+                        'Please enter a Worker URL or provide Cloudflare credentials to deploy'
+                      )
+                    )
                   }
                 } else if (proxyTab === 'bulk') {
                   void handleBulkSave()
@@ -1818,22 +2135,19 @@ export function ProxyPool() {
           if (!open) setDetailTarget(null)
         }}
       >
-        <DialogContent className='max-w-6xl w-[95vw] max-h-[90vh] overflow-y-auto'>
+        <DialogContent className='max-h-[90vh] w-[95vw] max-w-6xl overflow-y-auto'>
           <DialogHeader>
             <DialogTitle className='flex items-center gap-2'>
               <span>{detailTarget?.name || t('Proxy Details')}</span>
               {detailQuery.data?.assigned_keys !== undefined &&
                 detailQuery.data.assigned_keys > 0 && (
-                  <Badge
-                    variant='outline'
-                    className='font-medium text-xs'
-                  >
+                  <Badge variant='outline' className='text-xs font-medium'>
                     {detailQuery.data.assigned_keys} / {t('Assigned')}
                   </Badge>
                 )}
             </DialogTitle>
             <DialogDescription
-              className='font-mono text-xs truncate'
+              className='truncate font-mono text-xs'
               title={detailTarget?.url}
             >
               {detailTarget?.url}
@@ -1843,7 +2157,7 @@ export function ProxyPool() {
           {(() => {
             if (detailQuery.isLoading) {
               return (
-                <div className='flex h-32 items-center justify-center text-muted-foreground text-sm'>
+                <div className='text-muted-foreground flex h-32 items-center justify-center text-sm'>
                   <Loader2 className='mr-2 h-4 w-4 animate-spin' />
                   {t('Loading details...')}
                 </div>
@@ -1861,175 +2175,224 @@ export function ProxyPool() {
                 latencyLabel = t('Medium')
               }
               return (
-            <div className='flex flex-col gap-4 py-2'>
-              {/* Stat Cards */}
-              <div className='grid grid-cols-2 sm:grid-cols-4 gap-3'>
-                <div className='rounded-lg border bg-muted/20 p-3'>
-                  <div className='text-muted-foreground text-xs font-medium'>
-                    {t('Latency / Speed')}
-                  </div>
-                  <div className='mt-1 text-base font-bold font-mono flex items-center gap-1.5'>
-                    <span>{detailQuery.data.proxy.latency_ms ? `${detailQuery.data.proxy.latency_ms} ms` : '-'}</span>
-                    {latency > 0 ? (
-                      <Badge variant='outline' className={cn('text-[10px] px-1 py-0', latencyBadgeClass)}>
-                        {latencyLabel}
-                      </Badge>
-                    ) : null}
-                  </div>
-                </div>
-                <div className='rounded-lg border bg-muted/20 p-3'>
-                  <div className='text-muted-foreground text-xs font-medium'>
-                    {t('Egress IP & Location')}
-                  </div>
-                  <div className='mt-1 text-sm font-semibold font-mono truncate flex items-center gap-1.5'>
-                    {detailQuery.data.proxy.country_code ? (
-                      <img
-                        src={`https://flagcdn.com/20x15/${detailQuery.data.proxy.country_code.toLowerCase()}.png`}
-                        alt={detailQuery.data.proxy.country_code}
-                        className='inline-block h-3.5 w-auto rounded-xs shadow-xs shrink-0'
-                      />
-                    ) : null}
-                    <span title={detailQuery.data.proxy.egress_ip}>{detailQuery.data.proxy.egress_ip || '-'}</span>
-                  </div>
-                  {(detailQuery.data.proxy.country_name || detailQuery.data.proxy.city || detailQuery.data.proxy.isp) && (
-                    <div
-                      className='text-[11px] text-muted-foreground truncate mt-0.5'
-                      title={(() => {
-                        let location = ''
-                        if (detailQuery.data.proxy.city) location += `${detailQuery.data.proxy.city}, `
-                        location += detailQuery.data.proxy.country_name || ''
-                        if (detailQuery.data.proxy.isp) location += ` (${detailQuery.data.proxy.isp})`
-                        return location.trim()
-                      })()}
-                    >
-                      {[detailQuery.data.proxy.city, detailQuery.data.proxy.country_name, detailQuery.data.proxy.isp].filter(Boolean).join(' · ')}
+                <div className='flex flex-col gap-4 py-2'>
+                  {/* Stat Cards */}
+                  <div className='grid grid-cols-2 gap-3 sm:grid-cols-4'>
+                    <div className='bg-muted/20 rounded-lg border p-3'>
+                      <div className='text-muted-foreground text-xs font-medium'>
+                        {t('Latency / Speed')}
+                      </div>
+                      <div className='mt-1 flex items-center gap-1.5 font-mono text-base font-bold'>
+                        <span>
+                          {detailQuery.data.proxy.latency_ms
+                            ? `${detailQuery.data.proxy.latency_ms} ms`
+                            : '-'}
+                        </span>
+                        {latency > 0 ? (
+                          <Badge
+                            variant='outline'
+                            className={cn(
+                              'text-[10px] px-1 py-0',
+                              latencyBadgeClass
+                            )}
+                          >
+                            {latencyLabel}
+                          </Badge>
+                        ) : null}
+                      </div>
                     </div>
-                  )}
-                </div>
-                <div className='rounded-lg border bg-muted/20 p-3'>
-                  <div className='text-muted-foreground text-xs font-medium'>
-                    {t('Protocol / Type')}
-                  </div>
-                  <div className='mt-1 text-sm font-semibold'>
-                    <Badge variant='outline' className='text-xs uppercase font-mono'>
-                      {getProxyProtocol(detailQuery.data.proxy)}
-                    </Badge>
-                  </div>
-                </div>
-                <div className='rounded-lg border bg-muted/20 p-3'>
-                  <div className='text-muted-foreground text-xs font-medium'>
-                    {t('Status & Keys')}
-                  </div>
-                  <div className='mt-1 flex items-center justify-between'>
-                    <div className='text-base font-bold font-mono'>
-                      {detailQuery.data.assigned_keys} {t('Keys')}
+                    <div className='bg-muted/20 rounded-lg border p-3'>
+                      <div className='text-muted-foreground text-xs font-medium'>
+                        {t('Egress IP & Location')}
+                      </div>
+                      <div className='mt-1 flex items-center gap-1.5 truncate font-mono text-sm font-semibold'>
+                        {detailQuery.data.proxy.country_code ? (
+                          <img
+                            src={`https://flagcdn.com/20x15/${detailQuery.data.proxy.country_code.toLowerCase()}.png`}
+                            alt={detailQuery.data.proxy.country_code}
+                            className='inline-block h-3.5 w-auto shrink-0 rounded-xs shadow-xs'
+                          />
+                        ) : null}
+                        <span title={detailQuery.data.proxy.egress_ip}>
+                          {detailQuery.data.proxy.egress_ip || '-'}
+                        </span>
+                      </div>
+                      {(detailQuery.data.proxy.country_name ||
+                        detailQuery.data.proxy.city ||
+                        detailQuery.data.proxy.isp) && (
+                        <div
+                          className='text-muted-foreground mt-0.5 truncate text-[11px]'
+                          title={(() => {
+                            let location = ''
+                            if (detailQuery.data.proxy.city) {
+                              location += `${detailQuery.data.proxy.city}, `
+                            }
+                            location +=
+                              detailQuery.data.proxy.country_name || ''
+                            if (detailQuery.data.proxy.isp) {
+                              location += ` (${detailQuery.data.proxy.isp})`
+                            }
+                            return location.trim()
+                          })()}
+                        >
+                          {[
+                            detailQuery.data.proxy.city,
+                            detailQuery.data.proxy.country_name,
+                            detailQuery.data.proxy.isp,
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </div>
+                      )}
                     </div>
-                    {detailQuery.data.proxy.enabled ? (
-                      <span className='text-xs font-semibold text-emerald-600 dark:text-emerald-400'>{t('Enabled')}</span>
+                    <div className='bg-muted/20 rounded-lg border p-3'>
+                      <div className='text-muted-foreground text-xs font-medium'>
+                        {t('Protocol / Type')}
+                      </div>
+                      <div className='mt-1 text-sm font-semibold'>
+                        <Badge
+                          variant='outline'
+                          className='font-mono text-xs uppercase'
+                        >
+                          {getProxyProtocol(detailQuery.data.proxy)}
+                        </Badge>
+                      </div>
+                    </div>
+                    <div className='bg-muted/20 rounded-lg border p-3'>
+                      <div className='text-muted-foreground text-xs font-medium'>
+                        {t('Status & Keys')}
+                      </div>
+                      <div className='mt-1 flex items-center justify-between'>
+                        <div className='font-mono text-base font-bold'>
+                          {detailQuery.data.assigned_keys} {t('Keys')}
+                        </div>
+                        {detailQuery.data.proxy.enabled ? (
+                          <span className='text-xs font-semibold text-emerald-600 dark:text-emerald-400'>
+                            {t('Enabled')}
+                          </span>
+                        ) : (
+                          <span className='text-destructive text-xs font-semibold'>
+                            {t('Disabled')}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* 30 Day Usage Chart */}
+                  <div className='rounded-lg border p-4'>
+                    <div className='text-muted-foreground mb-3 text-xs font-semibold tracking-wider uppercase'>
+                      {t('Last 30 Days Data Transfer (MB)')}
+                    </div>
+                    <div className='h-44 w-full'>
+                      <ResponsiveContainer width='100%' height='100%'>
+                        <AreaChart
+                          data={detailQuery.data.usage_history}
+                          margin={{ top: 5, right: 10, left: -20, bottom: 0 }}
+                        >
+                          <CartesianGrid
+                            strokeDasharray='3 3'
+                            className='stroke-muted'
+                          />
+                          <XAxis
+                            dataKey='date'
+                            tick={{ fontSize: 10 }}
+                            tickLine={false}
+                          />
+                          <YAxis
+                            tick={{ fontSize: 10 }}
+                            unit='M'
+                            tickLine={false}
+                          />
+                          <ChartTooltip
+                            formatter={(val: unknown) => [
+                              `${Number(val).toFixed(2)} MB`,
+                              t('Usage'),
+                            ]}
+                          />
+                          <Area
+                            type='monotone'
+                            dataKey='mb'
+                            stroke='#3b82f6'
+                            fill='#3b82f6'
+                            fillOpacity={0.2}
+                          />
+                        </AreaChart>
+                      </ResponsiveContainer>
+                    </div>
+                  </div>
+
+                  {/* Assigned Keys Table */}
+                  <div className='rounded-lg border p-4'>
+                    <div className='mb-2 flex items-center justify-between'>
+                      <div className='text-muted-foreground text-xs font-semibold tracking-wider uppercase'>
+                        {t('Assigned Channels and Keys')}
+                      </div>
+                      {detailQuery.data.assigned_keys > 0 && (
+                        <Button
+                          size='sm'
+                          variant='outline'
+                          className='text-destructive border-destructive/30 hover:bg-destructive/10 h-7 text-xs'
+                          disabled={unassignMutation.isPending}
+                          onClick={() => {
+                            if (detailTarget) {
+                              unassignMutation.mutate(detailTarget.id)
+                            }
+                          }}
+                        >
+                          {unassignMutation.isPending ? (
+                            <Loader2 className='mr-1.5 h-3 w-3 animate-spin' />
+                          ) : (
+                            <Trash2 className='mr-1.5 h-3 w-3' />
+                          )}
+                          {t('Unassign')}
+                        </Button>
+                      )}
+                    </div>
+                    {detailQuery.data.assignments.length === 0 ? (
+                      <p className='text-muted-foreground py-3 text-center text-xs'>
+                        {t(
+                          'This proxy is not currently assigned to any channel key.'
+                        )}
+                      </p>
                     ) : (
-                      <span className='text-xs font-semibold text-destructive'>{t('Disabled')}</span>
+                      <div className='max-h-48 overflow-y-auto'>
+                        <Table>
+                          <TableHeader>
+                            <TableRow>
+                              <TableHead className='text-xs'>
+                                {t('Channel Name')}
+                              </TableHead>
+                              <TableHead className='text-xs'>
+                                {t('Channel ID')}
+                              </TableHead>
+                              <TableHead className='text-xs'>
+                                {t('Key Index')}
+                              </TableHead>
+                            </TableRow>
+                          </TableHeader>
+                          <TableBody>
+                            {detailQuery.data.assignments.map((item) => (
+                              <TableRow
+                                key={`${item.channel_id}-${item.key_index}`}
+                              >
+                                <TableCell className='text-xs font-medium'>
+                                  {item.channel_name || `#${item.channel_id}`}
+                                </TableCell>
+                                <TableCell className='text-muted-foreground font-mono text-xs'>
+                                  #{item.channel_id}
+                                </TableCell>
+                                <TableCell className='font-mono text-xs'>
+                                  {t('Key')} #{item.key_index + 1}
+                                </TableCell>
+                              </TableRow>
+                            ))}
+                          </TableBody>
+                        </Table>
+                      </div>
                     )}
                   </div>
                 </div>
-              </div>
-
-              {/* 30 Day Usage Chart */}
-              <div className='rounded-lg border p-4'>
-                <div className='text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-3'>
-                  {t('Last 30 Days Data Transfer (MB)')}
-                </div>
-                <div className='h-44 w-full'>
-                  <ResponsiveContainer width='100%' height='100%'>
-                    <AreaChart
-                      data={detailQuery.data.usage_history}
-                      margin={{ top: 5, right: 10, left: -20, bottom: 0 }}
-                    >
-                      <CartesianGrid strokeDasharray='3 3' className='stroke-muted' />
-                      <XAxis dataKey='date' tick={{ fontSize: 10 }} tickLine={false} />
-                      <YAxis tick={{ fontSize: 10 }} unit='M' tickLine={false} />
-                      <ChartTooltip
-                        formatter={(val: any) => [
-                          `${Number(val).toFixed(2)} MB`,
-                          t('Usage'),
-                        ]}
-                      />
-                      <Area
-                        type='monotone'
-                        dataKey='mb'
-                        stroke='#3b82f6'
-                        fill='#3b82f6'
-                        fillOpacity={0.2}
-                      />
-                    </AreaChart>
-                  </ResponsiveContainer>
-                </div>
-              </div>
-
-              {/* Assigned Keys Table */}
-              <div className='rounded-lg border p-4'>
-                <div className='flex items-center justify-between mb-2'>
-                  <div className='text-xs font-semibold uppercase tracking-wider text-muted-foreground'>
-                    {t('Assigned Channels and Keys')}
-                  </div>
-                  {detailQuery.data.assigned_keys > 0 && (
-                    <Button
-                      size='sm'
-                      variant='outline'
-                      className='text-destructive border-destructive/30 hover:bg-destructive/10 h-7 text-xs'
-                      disabled={unassignMutation.isPending}
-                      onClick={() => {
-                        if (detailTarget) {
-                          unassignMutation.mutate(detailTarget.id)
-                        }
-                      }}
-                    >
-                      {unassignMutation.isPending ? (
-                        <Loader2 className='mr-1.5 h-3 w-3 animate-spin' />
-                      ) : (
-                        <Trash2 className='mr-1.5 h-3 w-3' />
-                      )}
-                      {t('Unassign')}
-                    </Button>
-                  )}
-                </div>
-                {detailQuery.data.assignments.length === 0 ? (
-                  <p className='text-muted-foreground text-xs py-3 text-center'>
-                    {t('This proxy is not currently assigned to any channel key.')}
-                  </p>
-                ) : (
-                  <div className='max-h-48 overflow-y-auto'>
-                    <Table>
-                      <TableHeader>
-                        <TableRow>
-                          <TableHead className='text-xs'>{t('Channel Name')}</TableHead>
-                          <TableHead className='text-xs'>{t('Channel ID')}</TableHead>
-                          <TableHead className='text-xs'>
-                            {t('Key Index')}
-                          </TableHead>
-                        </TableRow>
-                      </TableHeader>
-                      <TableBody>
-                        {detailQuery.data.assignments.map((item) => (
-                          <TableRow
-                            key={`${item.channel_id}-${item.key_index}`}
-                          >
-                            <TableCell className='text-xs font-medium'>
-                              {item.channel_name || `#${item.channel_id}`}
-                            </TableCell>
-                            <TableCell className='text-xs font-mono text-muted-foreground'>
-                              #{item.channel_id}
-                            </TableCell>
-                            <TableCell className='text-xs font-mono'>
-                              {t('Key')} #{item.key_index + 1}
-                            </TableCell>
-                          </TableRow>
-                        ))}
-                      </TableBody>
-                    </Table>
-                  </div>
-                )}
-              </div>
-            </div>
               )
             }
             return null
@@ -2045,72 +2408,72 @@ export function ProxyPool() {
 
       {/* Bulk Operations Toolbar */}
       {selectedProxyIds.length > 0 && (
-        <div className='fixed inset-x-3 bottom-3 z-50 mx-auto max-w-2xl rounded-2xl border bg-background/95 p-2 shadow-xl backdrop-blur sm:bottom-6'>
-          <div className='flex items-center gap-2 overflow-x-auto whitespace-nowrap [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden'>
-          <span className='shrink-0 px-1.5 text-xs font-medium'>
-            {t('{{count}} proxies selected', { count: selectedProxyIds.length })}
-          </span>
-          <Button
-            size='sm'
-            variant='outline'
-            className='h-8 shrink-0 text-xs'
-            disabled={isBatchTesting}
-            onClick={handleBatchTest}
-          >
-            {isBatchTesting ? (
-              <Loader2 className='mr-1.5 h-3.5 w-3.5 animate-spin' />
-            ) : (
-              <Gauge className='mr-1.5 h-3.5 w-3.5' />
-            )}
-            {t('Batch Test')}
-          </Button>
-          <Button
-            size='sm'
-            variant='outline'
-            className='h-8 shrink-0 text-xs'
-            disabled={testAndDeleteMutation.isPending}
-            onClick={() =>
-              testAndDeleteMutation.mutate(selectedProxyIds)
-            }
-          >
-            {testAndDeleteMutation.isPending ? (
-              <Loader2 className='mr-1.5 h-3.5 w-3.5 animate-spin' />
-            ) : (
-              <CircleX className='mr-1.5 h-3.5 w-3.5' />
-            )}
-            {t('Test & Delete broken')}
-          </Button>
-          <Button
-            size='sm'
-            variant='outline'
-            className='h-8 shrink-0 text-xs'
-            disabled={isBatchRenaming}
-            onClick={() => {
-              setBatchNameValue('')
-              setBatchNameDialogOpen(true)
-            }}
-          >
-            <Pencil className='mr-1.5 h-3.5 w-3.5' />
-            {t('Batch Rename')}
-          </Button>
-          <Button
-            size='sm'
-            variant='destructive'
-            className='h-8 shrink-0 text-xs'
-            disabled={isBatchDeleting}
-            onClick={() => setBatchDeleteDialogOpen(true)}
-          >
-            <Trash2 className='mr-1.5 h-3.5 w-3.5' />
-            {t('Batch Delete')}
-          </Button>
-          <Button
-            size='sm'
-            variant='ghost'
-            className='h-8 shrink-0 text-xs'
-            onClick={() => setSelectedProxyIds([])}
-          >
-            {t('Clear')}
-          </Button>
+        <div className='bg-background/95 fixed inset-x-3 bottom-3 z-50 mx-auto max-w-2xl rounded-2xl border p-2 shadow-xl backdrop-blur sm:bottom-6'>
+          <div className='flex [scrollbar-width:none] items-center gap-2 overflow-x-auto whitespace-nowrap [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden'>
+            <span className='shrink-0 px-1.5 text-xs font-medium'>
+              {t('{{count}} proxies selected', {
+                count: selectedProxyIds.length,
+              })}
+            </span>
+            <Button
+              size='sm'
+              variant='outline'
+              className='h-8 shrink-0 text-xs'
+              disabled={isBatchTesting}
+              onClick={handleBatchTest}
+            >
+              {isBatchTesting ? (
+                <Loader2 className='mr-1.5 h-3.5 w-3.5 animate-spin' />
+              ) : (
+                <Gauge className='mr-1.5 h-3.5 w-3.5' />
+              )}
+              {t('Batch Test')}
+            </Button>
+            <Button
+              size='sm'
+              variant='outline'
+              className='h-8 shrink-0 text-xs'
+              disabled={testAndDeleteMutation.isPending}
+              onClick={() => testAndDeleteMutation.mutate(selectedProxyIds)}
+            >
+              {testAndDeleteMutation.isPending ? (
+                <Loader2 className='mr-1.5 h-3.5 w-3.5 animate-spin' />
+              ) : (
+                <CircleX className='mr-1.5 h-3.5 w-3.5' />
+              )}
+              {t('Test & Delete broken')}
+            </Button>
+            <Button
+              size='sm'
+              variant='outline'
+              className='h-8 shrink-0 text-xs'
+              disabled={isBatchRenaming}
+              onClick={() => {
+                setBatchNameValue('')
+                setBatchNameDialogOpen(true)
+              }}
+            >
+              <Pencil className='mr-1.5 h-3.5 w-3.5' />
+              {t('Batch Rename')}
+            </Button>
+            <Button
+              size='sm'
+              variant='destructive'
+              className='h-8 shrink-0 text-xs'
+              disabled={isBatchDeleting}
+              onClick={() => setBatchDeleteDialogOpen(true)}
+            >
+              <Trash2 className='mr-1.5 h-3.5 w-3.5' />
+              {t('Batch Delete')}
+            </Button>
+            <Button
+              size='sm'
+              variant='ghost'
+              className='h-8 shrink-0 text-xs'
+              onClick={() => setSelectedProxyIds([])}
+            >
+              {t('Clear')}
+            </Button>
           </div>
         </div>
       )}
@@ -2125,8 +2488,8 @@ export function ProxyPool() {
           }
         }}
       >
-        <DialogContent className='max-w-3xl w-[96vw] sm:w-full max-h-[88vh] sm:max-h-[85vh] flex flex-col p-0 overflow-hidden'>
-          <DialogHeader className='p-5 sm:p-6 pb-3 border-b shrink-0'>
+        <DialogContent className='flex max-h-[88vh] w-[96vw] max-w-3xl flex-col overflow-hidden p-0 sm:max-h-[85vh] sm:w-full'>
+          <DialogHeader className='shrink-0 border-b p-5 pb-3 sm:p-6'>
             <DialogTitle>
               {channelDetailData?.channel.name || t('Channel detail')}
             </DialogTitle>
@@ -2140,28 +2503,28 @@ export function ProxyPool() {
                 : ''}
             </DialogDescription>
           </DialogHeader>
-          <div className='flex-1 overflow-y-auto p-5 sm:p-6 space-y-5'>
+          <div className='flex-1 space-y-5 overflow-y-auto p-5 sm:p-6'>
             {channelDetailQuery.isLoading && (
-              <div className='flex h-24 items-center justify-center text-muted-foreground'>
+              <div className='text-muted-foreground flex h-24 items-center justify-center'>
                 <Loader2 className='me-2 size-4 animate-spin' />
                 {t('Loading')}
               </div>
             )}
             {channelDetailQuery.isError && (
-              <p className='rounded-lg border border-destructive/40 bg-destructive/5 p-4 text-sm'>
+              <p className='border-destructive/40 bg-destructive/5 rounded-lg border p-4 text-sm'>
                 {t('Channels could not be loaded')}
               </p>
             )}
             {channelDetailData && (
               <>
                 <section className='space-y-2'>
-                  <h3 className='text-xs font-semibold uppercase tracking-wide text-muted-foreground'>
+                  <h3 className='text-muted-foreground text-xs font-semibold tracking-wide uppercase'>
                     {t('Assigned proxies')}
                   </h3>
-                  {channelDetailData.psiphon?.enabled ? (
+                  {channelDetailData.psiphon?.enabled && (
                     <div className='space-y-3'>
                       {/* Embedded Pure-Go VPNGate Multi-Tunnel Pool (Zero External Binaries, Zero Extra Ports) */}
-                      <div className='flex flex-col gap-3 rounded-lg border border-border/60 bg-muted/20 p-4'>
+                      <div className='border-border/60 bg-muted/20 flex flex-col gap-3 rounded-lg border p-4'>
                         <div className='flex flex-wrap items-center justify-between gap-2'>
                           <div className='flex flex-wrap items-center gap-2'>
                             <Waypoints className='size-4 text-emerald-600' />
@@ -2171,7 +2534,8 @@ export function ProxyPool() {
                             <Badge
                               variant='outline'
                               className={cn(
-                                (channelDetailData.vpngate?.active_slots ?? 0) > 0
+                                (channelDetailData.vpngate?.active_slots ?? 0) >
+                                  0
                                   ? 'border-emerald-500/40 text-emerald-600'
                                   : 'text-amber-600'
                               )}
@@ -2180,14 +2544,19 @@ export function ProxyPool() {
                               {channelDetailData.vpngate?.target_slots ?? 24}{' '}
                               {t('Active')}
                             </Badge>
-                            {(channelDetailData.vpngate?.warming_slots ?? 0) > 0 && (
-                              <Badge variant='secondary' className='text-[10px]'>
+                            {(channelDetailData.vpngate?.warming_slots ?? 0) >
+                              0 && (
+                              <Badge
+                                variant='secondary'
+                                className='text-[10px]'
+                              >
                                 {channelDetailData.vpngate?.warming_slots}{' '}
                                 {t('Warming')}
                               </Badge>
                             )}
                             <span className='text-muted-foreground text-xs'>
-                              ({channelDetailData.vpngate?.total_candidates ?? 0}{' '}
+                              (
+                              {channelDetailData.vpngate?.total_candidates ?? 0}{' '}
                               {t('candidates')})
                             </span>
                           </div>
@@ -2198,10 +2567,15 @@ export function ProxyPool() {
                               try {
                                 const res = await refreshVPNGateFeed()
                                 if (res.success) {
-                                  toast.success(t('VPNGate server list refreshed'))
+                                  toast.success(
+                                    t('VPNGate server list refreshed')
+                                  )
                                   void channelDetailQuery.refetch()
                                 } else {
-                                  toast.error(res.message || t('Failed to refresh VPNGate'))
+                                  toast.error(
+                                    res.message ||
+                                      t('Failed to refresh VPNGate')
+                                  )
                                 }
                               } catch {
                                 toast.error(t('Failed to refresh VPNGate'))
@@ -2221,7 +2595,7 @@ export function ProxyPool() {
 
                         {channelDetailData.vpngate?.slots &&
                         channelDetailData.vpngate.slots.length > 0 ? (
-                          <div className='max-h-64 overflow-y-auto rounded-md border bg-background/80'>
+                          <div className='bg-background/80 max-h-64 overflow-y-auto rounded-md border'>
                             <Table>
                               <TableHeader>
                                 <TableRow>
@@ -2244,117 +2618,117 @@ export function ProxyPool() {
                                 </TableRow>
                               </TableHeader>
                               <TableBody>
-                                {channelDetailData.vpngate.slots.map((slot) => (
-                                  <TableRow key={slot.slot_index}>
-                                    <TableCell className='font-mono text-xs'>
-                                      #{slot.slot_index + 1}
-                                    </TableCell>
-                                    <TableCell className='text-xs font-medium'>
-                                      {slot.country || '-'}
-                                    </TableCell>
-                                    <TableCell className='font-mono text-xs'>
-                                      {slot.ip || '-'}
-                                    </TableCell>
-                                    <TableCell className='text-right font-mono text-xs'>
-                                      {slot.sessions}
-                                    </TableCell>
-                                    <TableCell className='text-right font-mono text-xs'>
-                                      {slot.latency_ms > 0
-                                        ? `${slot.latency_ms}ms`
-                                        : '-'}
-                                    </TableCell>
-                                    <TableCell className='text-right font-mono text-xs'>
-                                      {slot.inflight}
-                                    </TableCell>
-                                    <TableCell>
-                                      <Badge
-                                        variant='outline'
-                                        className={cn(
-                                          'text-[10px]',
-                                          slot.status === 'connected'
-                                            ? 'border-emerald-500/40 text-emerald-600'
-                                            : slot.status === 'warming'
-                                              ? 'text-amber-600'
-                                              : 'border-destructive/40 text-destructive'
+                                {channelDetailData.vpngate.slots.map((slot) => {
+                                  let slotStatusClass =
+                                    'border-destructive/40 text-destructive'
+                                  let slotStatusLabel = t('Error')
+                                  if (slot.status === 'connected') {
+                                    slotStatusClass =
+                                      'border-emerald-500/40 text-emerald-600'
+                                    slotStatusLabel = t('Connected')
+                                  } else if (slot.status === 'warming') {
+                                    slotStatusClass = 'text-amber-600'
+                                    slotStatusLabel = t('Warming')
+                                  } else if (slot.status === 'degraded') {
+                                    slotStatusLabel = t('Degraded')
+                                  }
+                                  return (
+                                    <TableRow key={slot.slot_index}>
+                                      <TableCell className='font-mono text-xs'>
+                                        #{slot.slot_index + 1}
+                                      </TableCell>
+                                      <TableCell className='text-xs font-medium'>
+                                        {slot.country || '-'}
+                                      </TableCell>
+                                      <TableCell className='font-mono text-xs'>
+                                        {slot.ip || '-'}
+                                      </TableCell>
+                                      <TableCell className='text-right font-mono text-xs'>
+                                        {slot.sessions}
+                                      </TableCell>
+                                      <TableCell className='text-right font-mono text-xs'>
+                                        {slot.latency_ms > 0
+                                          ? `${slot.latency_ms}ms`
+                                          : '-'}
+                                      </TableCell>
+                                      <TableCell className='text-right font-mono text-xs'>
+                                        {slot.inflight}
+                                      </TableCell>
+                                      <TableCell>
+                                        <Badge
+                                          variant='outline'
+                                          className={cn(
+                                            'text-[10px]',
+                                            slotStatusClass
+                                          )}
+                                          title={slot.last_error || slot.status}
+                                        >
+                                          {slotStatusLabel}
+                                        </Badge>
+                                        {slot.cooldown_sec > 0 && (
+                                          <span className='ml-1 text-[10px] text-amber-600'>
+                                            ({slot.cooldown_sec}s)
+                                          </span>
                                         )}
-                                        title={slot.last_error || slot.status}
-                                      >
-                                        {slot.status === 'connected'
-                                          ? t('Connected')
-                                          : slot.status === 'warming'
-                                            ? t('Warming')
-                                            : slot.status === 'degraded'
-                                              ? t('Degraded')
-                                              : t('Error')}
-                                      </Badge>
-                                      {slot.cooldown_sec > 0 && (
-                                        <span className='ml-1 text-[10px] text-amber-600'>
-                                          ({slot.cooldown_sec}s)
-                                        </span>
-                                      )}
-                                    </TableCell>
-                                    <TableCell className='text-right'>
-                                      <Button
-                                        size='icon'
-                                        variant='ghost'
-                                        className='h-6 w-6'
-                                        title={t('Replace slot')}
-                                        onClick={async () => {
-                                          try {
-                                            await refreshVPNGateSlot(slot.slot_index)
-                                            toast.success(
-                                              t('Replacing VPNGate slot #{{index}}', {
-                                                index: slot.slot_index + 1,
-                                              })
-                                            )
-                                            void channelDetailQuery.refetch()
-                                          } catch {
-                                            toast.error(t('Failed to refresh slot'))
-                                          }
-                                        }}
-                                      >
-                                        <RefreshCw className='h-3 w-3' />
-                                      </Button>
-                                    </TableCell>
-                                  </TableRow>
-                                ))}
+                                      </TableCell>
+                                      <TableCell className='text-right'>
+                                        <Button
+                                          size='icon'
+                                          variant='ghost'
+                                          className='h-6 w-6'
+                                          title={t('Replace slot')}
+                                          onClick={async () => {
+                                            try {
+                                              await refreshVPNGateSlot(
+                                                slot.slot_index
+                                              )
+                                              toast.success(
+                                                t(
+                                                  'Replacing VPNGate slot #{{index}}',
+                                                  {
+                                                    index: slot.slot_index + 1,
+                                                  }
+                                                )
+                                              )
+                                              void channelDetailQuery.refetch()
+                                            } catch {
+                                              toast.error(
+                                                t('Failed to refresh slot')
+                                              )
+                                            }
+                                          }}
+                                        >
+                                          <RefreshCw className='h-3 w-3' />
+                                        </Button>
+                                      </TableCell>
+                                    </TableRow>
+                                  )
+                                })}
                               </TableBody>
                             </Table>
                           </div>
                         ) : (
                           <p className='text-muted-foreground text-xs'>
-                            {t('Warming embedded VPNGate tunnels in-process...')}
+                            {t(
+                              'Warming embedded VPNGate tunnels in-process...'
+                            )}
                           </p>
                         )}
                       </div>
 
                       {/* Psiphon Standby / Fallback Tunnel (kept strictly separate from VPNGate) */}
-                      <div className='flex flex-col gap-2 rounded-lg border border-border/60 bg-muted/15 p-4'>
+                      <div className='border-border/60 bg-muted/15 flex flex-col gap-2 rounded-lg border p-4'>
                         <div className='flex flex-wrap items-center justify-between gap-2'>
                           <div className='flex items-center gap-2'>
-                            <Shield className='size-4 text-foreground' />
+                            <Shield className='text-foreground size-4' />
                             <span className='text-sm font-medium'>
                               {t('Psiphon Fallback Tunnel')}
                             </span>
                             <Badge
                               variant='outline'
-                              className={cn(
-                                channelDetailData.psiphon.status === 'connected'
-                                  ? 'border-emerald-500/40 text-emerald-600'
-                                  : channelDetailData.psiphon.status === 'vpngate_only'
-                                    ? 'text-muted-foreground'
-                                    : channelDetailData.psiphon.status === 'error'
-                                      ? 'border-destructive/40 text-destructive'
-                                      : 'text-amber-600'
-                              )}
+                              className={cn(psiphonBadgeClass)}
                             >
-                              {channelDetailData.psiphon.status === 'connected'
-                                ? t('Connected')
-                                : channelDetailData.psiphon.status === 'vpngate_only'
-                                  ? t('Standby (VPNGate Active)')
-                                  : channelDetailData.psiphon.status === 'error'
-                                    ? t('Unavailable')
-                                    : t('Connecting...')}
+                              {psiphonStatusLabel}
                             </Badge>
                           </div>
                           <Button
@@ -2362,7 +2736,9 @@ export function ProxyPool() {
                             variant='outline'
                             disabled={psiphonRotateMutation.isPending}
                             onClick={() =>
-                              psiphonRotateMutation.mutate(channelDetailData.channel.id)
+                              psiphonRotateMutation.mutate(
+                                channelDetailData.channel.id
+                              )
                             }
                           >
                             {psiphonRotateMutation.isPending ? (
@@ -2373,11 +2749,11 @@ export function ProxyPool() {
                             {t('Rotate Exit IP')}
                           </Button>
                         </div>
-                        <div className='flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground'>
+                        <div className='text-muted-foreground flex flex-wrap gap-x-4 gap-y-1 text-xs'>
                           {channelDetailData.psiphon.egress_ip && (
                             <span>
                               {t('Psiphon Egress IP')}:{' '}
-                              <span className='font-mono text-foreground'>
+                              <span className='text-foreground font-mono'>
                                 {channelDetailData.psiphon.egress_ip}
                               </span>
                             </span>
@@ -2385,116 +2761,149 @@ export function ProxyPool() {
                           {channelDetailData.psiphon.region && (
                             <span>
                               {t('Region')}:{' '}
-                              <span className='font-mono text-foreground'>
+                              <span className='text-foreground font-mono'>
                                 {channelDetailData.psiphon.region}
                               </span>
                             </span>
                           )}
                         </div>
                         {channelDetailData.psiphon.last_error && (
-                          <p className='text-xs text-muted-foreground'>
+                          <p className='text-muted-foreground text-xs'>
                             {channelDetailData.psiphon.last_error}
                           </p>
                         )}
                       </div>
                     </div>
-                  ) : channelDetailData.assignments.length === 0 ? (
-                    <p className='rounded-lg border border-dashed border-border/70 p-4 text-center text-xs text-muted-foreground'>
-                      {t('No proxies assigned to this channel yet. Use "Assign evenly" or "Rebalance All".')}
-                    </p>
-                  ) : (
-                    <div className='overflow-x-auto rounded-lg border border-border/60'>
-                      <Table>
-                        <TableHeader>
-                          <TableRow>
-                            <TableHead>{t('Proxy')}</TableHead>
-                            <TableHead>{t('Egress')}</TableHead>
-                            <TableHead>{t('Latency')}</TableHead>
-                            <TableHead>{t('Last test')}</TableHead>
-                            <TableHead className='text-right'>{t('Cooldown')}</TableHead>
-                          </TableRow>
-                        </TableHeader>
-                        <TableBody>
-                          {channelDetailData.assignments.map((assignment) => {
-                            const cooldownSeconds =
-                              channelDetailData.cooldowns[assignment.proxy_url] ?? 0
-                            return (
-                              <TableRow key={`${assignment.key_index}:${assignment.proxy_id}`}>
-                                <TableCell>
-                                  <div className='flex flex-wrap items-center gap-1.5'>
-                                    <span className='text-[10px] font-mono text-muted-foreground'>
-                                      #{assignment.proxy_id}
-                                    </span>
-                                    <span className='font-medium'>{assignment.proxy_name}</span>
-                                  </div>
-                                  <div
-                                    className='max-w-[260px] truncate text-[10px] font-mono text-muted-foreground'
-                                    title={assignment.proxy_url}
-                                  >
-                                    {assignment.proxy_url}
-                                  </div>
-                                  {assignment.country_name && (
-                                    <div className='text-[10px] text-muted-foreground'>
-                                      {assignment.country_name}
-                                      {assignment.country_code ? ` (${assignment.country_code})` : ''}
-                                    </div>
-                                  )}
-                                </TableCell>
-                                <TableCell className='font-mono text-[10px]'>
-                                  {assignment.egress_ip || '-'}
-                                </TableCell>
-                                <TableCell className='font-mono text-[10px]'>
-                                  {assignment.latency_ms > 0 ? `${assignment.latency_ms} ms` : '-'}
-                                </TableCell>
-                                <TableCell>
-                                  {(() => {
-                                    let testBadgeVariant: 'secondary' | 'destructive' | 'outline' = 'outline'
-                                    if (assignment.last_test_status === 'ok') {
-                                      testBadgeVariant = 'secondary'
-                                    } else if (assignment.last_test_status === 'fail') {
-                                      testBadgeVariant = 'destructive'
-                                    }
-                                    return (
-                                      <Badge
-                                        variant={testBadgeVariant}
-                                        className='text-[10px]'
-                                        title={assignment.last_test_error || undefined}
-                                      >
-                                        {assignment.last_test_status || t('Not tested')}
-                                      </Badge>
-                                    )
-                                  })()}
-                                  {assignment.last_tested_at > 0 && (
-                                    <div className='text-[9px] text-muted-foreground'>
-                                      {formatTimestampRelative(assignment.last_tested_at)}
-                                    </div>
-                                  )}
-                                </TableCell>
-                                <TableCell className='text-right'>
-                                  {cooldownSeconds > 0 ? (
-                                    <Badge
-                                      variant='outline'
-                                      className='inline-flex items-center gap-1 border-amber-500/50 text-[10px] text-amber-600 dark:text-amber-400'
-                                    >
-                                      <Timer className='size-3' />
-                                      {t('On cooldown · {{seconds}}s left', {
-                                        seconds: cooldownSeconds,
-                                      })}
-                                    </Badge>
-                                  ) : (
-                                    <span className='text-[10px] text-muted-foreground'>-</span>
-                                  )}
-                                </TableCell>
-                              </TableRow>
-                            )
-                          })}
-                        </TableBody>
-                      </Table>
-                    </div>
                   )}
+                  {!channelDetailData.psiphon?.enabled &&
+                    channelDetailData.assignments.length === 0 && (
+                      <p className='border-border/70 text-muted-foreground rounded-lg border border-dashed p-4 text-center text-xs'>
+                        {t(
+                          'No proxies assigned to this channel yet. Use "Assign evenly" or "Rebalance All".'
+                        )}
+                      </p>
+                    )}
+                  {!channelDetailData.psiphon?.enabled &&
+                    channelDetailData.assignments.length > 0 && (
+                      <div className='border-border/60 overflow-x-auto rounded-lg border'>
+                        <Table>
+                          <TableHeader>
+                            <TableRow>
+                              <TableHead>{t('Proxy')}</TableHead>
+                              <TableHead>{t('Egress')}</TableHead>
+                              <TableHead>{t('Latency')}</TableHead>
+                              <TableHead>{t('Last test')}</TableHead>
+                              <TableHead className='text-right'>
+                                {t('Cooldown')}
+                              </TableHead>
+                            </TableRow>
+                          </TableHeader>
+                          <TableBody>
+                            {channelDetailData.assignments.map((assignment) => {
+                              const cooldownSeconds =
+                                channelDetailData.cooldowns[
+                                  assignment.proxy_url
+                                ] ?? 0
+                              return (
+                                <TableRow
+                                  key={`${assignment.key_index}:${assignment.proxy_id}`}
+                                >
+                                  <TableCell>
+                                    <div className='flex flex-wrap items-center gap-1.5'>
+                                      <span className='text-muted-foreground font-mono text-[10px]'>
+                                        #{assignment.proxy_id}
+                                      </span>
+                                      <span className='font-medium'>
+                                        {assignment.proxy_name}
+                                      </span>
+                                    </div>
+                                    <div
+                                      className='text-muted-foreground max-w-[260px] truncate font-mono text-[10px]'
+                                      title={assignment.proxy_url}
+                                    >
+                                      {assignment.proxy_url}
+                                    </div>
+                                    {assignment.country_name && (
+                                      <div className='text-muted-foreground text-[10px]'>
+                                        {assignment.country_name}
+                                        {assignment.country_code
+                                          ? ` (${assignment.country_code})`
+                                          : ''}
+                                      </div>
+                                    )}
+                                  </TableCell>
+                                  <TableCell className='font-mono text-[10px]'>
+                                    {assignment.egress_ip || '-'}
+                                  </TableCell>
+                                  <TableCell className='font-mono text-[10px]'>
+                                    {assignment.latency_ms > 0
+                                      ? `${assignment.latency_ms} ms`
+                                      : '-'}
+                                  </TableCell>
+                                  <TableCell>
+                                    {(() => {
+                                      let testBadgeVariant:
+                                        | 'secondary'
+                                        | 'destructive'
+                                        | 'outline' = 'outline'
+                                      if (
+                                        assignment.last_test_status === 'ok'
+                                      ) {
+                                        testBadgeVariant = 'secondary'
+                                      } else if (
+                                        assignment.last_test_status === 'fail'
+                                      ) {
+                                        testBadgeVariant = 'destructive'
+                                      }
+                                      return (
+                                        <Badge
+                                          variant={testBadgeVariant}
+                                          className='text-[10px]'
+                                          title={
+                                            assignment.last_test_error ||
+                                            undefined
+                                          }
+                                        >
+                                          {assignment.last_test_status ||
+                                            t('Not tested')}
+                                        </Badge>
+                                      )
+                                    })()}
+                                    {assignment.last_tested_at > 0 && (
+                                      <div className='text-muted-foreground text-[9px]'>
+                                        {formatTimestampRelative(
+                                          assignment.last_tested_at
+                                        )}
+                                      </div>
+                                    )}
+                                  </TableCell>
+                                  <TableCell className='text-right'>
+                                    {cooldownSeconds > 0 ? (
+                                      <Badge
+                                        variant='outline'
+                                        className='inline-flex items-center gap-1 border-amber-500/50 text-[10px] text-amber-600 dark:text-amber-400'
+                                      >
+                                        <Timer className='size-3' />
+                                        {t('On cooldown · {{seconds}}s left', {
+                                          seconds: cooldownSeconds,
+                                        })}
+                                      </Badge>
+                                    ) : (
+                                      <span className='text-muted-foreground text-[10px]'>
+                                        -
+                                      </span>
+                                    )}
+                                  </TableCell>
+                                </TableRow>
+                              )
+                            })}
+                          </TableBody>
+                        </Table>
+                      </div>
+                    )}
                   {assignmentsPageCount > 1 && (
                     <div className='flex items-center justify-between gap-2 px-1 pt-1'>
-                      <p className='text-[10px] tabular-nums text-muted-foreground'>
+                      <p className='text-muted-foreground text-[10px] tabular-nums'>
                         {t('Page {{page}} / {{total}} · {{count}} proxies', {
                           page: channelDetailData.assignments_page,
                           total: assignmentsPageCount,
@@ -2506,7 +2915,9 @@ export function ProxyPool() {
                           size='sm'
                           variant='outline'
                           disabled={assignmentsPage <= 1}
-                          onClick={() => setAssignmentsPage((p) => Math.max(1, p - 1))}
+                          onClick={() =>
+                            setAssignmentsPage((p) => Math.max(1, p - 1))
+                          }
                           className='h-7 text-[10px]'
                         >
                           {t('Previous')}
@@ -2515,7 +2926,11 @@ export function ProxyPool() {
                           size='sm'
                           variant='outline'
                           disabled={assignmentsPage >= assignmentsPageCount}
-                          onClick={() => setAssignmentsPage((p) => Math.min(assignmentsPageCount, p + 1))}
+                          onClick={() =>
+                            setAssignmentsPage((p) =>
+                              Math.min(assignmentsPageCount, p + 1)
+                            )
+                          }
                           className='h-7 text-[10px]'
                         >
                           {t('Next')}
@@ -2526,11 +2941,11 @@ export function ProxyPool() {
                 </section>
 
                 <section className='space-y-2'>
-                  <h3 className='text-xs font-semibold uppercase tracking-wide text-muted-foreground'>
+                  <h3 className='text-muted-foreground text-xs font-semibold tracking-wide uppercase'>
                     {t('Channel event log')}
                   </h3>
                   {channelDetailData.events.length === 0 ? (
-                    <p className='rounded-lg border border-dashed border-border/70 p-4 text-center text-xs text-muted-foreground'>
+                    <p className='border-border/70 text-muted-foreground rounded-lg border border-dashed p-4 text-center text-xs'>
                       {t('No events yet')}
                     </p>
                   ) : (
@@ -2538,7 +2953,7 @@ export function ProxyPool() {
                       {channelDetailData.events.map((event) => (
                         <li
                           key={event.id}
-                          className='flex items-start gap-2 rounded-md border border-border/50 bg-muted/30 px-2 py-1.5 text-[11px]'
+                          className='border-border/50 bg-muted/30 flex items-start gap-2 rounded-md border px-2 py-1.5 text-[11px]'
                         >
                           <Badge
                             variant={eventKindBadgeVariant(event.kind)}
@@ -2546,8 +2961,10 @@ export function ProxyPool() {
                           >
                             {eventKindLabel(event.kind, t)}
                           </Badge>
-                          <span className='min-w-0 flex-1 break-words'>{event.message}</span>
-                          <span className='shrink-0 text-[9px] text-muted-foreground tabular-nums'>
+                          <span className='min-w-0 flex-1 break-words'>
+                            {event.message}
+                          </span>
+                          <span className='text-muted-foreground shrink-0 text-[9px] tabular-nums'>
                             {formatTimestampRelative(event.created_at)}
                           </span>
                         </li>
@@ -2557,11 +2974,11 @@ export function ProxyPool() {
                 </section>
 
                 <section className='space-y-2'>
-                  <h3 className='text-xs font-semibold uppercase tracking-wide text-muted-foreground'>
+                  <h3 className='text-muted-foreground text-xs font-semibold tracking-wide uppercase'>
                     {t('Global pool events')}
                   </h3>
                   {channelDetailData.global_events.length === 0 ? (
-                    <p className='rounded-lg border border-dashed border-border/70 p-4 text-center text-xs text-muted-foreground'>
+                    <p className='border-border/70 text-muted-foreground rounded-lg border border-dashed p-4 text-center text-xs'>
                       {t('No events yet')}
                     </p>
                   ) : (
@@ -2569,7 +2986,7 @@ export function ProxyPool() {
                       {channelDetailData.global_events.map((event) => (
                         <li
                           key={event.id}
-                          className='flex items-start gap-2 rounded-md border border-border/50 bg-muted/30 px-2 py-1.5 text-[11px]'
+                          className='border-border/50 bg-muted/30 flex items-start gap-2 rounded-md border px-2 py-1.5 text-[11px]'
                         >
                           <Badge
                             variant={eventKindBadgeVariant(event.kind)}
@@ -2577,8 +2994,10 @@ export function ProxyPool() {
                           >
                             {eventKindLabel(event.kind, t)}
                           </Badge>
-                          <span className='min-w-0 flex-1 break-words'>{event.message}</span>
-                          <span className='shrink-0 text-[9px] text-muted-foreground tabular-nums'>
+                          <span className='min-w-0 flex-1 break-words'>
+                            {event.message}
+                          </span>
+                          <span className='text-muted-foreground shrink-0 text-[9px] tabular-nums'>
                             {formatTimestampRelative(event.created_at)}
                           </span>
                         </li>
@@ -2598,12 +3017,15 @@ export function ProxyPool() {
           <DialogHeader>
             <DialogTitle>{t('Batch Rename')}</DialogTitle>
             <DialogDescription>
-              {t('Enter base name for {{count}} proxies. Sequence numbers will be appended automatically if multiple are selected.', {
-                count: selectedProxyIds.length,
-              })}
+              {t(
+                'Enter base name for {{count}} proxies. Sequence numbers will be appended automatically if multiple are selected.',
+                {
+                  count: selectedProxyIds.length,
+                }
+              )}
             </DialogDescription>
           </DialogHeader>
-          <div className='py-2 space-y-2'>
+          <div className='space-y-2 py-2'>
             <Label htmlFor='batch-proxy-name'>{t('New Name')}</Label>
             <Input
               id='batch-proxy-name'
@@ -2619,11 +3041,19 @@ export function ProxyPool() {
             />
           </div>
           <DialogFooter>
-            <Button variant='outline' onClick={() => setBatchNameDialogOpen(false)}>
+            <Button
+              variant='outline'
+              onClick={() => setBatchNameDialogOpen(false)}
+            >
               {t('Cancel')}
             </Button>
-            <Button disabled={isBatchRenaming || !batchNameValue.trim()} onClick={handleBatchRename}>
-              {isBatchRenaming && <Loader2 className='mr-1.5 h-3.5 w-3.5 animate-spin' />}
+            <Button
+              disabled={isBatchRenaming || !batchNameValue.trim()}
+              onClick={handleBatchRename}
+            >
+              {isBatchRenaming && (
+                <Loader2 className='mr-1.5 h-3.5 w-3.5 animate-spin' />
+              )}
               {t('Save')}
             </Button>
           </DialogFooter>
@@ -2655,8 +3085,8 @@ export function ProxyPool() {
         }}
         channelId={manualAssignTarget}
         channelName={
-          (channelsQuery.data ?? []).find((ch) => ch.id === manualAssignTarget)?.name ??
-          `#${manualAssignTarget ?? ''}`
+          (channelsQuery.data ?? []).find((ch) => ch.id === manualAssignTarget)
+            ?.name ?? `#${manualAssignTarget ?? ''}`
         }
         isSubmitting={manualAssignMutation.isPending}
         onSubmit={(proxyIds) => {
@@ -2732,12 +3162,16 @@ function ManualAssignDialog(props: {
     placeholderData: (previous) => previous,
   })
 
-  const rows: ProxyPoolProxy[] = Array.isArray(data) ? data : (data?.items ?? [])
+  const rows: ProxyPoolProxy[] = Array.isArray(data)
+    ? data
+    : (data?.items ?? [])
   const total = Array.isArray(data) ? data.length : (data?.total ?? 0)
   const totalPages = Math.max(1, Math.ceil(total / 20))
 
   const toggle = (id: number, checked: boolean) => {
-    setSelection((prev) => (checked ? [...prev, id] : prev.filter((x) => x !== id)))
+    setSelection((prev) =>
+      checked ? [...prev, id] : prev.filter((x) => x !== id)
+    )
   }
   const toggleAllOnPage = (checked: boolean) => {
     const pageIds = rows.map((proxy) => proxy.id)
@@ -2747,7 +3181,8 @@ function ManualAssignDialog(props: {
         : prev.filter((id) => !pageIds.includes(id))
     )
   }
-  const allOnPageSelected = rows.length > 0 && rows.every((proxy) => selection.includes(proxy.id))
+  const allOnPageSelected =
+    rows.length > 0 && rows.every((proxy) => selection.includes(proxy.id))
 
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
@@ -2757,7 +3192,9 @@ function ManualAssignDialog(props: {
             {t('Manual assignment - {{name}}', { name: props.channelName })}
           </DialogTitle>
           <DialogDescription>
-            {t('Choose the proxies to bind. This REPLACES all current assignments for this channel.')}
+            {t(
+              'Choose the proxies to bind. This REPLACES all current assignments for this channel.'
+            )}
           </DialogDescription>
         </DialogHeader>
 
@@ -2772,45 +3209,56 @@ function ManualAssignDialog(props: {
               autoFocus
             />
             {isLoading && (
-              <Loader2 className='absolute end-2.5 top-2.5 size-4 animate-spin text-muted-foreground' />
+              <Loader2 className='text-muted-foreground absolute end-2.5 top-2.5 size-4 animate-spin' />
             )}
           </div>
         </div>
 
-        <div className='max-h-80 overflow-y-auto rounded-lg border border-border/60'>
+        <div className='border-border/60 max-h-80 overflow-y-auto rounded-lg border'>
           {rows.length === 0 ? (
-            <p className='p-6 text-center text-xs text-muted-foreground'>
-              {isLoading ? t('Loading') : t('No enabled proxies match this search.')}
+            <p className='text-muted-foreground p-6 text-center text-xs'>
+              {isLoading
+                ? t('Loading')
+                : t('No enabled proxies match this search.')}
             </p>
           ) : (
-            <div className='divide-y divide-border/50'>
+            <div className='divide-border/50 divide-y'>
               <div className='flex items-center gap-2 px-3 py-2'>
                 <Checkbox
                   checked={allOnPageSelected}
-                  onCheckedChange={(checked) => toggleAllOnPage(Boolean(checked))}
+                  onCheckedChange={(checked) =>
+                    toggleAllOnPage(Boolean(checked))
+                  }
                   aria-label={t('Select all on this page')}
                 />
-                <span className='text-xs text-muted-foreground'>
+                <span className='text-muted-foreground text-xs'>
                   {selection.length > 0
                     ? t('{{count}} selected', { count: selection.length })
                     : t('Select proxies')}
                 </span>
               </div>
               {rows.map((proxy) => (
-                <label key={proxy.id} className='flex cursor-pointer items-center gap-2 px-3 py-2 hover:bg-muted/40'>
+                <label
+                  key={proxy.id}
+                  className='hover:bg-muted/40 flex cursor-pointer items-center gap-2 px-3 py-2'
+                >
                   <Checkbox
                     checked={selection.includes(proxy.id)}
-                    onCheckedChange={(checked) => toggle(proxy.id, Boolean(checked))}
+                    onCheckedChange={(checked) =>
+                      toggle(proxy.id, Boolean(checked))
+                    }
                     aria-label={proxy.name}
                   />
                   <span className='min-w-0 flex-1'>
-                    <span className='block truncate text-xs font-medium'>{proxy.name}</span>
-                    <span className='block truncate font-mono text-[10px] text-muted-foreground'>
+                    <span className='block truncate text-xs font-medium'>
+                      {proxy.name}
+                    </span>
+                    <span className='text-muted-foreground block truncate font-mono text-[10px]'>
                       {proxy.url}
                     </span>
                   </span>
                   {proxy.egress_ip && (
-                    <span className='shrink-0 font-mono text-[10px] text-muted-foreground'>
+                    <span className='text-muted-foreground shrink-0 font-mono text-[10px]'>
                       {proxy.egress_ip}
                     </span>
                   )}
@@ -2822,7 +3270,7 @@ function ManualAssignDialog(props: {
 
         {totalPages > 1 && (
           <div className='flex items-center justify-between gap-2'>
-            <p className='text-[11px] tabular-nums text-muted-foreground'>
+            <p className='text-muted-foreground text-[11px] tabular-nums'>
               {t('Page {{page}} of {{total}} · {{count}} enabled proxies', {
                 page,
                 total: totalPages,
@@ -2860,7 +3308,9 @@ function ManualAssignDialog(props: {
             disabled={selection.length === 0 || props.isSubmitting}
             onClick={() => props.onSubmit(selection)}
           >
-            {props.isSubmitting && <Loader2 className='mr-1.5 h-4 w-4 animate-spin' />}
+            {props.isSubmitting && (
+              <Loader2 className='mr-1.5 h-4 w-4 animate-spin' />
+            )}
             {t('Assign {{count}} proxies', { count: selection.length })}
           </Button>
         </DialogFooter>
@@ -2869,7 +3319,9 @@ function ManualAssignDialog(props: {
   )
 }
 
-function eventKindBadgeVariant(kind: string): 'default' | 'secondary' | 'destructive' | 'outline' {
+function eventKindBadgeVariant(
+  kind: string
+): 'default' | 'secondary' | 'destructive' | 'outline' {
   switch (kind) {
     case 'cooldown_429':
     case 'switch_429':

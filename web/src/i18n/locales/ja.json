@@ -8488,6 +8488,7 @@
     "Test all {{count}} models": "{{count}} 件すべてのモデルをテスト",
     "Test All Channels": "すべてのチャネルをテスト",
     "Test All Keys": "すべてのキーをテスト",
+    "Test Key Errors": "キーをテストしてエラーを確認",
     "Test captcha": "CAPTCHA をテスト",
     "Test Case #{{n}}": "テストケース #{{n}}",
     "Test Channel Connection": "チャネル接続をテスト",

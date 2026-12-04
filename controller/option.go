@@ -177,16 +177,13 @@ func buildCompletionRatioMetaValue(optionValues map[string]string) string {
 	return string(jsonBytes)
 }
 
-// Captcha keys are returned to admins so the bot-protection settings form can
-// show the currently saved values instead of empty boxes. This endpoint is
-// behind AdminAuth, and site keys are public by design.
+// Captcha site keys are public by design and must be available to configure
+// the client widgets. Server-side verification keys stay redacted like other
+// secrets, including on privileged settings reads.
 var captchaSettingKeys = map[string]bool{
-	"TurnstileSiteKey":   true,
-	"TurnstileSecretKey": true,
-	"RecaptchaSiteKey":   true,
-	"RecaptchaSecretKey": true,
-	"HCaptchaSiteKey":    true,
-	"HCaptchaSecretKey":  true,
+	"TurnstileSiteKey": true,
+	"RecaptchaSiteKey":  true,
+	"HCaptchaSiteKey":   true,
 	// The MTCaptcha site key is public (it ships in the page), the private
 	// key stays hidden like every other secret. Without the site key in this
 	// whitelist the settings page lost the value on every reload.

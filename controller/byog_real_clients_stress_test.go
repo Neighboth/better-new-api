@@ -44,7 +44,7 @@ func TestRealClients150ScenariosStress(t *testing.T) {
 	common.RedisEnabled = false
 
 	dbPath := filepath.Join(t.TempDir(), "byog-150-real.db")
-	db, err := gorm.Open(sqlite.Open(dbPath), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(dbPath+"?_busy_timeout=30000"), &gorm.Config{})
 	require.NoError(t, err)
 	sqlDB, err := db.DB()
 	require.NoError(t, err)

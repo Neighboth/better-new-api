@@ -128,7 +128,9 @@ func RefundHeldTaskWalletOnce(userID int, taskID int64, holdID string) (int, err
 		if err := tx.Create(&event).Error; err != nil {
 			return err
 		}
-		result := tx.Model(&Task{}).Where("id = ? AND user_id = ? AND quota = ? AND refund_pending = ? AND status = ?", taskID, userID, quota, true, TaskStatusFailure).Updates(map[string]interface{}{"quota": 0, "refund_pending": false})
+		task.PrivateData.ReferralQuota = 0
+		task.PrivateData.ReferralDisplay = 0
+		result := tx.Model(&Task{}).Where("id = ? AND user_id = ? AND quota = ? AND refund_pending = ? AND status = ?", taskID, userID, quota, true, TaskStatusFailure).Updates(map[string]interface{}{"quota": 0, "refund_pending": false, "private_data": task.PrivateData})
 		if result.Error != nil {
 			return result.Error
 		}

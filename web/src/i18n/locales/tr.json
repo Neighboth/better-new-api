@@ -8488,6 +8488,7 @@
     "Test all {{count}} models": "Tüm {{count}} modeli test et",
     "Test All Channels": "Tüm kanalları test et",
     "Test All Keys": "Tüm Anahtarları Test Et",
+    "Test Key Errors": "Anahtarları Test Et ve Hataları Gör",
     "Test captcha": "Captcha'yı test et",
     "Test Case #{{n}}": "Test Vakası #{{n}}",
     "Test Channel Connection": "Kanal bağlantısını test et",

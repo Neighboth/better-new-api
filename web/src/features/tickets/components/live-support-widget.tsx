@@ -26,7 +26,6 @@ import {
   Paperclip,
   PlusCircle,
   Send,
-  Star,
   X,
 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -54,8 +53,6 @@ import {
   getTicketConfig,
   getTicketDetail,
   getUserTickets,
-  rateGuestTicket,
-  rateTicket,
   uploadGuestTicketMedia,
   uploadTicketMedia,
 } from '../api'
@@ -72,8 +69,8 @@ const GUEST_SESSION_KEY = 'guest_ticket_session'
 
 const stripThinkTags = (text: string) =>
   text
-    .replace(/<think>[\s\S]*?<\/think>/gi, '')
-    .replace(/<think>[\s\S]*$/gi, '')
+    .replaceAll(/<think>[\s\S]*?<\/think>/gi, '')
+    .replaceAll(/<think>[\s\S]*$/gi, '')
     .trim()
 
 function isSafeButtonUrl(raw: string): boolean {
@@ -104,7 +101,7 @@ const MessageContent = ({
   let btnText = ''
   let btnUrl = ''
   if (match) {
-    cleanContent = withoutThink.replace(buttonRegex, '')
+    cleanContent = withoutThink.replaceAll(buttonRegex, '')
     btnText = match[1]
     btnUrl = isSafeButtonUrl(match[2]) ? match[2].trim() : ''
   }
@@ -113,7 +110,7 @@ const MessageContent = ({
     <div className='flex w-full flex-col gap-1.5'>
       {normalized && (
         <div
-          className={`prose max-w-none break-words text-xs leading-relaxed [&>*:first-child]:mt-0 [&>*:last-child]:mb-0 [&_p]:my-1 [&_p:first-child]:mt-0 [&_p:last-child]:mb-0 [&_ul]:my-1 [&_ol]:my-1 [&_pre]:my-1.5 ${
+          className={`prose max-w-none text-xs leading-relaxed break-words [&_ol]:my-1 [&_p]:my-1 [&_p:first-child]:mt-0 [&_p:last-child]:mb-0 [&_pre]:my-1.5 [&_ul]:my-1 [&>*:first-child]:mt-0 [&>*:last-child]:mb-0 ${
             !isAdmin
               ? 'prose-invert prose-p:text-primary-foreground prose-a:text-primary-foreground prose-strong:text-primary-foreground'
               : 'prose-sm dark:prose-invert'
@@ -144,18 +141,21 @@ export function LiveSupportWidget() {
   const { isCaptchaEnabled, providers: captchaProviders } = useCaptcha()
   const [open, setOpen] = useState(false)
   const [quickMessage, setQuickMessage] = useState('')
-  const [pendingUserFiles, setPendingUserFiles] = useState<PendingTicketFile[]>([])
-  const [pendingGuestFiles, setPendingGuestFiles] = useState<PendingTicketFile[]>([])
+  const [pendingUserFiles, setPendingUserFiles] = useState<PendingTicketFile[]>(
+    []
+  )
+  const [pendingGuestFiles, setPendingGuestFiles] = useState<
+    PendingTicketFile[]
+  >([])
   const [sending, setSending] = useState(false)
   const [widgetError, setWidgetError] = useState<string | null>(null)
   const [guestCaptchaToken, setGuestCaptchaToken] = useState('')
   const [guestCaptchaProvider, setGuestCaptchaProvider] = useState('')
   const [guestCaptchaReset, setGuestCaptchaReset] = useState(0)
-  const [csatHover, setCsatHover] = useState(0)
-  const [csatRating, setCsatRating] = useState(0)
-  const [csatSaving, setCsatSaving] = useState(false)
   const [lastLiveTicketId, setLastLiveTicketId] = useState<number | null>(null)
-  const [dismissedClosedTicketId, setDismissedClosedTicketId] = useState<number | null>(null)
+  const [dismissedClosedTicketId, setDismissedClosedTicketId] = useState<
+    number | null
+  >(null)
   const [optimisticUserMsgs, setOptimisticUserMsgs] = useState<
     Array<{ id: string; content: string; attachments?: string }>
   >([])
@@ -170,12 +170,14 @@ export function LiveSupportWidget() {
     setGuestCaptchaProvider(prov)
   }, [])
 
-  const resolveSupportError = (errOrRes: unknown, fallbackKey: string): string => {
+  const resolveSupportError = (
+    errOrRes: unknown,
+    fallbackKey: string
+  ): string => {
     const localized = getLocalizedServerErrorMessage(errOrRes, t)
     if (localized) return localized
     const rawMsg =
-      (errOrRes as any)?.response?.data?.message ||
-      (errOrRes as any)?.message
+      (errOrRes as any)?.response?.data?.message || (errOrRes as any)?.message
     if (
       typeof rawMsg === 'string' &&
       rawMsg.trim() &&
@@ -190,7 +192,7 @@ export function LiveSupportWidget() {
   const [isDismissed, setIsDismissed] = useState(() => {
     try {
       const until = localStorage.getItem(DISMISS_KEY)
-      return until ? Date.now() < parseInt(until, 10) : false
+      return until ? Date.now() < Number.parseInt(until, 10) : false
     } catch {
       return false
     }
@@ -239,19 +241,16 @@ export function LiveSupportWidget() {
   const activeLiveTicket = userTicketsResp?.data?.items?.find(
     (ticket) => ticket.status !== 'closed'
   )
-  const latestUnratedClosedTicket = !activeLiveTicket
+  const latestClosedTicket = !activeLiveTicket
     ? userTicketsResp?.data?.items?.find(
         (ticket) =>
-          ticket.status === 'closed' &&
-          !ticket.rating &&
-          ticket.id !== dismissedClosedTicketId
+          ticket.status === 'closed' && ticket.id !== dismissedClosedTicketId
       )
     : undefined
 
   useEffect(() => {
     if (activeLiveTicket?.id) {
       setLastLiveTicketId(activeLiveTicket.id)
-      setCsatRating(0)
     }
   }, [activeLiveTicket?.id])
 
@@ -259,7 +258,7 @@ export function LiveSupportWidget() {
     activeLiveTicket?.id ??
     (lastLiveTicketId && lastLiveTicketId !== dismissedClosedTicketId
       ? lastLiveTicketId
-      : latestUnratedClosedTicket?.id)
+      : latestClosedTicket?.id)
 
   const {
     data: liveTicketDetail,
@@ -267,7 +266,12 @@ export function LiveSupportWidget() {
     refetch: refetchLiveTicketDetail,
   } = useQuery({
     queryKey: ['live-support-detail', effectiveLiveTicketId],
-    queryFn: () => getTicketDetail(effectiveLiveTicketId!, { silent: true }),
+    queryFn: () => {
+      if (effectiveLiveTicketId === undefined) {
+        throw new Error('Live support ticket ID is unavailable')
+      }
+      return getTicketDetail(effectiveLiveTicketId, { silent: true })
+    },
     enabled: Boolean(isEnabled && auth.user && open && effectiveLiveTicketId),
     refetchInterval: (query) => {
       if (!open || !effectiveLiveTicketId) return false
@@ -293,6 +297,8 @@ export function LiveSupportWidget() {
     },
     retry: false,
   })
+  const guestTicketData = guestTicketResp?.data
+  const hasGuestTicketData = Boolean(guestSession && guestTicketData)
 
   // If guest session ticket was deleted on server (404 / Ticket not found), reset session silently inside chat box
   useEffect(() => {
@@ -300,37 +306,63 @@ export function LiveSupportWidget() {
     const status = (guestTicketError as any)?.response?.status
     const msg =
       (guestTicketError as any)?.response?.data?.message ||
-      (guestTicketResp && !guestTicketResp.success ? guestTicketResp.message : '')
+      (guestTicketResp && !guestTicketResp.success
+        ? guestTicketResp.message
+        : '')
     if (status === 404 || String(msg).toLowerCase().includes('not found')) {
       try {
         localStorage.removeItem(GUEST_SESSION_KEY)
       } catch {}
       setGuestSession('')
       setWidgetError(
-        t('Previous support conversation ended or was removed. You can start a new chat below.')
+        t(
+          'Previous support conversation ended or was removed. You can start a new chat below.'
+        )
       )
     }
   }, [guestTicketError, guestTicketResp, guestSession, t])
 
   const [connectingHuman, setConnectingHuman] = useState(false)
-  const guestMessagesEndRef = useRef<HTMLDivElement>(null)
-  const userMessagesEndRef = useRef<HTMLDivElement>(null)
-  const guestIsTyping = Boolean(guestTicketResp?.data?.is_typing)
-  const guestToolActivity = guestTicketResp?.data?.tool_activity || ''
+  const guestMessagesRef = useRef<HTMLDivElement>(null)
+  const userMessagesRef = useRef<HTMLDivElement>(null)
+  const guestIsTyping = Boolean(guestTicketData?.is_typing)
+  const guestToolActivity = guestTicketData?.tool_activity || ''
   const userIsTyping = Boolean(liveTicketDetail?.data?.is_typing)
   const userToolActivity = liveTicketDetail?.data?.tool_activity || ''
 
   useEffect(() => {
     if (open) {
-      guestMessagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+      const messages = guestMessagesRef.current
+      if (!messages) return
+      if (typeof messages.scrollTo === 'function') {
+        messages.scrollTo({ top: messages.scrollHeight, behavior: 'smooth' })
+      } else {
+        messages.scrollTop = messages.scrollHeight
+      }
     }
-  }, [open, guestTicketResp?.data?.messages?.length, guestIsTyping, guestToolActivity])
+  }, [
+    open,
+    guestTicketData?.messages?.length,
+    guestIsTyping,
+    guestToolActivity,
+  ])
 
   useEffect(() => {
     if (open) {
-      userMessagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+      const messages = userMessagesRef.current
+      if (!messages) return
+      if (typeof messages.scrollTo === 'function') {
+        messages.scrollTo({ top: messages.scrollHeight, behavior: 'smooth' })
+      } else {
+        messages.scrollTop = messages.scrollHeight
+      }
     }
-  }, [open, liveTicketDetail?.data?.messages?.length, userIsTyping, userToolActivity])
+  }, [
+    open,
+    liveTicketDetail?.data?.messages?.length,
+    userIsTyping,
+    userToolActivity,
+  ])
 
   if (!isEnabled) {
     return null
@@ -345,19 +377,25 @@ export function LiveSupportWidget() {
     setWidgetError(null)
     let total = current.reduce((sum, f) => sum + f.file.size, 0)
     const added: PendingTicketFile[] = []
-    for (const file of Array.from(fileList)) {
+    for (const file of fileList) {
       const kind = classifyLocalFile(file)
       if (kind !== 'image' && kind !== 'video') {
-        setWidgetError(t('Only image and video files are allowed in live support'))
+        setWidgetError(
+          t('Only image and video files are allowed in live support')
+        )
         continue
       }
       if (total + file.size > TICKET_MAX_MESSAGE_BYTES) {
-        setWidgetError(t('Total attachment size per message cannot exceed 100 MB'))
+        setWidgetError(
+          t('Total attachment size per message cannot exceed 100 MB')
+        )
         break
       }
       total += file.size
       const previewUrl =
-        kind === 'image' || kind === 'video' ? URL.createObjectURL(file) : undefined
+        kind === 'image' || kind === 'video'
+          ? URL.createObjectURL(file)
+          : undefined
       added.push({
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
         file,
@@ -406,14 +444,22 @@ export function LiveSupportWidget() {
   }
 
   const handleConnectHuman = async (ticketId?: number, guestKey?: string) => {
+    if (
+      !guestKey &&
+      (!ticketId || !Number.isFinite(ticketId) || ticketId <= 0)
+    ) {
+      return
+    }
     setWidgetError(null)
     try {
       setConnectingHuman(true)
-      const res = guestKey
-        ? await connectHumanSupportGuest(guestKey)
-        : typeof ticketId === 'number' && Number.isFinite(ticketId) && ticketId > 0
-          ? await connectHumanSupport(ticketId, { silent: true })
-          : { success: false, message: 'Invalid ticket ID' }
+      let res: Awaited<ReturnType<typeof connectHumanSupport>> | null = null
+      if (guestKey) {
+        res = await connectHumanSupportGuest(guestKey)
+      } else if (ticketId) {
+        res = await connectHumanSupport(ticketId, { silent: true })
+      }
+      if (!res) return
 
       if (res.success) {
         await Promise.all([refetchTickets(), refetchGuestTicket()])
@@ -456,7 +502,11 @@ export function LiveSupportWidget() {
     // Immediately show the message in the chat bubble without waiting for server round-trip
     setOptimisticUserMsgs((prev) => [
       ...prev,
-      { id: optimisticId, content: textToSend, attachments: localPreviewAttachments },
+      {
+        id: optimisticId,
+        content: textToSend,
+        attachments: localPreviewAttachments,
+      },
     ])
     setQuickMessage('')
     clearFiles(setPendingUserFiles, false)
@@ -479,7 +529,9 @@ export function LiveSupportWidget() {
           { silent: true }
         )
         if (!created.success || !created.data) {
-          setOptimisticUserMsgs((prev) => prev.filter((m) => m.id !== optimisticId))
+          setOptimisticUserMsgs((prev) =>
+            prev.filter((m) => m.id !== optimisticId)
+          )
           setQuickMessage(textToSend)
           setWidgetError(resolveSupportError(created, 'Failed to send message'))
           return
@@ -512,7 +564,9 @@ export function LiveSupportWidget() {
         }
         await refetchTickets()
         await refetchLiveTicketDetail()
-        setOptimisticUserMsgs((prev) => prev.filter((m) => m.id !== optimisticId))
+        setOptimisticUserMsgs((prev) =>
+          prev.filter((m) => m.id !== optimisticId)
+        )
         return
       }
 
@@ -524,7 +578,9 @@ export function LiveSupportWidget() {
           { silent: true }
         )
         if (!upRes.success || !upRes.data) {
-          setOptimisticUserMsgs((prev) => prev.filter((m) => m.id !== optimisticId))
+          setOptimisticUserMsgs((prev) =>
+            prev.filter((m) => m.id !== optimisticId)
+          )
           setWidgetError(
             resolveSupportError(upRes, 'Failed to upload attachments')
           )
@@ -541,9 +597,13 @@ export function LiveSupportWidget() {
       )
       if (res.success) {
         await Promise.all([refetchLiveTicketDetail(), refetchTickets()])
-        setOptimisticUserMsgs((prev) => prev.filter((m) => m.id !== optimisticId))
+        setOptimisticUserMsgs((prev) =>
+          prev.filter((m) => m.id !== optimisticId)
+        )
       } else {
-        setOptimisticUserMsgs((prev) => prev.filter((m) => m.id !== optimisticId))
+        setOptimisticUserMsgs((prev) =>
+          prev.filter((m) => m.id !== optimisticId)
+        )
         setQuickMessage(textToSend)
         setWidgetError(resolveSupportError(res, 'Failed to send message'))
       }
@@ -603,8 +663,12 @@ export function LiveSupportWidget() {
 
   const handleGuestReply = async (e: React.FormEvent) => {
     e.preventDefault()
-    if ((!guestReply.trim() && pendingGuestFiles.length === 0) || !guestSession)
+    if (
+      (!guestReply.trim() && pendingGuestFiles.length === 0) ||
+      !guestSession
+    ) {
       return
+    }
 
     const textToSend = guestReply.trim()
     const filesToSend = [...pendingGuestFiles]
@@ -626,7 +690,11 @@ export function LiveSupportWidget() {
     // Immediately show guest reply in the chat bubble (0 ms latency)
     setOptimisticGuestMsgs((prev) => [
       ...prev,
-      { id: optimisticId, content: textToSend, attachments: localPreviewAttachments },
+      {
+        id: optimisticId,
+        content: textToSend,
+        attachments: localPreviewAttachments,
+      },
     ])
     setGuestReply('')
     clearFiles(setPendingGuestFiles, false)
@@ -641,7 +709,9 @@ export function LiveSupportWidget() {
           filesToSend.map((f) => f.file)
         )
         if (!upRes.success || !upRes.data) {
-          setOptimisticGuestMsgs((prev) => prev.filter((m) => m.id !== optimisticId))
+          setOptimisticGuestMsgs((prev) =>
+            prev.filter((m) => m.id !== optimisticId)
+          )
           setWidgetError(
             resolveSupportError(upRes, 'Failed to upload attachments')
           )
@@ -657,14 +727,20 @@ export function LiveSupportWidget() {
       )
       if (res.success) {
         await refetchGuestTicket()
-        setOptimisticGuestMsgs((prev) => prev.filter((m) => m.id !== optimisticId))
+        setOptimisticGuestMsgs((prev) =>
+          prev.filter((m) => m.id !== optimisticId)
+        )
       } else {
-        setOptimisticGuestMsgs((prev) => prev.filter((m) => m.id !== optimisticId))
+        setOptimisticGuestMsgs((prev) =>
+          prev.filter((m) => m.id !== optimisticId)
+        )
         setGuestReply(textToSend)
         setWidgetError(resolveSupportError(res, 'Failed to send reply'))
       }
     } catch (err) {
-      setOptimisticGuestMsgs((prev) => prev.filter((m) => m.id !== optimisticId))
+      setOptimisticGuestMsgs((prev) =>
+        prev.filter((m) => m.id !== optimisticId)
+      )
       setGuestReply(textToSend)
       setWidgetError(resolveSupportError(err, 'Failed to send reply'))
     } finally {
@@ -743,7 +819,7 @@ export function LiveSupportWidget() {
               <button
                 type='button'
                 aria-label={t('Close')}
-                className='hover:opacity-80 shrink-0'
+                className='shrink-0 hover:opacity-80'
                 onClick={() => setWidgetError(null)}
               >
                 <X className='h-3.5 w-3.5' />
@@ -753,243 +829,96 @@ export function LiveSupportWidget() {
 
           {/* Widget Body */}
           <CardContent className='bg-muted/20 max-h-[380px] space-y-3 overflow-y-auto p-4 text-sm'>
-            {!auth.user ? (
-              // Guest Mode View
-              guestSession && guestTicketResp?.data ? (
-                <div className='space-y-3'>
-                  <div className='flex items-center justify-between border-b pb-2 text-xs'>
-                    <div>
-                      <span className='text-foreground font-semibold'>
-                        #{guestTicketResp.data.ticket.id} -{' '}
-                        {guestTicketResp.data.ticket.title}
-                      </span>
-                      <p className='text-muted-foreground mt-0.5 text-[10px]'>
-                        {guestTicketResp.data.ticket.guest_contact}
-                      </p>
-                    </div>
-                    <div className='flex items-center gap-1'>
-                      <Button
-                        variant='ghost'
-                        size='icon'
-                        className='h-7 w-7'
-                        title={t('Download Transcript')}
-                        onClick={handleDownloadTranscript}
-                      >
-                        <Download className='h-3.5 w-3.5' />
-                      </Button>
-                      <Button
-                        variant='ghost'
-                        size='icon'
-                        className='h-7 w-7'
-                        title={t('New Chat')}
-                        onClick={handleNewGuestChat}
-                      >
-                        <PlusCircle className='h-3.5 w-3.5' />
-                      </Button>
-                    </div>
-                  </div>
-
-                  {/* Messages */}
-                  <div className='max-h-[280px] space-y-2.5 overflow-y-auto pr-1'>
-                    {guestTicketResp.data.messages.map((m) => (
-                      <div
-                        key={m.id}
-                        className={`max-w-[88%] rounded-xl px-3 py-2 text-xs shadow-xs ${
-                          m.is_admin
-                            ? 'bg-muted/80 mr-auto rounded-bl-xs border'
-                            : 'bg-primary text-primary-foreground ml-auto rounded-br-xs'
-                        }`}
-                      >
-                        <div className='mb-0.5 text-[10px] font-semibold opacity-75'>
-                          {m.is_admin ? t('Support Agent') : t('You')}
-                        </div>
-                        <MessageContent
-                          content={m.content}
-                          attachments={m.attachments}
-                          isAdmin={m.is_admin}
-                        />
-                      </div>
-                    ))}
-                    {optimisticGuestMsgs.map((m) => (
-                      <div
-                        key={m.id}
-                        className='bg-primary/90 text-primary-foreground ml-auto max-w-[88%] rounded-xl rounded-br-xs px-3 py-2 text-xs shadow-xs'
-                      >
-                        <div className='mb-0.5 text-[10px] font-semibold opacity-75'>
-                          {t('You')}
-                        </div>
-                        <MessageContent
-                          content={m.content}
-                          attachments={m.attachments}
-                          isAdmin={false}
-                        />
-                      </div>
-                    ))}
-                    {guestIsTyping && (
-                      <div className='bg-muted text-muted-foreground mr-auto flex max-w-[85%] items-center gap-2 rounded-2xl rounded-bl-sm px-3 py-2 text-xs'>
-                        <Loader2 className='h-3.5 w-3.5 shrink-0 animate-spin' />
-                        <span>
-                          {guestToolActivity
-                            ? t(guestToolActivity)
-                            : t('Support is typing...')}
+            {!auth.user && (
+              <div className='space-y-3'>
+                {guestTicketData && (
+                  <div className='space-y-3'>
+                    <div className='flex items-center justify-between border-b pb-2 text-xs'>
+                      <div>
+                        <span className='text-foreground font-semibold'>
+                          #{guestTicketData.ticket.id} -{' '}
+                          {guestTicketData.ticket.title}
                         </span>
-                      </div>
-                    )}
-                    <div ref={guestMessagesEndRef} />
-                  </div>
-                  {guestTicketResp?.data?.ticket?.is_claimed &&
-                    !guestTicketResp?.data?.ticket?.human_connected && (
-                      <div className='text-foreground my-2 flex flex-col gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-xs'>
-                        <div className='flex items-center gap-2 font-medium text-amber-700 dark:text-amber-400'>
-                          <Headphones className='h-4 w-4 shrink-0' />
-                          <span>{t('Support representative is ready!')}</span>
-                        </div>
-                        <p className='text-muted-foreground text-[11px]'>
-                          {t(
-                            'A representative has joined this ticket. You can switch to human support or continue with AI.'
-                          )}
+                        <p className='text-muted-foreground mt-0.5 text-[10px]'>
+                          {guestTicketData.ticket.guest_contact}
                         </p>
+                      </div>
+                      <div className='flex items-center gap-1'>
                         <Button
-                          size='sm'
-                          className='w-full bg-emerald-600 font-medium text-white hover:bg-emerald-700'
-                          onClick={() =>
-                            handleConnectHuman(
-                              guestTicketResp.data.ticket.id,
-                              guestSession
-                            )
-                          }
-                          disabled={connectingHuman}
+                          variant='ghost'
+                          size='icon'
+                          className='h-7 w-7'
+                          title={t('Download Transcript')}
+                          onClick={handleDownloadTranscript}
                         >
-                          {connectingHuman && (
-                            <Loader2 className='mr-1.5 h-3.5 w-3.5 animate-spin' />
-                          )}
-                          {t('Connect to Human Support')}
+                          <Download className='h-3.5 w-3.5' />
+                        </Button>
+                        <Button
+                          variant='ghost'
+                          size='icon'
+                          className='h-7 w-7'
+                          title={t('New Chat')}
+                          onClick={handleNewGuestChat}
+                        >
+                          <PlusCircle className='h-3.5 w-3.5' />
                         </Button>
                       </div>
-                    )}
-                </div>
-              ) : loadingGuestTicket ? (
-                <div className='flex items-center justify-center py-8'>
-                  <Loader2 className='text-muted-foreground h-6 w-6 animate-spin' />
-                </div>
-              ) : (
-                // Guest Creation Form
-                <form onSubmit={handleGuestSubmit} className='space-y-3 py-1'>
-                  <div className='bg-muted/50 text-muted-foreground rounded-lg border p-2.5 text-xs'>
-                    {t(
-                      'Welcome! Leave your email or phone number and our team will get back to you.'
-                    )}
-                  </div>
-                  <div className='space-y-1.5'>
-                    <label className='text-foreground text-xs font-medium'>
-                      {t('Email or Phone')} *
-                    </label>
-                    <Input
-                      placeholder={t('e.g. user@example.com or +905...')}
-                      value={guestContact}
-                      onChange={(e) => setGuestContact(e.target.value)}
-                      required
-                      className='h-8 text-xs'
-                    />
-                  </div>
-                  <div className='space-y-1.5'>
-                    <label className='text-foreground text-xs font-medium'>
-                      {t('How can we help?')} *
-                    </label>
-                    <Textarea
-                      placeholder={t('Describe your question or issue...')}
-                      value={guestMessage}
-                      onChange={(e) => setGuestMessage(e.target.value)}
-                      required
-                      rows={3}
-                      className='resize-none text-xs'
-                    />
-                  </div>
-                  {isCaptchaEnabled && captchaProviders.length > 0 && (
-                    <InlineCaptchaChallenge
-                      providers={captchaProviders}
-                      resetCounter={guestCaptchaReset}
-                      onChange={handleGuestCaptchaChange}
-                    />
-                  )}
-                  <Button
-                    type='submit'
-                    size='sm'
-                    className='w-full'
-                    disabled={sending || (isCaptchaEnabled && !guestCaptchaToken)}
-                  >
-                    {sending ? (
-                      <Loader2 className='mr-2 h-4 w-4 animate-spin' />
-                    ) : (
-                      <Send className='mr-2 h-3.5 w-3.5' />
-                    )}
-                    {t('Start Conversation')}
-                  </Button>
-                </form>
-              )
-            ) : (
-              // Authenticated User View
-              <>
-                {effectiveLiveTicketId ? (
-                  <div className='space-y-2'>
-                    <div className='text-muted-foreground border-b pb-2 text-[11px]'>
-                      {t('Live Support')} · #{effectiveLiveTicketId}
                     </div>
-                    <div className='max-h-[280px] space-y-2.5 overflow-y-auto pr-1'>
-                      {loadingLiveTicket ? (
-                        <div className='flex justify-center py-4'>
-                          <Loader2 className='text-muted-foreground h-5 w-5 animate-spin' />
-                        </div>
-                      ) : (
-                        liveTicketDetail?.data?.messages?.map((message) => (
-                          <div
-                            key={message.id}
-                            className={`max-w-[88%] rounded-xl px-3 py-2 text-xs shadow-xs ${
-                              message.is_admin
-                                ? 'bg-muted/80 mr-auto rounded-bl-xs border'
-                                : 'bg-primary text-primary-foreground ml-auto rounded-br-xs'
-                            }`}
-                          >
-                            <div className='mb-0.5 text-[10px] font-semibold opacity-75'>
-                              {message.is_admin ? t('Support Agent') : t('You')}
-                            </div>
-                            <MessageContent
-                              content={message.content}
-                              attachments={message.attachments}
-                              isAdmin={message.is_admin}
-                            />
-                          </div>
-                        ))
-                      )}
-                      {optimisticUserMsgs.map((message) => (
+
+                    {/* Messages */}
+                    <div
+                      ref={guestMessagesRef}
+                      role='log'
+                      aria-label={t('Support messages')}
+                      className='max-h-[280px] space-y-2.5 overflow-y-auto pr-1'
+                    >
+                      {guestTicketData.messages.map((m) => (
                         <div
-                          key={message.id}
+                          key={m.id}
+                          className={`max-w-[88%] rounded-xl px-3 py-2 text-xs shadow-xs ${
+                            m.is_admin
+                              ? 'bg-muted/80 mr-auto rounded-bl-xs border'
+                              : 'bg-primary text-primary-foreground ml-auto rounded-br-xs'
+                          }`}
+                        >
+                          <div className='mb-0.5 text-[10px] font-semibold opacity-75'>
+                            {m.is_admin ? t('Support Agent') : t('You')}
+                          </div>
+                          <MessageContent
+                            content={m.content}
+                            attachments={m.attachments}
+                            isAdmin={m.is_admin}
+                          />
+                        </div>
+                      ))}
+                      {optimisticGuestMsgs.map((m) => (
+                        <div
+                          key={m.id}
                           className='bg-primary/90 text-primary-foreground ml-auto max-w-[88%] rounded-xl rounded-br-xs px-3 py-2 text-xs shadow-xs'
                         >
                           <div className='mb-0.5 text-[10px] font-semibold opacity-75'>
                             {t('You')}
                           </div>
                           <MessageContent
-                            content={message.content}
-                            attachments={message.attachments}
+                            content={m.content}
+                            attachments={m.attachments}
                             isAdmin={false}
                           />
                         </div>
                       ))}
-                      {userIsTyping && (
+                      {guestIsTyping && (
                         <div className='bg-muted text-muted-foreground mr-auto flex max-w-[85%] items-center gap-2 rounded-2xl rounded-bl-sm px-3 py-2 text-xs'>
                           <Loader2 className='h-3.5 w-3.5 shrink-0 animate-spin' />
                           <span>
-                            {userToolActivity
-                              ? t(userToolActivity)
+                            {guestToolActivity
+                              ? t(guestToolActivity)
                               : t('Support is typing...')}
                           </span>
                         </div>
                       )}
-                      <div ref={userMessagesEndRef} />
                     </div>
-                    {liveTicketDetail?.data?.ticket?.is_claimed &&
-                      !liveTicketDetail?.data?.ticket?.human_connected && (
+                    {guestTicketData.ticket?.is_claimed &&
+                      !guestTicketData.ticket?.human_connected && (
                         <div className='text-foreground my-2 flex flex-col gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-xs'>
                           <div className='flex items-center gap-2 font-medium text-amber-700 dark:text-amber-400'>
                             <Headphones className='h-4 w-4 shrink-0' />
@@ -997,13 +926,18 @@ export function LiveSupportWidget() {
                           </div>
                           <p className='text-muted-foreground text-[11px]'>
                             {t(
-                              'A representative has joined this ticket. You can switch to human support or continue with AI.'
+                              'Connect to human support to speak with a representative, or continue with AI.'
                             )}
                           </p>
                           <Button
                             size='sm'
                             className='w-full bg-emerald-600 font-medium text-white hover:bg-emerald-700'
-                            onClick={() => handleConnectHuman(resolvedUserTicketId)}
+                            onClick={() =>
+                              handleConnectHuman(
+                                guestTicketData.ticket.id,
+                                guestSession
+                              )
+                            }
                             disabled={connectingHuman}
                           >
                             {connectingHuman && (
@@ -1014,77 +948,182 @@ export function LiveSupportWidget() {
                         </div>
                       )}
                   </div>
-                ) : (
-                  <div className='bg-muted/50 text-muted-foreground rounded-lg border p-3 text-xs'>
-                    {t(
-                      'Welcome! Have a question or facing an issue? Send a message below and our support team will respond quickly.'
-                    )}
+                )}
+                {loadingGuestTicket && !hasGuestTicketData && (
+                  <div className='flex items-center justify-center py-8'>
+                    <Loader2 className='text-muted-foreground h-6 w-6 animate-spin' />
                   </div>
                 )}
-              </>
+                {!loadingGuestTicket &&
+                  !hasGuestTicketData && (
+                    // Guest Creation Form
+                    <form
+                      onSubmit={handleGuestSubmit}
+                      className='space-y-3 py-1'
+                    >
+                      <div className='bg-muted/50 text-muted-foreground rounded-lg border p-2.5 text-xs'>
+                        {t(
+                          'Welcome! Leave your email or phone number and our team will get back to you.'
+                        )}
+                      </div>
+                      <div className='space-y-1.5'>
+                        <label className='text-foreground text-xs font-medium'>
+                          {t('Email or Phone')} *
+                        </label>
+                        <Input
+                          placeholder={t('e.g. user@example.com or +905...')}
+                          value={guestContact}
+                          onChange={(e) => setGuestContact(e.target.value)}
+                          required
+                          className='h-8 text-xs'
+                        />
+                      </div>
+                      <div className='space-y-1.5'>
+                        <label className='text-foreground text-xs font-medium'>
+                          {t('How can we help?')} *
+                        </label>
+                        <Textarea
+                          placeholder={t('Describe your question or issue...')}
+                          value={guestMessage}
+                          onChange={(e) => setGuestMessage(e.target.value)}
+                          required
+                          rows={3}
+                          className='resize-none text-xs'
+                        />
+                      </div>
+                      {isCaptchaEnabled && captchaProviders.length > 0 && (
+                        <InlineCaptchaChallenge
+                          providers={captchaProviders}
+                          resetCounter={guestCaptchaReset}
+                          onChange={handleGuestCaptchaChange}
+                        />
+                      )}
+                      <Button
+                        type='submit'
+                        size='sm'
+                        className='w-full'
+                        disabled={
+                          sending || (isCaptchaEnabled && !guestCaptchaToken)
+                        }
+                      >
+                        {sending ? (
+                          <Loader2 className='mr-2 h-4 w-4 animate-spin' />
+                        ) : (
+                          <Send className='mr-2 h-3.5 w-3.5' />
+                        )}
+                        {t('Start Conversation')}
+                      </Button>
+                    </form>
+                  )}
+              </div>
+            )}
+            {auth.user && effectiveLiveTicketId && (
+              <div className='space-y-2'>
+                <div className='text-muted-foreground border-b pb-2 text-[11px]'>
+                  {t('Live Support')} · #{effectiveLiveTicketId}
+                </div>
+                <div
+                  ref={userMessagesRef}
+                  role='log'
+                  aria-label={t('Support messages')}
+                  className='max-h-[280px] space-y-2.5 overflow-y-auto pr-1'
+                >
+                  {loadingLiveTicket ? (
+                    <div className='flex justify-center py-4'>
+                      <Loader2 className='text-muted-foreground h-5 w-5 animate-spin' />
+                    </div>
+                  ) : (
+                    liveTicketDetail?.data?.messages?.map((message) => (
+                      <div
+                        key={message.id}
+                        className={`max-w-[88%] rounded-xl px-3 py-2 text-xs shadow-xs ${
+                          message.is_admin
+                            ? 'bg-muted/80 mr-auto rounded-bl-xs border'
+                            : 'bg-primary text-primary-foreground ml-auto rounded-br-xs'
+                        }`}
+                      >
+                        <div className='mb-0.5 text-[10px] font-semibold opacity-75'>
+                          {message.is_admin ? t('Support Agent') : t('You')}
+                        </div>
+                        <MessageContent
+                          content={message.content}
+                          attachments={message.attachments}
+                          isAdmin={message.is_admin}
+                        />
+                      </div>
+                    ))
+                  )}
+                  {optimisticUserMsgs.map((message) => (
+                    <div
+                      key={message.id}
+                      className='bg-primary/90 text-primary-foreground ml-auto max-w-[88%] rounded-xl rounded-br-xs px-3 py-2 text-xs shadow-xs'
+                    >
+                      <div className='mb-0.5 text-[10px] font-semibold opacity-75'>
+                        {t('You')}
+                      </div>
+                      <MessageContent
+                        content={message.content}
+                        attachments={message.attachments}
+                        isAdmin={false}
+                      />
+                    </div>
+                  ))}
+                  {userIsTyping && (
+                    <div className='bg-muted text-muted-foreground mr-auto flex max-w-[85%] items-center gap-2 rounded-2xl rounded-bl-sm px-3 py-2 text-xs'>
+                      <Loader2 className='h-3.5 w-3.5 shrink-0 animate-spin' />
+                      <span>
+                        {userToolActivity
+                          ? t(userToolActivity)
+                          : t('Support is typing...')}
+                      </span>
+                    </div>
+                  )}
+                </div>
+                {liveTicketDetail?.data?.ticket?.is_claimed &&
+                  !liveTicketDetail?.data?.ticket?.human_connected && (
+                    <div className='text-foreground my-2 flex flex-col gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-xs'>
+                      <div className='flex items-center gap-2 font-medium text-amber-700 dark:text-amber-400'>
+                        <Headphones className='h-4 w-4 shrink-0' />
+                        <span>{t('Support representative is ready!')}</span>
+                      </div>
+                      <p className='text-muted-foreground text-[11px]'>
+                        {t(
+                          'Connect to human support to speak with a representative, or continue with AI.'
+                        )}
+                      </p>
+                      <Button
+                        size='sm'
+                        className='w-full bg-emerald-600 font-medium text-white hover:bg-emerald-700'
+                        onClick={() => handleConnectHuman(resolvedUserTicketId)}
+                        disabled={connectingHuman}
+                      >
+                        {connectingHuman && (
+                          <Loader2 className='mr-1.5 h-3.5 w-3.5 animate-spin' />
+                        )}
+                        {t('Connect to Human Support')}
+                      </Button>
+                    </div>
+                  )}
+              </div>
+            )}
+            {auth.user && !effectiveLiveTicketId && (
+              <div className='bg-muted/50 text-muted-foreground rounded-lg border p-3 text-xs'>
+                {t(
+                  'Welcome! Have a question or facing an issue? Send a message below and our support team will respond quickly.'
+                )}
+              </div>
             )}
           </CardContent>
 
           {/* Footer Input Area with Attachment Preview Directly Above Input */}
-          {!auth.user && guestSession && guestTicketResp?.data ? (
-            guestTicketResp.data.ticket?.status === 'closed' ? (
+          {!auth.user &&
+            guestSession &&
+            guestTicketData &&
+            (guestTicketData.ticket?.status === 'closed' ? (
               <CardFooter className='bg-card flex flex-col items-center gap-2 border-t p-3 text-center'>
-                <p className='text-xs font-medium text-foreground'>
+                <p className='text-foreground text-xs font-medium'>
                   {t('This support ticket has been closed.')}
                 </p>
-                {(csatRating || guestTicketResp.data.ticket?.rating || 0) > 0 ? (
-                  <div className='flex items-center gap-1 text-xs text-amber-500'>
-                    {[1, 2, 3, 4, 5].map((s) => (
-                      <Star
-                        key={s}
-                        className={
-                          s <= (csatRating || guestTicketResp.data?.ticket?.rating || 0)
-                            ? 'h-4 w-4 fill-amber-500 text-amber-500'
-                            : 'h-4 w-4 text-muted-foreground/30'
-                        }
-                      />
-                    ))}
-                    <span className='ms-1 text-muted-foreground'>
-                      {t('Thank you for your feedback!')}
-                    </span>
-                  </div>
-                ) : (
-                  <div className='flex flex-col items-center gap-1'>
-                    <span className='text-[11px] text-muted-foreground'>
-                      {t('Rate your support experience (optional)')}
-                    </span>
-                    <div className='flex items-center gap-1'>
-                      {[1, 2, 3, 4, 5].map((s) => (
-                        <button
-                          key={s}
-                          type='button'
-                          disabled={csatSaving}
-                          onMouseEnter={() => setCsatHover(s)}
-                          onMouseLeave={() => setCsatHover(0)}
-                          onClick={async () => {
-                            setCsatSaving(true)
-                            try {
-                              const r = await rateGuestTicket(guestSession, s)
-                              if (r.success) setCsatRating(s)
-                            } finally {
-                              setCsatSaving(false)
-                            }
-                          }}
-                          className='p-0.5 transition-transform hover:scale-110'
-                          aria-label={`${s} / 5`}
-                        >
-                          <Star
-                            className={
-                              s <= (csatHover || csatRating)
-                                ? 'h-5 w-5 fill-amber-500 text-amber-500'
-                                : 'h-5 w-5 text-muted-foreground/40'
-                            }
-                          />
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
                 <Button
                   type='button'
                   variant='outline'
@@ -1095,131 +1134,79 @@ export function LiveSupportWidget() {
                     try {
                       localStorage.removeItem(GUEST_SESSION_KEY)
                     } catch {}
-                    setCsatRating(0)
                   }}
                 >
                   {t('Start New Conversation')}
                 </Button>
               </CardFooter>
             ) : (
-            <CardFooter className='bg-card flex flex-col items-stretch border-t p-3'>
-              <TicketAttachmentPreviewBar
-                files={pendingGuestFiles}
-                onRemove={(id) => removeFileFrom(id, setPendingGuestFiles)}
-                compact
-              />
-              <form
-                onSubmit={handleGuestReply}
-                className='flex w-full items-center gap-1.5'
-              >
-                <input
-                  ref={guestFileInputRef}
-                  type='file'
-                  accept='image/*,video/*'
-                  multiple
-                  className='hidden'
-                  onChange={(e) => {
-                    appendFiles(e.target.files, pendingGuestFiles, setPendingGuestFiles)
-                    e.target.value = ''
-                  }}
+              <CardFooter className='bg-card flex flex-col items-stretch border-t p-3'>
+                <TicketAttachmentPreviewBar
+                  files={pendingGuestFiles}
+                  onRemove={(id) => removeFileFrom(id, setPendingGuestFiles)}
+                  compact
                 />
-                <Button
-                  type='button'
-                  variant='ghost'
-                  size='icon'
-                  className='h-9 w-9 shrink-0'
-                  title={t('Attach Files')}
-                  disabled={sending}
-                  onClick={() => guestFileInputRef.current?.click()}
+                <form
+                  onSubmit={handleGuestReply}
+                  className='flex w-full items-center gap-1.5'
                 >
-                  <Paperclip className='h-4 w-4' />
-                </Button>
-                <Input
-                  placeholder={t('Type a reply...')}
-                  value={guestReply}
-                  onChange={(e) => setGuestReply(e.target.value)}
-                  disabled={sending}
-                  className='h-9 text-xs'
-                />
-                <Button
-                  type='submit'
-                  size='icon'
-                  className='h-9 w-9 shrink-0'
-                  disabled={
-                    sending ||
-                    (!guestReply.trim() && pendingGuestFiles.length === 0)
-                  }
-                >
-                  {sending ? (
-                    <Loader2 className='h-4 w-4 animate-spin' />
-                  ) : (
-                    <Send className='h-4 w-4' />
-                  )}
-                </Button>
-              </form>
-            </CardFooter>
-            )
-          ) : auth.user ? (
-            liveTicketDetail?.data?.ticket?.status === 'closed' ? (
+                  <input
+                    ref={guestFileInputRef}
+                    type='file'
+                    accept='image/*,video/*'
+                    multiple
+                    className='hidden'
+                    onChange={(e) => {
+                      appendFiles(
+                        e.target.files,
+                        pendingGuestFiles,
+                        setPendingGuestFiles
+                      )
+                      e.target.value = ''
+                    }}
+                  />
+                  <Button
+                    type='button'
+                    variant='ghost'
+                    size='icon'
+                    className='h-9 w-9 shrink-0'
+                    title={t('Attach Files')}
+                    disabled={sending}
+                    onClick={() => guestFileInputRef.current?.click()}
+                  >
+                    <Paperclip className='h-4 w-4' />
+                  </Button>
+                  <Input
+                    placeholder={t('Type a reply...')}
+                    value={guestReply}
+                    onChange={(e) => setGuestReply(e.target.value)}
+                    disabled={sending}
+                    className='h-9 text-xs'
+                  />
+                  <Button
+                    type='submit'
+                    size='icon'
+                    className='h-9 w-9 shrink-0'
+                    disabled={
+                      sending ||
+                      (!guestReply.trim() && pendingGuestFiles.length === 0)
+                    }
+                  >
+                    {sending ? (
+                      <Loader2 className='h-4 w-4 animate-spin' />
+                    ) : (
+                      <Send className='h-4 w-4' />
+                    )}
+                  </Button>
+                </form>
+              </CardFooter>
+            ))}
+          {auth.user &&
+            (liveTicketDetail?.data?.ticket?.status === 'closed' ? (
               <CardFooter className='bg-card flex flex-col items-center gap-2 border-t p-3 text-center'>
-                <p className='text-xs font-medium text-foreground'>
+                <p className='text-foreground text-xs font-medium'>
                   {t('This support ticket has been closed.')}
                 </p>
-                {(csatRating || liveTicketDetail.data.ticket?.rating || 0) > 0 ? (
-                  <div className='flex items-center gap-1 text-xs text-amber-500'>
-                    {[1, 2, 3, 4, 5].map((s) => (
-                      <Star
-                        key={s}
-                        className={
-                          s <= (csatRating || liveTicketDetail.data?.ticket?.rating || 0)
-                            ? 'h-4 w-4 fill-amber-500 text-amber-500'
-                            : 'h-4 w-4 text-muted-foreground/30'
-                        }
-                      />
-                    ))}
-                    <span className='ms-1 text-muted-foreground'>
-                      {t('Thank you for your feedback!')}
-                    </span>
-                  </div>
-                ) : (
-                  <div className='flex flex-col items-center gap-1'>
-                    <span className='text-[11px] text-muted-foreground'>
-                      {t('Rate your support experience (optional)')}
-                    </span>
-                    <div className='flex items-center gap-1'>
-                      {[1, 2, 3, 4, 5].map((s) => (
-                        <button
-                          key={s}
-                          type='button'
-                          disabled={csatSaving}
-                          onMouseEnter={() => setCsatHover(s)}
-                          onMouseLeave={() => setCsatHover(0)}
-                          onClick={async () => {
-                            const tid = liveTicketDetail.data?.ticket?.id
-                            if (!tid) return
-                            setCsatSaving(true)
-                            try {
-                              const r = await rateTicket(tid, s)
-                              if (r.success) setCsatRating(s)
-                            } finally {
-                              setCsatSaving(false)
-                            }
-                          }}
-                          className='p-0.5 transition-transform hover:scale-110'
-                          aria-label={`${s} / 5`}
-                        >
-                          <Star
-                            className={
-                              s <= (csatHover || csatRating)
-                                ? 'h-5 w-5 fill-amber-500 text-amber-500'
-                                : 'h-5 w-5 text-muted-foreground/40'
-                            }
-                          />
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
                 <Button
                   type='button'
                   variant='outline'
@@ -1229,71 +1216,73 @@ export function LiveSupportWidget() {
                     const closedId = liveTicketDetail.data?.ticket?.id
                     if (closedId) setDismissedClosedTicketId(closedId)
                     setLastLiveTicketId(null)
-                    setCsatRating(0)
                   }}
                 >
                   {t('Start New Conversation')}
                 </Button>
               </CardFooter>
             ) : (
-            <CardFooter className='bg-card flex flex-col items-stretch border-t p-3'>
-              <TicketAttachmentPreviewBar
-                files={pendingUserFiles}
-                onRemove={(id) => removeFileFrom(id, setPendingUserFiles)}
-                compact
-              />
-              <form
-                onSubmit={handleSendQuickMessage}
-                className='flex w-full items-center gap-1.5'
-              >
-                <input
-                  ref={userFileInputRef}
-                  type='file'
-                  accept='image/*,video/*'
-                  multiple
-                  className='hidden'
-                  onChange={(e) => {
-                    appendFiles(e.target.files, pendingUserFiles, setPendingUserFiles)
-                    e.target.value = ''
-                  }}
+              <CardFooter className='bg-card flex flex-col items-stretch border-t p-3'>
+                <TicketAttachmentPreviewBar
+                  files={pendingUserFiles}
+                  onRemove={(id) => removeFileFrom(id, setPendingUserFiles)}
+                  compact
                 />
-                <Button
-                  type='button'
-                  variant='ghost'
-                  size='icon'
-                  className='h-9 w-9 shrink-0'
-                  title={t('Attach Files')}
-                  disabled={sending}
-                  onClick={() => userFileInputRef.current?.click()}
+                <form
+                  onSubmit={handleSendQuickMessage}
+                  className='flex w-full items-center gap-1.5'
                 >
-                  <Paperclip className='h-4 w-4' />
-                </Button>
-                <Input
-                  placeholder={t('Type a message to support...')}
-                  value={quickMessage}
-                  onChange={(e) => setQuickMessage(e.target.value)}
-                  disabled={sending}
-                  className='h-9 text-xs'
-                />
-                <Button
-                  type='submit'
-                  size='icon'
-                  className='h-9 w-9 shrink-0'
-                  disabled={
-                    sending ||
-                    (!quickMessage.trim() && pendingUserFiles.length === 0)
-                  }
-                >
-                  {sending ? (
-                    <Loader2 className='h-4 w-4 animate-spin' />
-                  ) : (
-                    <Send className='h-4 w-4' />
-                  )}
-                </Button>
-              </form>
-            </CardFooter>
-            )
-          ) : null}
+                  <input
+                    ref={userFileInputRef}
+                    type='file'
+                    accept='image/*,video/*'
+                    multiple
+                    className='hidden'
+                    onChange={(e) => {
+                      appendFiles(
+                        e.target.files,
+                        pendingUserFiles,
+                        setPendingUserFiles
+                      )
+                      e.target.value = ''
+                    }}
+                  />
+                  <Button
+                    type='button'
+                    variant='ghost'
+                    size='icon'
+                    className='h-9 w-9 shrink-0'
+                    title={t('Attach Files')}
+                    disabled={sending}
+                    onClick={() => userFileInputRef.current?.click()}
+                  >
+                    <Paperclip className='h-4 w-4' />
+                  </Button>
+                  <Input
+                    placeholder={t('Type a message to support...')}
+                    value={quickMessage}
+                    onChange={(e) => setQuickMessage(e.target.value)}
+                    disabled={sending}
+                    className='h-9 text-xs'
+                  />
+                  <Button
+                    type='submit'
+                    size='icon'
+                    className='h-9 w-9 shrink-0'
+                    disabled={
+                      sending ||
+                      (!quickMessage.trim() && pendingUserFiles.length === 0)
+                    }
+                  >
+                    {sending ? (
+                      <Loader2 className='h-4 w-4 animate-spin' />
+                    ) : (
+                      <Send className='h-4 w-4' />
+                    )}
+                  </Button>
+                </form>
+              </CardFooter>
+            ))}
         </Card>
       ) : (
         <div className='relative inline-block'>

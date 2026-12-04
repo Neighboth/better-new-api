@@ -1,0 +1,266 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { toast } from 'sonner'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+
+import { LiveSupportWidget } from '../live-support-widget'
+
+const { I18nextProvider, initReactI18next } = await import('react-i18next')
+const i18n = (await import('i18next')).default
+
+await i18n.use(initReactI18next).init({ lng: 'en', resources: {} })
+
+vi.mock('@/features/auth/hooks/use-captcha', () => ({
+  useCaptcha: () => ({ isCaptchaEnabled: false, providers: [] }),
+}))
+
+vi.mock('@/stores/auth-store', () => ({ useAuthStore: vi.fn() }))
+
+vi.mock('../../api', () => ({
+  addGuestTicketMessage: vi.fn(),
+  addTicketMessage: vi.fn(),
+  connectHumanSupport: vi.fn(),
+  connectHumanSupportGuest: vi.fn(),
+  createGuestTicket: vi.fn(),
+  createTicket: vi.fn(),
+  downloadGuestTicketTranscript: vi.fn(),
+  getGuestTicket: vi.fn(),
+  getTicketConfig: vi.fn(),
+  getTicketDetail: vi.fn(),
+  getUserTickets: vi.fn(),
+  uploadGuestTicketMedia: vi.fn(),
+  uploadTicketMedia: vi.fn(),
+}))
+
+const ticketAPI = await import('../../api')
+const authStore = await import('@/stores/auth-store')
+const nativeScrollTo = HTMLElement.prototype.scrollTo
+
+const closedTicket = {
+  id: 17,
+  user_id: 3,
+  title: 'Live Support',
+  category: 'technical' as const,
+  priority: 'normal' as const,
+  status: 'closed' as const,
+  last_reply_at: 10,
+  created_at: 10,
+  updated_at: 10,
+  is_live_support: true,
+  rating: 0,
+}
+
+async function renderWidget() {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: 0 } },
+  })
+  const view = render(
+    <QueryClientProvider client={client}>
+      <I18nextProvider i18n={i18n}>
+        <LiveSupportWidget />
+      </I18nextProvider>
+    </QueryClientProvider>
+  )
+  clients.push(client)
+  return { ...view, client }
+}
+
+const clients: QueryClient[] = []
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  vi.mocked(authStore.useAuthStore).mockReturnValue({
+    auth: { user: { id: 3 }, accessToken: '', session: null },
+  } as never)
+  vi.mocked(ticketAPI.getTicketConfig).mockResolvedValue({
+    success: true,
+    data: {
+      enabled: true,
+      live_support_enabled: true,
+      notify_admin_on_new_ticket: false,
+      notify_user_on_reply: false,
+    },
+  })
+  vi.mocked(ticketAPI.getUserTickets).mockResolvedValue({
+    success: true,
+    data: { items: [closedTicket], total: 1 },
+  })
+  vi.mocked(ticketAPI.getTicketDetail).mockResolvedValue({
+    success: true,
+    data: { ticket: closedTicket, messages: [] },
+  })
+})
+
+afterEach(() => {
+  clients.splice(0).forEach((client) => client.clear())
+  vi.restoreAllMocks()
+  vi.clearAllMocks()
+  window.localStorage.clear()
+  Object.defineProperty(HTMLElement.prototype, 'scrollTo', {
+    configurable: true,
+    value: nativeScrollTo,
+  })
+})
+
+describe('LiveSupportWidget', () => {
+  test('a closed live-support conversation no longer offers a rating', async () => {
+    await renderWidget()
+    fireEvent.click(await screen.findByRole('button', { name: 'Live Support' }))
+
+    expect(
+      await screen.findByText('This support ticket has been closed.')
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Start New Conversation' })
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText('Rate your support experience (optional)')
+    ).not.toBeInTheDocument()
+  })
+
+  test('new support messages scroll the message list into view', async () => {
+    const activeTicket = { ...closedTicket, status: 'open' as const }
+    vi.mocked(ticketAPI.getUserTickets).mockResolvedValue({
+      success: true,
+      data: { items: [activeTicket], total: 1 },
+    })
+    vi.mocked(ticketAPI.getTicketDetail).mockResolvedValue({
+      success: true,
+      data: {
+        ticket: activeTicket,
+        messages: [
+          {
+            id: 4,
+            ticket_id: activeTicket.id,
+            user_id: 0,
+            is_admin: true,
+            content: 'Support agent reply',
+            created_at: 11,
+          },
+        ],
+      },
+    })
+    const scrollTo = vi.fn()
+    Object.defineProperty(HTMLElement.prototype, 'scrollTo', {
+      configurable: true,
+      value: scrollTo,
+    })
+
+    await renderWidget()
+    fireEvent.click(await screen.findByRole('button', { name: 'Live Support' }))
+    const reply = await screen.findByText('Support agent reply')
+
+    await waitFor(() => expect(scrollTo).toHaveBeenCalled())
+    expect(scrollTo.mock.calls[0]).toEqual([{ top: 0, behavior: 'smooth' }])
+    const scrollTarget = scrollTo.mock.contexts[0] as HTMLElement
+    expect(scrollTarget.contains(reply)).toBe(true)
+  })
+
+  test('a guest without a session can start a conversation', async () => {
+    vi.mocked(authStore.useAuthStore).mockReturnValue({
+      auth: { user: null },
+    } as never)
+
+    await renderWidget()
+    fireEvent.click(await screen.findByRole('button', { name: 'Live Support' }))
+
+    expect(
+      await screen.findByRole('button', { name: 'Start Conversation' })
+    ).toBeInTheDocument()
+    expect(ticketAPI.getGuestTicket).not.toHaveBeenCalled()
+  })
+
+  test('a closed guest conversation offers a new chat without a rating or creation form', async () => {
+    vi.mocked(authStore.useAuthStore).mockReturnValue({
+      auth: { user: null },
+    } as never)
+    localStorage.setItem('guest_ticket_session', 'guest-session')
+    vi.mocked(ticketAPI.getGuestTicket).mockResolvedValue({
+      success: true,
+      data: { ticket: closedTicket, messages: [] },
+    })
+
+    await renderWidget()
+    fireEvent.click(await screen.findByRole('button', { name: 'Live Support' }))
+
+    expect(
+      await screen.findByRole('button', { name: 'Start New Conversation' })
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Start Conversation' })
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: '1 / 5' })
+    ).not.toBeInTheDocument()
+  })
+
+  test('starting a new conversation dismisses the closed authenticated ticket', async () => {
+    await renderWidget()
+    fireEvent.click(await screen.findByRole('button', { name: 'Live Support' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Start New Conversation' })
+    )
+
+    expect(
+      await screen.findByPlaceholderText('Type a message to support...')
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText('This support ticket has been closed.')
+    ).not.toBeInTheDocument()
+  })
+
+  test('a failed support reply displays an inline error and preserves the message without a toast', async () => {
+    const activeTicket = { ...closedTicket, status: 'open' as const }
+    vi.mocked(ticketAPI.getUserTickets).mockResolvedValue({
+      success: true,
+      data: { items: [activeTicket], total: 1 },
+    })
+    vi.mocked(ticketAPI.getTicketDetail).mockResolvedValue({
+      success: true,
+      data: { ticket: activeTicket, messages: [] },
+    })
+    vi.mocked(ticketAPI.addTicketMessage).mockRejectedValue(
+      new Error('Support unavailable')
+    )
+    const errorToast = vi.spyOn(toast, 'error')
+
+    await renderWidget()
+    fireEvent.click(await screen.findByRole('button', { name: 'Live Support' }))
+    const input = await screen.findByPlaceholderText(
+      'Type a message to support...'
+    )
+    fireEvent.change(input, { target: { value: 'Please help' } })
+    const form = input.closest('form')
+    expect(form).not.toBeNull()
+    if (form) fireEvent.submit(form)
+
+    expect(await screen.findByText('Support unavailable')).toBeInTheDocument()
+    expect(input).toHaveValue('Please help')
+    expect(errorToast).not.toHaveBeenCalled()
+  })
+
+  test('scrolling falls back to the message list when scrollTo is unavailable', async () => {
+    Object.defineProperty(HTMLElement.prototype, 'scrollTo', {
+      configurable: true,
+      value: undefined,
+    })
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(480)
+    const activeTicket = { ...closedTicket, status: 'open' as const }
+    vi.mocked(ticketAPI.getUserTickets).mockResolvedValue({
+      success: true,
+      data: { items: [activeTicket], total: 1 },
+    })
+    vi.mocked(ticketAPI.getTicketDetail).mockResolvedValue({
+      success: true,
+      data: { ticket: activeTicket, messages: [] },
+    })
+
+    await renderWidget()
+    fireEvent.click(await screen.findByRole('button', { name: 'Live Support' }))
+    const messages = await screen.findByRole('log', {
+      name: 'Support messages',
+    })
+
+    await waitFor(() => expect(messages.scrollTop).toBe(480))
+  })
+})

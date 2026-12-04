@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // ByogPairingSession stores a one-time, time-limited pairing code by hash.
@@ -37,6 +38,23 @@ func ConsumeByogPairingSession(code string) (int, error) {
 		return 0, gorm.ErrRecordNotFound
 	}
 	hash, now := byogPairingHash(code), time.Now().Unix()
+	if DB.Dialector.Name() == "sqlite" {
+		// SQLite does not support SELECT ... FOR UPDATE. Reading first inside a
+		// deferred transaction lets concurrent consumers both acquire read locks
+		// and then fail while upgrading to a write lock. A single DELETE RETURNING
+		// is an atomic one-time consume and avoids that read-to-write race.
+		var consumed ByogPairingSession
+		result := DB.Clauses(clause.Returning{Columns: []clause.Column{{Name: "user_id"}}}).
+			Where("code_hash = ? AND expires_at >= ?", hash, now).
+			Delete(&consumed)
+		if result.Error != nil {
+			return 0, result.Error
+		}
+		if result.RowsAffected != 1 {
+			return 0, gorm.ErrRecordNotFound
+		}
+		return consumed.UserId, nil
+	}
 	var session ByogPairingSession
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		if err := lockForUpdate(tx).Where("code_hash = ? AND expires_at >= ?", hash, now).First(&session).Error; err != nil {

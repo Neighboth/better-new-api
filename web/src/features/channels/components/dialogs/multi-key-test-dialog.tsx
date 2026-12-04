@@ -128,9 +128,7 @@ export function MultiKeyTestDialog({
   const handleDelete = async () => {
     if (!currentRow?.id || !confirmDeleteType) return
     const indicesToDelete =
-      confirmDeleteType === 'failed'
-        ? failedIndices
-        : Array.from(selectedIndices)
+      confirmDeleteType === 'failed' ? failedIndices : [...selectedIndices]
 
     if (indicesToDelete.length === 0) {
       setConfirmDeleteType(null)
@@ -167,7 +165,7 @@ export function MultiKeyTestDialog({
           <div className='flex items-center gap-2'>
             <span>{t('Test Channel Keys')}</span>
             {currentRow && (
-              <span className='font-normal text-muted-foreground text-sm truncate max-w-[280px]'>
+              <span className='text-muted-foreground max-w-[280px] truncate text-sm font-normal'>
                 - {currentRow.name}
               </span>
             )}
@@ -178,17 +176,17 @@ export function MultiKeyTestDialog({
         )}
         contentClassName='max-w-3xl sm:max-w-3xl max-h-[90vh] flex flex-col p-6'
       >
-        <div className='flex flex-col gap-4 py-2 flex-1 min-h-0'>
+        <div className='flex min-h-0 flex-1 flex-col gap-4 py-2'>
           {/* Summary Stats */}
           <div className='grid grid-cols-3 gap-3'>
-            <div className='rounded-xl border border-border/80 bg-card/60 p-3 flex flex-col gap-0.5'>
-              <span className='text-[11px] font-medium text-muted-foreground'>
+            <div className='border-border/80 bg-card/60 flex flex-col gap-0.5 rounded-xl border p-3'>
+              <span className='text-muted-foreground text-[11px] font-medium'>
                 {t('Total Keys')}
               </span>
               <span className='text-xl font-bold'>{results.length}</span>
             </div>
 
-            <div className='rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-3 flex flex-col gap-0.5'>
+            <div className='flex flex-col gap-0.5 rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-3'>
               <div className='flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400'>
                 <CheckCircle2 className='size-3.5' />
                 <span className='text-[11px] font-medium'>{t('Working')}</span>
@@ -198,19 +196,19 @@ export function MultiKeyTestDialog({
               </span>
             </div>
 
-            <div className='rounded-xl border border-destructive/20 bg-destructive/5 p-3 flex flex-col gap-0.5'>
-              <div className='flex items-center gap-1.5 text-destructive'>
+            <div className='border-destructive/20 bg-destructive/5 flex flex-col gap-0.5 rounded-xl border p-3'>
+              <div className='text-destructive flex items-center gap-1.5'>
                 <XCircle className='size-3.5' />
                 <span className='text-[11px] font-medium'>{t('Failed')}</span>
               </div>
-              <span className='text-xl font-bold text-destructive'>
+              <span className='text-destructive text-xl font-bold'>
                 {failingCount}
               </span>
             </div>
           </div>
 
           {/* Action Toolbar */}
-          <div className='flex items-center justify-between gap-2 border-b border-border/60 pb-2.5'>
+          <div className='border-border/60 flex items-center justify-between gap-2 border-b pb-2.5'>
             <div className='flex items-center gap-2'>
               <Checkbox
                 checked={allSelected}
@@ -220,7 +218,7 @@ export function MultiKeyTestDialog({
               />
               <label
                 htmlFor='select-all-keys'
-                className='text-xs font-medium cursor-pointer select-none text-muted-foreground'
+                className='text-muted-foreground cursor-pointer text-xs font-medium select-none'
               >
                 {t('Select All')}
                 {selectedIndices.size > 0 && ` (${selectedIndices.size})`}
@@ -233,7 +231,7 @@ export function MultiKeyTestDialog({
                 size='sm'
                 onClick={() => void runTests()}
                 disabled={isLoading}
-                className='h-8 text-xs gap-1.5'
+                className='h-8 gap-1.5 text-xs'
               >
                 <RefreshCw
                   className={cn('size-3.5', isLoading && 'animate-spin')}
@@ -247,7 +245,7 @@ export function MultiKeyTestDialog({
                   size='sm'
                   onClick={() => setConfirmDeleteType('failed')}
                   disabled={isLoading || isDeleting}
-                  className='h-8 text-xs gap-1.5'
+                  className='h-8 gap-1.5 text-xs'
                 >
                   <Trash2 className='size-3.5' />
                   {t('Delete All Failed ({{count}})', { count: failingCount })}
@@ -260,7 +258,7 @@ export function MultiKeyTestDialog({
                   size='sm'
                   onClick={() => setConfirmDeleteType('selected')}
                   disabled={isLoading || isDeleting}
-                  className='h-8 text-xs gap-1.5 text-destructive border-destructive/40 hover:bg-destructive/10'
+                  className='text-destructive border-destructive/40 hover:bg-destructive/10 h-8 gap-1.5 text-xs'
                 >
                   <Trash2 className='size-3.5' />
                   {t('Delete Selected ({{count}})', {
@@ -272,21 +270,23 @@ export function MultiKeyTestDialog({
           </div>
 
           {/* Results List */}
-          <div className='flex-1 min-h-[300px] max-h-[460px] rounded-xl border border-border/70 overflow-hidden bg-background/50 flex flex-col'>
-            {isLoading ? (
-              <div className='flex-1 flex flex-col items-center justify-center p-8 gap-3 text-muted-foreground'>
-                <Loader2 className='size-8 animate-spin text-primary' />
+          <div className='border-border/70 bg-background/50 flex max-h-[460px] min-h-[300px] flex-1 flex-col overflow-hidden rounded-xl border'>
+            {isLoading && (
+              <div className='text-muted-foreground flex flex-1 flex-col items-center justify-center gap-3 p-8'>
+                <Loader2 className='text-primary size-8 animate-spin' />
                 <p className='text-xs font-medium'>
                   {t('Testing keys in parallel...')}
                 </p>
               </div>
-            ) : results.length === 0 ? (
-              <div className='flex-1 flex flex-col items-center justify-center p-8 text-center text-muted-foreground gap-2'>
+            )}
+            {!isLoading && results.length === 0 && (
+              <div className='text-muted-foreground flex flex-1 flex-col items-center justify-center gap-2 p-8 text-center'>
                 <KeyRound className='size-8 opacity-30' />
                 <p className='text-xs'>{t('No keys found in this channel.')}</p>
               </div>
-            ) : (
-              <div className='flex-1 overflow-y-auto divide-y divide-border/50'>
+            )}
+            {!isLoading && results.length > 0 && (
+              <div className='divide-border/50 flex-1 divide-y overflow-y-auto'>
                 {results.map((item) => {
                   const isSuccess = item.status === 'success'
                   const isChecked = selectedIndices.has(item.index)
@@ -307,37 +307,37 @@ export function MultiKeyTestDialog({
                         className='mt-0.5'
                       />
 
-                      <span className='font-mono text-muted-foreground font-semibold min-w-[28px] text-[11px]'>
+                      <span className='text-muted-foreground min-w-[28px] font-mono text-[11px] font-semibold'>
                         #{item.index + 1}
                       </span>
 
-                      <div className='flex-1 min-w-0 space-y-1'>
-                        <div className='flex items-center gap-2 flex-wrap'>
-                          <span className='font-mono font-medium truncate max-w-[360px] text-[12px]'>
+                      <div className='min-w-0 flex-1 space-y-1'>
+                        <div className='flex flex-wrap items-center gap-2'>
+                          <span className='max-w-[360px] truncate font-mono text-[12px] font-medium'>
                             {item.key}
                           </span>
 
                           {isSuccess ? (
-                            <span className='inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'>
+                            <span className='inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-400'>
                               <CheckCircle2 className='size-3' />
                               {t('Working')}
                             </span>
                           ) : (
-                            <span className='inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-destructive/10 text-destructive'>
+                            <span className='bg-destructive/10 text-destructive inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-medium'>
                               <XCircle className='size-3' />
                               {t('Failed')}
                             </span>
                           )}
 
                           {item.latency_ms > 0 && (
-                            <span className='text-[10px] font-mono text-muted-foreground px-1.5 py-0.2 rounded bg-muted/60'>
+                            <span className='text-muted-foreground py-0.2 bg-muted/60 rounded px-1.5 font-mono text-[10px]'>
                               {item.latency_ms} ms
                             </span>
                           )}
                         </div>
 
                         {!isSuccess && item.error && (
-                          <p className='text-[11px] text-destructive/90 break-words font-mono bg-destructive/5 p-1.5 rounded-md border border-destructive/20'>
+                          <p className='text-destructive/90 bg-destructive/5 border-destructive/20 rounded-md border p-1.5 font-mono text-[11px] break-words'>
                             {item.error}
                           </p>
                         )}
@@ -358,7 +358,7 @@ export function MultiKeyTestDialog({
         destructive
         isLoading={isDeleting}
         title={
-          <div className='flex items-center gap-2 text-destructive'>
+          <div className='text-destructive flex items-center gap-2'>
             <AlertTriangle className='size-5' />
             <span>{t('Confirm Key Deletion')}</span>
           </div>

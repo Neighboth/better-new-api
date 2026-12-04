@@ -30,6 +30,7 @@ import {
   Power,
   PowerOff,
   Key,
+  CheckCheck,
   Trash2,
   RefreshCw,
   Loader2,
@@ -141,6 +142,11 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
   const handleManageKeys = () => {
     setCurrentRow(channel)
     setOpen('multi-key-manage')
+  }
+
+  const handleTestKeyResults = () => {
+    setCurrentRow(channel)
+    setOpen('multi-key-test')
   }
 
   const handleToggleStatus = async (
@@ -354,12 +360,20 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
 
           {/* Manage Keys (only for multi-key channels) */}
           {isMultiKey && (
-            <DropdownMenuItem onClick={handleManageKeys}>
-              {t('Manage & Test Keys')}
-              <DropdownMenuShortcut>
-                <Key size={16} />
-              </DropdownMenuShortcut>
-            </DropdownMenuItem>
+            <>
+              <DropdownMenuItem onClick={handleManageKeys}>
+                {t('Manage & Test Keys')}
+                <DropdownMenuShortcut>
+                  <Key size={16} />
+                </DropdownMenuShortcut>
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={handleTestKeyResults}>
+                {t('Test Key Errors')}
+                <DropdownMenuShortcut>
+                  <CheckCheck size={16} />
+                </DropdownMenuShortcut>
+              </DropdownMenuItem>
+            </>
           )}
 
           <DropdownMenuSeparator />

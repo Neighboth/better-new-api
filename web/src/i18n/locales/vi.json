@@ -8488,6 +8488,7 @@
     "Test all {{count}} models": "Kiểm thử tất cả {{count}} mô hình",
     "Test All Channels": "Kiểm tra tất cả các kênh",
     "Test All Keys": "Kiểm tra tất cả khóa",
+    "Test Key Errors": "Kiểm tra khóa và xem lỗi",
     "Test captcha": "Kiểm tra captcha",
     "Test Case #{{n}}": "Ca kiểm thử #{{n}}",
     "Test Channel Connection": "Kiểm tra kết nối kênh",

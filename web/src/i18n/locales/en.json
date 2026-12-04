@@ -8488,6 +8488,7 @@
     "Test all {{count}} models": "Test all {{count}} models",
     "Test All Channels": "Test All Channels",
     "Test All Keys": "Test All Keys",
+    "Test Key Errors": "Test Key Errors",
     "Test captcha": "Test captcha",
     "Test Case #{{n}}": "Test Case #{{n}}",
     "Test Channel Connection": "Test Channel Connection",

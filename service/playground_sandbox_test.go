@@ -90,6 +90,9 @@ func TestExtractDocumentTextFormats(t *testing.T) {
 }
 
 func TestExecutePlaygroundCodeEmbeddedEnginesAndJail(t *testing.T) {
+	if detectBwrapBinary() == "" {
+		t.Skip("requires bubblewrap to exercise the isolated worker")
+	}
 	setting := operation_setting.GetPlaygroundSetting()
 	origEnabled := setting.CodeExecutionEnabled
 	setting.CodeExecutionEnabled = true
@@ -200,6 +203,48 @@ func TestExecutePlaygroundCodeEmbeddedEnginesAndJail(t *testing.T) {
 	// Confirm created file lives strictly inside temp dir
 	_, statErr := os.Stat(filepath.Join(ws, "out.txt"))
 	assert.NoError(t, statErr)
+}
+
+func TestSandboxPublicHTTPFetchUsesCheckedBroker(t *testing.T) {
+	if detectBwrapBinary() == "" {
+		t.Skip("requires bubblewrap to exercise the isolated worker")
+	}
+	setting := operation_setting.GetPlaygroundSetting()
+	oldEnabled := setting.CodeExecutionEnabled
+	setting.CodeExecutionEnabled = true
+	t.Cleanup(func() { setting.CodeExecutionEnabled = oldEnabled })
+
+	result, err := ExecutePlaygroundCode(context.Background(), SandboxExecRequest{
+		UserID:       1,
+		ChatUUID:     "sandbox-public-fetch",
+		Language:     "javascript",
+		Code:         `await fetch("https://example.com").then((r) => console.log(r.status))`,
+		WorkspaceDir: t.TempDir(),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 0, result.ExitCode)
+	assert.Contains(t, result.Stdout, "200")
+}
+
+func TestSandboxPythonPublicHTTPSUsesCheckedProxy(t *testing.T) {
+	if detectBwrapBinary() == "" {
+		t.Skip("requires bubblewrap to exercise the isolated worker")
+	}
+	setting := operation_setting.GetPlaygroundSetting()
+	oldEnabled := setting.CodeExecutionEnabled
+	setting.CodeExecutionEnabled = true
+	t.Cleanup(func() { setting.CodeExecutionEnabled = oldEnabled })
+
+	result, err := ExecutePlaygroundCode(context.Background(), SandboxExecRequest{
+		UserID:       1,
+		ChatUUID:     "sandbox-python-https",
+		Language:     "python",
+		Code:         "import urllib.request\nwith urllib.request.urlopen('https://example.com', timeout=10) as response:\n print(response.status)",
+		WorkspaceDir: t.TempDir(),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 0, result.ExitCode)
+	assert.Contains(t, result.Stdout, "200")
 }
 
 func TestUnwrapDDGRedirect(t *testing.T) {

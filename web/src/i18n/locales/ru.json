@@ -8488,6 +8488,7 @@
     "Test all {{count}} models": "Проверить все модели: {{count}}",
     "Test All Channels": "Проверить все каналы",
     "Test All Keys": "Проверить все ключи",
+    "Test Key Errors": "Проверить ключи и посмотреть ошибки",
     "Test captcha": "Проверить капчу",
     "Test Case #{{n}}": "Тест #{{n}}",
     "Test Channel Connection": "Проверить подключение канала",

@@ -29,7 +29,7 @@ import {
   Star,
   User,
 } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -98,41 +98,46 @@ export function TicketDetailView({
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
   }
 
-  const fetchDetail = async (opts?: { silent?: boolean }) => {
-    const silent = Boolean(opts?.silent)
-    try {
-      if (!silent) setLoading(true)
-      const res = await getTicketDetail(ticketId, { silent })
-      if (res.success && res.data) {
-        setTicket(res.data.ticket)
-        setMessages(res.data.messages || [])
-      } else if (!silent) {
-        toast.error(res.message || t('Failed to load ticket details'))
+  const fetchDetail = useCallback(
+    async (opts?: { silent?: boolean }) => {
+      const silent = Boolean(opts?.silent)
+      try {
+        if (!silent) setLoading(true)
+        const res = await getTicketDetail(ticketId, { silent })
+        if (res.success && res.data) {
+          setTicket(res.data.ticket)
+          setMessages(res.data.messages || [])
+        } else if (!silent) {
+          toast.error(res.message || t('Failed to load ticket details'))
+        }
+      } catch {
+        if (!silent) toast.error(t('Failed to load ticket details'))
+      } finally {
+        if (!silent) setLoading(false)
       }
-    } catch {
-      if (!silent) toast.error(t('Failed to load ticket details'))
-    } finally {
-      if (!silent) setLoading(false)
-    }
-  }
+    },
+    [ticketId, t]
+  )
 
   useEffect(() => {
     void fetchDetail()
-  }, [ticketId])
+  }, [fetchDetail])
 
   // Real-time polling fallback so admins viewing unclaimed live-support tickets
   // always see user messages and AI replies immediately even if WS is interrupted.
   useEffect(() => {
     if (!ticketId || ticket?.status === 'closed') return
     const timer = setInterval(() => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+      if (
+        typeof document !== 'undefined' &&
+        document.visibilityState === 'hidden'
+      ) {
         return
       }
       void fetchDetail({ silent: true })
     }, 3000)
     return () => clearInterval(timer)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ticketId, ticket?.status])
+  }, [fetchDetail, ticket?.status, ticketId])
 
   useEffect(() => {
     scrollToBottom()
@@ -178,12 +183,19 @@ export function TicketDetailView({
               return [...prev, newMsg]
             })
             if (newMsg.is_admin) {
-              setTicket((prev) => (prev ? { ...prev, status: 'answered' } : prev))
+              setTicket((prev) =>
+                prev ? { ...prev, status: 'answered' } : prev
+              )
             } else {
               setTicket((prev) => (prev ? { ...prev, status: 'open' } : prev))
             }
-          } else if (payload.type === 'status_changed' && payload.data?.status) {
-            setTicket((prev) => (prev ? { ...prev, status: payload.data.status } : prev))
+          } else if (
+            payload.type === 'status_changed' &&
+            payload.data?.status
+          ) {
+            setTicket((prev) =>
+              prev ? { ...prev, status: payload.data.status } : prev
+            )
           }
         } catch {
           /* parse error */
@@ -242,7 +254,7 @@ export function TicketDetailView({
     const existingTotal = pendingFiles.reduce((acc, f) => acc + f.file.size, 0)
     let nextTotal = existingTotal
     const added: PendingTicketFile[] = []
-    for (const file of Array.from(fileList)) {
+    for (const file of fileList) {
       const kind = classifyLocalFile(file)
       if (ticket?.is_live_support && kind !== 'image' && kind !== 'video') {
         toast.error(t('Only image and video files are allowed in live support'))
@@ -254,7 +266,9 @@ export function TicketDetailView({
       }
       nextTotal += file.size
       const previewUrl =
-        kind === 'image' || kind === 'video' ? URL.createObjectURL(file) : undefined
+        kind === 'image' || kind === 'video'
+          ? URL.createObjectURL(file)
+          : undefined
       added.push({
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
         file,
@@ -308,7 +322,11 @@ export function TicketDetailView({
       }
 
       const res = isAdminView
-        ? await adminAddTicketMessage(ticketId, replyText.trim(), attachmentsJSON)
+        ? await adminAddTicketMessage(
+            ticketId,
+            replyText.trim(),
+            attachmentsJSON
+          )
         : await addTicketMessage(ticketId, replyText.trim(), attachmentsJSON)
       if (res.success && res.data) {
         setReplyText('')
@@ -352,7 +370,7 @@ export function TicketDetailView({
   if (loading) {
     return (
       <div className='flex h-64 items-center justify-center'>
-        <Loader2 className='h-8 w-8 animate-spin text-muted-foreground' />
+        <Loader2 className='text-muted-foreground h-8 w-8 animate-spin' />
       </div>
     )
   }
@@ -394,7 +412,7 @@ export function TicketDetailView({
                   className={
                     star <= (ticket.rating ?? 0)
                       ? 'h-3.5 w-3.5 fill-amber-500 text-amber-500'
-                      : 'h-3.5 w-3.5 text-muted-foreground/40'
+                      : 'text-muted-foreground/40 h-3.5 w-3.5'
                   }
                 />
               ))}
@@ -427,7 +445,9 @@ export function TicketDetailView({
                 className='bg-muted text-muted-foreground inline-flex items-center rounded-md border px-2 py-0.5 text-xs'
               >
                 {identity.provider}:{' '}
-                <span className='ms-1 font-mono'>{identity.provider_user_id}</span>
+                <span className='ms-1 font-mono'>
+                  {identity.provider_user_id}
+                </span>
                 {identity.username ? ` (${identity.username})` : ''}
               </span>
             ))}
@@ -455,13 +475,15 @@ export function TicketDetailView({
             <Button
               variant='outline'
               size='sm'
-              className='bg-blue-600/10 text-blue-600 hover:bg-blue-600/20 border-blue-500/30'
+              className='border-blue-500/30 bg-blue-600/10 text-blue-600 hover:bg-blue-600/20'
               onClick={async () => {
                 try {
                   const res = await claimTicket(ticket.id)
                   if (res.success) {
                     toast.success(t('Ticket claimed successfully'))
-                    setTicket((prev) => (prev ? { ...prev, is_claimed: true } : prev))
+                    setTicket((prev) =>
+                      prev ? { ...prev, is_claimed: true } : prev
+                    )
                   }
                 } catch {
                   toast.error(t('Failed to claim ticket'))
@@ -493,22 +515,25 @@ export function TicketDetailView({
 
       {/* Info card for admin */}
       {isAdminView && ticket.user_name && (
-        <div className='flex items-center gap-4 rounded-none border border-border bg-muted/30 px-4 py-2 text-sm'>
-          <span className='font-medium text-muted-foreground'>{t('User')}:</span>
+        <div className='border-border bg-muted/30 flex items-center gap-4 rounded-none border px-4 py-2 text-sm'>
+          <span className='text-muted-foreground font-medium'>
+            {t('User')}:
+          </span>
           <span>{ticket.user_name}</span>
           {ticket.user_email && (
             <span className='text-muted-foreground'>({ticket.user_email})</span>
           )}
-          <span className='ml-auto text-xs text-muted-foreground'>
-            {t('Created at')}: {dayjs(ticket.created_at * 1000).format('YYYY-MM-DD HH:mm')}
+          <span className='text-muted-foreground ml-auto text-xs'>
+            {t('Created at')}:{' '}
+            {dayjs(ticket.created_at * 1000).format('YYYY-MM-DD HH:mm')}
           </span>
         </div>
       )}
 
       {/* Conversation Thread */}
-      <Card className='flex flex-col rounded-none border border-border shadow-sm'>
-        <CardHeader className='border-b border-border py-2.5 px-4 bg-muted/40 rounded-none'>
-          <div className='flex items-center justify-between text-xs text-muted-foreground'>
+      <Card className='border-border flex flex-col rounded-none border shadow-sm'>
+        <CardHeader className='border-border bg-muted/40 rounded-none border-b px-4 py-2.5'>
+          <div className='text-muted-foreground flex items-center justify-between text-xs'>
             <span>{t('Conversation History')}</span>
             <span>
               {t('Last updated')}:{' '}
@@ -517,32 +542,36 @@ export function TicketDetailView({
           </div>
         </CardHeader>
 
-        <CardContent className='flex min-h-[300px] flex-col overflow-y-auto p-4 space-y-4 bg-muted/10'>
+        <CardContent className='bg-muted/10 flex min-h-[300px] flex-col space-y-4 overflow-y-auto p-4'>
           {!isAdminView && ticket.is_claimed && !ticket.human_connected && (
-            <div className='rounded-none border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-foreground flex items-center justify-between gap-3'>
+            <div className='text-foreground flex items-center justify-between gap-3 rounded-none border border-amber-500/40 bg-amber-500/10 p-3 text-xs'>
               <div>
                 <span className='font-bold text-amber-800 dark:text-amber-300'>
                   {t('Support representative is ready!')}
                 </span>
                 <p className='text-muted-foreground text-[11px]'>
                   {t(
-                    'A representative has joined this ticket. You can switch to human support or continue with AI.'
+                    'Connect to human support to speak with a representative, or continue with AI.'
                   )}
                 </p>
               </div>
               <Button
                 size='sm'
-                className='rounded-none bg-emerald-600 hover:bg-emerald-700 text-white font-medium shrink-0'
+                className='shrink-0 rounded-none bg-emerald-600 font-medium text-white hover:bg-emerald-700'
                 onClick={async () => {
                   try {
-                    const res = await connectHumanSupport(ticket.id, { silent: false })
+                    const res = await connectHumanSupport(ticket.id, {
+                      silent: false,
+                    })
                     if (res.success) {
                       toast.success(t('Connected to human support'))
                       setTicket((prev) =>
                         prev ? { ...prev, human_connected: true } : prev
                       )
                     } else {
-                      toast.error(res.message || t('Failed to connect to human support'))
+                      toast.error(
+                        res.message || t('Failed to connect to human support')
+                      )
                     }
                   } catch {
                     toast.error(t('Failed to connect to human support'))
@@ -560,17 +589,19 @@ export function TicketDetailView({
             return (
               <div
                 key={msg.id}
-                className='rounded-none border border-border bg-card shadow-sm transition-all overflow-hidden'
+                className='border-border bg-card overflow-hidden rounded-none border shadow-sm transition-all'
               >
                 {/* Post Header Bar */}
-                <div className='flex items-center justify-between border-b border-border px-4 py-2 bg-muted/50 text-xs text-muted-foreground rounded-none'>
+                <div className='border-border bg-muted/50 text-muted-foreground flex items-center justify-between rounded-none border-b px-4 py-2 text-xs'>
                   <div className='flex items-center gap-2'>
-                    <span className='font-medium text-foreground'>
-                      {dayjs(msg.created_at * 1000).format('YYYY-MM-DD HH:mm:ss')}
+                    <span className='text-foreground font-medium'>
+                      {dayjs(msg.created_at * 1000).format(
+                        'YYYY-MM-DD HH:mm:ss'
+                      )}
                     </span>
                   </div>
                   <div className='flex items-center gap-2'>
-                    <span className='font-mono font-semibold text-muted-foreground'>
+                    <span className='text-muted-foreground font-mono font-semibold'>
                       #{postNumber}
                     </span>
                   </div>
@@ -579,13 +610,13 @@ export function TicketDetailView({
                 {/* Post Body with Author Sidebar */}
                 <div className='flex flex-col sm:flex-row'>
                   {/* Left: Author Block */}
-                  <div className='flex sm:flex-col items-center sm:items-center justify-between sm:justify-start gap-3 p-4 border-b sm:border-b-0 sm:border-r border-border sm:w-44 bg-muted/20 shrink-0 text-center rounded-none'>
-                    <Avatar className='h-12 w-12 rounded-none border border-border shadow-sm'>
+                  <div className='border-border bg-muted/20 flex shrink-0 items-center justify-between gap-3 rounded-none border-b p-4 text-center sm:w-44 sm:flex-col sm:items-center sm:justify-start sm:border-r sm:border-b-0'>
+                    <Avatar className='border-border h-12 w-12 rounded-none border shadow-sm'>
                       <AvatarFallback
                         className={
                           isStaff
-                            ? 'rounded-none bg-slate-700 text-white dark:bg-slate-800 dark:text-slate-100 font-bold text-base'
-                            : 'rounded-none bg-muted-foreground/10 text-foreground font-bold text-base'
+                            ? 'rounded-none bg-slate-700 text-base font-bold text-white dark:bg-slate-800 dark:text-slate-100'
+                            : 'bg-muted-foreground/10 text-foreground rounded-none text-base font-bold'
                         }
                       >
                         {isStaff ? (
@@ -595,18 +626,18 @@ export function TicketDetailView({
                         )}
                       </AvatarFallback>
                     </Avatar>
-                    <div className='flex flex-col items-center gap-1 min-w-0'>
-                      <span className='font-bold text-sm text-foreground truncate max-w-[150px]'>
+                    <div className='flex min-w-0 flex-col items-center gap-1'>
+                      <span className='text-foreground max-w-[150px] truncate text-sm font-bold'>
                         {isStaff
                           ? t('Support Team')
                           : msg.user_name || t('User')}
                       </span>
                       {isStaff ? (
-                        <span className='inline-flex items-center gap-1 rounded-none bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider'>
+                        <span className='inline-flex items-center gap-1 rounded-none border border-slate-300 bg-slate-100 px-2 py-0.5 text-[10px] font-bold tracking-wider text-slate-800 uppercase dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'>
                           {t('Staff Member')}
                         </span>
                       ) : (
-                        <span className='inline-flex items-center rounded-none bg-muted text-muted-foreground border border-border px-2 py-0.5 text-[10px] font-medium'>
+                        <span className='bg-muted text-muted-foreground border-border inline-flex items-center rounded-none border px-2 py-0.5 text-[10px] font-medium'>
                           {t('Member')}
                         </span>
                       )}
@@ -614,13 +645,15 @@ export function TicketDetailView({
                   </div>
 
                   {/* Right: Message Content + Media Attachments */}
-                  <div className='flex-1 p-5 min-w-0 flex flex-col justify-between'>
+                  <div className='flex min-w-0 flex-1 flex-col justify-between p-5'>
                     {msg.content && (
-                      <div className='text-sm whitespace-pre-wrap leading-relaxed text-foreground select-text'>
+                      <div className='text-foreground text-sm leading-relaxed whitespace-pre-wrap select-text'>
                         {msg.content}
                       </div>
                     )}
-                    <TicketMessageAttachments rawAttachments={msg.attachments} />
+                    <TicketMessageAttachments
+                      rawAttachments={msg.attachments}
+                    />
                   </div>
                 </div>
               </div>
@@ -630,11 +663,13 @@ export function TicketDetailView({
         </CardContent>
 
         {/* Reply Area */}
-        <div className='border-t p-4 bg-card'>
+        <div className='bg-card border-t p-4'>
           {isClosed && !isAdminView ? (
-            <div className='rounded-md border border-dashed p-4 text-center text-sm text-muted-foreground space-y-3'>
+            <div className='text-muted-foreground space-y-3 rounded-md border border-dashed p-4 text-center text-sm'>
               <p>
-                {t('This ticket is closed. To ask more questions, please create a new ticket.')}
+                {t(
+                  'This ticket is closed. To ask more questions, please create a new ticket.'
+                )}
               </p>
               {(ticket.rating ?? 0) > 0 ? (
                 <div className='flex items-center justify-center gap-1.5 text-xs text-amber-500'>
@@ -644,19 +679,16 @@ export function TicketDetailView({
                       className={
                         s <= (ticket.rating ?? 0)
                           ? 'h-4 w-4 fill-amber-500 text-amber-500'
-                          : 'h-4 w-4 text-muted-foreground/30'
+                          : 'text-muted-foreground/30 h-4 w-4'
                       }
                     />
                   ))}
-                  <span className='ms-1 text-muted-foreground'>
+                  <span className='text-muted-foreground ms-1'>
                     {t('Thank you for your feedback!')}
                   </span>
                 </div>
               ) : (
-                <div className='flex flex-col items-center gap-1.5'>
-                  <span className='text-xs text-muted-foreground'>
-                    {t('Rate your support experience (optional)')}
-                  </span>
+                <div className='flex flex-wrap items-center justify-center gap-1.5'>
                   <div className='flex items-center gap-1'>
                     {[1, 2, 3, 4, 5].map((s) => (
                       <button
@@ -670,7 +702,9 @@ export function TicketDetailView({
                           try {
                             const r = await rateTicket(ticket.id, s)
                             if (r.success) {
-                              setTicket((prev) => (prev ? { ...prev, rating: s } : prev))
+                              setTicket((prev) =>
+                                prev ? { ...prev, rating: s } : prev
+                              )
                               toast.success(t('Thank you for your feedback!'))
                             }
                           } finally {
@@ -684,12 +718,15 @@ export function TicketDetailView({
                           className={
                             s <= csatHover
                               ? 'h-5 w-5 fill-amber-500 text-amber-500'
-                              : 'h-5 w-5 text-muted-foreground/40'
+                              : 'text-muted-foreground/40 h-5 w-5'
                           }
                         />
                       </button>
                     ))}
                   </div>
+                  <span className='text-muted-foreground text-xs'>
+                    {t('Rate your support experience (optional)')}
+                  </span>
                 </div>
               )}
             </div>
@@ -723,7 +760,9 @@ export function TicketDetailView({
                   <input
                     ref={fileInputRef}
                     type='file'
-                    accept={ticket?.is_live_support ? 'image/*,video/*' : undefined}
+                    accept={
+                      ticket?.is_live_support ? 'image/*,video/*' : undefined
+                    }
                     multiple
                     className='hidden'
                     onChange={(e) => {
@@ -741,7 +780,7 @@ export function TicketDetailView({
                     <Paperclip className='mr-1.5 h-3.5 w-3.5' />
                     {t('Attach Files')}
                   </Button>
-                  <span className='text-xs text-muted-foreground hidden sm:inline'>
+                  <span className='text-muted-foreground hidden text-xs sm:inline'>
                     {t('Press Ctrl + Enter to send')} · {t('Max 100 MB')}
                   </span>
                 </div>
@@ -760,7 +799,8 @@ export function TicketDetailView({
                   <Button
                     onClick={handleSendReply}
                     disabled={
-                      sending || (!replyText.trim() && pendingFiles.length === 0)
+                      sending ||
+                      (!replyText.trim() && pendingFiles.length === 0)
                     }
                     size='sm'
                   >

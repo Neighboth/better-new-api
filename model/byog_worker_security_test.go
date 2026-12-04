@@ -53,11 +53,11 @@ func TestStaleByogWorkerCannotUndoBanDeletionOrOwnership(t *testing.T) {
 }
 
 func TestPairingSessionIsHashedExpiringAndSingleUse(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "pairing.db")), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "pairing.db")+"?_busy_timeout=30000"), &gorm.Config{})
 	require.NoError(t, err)
 	sqlDB, err := db.DB()
 	require.NoError(t, err)
-	sqlDB.SetMaxOpenConns(1)
+	sqlDB.SetMaxOpenConns(4)
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	old := DB
 	DB = db

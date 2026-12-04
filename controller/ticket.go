@@ -204,12 +204,12 @@ func GetTicketConfig(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"data": gin.H{
-			"enabled":                           setting.Enabled,
-			"live_support_enabled":              setting.LiveSupportEnabled,
-			"notify_admin_on_new_ticket":        setting.NotifyAdminOnNewTicket,
-			"notify_user_on_reply":              setting.NotifyUserOnReply,
-			"media_max_global_gb":               setting.MediaMaxGlobalGB,
-			"media_max_per_ticket_mb":           setting.MediaMaxPerTicketMB,
+			"enabled":                            setting.Enabled,
+			"live_support_enabled":               setting.LiveSupportEnabled,
+			"notify_admin_on_new_ticket":         setting.NotifyAdminOnNewTicket,
+			"notify_user_on_reply":               setting.NotifyUserOnReply,
+			"media_max_global_gb":                setting.MediaMaxGlobalGB,
+			"media_max_per_ticket_mb":            setting.MediaMaxPerTicketMB,
 			"live_support_max_concurrent_per_ip": operation_setting.GetLiveSupportMaxConcurrentPerIP(),
 			"live_support_daily_guest_limit":     operation_setting.GetLiveSupportDailyGuestLimit(),
 		},
@@ -601,12 +601,10 @@ func TicketWebSocket(c *gin.Context) {
 	}
 	if userId == 0 {
 		if rawCookie, err := c.Cookie(service.RefreshCookieName); err == nil && rawCookie != "" {
-			if sid, ok := service.RefreshTokenSID(rawCookie); ok && sid != "" {
-				if sess, sErr := model.GetUserSessionCached(sid); sErr == nil && sess != nil && sess.Status == model.UserSessionStatusActive && sess.ExpiresAt > time.Now().Unix() {
-					if user, uErr := model.GetUserById(sess.UserID, false); uErr == nil && user != nil && user.Status == common.UserStatusEnabled {
-						userId = user.Id
-						role = user.Role
-					}
+			if identity, authErr := service.ValidateRefreshCredential(rawCookie); authErr == nil {
+				if user, uErr := model.GetUserById(identity.UserID, false); uErr == nil && user != nil && user.Status == common.UserStatusEnabled {
+					userId = user.Id
+					role = user.Role
 				}
 			}
 		}

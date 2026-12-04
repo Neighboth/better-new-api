@@ -2,6 +2,7 @@ package embedcfg
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/QuantumNous/new-api/pkg/icon"
@@ -13,10 +14,10 @@ func TestPatchInnoUninstaller(t *testing.T) {
 	if err != nil {
 		t.Skip("Inno Setup unins000.exe not found on test machine")
 	}
-	icoPath := `Z:\better-new-api\worker\desktop\assets\byog.ico`
+	icoPath := filepath.Join("..", "..", "worker", "desktop", "assets", "byog.ico")
 	icoData, err := os.ReadFile(icoPath)
 	if err != nil {
-		t.Fatalf("Failed to read byog.ico: %v", err)
+		t.Skipf("byog.ico not found in this checkout: %v", err)
 	}
 	pngData := icon.PNG(icoData, icon.MaxResourceSize)
 	if len(pngData) == 0 {

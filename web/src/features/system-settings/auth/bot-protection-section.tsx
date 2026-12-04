@@ -1,3 +1,4 @@
+import { zodResolver } from '@hookform/resolvers/zod'
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -17,7 +18,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { ArrowDown, ArrowUp } from 'lucide-react'
-import { zodResolver } from '@hookform/resolvers/zod'
 import { useEffect, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
@@ -25,9 +25,7 @@ import { toast } from 'sonner'
 import * as z from 'zod'
 
 import { preloadMTCaptchaScript } from '@/components/captcha-widget'
-import { CaptchaDialog } from '@/features/auth/components/captcha-dialog'
-import type { CaptchaProviderOption } from '@/features/auth/hooks/use-captcha'
-
+import { Button } from '@/components/ui/button'
 import {
   Form,
   FormControl,
@@ -37,7 +35,6 @@ import {
   FormLabel,
   FormMessage,
 } from '@/components/ui/form'
-import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
@@ -48,6 +45,8 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
+import { CaptchaDialog } from '@/features/auth/components/captcha-dialog'
+import type { CaptchaProviderOption } from '@/features/auth/hooks/use-captcha'
 
 import {
   SettingsForm,
@@ -162,7 +161,10 @@ export function BotProtectionSection({
     const raw =
       defaultValues.CaptchaProviderOrder ||
       'turnstile,recaptcha,hcaptcha,mtcaptcha,altcha,image'
-    const items = raw.split(',').map((s: string) => s.trim().toLowerCase()).filter(Boolean)
+    const items = raw
+      .split(',')
+      .map((s: string) => s.trim().toLowerCase())
+      .filter(Boolean)
     const defaultList = [
       'turnstile',
       'recaptcha',
@@ -171,7 +173,7 @@ export function BotProtectionSection({
       'altcha',
       'image',
     ]
-    return Array.from(new Set([...items, ...defaultList]))
+    return [...new Set([...items, ...defaultList])]
   })
 
   const moveOrder = (index: number, direction: 'up' | 'down') => {
@@ -182,18 +184,22 @@ export function BotProtectionSection({
     newOrder[index] = newOrder[targetIndex]
     newOrder[targetIndex] = temp
     setProviderOrder(newOrder)
-    form.setValue('CaptchaProviderOrder', newOrder.join(','), { shouldDirty: true })
+    form.setValue('CaptchaProviderOrder', newOrder.join(','), {
+      shouldDirty: true,
+    })
     if (targetIndex === 0 && newOrder[0] !== 'off') {
-      form.setValue('CaptchaType', newOrder[0] as any, { shouldDirty: true })
+      form.setValue(
+        'CaptchaType',
+        newOrder[0] as BotProtectionFormValues['CaptchaType'],
+        { shouldDirty: true }
+      )
     }
   }
 
   const toggleCaptcha = (enabled: boolean) => {
-    form.setValue(
-      'CaptchaType',
-      enabled ? lastProviderRef.current : 'off',
-      { shouldDirty: true }
-    )
+    form.setValue('CaptchaType', enabled ? lastProviderRef.current : 'off', {
+      shouldDirty: true,
+    })
   }
 
   const openCaptchaTest = () => {
@@ -225,18 +231,26 @@ export function BotProtectionSection({
       CaptchaType: data.CaptchaType ?? 'off',
       CaptchaProviderOrder: data.CaptchaProviderOrder ?? '',
       TurnstileSiteKey: data.TurnstileSiteKey ?? '',
-      TurnstileSecretKey: data.TurnstileSecretKey ?? '',
       RecaptchaSiteKey: data.RecaptchaSiteKey ?? '',
-      RecaptchaSecretKey: data.RecaptchaSecretKey ?? '',
       HCaptchaSiteKey: data.HCaptchaSiteKey ?? '',
-      HCaptchaSecretKey: data.HCaptchaSecretKey ?? '',
       MTCaptchaSiteKey: data.MTCaptchaSiteKey ?? '',
-      AltchaHMACKey: data.AltchaHMACKey ?? '',
     }
     // Secret values are never sent back to the page, so an empty field means
     // "keep the stored secret" instead of "erase it".
+    if ((data.TurnstileSecretKey ?? '') !== '') {
+      payload.TurnstileSecretKey = data.TurnstileSecretKey ?? ''
+    }
+    if ((data.RecaptchaSecretKey ?? '') !== '') {
+      payload.RecaptchaSecretKey = data.RecaptchaSecretKey ?? ''
+    }
+    if ((data.HCaptchaSecretKey ?? '') !== '') {
+      payload.HCaptchaSecretKey = data.HCaptchaSecretKey ?? ''
+    }
     if ((data.MTCaptchaPrivateKey ?? '') !== '') {
       payload.MTCaptchaPrivateKey = data.MTCaptchaPrivateKey ?? ''
+    }
+    if ((data.AltchaHMACKey ?? '') !== '') {
+      payload.AltchaHMACKey = data.AltchaHMACKey ?? ''
     }
     try {
       await updateOptions.mutateAsync(payload)
@@ -298,6 +312,9 @@ export function BotProtectionSection({
                 {...field}
               />
             </FormControl>
+            <FormDescription>
+              {t('Leave blank to keep the saved secret.')}
+            </FormDescription>
             <FormMessage />
           </FormItem>
         )}
@@ -311,7 +328,7 @@ export function BotProtectionSection({
         <SettingsForm onSubmit={form.handleSubmit(onSubmit)} autoComplete='off'>
           <SettingsPageFormActions
             onSave={form.handleSubmit(onSubmit)}
-            isSaving={updateOption.isPending}
+            isSaving={updateOptions.isPending}
           />
 
           <SettingsSwitchItem>
@@ -323,10 +340,7 @@ export function BotProtectionSection({
                 )}
               </p>
             </SettingsSwitchContent>
-            <Switch
-              checked={captchaEnabled}
-              onCheckedChange={toggleCaptcha}
-            />
+            <Switch checked={captchaEnabled} onCheckedChange={toggleCaptcha} />
           </SettingsSwitchItem>
 
           {captchaEnabled && (
@@ -354,10 +368,10 @@ export function BotProtectionSection({
 
               <div className='space-y-3 pt-4'>
                 <div>
-                  <h4 className='font-semibold text-sm'>
+                  <h4 className='text-sm font-semibold'>
                     {t('Captcha Fallback Sıralaması')}
                   </h4>
-                  <p className='text-muted-foreground text-xs mt-1'>
+                  <p className='text-muted-foreground mt-1 text-xs'>
                     {t(
                       'Default order: Turnstile -> reCAPTCHA -> hCaptcha -> MTCaptcha -> ALTCHA -> Built-in image. When a provider fails the next one is used automatically. The order can be changed with the arrow buttons.'
                     )}
@@ -367,13 +381,13 @@ export function BotProtectionSection({
                   {providerOrder.map((providerKey, idx) => (
                     <div
                       key={providerKey}
-                      className='flex items-center justify-between rounded-md border bg-card px-3 py-2 text-xs shadow-sm'
+                      className='bg-card flex items-center justify-between rounded-md border px-3 py-2 text-xs shadow-sm'
                     >
                       <div className='flex items-center gap-2'>
-                        <span className='font-mono font-bold text-muted-foreground w-4'>
+                        <span className='text-muted-foreground w-4 font-mono font-bold'>
                           {idx + 1}.
                         </span>
-                        <span className='font-medium text-foreground'>
+                        <span className='text-foreground font-medium'>
                           {t(
                             providerLabels[
                               providerKey as keyof typeof providerLabels
@@ -381,7 +395,7 @@ export function BotProtectionSection({
                           )}
                         </span>
                         {idx === 0 && (
-                          <span className='text-[10px] rounded bg-primary/10 text-primary px-1.5 py-0.5 font-semibold'>
+                          <span className='bg-primary/10 text-primary rounded px-1.5 py-0.5 text-[10px] font-semibold'>
                             {t('İlk Denenen (Varsayılan)')}
                           </span>
                         )}
@@ -463,33 +477,31 @@ export function BotProtectionSection({
                   'MTCaptcha'
                 )}
               {selectedProvider === 'altcha' && (
-                <>
-                  <FormField
-                    control={form.control}
-                    name='AltchaHMACKey'
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>{t('ALTCHA HMAC key (optional)')}</FormLabel>
-                        <FormControl>
-                          <Input
-                            autoComplete='new-password'
-                            placeholder={t(
-                              'A long random secret, for example 64 hex characters'
-                            )}
-                            type='password'
-                            {...field}
-                          />
-                        </FormControl>
-                        <FormDescription>
-                          {t(
-                            'ALTCHA is open source and runs on your own server: the widget solves a proof-of-work challenge signed with this key. No account or external service is needed. Leave the field empty to sign the challenges with the installation secret.'
+                <FormField
+                  control={form.control}
+                  name='AltchaHMACKey'
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{t('ALTCHA HMAC key (optional)')}</FormLabel>
+                      <FormControl>
+                        <Input
+                          autoComplete='new-password'
+                          placeholder={t(
+                            'A long random secret, for example 64 hex characters'
                           )}
-                        </FormDescription>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                </>
+                          type='password'
+                          {...field}
+                        />
+                      </FormControl>
+                      <FormDescription>
+                        {t(
+                          'ALTCHA is open source and runs on your own server: the widget solves a proof-of-work challenge signed with this key. No account or external service is needed. Leave the field empty to sign the challenges with the installation secret.'
+                        )}
+                      </FormDescription>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
               )}
               {selectedProvider === 'image' && (
                 <FormDescription>

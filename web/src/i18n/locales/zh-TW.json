@@ -8488,6 +8488,7 @@
     "Test all {{count}} models": "測試全部 {{count}} 個模型",
     "Test All Channels": "測試所有渠道",
     "Test All Keys": "測試所有金鑰",
+    "Test Key Errors": "測試金鑰並檢視錯誤",
     "Test captcha": "測試驗證碼",
     "Test Case #{{n}}": "測試案例 #{{n}}",
     "Test Channel Connection": "測試渠道連接",

@@ -52,7 +52,7 @@ type SandboxExecRequest struct {
 
 type SandboxExecResult struct {
 	Language     string   `json:"language"`
-	RuntimeTier  string   `json:"runtime_tier,omitempty"` // docker | bwrap | isolated_proc | embedded
+	RuntimeTier  string   `json:"runtime_tier,omitempty"` // docker | bwrap | embedded
 	Stdout       string   `json:"stdout"`
 	Stderr       string   `json:"stderr"`
 	ExitCode     int      `json:"exit_code"`
@@ -89,6 +89,9 @@ var (
 )
 
 func detectDockerRuntime() string {
+	if os.Getenv("PLAYGROUND_ISOLATED_WORKER") == "1" {
+		return ""
+	}
 	sandboxDockerCheckOnce.Do(func() {
 		if strings.TrimSpace(os.Getenv("PLAYGROUND_SANDBOX_DISABLE_DOCKER")) == "1" {
 			return
@@ -210,6 +213,9 @@ func isPrivateOrLocalIP(ip net.IP) bool {
 // sandboxSafeHTTPFetch performs a public HTTP/HTTPS request with strict SSRF
 // protection on every DNS resolution and redirect hop.
 func sandboxSafeHTTPFetch(ctx context.Context, method, rawURL string, headers map[string]string, body []byte) (status int, respHeaders map[string]string, respBody []byte, err error) {
+	if os.Getenv("PLAYGROUND_ISOLATED_WORKER") == "1" {
+		return sandboxBrokerHTTPFetch(method, rawURL, headers, body)
+	}
 	parsed, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Hostname() == "" {
 		return 0, nil, nil, errors.New("only public http:// and https:// URLs are permitted in sandbox")
@@ -296,10 +302,8 @@ func sandboxSafeHTTPFetch(ctx context.Context, method, rawURL string, headers ma
 	return resp.StatusCode, hdrs, data, nil
 }
 
-// ExecutePlaygroundCode runs code inside a multi-tier isolated sandbox:
-//  1. Hardened ephemeral Docker/Podman container (when daemon is available)
-//  2. Isolated OS subprocess (Linux bubblewrap mount/PID/env namespace or scrubbed-env session venv/php/ruby)
-//  3. Embedded pure-Go runtimes (Wazero WASI, Goja JS/TS + fetch, Yaegi Go, Gopher-Lua, SQLite, virtual shell + curl/pip)
+// ExecutePlaygroundCode requires a separate OS-isolated worker for every runtime.
+// No interpreter, subprocess, filesystem or network fallback runs in the API.
 func ExecutePlaygroundCode(ctx context.Context, req SandboxExecRequest) (*SandboxExecResult, error) {
 	setting := operation_setting.GetPlaygroundSetting()
 	if !setting.CodeExecutionEnabled {
@@ -343,34 +347,13 @@ func ExecutePlaygroundCode(ctx context.Context, req SandboxExecRequest) (*Sandbo
 	var (
 		stdout, stderr string
 		exitCode       int
-		tier           = "embedded"
+		tier           = "bwrap"
 	)
 
-	switch lang {
-	case "wasm", "wasi", "webassembly":
-		stdout, stderr, exitCode = runWazeroWASI(execCtx, req, workspaceDir, setting.CodeExecPerContainerRAMMB)
-	case "js", "javascript", "node", "nodejs", "ts", "typescript":
-		code := req.Code
-		if lang == "ts" || lang == "typescript" {
-			code = stripSimpleTypeScriptAnnotations(code)
-		}
-		stdout, stderr, exitCode = runGojaJS(execCtx, code, workspaceDir, maxContainerBytes, req.Env)
-	case "go", "golang":
-		stdout, stderr, exitCode = runYaegiGo(execCtx, req.Code, workspaceDir, req.Env)
-	case "lua":
-		stdout, stderr, exitCode = runGopherLua(execCtx, req.Code, workspaceDir, maxContainerBytes, req.Env)
-	case "sql", "sqlite":
-		stdout, stderr, exitCode = runEmbeddedSQLite(execCtx, req.Code, workspaceDir)
-	case "py", "python", "python3":
-		stdout, stderr, exitCode, tier = runIsolatedPython(execCtx, req.Code, workspaceDir, maxContainerBytes, setting, req.Env)
-	case "php":
-		stdout, stderr, exitCode, tier = runIsolatedPHP(execCtx, req.Code, workspaceDir, setting, req.Env)
-	case "rb", "ruby":
-		stdout, stderr, exitCode, tier = runIsolatedRuby(execCtx, req.Code, workspaceDir, setting, req.Env)
-	case "sh", "bash", "shell":
-		stdout, stderr, exitCode, tier = runIsolatedOrVirtualShell(execCtx, req.Code, workspaceDir, maxContainerBytes, setting, req.Env)
-	default:
-		return nil, fmt.Errorf("unsupported sandbox language %q (supported: python, javascript, typescript, php, go, ruby, lua, sql, shell, wasm)", req.Language)
+	var workerErr error
+	stdout, stderr, exitCode, workerErr = runSandboxWorker(execCtx, req, workspaceDir, maxContainerBytes, setting)
+	if workerErr != nil {
+		return nil, workerErr
 	}
 
 	truncated := false
@@ -686,6 +669,12 @@ func runContainerizedCommand(ctx context.Context, image string, cmdArgs []string
 }
 
 func wrapWithBwrapIfAvailable(ctx context.Context, workspaceDir string, innerCmd []string, envList []string) (*exec.Cmd, string) {
+	// Ordinary subprocesses are allowed only inside the already isolated worker.
+	if os.Getenv("PLAYGROUND_ISOLATED_WORKER") == "1" {
+		cmd := exec.CommandContext(ctx, innerCmd[0], innerCmd[1:]...)
+		cmd.Dir, cmd.Env = workspaceDir, envList
+		return cmd, "bwrap"
+	}
 	absWS, _ := filepath.Abs(workspaceDir)
 	bwrapBin := detectBwrapBinary()
 	if bwrapBin != "" {
@@ -718,10 +707,9 @@ func wrapWithBwrapIfAvailable(ctx context.Context, workspaceDir string, innerCmd
 		cmd.Env = nsEnv
 		return cmd, "bwrap"
 	}
-	cmd := exec.CommandContext(ctx, innerCmd[0], innerCmd[1:]...)
-	cmd.Dir = absWS
-	cmd.Env = envList
-	return cmd, "isolated_proc"
+	// Deliberately return an unstartable command instead of silently weakening
+	// isolation. Public execution always goes through runSandboxWorker.
+	return exec.CommandContext(ctx, "/secure-sandbox-unavailable"), "unavailable"
 }
 
 type limitedWriter struct {
