@@ -12,7 +12,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -35,28 +34,9 @@ var psiphonRotationRegions = []string{
 	"", "US", "GB", "DE", "NL", "CA", "FR", "SG", "JP", "CH", "SE", "AT", "BE", "ES", "IT", "PL",
 }
 
-const (
-	psiphonDefaultTunnelPoolSize = 24
-	psiphonMaxTunnelPoolSize     = 32
-)
-
-// resolvePsiphonTunnelPoolSize controls how many simultaneous tunnels one
-// psiphon-tunnel-core process keeps. Each tunnel normally obtains its own
-// egress IP, so a pool of 24 gives the proxy pool 24 distinct Psiphon exits.
-func resolvePsiphonTunnelPoolSize() int {
-	raw := strings.TrimSpace(os.Getenv("PSIPHON_TUNNEL_POOL_SIZE"))
-	if raw == "" {
-		return psiphonDefaultTunnelPoolSize
-	}
-	n, err := strconv.Atoi(raw)
-	if err != nil || n < 1 {
-		return psiphonDefaultTunnelPoolSize
-	}
-	if n > psiphonMaxTunnelPoolSize {
-		return psiphonMaxTunnelPoolSize
-	}
-	return n
-}
+// psiphonTunnelPoolSize is fixed: one psiphon-tunnel-core process keeps 24
+// simultaneous tunnels, each normally obtaining its own egress IP.
+const psiphonTunnelPoolSize = 24
 
 type psiphonTunnelInstance struct {
 	channelID   int
@@ -284,9 +264,8 @@ func writePsiphonConfig(dir string, socksPort int, region string) (string, error
 	cfgMap["DataRootDirectory"] = dir
 	// A single psiphon-tunnel-core process can hold several tunnels at once and
 	// balance SOCKS connections across them, so concurrent requests leave from
-	// different egress IPs. Operators asked for a 24-exit Psiphon pool; the
-	// size is configurable because every tunnel costs CPU and memory.
-	cfgMap["TunnelPoolSize"] = resolvePsiphonTunnelPoolSize()
+	// different egress IPs. The pool is fixed at 24 exits.
+	cfgMap["TunnelPoolSize"] = psiphonTunnelPoolSize
 	cfgMap["EstablishTunnelTimeoutSeconds"] = 60
 	cfgMap["UseIndistinguishableTLS"] = true
 	if region != "" {

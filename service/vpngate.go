@@ -35,8 +35,6 @@ const (
 	vpngateRefreshInterval     = 10 * time.Minute
 	vpngateWatchdogInterval    = 20 * time.Second
 	vpngateDefaultWarmPoolSize = 24
-	vpngateMinWarmPoolSize     = 8
-	vpngateMaxWarmPoolSize     = 48
 	vpngatePrimaryMaxSessions  = 5
 	vpngateDefaultMaxLatencyMs = 4500
 	vpngateSlotConnectTimeout  = 20 * time.Second
@@ -143,21 +141,6 @@ type VPNGateManager struct {
 	prober   vpngateSlotProber
 }
 
-func resolveVPNGateTargetSlots() int {
-	if raw := strings.TrimSpace(os.Getenv("VPNGATE_WARM_POOL_SIZE")); raw != "" {
-		if n, err := strconv.Atoi(raw); err == nil {
-			if n < vpngateMinWarmPoolSize {
-				return vpngateMinWarmPoolSize
-			}
-			if n > vpngateMaxWarmPoolSize {
-				return vpngateMaxWarmPoolSize
-			}
-			return n
-		}
-	}
-	return vpngateDefaultWarmPoolSize
-}
-
 func resolveVPNGateMaxLatencyMs() int64 {
 	if raw := strings.TrimSpace(os.Getenv("VPNGATE_MAX_LATENCY_MS")); raw != "" {
 		if n, err := strconv.ParseInt(raw, 10, 64); err == nil && n >= 500 {
@@ -170,7 +153,7 @@ func resolveVPNGateMaxLatencyMs() int64 {
 func NewVPNGateManager() *VPNGateManager {
 	return &VPNGateManager{
 		activeChannels: map[int]bool{},
-		targetSlots:    resolveVPNGateTargetSlots(),
+		targetSlots:    vpngateDefaultWarmPoolSize,
 		maxLatencyMs:   resolveVPNGateMaxLatencyMs(),
 		triedIPs:       map[string]time.Time{},
 		slots:          map[int]*vpngateTunnelSlot{},
