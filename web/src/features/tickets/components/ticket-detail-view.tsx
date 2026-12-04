@@ -590,7 +590,10 @@ export function TicketDetailView({
           ref={messagesContainerRef}
           className='bg-muted/10 flex min-h-[300px] flex-col space-y-4 overflow-y-auto p-4'
         >
-          {!isAdminView && ticket.is_claimed && !ticket.human_connected && (
+          {!isAdminView &&
+            ticket.id > 0 &&
+            ticket.is_claimed &&
+            !ticket.human_connected && (
             <div className='text-foreground flex items-center justify-between gap-3 rounded-none border border-amber-500/40 bg-amber-500/10 p-3 text-xs'>
               <div>
                 <span className='font-bold text-amber-800 dark:text-amber-300'>
@@ -606,6 +609,10 @@ export function TicketDetailView({
                 size='sm'
                 className='shrink-0 rounded-none bg-emerald-600 font-medium text-white hover:bg-emerald-700'
                 onClick={async () => {
+                  if (!Number.isFinite(ticket.id) || ticket.id <= 0) {
+                    toast.error(t('Ticket not found'))
+                    return
+                  }
                   try {
                     const res = await connectHumanSupport(ticket.id, {
                       silent: false,
