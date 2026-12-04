@@ -3,6 +3,7 @@ package controller
 import (
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -38,6 +39,47 @@ var (
 	errUserPasswordUnset    = errors.New("user password is not set")
 	errOriginalPasswordFail = errors.New("original password is incorrect")
 )
+
+// disposableEmailDomains blocks the throwaway inbox providers most signup bots
+// rely on. The list is intentionally short and easy to extend: it catches the
+// common services without rejecting privacy-friendly but legitimate mail.
+var disposableEmailDomains = map[string]bool{
+	"10minutemail.com": true, "10minutemail.net": true, "20minutemail.com": true,
+	"33mail.com": true, "anonbox.net": true, "burnermail.io": true,
+	"discard.email": true, "dispostable.com": true, "dropmail.me": true,
+	"emailondeck.com": true, "fakeinbox.com": true, "fakemail.net": true,
+	"getairmail.com": true, "getnada.com": true, "guerrillamail.com": true,
+	"guerrillamail.net": true, "guerrillamail.org": true, "harakirimail.com": true,
+	"inboxkitten.com": true, "jetable.org": true, "maildrop.cc": true,
+	"mailinator.com": true, "mailinator.net": true, "mailnesia.com": true,
+	"mintemail.com": true, "mohmal.com": true, "mytemp.email": true,
+	"sharklasers.com": true, "spam4.me": true, "spamgourmet.com": true,
+	"temp-mail.org": true, "tempail.com": true, "tempmail.com": true,
+	"tempmail.net": true, "tempmailo.com": true, "throwawaymail.com": true,
+	"trashmail.com": true, "trashmail.net": true, "yopmail.com": true,
+	"yopmail.fr": true, "yopmail.net": true, "zetmail.com": true,
+}
+
+func emailDomainIsDisposable(email string) bool {
+	at := strings.LastIndex(email, "@")
+	if at < 0 || at == len(email)-1 {
+		return false
+	}
+	domain := strings.ToLower(strings.TrimSpace(email[at+1:]))
+	return disposableEmailDomains[domain]
+}
+
+func registerIPDailyLimit() int {
+	raw := strings.TrimSpace(os.Getenv("REGISTER_IP_DAILY_LIMIT"))
+	if raw == "" {
+		return 8
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 0 {
+		return 8
+	}
+	return n
+}
 
 func Login(c *gin.Context) {
 	if !common.PasswordLoginEnabled {
@@ -223,8 +265,31 @@ func Register(c *gin.Context) {
 		return
 	}
 	var user model.User
-	err := common.DecodeJson(c.Request.Body, &user)
-	if err != nil {
+	bodyBytes, readErr := io.ReadAll(io.LimitReader(c.Request.Body, 1<<20))
+	if readErr != nil {
+		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+		return
+	}
+	// Honeypot + timing check: real users never fill the hidden website field,
+	// and an immediate POST after page load is the signature of a scripted
+	// client. Both checks stay silent so bots cannot learn which rule fired.
+	var registrationProbe struct {
+		Website       string `json:"website"`
+		FormStartedAt int64  `json:"form_started_at"`
+	}
+	_ = common.Unmarshal(bodyBytes, &registrationProbe)
+	if strings.TrimSpace(registrationProbe.Website) != "" {
+		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+		return
+	}
+	if registrationProbe.FormStartedAt > 0 {
+		elapsedMs := time.Now().UnixMilli() - registrationProbe.FormStartedAt
+		if elapsedMs >= 0 && elapsedMs < 900 {
+			common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+			return
+		}
+	}
+	if err := common.Unmarshal(bodyBytes, &user); err != nil {
 		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
 		return
 	}
@@ -237,6 +302,17 @@ func Register(c *gin.Context) {
 	if err := common.Validate.Struct(&user); err != nil {
 		common.ApiErrorI18n(c, i18n.MsgUserInputInvalid, map[string]any{"Error": err.Error()})
 		return
+	}
+	if user.Email != "" && emailDomainIsDisposable(user.Email) {
+		common.ApiErrorI18n(c, i18n.MsgUserDisposableEmail)
+		return
+	}
+	if limit := registerIPDailyLimit(); limit > 0 {
+		recent := model.CountRegistrationsFromIP(c.ClientIP(), time.Now().Add(-24*time.Hour).Unix())
+		if recent >= int64(limit) {
+			common.ApiErrorI18n(c, i18n.MsgUserRegisterIPLimit)
+			return
+		}
 	}
 	if common.EmailVerificationEnabled {
 		if user.Email == "" || user.VerificationCode == "" {
@@ -619,7 +695,7 @@ func buildSelfUserData(user *model.User) map[string]interface{} {
 		"aff_count":         user.AffCount,
 		"aff_quota":         user.AffQuota,
 		"aff_history_quota": user.AffHistoryQuota,
-		"referral_quota": user.ReferralQuota,
+		"referral_quota":    user.ReferralQuota,
 		"referral_display": func() int64 {
 			if user.ReferralDisplay > 0 {
 				return user.ReferralDisplay
@@ -638,12 +714,12 @@ func buildSelfUserData(user *model.User) map[string]interface{} {
 			}
 			return []interface{}{}
 		}(),
-		"inviter_id":        user.InviterId,
-		"linux_do_id":       user.LinuxDOId,
-		"setting":           user.Setting,
-		"stripe_customer":   user.StripeCustomer,
-		"sidebar_modules":   userSetting.SidebarModules, // 正确提取sidebar_modules字段
-		"permissions":       permissions,
+		"inviter_id":      user.InviterId,
+		"linux_do_id":     user.LinuxDOId,
+		"setting":         user.Setting,
+		"stripe_customer": user.StripeCustomer,
+		"sidebar_modules": userSetting.SidebarModules, // 正确提取sidebar_modules字段
+		"permissions":     permissions,
 	}
 }
 

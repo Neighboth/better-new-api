@@ -29,6 +29,7 @@ type TicketClient struct {
 	Conn     *websocket.Conn
 	UserId   int
 	Role     int
+	Username string
 	TicketId int
 	Send     chan []byte
 }
@@ -240,14 +241,21 @@ func (h *TicketHub) run() {
 		case client := <-h.register:
 			h.mu.Lock()
 			h.clients[client] = true
+			ticketID := client.TicketId
 			h.mu.Unlock()
+			h.BroadcastViewers(ticketID)
 		case client := <-h.unregister:
 			h.mu.Lock()
-			if _, ok := h.clients[client]; ok {
+			_, existed := h.clients[client]
+			if existed {
 				delete(h.clients, client)
 				close(client.Send)
 			}
+			ticketID := client.TicketId
 			h.mu.Unlock()
+			if existed {
+				h.BroadcastViewers(ticketID)
+			}
 		}
 	}
 }
@@ -306,6 +314,37 @@ func (h *TicketHub) BroadcastToAdmins(messageType string, data any) {
 	}
 }
 
+type TicketViewer struct {
+	UserId   int    `json:"user_id"`
+	Username string `json:"username"`
+}
+
+// BroadcastViewers tells everyone in a ticket which admins currently have it
+// open. The UI uses this for the "currently viewing" box at the top.
+func (h *TicketHub) BroadcastViewers(ticketId int) {
+	if ticketId <= 0 {
+		return
+	}
+	h.mu.RLock()
+	seen := map[int]bool{}
+	viewers := make([]TicketViewer, 0, 4)
+	for client := range h.clients {
+		if client.TicketId != ticketId || client.Role < common.RoleAdminUser || client.UserId <= 0 {
+			continue
+		}
+		if seen[client.UserId] {
+			continue
+		}
+		seen[client.UserId] = true
+		viewers = append(viewers, TicketViewer{
+			UserId:   client.UserId,
+			Username: client.Username,
+		})
+	}
+	h.mu.RUnlock()
+	h.BroadcastToTicket(ticketId, "viewers", map[string]any{"viewers": viewers})
+}
+
 func (c *TicketClient) readPump() {
 	defer func() {
 		c.Hub.unregister <- c
@@ -339,6 +378,9 @@ func (c *TicketClient) readPump() {
 					c.TicketId = requestedId
 				} else if ticket, tErr := model.GetTicketById(requestedId); tErr == nil && ticket != nil && ticket.UserId == c.UserId && c.UserId > 0 {
 					c.TicketId = requestedId
+				}
+				if c.TicketId == requestedId {
+					c.Hub.BroadcastViewers(requestedId)
 				}
 			}
 		case "ping":
@@ -441,11 +483,18 @@ func HandleTicketWebSocket(c *gin.Context, userId int, role int) {
 		return
 	}
 
+	username := ""
+	if userId > 0 {
+		if user, userErr := model.GetUserById(userId, false); userErr == nil && user != nil {
+			username = user.Username
+		}
+	}
 	client := &TicketClient{
 		Hub:      GlobalTicketHub,
 		Conn:     conn,
 		UserId:   userId,
 		Role:     role,
+		Username: username,
 		TicketId: ticketId,
 		Send:     make(chan []byte, 256),
 	}

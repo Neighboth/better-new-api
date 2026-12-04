@@ -118,6 +118,43 @@ describe('LiveSupportWidget', () => {
     ).not.toBeInTheDocument()
   })
 
+  test('a system join notice renders as a centered system line, not a user bubble', async () => {
+    const activeTicket = { ...closedTicket, status: 'open' as const }
+    vi.mocked(ticketAPI.getUserTickets).mockResolvedValue({
+      success: true,
+      data: { items: [activeTicket], total: 1 },
+    })
+    vi.mocked(ticketAPI.getTicketDetail).mockResolvedValue({
+      success: true,
+      data: {
+        ticket: activeTicket,
+        messages: [
+          {
+            id: 9,
+            ticket_id: activeTicket.id,
+            user_id: 0,
+            is_admin: false,
+            is_system: true,
+            content:
+              'You are now connected to human support. A support representative has joined the conversation.',
+            created_at: 12,
+          },
+        ],
+      },
+    })
+
+    await renderWidget()
+    fireEvent.click(await screen.findByRole('button', { name: 'Live Support' }))
+
+    expect(
+      await screen.findByText(
+        'You are now connected to human support. A support representative has joined the conversation.'
+      )
+    ).toBeInTheDocument()
+    expect(screen.queryByText('You')).not.toBeInTheDocument()
+    expect(screen.queryByText('Support Agent')).not.toBeInTheDocument()
+  })
+
   test('new support messages scroll the message list into view', async () => {
     const activeTicket = { ...closedTicket, status: 'open' as const }
     vi.mocked(ticketAPI.getUserTickets).mockResolvedValue({

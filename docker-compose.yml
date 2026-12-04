@@ -44,6 +44,10 @@ services:
       - SESSION_SECRET=${SESSION_SECRET:?Set a unique SESSION_SECRET}
       - CRYPTO_SECRET=${CRYPTO_SECRET:?Set a unique CRYPTO_SECRET}
       - TZ=Asia/Shanghai
+      # The sandbox was temporarily disabled in the database during the
+      # isolation incident. This explicit override re-enables the hardened
+      # bwrap worker without requiring a manual settings edit after deploy.
+      - PLAYGROUND_CODE_EXECUTION_ENABLED=true
       - ERROR_LOG_ENABLED=true # 是否启用错误日志记录 (Whether to enable error log recording)
       - BATCH_UPDATE_ENABLED=true  # 是否启用批量更新 (Whether to enable batch update)
       - NODE_NAME=new-api-node-1  # 节点名称，用于审计日志中标识节点身份；多节点/容器部署时建议设置 (Node name used in audit logs; recommended when running multiple instances or in containers)

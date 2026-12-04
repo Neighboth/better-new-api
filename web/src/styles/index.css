@@ -739,3 +739,101 @@ body,
   display: inline-flex;
   animation: marquee 20s linear infinite;
 }
+
+/* highlight.js token palette for Markdown code fences. The surrounding
+ * `pre.hljs` uses the app's muted background, so only token colors change
+ * between light and dark themes. */
+.hljs {
+  color: #24292f;
+  background: transparent;
+}
+.dark .hljs {
+  color: #c9d1d9;
+}
+.hljs-comment,
+.hljs-quote {
+  color: #6e7781;
+  font-style: italic;
+}
+.dark .hljs-comment,
+.dark .hljs-quote {
+  color: #8b949e;
+}
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-literal,
+.hljs-type {
+  color: #cf222e;
+}
+.dark .hljs-keyword,
+.dark .hljs-selector-tag,
+.dark .hljs-literal,
+.dark .hljs-type {
+  color: #ff7b72;
+}
+.hljs-string,
+.hljs-regexp,
+.hljs-attribute,
+.hljs-meta .hljs-string {
+  color: #0a3069;
+}
+.dark .hljs-string,
+.dark .hljs-regexp,
+.dark .hljs-attribute,
+.dark .hljs-meta .hljs-string {
+  color: #a5d6ff;
+}
+.hljs-number,
+.hljs-symbol,
+.hljs-bullet,
+.hljs-variable,
+.hljs-template-variable {
+  color: #0550ae;
+}
+.dark .hljs-number,
+.dark .hljs-symbol,
+.dark .hljs-bullet,
+.dark .hljs-variable,
+.dark .hljs-template-variable {
+  color: #79c0ff;
+}
+.hljs-title,
+.hljs-section,
+.hljs-title.function_,
+.hljs-title.class_ {
+  color: #8250df;
+}
+.dark .hljs-title,
+.dark .hljs-section,
+.dark .hljs-title.function_,
+.dark .hljs-title.class_ {
+  color: #d2a8ff;
+}
+.hljs-built_in,
+.hljs-name,
+.hljs-selector-id,
+.hljs-selector-class {
+  color: #953800;
+}
+.dark .hljs-built_in,
+.dark .hljs-name,
+.dark .hljs-selector-id,
+.dark .hljs-selector-class {
+  color: #ffa657;
+}
+.hljs-attr,
+.hljs-property {
+  color: #116329;
+}
+.dark .hljs-attr,
+.dark .hljs-property {
+  color: #7ee787;
+}
+.hljs-meta,
+.hljs-doctag {
+  color: #57606a;
+}
+.dark .hljs-meta,
+.dark .hljs-doctag {
+  color: #8b949e;
+}

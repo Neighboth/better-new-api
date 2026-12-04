@@ -13,14 +13,9 @@ import (
 // widget. The widget fetches this endpoint through its `challengeurl`
 // attribute, so the body is the bare challenge document.
 func GetAltchaChallenge(c *gin.Context) {
-	captchaType := common.GetEffectiveCaptchaType()
-	if captchaType != common.CaptchaTypeAltcha && !common.CaptchaFallbackEnabled() {
-		c.JSON(http.StatusForbidden, gin.H{
-			"success": false,
-			"message": "altcha provider is not enabled",
-		})
-		return
-	}
+	// ALTCHA is self-hosted and cryptographically signed. Serving a challenge
+	// is harmless even when another provider is primary: it is needed by the
+	// fallback chain, and a 403 here made the widget report "could not load".
 	key := common.AltchaSigningKey()
 
 	challenge, err := captcha.GenerateAltcha(key, 0, 0)

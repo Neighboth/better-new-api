@@ -305,6 +305,7 @@ func SetApiRouter(router *gin.Engine) {
 			cryptoAdminRoute.POST("/crypto/deposit/:id/reject", controller.RejectCryptoDeposit)
 			cryptoAdminRoute.GET("/suspicious_events", middleware.RequirePermission(authz.UserRead), controller.GetSuspiciousEvents)
 			cryptoAdminRoute.GET("/suspicious_events/ip_clusters", middleware.RequirePermission(authz.UserRead), controller.GetSuspiciousIPClusters)
+			cryptoAdminRoute.POST("/suspicious_events/ip_clusters/action", middleware.RequirePermission(authz.UserWrite), controller.ApplySuspiciousClusterAction)
 			cryptoAdminRoute.PUT("/suspicious_events/:id/status", middleware.RequirePermission(authz.UserWrite), controller.UpdateSuspiciousEventStatus)
 			cryptoAdminRoute.GET("/banned-ips", middleware.RequirePermission(authz.UserRead), controller.GetBannedIPs)
 			cryptoAdminRoute.POST("/banned-ips", middleware.RequirePermission(authz.UserWrite), controller.AddBannedIP)

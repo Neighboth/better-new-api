@@ -40,6 +40,13 @@ const (
 	defaultSandboxDockerImg = "python:3.12-slim"
 )
 
+// playgroundExecutionForcedByEnv lets a deployment opt back into the sandbox
+// after the temporary incident mitigation stored code_execution_enabled=false
+// in the database. The value is intentionally explicit: only "true" forces it.
+func playgroundExecutionForcedByEnv() bool {
+	return strings.EqualFold(strings.TrimSpace(os.Getenv("PLAYGROUND_CODE_EXECUTION_ENABLED")), "true")
+}
+
 type SandboxExecRequest struct {
 	UserID       int
 	ChatUUID     string
@@ -306,7 +313,7 @@ func sandboxSafeHTTPFetch(ctx context.Context, method, rawURL string, headers ma
 // No interpreter, subprocess, filesystem or network fallback runs in the API.
 func ExecutePlaygroundCode(ctx context.Context, req SandboxExecRequest) (*SandboxExecResult, error) {
 	setting := operation_setting.GetPlaygroundSetting()
-	if !setting.CodeExecutionEnabled {
+	if !setting.CodeExecutionEnabled && !playgroundExecutionForcedByEnv() {
 		return nil, errors.New("code execution is disabled by the administrator")
 	}
 

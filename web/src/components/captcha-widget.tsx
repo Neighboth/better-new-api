@@ -296,7 +296,11 @@ function AltchaScript() {
     script.id = scriptId
     script.type = 'module'
     script.async = true
-    script.src = 'https://cdn.jsdelivr.net/npm/altcha/dist/altcha.min.js'
+    // Pin the v2 client: the challenge endpoint below uses the v2
+    // `challengeurl`/`maxnumber` contract. The unversioned CDN URL is moving
+    // to v3, whose challenge document and `challenge` attribute differ.
+    script.src =
+      'https://cdn.jsdelivr.net/npm/altcha@2.2.4/dist/altcha.min.js'
     document.head.appendChild(script)
   }, [])
 
@@ -315,11 +319,13 @@ const MTCAPTCHA_SOURCES = [
 
 type MTCaptchaWindow = Window & {
   mtcaptchaConfig?: Record<string, unknown>
-  mtcaptcha?: { render?: (options: Record<string, unknown>) => void }
+  mtcaptcha?: {
+    renderUI?: (selector: string, config?: Record<string, unknown>) => void
+  }
 }
 
 function mtcaptchaLoaded(): boolean {
-  return Boolean((window as MTCaptchaWindow).mtcaptcha?.render)
+  return Boolean((window as MTCaptchaWindow).mtcaptcha?.renderUI)
 }
 
 /**
@@ -390,12 +396,16 @@ export function MTCaptchaWidget({
 
     const globalWindow = window as MTCaptchaWindow
 
-    // The render queue and the callbacks have to exist before the client
-    // script is evaluated, otherwise the widget id is never rendered.
-    globalWindow.mtcaptchaConfig = {
+    // MTCaptcha exposes `mtcaptcha.renderUI(domId, config)`, not a
+    // `render(options)` method. The old call silently never drew the widget,
+    // which is why the box stayed on "Loading the captcha" forever.
+    const config: Record<string, unknown> = {
       sitekey: siteKey,
       render: 'explicit',
-      renderQueue: [widgetId],
+      domId: widgetId,
+      'rendered-callback': () => {
+        setRendered(true)
+      },
       'verified-callback': (state: { verifiedToken?: string }) => {
         const token = state?.verifiedToken
         if (typeof token === 'string' && token) {
@@ -407,13 +417,17 @@ export function MTCaptchaWidget({
       'verifyexpired-callback': () => callbacksRef.current.onExpire?.(),
       'error-callback': () => callbacksRef.current.onError?.(),
     }
+    globalWindow.mtcaptchaConfig = config
 
     let sourceIndex = 0
     let disposed = false
+    let renderRequested = false
     const startedAt = Date.now()
     let attemptStartedAt = startedAt
 
-    const isDrawn = () => target.childElementCount > 0
+    const isDrawn = () =>
+      target.childElementCount > 0 &&
+      Boolean(target.querySelector('iframe, [id^="mtcap"]'))
 
     const loadSource = (index: number) => {
       document.querySelector('#mtcaptcha-client')?.remove()
@@ -424,7 +438,20 @@ export function MTCaptchaWidget({
       script.addEventListener('error', () => {
         script.dataset.failed = 'true'
       })
+      script.addEventListener('load', () => {
+        renderRequested = false
+      })
       document.head.appendChild(script)
+    }
+
+    const requestRender = () => {
+      if (!mtcaptchaLoaded() || renderRequested) return
+      renderRequested = true
+      try {
+        globalWindow.mtcaptcha?.renderUI?.(widgetId, config)
+      } catch {
+        renderRequested = false
+      }
     }
 
     const watchdog = window.setInterval(() => {
@@ -435,11 +462,7 @@ export function MTCaptchaWidget({
         return
       }
       if (mtcaptchaLoaded()) {
-        try {
-          globalWindow.mtcaptcha?.render?.({ target: widgetId, sitekey: siteKey })
-        } catch {
-          /* the next tick tries again */
-        }
+        requestRender()
         if (Date.now() - startedAt > 20000) {
           window.clearInterval(watchdog)
           callbacksRef.current.onError?.()
@@ -454,19 +477,16 @@ export function MTCaptchaWidget({
       if (sourceIndex < MTCAPTCHA_SOURCES.length - 1) {
         sourceIndex += 1
         attemptStartedAt = Date.now()
+        renderRequested = false
         loadSource(sourceIndex)
         return
       }
       window.clearInterval(watchdog)
       callbacksRef.current.onError?.()
-    }, 500)
+    }, 400)
 
     if (mtcaptchaLoaded()) {
-      try {
-        globalWindow.mtcaptcha?.render?.({ target: widgetId, sitekey: siteKey })
-      } catch {
-        /* the queue in mtcaptchaConfig still covers this widget */
-      }
+      requestRender()
     } else if (!document.querySelector('#mtcaptcha-client')) {
       loadSource(0)
     }

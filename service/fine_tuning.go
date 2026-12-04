@@ -137,7 +137,7 @@ var providerTierAllowedHardware = map[string]map[string][]string{
 		"starter_paid": nil, // nil = all
 	},
 	"colab": {
-		"free":            {"CPU", "NVIDIA_TESLA_T4", "TPU_V5E_1"},
+		"free":            {"CPU", "NVIDIA_TESLA_T4"},
 		"google_ai_pro":   {"CPU", "NVIDIA_TESLA_T4", "TPU_V2_8", "TPU_V5E_1"},
 		"colab_pro":       {"CPU", "NVIDIA_TESLA_T4", "NVIDIA_L4", "NVIDIA_TESLA_A100", "TPU_V2_8", "TPU_V5E_1"},
 		"google_ai_ultra": nil,

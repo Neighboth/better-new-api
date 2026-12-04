@@ -53,6 +53,7 @@
     "dayjs": "^1.11.21",
     "dompurify": "3.4.13",
     "fflate": "^0.8.3",
+    "highlight.js": "^11.11.1",
     "html-to-image": "^1.11.13",
     "hyparquet-writer": "^0.18.0",
     "i18next": "^26.3.4",

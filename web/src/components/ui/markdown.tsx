@@ -21,6 +21,7 @@ import * as katex from 'katex'
 import 'katex/dist/contrib/mhchem.mjs'
 
 import 'katex/dist/katex.min.css'
+import hljs from 'highlight.js/lib/common'
 import { Marked, Renderer, type MarkedExtension, type Tokens } from 'marked'
 import { useMemo } from 'react'
 
@@ -666,7 +667,6 @@ function renderSequenceDiagram(source: string): string {
 }
 
 const markdownRenderer = new Renderer()
-const renderDefaultCode = markdownRenderer.code.bind(markdownRenderer)
 
 markdownRenderer.code = (token: Tokens.Code): string => {
   const language = token.lang?.toLowerCase()
@@ -683,7 +683,19 @@ markdownRenderer.code = (token: Tokens.Code): string => {
     return renderSequenceDiagram(token.text)
   }
 
-  return renderDefaultCode(token)
+  const fence = token.lang?.trim().split(/\s+/)[0] ?? ''
+  const languageName = fence.toLowerCase()
+  if (languageName && hljs.getLanguage(languageName)) {
+    const highlighted = hljs.highlight(token.text, {
+      language: languageName,
+      ignoreIllegals: true,
+    }).value
+    return `<pre class="hljs"><code class="language-${escapeHtml(languageName)}">${highlighted}</code></pre>`
+  }
+
+  // Unknown language: keep the same themed container instead of falling back
+  // to an unstyled block.
+  return `<pre class="hljs"><code>${escapeHtml(token.text)}</code></pre>`
 }
 
 const markdownExtensions: MarkedExtension[] = [

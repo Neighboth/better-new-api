@@ -28,10 +28,10 @@ import (
 
 const (
 	// Operators can override the URL through VPNGATE_FEED_URL (for example with a local mirror).
-	vpngateFeedURL           = "http://www.vpngate.net/api/iphone/"
-	vpngateFeedHTTPSURL      = "https://www.vpngate.net/api/iphone/"
-	vpngateFeedMirrorCSVURL  = "https://raw.githubusercontent.com/GeorgeXie2333/vpngate-list-mirror/main/vpngate.csv"
-	vpngateFeedMirrorJSONURL = "https://raw.githubusercontent.com/fdciabdul/Vpngate-Scraper-API/main/json/data.json"
+	vpngateFeedURL             = "http://www.vpngate.net/api/iphone/"
+	vpngateFeedHTTPSURL        = "https://www.vpngate.net/api/iphone/"
+	vpngateFeedMirrorCSVURL    = "https://raw.githubusercontent.com/GeorgeXie2333/vpngate-list-mirror/main/vpngate.csv"
+	vpngateFeedMirrorJSONURL   = "https://raw.githubusercontent.com/fdciabdul/Vpngate-Scraper-API/main/json/data.json"
 	vpngateRefreshInterval     = 10 * time.Minute
 	vpngateWatchdogInterval    = 20 * time.Second
 	vpngateDefaultWarmPoolSize = 24
@@ -1248,12 +1248,9 @@ func AcquireUnifiedAnonTunnel(channelID int, excludeProxies map[string]bool) (*U
 	}
 	defaultVPNGateManager.Start(channelID)
 
-	// Priority 1: Active healthy warm VPNGate pool.
-	if sel, ok := defaultVPNGateManager.AcquireTunnel(excludeProxies); ok {
-		return sel, true
-	}
-
-	// Priority 2: Fallback to Psiphon.
+	// Priority 1: Psiphon is the primary anonymiser. A single core process
+	// keeps a multi-tunnel pool (24 exits by default), so consecutive
+	// requests leave from different egress IPs.
 	if psURL, ok := GetPsiphonProxyURL(channelID); ok && psURL != "" {
 		if (excludeProxies == nil || !excludeProxies[psURL]) && !IsProxyRateLimited(psURL) {
 			st := GetPsiphonStatus(channelID)
@@ -1268,7 +1265,12 @@ func AcquireUnifiedAnonTunnel(channelID int, excludeProxies map[string]bool) (*U
 		}
 	}
 
-	// Priority 3: Psiphon unavailable/exhausted & untested VPNGate servers exist -> spin up fresh VPNGate tunnel.
+	// Priority 2: Active healthy warm VPNGate pool as backup.
+	if sel, ok := defaultVPNGateManager.AcquireTunnel(excludeProxies); ok {
+		return sel, true
+	}
+
+	// Priority 3: No warm VPNGate slot yet -> spin up a fresh untested server.
 	if defaultVPNGateManager.HasUntestedServers() {
 		if sel, ok := defaultVPNGateManager.SpinUpFreshUntestedTunnel(excludeProxies); ok {
 			return sel, true
@@ -1279,28 +1281,28 @@ func AcquireUnifiedAnonTunnel(channelID int, excludeProxies map[string]bool) (*U
 }
 
 // RotateUnifiedAnonTunnel obtains the next distinct exit after a 429 or transport error.
-//  1. Instant switch (<1ms) to another pre-warmed healthy VPNGate tunnel.
-//  2. Fallback to Psiphon if not already excluded.
-//  3. Spin up fresh untested VPNGate server if Psiphon already failed/excluded.
-//  4. Final fallback: rotate Psiphon to a new egress region/IP.
+//  1. Rotate Psiphon to a new egress region/IP (primary provider).
+//  2. Fall back to an already warmed healthy VPNGate tunnel.
+//  3. Spin up a fresh untested VPNGate server when the warm pool is empty.
 func RotateUnifiedAnonTunnel(channelID int, excludeProxies map[string]bool, failedProxyURL string) (*UnifiedTunnelSelection, error) {
+	nextPsiphon, psErr := RotatePsiphonForChannel(channelID, failedProxyURL)
+	if psErr == nil && nextPsiphon != "" {
+		st := GetPsiphonStatus(channelID)
+		return &UnifiedTunnelSelection{
+			ProxyURL:  nextPsiphon,
+			Provider:  "psiphon",
+			EgressIP:  st.EgressIP,
+			Country:   st.Region,
+			SlotIndex: -1,
+			Release:   func() {},
+		}, nil
+	}
+
 	if sel, ok := AcquireUnifiedAnonTunnel(channelID, excludeProxies); ok {
 		return sel, nil
 	}
-	nextPsiphon, err := RotatePsiphonForChannel(channelID, failedProxyURL)
-	if err != nil || nextPsiphon == "" {
-		if err == nil {
-			err = errors.New("no healthy VPNGate or Psiphon exit available")
-		}
-		return nil, err
+	if psErr != nil {
+		return nil, psErr
 	}
-	st := GetPsiphonStatus(channelID)
-	return &UnifiedTunnelSelection{
-		ProxyURL:  nextPsiphon,
-		Provider:  "psiphon",
-		EgressIP:  st.EgressIP,
-		Country:   st.Region,
-		SlotIndex: -1,
-		Release:   func() {},
-	}, nil
+	return nil, errors.New("no healthy Psiphon or VPNGate exit available")
 }

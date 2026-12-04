@@ -71,6 +71,7 @@ type TicketMessage struct {
 	TicketId    int    `json:"ticket_id" gorm:"index;not null"`
 	UserId      int    `json:"user_id" gorm:"index;not null"`
 	IsAdmin     bool   `json:"is_admin" gorm:"default:false"`
+	IsSystem    bool   `json:"is_system" gorm:"default:false;index"`
 	Content     string `json:"content" gorm:"type:text;not null"`
 	Attachments string `json:"attachments" gorm:"type:text"`
 	CreatedAt   int64  `json:"created_at" gorm:"bigint"`
@@ -252,7 +253,9 @@ func GetTicketMessages(ticketId int) ([]*TicketMessage, error) {
 
 	for _, msg := range messages {
 		if msg.UserId == 0 {
-			if msg.IsAdmin {
+			if msg.IsSystem {
+				msg.UserName = "System"
+			} else if msg.IsAdmin {
 				msg.UserName = "Destek Yetkilisi"
 			} else {
 				msg.UserName = "Misafir"
@@ -517,6 +520,38 @@ func AddTicketMessage(ticketId int, userId int, isAdmin bool, content string, at
 		}
 	}
 
+	return msg, nil
+}
+
+// AddSystemTicketMessage records a centered system notice (for example the
+// human-support hand-off). It is idempotent for identical content so a double
+// click or a retried request cannot create two "representative joined" lines.
+func AddSystemTicketMessage(ticketId int, content string) (*TicketMessage, error) {
+	content = strings.TrimSpace(content)
+	if ticketId <= 0 || content == "" {
+		return nil, errors.New("invalid system message")
+	}
+	var existing TicketMessage
+	if err := DB.Where("ticket_id = ? AND is_system = ? AND content = ?", ticketId, true, content).
+		Order("id DESC").First(&existing).Error; err == nil {
+		return &existing, nil
+	}
+	now := time.Now().Unix()
+	msg := &TicketMessage{
+		TicketId:  ticketId,
+		UserId:    0,
+		IsAdmin:   false,
+		IsSystem:  true,
+		Content:   content,
+		CreatedAt: now,
+	}
+	if err := DB.Create(msg).Error; err != nil {
+		return nil, err
+	}
+	_ = DB.Model(&Ticket{}).Where("id = ?", ticketId).Updates(map[string]interface{}{
+		"last_reply_at": now,
+		"updated_at":    now,
+	}).Error
 	return msg, nil
 }
 

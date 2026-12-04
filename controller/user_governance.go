@@ -380,6 +380,143 @@ func GetSuspiciousIPClusters(c *gin.Context) {
 	})
 }
 
+type suspiciousClusterActionRequest struct {
+	ClusterKey    string `json:"cluster_key"`
+	Action        string `json:"action"`
+	Reason        string `json:"reason"`
+	SuspendReason string `json:"suspend_reason"`
+	UserIDs       []int  `json:"user_ids"`
+	LastSeenAt    int64  `json:"last_seen_at"`
+}
+
+// ApplySuspiciousClusterAction implements the two bulk decisions on the
+// multi-account IP cluster page: ignore, or quick-response (suspend every
+// account except the most recently used one and warn that last account).
+// Email delivery stays enabled for every affected user.
+func ApplySuspiciousClusterAction(c *gin.Context) {
+	var req suspiciousClusterActionRequest
+	if err := common.DecodeJson(c.Request.Body, &req); err != nil {
+		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+		return
+	}
+	action := strings.TrimSpace(strings.ToLower(req.Action))
+	if action != "ignore" && action != "quick_action" {
+		common.ApiErrorMsg(c, "invalid cluster action")
+		return
+	}
+	reason := strings.TrimSpace(req.Reason)
+	if reason == "" {
+		common.ApiErrorMsg(c, "Reason is required")
+		return
+	}
+	key := strings.TrimSpace(req.ClusterKey)
+	if key == "" {
+		common.ApiErrorMsg(c, "Missing cluster key")
+		return
+	}
+
+	result := gin.H{
+		"cluster_key": key,
+		"action":      action,
+		"suspended":   0,
+		"warned":      0,
+		"skipped":     0,
+	}
+
+	if action == "quick_action" {
+		if len(req.UserIDs) < 2 {
+			common.ApiErrorMsg(c, "The cluster must contain at least two accounts")
+			return
+		}
+		type candidate struct {
+			user *model.User
+			seen int64
+		}
+		candidates := make([]candidate, 0, len(req.UserIDs))
+		for _, uid := range req.UserIDs {
+			if uid <= 0 {
+				continue
+			}
+			user, err := model.GetUserById(uid, false)
+			if err != nil || user == nil {
+				continue
+			}
+			if user.Role >= common.RoleAdminUser {
+				result["skipped"] = result["skipped"].(int) + 1
+				continue
+			}
+			var lastSeen int64
+			_ = model.DB.Model(&model.UserIPActivity{}).
+				Where("user_id = ?", uid).
+				Select("COALESCE(MAX(last_seen_at), 0)").
+				Scan(&lastSeen).Error
+			candidates = append(candidates, candidate{user: user, seen: lastSeen})
+		}
+		if len(candidates) < 2 {
+			common.ApiErrorMsg(c, "No manageable accounts remain in this cluster")
+			return
+		}
+		// The most recently active account gets the warning, not a suspension.
+		latest := 0
+		for i := 1; i < len(candidates); i++ {
+			if candidates[i].seen > candidates[latest].seen {
+				latest = i
+			}
+		}
+		suspendReason := strings.TrimSpace(req.SuspendReason)
+		if suspendReason == "" {
+			suspendReason = reason
+		}
+		now := time.Now().Unix()
+		adminID := c.GetInt("id")
+		adminName := c.GetString("username")
+		for i, candidate := range candidates {
+			user := candidate.user
+			if i == latest {
+				warning, totalWarnings, err := model.CreateUserWarning(user.Id, adminID, adminName, reason)
+				if err == nil {
+					model.RecordLog(user.Id, model.LogTypeManage, fmt.Sprintf("Cluster quick response warning (#%d): %s", totalWarnings, reason))
+					sendGovernanceEmailAsync(user, "user_warning", map[string]string{
+						"reason":        reason,
+						"warning_count": strconv.Itoa(totalWarnings),
+					})
+					_ = warning
+					result["warned"] = result["warned"].(int) + 1
+				} else {
+					result["skipped"] = result["skipped"].(int) + 1
+				}
+				continue
+			}
+			updates := map[string]interface{}{
+				"status":          common.UserStatusSuspended,
+				"suspend_reason":  suspendReason,
+				"suspended_until": 0,
+				"suspended_at":    now,
+				"ban_reason":      "",
+				"ban_until":       0,
+				"banned_at":       0,
+			}
+			if err := model.DB.Model(&model.User{}).Where("id = ?", user.Id).Updates(updates).Error; err != nil {
+				result["skipped"] = result["skipped"].(int) + 1
+				continue
+			}
+			_ = model.InvalidateUserCache(user.Id)
+			model.RecordLog(user.Id, model.LogTypeManage, "Cluster quick response: suspended indefinitely: "+suspendReason)
+			sendGovernanceEmailAsync(user, "user_suspended", map[string]string{
+				"reason": suspendReason,
+				"until":  formatRestrictionUntil(0, "Until further notice"),
+			})
+			result["suspended"] = result["suspended"].(int) + 1
+		}
+	}
+
+	if err := model.RecordSuspiciousClusterAction(key, action, reason, req.LastSeenAt); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, result)
+}
+
 func UpdateSuspiciousEventStatus(c *gin.Context) {
 	id, err := strconv.Atoi(c.Param("id"))
 	if err != nil || id <= 0 {

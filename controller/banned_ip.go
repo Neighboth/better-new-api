@@ -2,8 +2,10 @@ package controller
 
 import (
 	"fmt"
+	"net"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -38,16 +40,45 @@ func AddBannedIP(c *gin.Context) {
 		common.ApiErrorMsg(c, "Invalid request payload")
 		return
 	}
-	if model.NormalizeBannedIP(req.IP) == model.NormalizeBannedIP(c.ClientIP()) {
-		common.ApiErrorMsg(c, "You cannot ban your own current IP address")
+	entries := strings.FieldsFunc(req.IP, func(r rune) bool {
+		return r == '\n' || r == '\r' || r == ',' || r == ';' || r == ' ' || r == '\t'
+	})
+	if len(entries) == 0 {
+		common.ApiErrorMsg(c, "Enter at least one IP address or CIDR range")
 		return
 	}
-	rec, err := model.BanIP(req.IP, req.Reason, c.GetInt("id"), c.GetString("username"))
-	if err != nil {
-		common.ApiErrorMsg(c, err.Error())
+	clientIP := net.ParseIP(model.NormalizeBannedIP(c.ClientIP()))
+	created := make([]*model.BannedIP, 0, len(entries))
+	failed := make([]string, 0)
+	for _, entry := range entries {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		if _, network, cidrErr := net.ParseCIDR(model.NormalizeBannedIP(entry)); cidrErr == nil && clientIP != nil && network.Contains(clientIP) {
+			failed = append(failed, entry+" (contains your current IP)")
+			continue
+		}
+		if model.NormalizeBannedIP(entry) == model.NormalizeBannedIP(c.ClientIP()) {
+			failed = append(failed, entry+" (your current IP)")
+			continue
+		}
+		rec, err := model.BanIP(entry, req.Reason, c.GetInt("id"), c.GetString("username"))
+		if err != nil {
+			failed = append(failed, entry+" ("+err.Error()+")")
+			continue
+		}
+		created = append(created, rec)
+	}
+	if len(created) == 0 {
+		common.ApiErrorMsg(c, "No IP address was banned: "+strings.Join(failed, ", "))
 		return
 	}
-	common.ApiSuccess(c, rec)
+	common.ApiSuccess(c, gin.H{
+		"created": created,
+		"count":   len(created),
+		"failed":  failed,
+	})
 }
 
 func DeleteBannedIP(c *gin.Context) {

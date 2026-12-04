@@ -162,13 +162,18 @@ func inferColabTierFromInfo(info *colab.AccountInfo) string {
 	if info == nil {
 		return ""
 	}
-	tierLower := strings.ToLower(info.SubscriptionTier)
+	tierLower := strings.ToLower(strings.TrimSpace(info.SubscriptionTier))
 	if strings.Contains(tierLower, "ultra") || strings.Contains(tierLower, "pro+") {
 		return "google_ai_ultra"
 	}
+	// Never promote an account to a paid tier just because a free account is
+	// eligible for a TPU. The old inference turned every free user with a
+	// v5e-1 TPU into "Google AI Pro", which then offered paid hardware.
+	if tierLower == "" || strings.Contains(tierLower, "free") || strings.Contains(tierLower, "none") {
+		return "free"
+	}
 	hasA100OrH100 := false
 	hasL4 := false
-	hasV5e := false
 	for _, g := range info.EligibleGPUs {
 		u := strings.ToUpper(strings.TrimSpace(g))
 		if strings.Contains(u, "H100") || strings.Contains(u, "A100") {
@@ -178,19 +183,13 @@ func inferColabTierFromInfo(info *colab.AccountInfo) string {
 			hasL4 = true
 		}
 	}
-	for _, t := range info.EligibleTPUs {
-		u := strings.ToUpper(strings.TrimSpace(t))
-		if strings.Contains(u, "V5E") {
-			hasV5e = true
-		}
-	}
 	if hasA100OrH100 {
 		return "google_ai_ultra"
 	}
 	if hasL4 {
 		return "colab_pro"
 	}
-	if hasV5e {
+	if strings.Contains(tierLower, "pro") {
 		return "google_ai_pro"
 	}
 	return "free"
@@ -1184,25 +1183,25 @@ func CreateNotebookDeploymentsBatch(c *gin.Context) {
 }
 
 type provisionParams struct {
-	ID                 int
-	Provider           string
-	AccountID          string
-	Name               string
-	ModelRepo          string
-	ModelFile          string
-	ModelFiles         []modaldeploy.ModelFileSpec
-	TaskType           string
-	PrimaryAccelerator string
-	Fallbacks          []string
-	Candidates         []string
-	HighRAM            bool
-	CPUCores           float64
-	MemoryGB           int
-	IdleTimeoutSeconds int
-	HFToken            string
-	CallbackURL        string
-	CallbackToken      string
-	Script             string
+	ID                     int
+	Provider               string
+	AccountID              string
+	Name                   string
+	ModelRepo              string
+	ModelFile              string
+	ModelFiles             []modaldeploy.ModelFileSpec
+	TaskType               string
+	PrimaryAccelerator     string
+	Fallbacks              []string
+	Candidates             []string
+	HighRAM                bool
+	CPUCores               float64
+	MemoryGB               int
+	IdleTimeoutSeconds     int
+	HFToken                string
+	CallbackURL            string
+	CallbackToken          string
+	Script                 string
 	ModalTokenID           string
 	ModalTokenSecret       string
 	ModalVolPath           string

@@ -204,7 +204,7 @@ export function ProviderAccountsManager({
           const gpus: string[] = res.data?.data?.eligible_gpus ?? []
           const ccu: number | undefined = res.data?.data?.compute_units_balance
           const ccuSuffix =
-            typeof ccu === 'number'
+            typeof ccu === 'number' && ccu > 0
               ? ` | ${ccu.toFixed(2)} ${t('Compute Units')}`
               : ''
           setTestResults((p) => ({

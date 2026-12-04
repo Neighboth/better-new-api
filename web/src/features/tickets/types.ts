@@ -60,6 +60,7 @@ export interface TicketMessage {
   ticket_id: number
   user_id: number
   is_admin: boolean
+  is_system?: boolean
   content: string
   attachments?: string
   created_at: number

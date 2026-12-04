@@ -371,7 +371,7 @@ func migrateNewColumns() {
 	if DB == nil {
 		return
 	}
-	_ = DB.AutoMigrate(&Ticket{}, &TicketMessage{}, &TicketReplyTemplate{}, &ProxyPoolProxy{}, &ProxyPoolAssignment{}, &ProxyPoolDailyUsage{}, &ProxyPoolChannelPsiphon{}, &UserWarning{}, &UserIPActivity{}, &SuspiciousEvent{}, &BannedIP{}, &IPBanAppeal{}, &UTMCampaign{}, &BatchFile{}, &BatchJob{}, &SiteStatsHourlyRollup{})
+	_ = DB.AutoMigrate(&Ticket{}, &TicketMessage{}, &TicketReplyTemplate{}, &ProxyPoolProxy{}, &ProxyPoolAssignment{}, &ProxyPoolDailyUsage{}, &ProxyPoolChannelPsiphon{}, &UserWarning{}, &UserIPActivity{}, &SuspiciousEvent{}, &SuspiciousClusterAction{}, &BannedIP{}, &IPBanAppeal{}, &UTMCampaign{}, &BatchFile{}, &BatchJob{}, &SiteStatsHourlyRollup{})
 	if DB.Migrator().HasTable(&ProxyPoolProxy{}) {
 		for _, col := range []string{"country_code", "country_name", "city", "isp"} {
 			if !DB.Migrator().HasColumn(&ProxyPoolProxy{}, col) {

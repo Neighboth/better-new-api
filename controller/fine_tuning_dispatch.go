@@ -200,7 +200,8 @@ func accountTierAllowsAccelerator(provider, tier, mappedGPU string) bool {
 	case "colab":
 		switch t {
 		case "free":
-			return mappedGPU == "CPU" || mappedGPU == "NVIDIA_TESLA_T4" || mappedGPU == "TPU_V5E_1"
+			// Free Colab does not include paid TPU capacity. Keep only CPU/T4.
+			return mappedGPU == "CPU" || mappedGPU == "NVIDIA_TESLA_T4"
 		case "google_ai_pro":
 			return mappedGPU == "CPU" || mappedGPU == "NVIDIA_TESLA_T4" || mappedGPU == "TPU_V2_8" || mappedGPU == "TPU_V5E_1"
 		case "colab_pro":

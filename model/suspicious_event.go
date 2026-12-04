@@ -3,6 +3,7 @@ package model
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"gorm.io/gorm"
 )
 
 const (
@@ -121,6 +123,24 @@ type SuspiciousIPCluster struct {
 	IsIPBanned   bool                         `json:"is_ip_banned"`
 	LastSeenAt   int64                        `json:"last_seen_at"`
 	Accounts     []SuspiciousIPClusterAccount `json:"accounts"`
+	// RenewedViolationCount is > 0 when the same account group was already
+	// handled/ignored and then generated fresh activity.
+	RenewedViolationCount int `json:"renewed_violation_count"`
+}
+
+// SuspiciousClusterAction stores the operator decision for one connected
+// account group. The group key is stable across IP changes because it is built
+// from the sorted account IDs, not from the current primary IP.
+type SuspiciousClusterAction struct {
+	Id             int    `json:"id" gorm:"primaryKey"`
+	ClusterKey     string `json:"cluster_key" gorm:"uniqueIndex;size:255;not null"`
+	Action         string `json:"action" gorm:"size:32;not null"` // ignore | quick_action
+	Reason         string `json:"reason" gorm:"type:text"`
+	ViolationCount int    `json:"violation_count" gorm:"default:1"`
+	LastActionAt   int64  `json:"last_action_at"`
+	LastSeenAt     int64  `json:"last_seen_at"`
+	CreatedAt      int64  `json:"created_at"`
+	UpdatedAt      int64  `json:"updated_at"`
 }
 
 // Cross-IP conversation continuation & rate-limit hopping ring cache.
@@ -579,6 +599,24 @@ var apiIPRecordThrottle = struct {
 	seen map[string]int64
 }{
 	seen: make(map[string]int64),
+}
+
+// CountRegistrationsFromIP returns how many distinct accounts registered from
+// this IP since the given unix timestamp. Registration handlers use it to stop
+// automated signup bursts before they create another account.
+func CountRegistrationsFromIP(rawIP string, since int64) int64 {
+	if DB == nil {
+		return 0
+	}
+	ip := normalizeTrackingIP(rawIP)
+	if ip == "" {
+		return 0
+	}
+	var count int64
+	_ = DB.Model(&UserIPActivity{}).
+		Where("action = ? AND ip = ? AND first_seen_at >= ?", "register", ip, since).
+		Count(&count).Error
+	return count
 }
 
 // RecordUserIPAndDetect records a user's IP activity and evaluates multi-factor
@@ -1048,6 +1086,21 @@ func buildUnifiedAccountIPClusters(search string) ([]SuspiciousIPCluster, int64,
 			userMap[u.Id] = u
 		}
 	}
+	// Administrators are trusted operators, not suspicious accounts. Drop
+	// their activity before the connected components are formed so an admin
+	// who logs in from a shared office IP cannot pull ordinary users into a
+	// cluster or appear in the list themselves.
+	nonAdminActs := acts[:0]
+	for _, a := range acts {
+		if u, ok := userMap[a.UserId]; ok && u.Role >= common.RoleAdminUser {
+			continue
+		}
+		nonAdminActs = append(nonAdminActs, a)
+	}
+	acts = nonAdminActs
+	if len(acts) == 0 {
+		return []SuspiciousIPCluster{}, 0, nil
+	}
 
 	// Group activities by connected-component root
 	type compBucket struct {
@@ -1176,6 +1229,9 @@ func buildUnifiedAccountIPClusters(search string) ([]SuspiciousIPCluster, int64,
 			}
 		}
 
+		if len(accounts) < 2 {
+			continue
+		}
 		primaryIP := ""
 		if len(ips) > 0 {
 			primaryIP = ips[0].IP
@@ -1191,6 +1247,8 @@ func buildUnifiedAccountIPClusters(search string) ([]SuspiciousIPCluster, int64,
 			Accounts:     accounts,
 		})
 	}
+
+	clusters = applyClusterActionVisibility(clusters)
 
 	sort.Slice(clusters, func(i, j int) bool {
 		// Prioritize clusters with banned accounts/IPs, then largest account count, then most recent
@@ -1228,6 +1286,90 @@ func ListSuspiciousIPClusters(search string, page int, pageSize int) ([]Suspicio
 		end = len(all)
 	}
 	return all[start:end], total, nil
+}
+
+// ClusterSignature builds a stable key from the account set, independent of
+// which IP happens to be primary on a given day.
+func ClusterSignature(accounts []SuspiciousIPClusterAccount) string {
+	ids := make([]int, 0, len(accounts))
+	for _, account := range accounts {
+		if account.UserId > 0 {
+			ids = append(ids, account.UserId)
+		}
+	}
+	sort.Ints(ids)
+	parts := make([]string, 0, len(ids))
+	for _, id := range ids {
+		parts = append(parts, strconv.Itoa(id))
+	}
+	return "u:" + strings.Join(parts, ",")
+}
+
+func applyClusterActionVisibility(clusters []SuspiciousIPCluster) []SuspiciousIPCluster {
+	if DB == nil || len(clusters) == 0 {
+		return clusters
+	}
+	var actions []SuspiciousClusterAction
+	if err := DB.Find(&actions).Error; err != nil {
+		return clusters
+	}
+	byKey := make(map[string]SuspiciousClusterAction, len(actions))
+	for _, action := range actions {
+		byKey[action.ClusterKey] = action
+	}
+	visible := make([]SuspiciousIPCluster, 0, len(clusters))
+	for _, cluster := range clusters {
+		key := ClusterSignature(cluster.Accounts)
+		cluster.ClusterID = key
+		if action, ok := byKey[key]; ok {
+			cluster.RenewedViolationCount = action.ViolationCount
+			// No activity since the operator handled/ignored this group:
+			// keep it out of the list. Fresh activity brings it back with a
+			// "renewed violation" counter.
+			if cluster.LastSeenAt <= action.LastActionAt {
+				continue
+			}
+			cluster.RenewedViolationCount = action.ViolationCount
+		}
+		visible = append(visible, cluster)
+	}
+	return visible
+}
+
+// RecordSuspiciousClusterAction stores or refreshes the decision for a cluster.
+func RecordSuspiciousClusterAction(clusterKey, action, reason string, lastSeenAt int64) error {
+	clusterKey = strings.TrimSpace(clusterKey)
+	action = strings.TrimSpace(action)
+	if clusterKey == "" || action == "" {
+		return errors.New("invalid cluster action")
+	}
+	now := time.Now().Unix()
+	result := DB.Model(&SuspiciousClusterAction{}).
+		Where("cluster_key = ?", clusterKey).
+		Updates(map[string]interface{}{
+			"action":          action,
+			"reason":          strings.TrimSpace(reason),
+			"violation_count": gorm.Expr("violation_count + 1"),
+			"last_action_at":  now,
+			"last_seen_at":    lastSeenAt,
+			"updated_at":      now,
+		})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected > 0 {
+		return nil
+	}
+	return DB.Create(&SuspiciousClusterAction{
+		ClusterKey:     clusterKey,
+		Action:         action,
+		Reason:         strings.TrimSpace(reason),
+		ViolationCount: 1,
+		LastActionAt:   now,
+		LastSeenAt:     lastSeenAt,
+		CreatedAt:      now,
+		UpdatedAt:      now,
+	}).Error
 }
 
 func UpdateSuspiciousEventStatus(id int, status string, adminId int) error {

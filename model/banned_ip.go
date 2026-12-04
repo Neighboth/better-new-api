@@ -35,6 +35,9 @@ func GetBannedIPFast(rawIP string) *BannedIP {
 	bannedIPCacheMu.RLock()
 	if bannedIPCacheEntries != nil && now.Before(bannedIPCacheExpires) {
 		hit := bannedIPCacheEntries[ip]
+		if hit == nil {
+			hit = matchBannedCIDR(bannedIPCacheEntries, ip)
+		}
 		bannedIPCacheMu.RUnlock()
 		return hit
 	}
@@ -53,7 +56,27 @@ func GetBannedIPFast(rawIP string) *BannedIP {
 	bannedIPCacheEntries = next
 	bannedIPCacheExpires = now.Add(5 * time.Second)
 	bannedIPCacheMu.Unlock()
-	return next[ip]
+	if hit := next[ip]; hit != nil {
+		return hit
+	}
+	return matchBannedCIDR(next, ip)
+}
+
+func matchBannedCIDR(entries map[string]*BannedIP, ip string) *BannedIP {
+	parsed := net.ParseIP(ip)
+	if parsed == nil {
+		return nil
+	}
+	for key, rec := range entries {
+		if !strings.Contains(key, "/") {
+			continue
+		}
+		_, network, err := net.ParseCIDR(key)
+		if err == nil && network.Contains(parsed) {
+			return rec
+		}
+	}
+	return nil
 }
 
 type BannedIP struct {
@@ -67,6 +90,9 @@ type BannedIP struct {
 
 func NormalizeBannedIP(raw string) string {
 	ip := strings.TrimSpace(raw)
+	if _, network, err := net.ParseCIDR(ip); err == nil {
+		return network.String()
+	}
 	if parsed := net.ParseIP(ip); parsed != nil {
 		return parsed.String()
 	}
@@ -82,10 +108,24 @@ func GetBannedIP(rawIP string) (*BannedIP, error) {
 		return nil, nil
 	}
 	var rec BannedIP
-	if err := DB.Where("ip = ?", ip).First(&rec).Error; err != nil {
+	if err := DB.Where("ip = ?", ip).First(&rec).Error; err == nil {
+		return &rec, nil
+	}
+	parsed := net.ParseIP(ip)
+	if parsed == nil {
+		return nil, errors.New("banned IP not found")
+	}
+	var all []BannedIP
+	if err := DB.Where("ip LIKE ?", "%/%").Find(&all).Error; err != nil {
 		return nil, err
 	}
-	return &rec, nil
+	for i := range all {
+		_, network, err := net.ParseCIDR(all[i].IP)
+		if err == nil && network.Contains(parsed) {
+			return &all[i], nil
+		}
+	}
+	return nil, errors.New("banned IP not found")
 }
 
 func IsIPBanned(rawIP string) bool {
@@ -95,8 +135,11 @@ func IsIPBanned(rawIP string) bool {
 
 func BanIP(rawIP string, reason string, adminId int, adminName string) (*BannedIP, error) {
 	ip := NormalizeBannedIP(rawIP)
-	if ip == "" || net.ParseIP(ip) == nil {
+	if ip == "" {
 		return nil, errors.New("invalid IP address")
+	}
+	if _, _, err := net.ParseCIDR(ip); err != nil && net.ParseIP(ip) == nil {
+		return nil, errors.New("invalid IP address or CIDR range")
 	}
 	reason = strings.TrimSpace(reason)
 	if reason == "" {

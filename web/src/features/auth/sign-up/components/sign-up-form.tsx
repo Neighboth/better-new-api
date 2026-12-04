@@ -72,6 +72,8 @@ export function SignUpForm({
   const [isOtherLoginOpen, setIsOtherLoginOpen] = useState(false)
   const [isCaptchaOpen, setIsCaptchaOpen] = useState(false)
   const pendingCaptchaAction = useRef<CaptchaAction>('register')
+  const honeypotRef = useRef<HTMLInputElement>(null)
+  const formStartedAt = useRef(Date.now())
 
   const { status } = useStatus()
   const { isCaptchaEnabled, providers } = useCaptcha()
@@ -167,6 +169,8 @@ export function SignUpForm({
         aff_code: getAffiliateCode(),
         turnstile: captchaToken,
         captcha_provider: captchaProvider,
+        website: honeypotRef.current?.value ?? '',
+        form_started_at: formStartedAt.current,
       })
 
       if (res?.success) {
@@ -266,6 +270,17 @@ export function SignUpForm({
         className={cn('grid gap-4', className)}
         {...props}
       >
+        {/* Honeypot: hidden from humans and screen readers; bots that fill
+            every field trip the backend registration guard. */}
+        <input
+          ref={honeypotRef}
+          type='text'
+          name='website'
+          tabIndex={-1}
+          autoComplete='off'
+          aria-hidden='true'
+          className='absolute -left-[9999px] h-0 w-0 opacity-0'
+        />
         {/* Username Field */}
         <FormField
           control={form.control}

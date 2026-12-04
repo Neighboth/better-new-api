@@ -22,6 +22,7 @@ import {
   CheckCircle2,
   Download,
   Headphones,
+  Info,
   Loader2,
   Paperclip,
   Send,
@@ -88,15 +89,15 @@ export function TicketDetailView({
   const [csatHover, setCsatHover] = useState(0)
   const [csatSaving, setCsatSaving] = useState(false)
   const [closing, setClosing] = useState(false)
+  const [viewers, setViewers] = useState<
+    Array<{ user_id: number; username: string }>
+  >([])
   const fileInputRef = useRef<HTMLInputElement>(null)
   const messagesEndRef = useRef<HTMLDivElement>(null)
+  const messagesContainerRef = useRef<HTMLDivElement>(null)
   const wsRef = useRef<WebSocket | null>(null)
   const lastTypingSentRef = useRef(0)
   const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-
-  const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }
 
   const fetchDetail = useCallback(
     async (opts?: { silent?: boolean }) => {
@@ -139,9 +140,22 @@ export function TicketDetailView({
     return () => clearInterval(timer)
   }, [fetchDetail, ticket?.status, ticketId])
 
+  const lastMessageId = messages.at(-1)?.id
   useEffect(() => {
-    scrollToBottom()
-  }, [messages])
+    const container = messagesContainerRef.current
+    if (!container) return
+    const distanceFromBottom =
+      container.scrollHeight - container.scrollTop - container.clientHeight
+    // Admins reading older posts must not be dragged back to the newest
+    // message on every 3s poll. Only follow when the reader is already near
+    // the bottom, or when the chat is first opened.
+    if (!isAdminView || distanceFromBottom < 160) {
+      messagesEndRef.current?.scrollIntoView({
+        behavior: isAdminView ? 'auto' : 'smooth',
+        block: 'end',
+      })
+    }
+  }, [isAdminView, lastMessageId])
 
   useEffect(() => {
     return () => {
@@ -196,6 +210,11 @@ export function TicketDetailView({
             setTicket((prev) =>
               prev ? { ...prev, status: payload.data.status } : prev
             )
+          } else if (payload.type === 'viewers') {
+            const list = Array.isArray(payload.data?.viewers)
+              ? payload.data.viewers
+              : []
+            setViewers(list)
           }
         } catch {
           /* parse error */
@@ -401,7 +420,9 @@ export function TicketDetailView({
           <h2 className='text-xl font-bold tracking-tight'>
             #{ticket.id} - {ticket.title}
           </h2>
-          {typeof ticket.rating === 'number' && ticket.rating > 0 && (
+          {!ticket.is_live_support &&
+            typeof ticket.rating === 'number' &&
+            ticket.rating > 0 && (
             <div
               className='inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 text-xs font-semibold text-amber-600 dark:text-amber-400'
               title={t('Customer rating')}
@@ -513,6 +534,29 @@ export function TicketDetailView({
         </div>
       </div>
 
+      {ticket.is_live_support && (isAdminView || viewers.length > 0) && (
+        <div className='border-border bg-muted/20 flex flex-wrap items-center gap-2 rounded-none border px-4 py-2 text-xs'>
+          <span className='text-muted-foreground font-medium'>
+            {t('Officials currently viewing this ticket')}:
+          </span>
+          {viewers.length > 0 ? (
+            viewers.map((viewer) => (
+              <span
+                key={viewer.user_id}
+                className='inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-medium text-emerald-700 dark:text-emerald-300'
+              >
+                <span className='h-1.5 w-1.5 rounded-full bg-emerald-500' />
+                {viewer.username || `#${viewer.user_id}`}
+              </span>
+            ))
+          ) : (
+            <span className='text-muted-foreground'>
+              {t('No other official is viewing right now')}
+            </span>
+          )}
+        </div>
+      )}
+
       {/* Info card for admin */}
       {isAdminView && ticket.user_name && (
         <div className='border-border bg-muted/30 flex items-center gap-4 rounded-none border px-4 py-2 text-sm'>
@@ -542,7 +586,10 @@ export function TicketDetailView({
           </div>
         </CardHeader>
 
-        <CardContent className='bg-muted/10 flex min-h-[300px] flex-col space-y-4 overflow-y-auto p-4'>
+        <CardContent
+          ref={messagesContainerRef}
+          className='bg-muted/10 flex min-h-[300px] flex-col space-y-4 overflow-y-auto p-4'
+        >
           {!isAdminView && ticket.is_claimed && !ticket.human_connected && (
             <div className='text-foreground flex items-center justify-between gap-3 rounded-none border border-amber-500/40 bg-amber-500/10 p-3 text-xs'>
               <div>
@@ -586,6 +633,21 @@ export function TicketDetailView({
           {messages.map((msg, idx) => {
             const isStaff = msg.is_admin
             const postNumber = idx + 1
+            if (msg.is_system) {
+              return (
+                <div
+                  key={msg.id}
+                  className='text-muted-foreground flex items-center justify-center gap-2 py-1 text-center text-[11px]'
+                >
+                  <span className='bg-border h-px w-8' />
+                  <span className='bg-muted/70 inline-flex items-center gap-1.5 rounded-full border px-3 py-1'>
+                    <Info className='h-3 w-3' />
+                    {t(msg.content)}
+                  </span>
+                  <span className='bg-border h-px w-8' />
+                </div>
+              )
+            }
             return (
               <div
                 key={msg.id}
@@ -671,33 +733,18 @@ export function TicketDetailView({
                   'This ticket is closed. To ask more questions, please create a new ticket.'
                 )}
               </p>
-              {(ticket.rating ?? 0) > 0 ? (
-                <div className='flex items-center justify-center gap-1.5 text-xs text-amber-500'>
-                  {[1, 2, 3, 4, 5].map((s) => (
-                    <Star
-                      key={s}
-                      className={
-                        s <= (ticket.rating ?? 0)
-                          ? 'h-4 w-4 fill-amber-500 text-amber-500'
-                          : 'text-muted-foreground/30 h-4 w-4'
-                      }
-                    />
-                  ))}
-                  <span className='text-muted-foreground ms-1'>
-                    {t('Thank you for your feedback!')}
-                  </span>
-                </div>
-              ) : (
-                <div className='flex flex-wrap items-center justify-center gap-1.5'>
-                  <div className='flex items-center gap-1'>
+              {!ticket.is_live_support && (
+                <div className='flex min-h-14 flex-wrap items-center justify-center gap-2'>
+                  <div className='flex h-6 items-center justify-center gap-1'>
                     {[1, 2, 3, 4, 5].map((s) => (
                       <button
                         key={s}
                         type='button'
-                        disabled={csatSaving}
+                        disabled={csatSaving || (ticket.rating ?? 0) > 0}
                         onMouseEnter={() => setCsatHover(s)}
                         onMouseLeave={() => setCsatHover(0)}
                         onClick={async () => {
+                          if ((ticket.rating ?? 0) > 0) return
                           setCsatSaving(true)
                           try {
                             const r = await rateTicket(ticket.id, s)
@@ -711,12 +758,13 @@ export function TicketDetailView({
                             setCsatSaving(false)
                           }
                         }}
-                        className='p-0.5 transition-transform hover:scale-110'
+                        className='p-0.5 transition-transform hover:scale-110 disabled:cursor-default'
                         aria-label={`${s} / 5`}
                       >
                         <Star
                           className={
-                            s <= csatHover
+                            s <=
+                            (csatHover || (ticket.rating ?? 0))
                               ? 'h-5 w-5 fill-amber-500 text-amber-500'
                               : 'text-muted-foreground/40 h-5 w-5'
                           }
@@ -724,8 +772,10 @@ export function TicketDetailView({
                       </button>
                     ))}
                   </div>
-                  <span className='text-muted-foreground text-xs'>
-                    {t('Rate your support experience (optional)')}
+                  <span className='text-muted-foreground h-4 text-xs'>
+                    {(ticket.rating ?? 0) > 0
+                      ? t('Thank you for your feedback!')
+                      : t('Rate your support experience (optional)')}
                   </span>
                 </div>
               )}

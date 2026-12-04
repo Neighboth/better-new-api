@@ -21,6 +21,7 @@ import {
   AlertCircle,
   Download,
   Headphones,
+  Info,
   Loader2,
   MessageCircle,
   Paperclip,
@@ -872,25 +873,38 @@ export function LiveSupportWidget() {
                       aria-label={t('Support messages')}
                       className='max-h-[280px] space-y-2.5 overflow-y-auto pr-1'
                     >
-                      {guestTicketData.messages.map((m) => (
-                        <div
-                          key={m.id}
-                          className={`max-w-[88%] rounded-xl px-3 py-2 text-xs shadow-xs ${
-                            m.is_admin
-                              ? 'bg-muted/80 mr-auto rounded-bl-xs border'
-                              : 'bg-primary text-primary-foreground ml-auto rounded-br-xs'
-                          }`}
-                        >
-                          <div className='mb-0.5 text-[10px] font-semibold opacity-75'>
-                            {m.is_admin ? t('Support Agent') : t('You')}
+                      {guestTicketData.messages.map((m) => {
+                        if (m.is_system) {
+                          return (
+                            <div
+                              key={m.id}
+                              className='text-muted-foreground flex items-center justify-center gap-1.5 py-0.5 text-center text-[10px]'
+                            >
+                              <Info className='h-3 w-3' />
+                              <span>{t(m.content)}</span>
+                            </div>
+                          )
+                        }
+                        return (
+                          <div
+                            key={m.id}
+                            className={`max-w-[88%] rounded-xl px-3 py-2 text-xs shadow-xs ${
+                              m.is_admin
+                                ? 'bg-muted/80 mr-auto rounded-bl-xs border'
+                                : 'bg-primary text-primary-foreground ml-auto rounded-br-xs'
+                            }`}
+                          >
+                            <div className='mb-0.5 text-[10px] font-semibold opacity-75'>
+                              {m.is_admin ? t('Support Agent') : t('You')}
+                            </div>
+                            <MessageContent
+                              content={m.content}
+                              attachments={m.attachments}
+                              isAdmin={m.is_admin}
+                            />
                           </div>
-                          <MessageContent
-                            content={m.content}
-                            attachments={m.attachments}
-                            isAdmin={m.is_admin}
-                          />
-                        </div>
-                      ))}
+                        )
+                      })}
                       {optimisticGuestMsgs.map((m) => (
                         <div
                           key={m.id}
@@ -1033,25 +1047,38 @@ export function LiveSupportWidget() {
                       <Loader2 className='text-muted-foreground h-5 w-5 animate-spin' />
                     </div>
                   ) : (
-                    liveTicketDetail?.data?.messages?.map((message) => (
-                      <div
-                        key={message.id}
-                        className={`max-w-[88%] rounded-xl px-3 py-2 text-xs shadow-xs ${
-                          message.is_admin
-                            ? 'bg-muted/80 mr-auto rounded-bl-xs border'
-                            : 'bg-primary text-primary-foreground ml-auto rounded-br-xs'
-                        }`}
-                      >
-                        <div className='mb-0.5 text-[10px] font-semibold opacity-75'>
-                          {message.is_admin ? t('Support Agent') : t('You')}
+                    liveTicketDetail?.data?.messages?.map((message) => {
+                      if (message.is_system) {
+                        return (
+                          <div
+                            key={message.id}
+                            className='text-muted-foreground flex items-center justify-center gap-1.5 py-0.5 text-center text-[10px]'
+                          >
+                            <Info className='h-3 w-3' />
+                            <span>{t(message.content)}</span>
+                          </div>
+                        )
+                      }
+                      return (
+                        <div
+                          key={message.id}
+                          className={`max-w-[88%] rounded-xl px-3 py-2 text-xs shadow-xs ${
+                            message.is_admin
+                              ? 'bg-muted/80 mr-auto rounded-bl-xs border'
+                              : 'bg-primary text-primary-foreground ml-auto rounded-br-xs'
+                          }`}
+                        >
+                          <div className='mb-0.5 text-[10px] font-semibold opacity-75'>
+                            {message.is_admin ? t('Support Agent') : t('You')}
+                          </div>
+                          <MessageContent
+                            content={message.content}
+                            attachments={message.attachments}
+                            isAdmin={message.is_admin}
+                          />
                         </div>
-                        <MessageContent
-                          content={message.content}
-                          attachments={message.attachments}
-                          isAdmin={message.is_admin}
-                        />
-                      </div>
-                    ))
+                      )
+                    })
                   )}
                   {optimisticUserMsgs.map((message) => (
                     <div

@@ -1097,7 +1097,7 @@ func markTicketHumanConnected(c *gin.Context, ticket *model.Ticket) {
 	}
 	ticket.HumanConnected = true
 
-	systemMsg, _ := model.AddTicketMessage(ticket.Id, 0, true, "You are now connected to human support. A support representative has joined the conversation.", "")
+	systemMsg, _ := model.AddSystemTicketMessage(ticket.Id, "You are now connected to human support. A support representative has joined the conversation.")
 	if systemMsg != nil {
 		service.GlobalTicketHub.BroadcastToTicket(ticket.Id, "new_message", systemMsg)
 	}

@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -32,6 +33,29 @@ type PsiphonRuntimeStatus struct {
 
 var psiphonRotationRegions = []string{
 	"", "US", "GB", "DE", "NL", "CA", "FR", "SG", "JP", "CH", "SE", "AT", "BE", "ES", "IT", "PL",
+}
+
+const (
+	psiphonDefaultTunnelPoolSize = 24
+	psiphonMaxTunnelPoolSize     = 32
+)
+
+// resolvePsiphonTunnelPoolSize controls how many simultaneous tunnels one
+// psiphon-tunnel-core process keeps. Each tunnel normally obtains its own
+// egress IP, so a pool of 24 gives the proxy pool 24 distinct Psiphon exits.
+func resolvePsiphonTunnelPoolSize() int {
+	raw := strings.TrimSpace(os.Getenv("PSIPHON_TUNNEL_POOL_SIZE"))
+	if raw == "" {
+		return psiphonDefaultTunnelPoolSize
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 1 {
+		return psiphonDefaultTunnelPoolSize
+	}
+	if n > psiphonMaxTunnelPoolSize {
+		return psiphonMaxTunnelPoolSize
+	}
+	return n
 }
 
 type psiphonTunnelInstance struct {
@@ -62,12 +86,54 @@ func lockPsiphonChannelRotate(channelID int) func() {
 	return mu.Unlock
 }
 
+var psiphonDirCache sync.Map // map[int]string
+
+// psiphonChannelDataDir returns a directory the current process can actually
+// write to. The image runs as UID 10001 while older deployments created
+// /data/psiphon/channel_* as root with 0700, which produced
+// "open /data/psiphon/channel_177/psiphon.config: permission denied".
+// Runtime config is disposable, so fall back to a private temp directory when
+// the persistent path is not writable instead of failing the tunnel.
 func psiphonChannelDataDir(channelID int) string {
-	dir := filepath.Join("psiphon", fmt.Sprintf("channel_%d", channelID))
-	if absDir, err := filepath.Abs(dir); err == nil {
-		return absDir
+	if cached, ok := psiphonDirCache.Load(channelID); ok {
+		return cached.(string)
 	}
-	return dir
+	candidates := make([]string, 0, 2)
+	if dir, err := filepath.Abs(filepath.Join("psiphon", fmt.Sprintf("channel_%d", channelID))); err == nil {
+		candidates = append(candidates, dir)
+	}
+	candidates = append(candidates, filepath.Join(os.TempDir(), "new-api-psiphon", fmt.Sprintf("channel_%d", channelID)))
+	for _, dir := range candidates {
+		if ensurePsiphonDirWritable(dir) {
+			psiphonDirCache.Store(channelID, dir)
+			return dir
+		}
+	}
+	// Last resort: the caller will surface the write error, but return a path
+	// rather than an empty string so the status stays actionable.
+	fallback := candidates[len(candidates)-1]
+	psiphonDirCache.Store(channelID, fallback)
+	return fallback
+}
+
+func ensurePsiphonDirWritable(dir string) bool {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return false
+	}
+	probe := filepath.Join(dir, ".write-probe")
+	if err := os.WriteFile(probe, []byte("ok"), 0o600); err != nil {
+		return false
+	}
+	_ = os.Remove(probe)
+	cfg := filepath.Join(dir, "psiphon.config")
+	if _, err := os.Stat(cfg); err == nil {
+		f, openErr := os.OpenFile(cfg, os.O_WRONLY|os.O_APPEND, 0o600)
+		if openErr != nil {
+			return false
+		}
+		_ = f.Close()
+	}
+	return true
 }
 
 // findPsiphonBinary locates the psiphon-tunnel-core executable on the host.
@@ -216,7 +282,11 @@ func writePsiphonConfig(dir string, socksPort int, region string) (string, error
 	delete(cfgMap, "ListenInterface")
 	cfgMap["DisableLocalHTTPProxy"] = true
 	cfgMap["DataRootDirectory"] = dir
-	cfgMap["TunnelPoolSize"] = 1
+	// A single psiphon-tunnel-core process can hold several tunnels at once and
+	// balance SOCKS connections across them, so concurrent requests leave from
+	// different egress IPs. Operators asked for a 24-exit Psiphon pool; the
+	// size is configurable because every tunnel costs CPU and memory.
+	cfgMap["TunnelPoolSize"] = resolvePsiphonTunnelPoolSize()
 	cfgMap["EstablishTunnelTimeoutSeconds"] = 60
 	cfgMap["UseIndistinguishableTLS"] = true
 	if region != "" {

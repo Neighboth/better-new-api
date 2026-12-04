@@ -42,6 +42,8 @@ export interface RegisterPayload {
   aff_code?: string
   turnstile?: string
   captcha_provider?: string
+  website?: string
+  form_started_at?: number
 }
 
 export interface PasswordResetPayload {

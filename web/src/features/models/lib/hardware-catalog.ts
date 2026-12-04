@@ -40,8 +40,8 @@ export const PROVIDER_TIERS: Record<DeploymentProviderId, ProviderTierOption[]> 
       {
         id: 'free',
         label: 'Free',
-        description: 'CPU, Tesla T4 GPU, and TPU v5e-1 (subject to availability)',
-        allowedHardwareIds: ['CPU', 'NVIDIA_TESLA_T4', 'TPU_V5E_1'],
+        description: 'CPU and Tesla T4 GPU (subject to availability)',
+        allowedHardwareIds: ['CPU', 'NVIDIA_TESLA_T4'],
       },
       {
         id: 'google_ai_pro',
