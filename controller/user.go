@@ -40,35 +40,6 @@ var (
 	errOriginalPasswordFail = errors.New("original password is incorrect")
 )
 
-// disposableEmailDomains blocks the throwaway inbox providers most signup bots
-// rely on. The list is intentionally short and easy to extend: it catches the
-// common services without rejecting privacy-friendly but legitimate mail.
-var disposableEmailDomains = map[string]bool{
-	"10minutemail.com": true, "10minutemail.net": true, "20minutemail.com": true,
-	"33mail.com": true, "anonbox.net": true, "burnermail.io": true,
-	"discard.email": true, "dispostable.com": true, "dropmail.me": true,
-	"emailondeck.com": true, "fakeinbox.com": true, "fakemail.net": true,
-	"getairmail.com": true, "getnada.com": true, "guerrillamail.com": true,
-	"guerrillamail.net": true, "guerrillamail.org": true, "harakirimail.com": true,
-	"inboxkitten.com": true, "jetable.org": true, "maildrop.cc": true,
-	"mailinator.com": true, "mailinator.net": true, "mailnesia.com": true,
-	"mintemail.com": true, "mohmal.com": true, "mytemp.email": true,
-	"sharklasers.com": true, "spam4.me": true, "spamgourmet.com": true,
-	"temp-mail.org": true, "tempail.com": true, "tempmail.com": true,
-	"tempmail.net": true, "tempmailo.com": true, "throwawaymail.com": true,
-	"trashmail.com": true, "trashmail.net": true, "yopmail.com": true,
-	"yopmail.fr": true, "yopmail.net": true, "zetmail.com": true,
-}
-
-func emailDomainIsDisposable(email string) bool {
-	at := strings.LastIndex(email, "@")
-	if at < 0 || at == len(email)-1 {
-		return false
-	}
-	domain := strings.ToLower(strings.TrimSpace(email[at+1:]))
-	return disposableEmailDomains[domain]
-}
-
 func registerIPDailyLimit() int {
 	raw := strings.TrimSpace(os.Getenv("REGISTER_IP_DAILY_LIMIT"))
 	if raw == "" {
@@ -301,10 +272,6 @@ func Register(c *gin.Context) {
 	}
 	if err := common.Validate.Struct(&user); err != nil {
 		common.ApiErrorI18n(c, i18n.MsgUserInputInvalid, map[string]any{"Error": err.Error()})
-		return
-	}
-	if user.Email != "" && emailDomainIsDisposable(user.Email) {
-		common.ApiErrorI18n(c, i18n.MsgUserDisposableEmail)
 		return
 	}
 	if limit := registerIPDailyLimit(); limit > 0 {
