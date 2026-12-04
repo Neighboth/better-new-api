@@ -1,5 +1,7 @@
 {
   "translation": {
+    "Ban all IPs": "Tüm IP'leri yasakla",
+    "Pending Appeals": "Bekleyen İtirazlar",
     "Officials currently viewing this ticket": "Şu anda bu talebi görüntüleyen yetkililer",
     "No other official is viewing right now": "Şu anda başka bir yetkili görüntülemiyor",
     "Approve appeal": "İtirazı onayla",
