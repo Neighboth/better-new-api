@@ -22,6 +22,7 @@ import { CurrencySwitcher } from '@/components/currency-switcher'
 import { NotificationPopover } from '@/components/notification-popover'
 import { ProfileDropdown } from '@/components/profile-dropdown'
 import { Search } from '@/components/search'
+import { ThemeSwitch } from '@/components/theme-switch'
 import { useNotifications } from '@/hooks/use-notifications'
 import { useTopNavLinks } from '@/hooks/use-top-nav-links'
 
@@ -144,6 +145,9 @@ export function AppHeader({
                 loading={notifications.loading}
               />
             )}
+            {/* Keep the console top bar action set identical to the public
+                header on mobile: notifications, theme, config, profile. */}
+            <ThemeSwitch />
             <div className='hidden items-center sm:inline-flex sm:gap-2'>
               <CurrencySwitcher />
               <LanguageSwitcher />

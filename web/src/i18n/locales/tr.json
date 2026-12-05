@@ -9898,6 +9898,8 @@
     "Moderation models": "Moderasyon modelleri",
     "Enter one model ID per line, highest priority first": "Her satıra bir model ID girin, en yüksek öncelik ilk sırada",
     "Models are tried in order. On 429, 5xx, timeout, or an unreadable answer the next model is used. If every model fails, the request is allowed through unchecked.": "Modeller sırayla denenir. 429, 5xx, zaman aşımı veya okunamayan yanıtta bir sonraki model kullanılır. Tüm modeller başarısız olursa istek kontrol edilmeden geçirilir.",
-    "Prompt & response payload is not available for this log (not captured or expired).": "Bu günlük için istem ve yanıt içeriği mevcut değil (kaydedilmemiş veya süresi dolmuş)."
+    "Prompt & response payload is not available for this log (not captured or expired).": "Bu günlük için istem ve yanıt içeriği mevcut değil (kaydedilmemiş veya süresi dolmuş).",
+    "Moderation": "Moderasyon",
+    "Save moderation": "Moderasyonu kaydet"
   }
 }

@@ -9898,6 +9898,8 @@
     "Moderation models": "Moderation models",
     "Enter one model ID per line, highest priority first": "Enter one model ID per line, highest priority first",
     "Models are tried in order. On 429, 5xx, timeout, or an unreadable answer the next model is used. If every model fails, the request is allowed through unchecked.": "Models are tried in order. On 429, 5xx, timeout, or an unreadable answer the next model is used. If every model fails, the request is allowed through unchecked.",
-    "Prompt & response payload is not available for this log (not captured or expired).": "Prompt & response payload is not available for this log (not captured or expired)."
+    "Prompt & response payload is not available for this log (not captured or expired).": "Prompt & response payload is not available for this log (not captured or expired).",
+    "Moderation": "Moderation",
+    "Save moderation": "Save moderation"
   }
 }

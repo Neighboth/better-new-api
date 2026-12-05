@@ -9897,6 +9897,8 @@
     "Moderation models": "Mô hình kiểm duyệt",
     "Enter one model ID per line, highest priority first": "Nhập mỗi dòng một ID mô hình, ưu tiên cao nhất trước",
     "Models are tried in order. On 429, 5xx, timeout, or an unreadable answer the next model is used. If every model fails, the request is allowed through unchecked.": "Các mô hình được thử theo thứ tự. Khi gặp 429, 5xx, quá thời gian hoặc phản hồi không đọc được, mô hình tiếp theo sẽ được dùng. Nếu tất cả đều thất bại, yêu cầu được cho qua mà không kiểm tra.",
-    "Prompt & response payload is not available for this log (not captured or expired).": "Nội dung lời nhắc và phản hồi không có sẵn cho nhật ký này (chưa được ghi lại hoặc đã hết hạn)."
+    "Prompt & response payload is not available for this log (not captured or expired).": "Nội dung lời nhắc và phản hồi không có sẵn cho nhật ký này (chưa được ghi lại hoặc đã hết hạn).",
+    "Moderation": "Kiểm duyệt",
+    "Save moderation": "Lưu kiểm duyệt"
   }
 }

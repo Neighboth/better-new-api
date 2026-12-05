@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/model"
 	"github.com/gin-gonic/gin"
 )
 
@@ -812,20 +813,31 @@ func SaveRelayLogPayload(requestID string, modelName string, reqBody []byte, res
 	if err != nil {
 		return
 	}
+	// Fast path: sharded file next to the gateway's working directory.
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		return
+		common.SysError("failed to create log payload directory: " + err.Error())
+	} else if err := os.WriteFile(dst, encoded, 0o644); err != nil {
+		common.SysError("failed to write log payload file: " + err.Error())
 	}
-	_ = os.WriteFile(dst, encoded, 0o644)
+	// Durable copy: survives container restarts and is visible to every node
+	// sharing the database. The file above is only a fast local cache.
+	model.SaveLogPayloadRecord(requestID, string(encoded), now)
 }
 
 func LoadRelayLogPayload(requestID string) (*StoredLogPayload, error) {
-	src := ResolveLogPayloadFilePath(requestID)
-	if src == "" {
-		return nil, os.ErrNotExist
+	var data []byte
+	if src := ResolveLogPayloadFilePath(requestID); src != "" {
+		if raw, err := os.ReadFile(src); err == nil {
+			data = raw
+		}
 	}
-	data, err := os.ReadFile(src)
-	if err != nil {
-		return nil, err
+	if data == nil {
+		if raw, ok := model.GetLogPayloadRecord(requestID); ok {
+			data = []byte(raw)
+		}
+	}
+	if data == nil {
+		return nil, os.ErrNotExist
 	}
 	var out StoredLogPayload
 	if err := common.Unmarshal(data, &out); err != nil {
@@ -1054,9 +1066,16 @@ func EnqueueSaveRelayLogPayload(requestID string, modelName string, reqBody []by
 }
 
 // CleanupLogPayloads removes payload files older than keepDays (or ALL files if
-// keepDays <= 0) and prunes empty date/hash subdirectories.
+// keepDays <= 0) and prunes empty date/hash subdirectories. The durable
+// database copy is pruned on the same schedule.
 func CleanupLogPayloads(keepDays int) (*LogPayloadCleanupResult, error) {
-	return cleanupLogPayloadsInDir(logPayloadDir, keepDays, 0)
+	res, err := cleanupLogPayloadsInDir(logPayloadDir, keepDays, 0)
+	if keepDays > 0 {
+		_, _ = model.DeleteLogPayloadRecordsBefore(time.Now().AddDate(0, 0, -keepDays).Unix())
+	} else {
+		_, _ = model.DeleteLogPayloadRecordsBefore(time.Now().Unix() + 1)
+	}
+	return res, err
 }
 
 type logPayloadFileMeta struct {
@@ -1150,6 +1169,7 @@ func StartLogPayloadRetentionWorker() {
 					}
 				}
 				_, _ = cleanupLogPayloadsInDir(logPayloadDir, keepDays, int64(maxGB)*1024*1024*1024)
+				_, _ = model.DeleteLogPayloadRecordsBefore(time.Now().AddDate(0, 0, -keepDays).Unix())
 			}
 			time.Sleep(2 * time.Minute)
 			runOnce()

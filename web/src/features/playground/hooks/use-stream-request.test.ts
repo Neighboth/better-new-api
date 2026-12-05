@@ -226,4 +226,63 @@ describe('latest-wins stream request coordination', () => {
 
     expect(updates).toEqual(['current'])
   })
+
+  test('continues on a fresh channel with the partial answer when resume expires', async () => {
+    const sources: FakeStreamSource[] = []
+    const sentPayloads: ChatCompletionRequest[] = []
+    const sentOptions: Array<{ continuation?: boolean } | undefined> = []
+    const updates: string[] = []
+    let completed = false
+    const errors: string[] = []
+
+    const controller = createStreamRequestController({
+      getHeaders: () => Promise.resolve({ Authorization: 'Bearer test' }),
+      createSource: (sourcePayload, _headers, options) => {
+        sentPayloads.push(sourcePayload)
+        sentOptions.push(options)
+        const source = new FakeStreamSource()
+        source.autoReconnect = true
+        source.maxRetries = 4
+        sources.push(source)
+        return source
+      },
+      setStreaming: () => undefined,
+    })
+
+    await controller.send(payload, {
+      onUpdate: (_type, chunk) => updates.push(chunk),
+      onComplete: () => {
+        completed = true
+      },
+      onError: (message) => errors.push(message),
+    })
+
+    sources[0]?.emit(
+      'message',
+      JSON.stringify({ choices: [{ delta: { content: 'Hello ' } }] })
+    )
+    // The gateway returns 410 when the buffered resume session is gone.
+    sources[0]?.emit('error', undefined, { responseCode: 410 })
+
+    expect(sentPayloads).toHaveLength(2)
+    expect(sentOptions[1]).toEqual({ continuation: true })
+    expect(sources[0]?.closed).toBe(true)
+
+    const continuation = sentPayloads[1]
+    expect(continuation?.messages.at(-2)).toEqual({
+      role: 'assistant',
+      content: 'Hello ',
+    })
+    expect(continuation?.messages.at(-1)?.role).toBe('user')
+
+    sources[1]?.emit(
+      'message',
+      JSON.stringify({ choices: [{ delta: { content: 'world' } }] })
+    )
+    sources[1]?.emit('message', '[DONE]')
+
+    expect(updates).toEqual(['Hello ', 'world'])
+    expect(completed).toBe(true)
+    expect(errors).toEqual([])
+  })
 })

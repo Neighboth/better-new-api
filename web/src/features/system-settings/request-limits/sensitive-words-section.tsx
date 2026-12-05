@@ -83,13 +83,13 @@ export function SensitiveWordsSection({
   }
 
   return (
-    <SettingsSection title={t('Sensitive Words')}>
+    <SettingsSection title={t('Moderation')}>
       <Form {...form}>
         <SettingsForm onSubmit={form.handleSubmit(onSubmit)}>
           <SettingsPageFormActions
             onSave={form.handleSubmit(onSubmit)}
             isSaving={updateOption.isPending}
-            saveLabel='Save sensitive words'
+            saveLabel='Save moderation'
           />
           <div className='space-y-4'>
             <FormField

@@ -770,7 +770,20 @@ func recordRelayErrorLog(c *gin.Context, relayInfo *relaycommon.RelayInfo, err *
 	}
 	userId := c.GetInt("id")
 	tokenName := c.GetString("token_name")
-	modelName := c.GetString("original_model")
+	// Usage logs must identify the model the client chose, never the fallback
+	// model that ended up serving the request (or its channel mapping).
+	// RequestedModelName keeps the client-facing model across fallbacks; the
+	// served model is still recorded separately in admin_info.
+	modelName := ""
+	if relayInfo != nil {
+		modelName = strings.TrimSpace(relayInfo.RequestedModelName)
+	}
+	if modelName == "" {
+		modelName = strings.TrimSpace(c.GetString("client_requested_model"))
+	}
+	if modelName == "" {
+		modelName = c.GetString("original_model")
+	}
 	tokenId := c.GetInt("token_id")
 	userGroup := c.GetString("group")
 	channelId := c.GetInt("channel_id")

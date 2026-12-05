@@ -211,8 +211,15 @@ func InitTask(platform constant.TaskPlatform, relayInfo *commonRelay.RelayInfo) 
 		if relayInfo.UpstreamModelName != "" {
 			properties.UpstreamModelName = relayInfo.UpstreamModelName
 		}
-		if relayInfo.OriginModelName != "" {
-			properties.OriginModelName = relayInfo.OriginModelName
+		// The task history and usage logs must identify the model the client
+		// chose. A configured fallback may have served the task, but that is
+		// stored in BillingContext / UpstreamModelName for accounting.
+		originModelName := relayInfo.RequestedModelName
+		if originModelName == "" {
+			originModelName = relayInfo.OriginModelName
+		}
+		if originModelName != "" {
+			properties.OriginModelName = originModelName
 		}
 	}
 

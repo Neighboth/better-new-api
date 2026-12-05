@@ -138,8 +138,13 @@ export function LogPayloadSection(props: {
 
   const handleDownload = async (format: 'txt' | 'log' | 'json') => {
     try {
+      // ClickHouse log rows expose no usable database id, so the request id
+      // is the durable handle for locating the stored payload.
       const res = await api.get(`/api/log/${props.logId}/payload/download`, {
-        params: { format },
+        params: {
+          format,
+          ...(props.requestId ? { request_id: props.requestId } : {}),
+        },
         responseType: 'blob',
       })
       const blob = new Blob([res.data])

@@ -43,7 +43,7 @@ const SECURITY_SECTIONS = [
   },
   {
     id: 'sensitive-words',
-    titleKey: 'Sensitive Words',
+    titleKey: 'Moderation',
     build: (settings: SecuritySettings) => (
       <SensitiveWordsSection
         defaultValues={{

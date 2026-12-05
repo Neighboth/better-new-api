@@ -9897,6 +9897,8 @@
     "Moderation models": "モデレーションモデル",
     "Enter one model ID per line, highest priority first": "1行に1つのモデル ID を入力（優先度の高い順）",
     "Models are tried in order. On 429, 5xx, timeout, or an unreadable answer the next model is used. If every model fails, the request is allowed through unchecked.": "モデルは順番に試されます。429、5xx、タイムアウト、または解析できない応答の場合は次のモデルを使用します。すべて失敗した場合、リクエストは検査なしで通過します。",
-    "Prompt & response payload is not available for this log (not captured or expired).": "このログのプロンプトと応答は利用できません（未取得または期限切れ）。"
+    "Prompt & response payload is not available for this log (not captured or expired).": "このログのプロンプトと応答は利用できません（未取得または期限切れ）。",
+    "Moderation": "モデレーション",
+    "Save moderation": "モデレーションを保存"
   }
 }

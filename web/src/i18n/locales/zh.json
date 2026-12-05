@@ -9897,6 +9897,8 @@
     "Moderation models": "审核模型",
     "Enter one model ID per line, highest priority first": "每行一个模型 ID，优先级从高到低",
     "Models are tried in order. On 429, 5xx, timeout, or an unreadable answer the next model is used. If every model fails, the request is allowed through unchecked.": "按顺序尝试模型。遇到 429、5xx、超时或无法解析的回答时切换到下一个模型。如果所有模型都失败，请求将不做检查直接放行。",
-    "Prompt & response payload is not available for this log (not captured or expired).": "该日志没有可用的提示词与响应内容（未捕获或已过期）。"
+    "Prompt & response payload is not available for this log (not captured or expired).": "该日志没有可用的提示词与响应内容（未捕获或已过期）。",
+    "Moderation": "内容审核",
+    "Save moderation": "保存审核设置"
   }
 }

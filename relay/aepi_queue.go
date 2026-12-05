@@ -146,7 +146,14 @@ func buildQueuedTask(publicTaskID string, relayInfo *relaycommon.RelayInfo, body
 	if queued.Group == "" {
 		queued.Group = relayInfo.UserGroup
 	}
-	queued.Properties.OriginModelName = relayInfo.OriginModelName
+	// The queued row is shown in the task history and matched against the
+	// model the playground/user picked, so keep the requested model even when
+	// a fallback model would serve the dispatched submission.
+	requestedModelName := relayInfo.RequestedModelName
+	if requestedModelName == "" {
+		requestedModelName = relayInfo.OriginModelName
+	}
+	queued.Properties.OriginModelName = requestedModelName
 	queued.Properties.UpstreamModelName = relayInfo.OriginModelName
 	queued.PrivateData.EnqueuedRequest = json.RawMessage(bodyData)
 	queued.PrivateData.EnqueuedContentType = contentType
