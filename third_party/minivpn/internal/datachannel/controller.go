@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/apex/log"
 	"github.com/ooni/minivpn/internal/bytesx"
 	"github.com/ooni/minivpn/internal/model"
 	"github.com/ooni/minivpn/internal/runtimex"
@@ -52,6 +51,7 @@ func NewDataChannelFromOptions(logger model.Logger,
 		options:        opt,
 		sessionManager: sessionManager,
 		state:          state,
+		log:            logger,
 	}
 
 	dataCipher, err := newDataCipherFromCipherSuite(opt.Cipher)
@@ -121,16 +121,16 @@ func (d *DataChannel) setupKeys(dck *session.DataChannelKey) error {
 	d.state.cipherKeyRemote = keyRemote
 	d.state.hmacKeyRemote = hmacRemote
 
-	log.Debugf("Cipher key local:  %x", keyLocal)
-	log.Debugf("Cipher key remote: %x", keyRemote)
-	log.Debugf("Hmac key local:    %x", hmacLocal)
-	log.Debugf("Hmac key remote:   %x", hmacRemote)
+	d.log.Debugf("Cipher key local:  %x", keyLocal)
+	d.log.Debugf("Cipher key remote: %x", keyRemote)
+	d.log.Debugf("Hmac key local:    %x", hmacLocal)
+	d.log.Debugf("Hmac key remote:   %x", hmacRemote)
 
 	hashSize := d.state.hash().Size()
 	d.state.hmacLocal = hmac.New(d.state.hash, hmacLocal[:hashSize])
 	d.state.hmacRemote = hmac.New(d.state.hash, hmacRemote[:hashSize])
 
-	log.Info("Key derivation OK")
+	d.log.Info("Key derivation OK")
 	return nil
 }
 

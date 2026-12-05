@@ -5,7 +5,6 @@ package datachannel
 //
 
 import (
-	"encoding/hex"
 	"fmt"
 	"sync"
 
@@ -153,10 +152,9 @@ func (ws *workersState) moveUpWorker() {
 				continue
 			}
 
-			if len(decrypted) == 16 {
+			if model.NewPacket(pkt.Opcode, pkt.KeyID, decrypted).IsPing() {
 				// TODO: should reply to this keepalive ping
 				// "2a 18 7b f3 64 1e b4 cb  07 ed 2d 0a 98 1f c7 48"
-				fmt.Println(hex.Dump(decrypted))
 				continue
 			}
 
