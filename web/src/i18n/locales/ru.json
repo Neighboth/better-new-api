@@ -9891,6 +9891,12 @@
     "Psiphon Primary Tunnel Pool": "Основной пул туннелей Psiphon",
     "VPNGate Backup Tunnel Pool": "Резервный пул туннелей VPNGate",
     "tunnels": "туннелей",
-    "Reconnecting...": "Переподключение..."
+    "Reconnecting...": "Переподключение...",
+    "Model-based moderation": "Модерация моделью",
+    "Checks each prompt with the moderation models below before it reaches the upstream model.": "Проверяет каждый запрос моделями модерации ниже перед отправкой в вышестоящую модель.",
+    "Moderation models": "Модели модерации",
+    "Enter one model ID per line, highest priority first": "Введите по одному ID модели в строке, начиная с самого приоритетного",
+    "Models are tried in order. On 429, 5xx, timeout, or an unreadable answer the next model is used. If every model fails, the request is allowed through unchecked.": "Модели пробуются по порядку. При 429, 5xx, тайм-ауте или нечитаемом ответе используется следующая модель. Если все модели недоступны, запрос пропускается без проверки.",
+    "Prompt & response payload is not available for this log (not captured or expired).": "Запрос и ответ недоступны для этого журнала (не сохранены или истекли)."
   }
 }

@@ -119,7 +119,7 @@ export function LogPayloadSection(props: {
   const { t } = useTranslation()
 
   const payloadQuery = useQuery({
-    queryKey: ['usage-log-payload', props.logId],
+    queryKey: ['usage-log-payload', props.logId, props.requestId],
     queryFn: async () => {
       const res = await api.get<{
         success: boolean
@@ -130,7 +130,8 @@ export function LogPayloadSection(props: {
       })
       return res.data?.data ?? { available: false }
     },
-    enabled: props.enabled && props.logId > 0 && Boolean(props.requestId),
+    enabled:
+      props.enabled && (props.logId > 0 || Boolean(props.requestId)),
     staleTime: 60_000,
     retry: false,
   })
@@ -155,7 +156,7 @@ export function LogPayloadSection(props: {
     }
   }
 
-  if (!props.requestId) return null
+  if (!props.enabled) return null
 
   if (payloadQuery.isLoading) {
     return (
@@ -167,7 +168,15 @@ export function LogPayloadSection(props: {
   }
 
   const data = payloadQuery.data
-  if (!data?.available) return null
+  if (!data?.available) {
+    return (
+      <div className='text-muted-foreground rounded-md border border-dashed px-3 py-2 text-xs'>
+        {t(
+          'Prompt & response payload is not available for this log (not captured or expired).'
+        )}
+      </div>
+    )
+  }
 
   const paramEntries = Object.entries(data.parameters ?? {}).filter(
     ([, v]) => v !== undefined && v !== null

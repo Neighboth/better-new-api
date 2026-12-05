@@ -10,6 +10,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/i18n"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
 
 	"github.com/gin-gonic/gin"
@@ -221,6 +222,12 @@ func writeRateLimitResponse(c *gin.Context, resetAt int64, maxCount int, total b
 func ModelRequestRateLimit() func(c *gin.Context) {
 	return func(c *gin.Context) {
 		if common.GetContextKeyBool(c, constant.ContextKeyFreeInternalRequest) {
+			c.Next()
+			return
+		}
+		// Reattaching to a buffered SSE stream makes no upstream call, so it
+		// must not consume (or be rejected by) the model request budget.
+		if service.CanResumeStream(c.GetHeader("Last-Event-ID"), c.GetInt("id")) {
 			c.Next()
 			return
 		}

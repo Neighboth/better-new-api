@@ -50,6 +50,8 @@ const SECURITY_SECTIONS = [
           CheckSensitiveEnabled: settings.CheckSensitiveEnabled,
           CheckSensitiveOnPromptEnabled: settings.CheckSensitiveOnPromptEnabled,
           SensitiveWords: settings.SensitiveWords,
+          ModerationEnabled: settings.ModerationEnabled,
+          ModerationModels: settings.ModerationModels,
         }}
       />
     ),

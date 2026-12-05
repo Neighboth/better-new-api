@@ -33,14 +33,34 @@ class FakeStreamSource {
   readyState = 0
   closed = false
   streamed = false
+  autoReconnect = false
+  retryCount = 0
+  maxRetries: number | null = null
+  lastEventId = ''
   private listeners = new Map<
     string,
-    Array<(event: Event & { data?: string; readyState?: number }) => void>
+    Array<
+      (
+        event: Event & {
+          data?: string
+          readyState?: number
+          responseCode?: number
+          headers?: Record<string, string[]>
+        }
+      ) => void
+    >
   >()
 
   addEventListener(
     type: string,
-    listener: (event: Event & { data?: string; readyState?: number }) => void
+    listener: (
+      event: Event & {
+        data?: string
+        readyState?: number
+        responseCode?: number
+        headers?: Record<string, string[]>
+      }
+    ) => void
   ) {
     const listeners = this.listeners.get(type) ?? []
     listeners.push(listener)
@@ -55,11 +75,21 @@ class FakeStreamSource {
     this.streamed = true
   }
 
-  emit(type: string, data?: string) {
+  emit(
+    type: string,
+    data?: string,
+    extra?: { responseCode?: number; headers?: Record<string, string[]> }
+  ) {
     for (const listener of this.listeners.get(type) ?? []) {
-      listener({ data, readyState: this.readyState } as Event & {
+      listener({
+        data,
+        readyState: this.readyState,
+        ...extra,
+      } as Event & {
         data?: string
         readyState?: number
+        responseCode?: number
+        headers?: Record<string, string[]>
       })
     }
   }

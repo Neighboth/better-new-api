@@ -12,6 +12,9 @@ func CORS() gin.HandlerFunc {
 	config.AllowCredentials = true
 	config.AllowMethods = []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"}
 	config.AllowHeaders = []string{"*"}
+	// Let browser clients read the resumable-stream session id so they can
+	// replay a dropped SSE connection from the last processed event.
+	config.ExposeHeaders = []string{"X-Stream-Session"}
 	return cors.New(config)
 }
 

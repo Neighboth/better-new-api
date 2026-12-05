@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -69,6 +70,11 @@ func geminiRelayHandler(c *gin.Context, info *relaycommon.RelayInfo) *types.NewA
 }
 
 func Relay(c *gin.Context, relayFormat types.RelayFormat) {
+	// A reconnecting SSE client re-sends its original POST with Last-Event-ID.
+	// Attach to the buffered stream instead of starting a second generation.
+	if tryResumeStreamingRequest(c) {
+		return
+	}
 
 	requestId := c.GetString(common.RequestIdKey)
 	//group := common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
@@ -205,6 +211,27 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		return
 	}
 
+	// Resumable streaming: detach the generation from the client connection so
+	// a dropped connection does not cancel the upstream, and buffer the SSE
+	// frames for a reconnect. Only active when the client opted in.
+	var resumableWriter *service.ResumableStreamWriter
+	if relayInfo.IsStream && wantsStreamResume(c) && resumableRelayFormat(relayFormat) {
+		if session := service.NewStreamSession(c.GetInt("id")); session != nil {
+			detached, cancelStream := context.WithTimeout(
+				context.WithoutCancel(c.Request.Context()),
+				service.StreamResumeMaxLifetime,
+			)
+			c.Request = c.Request.WithContext(detached)
+			resumableWriter = service.NewResumableStreamWriter(c.Writer, session, cancelStream)
+			c.Writer = resumableWriter
+			c.Header("X-Stream-Session", session.ID)
+			defer func() {
+				resumableWriter.Finish()
+				cancelStream()
+			}()
+		}
+	}
+
 	tagRouting := applyModelTagRouting(c, relayInfo)
 	if tagRouting.online {
 		if searchErr := applyOnlineSearch(c, relayInfo, tagRouting.base); searchErr != nil {
@@ -227,9 +254,21 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 
 	needSensitiveCheck := setting.ShouldCheckPromptSensitive()
 	needCountToken := constant.CountToken
-	// Avoid building huge CombineText (strings.Join) when token counting and sensitive check are both disabled.
+	// Internal platform calls (Studio optimizer, moderation classifiers) carry
+	// the user's own text and must never be blocked by the keyword list; the
+	// originating user request was already checked.
+	if common.GetContextKeyBool(c, constant.ContextKeyFreeInternalRequest) {
+		needSensitiveCheck = false
+	}
+	// Model-based moderation needs the actual prompt text, so it forces the
+	// full metadata build even when token counting and the keyword filter are
+	// both disabled.
+	needModeration := setting.ModerationEnabled && len(setting.ModerationModels) > 0 &&
+		!common.GetContextKeyBool(c, constant.ContextKeyFreeInternalRequest) &&
+		!c.GetBool("internal_free_relay")
+	// Avoid building huge CombineText (strings.Join) when token counting, sensitive check and moderation are all disabled.
 	var meta *types.TokenCountMeta
-	if needSensitiveCheck || needCountToken {
+	if needSensitiveCheck || needCountToken || needModeration {
 		meta = request.GetTokenCountMeta()
 	} else {
 		meta = fastTokenCountMetaForPricing(request)
@@ -240,6 +279,20 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		if contains {
 			logger.LogWarn(c, fmt.Sprintf("user sensitive words detected: %s", strings.Join(words, ", ")))
 			newAPIError = types.NewError(err, types.ErrorCodeSensitiveWordsDetected)
+			return
+		}
+	}
+
+	if needModeration && meta != nil && strings.TrimSpace(meta.CombineText) != "" {
+		flagged, reason := moderatePromptContent(c, c.GetInt("id"), c.GetString("group"), meta.CombineText)
+		if flagged {
+			logger.LogWarn(c, fmt.Sprintf("prompt rejected by moderation: %s", reason))
+			newAPIError = types.NewErrorWithStatusCode(
+				fmt.Errorf("prompt rejected by content moderation: %s", reason),
+				types.ErrorCodeSensitiveWordsDetected,
+				http.StatusBadRequest,
+				types.ErrOptionWithSkipRetry(),
+			)
 			return
 		}
 	}

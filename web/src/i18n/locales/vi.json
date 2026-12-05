@@ -9891,6 +9891,12 @@
     "Psiphon Primary Tunnel Pool": "Bể đường hầm Psiphon chính",
     "VPNGate Backup Tunnel Pool": "Bể đường hầm VPNGate dự phòng",
     "tunnels": "đường hầm",
-    "Reconnecting...": "Đang kết nối lại..."
+    "Reconnecting...": "Đang kết nối lại...",
+    "Model-based moderation": "Kiểm duyệt bằng mô hình",
+    "Checks each prompt with the moderation models below before it reaches the upstream model.": "Kiểm tra mỗi lời nhắc bằng các mô hình kiểm duyệt bên dưới trước khi gửi đến mô hình thượng nguồn.",
+    "Moderation models": "Mô hình kiểm duyệt",
+    "Enter one model ID per line, highest priority first": "Nhập mỗi dòng một ID mô hình, ưu tiên cao nhất trước",
+    "Models are tried in order. On 429, 5xx, timeout, or an unreadable answer the next model is used. If every model fails, the request is allowed through unchecked.": "Các mô hình được thử theo thứ tự. Khi gặp 429, 5xx, quá thời gian hoặc phản hồi không đọc được, mô hình tiếp theo sẽ được dùng. Nếu tất cả đều thất bại, yêu cầu được cho qua mà không kiểm tra.",
+    "Prompt & response payload is not available for this log (not captured or expired).": "Nội dung lời nhắc và phản hồi không có sẵn cho nhật ký này (chưa được ghi lại hoặc đã hết hạn)."
   }
 }

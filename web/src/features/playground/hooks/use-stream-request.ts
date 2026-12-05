@@ -34,9 +34,13 @@ import type { ChatCompletionRequest, ToolCallDelta } from '../types'
 
 export interface StreamEventSource {
   readyState?: number
+  autoReconnect?: boolean
+  retryCount?: number
+  maxRetries?: number | null
+  lastEventId?: string
   addEventListener: (
     type: string,
-    listener: (event: Event & { data?: string; readyState?: number }) => void
+    listener: (event: Event & { data?: string; readyState?: number; responseCode?: number }) => void
   ) => void
   close: () => void
   stream: () => void
@@ -105,12 +109,36 @@ export function createStreamRequestController(
     const isCurrent = () =>
       generation === requestGeneration && source === nextSource
 
+    // sse.js retries a broken stream with the Last-Event-ID header; the
+    // gateway replays only the missed frames and continues the generation.
+    // Surface an error only when the retry budget is exhausted or the server
+    // rejected the request outright.
+    const willAutoReconnect = () => {
+      if (!nextSource.autoReconnect) return false
+      if (nextSource.maxRetries == null) return true
+      return (nextSource.retryCount ?? 0) < nextSource.maxRetries
+    }
+
     const handleError = (errorMessage: string, errorCode?: string) => {
       if (!isCurrent() || completed) return
       completed = true
       callbacks.onError(errorMessage, errorCode)
       closeActiveSource(nextSource)
     }
+
+    nextSource.addEventListener('open', (event) => {
+      if (!isCurrent() || completed) return
+      if (nextSource.lastEventId) return
+      const headers = (event as Event & {
+        headers?: Record<string, string[]>
+      }).headers
+      const sessionId = headers?.['x-stream-session']?.[0]
+      if (sessionId) {
+        // Remember the session before the first frame arrives so a drop during
+        // the first token can still resume from the beginning.
+        nextSource.lastEventId = `${sessionId}:0`
+      }
+    })
 
     nextSource.addEventListener('message', (event) => {
       if (!isCurrent() || completed) return
@@ -142,6 +170,17 @@ export function createStreamRequestController(
 
     nextSource.addEventListener('error', (event) => {
       if (!isCurrent() || completed) return
+      const responseCode = event.responseCode
+      if (responseCode && responseCode >= 400 && responseCode < 500) {
+        const { errorCode, errorMessage } = parseStreamErrorDetails(event.data)
+        handleError(errorMessage, errorCode)
+        return
+      }
+      if (willAutoReconnect()) {
+        // Keep the UI in the streaming state; sse.js opens a new request with
+        // Last-Event-ID and the gateway replays the missed frames.
+        return
+      }
       if (!isStreamClosedReadyState(nextSource.readyState)) {
         // eslint-disable-next-line no-console
         console.error('SSE Error:', event)
@@ -152,6 +191,14 @@ export function createStreamRequestController(
 
     nextSource.addEventListener('readystatechange', (event) => {
       if (!isCurrent() || completed) return
+      if (isStreamClosedReadyState(event.readyState)) {
+        // While a retry is pending, a closed ready state is expected; sse.js
+        // re-opens the request with Last-Event-ID and the gateway replays the
+        // missed frames. Only surface an error once retries are exhausted.
+        if (willAutoReconnect()) return
+        handleError(ERROR_MESSAGES.CONNECTION_CLOSED)
+        return
+      }
       const errorMessage = getStreamReadyStateError(
         event.readyState,
         nextSource
@@ -200,9 +247,13 @@ export function useStreamRequest() {
       getHeaders: getFreshAuthHeaders,
       createSource: (payload, headers) =>
         new SSE(API_ENDPOINTS.CHAT_COMPLETIONS, {
-          headers,
+          headers: { ...headers, 'X-Stream-Resume': '1' },
           method: 'POST',
           payload: JSON.stringify(payload),
+          autoReconnect: true,
+          reconnectDelay: 1200,
+          maxRetries: 4,
+          useLastEventId: true,
         }) as StreamEventSource,
       setStreaming: setIsStreaming,
     })

@@ -9891,6 +9891,12 @@
     "Psiphon Primary Tunnel Pool": "Psiphon 主隧道池",
     "VPNGate Backup Tunnel Pool": "VPNGate 備用隧道池",
     "tunnels": "條隧道",
-    "Reconnecting...": "正在重新連線..."
+    "Reconnecting...": "正在重新連線...",
+    "Model-based moderation": "模型審核",
+    "Checks each prompt with the moderation models below before it reaches the upstream model.": "請求到達上游模型前，先使用下方審核模型檢查提示詞。",
+    "Moderation models": "審核模型",
+    "Enter one model ID per line, highest priority first": "每行一個模型 ID，優先級從高到低",
+    "Models are tried in order. On 429, 5xx, timeout, or an unreadable answer the next model is used. If every model fails, the request is allowed through unchecked.": "依序嘗試模型。遇到 429、5xx、逾時或無法解析的回答時切換到下一個模型。如果所有模型都失敗，請求將不做檢查直接放行。",
+    "Prompt & response payload is not available for this log (not captured or expired).": "此日誌沒有可用的提示詞與回應內容（未擷取或已過期）。"
   }
 }

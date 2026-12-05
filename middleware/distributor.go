@@ -34,6 +34,13 @@ type ModelRequest struct {
 
 func Distribute() func(c *gin.Context) {
 	return func(c *gin.Context) {
+		// A resumed SSE replay does not make a new upstream request, so it must
+		// not re-run channel selection (which could fail if the original
+		// channel is temporarily unavailable).
+		if service.CanResumeStream(c.GetHeader("Last-Event-ID"), c.GetInt("id")) {
+			c.Next()
+			return
+		}
 		var channel *model.Channel
 		channelId, ok := common.GetContextKey(c, constant.ContextKeyTokenSpecificChannelId)
 		modelRequest, shouldSelectChannel, err := getModelRequest(c)

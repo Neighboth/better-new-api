@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -85,6 +86,12 @@ func (w *LogPayloadResponseWriter) Write(p []byte) (int, error) {
 
 func (w *LogPayloadResponseWriter) WriteString(s string) (int, error) {
 	return w.Write([]byte(s))
+}
+
+// Unwrap lets http.NewResponseController reach the real writer (write
+// deadlines, flushing) through the payload tee.
+func (w *LogPayloadResponseWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
 }
 
 func (w *LogPayloadResponseWriter) CapturedBytes() []byte {

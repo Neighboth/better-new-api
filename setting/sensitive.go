@@ -13,6 +13,31 @@ var StopOnSensitiveEnabled = true
 // StreamCacheQueueLength 流模式缓存队列长度，0表示无缓存
 var StreamCacheQueueLength = 0
 
+// ModerationEnabled turns on model-based prompt moderation in the request
+// pipeline. It is independent from the keyword filter so an administrator can
+// use classifier models without maintaining a word list.
+var ModerationEnabled = false
+
+// ModerationModels is the ordered list of model ids used to classify prompts.
+// Each entry is tried in order; a failing model (429/5xx/timeout/unreadable
+// answer) falls through to the next one. When every entry fails the request is
+// allowed through unchecked.
+var ModerationModels = []string{}
+
+func ModerationModelsToString() string {
+	return strings.Join(ModerationModels, "\n")
+}
+
+func ModerationModelsFromString(s string) {
+	ModerationModels = []string{}
+	for _, model := range strings.Split(s, "\n") {
+		model = strings.TrimSpace(model)
+		if model != "" {
+			ModerationModels = append(ModerationModels, model)
+		}
+	}
+}
+
 // SensitiveWords 敏感词
 // var SensitiveWords []string
 var SensitiveWords = []string{
