@@ -140,6 +140,8 @@ type ChainContext = {
   metadata?: Record<string, unknown>
 }
 
+class PendingVideoTaskError extends Error {}
+
 async function runVideoChunk(
   ctx: ChainContext,
   chunkPrompt: string,
@@ -151,107 +153,92 @@ async function runVideoChunk(
   referenceImages?: string[]
 ): Promise<{ url: string; duration: number; quality: string }> {
   const { controller, itemId, patchItem } = ctx
-  // Fallback plan: preferred -> smaller supported durations; 1080p -> 720p
-  const durationAttempts: number[] = []
+  // A failed submit must not silently change the user's settings (or submit
+  // several billable jobs when the first response merely lost its task id).
   const preferredNum = Number(preferredDuration)
-  if (Number.isFinite(preferredNum) && preferredNum > 0) {
-    durationAttempts.push(Math.floor(preferredNum))
-  }
-  for (const candidate of [30, 20, 10]) {
-    if (!durationAttempts.includes(candidate) && (preferredDuration == null || candidate < Number(preferredDuration))) {
-      durationAttempts.push(candidate)
-    }
-  }
-
-  const qualityAttempts: string[] = []
-  if (preferredQuality) qualityAttempts.push(preferredQuality)
-  if (!qualityAttempts.includes('1080p')) qualityAttempts.push('1080p')
-  if (!qualityAttempts.includes('720p')) qualityAttempts.push('720p')
-
-  let lastErr: unknown = null
+  const curDuration =
+    Number.isFinite(preferredNum) && preferredNum > 0
+      ? Math.floor(preferredNum)
+      : undefined
+  const curQuality = preferredQuality
   const referenceImagesForChunk = referenceImages ?? ctx.referenceImages
+  if (controller.signal.aborted) {
+    throw new Error('Cancelled')
+  }
 
-  for (const curQuality of qualityAttempts) {
-    for (const curDuration of durationAttempts) {
-      if (controller.signal.aborted) {
-        throw new Error('Cancelled')
-      }
+  const submittedAt = Date.now()
+  const submitted = await submitVideoGeneration(
+    {
+      model: ctx.model,
+      group: ctx.group,
+      prompt: chunkPrompt,
+      duration: curDuration,
+      ratio: ctx.ratio,
+      quality: curQuality,
+      image_url: ctx.imageUrl,
+      start_frame: chunkStartFrame,
+      end_frame: chunkEndFrame,
+      reference_images: referenceImagesForChunk,
+      negative_prompt: negativePrompt ?? ctx.negativePrompt,
+      metadata: {
+        ...ctx.metadata,
+        start_frame: chunkStartFrame,
+        end_frame: chunkEndFrame,
+        reference_images: referenceImagesForChunk,
+        negative_prompt: negativePrompt ?? ctx.negativePrompt,
+      },
+    },
+    controller.signal
+  )
 
-      try {
-        const submitted = await submitVideoGeneration(
-          {
-            model: ctx.model,
-            group: ctx.group,
-            prompt: chunkPrompt,
-            duration: curDuration,
-            ratio: ctx.ratio,
-            quality: curQuality,
-            image_url: ctx.imageUrl,
-            start_frame: chunkStartFrame,
-            end_frame: chunkEndFrame,
-            reference_images: referenceImagesForChunk,
-            negative_prompt: negativePrompt ?? ctx.negativePrompt,
-            metadata: {
-              ...ctx.metadata,
-              start_frame: chunkStartFrame,
-              end_frame: chunkEndFrame,
-              reference_images: referenceImagesForChunk,
-              negative_prompt: negativePrompt ?? ctx.negativePrompt,
-            },
-          },
-          controller.signal
-        )
+  const taskId = await resolveSubmittedTaskIdWithLookup(submitted, {
+    model: ctx.model,
+    studioItemId: itemId,
+    submittedAt,
+    signal: controller.signal,
+  })
 
-        const submittedAt = Date.now()
-        const taskId = await resolveSubmittedTaskIdWithLookup(submitted, {
-          model: ctx.model,
-          submittedAt,
-          signal: controller.signal,
-        })
+  if (!taskId) {
+    throw new PendingVideoTaskError('The video task is being recovered')
+  }
 
-        if (!taskId) {
-          throw new Error('The video task has no id')
-        }
+  patchItem(itemId, { taskId })
 
-        patchItem(itemId, { taskId })
+  const finished = await pollVideoTask(
+    taskId,
+    controller.signal,
+    (minCreatedAt) =>
+      resolveSubmittedTaskIdWithLookup(submitted, {
+        model: ctx.model,
+        studioItemId: itemId,
+        submittedAt,
+        signal: controller.signal,
+        minCreatedAt,
+      }),
+    (progress) => {
+      const parsed = Number.parseFloat(String(progress))
+      const clamped = Number.isFinite(parsed)
+        ? Math.min(Math.max(parsed, 0), 99)
+        : 0
+      patchItem(itemId, { progress: `${clamped}%` })
+    },
+    0,
+    (status, queuePosition) => {
+      patchItem(itemId, {
+        queuePosition: status === 'queued' ? queuePosition : undefined,
+      })
+    }
+  )
 
-        const finished = await pollVideoTask(
-          taskId,
-          controller.signal,
-          (minCreatedAt) =>
-            resolveSubmittedTaskIdWithLookup(submitted, {
-              model: ctx.model,
-              submittedAt,
-              signal: controller.signal,
-              minCreatedAt,
-            }),
-          (progress) => {
-            const parsed = Number.parseFloat(String(progress))
-            const clamped = Number.isFinite(parsed)
-              ? Math.min(Math.max(parsed, 0), 99)
-              : 0
-            patchItem(itemId, { progress: `${clamped}%` })
-          },
-          0,
-          (status, queuePosition) => {
-            patchItem(itemId, { queuePosition: status === 'queued' ? queuePosition : undefined })
-          }
-        )
-
-        if (finished.result_url) {
-          return { url: finished.result_url, duration: curDuration, quality: curQuality }
-        }
-
-        throw new Error(finished.fail_reason || 'Video chunk failed')
-      } catch (attemptErr) {
-        if (controller.signal.aborted) throw attemptErr
-        lastErr = attemptErr
-        // Continue to next fallback attempt
-      }
+  if (finished.result_url) {
+    return {
+      url: finished.result_url,
+      duration: curDuration ?? 0,
+      quality: curQuality ?? '',
     }
   }
 
-  throw lastErr || new Error('All duration and quality attempts failed for chunk')
+  throw new Error(finished.fail_reason || 'Video chunk failed')
 }
 
 function errorMessageOf(error: unknown): string {
@@ -485,6 +472,7 @@ export function useStudioGeneration() {
               try {
                 const foundTask = await findLatestVideoTask({
                   model: item.settings?.model as string,
+                  studioItemId: item.id,
                   sinceMs: item.createdAt,
                   signal: controller.signal,
                   minCreatedAt: Math.floor((item.createdAt ?? Date.now()) / 1000),
@@ -716,6 +704,10 @@ export function useStudioGeneration() {
         })
         return id
       } catch (error) {
+        if (error instanceof PendingVideoTaskError) {
+          patchItem(id, { status: 'pending', error: undefined })
+          return id
+        }
         if (controller.signal.aborted) {
           patchItem(id, { status: 'error', error: 'Cancelled' })
           return id

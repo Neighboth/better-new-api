@@ -329,8 +329,12 @@ export function useChatHandler({
       })
       if (changed.length === 0) return
 
-      onMessageUpdate((prev) =>
-        updateLastAssistantMessage(prev, (message) => {
+      // Tool anchors use visible content length. Commit buffered text first,
+      // including content delivered in the same SSE frame as the tool call.
+      flushStreamUpdates(generation)
+      onMessageUpdate((prev) => {
+        if (generation !== requestGenerationRef.current) return prev
+        return updateLastAssistantMessage(prev, (message) => {
           let updated = message
           for (const call of changed) {
             updated = applyToolEventStart(updated, {
@@ -346,9 +350,9 @@ export function useChatHandler({
           }
           return updated
         })
-      )
+      })
     },
-    [onMessageUpdate]
+    [flushStreamUpdates, onMessageUpdate]
   )
 
   /**

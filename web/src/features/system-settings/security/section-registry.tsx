@@ -52,6 +52,9 @@ const SECURITY_SECTIONS = [
           SensitiveWords: settings.SensitiveWords,
           ModerationEnabled: settings.ModerationEnabled,
           ModerationModels: settings.ModerationModels,
+          ModerationExemptModels: settings.ModerationExemptModels,
+          ModerationExemptGroups: settings.ModerationExemptGroups,
+          ModerationExemptUsers: settings.ModerationExemptUsers,
         }}
       />
     ),

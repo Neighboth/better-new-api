@@ -396,25 +396,25 @@ export function VideoJsPlayer({
       a.click()
       document.body.removeChild(a)
       URL.revokeObjectURL(blobUrl)
-      toast.success('Video indirilmeye başlandı')
+      toast.success(t('Video download started'))
     } catch {
       window.open(currentSrc, '_blank')
     }
-  }, [currentSrc])
+  }, [currentSrc, t])
 
   const handleCopyUrl = useCallback(async () => {
     const full = getFullUrl(src)
     await navigator.clipboard.writeText(full)
-    toast.success('Video bağlantısı panoya kopyalandı')
-  }, [src])
+    toast.success(t('Video URL copied to clipboard'))
+  }, [src, t])
 
   const handleCopyUrlAtTime = useCallback(async () => {
     const full = getFullUrl(src)
     const time = Math.floor(videoRef.current?.currentTime || 0)
     const urlWithTime = `${full}#t=${time}`
     await navigator.clipboard.writeText(urlWithTime)
-    toast.success(`Video bağlantısı (${time}s) panoya kopyalandı`)
-  }, [src])
+    toast.success(t('Video URL at {{time}}s copied to clipboard', { time }))
+  }, [src, t])
 
   // Custom Context Menu handler:
   // 1. Dynamic width: wide menus on wide video boxes (and in fullscreen).

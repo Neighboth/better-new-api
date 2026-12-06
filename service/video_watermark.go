@@ -34,6 +34,11 @@ func ShouldApplyVideoWatermark(userID int, modelName string) bool {
 		return false
 	}
 	cfg := operation_setting.GetVideoWatermarkConfig()
+	for _, exempt := range cfg.ExemptUsers {
+		if exempt > 0 && exempt == userID {
+			return false
+		}
+	}
 	if strings.TrimSpace(cfg.LogoURL) == "" && strings.TrimSpace(cfg.Text) == "" {
 		return false
 	}

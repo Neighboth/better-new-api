@@ -27,8 +27,9 @@ import { useNotifications } from '@/hooks/use-notifications'
 import { useTopNavLinks } from '@/hooks/use-top-nav-links'
 
 import { defaultTopNavLinks } from '../config/top-nav.config'
-import { type TopNavLink } from '../types'
+import type { TopNavLink } from '../types'
 import { Header } from './header'
+import { HeaderActions } from './header-actions'
 import { SystemBrand } from './system-brand'
 import { TopNav } from './top-nav'
 
@@ -113,50 +114,48 @@ export function AppHeader({
   const notifications = useNotifications()
 
   return (
-    <>
-      <Header>
-        <SystemBrand variant='inline' />
+    <Header>
+      <SystemBrand variant='inline' />
 
-        {leftContent ? (
-          <div className='ms-2 flex items-center'>{leftContent}</div>
-        ) : null}
+      {leftContent ? (
+        <div className='ms-2 flex items-center'>{leftContent}</div>
+      ) : null}
 
-        {rightContent ?? (
-          <div className='ms-auto flex min-w-0 shrink-0 items-center gap-1.5'>
-            {showTopNav && (
-              <div className='me-1 hidden lg:block'>
-                <TopNav links={links} />
-              </div>
-            )}
-            {showSearch && (
-              <div className='hidden md:block'>
-                <Search />
-              </div>
-            )}
-            {showNotifications && (
-              <NotificationPopover
-                open={notifications.popoverOpen}
-                onOpenChange={notifications.setPopoverOpen}
-                unreadCount={notifications.unreadCount}
-                activeTab={notifications.activeTab}
-                onTabChange={notifications.setActiveTab}
-                notice={notifications.notice}
-                announcements={notifications.announcements}
-                loading={notifications.loading}
-              />
-            )}
-            {/* Keep the console top bar action set identical to the public
-                header on mobile: notifications, theme, config, profile. */}
-            <ThemeSwitch />
-            <div className='hidden items-center sm:inline-flex sm:gap-2'>
-              <CurrencySwitcher />
-              <LanguageSwitcher />
+      {rightContent ?? (
+        <HeaderActions className='ms-auto min-w-0 shrink-0 sm:gap-1.5'>
+          {showTopNav && (
+            <div className='me-1 hidden lg:block'>
+              <TopNav links={links} />
             </div>
-            {showConfigDrawer && <ConfigDrawer />}
-            {showProfileDropdown && <ProfileDropdown />}
+          )}
+          {showSearch && (
+            <div className='hidden md:block'>
+              <Search />
+            </div>
+          )}
+          {showNotifications && (
+            <NotificationPopover
+              open={notifications.popoverOpen}
+              onOpenChange={notifications.setPopoverOpen}
+              unreadCount={notifications.unreadCount}
+              activeTab={notifications.activeTab}
+              onTabChange={notifications.setActiveTab}
+              notice={notifications.notice}
+              announcements={notifications.announcements}
+              loading={notifications.loading}
+            />
+          )}
+          {/* Keep the console top bar action set identical to the public
+                header on mobile: notifications, theme, config, profile. */}
+          <ThemeSwitch />
+          <div className='hidden items-center sm:inline-flex sm:gap-2'>
+            <CurrencySwitcher />
+            <LanguageSwitcher />
           </div>
-        )}
-      </Header>
-    </>
+          {showConfigDrawer && <ConfigDrawer />}
+          {showProfileDropdown && <ProfileDropdown />}
+        </HeaderActions>
+      )}
+    </Header>
   )
 }

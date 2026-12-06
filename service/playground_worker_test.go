@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"sync"
 	"testing"
 
 	"github.com/QuantumNous/new-api/setting/operation_setting"
@@ -13,14 +12,14 @@ import (
 )
 
 func TestSandboxRejectsEveryRuntimeWithoutOSIsolation(t *testing.T) {
-	oldOnce, oldBin := sandboxBwrapCheckOnce, sandboxBwrapBin
-	sandboxBwrapCheckOnce, sandboxBwrapBin = sync.Once{}, ""
-	sandboxBwrapCheckOnce.Do(func() {})
-	t.Cleanup(func() { sandboxBwrapCheckOnce, sandboxBwrapBin = oldOnce, oldBin })
+	oldBin := detectBwrapBinary()
+	sandboxBwrapBin = ""
+	t.Cleanup(func() { sandboxBwrapBin = oldBin })
 	for _, lang := range []string{"go", "python", "javascript", "php", "ruby", "lua", "sql", "shell", "wasm"} {
 		t.Run(lang, func(t *testing.T) {
 			_, _, _, err := runSandboxWorker(context.Background(), SandboxExecRequest{Language: lang}, t.TempDir(), 1024, operation_setting.GetPlaygroundSetting())
 			require.ErrorContains(t, err, "OS isolation is required")
+			assert.ErrorIs(t, err, ErrSandboxUnavailable)
 		})
 	}
 }

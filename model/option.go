@@ -223,6 +223,7 @@ func InitOptionMap() {
 	common.OptionMap["AdsMode"] = "both"
 	common.OptionMap["AdsSurfaces"] = "blog,console,popup"
 	common.OptionMap["AdsExemptGroups"] = ""
+	common.OptionMap["AdsExemptUsers"] = "[]"
 	common.OptionMap["QuotaForNewUser"] = strconv.Itoa(common.QuotaForNewUser)
 	common.OptionMap["QuotaForInviter"] = strconv.Itoa(common.QuotaForInviter)
 	common.OptionMap["QuotaForInvitee"] = strconv.Itoa(common.QuotaForInvitee)
@@ -269,6 +270,9 @@ func InitOptionMap() {
 	common.OptionMap["SensitiveWords"] = setting.SensitiveWordsToString()
 	common.OptionMap["ModerationEnabled"] = strconv.FormatBool(setting.ModerationEnabled)
 	common.OptionMap["ModerationModels"] = setting.ModerationModelsToString()
+	common.OptionMap["ModerationExemptModels"] = "[]"
+	common.OptionMap["ModerationExemptGroups"] = "[]"
+	common.OptionMap["ModerationExemptUsers"] = "[]"
 	common.OptionMap["StreamCacheQueueLength"] = strconv.Itoa(setting.StreamCacheQueueLength)
 	common.OptionMap["AutomaticDisableKeywords"] = operation_setting.AutomaticDisableKeywordsToString()
 	common.OptionMap["AutomaticDisableStatusCodes"] = operation_setting.AutomaticDisableStatusCodesToString()
@@ -809,6 +813,21 @@ func updateOptionMap(key string, value string) (err error) {
 		setting.SensitiveWordsFromString(value)
 	case "ModerationModels":
 		setting.ModerationModelsFromString(value)
+	case "ModerationExemptModels":
+		var models []string
+		if err = common.UnmarshalJsonStr(value, &models); err == nil {
+			setting.ModerationExemptModels = models
+		}
+	case "ModerationExemptGroups":
+		var groups []string
+		if err = common.UnmarshalJsonStr(value, &groups); err == nil {
+			setting.ModerationExemptGroups = groups
+		}
+	case "ModerationExemptUsers":
+		var users []int
+		if err = common.UnmarshalJsonStr(value, &users); err == nil {
+			setting.ModerationExemptUsers = users
+		}
 	case "AutomaticDisableKeywords":
 		operation_setting.AutomaticDisableKeywordsFromString(value)
 	case "AutomaticDisableStatusCodes":

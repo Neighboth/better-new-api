@@ -24,6 +24,9 @@ import (
 
 const sandboxWorkerFlag = "--playground-isolated-worker"
 
+// ErrSandboxUnavailable identifies an isolation/runtime failure, not bad user code.
+var ErrSandboxUnavailable = errors.New("secure code execution is unavailable")
+
 const (
 	maxSandboxBrokerFrameBytes    = 4 * 1024 * 1024
 	maxSandboxBrokerRequests      = 64
@@ -472,7 +475,7 @@ func copySandboxWorkspace(source, destination string, maxBytes int64) error {
 func runSandboxWorker(ctx context.Context, req SandboxExecRequest, workspace string, maxBytes int64, setting *operation_setting.PlaygroundSetting) (string, string, int, error) {
 	bwrap := detectBwrapBinary()
 	if bwrap == "" {
-		return "", "", 1, errors.New("secure code execution is unavailable: OS isolation is required; unsafe fallback is disabled")
+		return "", "", 1, fmt.Errorf("%w: OS isolation is required; unsafe fallback is disabled", ErrSandboxUnavailable)
 	}
 	executable, err := os.Executable()
 	if err != nil {
@@ -531,7 +534,7 @@ func runSandboxWorker(ctx context.Context, req SandboxExecRequest, workspace str
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	if err := cmd.Start(); err != nil {
 		stopTunnelBroker()
-		return "", "", 1, fmt.Errorf("failed to start isolated worker: %w", err)
+		return "", "", 1, fmt.Errorf("%w: failed to start isolated worker: %w", ErrSandboxUnavailable, err)
 	}
 	brokerRequestReader, err := os.OpenFile(filepath.Join(brokerDir, sandboxHTTPBrokerRequestName), os.O_RDWR, 0)
 	if err != nil {
@@ -565,7 +568,7 @@ func runSandboxWorker(ctx context.Context, req SandboxExecRequest, workspace str
 			stderr.WriteString("; network broker: " + brokerErr.Error())
 		}
 		// Never retry without namespaces, even on kernels that prohibit userns.
-		return "", "", 1, fmt.Errorf("isolated execution failed (no unsafe fallback): %w: %s", runErr, stderr.String())
+		return "", "", 1, fmt.Errorf("%w: isolated execution failed (no unsafe fallback): %w: %s", ErrSandboxUnavailable, runErr, stderr.String())
 	}
 	if brokerErr != nil {
 		return "", "", 1, fmt.Errorf("isolated network broker failed: %w", brokerErr)

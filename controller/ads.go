@@ -177,6 +177,16 @@ func parseAdsExemptGroups() map[string]bool {
 }
 
 func isCallerExemptFromAds(c *gin.Context) bool {
+	if uid := c.GetInt("id"); uid > 0 {
+		var users []int
+		if common.UnmarshalJsonStr(common.OptionMap["AdsExemptUsers"], &users) == nil {
+			for _, exempt := range users {
+				if exempt == uid {
+					return true
+				}
+			}
+		}
+	}
 	exempt := parseAdsExemptGroups()
 	if len(exempt) == 0 {
 		return false

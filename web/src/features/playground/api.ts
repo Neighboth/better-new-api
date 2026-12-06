@@ -230,14 +230,22 @@ export async function generateVideo(
   const data = (res.data ?? {}) as VideoGenerationResponse & {
     code?: string
     message?: string
+    success?: boolean
+    error?: { message?: string }
   }
 
   // The task relay answers a failed submit with the task error envelope
   // ({code, message, status_code}) and an HTTP status the axios error path
   // treats as success (202/200). Surface it instead of pretending a task id is
   // missing.
-  if (data.code && data.code !== 'success') {
-    throw new Error(data.message || 'The video could not be submitted')
+  if (
+    data.success === false ||
+    data.error ||
+    (data.code && data.code !== 'success')
+  ) {
+    throw new Error(
+      data.error?.message || data.message || 'The video could not be submitted'
+    )
   }
 
   // The upstream body carries the id of the provider, while the task is
@@ -283,11 +291,25 @@ export async function getVideoTask(
 export async function findLatestVideoTask(
   options: {
     model?: string
+    studioItemId?: string
     sinceMs?: number
     signal?: AbortSignal
     minCreatedAt?: number
   } = {}
 ): Promise<VideoTaskState | null> {
+  if (options.studioItemId) {
+    const res = await api.get('/api/studio/items', {
+      params: { item_id: options.studioItemId },
+      signal: options.signal,
+      skipErrorHandler: true,
+    } as Record<string, unknown>)
+    const rows = res.data?.data?.items as
+      | Array<{ item_id: string; payload?: { taskId?: string } }>
+      | undefined
+    const taskId = rows?.find((row) => row.item_id === options.studioItemId)
+      ?.payload?.taskId
+    return taskId ? { task_id: taskId, status: 'pending' } : null
+  }
   const res = await api.get('/api/task/self', {
     params: { p: 1, page_size: 10 },
     signal: options.signal,
@@ -516,7 +538,7 @@ export async function downloadPlaygroundArtifactZip(
   const url = URL.createObjectURL(blob)
   try {
     const cleanName = (fallbackTitle || `artifact-${chatUUID}`)
-      .replace(/[\\/:*?"<>|]+/g, '_')
+      .replaceAll(/[\\/:*?"<>|]+/g, '_')
       .trim()
     const filename = cleanName.toLowerCase().endsWith('.zip')
       ? cleanName

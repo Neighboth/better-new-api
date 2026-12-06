@@ -152,6 +152,7 @@ export type SiteSettings = {
   AdsSurfaces: string
   /** Comma-separated list of user groups that never see ads. */
   AdsExemptGroups?: string
+  AdsExemptUsers?: string
   CustomAds: string
   GoogleAnalyticsId?: string
   UmamiWebsiteId?: string
@@ -884,6 +885,9 @@ export type SecuritySettings = {
   SensitiveWords: string
   ModerationEnabled: boolean
   ModerationModels: string
+  ModerationExemptModels?: string
+  ModerationExemptGroups?: string
+  ModerationExemptUsers?: string
   'fetch_setting.enable_ssrf_protection': boolean
   'fetch_setting.allow_private_ip': boolean
   'fetch_setting.domain_filter_mode': boolean

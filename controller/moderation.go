@@ -47,6 +47,9 @@ func moderatePromptContent(c *gin.Context, userID int, group string, text string
 	}
 
 	for _, modelName := range setting.ModerationModels {
+		if c.Request.Context().Err() != nil {
+			return false, ""
+		}
 		modelName = strings.TrimSpace(modelName)
 		if modelName == "" {
 			continue

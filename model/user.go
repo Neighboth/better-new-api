@@ -79,63 +79,63 @@ func resolveUserSortOptions(sortOptions []UserSortOptions) UserSortOptions {
 // User if you add sensitive fields, don't forget to clean them in setupLogin function.
 // Otherwise, the sensitive information will be saved on local storage in plain text!
 type User struct {
-	Id               int                        `json:"id"`
-	Username         string                     `json:"username" gorm:"unique;index" validate:"max=20"`
-	Password         string                     `json:"password" gorm:"not null;" validate:"min=8,max=20"`
-	OriginalPassword string                     `json:"original_password" gorm:"-:all"` // this field is only for Password change verification, don't save it to database!
-	DisplayName      string                     `json:"display_name" gorm:"index" validate:"max=20"`
-	AvatarUrl        string                     `json:"avatar_url" gorm:"type:varchar(512)" validate:"omitempty,max=512"`
-	Role             int                        `json:"role" gorm:"type:int;default:1"`   // admin, common
-	Status           int                        `json:"status" gorm:"type:int;default:1"` // enabled, disabled, suspended, banned
-	BanReason        string                     `json:"ban_reason,omitempty" gorm:"type:text;column:ban_reason"`
-	BanUntil         int64                      `json:"ban_until,omitempty" gorm:"type:bigint;default:0;column:ban_until"`
-	BannedAt         int64                      `json:"banned_at,omitempty" gorm:"type:bigint;default:0;column:banned_at"`
-	SuspendReason    string                     `json:"suspend_reason,omitempty" gorm:"type:text;column:suspend_reason"`
-	SuspendedUntil   int64                      `json:"suspended_until,omitempty" gorm:"type:bigint;default:0;column:suspended_until"`
-	SuspendedAt      int64                      `json:"suspended_at,omitempty" gorm:"type:bigint;default:0;column:suspended_at"`
-	WarningCount     int                        `json:"warning_count" gorm:"type:int;default:0;column:warning_count"`
-	Email            string                     `json:"email" gorm:"index" validate:"max=50"`
-	GitHubId         string                     `json:"github_id" gorm:"column:github_id;index"`
-	DiscordId        string                     `json:"discord_id" gorm:"column:discord_id;index"`
-	DiscordUsername  string                     `json:"discord_username,omitempty" gorm:"type:varchar(128);column:discord_username;index"`
-	OidcId           string                     `json:"oidc_id" gorm:"column:oidc_id;index"`
-	WeChatId         string                     `json:"wechat_id" gorm:"column:wechat_id;index"`
-	TelegramId       string                     `json:"telegram_id" gorm:"column:telegram_id;index"`
-	VerificationCode string                     `json:"verification_code" gorm:"-:all"`                         // this field is only for Email verification, don't save it to database!
-	AccessToken      *string                    `json:"-" gorm:"type:char(32);column:access_token;uniqueIndex"` // this token is for system management
-	Quota            int                        `json:"quota" gorm:"type:int;default:0"`
-	UsedQuota        int                        `json:"used_quota" gorm:"type:int;default:0;column:used_quota"` // used quota
-	RequestsBalance  int                        `json:"requests_balance" gorm:"type:int;default:0;column:requests_balance"`
-	TokensBalance    int64                      `json:"tokens_balance" gorm:"type:bigint;default:0;column:tokens_balance"`
-	RequestCount     int                        `json:"request_count" gorm:"type:int;default:0;"`               // request number
-	Group            string                     `json:"group" gorm:"type:varchar(64);default:'default'"`
-	AffCode          string                     `json:"aff_code" gorm:"type:varchar(32);column:aff_code;uniqueIndex"`
-	AffCount         int                        `json:"aff_count" gorm:"type:int;default:0;column:aff_count"`
-	AffQuota         int                        `json:"aff_quota" gorm:"type:int;default:0;column:aff_quota"`           // 邀请剩余额度
-	AffHistoryQuota  int                        `json:"aff_history_quota" gorm:"type:int;default:0;column:aff_history"` // 邀请历史额度
-	InviterId        int                        `json:"inviter_id" gorm:"type:int;column:inviter_id;index"`
+	Id               int     `json:"id"`
+	Username         string  `json:"username" gorm:"unique;index" validate:"max=20"`
+	Password         string  `json:"password" gorm:"not null;" validate:"min=8,max=20"`
+	OriginalPassword string  `json:"original_password" gorm:"-:all"` // this field is only for Password change verification, don't save it to database!
+	DisplayName      string  `json:"display_name" gorm:"index" validate:"max=20"`
+	AvatarUrl        string  `json:"avatar_url" gorm:"type:varchar(512)" validate:"omitempty,max=512"`
+	Role             int     `json:"role" gorm:"type:int;default:1"`   // admin, common
+	Status           int     `json:"status" gorm:"type:int;default:1"` // enabled, disabled, suspended, banned
+	BanReason        string  `json:"ban_reason,omitempty" gorm:"type:text;column:ban_reason"`
+	BanUntil         int64   `json:"ban_until,omitempty" gorm:"type:bigint;default:0;column:ban_until"`
+	BannedAt         int64   `json:"banned_at,omitempty" gorm:"type:bigint;default:0;column:banned_at"`
+	SuspendReason    string  `json:"suspend_reason,omitempty" gorm:"type:text;column:suspend_reason"`
+	SuspendedUntil   int64   `json:"suspended_until,omitempty" gorm:"type:bigint;default:0;column:suspended_until"`
+	SuspendedAt      int64   `json:"suspended_at,omitempty" gorm:"type:bigint;default:0;column:suspended_at"`
+	WarningCount     int     `json:"warning_count" gorm:"type:int;default:0;column:warning_count"`
+	Email            string  `json:"email" gorm:"index" validate:"max=50"`
+	GitHubId         string  `json:"github_id" gorm:"column:github_id;index"`
+	DiscordId        string  `json:"discord_id" gorm:"column:discord_id;index"`
+	DiscordUsername  string  `json:"discord_username,omitempty" gorm:"type:varchar(128);column:discord_username;index"`
+	OidcId           string  `json:"oidc_id" gorm:"column:oidc_id;index"`
+	WeChatId         string  `json:"wechat_id" gorm:"column:wechat_id;index"`
+	TelegramId       string  `json:"telegram_id" gorm:"column:telegram_id;index"`
+	VerificationCode string  `json:"verification_code" gorm:"-:all"`                         // this field is only for Email verification, don't save it to database!
+	AccessToken      *string `json:"-" gorm:"type:char(32);column:access_token;uniqueIndex"` // this token is for system management
+	Quota            int     `json:"quota" gorm:"type:int;default:0"`
+	UsedQuota        int     `json:"used_quota" gorm:"type:int;default:0;column:used_quota"` // used quota
+	RequestsBalance  int     `json:"requests_balance" gorm:"type:int;default:0;column:requests_balance"`
+	TokensBalance    int64   `json:"tokens_balance" gorm:"type:bigint;default:0;column:tokens_balance"`
+	RequestCount     int     `json:"request_count" gorm:"type:int;default:0;"` // request number
+	Group            string  `json:"group" gorm:"type:varchar(64);default:'default'"`
+	AffCode          string  `json:"aff_code" gorm:"type:varchar(32);column:aff_code;uniqueIndex"`
+	AffCount         int     `json:"aff_count" gorm:"type:int;default:0;column:aff_count"`
+	AffQuota         int     `json:"aff_quota" gorm:"type:int;default:0;column:aff_quota"`           // 邀请剩余额度
+	AffHistoryQuota  int     `json:"aff_history_quota" gorm:"type:int;default:0;column:aff_history"` // 邀请历史额度
+	InviterId        int     `json:"inviter_id" gorm:"type:int;column:inviter_id;index"`
 	// ReferralQuota is the referral reward balance in real quota units. It is
 	// promoted money that is tracked separately from the plain wallet quota: it
 	// is consumed before the plain wallet and, unlike the plain wallet, it can
 	// be shown to the user at an inflated, administrator-configured ratio.
-	ReferralQuota   int64 `json:"referral_quota" gorm:"type:bigint;default:0;column:referral_quota"`
+	ReferralQuota int64 `json:"referral_quota" gorm:"type:bigint;default:0;column:referral_quota"`
 	// ReferralDisplay is the balance shown to the user for the same reward in
 	// display quota units. Wallet screens add it on top of the plain quota.
 	ReferralDisplay int64 `json:"referral_display" gorm:"type:bigint;default:0;column:referral_display"`
 	// ReferralUsedDisplay tracks cumulative spent display-equivalent referral
 	// quota so user-facing Total Usage matches displayed balance decreases 1:1
 	// without polluting paid UsedQuota.
-	ReferralUsedDisplay int64 `json:"referral_used_display" gorm:"type:bigint;default:0;column:referral_used_display"`
-	DeletedAt        gorm.DeletedAt             `gorm:"index"`
-	LinuxDOId        string                     `json:"linux_do_id" gorm:"column:linux_do_id;index"`
-	Setting          string                     `json:"setting" gorm:"type:text;column:setting"`
-	Remark           string                     `json:"remark,omitempty" gorm:"type:varchar(255)" validate:"max=255"`
-	StripeCustomer   string                     `json:"stripe_customer" gorm:"type:varchar(64);column:stripe_customer;index"`
-	ShiftEndsAt      int64                      `json:"shift_ends_at" gorm:"default:0;column:shift_ends_at"`
-	CreatedAt        int64                      `json:"created_at" gorm:"autoCreateTime;column:created_at"`
-	LastLoginAt      int64                      `json:"last_login_at" gorm:"default:0;column:last_login_at"`
-	AuthVersion      int64                      `json:"-" gorm:"type:bigint;not null;default:1;column:auth_version"`
-	AdminPermissions map[string]map[string]bool `json:"admin_permissions,omitempty" gorm:"-:all"`
+	ReferralUsedDisplay int64                      `json:"referral_used_display" gorm:"type:bigint;default:0;column:referral_used_display"`
+	DeletedAt           gorm.DeletedAt             `gorm:"index"`
+	LinuxDOId           string                     `json:"linux_do_id" gorm:"column:linux_do_id;index"`
+	Setting             string                     `json:"setting" gorm:"type:text;column:setting"`
+	Remark              string                     `json:"remark,omitempty" gorm:"type:varchar(255)" validate:"max=255"`
+	StripeCustomer      string                     `json:"stripe_customer" gorm:"type:varchar(64);column:stripe_customer;index"`
+	ShiftEndsAt         int64                      `json:"shift_ends_at" gorm:"default:0;column:shift_ends_at"`
+	CreatedAt           int64                      `json:"created_at" gorm:"autoCreateTime;column:created_at"`
+	LastLoginAt         int64                      `json:"last_login_at" gorm:"default:0;column:last_login_at"`
+	AuthVersion         int64                      `json:"-" gorm:"type:bigint;not null;default:1;column:auth_version"`
+	AdminPermissions    map[string]map[string]bool `json:"admin_permissions,omitempty" gorm:"-:all"`
 }
 
 func (user *User) ToBaseUser() *UserBase {
@@ -539,6 +539,27 @@ func GetUserById(id int, selectAll bool) (*User, error) {
 		err = DB.Omit("password", "access_token").First(&user, "id = ?", id).Error
 	}
 	return &user, err
+}
+
+// GetUserProfileForAdmin includes self-deleted accounts for audit purposes.
+// Never use it for authentication or account mutations.
+func GetUserProfileForAdmin(id int) (*User, error) {
+	if id <= 0 {
+		return nil, errors.New("invalid user id")
+	}
+	var user User
+	err := DB.Unscoped().Omit("password", "access_token").First(&user, "id = ?", id).Error
+	return &user, err
+}
+
+// GetLastKnownUserIP also works after self-deletion has revoked all sessions.
+func GetLastKnownUserIP(id int) (string, error) {
+	var activity UserIPActivity
+	err := DB.Where("user_id = ? AND ip <> ?", id, "").Order("last_seen_at DESC").Order("id DESC").First(&activity).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return "", nil
+	}
+	return activity.IP, err
 }
 
 // generateUniqueAffCode issues a unique affiliate (invite) code. Existing
@@ -1687,7 +1708,6 @@ func GetUserTokens(id int) (count int64, err error) {
 	err = DB.Model(&User{}).Where("id = ?", id).Select("tokens_balance").Find(&count).Error
 	return count, err
 }
-
 
 var (
 	adminLastActiveMu sync.RWMutex

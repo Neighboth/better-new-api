@@ -88,6 +88,7 @@ import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 import { Switch } from '@/components/ui/switch'
 
+import { StudioGenerationError } from './components/studio-generation-error'
 import { useStudioGeneration } from './hooks/use-studio-generation'
 import {
   resolveEffectiveModelOptions,
@@ -1266,8 +1267,8 @@ export function Studio() {
                       <span className='flex size-8 items-center justify-center rounded-full bg-destructive/10 text-xs font-bold text-destructive'>
                         !
                       </span>
-                      <p className='text-xs font-medium text-destructive max-w-md text-center'>
-                        {activeItem.error || t('Generation failed')}
+                      <p className='text-destructive max-w-md text-center text-xs font-medium'>
+                        <StudioGenerationError error={activeItem.error} />
                       </p>
                     </div>
                   )}
@@ -2109,8 +2110,8 @@ export function Studio() {
                         }
                         if (item.status === 'error') {
                           return (
-                            <div className='p-3 text-center text-destructive text-xs'>
-                              {item.error || t('Generation failed')}
+                            <div className='text-destructive p-3 text-center text-xs'>
+                              <StudioGenerationError error={item.error} />
                             </div>
                           )
                         }

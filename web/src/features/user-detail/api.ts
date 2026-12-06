@@ -137,9 +137,10 @@ export interface UserDetailPayload {
     suspended_until?: number
     suspended_at?: number
     warning_count?: number
-    DeletedAt?: { Time?: string } | null
+    DeletedAt?: string | { Time?: string } | null
     [key: string]: unknown
   }
+  last_known_ip?: string
   recent_logs: UserDetailLog[]
   recent_logs_total: number
   active_sessions: UserDetailSession[]

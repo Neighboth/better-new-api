@@ -73,6 +73,20 @@ func TestConvertToAepiJobRequest_Video(t *testing.T) {
 	assert.Equal(t, "cinematic", job.Style)
 }
 
+func TestVideoExplicitQualityAndRatioOverrideLegacyMetadata(t *testing.T) {
+	req := &relaycommon.TaskSubmitReq{
+		Prompt: "A short video", Quality: "720p", Ratio: "9:16", Duration: 5,
+		Size:     "1920x1080",
+		Metadata: map[string]interface{}{"resolution": "1080p", "aspect": "16:9"},
+	}
+	info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: "seedance-2.0-fast"}}
+	job, err := (&TaskAdaptor{}).convertToAepiJobRequest(nil, req, info)
+	assert.NoError(t, err)
+	assert.Equal(t, "720p", job.Resolution)
+	assert.Equal(t, "9:16", job.Aspect)
+	assert.Equal(t, 5, job.Duration)
+}
+
 func TestConvertToAepiJobRequest_Music(t *testing.T) {
 	adaptor := &TaskAdaptor{
 		baseURL: "https://videoapi.aerobox.eu.cc",

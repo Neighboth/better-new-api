@@ -42,6 +42,13 @@ func ListStudioItems(userId int, limit int) ([]StudioItem, error) {
 	return items, err
 }
 
+// GetStudioItem looks up one item belonging to the authenticated user.
+func GetStudioItem(userID int, itemID string) (*StudioItem, error) {
+	var item StudioItem
+	err := DB.Where("user_id = ? AND item_id = ?", userID, itemID).First(&item).Error
+	return &item, err
+}
+
 // UpsertStudioItem stores or refreshes one item payload for the user.
 // The client's payload is the source of truth for what it knows; the
 // server-side optimizer facts (optimizedPrompt, merged references and
@@ -93,7 +100,7 @@ func mergeStudioPayloadPreservingServerFacts(stored, incoming string) (string, e
 	// taskId - the client learns it from submit/resume callbacks, but the
 	// server writes it down at submission time; prefer whichever is present,
 	// falling back to the stored one.
-	if _, ok := incomingMap["taskId"]; !ok {
+	if taskID, _ := incomingMap["taskId"].(string); strings.TrimSpace(taskID) == "" {
 		if taskId, ok := storedMap["taskId"]; ok {
 			incomingMap["taskId"] = taskId
 		}

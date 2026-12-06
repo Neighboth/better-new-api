@@ -523,12 +523,6 @@ func (a *TaskAdaptor) convertToAepiJobRequest(c *gin.Context, req *relaycommon.T
 	// over anything derivable from the size field, and they were already
 	// checked against the catalog of the model in ValidateRequestAndSetAction.
 	aspect, resolution := parseAspectAndResolution(req.Size)
-	if ratio := strings.TrimSpace(strings.ToLower(req.Ratio)); ratio != "" {
-		aspect = ratio
-	}
-	if quality := strings.TrimSpace(strings.ToLower(req.Quality)); quality != "" {
-		resolution = quality
-	}
 	if req.Metadata != nil {
 		if asp, ok := req.Metadata["aspect"].(string); ok && asp != "" {
 			aspect = asp
@@ -560,6 +554,13 @@ func (a *TaskAdaptor) convertToAepiJobRequest(c *gin.Context, req *relaycommon.T
 				job.Factor = factor
 			}
 		}
+	}
+	// Explicit user selections win over legacy metadata and derived size.
+	if ratio := strings.TrimSpace(strings.ToLower(req.Ratio)); ratio != "" {
+		aspect = ratio
+	}
+	if quality := strings.TrimSpace(strings.ToLower(req.Quality)); quality != "" {
+		resolution = quality
 	}
 	if aspect != "" {
 		job.Aspect = aspect

@@ -19,6 +19,13 @@ For commercial licensing, please contact support@quantumnous.com
 // Static translation keys that don't get picked up by the t('...') regex.
 // These cover dynamic labels (e.g. constants, configs) that are passed into t at runtime.
 export const STATIC_I18N_KEYS = [
+  // Persisted Studio error keys are translated when history is displayed.
+  'Video chunk failed',
+  'The generation was interrupted before the video task was created',
+  'The video task could not be found',
+  'The video task is being recovered',
+  'Video is still processing upstream. You can check it under Previous Generations.',
+  'The video could not be generated',
   // Header navigation
   'Home',
   'Console',

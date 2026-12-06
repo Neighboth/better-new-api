@@ -266,6 +266,10 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	needModeration := setting.ModerationEnabled && len(setting.ModerationModels) > 0 &&
 		!common.GetContextKeyBool(c, constant.ContextKeyFreeInternalRequest) &&
 		!c.GetBool("internal_free_relay")
+	if setting.IsModerationExempt(relayInfo.UserId, relayInfo.UserGroup, relayInfo.RequestedModelName) {
+		needSensitiveCheck = false
+		needModeration = false
+	}
 	// Avoid building huge CombineText (strings.Join) when token counting, sensitive check and moderation are all disabled.
 	var meta *types.TokenCountMeta
 	if needSensitiveCheck || needCountToken || needModeration {
@@ -283,7 +287,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		}
 	}
 
-	if needModeration && meta != nil && strings.TrimSpace(meta.CombineText) != "" {
+	if needModeration && relayFormat == types.RelayFormatOpenAIRealtime && meta != nil && strings.TrimSpace(meta.CombineText) != "" {
 		flagged, reason := moderatePromptContent(c, c.GetInt("id"), c.GetString("group"), meta.CombineText)
 		if flagged {
 			logger.LogWarn(c, fmt.Sprintf("prompt rejected by moderation: %s", reason))
@@ -345,6 +349,42 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			service.ChargeViolationFeeIfNeeded(c, relayInfo, newAPIError)
 		}
 	}()
+
+	var moderation *moderationGate
+	if needModeration && relayFormat != types.RelayFormatOpenAIRealtime && meta != nil && strings.TrimSpace(meta.CombineText) != "" {
+		moderationCtx, cancelModeration := context.WithCancel(c.Request.Context())
+		c.Request = c.Request.WithContext(moderationCtx)
+		moderation = newModerationGate(c.Writer, moderationCtx, cancelModeration)
+		headers := c.Writer.Header().Clone()
+		c.Writer = moderation
+		classifier := c.Copy()
+		classifier.Request = c.Request.Clone(moderationCtx)
+		classifier.Set("internal_relay_cancel_with_parent", true)
+		userID, group, text := c.GetInt("id"), relayInfo.UserGroup, meta.CombineText
+		go func() {
+			flagged, reason := moderatePromptContent(classifier, userID, group, text)
+			moderation.resolve(moderationVerdict{Flagged: flagged, Reason: reason})
+		}()
+		// Registered after billing cleanup so a rejected verdict is visible to
+		// the existing refund path, even if upstream finished without a body.
+		defer func() {
+			_ = moderation.wait()
+			c.Writer = moderation.ResponseWriter
+			if moderation.blocked() {
+				for key := range c.Writer.Header() {
+					c.Writer.Header().Del(key)
+				}
+				for key, values := range headers {
+					c.Writer.Header()[key] = values
+				}
+				newAPIError = types.NewErrorWithStatusCode(
+					fmt.Errorf("prompt rejected by content moderation: %s", moderation.verdict.Reason),
+					types.ErrorCodeSensitiveWordsDetected, http.StatusBadRequest, types.ErrOptionWithSkipRetry(),
+				)
+			}
+			cancelModeration()
+		}()
+	}
 
 	// Blocklist of the account, written by an administrator: a blocked channel
 	// is never used (also not while the fallback chain walks other models) and
@@ -445,6 +485,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			newAPIError = geminiRelayHandler(c, relayInfo)
 		default:
 			newAPIError = relayHandler(c, relayInfo)
+		}
+		if moderation != nil && moderation.blocked() {
+			break // A moderation rejection must never trigger channel/model retries.
 		}
 
 		if newAPIError == nil {

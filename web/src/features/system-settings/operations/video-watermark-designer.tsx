@@ -46,6 +46,7 @@ import { getAllModels } from '@/features/channels/api'
 import { api } from '@/lib/api'
 
 import { SettingsSection } from '../components/settings-section'
+import { SettingsUserSelect } from '../components/settings-user-select'
 import { useUpdateOptionsBulk } from '../hooks/use-update-option'
 
 export interface VideoWatermarkConfig {
@@ -75,6 +76,7 @@ export interface VideoWatermarkConfig {
   text_width_pct?: number
   exempt_models: string[]
   exempt_groups: string[]
+  exempt_users: number[]
 }
 
 const DEFAULT_WATERMARK_CONFIG: VideoWatermarkConfig = {
@@ -101,6 +103,7 @@ const DEFAULT_WATERMARK_CONFIG: VideoWatermarkConfig = {
   group_scale: 26,
   exempt_models: [],
   exempt_groups: [],
+  exempt_users: [],
 }
 
 function parseWatermarkConfig(raw?: string): VideoWatermarkConfig {
@@ -116,6 +119,9 @@ function parseWatermarkConfig(raw?: string): VideoWatermarkConfig {
         : [],
       exempt_groups: Array.isArray(parsed.exempt_groups)
         ? parsed.exempt_groups
+        : [],
+      exempt_users: Array.isArray(parsed.exempt_users)
+        ? parsed.exempt_users.filter((id) => Number.isSafeInteger(id) && id > 0)
         : [],
     }
   } catch {
@@ -191,7 +197,8 @@ function renderLogoStamp(
   const c = document.createElement('canvas')
   c.width = Math.max(4, outW)
   c.height = Math.max(4, outH)
-  const ctx = c.getContext('2d')!
+  const ctx = c.getContext('2d')
+  if (!ctx) return { canvas: c, widthPct: (c.width / refCanvasW) * 100 }
   ctx.save()
   ctx.globalAlpha = Math.max(0.05, Math.min(1, cfg.logo_opacity))
   ctx.translate(c.width / 2, c.height / 2)
@@ -212,7 +219,8 @@ function renderTextStamp(
   const scaleFactor = refCanvasW / 640
   const fontSize = Math.max(10, Math.round(cfg.text_font_size * scaleFactor))
   const tmp = document.createElement('canvas')
-  const tmpCtx = tmp.getContext('2d')!
+  const tmpCtx = tmp.getContext('2d')
+  if (!tmpCtx) return null
   const metrics = measureTextBlock(tmpCtx, cfg.text, fontSize)
 
   const rad = (cfg.text_rotation * Math.PI) / 180
@@ -225,7 +233,8 @@ function renderTextStamp(
   const c = document.createElement('canvas')
   c.width = Math.max(4, outW)
   c.height = Math.max(4, outH)
-  const ctx = c.getContext('2d')!
+  const ctx = c.getContext('2d')
+  if (!ctx) return null
   ctx.save()
   ctx.globalAlpha = Math.max(0.05, Math.min(1, cfg.text_opacity))
   ctx.translate(c.width / 2, c.height / 2)
@@ -233,11 +242,10 @@ function renderTextStamp(
   ctx.font = `700 ${fontSize}px "Inter", "Segoe UI", system-ui, sans-serif`
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
-  const fillColor = cfg.text_grayscale
-    ? cfg.text_mono_shade === 'black'
-      ? '#111111'
-      : '#ffffff'
-    : cfg.text_color || '#ffffff'
+  let fillColor = cfg.text_color || '#ffffff'
+  if (cfg.text_grayscale) {
+    fillColor = cfg.text_mono_shade === 'black' ? '#111111' : '#ffffff'
+  }
   if (cfg.text_shadow) {
     ctx.shadowColor =
       fillColor === '#111111' ? 'rgba(255,255,255,0.6)' : 'rgba(0,0,0,0.72)'
@@ -1182,56 +1190,74 @@ export function VideoWatermarkDesigner({
               </div>
 
               {/* Exemption Selectors */}
-              <div className={editorTab === 'exempt' ? 'bg-card space-y-4 rounded-xl border p-4 shadow-2xs' : 'hidden'}>
-              <div className='flex items-center gap-2.5 border-b pb-3'>
-                <IconBadge tone='success' size='sm'>
-                  <ShieldCheck />
-                </IconBadge>
-                <div>
-                  <h3 className='text-sm font-semibold'>
-                    {t('Watermark Exemptions')}
-                  </h3>
-                  <p className='text-muted-foreground text-xs'>
-                    {t(
-                      'Skip watermarking for specific models or privileged user groups.'
-                    )}
-                  </p>
+              <div
+                className={
+                  editorTab === 'exempt'
+                    ? 'bg-card space-y-4 rounded-xl border p-4 shadow-2xs'
+                    : 'hidden'
+                }
+              >
+                <div className='flex items-center gap-2.5 border-b pb-3'>
+                  <IconBadge tone='success' size='sm'>
+                    <ShieldCheck />
+                  </IconBadge>
+                  <div>
+                    <h3 className='text-sm font-semibold'>
+                      {t('Watermark Exemptions')}
+                    </h3>
+                    <p className='text-muted-foreground text-xs'>
+                      {t(
+                        'Skip watermarking for specific models, user groups, or users.'
+                      )}
+                    </p>
+                  </div>
                 </div>
-              </div>
-              <div className='grid gap-4 sm:grid-cols-1'>
-                <div className='space-y-1.5'>
-                  <Label>{t('Watermark-Free Models')}</Label>
-                  <MultiSelect
-                    options={modelOptions}
-                    selected={cfg.exempt_models}
-                    onChange={(exempt_models) => update({ exempt_models })}
-                    placeholder={t('Select models exempt from watermarking...')}
-                    allowCreate
-                  />
-                  <p className='text-muted-foreground text-xs'>
-                    {t(
-                      'Videos generated with these models will not include a watermark.'
-                    )}
-                  </p>
+                <div className='grid gap-4 sm:grid-cols-1'>
+                  <div className='space-y-1.5'>
+                    <Label>{t('Watermark-Free Models')}</Label>
+                    <MultiSelect
+                      options={modelOptions}
+                      selected={cfg.exempt_models}
+                      onChange={(exempt_models) => update({ exempt_models })}
+                      placeholder={t(
+                        'Select models exempt from watermarking...'
+                      )}
+                      allowCreate
+                    />
+                    <p className='text-muted-foreground text-xs'>
+                      {t(
+                        'Videos generated with these models will not include a watermark.'
+                      )}
+                    </p>
+                  </div>
+                  <div className='space-y-1.5'>
+                    <Label>{t('Watermark-Free User Groups')}</Label>
+                    <MultiSelect
+                      options={groupOptions}
+                      selected={cfg.exempt_groups}
+                      onChange={(exempt_groups) => update({ exempt_groups })}
+                      placeholder={t(
+                        'Select user groups exempt from watermarking...'
+                      )}
+                      allowCreate
+                    />
+                    <p className='text-muted-foreground text-xs'>
+                      {t(
+                        'Users in these groups will receive clean videos without any watermark.'
+                      )}
+                    </p>
+                  </div>
+                  <div className='space-y-1.5'>
+                    <Label htmlFor='watermark-exempt-users'>
+                      {t('Watermark-Free Users')}
+                    </Label>
+                    <SettingsUserSelect
+                      id='watermark-exempt-users'
+                      selected={cfg.exempt_users}
+                      onChange={(exempt_users) => update({ exempt_users })}
+                    />
+                  </div>
                 </div>
-                <div className='space-y-1.5'>
-                  <Label>{t('Watermark-Free User Groups')}</Label>
-                  <MultiSelect
-                    options={groupOptions}
-                    selected={cfg.exempt_groups}
-                    onChange={(exempt_groups) => update({ exempt_groups })}
-                    placeholder={t(
-                      'Select user groups exempt from watermarking...'
-                    )}
-                    allowCreate
-                  />
-                  <p className='text-muted-foreground text-xs'>
-                    {t(
-                      'Users in these groups will receive clean videos without any watermark.'
-                    )}
-                  </p>
-                </div>
-              </div>
               </div>
             </div>
           </div>

@@ -24,6 +24,30 @@ var ModerationEnabled = false
 // allowed through unchecked.
 var ModerationModels = []string{}
 
+var ModerationExemptModels = []string{}
+var ModerationExemptGroups = []string{}
+var ModerationExemptUsers = []int{}
+
+// IsModerationExempt applies to both keyword filtering and model moderation.
+func IsModerationExempt(userID int, group, modelName string) bool {
+	for _, id := range ModerationExemptUsers {
+		if id > 0 && id == userID {
+			return true
+		}
+	}
+	for _, exempt := range ModerationExemptGroups {
+		if strings.TrimSpace(exempt) != "" && strings.EqualFold(strings.TrimSpace(exempt), strings.TrimSpace(group)) {
+			return true
+		}
+	}
+	for _, exempt := range ModerationExemptModels {
+		if strings.TrimSpace(exempt) != "" && strings.EqualFold(strings.TrimSpace(exempt), strings.TrimSpace(modelName)) {
+			return true
+		}
+	}
+	return false
+}
+
 func ModerationModelsToString() string {
 	return strings.Join(ModerationModels, "\n")
 }

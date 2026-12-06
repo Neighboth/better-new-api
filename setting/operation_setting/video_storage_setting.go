@@ -36,6 +36,7 @@ type VideoWatermarkConfig struct {
 	TextWidthPct  float64  `json:"text_width_pct"`
 	ExemptModels  []string `json:"exempt_models"`
 	ExemptGroups  []string `json:"exempt_groups"`
+	ExemptUsers   []int    `json:"exempt_users"`
 }
 
 // VideoStorageSetting is the administrator configuration of the server-side

@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime"
 	"sort"
@@ -1164,6 +1165,19 @@ func runWazeroWASI(ctx context.Context, req SandboxExecRequest, workspaceDir str
 
 func runGojaJS(ctx context.Context, code, workspaceDir string, maxStorageBytes int64, env map[string]string) (string, string, int) {
 	vm := goja.New()
+	var unhandledRejections []*goja.Promise
+	vm.SetPromiseRejectionTracker(func(promise *goja.Promise, operation goja.PromiseRejectionOperation) {
+		if operation == goja.PromiseRejectionReject {
+			unhandledRejections = append(unhandledRejections, promise)
+			return
+		}
+		for i, rejected := range unhandledRejections {
+			if rejected == promise {
+				unhandledRejections = append(unhandledRejections[:i], unhandledRejections[i+1:]...)
+				break
+			}
+		}
+	})
 	done := make(chan struct{})
 	defer close(done)
 	go func() {
@@ -1216,10 +1230,15 @@ func runGojaJS(ctx context.Context, code, workspaceDir string, maxStorageBytes i
 	})
 	_ = vm.Set("console", consoleObj)
 
-	// SSRF-protected synchronous/Promise-compatible fetch() for public HTTP APIs
+	// Broker I/O stays on the VM goroutine; fetch and body readers return native
+	// promises whose reactions Goja drains before RunProgram returns.
 	_ = vm.Set("fetch", func(call goja.FunctionCall) goja.Value {
+		promise, resolve, reject := vm.NewPromise()
 		if len(call.Arguments) == 0 {
-			panic(vm.NewTypeError("fetch requires a URL"))
+			if err := reject(vm.NewTypeError("fetch requires a URL")); err != nil {
+				panic(err)
+			}
+			return vm.ToValue(promise)
 		}
 		targetURL := call.Arguments[0].String()
 		method := http.MethodGet
@@ -1242,22 +1261,41 @@ func runGojaJS(ctx context.Context, code, workspaceDir string, maxStorageBytes i
 		}
 		status, respHdrs, respData, err := sandboxSafeHTTPFetch(ctx, method, targetURL, headers, reqBody)
 		if err != nil {
-			panic(vm.NewGoError(err))
+			if err := reject(vm.NewGoError(err)); err != nil {
+				panic(err)
+			}
+			return vm.ToValue(promise)
 		}
 		respObj := vm.NewObject()
 		_ = respObj.Set("ok", status >= 200 && status < 300)
 		_ = respObj.Set("status", status)
 		_ = respObj.Set("statusText", http.StatusText(status))
 		_ = respObj.Set("headers", respHdrs)
-		_ = respObj.Set("text", func() string { return string(respData) })
-		_ = respObj.Set("json", func() any {
-			var parsed any
-			if uErr := common.Unmarshal(respData, &parsed); uErr != nil {
-				panic(vm.NewGoError(uErr))
+		_ = respObj.Set("text", func() *goja.Promise {
+			bodyPromise, resolveBody, _ := vm.NewPromise()
+			if err := resolveBody(string(respData)); err != nil {
+				panic(err)
 			}
-			return parsed
+			return bodyPromise
 		})
-		return respObj
+		_ = respObj.Set("json", func() *goja.Promise {
+			bodyPromise, resolveBody, rejectBody := vm.NewPromise()
+			var parsed any
+			if err := common.Unmarshal(respData, &parsed); err != nil {
+				if err := rejectBody(vm.NewGoError(err)); err != nil {
+					panic(err)
+				}
+				return bodyPromise
+			}
+			if err := resolveBody(parsed); err != nil {
+				panic(err)
+			}
+			return bodyPromise
+		})
+		if err := resolve(respObj); err != nil {
+			panic(err)
+		}
+		return vm.ToValue(promise)
 	})
 
 	envCopy := map[string]string{}
@@ -1356,16 +1394,31 @@ func runGojaJS(ctx context.Context, code, workspaceDir string, maxStorageBytes i
 		return vm.NewObject()
 	})
 
-	val, err := vm.RunString(code)
+	program, err := goja.Compile("", code, false)
 	if err != nil && strings.Contains(code, "await") {
-		// Goja supports await inside async functions but not at the top level,
-		// which is exactly how models write "await fetch(...)" snippets. Wrapping
-		// the program in an async IIFE makes top-level await legal; Goja drains
-		// the microtask queue during RunString, so the logs are emitted before we
-		// read the buffers. The catch keeps a rejected program on stderr instead
-		// of silently swallowing it.
-		wrapped := "(async () => {\n" + code + "\n})().catch((error) => { console.error(error && error.stack ? error.stack : String(error)); })"
-		val, err = vm.RunString(wrapped)
+		// Compile the await wrapper before executing anything so runtime errors
+		// never replay filesystem writes or network requests.
+		program, err = goja.Compile("", "(async () => {\n"+code+"\n})()", false)
+	}
+	if err != nil {
+		return "", err.Error(), 1
+	}
+	val, err := vm.RunProgram(program)
+	if err == nil && len(unhandledRejections) > 0 {
+		var reason string
+		if exception := vm.Try(func() { reason = unhandledRejections[0].Result().String() }); exception != nil {
+			err = exception
+		} else {
+			err = fmt.Errorf("unhandled promise rejection: %s", reason)
+		}
+	}
+	if err == nil && val != nil && val.ExportType() == reflect.TypeOf((*goja.Promise)(nil)) {
+		promise := val.Export().(*goja.Promise)
+		if promise.State() == goja.PromiseStatePending {
+			err = errors.New("asynchronous execution is still pending")
+		} else {
+			val = promise.Result()
+		}
 	}
 	if err != nil {
 		if ctx.Err() != nil {

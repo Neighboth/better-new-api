@@ -315,9 +315,17 @@ export function UserDetail() {
   const requestsBalance = user.requests_balance
   const tokensBalance = user.tokens_balance
   const fineTuningJobs = data.fine_tuning_jobs ?? []
+  const fineTuningStatusVariants: Record<
+    string,
+    'default' | 'destructive' | undefined
+  > = {
+    succeeded: 'default',
+    failed: 'destructive',
+  }
   const warnings = data.warnings ?? []
   const warningCount = data.warnings_total ?? user.warning_count ?? 0
   const lastKnownIp =
+    data.last_known_ip ||
     (data.recent_logs ?? []).find((log) => log.ip)?.ip ||
     data.active_sessions.find((session) => session.ip)?.ip ||
     '-'
@@ -329,31 +337,33 @@ export function UserDetail() {
     totalQuota > 0 ? Math.min(100, Math.round((usedQuota / totalQuota) * 100)) : 0
 
   const avatarStyle = getUserAvatarStyle(user.username || String(user.id))
-  const heroAccentClass = isDeleted || isBanned
-    ? 'from-red-500/12 via-red-500/4 to-transparent border-red-500/25'
-    : isSuspended
-      ? 'from-amber-500/12 via-amber-500/4 to-transparent border-amber-500/25'
-      : isEnabled
-        ? 'from-emerald-500/10 via-primary/5 to-transparent border-border'
-        : 'from-muted/60 via-muted/20 to-transparent border-border'
-
-  const statusBadgeClass = isDeleted || isBanned
-    ? 'border-red-500/30 bg-red-500/10 text-red-700 dark:text-red-400'
-    : isSuspended
-      ? 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-400'
-      : isEnabled
-        ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
-        : 'border-border bg-muted text-muted-foreground'
-
-  const statusLabel = isDeleted
-    ? t('Deleted')
-    : isBanned
-      ? t('Banned')
-      : isSuspended
-        ? t('Suspended')
-        : isEnabled
-          ? t('Enabled')
-          : t('Disabled')
+  let heroAccentClass =
+    'from-muted/60 via-muted/20 to-transparent border-border'
+  let statusBadgeClass = 'border-border bg-muted text-muted-foreground'
+  let statusDotClass = 'bg-muted-foreground'
+  let statusLabel = t('Disabled')
+  if (isDeleted || isBanned) {
+    heroAccentClass =
+      'from-red-500/12 via-red-500/4 to-transparent border-red-500/25'
+    statusBadgeClass =
+      'border-red-500/30 bg-red-500/10 text-red-700 dark:text-red-400'
+    statusDotClass = 'bg-red-500'
+    statusLabel = isDeleted ? t('Deleted') : t('Banned')
+  } else if (isSuspended) {
+    heroAccentClass =
+      'from-amber-500/12 via-amber-500/4 to-transparent border-amber-500/25'
+    statusBadgeClass =
+      'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-400'
+    statusDotClass = 'bg-amber-500'
+    statusLabel = t('Suspended')
+  } else if (isEnabled) {
+    heroAccentClass =
+      'from-emerald-500/10 via-primary/5 to-transparent border-border'
+    statusBadgeClass =
+      'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
+    statusDotClass = 'bg-emerald-500'
+    statusLabel = t('Enabled')
+  }
 
   return (
     <div className='flex h-full min-h-0 w-full flex-col overflow-y-auto overscroll-contain'>
@@ -399,13 +409,7 @@ export function UserDetail() {
                 <span
                   className={cn(
                     'absolute -right-0.5 -bottom-0.5 size-4 rounded-full border-2 border-background',
-                    isDeleted || isBanned
-                      ? 'bg-red-500'
-                      : isSuspended
-                        ? 'bg-amber-500'
-                        : isEnabled
-                          ? 'bg-emerald-500'
-                          : 'bg-muted-foreground'
+                    statusDotClass
                   )}
                 />
               </div>
@@ -1208,11 +1212,8 @@ export function UserDetail() {
                           <TableCell>
                             <Badge
                               variant={
-                                job.status === 'succeeded'
-                                  ? 'default'
-                                  : job.status === 'failed'
-                                    ? 'destructive'
-                                    : 'secondary'
+                                fineTuningStatusVariants[job.status] ??
+                                'secondary'
                               }
                               className='text-[10px]'
                             >

@@ -314,7 +314,10 @@ func ExecutePlaygroundCode(c *gin.Context) {
 	userId := c.GetInt("id")
 	var req executePlaygroundCodeRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		common.ApiErrorMsg(c, "invalid code execution request")
+		c.JSON(http.StatusBadRequest, gin.H{
+			"success": false,
+			"message": "invalid code execution request",
+		})
 		return
 	}
 	chatUUID := sanitizePlaygroundID(req.ChatUUID)
@@ -332,7 +335,11 @@ func ExecutePlaygroundCode(c *gin.Context) {
 		Env:          req.Env,
 	})
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
+		status := http.StatusBadRequest
+		if errors.Is(err, service.ErrSandboxUnavailable) {
+			status = http.StatusServiceUnavailable
+		}
+		c.JSON(status, gin.H{
 			"success": false,
 			"message": err.Error(),
 		})

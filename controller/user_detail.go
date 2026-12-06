@@ -26,7 +26,7 @@ func GetUserDetail(c *gin.Context) {
 		return
 	}
 	myRole := c.GetInt("role")
-	user, err := model.GetUserById(id, false)
+	user, err := model.GetUserProfileForAdmin(id)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -87,9 +87,11 @@ func GetUserDetail(c *gin.Context) {
 	}
 
 	rateLimitStatus := middleware.GetUserRateLimitStatus(user.Id, user.Group)
+	lastKnownIP, _ := model.GetLastKnownUserIP(id)
 
 	common.ApiSuccess(c, gin.H{
 		"user":                  user,
+		"last_known_ip":         lastKnownIP,
 		"recent_logs":           recentLogs,
 		"recent_logs_total":     logsTotal,
 		"active_sessions":       sessions,
@@ -114,7 +116,7 @@ func GetUserDetailLogs(c *gin.Context) {
 		return
 	}
 	myRole := c.GetInt("role")
-	user, err := model.GetUserById(id, false)
+	user, err := model.GetUserProfileForAdmin(id)
 	if err != nil {
 		common.ApiError(c, err)
 		return

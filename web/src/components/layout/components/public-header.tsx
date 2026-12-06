@@ -37,6 +37,7 @@ import { useAuthStore } from '@/stores/auth-store'
 
 import { defaultTopNavLinks } from '../config/top-nav.config'
 import type { TopNavLink } from '../types'
+import { HeaderActions } from './header-actions'
 import { HeaderLogo } from './header-logo'
 
 const AUTH_PROMPT_SECONDS = 5
@@ -179,6 +180,33 @@ export function PublicHeader(props: PublicHeaderProps) {
     [t]
   )
 
+  let logoContent = customLogo || (
+    <HeaderLogo
+      src={systemLogo}
+      loading={loading}
+      logoLoaded={logoLoaded}
+      className='w-auto max-w-[125px] object-contain sm:max-w-[155px] md:max-w-[180px]'
+      style={{ height: `${headerLogoHeight}px` }}
+    />
+  )
+  if (loading) {
+    logoContent = <Skeleton className='size-full rounded-lg' />
+  }
+  let authContent = (
+    <Button
+      size='sm'
+      className='h-8 shrink-0 rounded-lg px-3.5 text-xs font-medium whitespace-nowrap'
+      render={<Link to='/sign-in' />}
+    >
+      {t('Sign in')}
+    </Button>
+  )
+  if (loading) {
+    authContent = <Skeleton className='h-8 w-20 rounded-lg' />
+  } else if (isAuthenticated) {
+    authContent = <ProfileDropdown />
+  }
+
   return (
     <>
       <header className='pointer-events-none fixed inset-x-0 top-[var(--announcement-bars-height,0px)] z-50 transition-[top] duration-200'>
@@ -205,19 +233,7 @@ export function PublicHeader(props: PublicHeaderProps) {
                 className='flex shrink-0 items-center justify-center transition-all duration-300 group-hover:scale-105'
                 style={{ height: `${headerLogoHeight}px`, minWidth: `${headerLogoHeight}px` }}
               >
-                {loading ? (
-                  <Skeleton className='size-full rounded-lg' />
-                ) : customLogo ? (
-                  customLogo
-                ) : (
-                  <HeaderLogo
-                    src={systemLogo}
-                    loading={loading}
-                    logoLoaded={logoLoaded}
-                    className='w-auto max-w-[125px] object-contain sm:max-w-[155px] md:max-w-[180px]'
-                    style={{ height: `${headerLogoHeight}px` }}
-                  />
-                )}
+                {logoContent}
               </div>
               {!hideHeaderSiteName && (
                 <span className='max-w-[120px] truncate text-sm font-semibold tracking-tight whitespace-nowrap sm:max-w-[160px]'>
@@ -228,12 +244,12 @@ export function PublicHeader(props: PublicHeaderProps) {
 
             {/* Desktop nav */}
             <div className='hidden min-w-0 shrink-0 items-center gap-0.5 sm:flex'>
-              {links.map((link, i) => {
+              {links.map((link) => {
                 const isActive = pathname === link.href
                 if (link.external) {
                   return (
                     <a
-                      key={i}
+                      key={link.href}
                       href={link.href}
                       target='_blank'
                       rel='noopener noreferrer'
@@ -251,7 +267,7 @@ export function PublicHeader(props: PublicHeaderProps) {
                 }
                 return (
                   <Link
-                    key={i}
+                    key={link.href}
                     to={link.href}
                     disabled={link.disabled}
                     onClick={(event) => handleNavLinkClick(event, link)}
@@ -296,25 +312,13 @@ export function PublicHeader(props: PublicHeaderProps) {
               {showAuthButtons && (
                 <div className='flex shrink-0 items-center gap-1'>
                   <div className='bg-border/40 mx-1 h-4 w-px shrink-0' />
-                  {loading ? (
-                    <Skeleton className='h-8 w-20 rounded-lg' />
-                  ) : isAuthenticated ? (
-                    <ProfileDropdown />
-                  ) : (
-                    <Button
-                      size='sm'
-                      className='h-8 shrink-0 rounded-lg px-3.5 text-xs font-medium whitespace-nowrap'
-                      render={<Link to='/sign-in' />}
-                    >
-                      {t('Sign in')}
-                    </Button>
-                  )}
+                  {authContent}
                 </div>
               )}
             </div>
 
             {/* Mobile: compact actions + hamburger */}
-            <div className='flex items-center gap-0.5 sm:hidden'>
+            <HeaderActions className='sm:hidden'>
               {showNotifications && (
                 <NotificationPopover
                   open={notifications.popoverOpen}
@@ -361,7 +365,7 @@ export function PublicHeader(props: PublicHeaderProps) {
                   />
                 </div>
               </Button>
-            </div>
+            </HeaderActions>
           </nav>
         </div>
       </header>
@@ -393,7 +397,7 @@ export function PublicHeader(props: PublicHeaderProps) {
               if (link.external) {
                 return (
                   <a
-                    key={i}
+                    key={link.href}
                     href={link.href}
                     target='_blank'
                     rel='noopener noreferrer'
@@ -409,7 +413,7 @@ export function PublicHeader(props: PublicHeaderProps) {
               }
               return (
                 <Link
-                  key={i}
+                  key={link.href}
                   to={link.href}
                   disabled={link.disabled}
                   onClick={(event) => handleNavLinkClick(event, link, true)}

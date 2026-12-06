@@ -50,6 +50,13 @@ func TestLogPayloadSurvivesLocalFileLossThroughDatabase(t *testing.T) {
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, deleted)
 
+	// A restored file is the read cache: database eviction alone must not
+	// break reads while it exists. Retention clears both storage tiers.
+	cached, err := LoadRelayLogPayload(reqID)
+	require.NoError(t, err)
+	assert.Equal(t, loaded.Response, cached.Response)
+	_, err = CleanupLogPayloads(0)
+	require.NoError(t, err)
 	_, err = LoadRelayLogPayload(reqID)
 	assert.Error(t, err)
 }

@@ -63,6 +63,7 @@ const defaultSiteSettings: SiteSettings = {
   AdsMode: 'both',
   AdsSurfaces: 'blog',
   AdsExemptGroups: '',
+  AdsExemptUsers: '[]',
 
   CustomAds: '[]',
   GoogleAnalyticsId: '',

@@ -107,6 +107,7 @@ export async function resolveSubmittedTaskIdWithLookup(
   response: unknown,
   options: {
     model?: string
+    studioItemId?: string
     submittedAt?: number
     signal?: AbortSignal
     minCreatedAt?: number
@@ -119,6 +120,7 @@ export async function resolveSubmittedTaskIdWithLookup(
     try {
       const task = await findLatestVideoTask({
         model: options.model,
+        studioItemId: options.studioItemId,
         sinceMs: submittedAt,
         signal: options.signal,
         minCreatedAt: options.minCreatedAt,

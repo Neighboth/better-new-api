@@ -102,6 +102,20 @@ func (w *LogPayloadResponseWriter) CapturedBytes() []byte {
 var base64DataURLRe = regexp.MustCompile(`data:[a-zA-Z0-9.+/-]+;base64,[A-Za-z0-9+/=]{120,}`)
 
 func sanitizePayloadText(s string) string {
+	// Only the gateway's marked fallback layer is private. Keep the client's
+	// own system instructions and the other layers visible. Also fail closed
+	// when capture was truncated before the closing authority reminder.
+	const startMarker = "--- FALLBACK PROMPT ---"
+	const endMarker = "\n\nReminder of authority order:"
+	if start := strings.Index(s, startMarker); start >= 0 {
+		start += len(startMarker)
+		end := strings.Index(s[start:], endMarker)
+		if end < 0 {
+			s = s[:start] + "\n[GİZLENDİ]"
+		} else {
+			s = s[:start] + "\n[GİZLENDİ]" + s[start+end:]
+		}
+	}
 	if !strings.Contains(s, ";base64,") {
 		return s
 	}
@@ -826,6 +840,7 @@ func SaveRelayLogPayload(requestID string, modelName string, reqBody []byte, res
 
 func LoadRelayLogPayload(requestID string) (*StoredLogPayload, error) {
 	var data []byte
+	fromDatabase := false
 	if src := ResolveLogPayloadFilePath(requestID); src != "" {
 		if raw, err := os.ReadFile(src); err == nil {
 			data = raw
@@ -834,6 +849,7 @@ func LoadRelayLogPayload(requestID string) (*StoredLogPayload, error) {
 	if data == nil {
 		if raw, ok := model.GetLogPayloadRecord(requestID); ok {
 			data = []byte(raw)
+			fromDatabase = true
 		}
 	}
 	if data == nil {
@@ -842,6 +858,26 @@ func LoadRelayLogPayload(requestID string) (*StoredLogPayload, error) {
 	var out StoredLogPayload
 	if err := common.Unmarshal(data, &out); err != nil {
 		return nil, err
+	}
+	out.SystemPrompt = sanitizePayloadText(out.SystemPrompt)
+	for i := range out.Messages {
+		out.Messages[i].Content = sanitizePayloadText(out.Messages[i].Content)
+	}
+	out.Prompt = sanitizePayloadText(out.Prompt)
+	out.Response = sanitizePayloadText(out.Response)
+	out.Reasoning = sanitizePayloadText(out.Reasoning)
+	if fromDatabase {
+		// A DB read happens only on a local miss. Restore the sanitized file
+		// cache so repeated inspector opens do not keep querying the database.
+		if dst := shardedLogPayloadPath(requestID, out.CapturedAt); dst != "" {
+			if encoded, err := common.Marshal(out); err == nil {
+				if err := os.MkdirAll(filepath.Dir(dst), 0o755); err == nil {
+					if err := os.WriteFile(dst, encoded, 0o644); err != nil {
+						common.SysError("failed to cache log payload: " + err.Error())
+					}
+				}
+			}
+		}
 	}
 	return &out, nil
 }
@@ -911,7 +947,7 @@ func BuildLogPayloadPreview(p *StoredLogPayload) (sysPrompt string, msgs []LogPa
 		return "", nil, "", "", "", false
 	}
 	var t bool
-	sysPrompt, t = truncatePreviewSection(p.SystemPrompt, 1200, 14)
+	sysPrompt, t = truncatePreviewSection(sanitizePayloadText(p.SystemPrompt), 1200, 14)
 	if t {
 		truncated = true
 	}
@@ -940,7 +976,7 @@ func BuildLogPayloadPreview(p *StoredLogPayload) (sysPrompt string, msgs []LogPa
 		}
 		msgs = make([]LogPayloadMessage, 0, len(subset))
 		for _, m := range subset {
-			c, mt := truncatePreviewSection(m.Content, 1000, 12)
+			c, mt := truncatePreviewSection(sanitizePayloadText(m.Content), 1000, 12)
 			if mt {
 				truncated = true
 			}
@@ -967,14 +1003,14 @@ func FormatLogPayloadAsText(p *StoredLogPayload) string {
 	}
 	sb.WriteString("\n================ SYSTEM PROMPT ================\n")
 	if p.SystemPrompt != "" {
-		sb.WriteString(p.SystemPrompt + "\n")
+		sb.WriteString(sanitizePayloadText(p.SystemPrompt) + "\n")
 	} else {
 		sb.WriteString("(none)\n")
 	}
 	sb.WriteString("\n================ MESSAGES / PROMPT ================\n")
 	if len(p.Messages) > 0 {
 		for i, m := range p.Messages {
-			sb.WriteString(fmt.Sprintf("[%d] %s:\n%s\n\n", i+1, strings.ToUpper(m.Role), m.Content))
+			sb.WriteString(fmt.Sprintf("[%d] %s:\n%s\n\n", i+1, strings.ToUpper(m.Role), sanitizePayloadText(m.Content)))
 		}
 	} else if p.Prompt != "" {
 		sb.WriteString(p.Prompt + "\n")

@@ -33,6 +33,17 @@ func GetStudioItems(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"success": false, "message": "authentication required"})
 		return
 	}
+	// A keyed lookup never guesses from the latest job of the same model.
+	// This is used to recover an in-flight submission after a lost response.
+	if itemID := strings.TrimSpace(c.Query("item_id")); itemID != "" {
+		item, err := model.GetStudioItem(userId, itemID)
+		items := []gin.H{}
+		if err == nil {
+			items = append(items, gin.H{"item_id": item.ItemId, "payload": json.RawMessage(item.Payload)})
+		}
+		c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{"items": items}})
+		return
+	}
 	items, err := model.ListStudioItems(userId, studioListLimit)
 	if err != nil {
 		common.SysError("list studio items failed: " + err.Error())
@@ -61,18 +72,13 @@ func reconcilePendingStudioItems(userId int, items []model.StudioItem) {
 	}
 
 	type pendingEntry struct {
-		idx       int
-		payload   map[string]interface{}
-		taskId    string
-		modelName string
-		createdAt int64 // unix seconds
+		idx     int
+		payload map[string]interface{}
+		taskId  string
 	}
 
 	var pending []pendingEntry
 	taskIdSet := make(map[string]struct{})
-	claimedTaskIds := make(map[string]struct{})
-	needFallbackLookup := false
-	var minCreatedAt int64
 
 	for i := range items {
 		var payload map[string]interface{}
@@ -81,44 +87,21 @@ func reconcilePendingStudioItems(userId int, items []model.StudioItem) {
 		}
 		tid, _ := payload["taskId"].(string)
 		tid = strings.TrimSpace(tid)
-		if tid != "" {
-			claimedTaskIds[tid] = struct{}{}
-		}
 		status, _ := payload["status"].(string)
 		mode, _ := payload["mode"].(string)
 		if status != "pending" || mode != "video" {
 			continue
 		}
-		var modelName string
-		if settings, ok := payload["settings"].(map[string]interface{}); ok {
-			if m, ok := settings["model"].(string); ok {
-				modelName = strings.TrimSpace(m)
-			}
+		// Submission persists the public task ID against this exact item.
+		// A same-model task created nearby may belong to another tab or job.
+		if tid == "" {
+			continue
 		}
-		var createdSec int64
-		if rawCreated, ok := payload["createdAt"].(float64); ok && rawCreated > 0 {
-			if rawCreated > 1e12 {
-				createdSec = int64(rawCreated / 1000)
-			} else {
-				createdSec = int64(rawCreated)
-			}
-		} else {
-			createdSec = items[i].CreatedAt
-		}
-		if tid != "" {
-			taskIdSet[tid] = struct{}{}
-		} else {
-			needFallbackLookup = true
-			if minCreatedAt == 0 || (createdSec > 0 && createdSec < minCreatedAt) {
-				minCreatedAt = createdSec
-			}
-		}
+		taskIdSet[tid] = struct{}{}
 		pending = append(pending, pendingEntry{
-			idx:       i,
-			payload:   payload,
-			taskId:    tid,
-			modelName: modelName,
-			createdAt: createdSec,
+			idx:     i,
+			payload: payload,
+			taskId:  tid,
 		})
 	}
 	if len(pending) == 0 {
@@ -136,39 +119,6 @@ func reconcilePendingStudioItems(userId int, items []model.StudioItem) {
 			for i := range tasks {
 				t := tasks[i]
 				taskById[t.TaskID] = &t
-			}
-		}
-	}
-
-	// Fallback matching for pending items whose browser disconnected before saving taskId.
-	var orphanTasks []model.Task
-	if needFallbackLookup && model.DB.Migrator().HasTable(&model.Task{}) {
-		q := model.DB.Where("user_id = ? AND platform NOT IN ?", userId, []string{"suno", "mj"}).Order("created_at DESC").Limit(50)
-		if minCreatedAt > 0 {
-			q = q.Where("created_at >= ?", minCreatedAt-120)
-		}
-		_ = q.Find(&orphanTasks).Error
-		for i := range pending {
-			if pending[i].taskId != "" {
-				continue
-			}
-			for j := range orphanTasks {
-				t := &orphanTasks[j]
-				if _, used := claimedTaskIds[t.TaskID]; used {
-					continue
-				}
-				if pending[i].modelName != "" && t.Properties.OriginModelName != "" && !strings.EqualFold(t.Properties.OriginModelName, pending[i].modelName) {
-					continue
-				}
-				diff := t.CreatedAt - pending[i].createdAt
-				if diff < -120 || diff > 600 {
-					continue
-				}
-				pending[i].taskId = t.TaskID
-				claimedTaskIds[t.TaskID] = struct{}{}
-				taskIdSet[t.TaskID] = struct{}{}
-				taskById[t.TaskID] = t
-				break
 			}
 		}
 	}

@@ -2,6 +2,7 @@ package controller
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -138,6 +139,12 @@ func PlaygroundImages(c *gin.Context) {
 // session of the dashboard user. The task is polled afterwards through
 // /api/task/self, which already belongs to the user.
 func PlaygroundVideo(c *gin.Context) {
+	// The user may refresh or switch tabs while a provider accepts the job.
+	// Finish the bounded submission and persist its public ID independently
+	// of the HTTP connection so account-wide history can recover it.
+	requestCtx, cancelSubmission := context.WithTimeout(context.WithoutCancel(c.Request.Context()), 5*time.Minute)
+	defer cancelSubmission()
+	c.Request = c.Request.WithContext(requestCtx)
 	if c.GetBool("use_access_token") {
 		c.JSON(http.StatusForbidden, gin.H{
 			"error": gin.H{"message": "access token is not supported for this endpoint", "type": "invalid_request_error"},
@@ -276,7 +283,7 @@ func PlaygroundVideo(c *gin.Context) {
 
 	// Persist the server-side facts onto the studio_items row so the client
 	// picks them up on the next sync (after a refresh, with no client code).
-	if studioOptimize && req != nil {
+	if req != nil {
 		itemId := metadataStringValue(req.Metadata, "studio_item_id")
 		if itemId != "" {
 			taskId := c.GetString("studio_public_task_id")

@@ -47,6 +47,8 @@ interface MultiSelectProps {
   options: Option[]
   selected: string[]
   onChange: (values: string[]) => void
+  /** Receives search input for server-side option lookup. */
+  onSearchChange?: (value: string) => void
   placeholder?: string
   className?: string
   allowCreate?: boolean
@@ -164,7 +166,7 @@ export function MultiSelect(props: MultiSelectProps) {
     if (canCreate) {
       set.add(trimmedInput)
     }
-    return Array.from(set)
+    return [...set]
   }, [props.options, props.selected, canCreate, trimmedInput])
 
   const addValues = React.useCallback(
@@ -185,6 +187,7 @@ export function MultiSelect(props: MultiSelectProps) {
   )
 
   const handleInputValueChange = (value: string) => {
+    props.onSearchChange?.(value)
     if (!props.allowCreate) {
       setInputValue(value)
       return
@@ -249,6 +252,7 @@ export function MultiSelect(props: MultiSelectProps) {
     <Combobox
       multiple
       items={items}
+      itemToStringLabel={(value) => labelMap.get(value) ?? value}
       value={props.selected}
       onValueChange={handleValueChange}
       inputValue={inputValue}

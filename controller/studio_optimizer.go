@@ -260,6 +260,9 @@ func runInternalChatCompletion(parent *gin.Context, userID int, group string, bo
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
 	detached := context.WithoutCancel(parent.Request.Context())
+	if parent.GetBool("internal_relay_cancel_with_parent") {
+		detached = parent.Request.Context()
+	}
 	detached, cancel := context.WithTimeout(detached, timeout)
 	defer cancel()
 	req := parent.Request.Clone(detached)

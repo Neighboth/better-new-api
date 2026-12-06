@@ -70,7 +70,9 @@ import {
 } from '../components/settings-form-layout'
 import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
+import { SettingsUserSelect } from '../components/settings-user-select'
 import { useUpdateOption } from '../hooks/use-update-option'
+import { parseSettingList } from '../lib/setting-lists'
 
 type CustomAdDraft = {
   _draftKey?: string
@@ -93,6 +95,7 @@ const adsSchema = z.object({
   AdsMode: z.enum(['adsense', 'custom', 'both']),
   AdsSurfaces: z.string(),
   AdsExemptGroups: z.string().optional(),
+  AdsExemptUsers: z.string().optional(),
   AdSenseClientId: z.string().optional(),
   AdSenseSlotId: z.string().optional(),
   CustomAds: z.string(),
@@ -389,6 +392,7 @@ export function AdsSection({ defaultValues }: AdsSectionProps) {
       // to all surfaces so an old install behaves the same.
       ['AdsSurfaces', 'blog,console,popup'],
       ['AdsExemptGroups', data.AdsExemptGroups ?? ''],
+      ['AdsExemptUsers', data.AdsExemptUsers ?? '[]'],
       ['AdSenseClientId', data.AdSenseClientId ?? ''],
       ['AdSenseSlotId', data.AdSenseSlotId ?? ''],
       ['CustomAds', customAdsJson],
@@ -527,6 +531,32 @@ export function AdsSection({ defaultValues }: AdsSectionProps) {
                 </FormItem>
               )
             }}
+          />
+
+          <FormField
+            control={form.control}
+            name='AdsExemptUsers'
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>{t('Ad-Free Users')}</FormLabel>
+                <FormControl>
+                  <SettingsUserSelect
+                    selected={parseSettingList(field.value)
+                      .map(Number)
+                      .filter((id) => Number.isSafeInteger(id) && id > 0)}
+                    onChange={(values) =>
+                      field.onChange(JSON.stringify(values))
+                    }
+                  />
+                </FormControl>
+                <FormDescription>
+                  {t(
+                    'Selected users will never see blog, in-site, or popup ads.'
+                  )}
+                </FormDescription>
+                <FormMessage />
+              </FormItem>
+            )}
           />
 
           <FormField
@@ -741,11 +771,13 @@ export function AdsSection({ defaultValues }: AdsSectionProps) {
                                   }
                                 />
                                 <span>
-                                  {surface === 'blog'
-                                    ? t('Blog')
-                                    : surface === 'console'
-                                      ? t('Console')
-                                      : t('Popup')}
+                                  {t(
+                                    {
+                                      blog: 'Blog',
+                                      console: 'Console',
+                                      popup: 'Popup',
+                                    }[surface]
+                                  )}
                                 </span>
                               </label>
                             ))}
@@ -800,8 +832,9 @@ export function AdsSection({ defaultValues }: AdsSectionProps) {
                           !confirm(
                             t('Are you sure you want to clear all ad stats?')
                           )
-                        )
+                        ) {
                           return
+                        }
                         try {
                           const res = await api.delete(
                             '/api/blog/manage/ads/stats/clear'
