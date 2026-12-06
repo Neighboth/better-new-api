@@ -192,4 +192,35 @@ describe('buildMessageRenderItems', () => {
       { kind: 'thought', text: undefined },
     ])
   })
+
+  it('keeps streamed reasoning after a tool below the tool row', () => {
+    const message = assistantMessage('answer')
+    message.toolEvents = [
+      {
+        id: 'call_1',
+        name: 'web_search',
+        status: 'done',
+        anchor: 0,
+        startedAt: 10,
+        completedAt: 20,
+      },
+    ]
+    message.thoughts = [
+      {
+        id: 'thought-after-tool',
+        content: 'I used the result',
+        anchor: 0,
+        startedAt: 21,
+        completedAt: 30,
+      },
+    ]
+
+    const items = buildMessageRenderItems(message)
+
+    expect(items.map((item) => item.kind)).toEqual([
+      'tool-group',
+      'thought',
+      'text',
+    ])
+  })
 })

@@ -19,10 +19,10 @@ For commercial licensing, please contact support@quantumnous.com
 import { nanoid } from 'nanoid'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { findLatestVideoTask } from '@/features/playground/api'
 import { toGeneratedImageAttachments } from '@/features/playground/lib/message/image-message-utils'
 import { parseRequestErrorDetails } from '@/features/playground/lib/streaming/request-error-utils'
 import { api } from '@/lib/api'
-import { findLatestVideoTask } from '@/features/playground/api'
 
 import {
   generateImages as submitImageGeneration,
@@ -30,12 +30,20 @@ import {
   pollVideoTask,
   resolveSubmittedTaskIdWithLookup,
 } from '../api'
-import { mergeStudioItems, isStudioItem, stripVolatileMediaFields, STUDIO_ITEMS_PURGED_EVENT } from '../lib/studio-sync'
 import { putStudioVideo, deleteStudioVideo } from '../lib/studio-indexeddb'
+import {
+  mergeStudioItems,
+  isStudioItem,
+  stripVolatileMediaFields,
+  STUDIO_ITEMS_PURGED_EVENT,
+} from '../lib/studio-sync'
 import type { StudioItem } from '../types'
 
 /** Streams a remote or same-origin media URL into this browser's IndexedDB. */
-async function importVideoToIndexedDB(itemId: string, url: string): Promise<boolean> {
+async function importVideoToIndexedDB(
+  itemId: string,
+  url: string
+): Promise<boolean> {
   try {
     if (!url) return false
     let target = url
@@ -66,7 +74,9 @@ async function importVideoToIndexedDB(itemId: string, url: string): Promise<bool
  * they will not be stored on the server. */
 async function storageStatsFull(): Promise<boolean> {
   try {
-    const res = await api.get('/api/media/storage', { skipErrorHandler: true } as Record<string, unknown>)
+    const res = await api.get('/api/media/storage', {
+      skipErrorHandler: true,
+    } as Record<string, unknown>)
     const used = Number(res?.data?.data?.used_bytes ?? 0)
     const limit = Number(res?.data?.data?.limit_bytes ?? 0)
     return limit > 0 && used >= limit
@@ -78,7 +88,10 @@ async function storageStatsFull(): Promise<boolean> {
 /** When the user is over the storage cap, import the finished video into this
  * browser's IndexedDB and drop the server-side reference. Returns true when
  * the item now lives in IndexedDB. */
-async function maybePersistLocalOnly(itemId: string, urls: string[]): Promise<string[] | null> {
+async function maybePersistLocalOnly(
+  itemId: string,
+  urls: string[]
+): Promise<string[] | null> {
   if (urls.length === 0) return null
   if (!(await storageStatsFull())) return null
   const target = urls[0]
@@ -254,7 +267,9 @@ function loadSyncedIds(): Set<string> {
     const raw = localStorage.getItem(SYNCED_IDS_KEY)
     if (!raw) return new Set()
     const parsed = JSON.parse(raw)
-    return Array.isArray(parsed) ? new Set(parsed.filter((id): id is string => typeof id === 'string')) : new Set()
+    return Array.isArray(parsed)
+      ? new Set(parsed.filter((id): id is string => typeof id === 'string'))
+      : new Set()
   } catch {
     return new Set()
   }
@@ -315,9 +330,13 @@ export function useStudioGeneration() {
         const payload = stripVolatileMediaFields(item)
         const serialized = JSON.stringify(payload)
         const baseChanged = lastSyncedRef.current.get(item.id) !== serialized
-        const hasLiveProgress = item.status === 'pending' && typeof item.progress === 'string' && item.progress !== ''
+        const hasLiveProgress =
+          item.status === 'pending' &&
+          typeof item.progress === 'string' &&
+          item.progress !== ''
         const progressDue =
-          hasLiveProgress && Date.now() - (lastProgressPushRef.current.get(item.id) ?? 0) > 10_000
+          hasLiveProgress &&
+          Date.now() - (lastProgressPushRef.current.get(item.id) ?? 0) > 10_000
         if (!baseChanged && !progressDue) {
           continue
         }
@@ -341,11 +360,9 @@ export function useStudioGeneration() {
             syncedIdsRef.current.add(item.id)
           }
           persistSyncedIds(syncedIdsRef.current)
-          void api
-            .put('/api/studio/items', { items: batch })
-            .catch(() => {
-              // Sync is best-effort; the next edit re-sends the payload.
-            })
+          void api.put('/api/studio/items', { items: batch }).catch(() => {
+            // Sync is best-effort; the next edit re-sends the payload.
+          })
         }
       }
     }, 600)
@@ -360,8 +377,12 @@ export function useStudioGeneration() {
     hasFetchedRemoteRef.current = true
     void (async () => {
       try {
-        const res = await api.get('/api/studio/items', { skipErrorHandler: true } as Record<string, unknown>)
-        const rows = (res?.data?.data?.items ?? res?.data?.items) as Array<{ item_id?: string; payload?: unknown }> | undefined
+        const res = await api.get('/api/studio/items', {
+          skipErrorHandler: true,
+        } as Record<string, unknown>)
+        const rows = (res?.data?.data?.items ?? res?.data?.items) as
+          | Array<{ item_id?: string; payload?: unknown }>
+          | undefined
         const remote = Array.isArray(rows)
           ? rows
               .filter((row) => isStudioItem(row.payload))
@@ -375,7 +396,10 @@ export function useStudioGeneration() {
           // Local items that were synced before but are absent from the server
           // were deleted on another device - drop them here as well. Items
           // never synced stay local.
-          const doomed = prev.filter((item) => syncedIdsRef.current.has(item.id) && !remoteIds.has(item.id))
+          const doomed = prev.filter(
+            (item) =>
+              syncedIdsRef.current.has(item.id) && !remoteIds.has(item.id)
+          )
           for (const item of doomed) {
             syncedIdsRef.current.delete(item.id)
           }
@@ -383,7 +407,9 @@ export function useStudioGeneration() {
             syncedIdsRef.current.add(id)
           }
           persistSyncedIds(syncedIdsRef.current)
-          const next = prev.filter((item) => !doomed.some((d) => d.id === item.id))
+          const next = prev.filter(
+            (item) => !doomed.some((d) => d.id === item.id)
+          )
           return mergeStudioItems(next, remote)
         })
       } catch {
@@ -401,7 +427,9 @@ export function useStudioGeneration() {
       if (urls.length === 0) return
       const urlSet = new Set(urls)
       setItems((prev) => {
-        const removed = prev.filter((item) => item.urls.some((u) => u && urlSet.has(u)))
+        const removed = prev.filter((item) =>
+          item.urls.some((u) => u && urlSet.has(u))
+        )
         for (const item of removed) {
           syncedIdsRef.current.delete(item.id)
           lastSyncedRef.current.delete(item.id)
@@ -449,7 +477,11 @@ export function useStudioGeneration() {
       // immediately instead.
       const itemAgeMs = Date.now() - (item.createdAt ?? Date.now())
       if (!item.taskId && itemAgeMs > 2 * 60 * 60 * 1000) {
-        patchItem(item.id, { status: 'error', error: 'The generation was interrupted before the video task was created' })
+        patchItem(item.id, {
+          status: 'error',
+          error:
+            'The generation was interrupted before the video task was created',
+        })
         activePollingTasks.current.delete(item.id)
         return
       }
@@ -468,14 +500,20 @@ export function useStudioGeneration() {
             // after ~45 minutes of uninterrupted misses it still reports the
             // honest "could not be found" outcome.
             const lookupDeadline = Date.now() + 45 * 60 * 1000
-            while (!controller.signal.aborted && !currentTaskId && Date.now() < lookupDeadline) {
+            while (
+              !controller.signal.aborted &&
+              !currentTaskId &&
+              Date.now() < lookupDeadline
+            ) {
               try {
                 const foundTask = await findLatestVideoTask({
                   model: item.settings?.model as string,
                   studioItemId: item.id,
                   sinceMs: item.createdAt,
                   signal: controller.signal,
-                  minCreatedAt: Math.floor((item.createdAt ?? Date.now()) / 1000),
+                  minCreatedAt: Math.floor(
+                    (item.createdAt ?? Date.now()) / 1000
+                  ),
                 })
                 if (foundTask?.task_id) {
                   currentTaskId = foundTask.task_id
@@ -497,7 +535,9 @@ export function useStudioGeneration() {
             return
           }
 
-          const initialProg = item.progress ? Number.parseFloat(item.progress) : 0
+          const initialProg = item.progress
+            ? Number.parseFloat(item.progress)
+            : 0
           const finished = await pollVideoTask(
             currentTaskId,
             controller.signal,
@@ -505,7 +545,9 @@ export function useStudioGeneration() {
             (progress) => patchItem(item.id, { progress }),
             initialProg,
             (status, queuePosition) => {
-              patchItem(item.id, { queuePosition: status === 'queued' ? queuePosition : undefined })
+              patchItem(item.id, {
+                queuePosition: status === 'queued' ? queuePosition : undefined,
+              })
             }
           )
 
@@ -518,9 +560,12 @@ export function useStudioGeneration() {
               : [...previousUrls, finished.result_url]
             patchItem(item.id, { status: 'ready', urls: mergedUrls })
           } else {
-            const isStillRunning = ['in_progress', 'running', 'pending', 'queued'].includes(
-              (finished.status || '').toLowerCase()
-            )
+            const isStillRunning = [
+              'in_progress',
+              'running',
+              'pending',
+              'queued',
+            ].includes((finished.status || '').toLowerCase())
             patchItem(item.id, {
               status: 'error',
               error:
@@ -570,7 +615,9 @@ export function useStudioGeneration() {
           count: params.count,
         },
         details: {
-          referenceImages: params.referenceImages?.length ? params.referenceImages : undefined,
+          referenceImages: params.referenceImages?.length
+            ? params.referenceImages
+            : undefined,
         },
       })
       onStarted?.(id)
@@ -582,7 +629,8 @@ export function useStudioGeneration() {
       try {
         // Server-side optimizer: the browser just calls the relay and waits.
         const referenceCap = Math.max(0, params.referenceCap ?? 5)
-        const imageRefs = referenceCap === 0 ? [] : (params.referenceImages ?? [])
+        const imageRefs =
+          referenceCap === 0 ? [] : (params.referenceImages ?? [])
         const response = await submitImageGeneration(
           {
             model: params.model,
@@ -609,7 +657,9 @@ export function useStudioGeneration() {
           })
           return
         }
-        const urls = attachments.map((attachment) => attachment.url).filter(Boolean)
+        const urls = attachments
+          .map((attachment) => attachment.url)
+          .filter(Boolean)
         patchItem(id, {
           status: 'ready',
           urls,
@@ -646,7 +696,15 @@ export function useStudioGeneration() {
           negativePrompt: params.negativePrompt?.trim() || undefined,
           startFrame: params.startFrame,
           endFrame: params.endFrame,
-          referenceImages: params.referenceImages?.length ? params.referenceImages : undefined,
+          referenceImages: params.referenceImages?.length
+            ? params.referenceImages
+            : undefined,
+          referenceAudios: params.audioReferences?.length
+            ? params.audioReferences
+            : undefined,
+          referenceVideos: params.videoReferences?.length
+            ? params.videoReferences
+            : undefined,
         },
       })
       onStarted?.(id)
@@ -661,7 +719,8 @@ export function useStudioGeneration() {
         // task. Cap the reference lists client-side too so we never POST
         // more than the model accepts; the server enforces the same caps.
         const referenceCap = Math.max(0, params.referenceCap ?? 5)
-        const imageRefs = referenceCap === 0 ? [] : (params.referenceImages ?? [])
+        const imageRefs =
+          referenceCap === 0 ? [] : (params.referenceImages ?? [])
         const audioRefs = params.audioReferences ?? []
         const videoRefs = params.videoReferences ?? []
         const allReferences = [...imageRefs, ...audioRefs, ...videoRefs]
@@ -723,33 +782,38 @@ export function useStudioGeneration() {
     [patchItem, startItem]
   )
 
-  const stop = useCallback((id?: string) => {
-    // Best-effort: ask the server to cancel the task if it never started.
-    // The endpoint only allows QUEUED (never admitted) tasks - jobs already
-    // running upstream return 409 and their result will still be stored,
-    // which the caller sees as the final history item.
-    const cancelTaskOnServer = (taskId?: string) => {
-      if (!taskId) return
-      void api.post(`/api/task/self/${encodeURIComponent(taskId)}/cancel`).catch(() => {})
-    }
-    if (id) {
-      const item = itemsRef.current.find((entry) => entry.id === id)
-      cancelTaskOnServer(item?.taskId)
-      controllersRef.current.get(id)?.abort()
-      controllersRef.current.delete(id)
-      activePollingTasks.current.delete(id)
-      patchItem(id, { status: 'error', error: 'Cancelled' })
-    } else {
-      for (const item of itemsRef.current) {
-        cancelTaskOnServer(item.taskId)
+  const stop = useCallback(
+    (id?: string) => {
+      // Best-effort: ask the server to cancel the task if it never started.
+      // The endpoint only allows QUEUED (never admitted) tasks - jobs already
+      // running upstream return 409 and their result will still be stored,
+      // which the caller sees as the final history item.
+      const cancelTaskOnServer = (taskId?: string) => {
+        if (!taskId) return
+        void api
+          .post(`/api/task/self/${encodeURIComponent(taskId)}/cancel`)
+          .catch(() => {})
       }
-      abortRef.current?.abort()
-      controllersRef.current.forEach((ctrl) => ctrl.abort())
-      controllersRef.current.clear()
-      activePollingTasks.current.clear()
-    }
-    setIsGenerating(false)
-  }, [patchItem])
+      if (id) {
+        const item = itemsRef.current.find((entry) => entry.id === id)
+        cancelTaskOnServer(item?.taskId)
+        controllersRef.current.get(id)?.abort()
+        controllersRef.current.delete(id)
+        activePollingTasks.current.delete(id)
+        patchItem(id, { status: 'error', error: 'Cancelled' })
+      } else {
+        for (const item of itemsRef.current) {
+          cancelTaskOnServer(item.taskId)
+        }
+        abortRef.current?.abort()
+        controllersRef.current.forEach((ctrl) => ctrl.abort())
+        controllersRef.current.clear()
+        activePollingTasks.current.clear()
+      }
+      setIsGenerating(false)
+    },
+    [patchItem]
+  )
 
   const removeItem = useCallback((id: string) => {
     controllersRef.current.get(id)?.abort()
@@ -766,52 +830,70 @@ export function useStudioGeneration() {
           if (!u) return
           // /uploads/merged/ is gone with the stitching feature; legacy merged
           // URLs still route through the same delete endpoint, which knows them.
-          if (u.startsWith('/uploads/videos/') || u.startsWith('/uploads/merged/')) {
-            void api.delete('/api/media/file', { params: { url: u } }).catch(() => {})
+          if (
+            u.startsWith('/uploads/videos/') ||
+            u.startsWith('/uploads/merged/')
+          ) {
+            void api
+              .delete('/api/media/file', { params: { url: u } })
+              .catch(() => {})
             return
           }
           if (itemToDelete.localOnly) {
             return // the IndexedDB blob is removed below
           }
-          void api.delete('/api/media/cache', { params: { url: u } }).catch(() => {})
+          void api
+            .delete('/api/media/cache', { params: { url: u } })
+            .catch(() => {})
         })
       }
       if (itemToDelete?.localOnly) {
         void deleteStudioVideo(id).catch(() => {})
       }
-      void api.delete(`/api/studio/items/${encodeURIComponent(id)}`).catch(() => {})
+      void api
+        .delete(`/api/studio/items/${encodeURIComponent(id)}`)
+        .catch(() => {})
       return prev.filter((item) => item.id !== id)
     })
   }, [])
 
-  const clearItems = useCallback((mode?: StudioItem['mode']) => {
-    setIsGenerating(false)
-    if (mode) {
-      items.filter((i) => i.mode === mode).forEach((i) => {
-        controllersRef.current.get(i.id)?.abort()
-        controllersRef.current.delete(i.id)
-        activePollingTasks.current.delete(i.id)
-        lastSyncedRef.current.delete(i.id)
-        syncedIdsRef.current.delete(i.id)
+  const clearItems = useCallback(
+    (mode?: StudioItem['mode']) => {
+      setIsGenerating(false)
+      if (mode) {
+        items
+          .filter((i) => i.mode === mode)
+          .forEach((i) => {
+            controllersRef.current.get(i.id)?.abort()
+            controllersRef.current.delete(i.id)
+            activePollingTasks.current.delete(i.id)
+            lastSyncedRef.current.delete(i.id)
+            syncedIdsRef.current.delete(i.id)
+            persistSyncedIds(syncedIdsRef.current)
+            if (i.localOnly) void deleteStudioVideo(i.id).catch(() => {})
+            void api
+              .delete(`/api/studio/items/${encodeURIComponent(i.id)}`)
+              .catch(() => {})
+          })
+        setItems((prev) => prev.filter((item) => item.mode !== mode))
+      } else {
+        controllersRef.current.forEach((ctrl) => ctrl.abort())
+        controllersRef.current.clear()
+        activePollingTasks.current.clear()
+        lastSyncedRef.current.clear()
+        items.forEach((i) => {
+          syncedIdsRef.current.delete(i.id)
+          if (i.localOnly) void deleteStudioVideo(i.id).catch(() => {})
+          void api
+            .delete(`/api/studio/items/${encodeURIComponent(i.id)}`)
+            .catch(() => {})
+        })
         persistSyncedIds(syncedIdsRef.current)
-        if (i.localOnly) void deleteStudioVideo(i.id).catch(() => {})
-        void api.delete(`/api/studio/items/${encodeURIComponent(i.id)}`).catch(() => {})
-      })
-      setItems((prev) => prev.filter((item) => item.mode !== mode))
-    } else {
-      controllersRef.current.forEach((ctrl) => ctrl.abort())
-      controllersRef.current.clear()
-      activePollingTasks.current.clear()
-      lastSyncedRef.current.clear()
-      items.forEach((i) => {
-        syncedIdsRef.current.delete(i.id)
-        if (i.localOnly) void deleteStudioVideo(i.id).catch(() => {})
-        void api.delete(`/api/studio/items/${encodeURIComponent(i.id)}`).catch(() => {})
-      })
-      persistSyncedIds(syncedIdsRef.current)
-      setItems([])
-    }
-  }, [items])
+        setItems([])
+      }
+    },
+    [items]
+  )
 
   return {
     items,

@@ -422,8 +422,12 @@ export type ModelSettings = {
   'model_deployment.fine_tuning.max_storage_gb'?: number | string
   'model_deployment.fine_tuning.serving_enabled'?: boolean | string
   'model_deployment.fine_tuning.serving_gpu_multipliers'?: string
-  'model_deployment.fine_tuning.serving_colab_normal_ram_multiplier'?: number | string
-  'model_deployment.fine_tuning.serving_colab_high_ram_multiplier'?: number | string
+  'model_deployment.fine_tuning.serving_colab_normal_ram_multiplier'?:
+    | number
+    | string
+  'model_deployment.fine_tuning.serving_colab_high_ram_multiplier'?:
+    | number
+    | string
   'model_deployment.ionet.api_key': string
   'model_deployment.ionet.enabled': boolean
   'model_deployment.ionet.idle_timeout_seconds'?: number
@@ -881,7 +885,6 @@ export type SecuritySettings = {
   ModelRequestRateLimitDurationMinutes: number
   ModelRequestRateLimitGroup: string
   CheckSensitiveEnabled: boolean
-  CheckSensitiveOnPromptEnabled: boolean
   SensitiveWords: string
   ModerationEnabled: boolean
   ModerationModels: string

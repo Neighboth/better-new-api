@@ -115,26 +115,26 @@ type RelayInfo struct {
 	// FallbackChain records every attempt that failed before the request was
 	// served (or failed for good), so the admin log detail can show which
 	// channels and models took part and why each one gave up.
-	FallbackChain []FallbackAttempt
-	RequestURLPath         string
-	RequestHeaders         map[string]string
-	ShouldIncludeUsage     bool
-	DisablePing            bool // 是否禁止向下游发送自定义 Ping
-	ClientWs               *websocket.Conn
-	TargetWs               *websocket.Conn
-	InputAudioFormat       string
-	OutputAudioFormat      string
-	RealtimeTools          []dto.RealTimeTool
-	IsFirstRequest         bool
-	AudioUsage             bool
-	ReasoningEffort        string
-	UserSetting            dto.UserSetting
-	UserEmail              string
-	UserQuota              int
-	RelayFormat            types.RelayFormat
-	SendResponseCount      int
-	ReceivedResponseCount  int
-	FinalPreConsumedQuota  int // 最终预消耗的配额
+	FallbackChain         []FallbackAttempt
+	RequestURLPath        string
+	RequestHeaders        map[string]string
+	ShouldIncludeUsage    bool
+	DisablePing           bool // 是否禁止向下游发送自定义 Ping
+	ClientWs              *websocket.Conn
+	TargetWs              *websocket.Conn
+	InputAudioFormat      string
+	OutputAudioFormat     string
+	RealtimeTools         []dto.RealTimeTool
+	IsFirstRequest        bool
+	AudioUsage            bool
+	ReasoningEffort       string
+	UserSetting           dto.UserSetting
+	UserEmail             string
+	UserQuota             int
+	RelayFormat           types.RelayFormat
+	SendResponseCount     int
+	ReceivedResponseCount int
+	FinalPreConsumedQuota int // 最终预消耗的配额
 	// ForcePreConsume 为 true 时禁用 BillingSession 的信任额度旁路，
 	// 强制预扣全额。用于异步任务（视频/音乐生成等），因为请求返回后任务仍在运行，
 	// 必须在提交前锁定全额。
@@ -950,8 +950,12 @@ func (t *TaskSubmitReq) HasImage() bool {
 func (t *TaskSubmitReq) UnmarshalJSON(data []byte) error {
 	type Alias TaskSubmitReq
 	aux := &struct {
-		Metadata json.RawMessage `json:"metadata,omitempty"`
-		Duration json.RawMessage `json:"duration,omitempty"`
+		Metadata        json.RawMessage `json:"metadata,omitempty"`
+		Duration        json.RawMessage `json:"duration,omitempty"`
+		ImageURL        *string         `json:"image_url,omitempty"`
+		StartFrame      *string         `json:"start_frame,omitempty"`
+		EndFrame        *string         `json:"end_frame,omitempty"`
+		ReferenceImages []string        `json:"reference_images,omitempty"`
 		*Alias
 	}{
 		Alias: (*Alias)(t),
@@ -959,6 +963,9 @@ func (t *TaskSubmitReq) UnmarshalJSON(data []byte) error {
 
 	if err := common.Unmarshal(data, &aux); err != nil {
 		return err
+	}
+	if t.InputReference == "" && aux.ImageURL != nil {
+		t.InputReference = *aux.ImageURL
 	}
 
 	if len(aux.Duration) > 0 {
@@ -981,14 +988,26 @@ func (t *TaskSubmitReq) UnmarshalJSON(data []byte) error {
 			var metadataObj map[string]interface{}
 			if err := common.Unmarshal([]byte(metadataStr), &metadataObj); err == nil {
 				t.Metadata = metadataObj
-				return nil
+			}
+		} else {
+			var metadataObj map[string]interface{}
+			if err := common.Unmarshal(aux.Metadata, &metadataObj); err == nil {
+				t.Metadata = metadataObj
 			}
 		}
-
-		var metadataObj map[string]interface{}
-		if err := common.Unmarshal(aux.Metadata, &metadataObj); err == nil {
-			t.Metadata = metadataObj
+	}
+	// Studio and Playground historically send these media fields at the top
+	// level. Normalize once before validation and before any optimizer rewrite.
+	if t.Metadata == nil {
+		t.Metadata = make(map[string]interface{})
+	}
+	for key, value := range map[string]*string{"start_frame": aux.StartFrame, "end_frame": aux.EndFrame} {
+		if _, exists := t.Metadata[key]; !exists && value != nil {
+			t.Metadata[key] = *value
 		}
+	}
+	if _, exists := t.Metadata["reference_images"]; !exists && aux.ReferenceImages != nil {
+		t.Metadata["reference_images"] = aux.ReferenceImages
 	}
 
 	return nil

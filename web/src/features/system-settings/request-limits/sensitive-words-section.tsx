@@ -51,7 +51,6 @@ import { parseSettingList } from '../lib/setting-lists'
 
 const sensitiveSchema = z.object({
   CheckSensitiveEnabled: z.boolean(),
-  CheckSensitiveOnPromptEnabled: z.boolean(),
   SensitiveWords: z.string().optional(),
   ModerationEnabled: z.boolean(),
   ModerationModels: z.string().optional(),
@@ -84,10 +83,11 @@ export function SensitiveWordsSection({
     },
     staleTime: 60_000,
   })
-  const modelOptions = (models.data?.data ?? []).map((model) => ({
-    value: model.id,
-    label: model.id,
-  }))
+  const modelOptions = (models.data?.data ?? []).map((model) => {
+    const displayName =
+      typeof model.display_name === 'string' ? model.display_name.trim() : ''
+    return { value: model.id, label: displayName || model.id }
+  })
   const form = useForm<SensitiveFormValues>({
     resolver: zodResolver(sensitiveSchema),
     defaultValues,
@@ -96,6 +96,9 @@ export function SensitiveWordsSection({
   useEffect(() => {
     form.reset(defaultValues)
   }, [defaultValues, form])
+
+  const checkSensitiveEnabled = form.watch('CheckSensitiveEnabled')
+  const moderationEnabled = form.watch('ModerationEnabled')
 
   const onSubmit = async (values: SensitiveFormValues) => {
     const updates = Object.entries(values).filter(
@@ -140,53 +143,32 @@ export function SensitiveWordsSection({
                 </SettingsSwitchItem>
               )}
             />
-
-            <FormField
-              control={form.control}
-              name='CheckSensitiveOnPromptEnabled'
-              render={({ field }) => (
-                <SettingsSwitchItem>
-                  <SettingsSwitchContent>
-                    <FormLabel>{t('Inspect user prompts')}</FormLabel>
-                    <FormDescription>
-                      {t(
-                        'When enabled, prompts are scanned before reaching upstream models.'
-                      )}
-                    </FormDescription>
-                  </SettingsSwitchContent>
-                  <FormControl>
-                    <Switch
-                      checked={field.value}
-                      onCheckedChange={field.onChange}
-                    />
-                  </FormControl>
-                </SettingsSwitchItem>
-              )}
-            />
           </div>
 
-          <FormField
-            control={form.control}
-            name='SensitiveWords'
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>{t('Blocked keywords')}</FormLabel>
-                <FormControl>
-                  <Textarea
-                    rows={12}
-                    placeholder={t('Enter one keyword per line')}
-                    {...field}
-                  />
-                </FormControl>
-                <FormDescription>
-                  {t(
-                    'Each line represents one keyword. Leave blank to disable the list but keep the switch states.'
-                  )}
-                </FormDescription>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
+          {checkSensitiveEnabled && (
+            <FormField
+              control={form.control}
+              name='SensitiveWords'
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>{t('Blocked keywords')}</FormLabel>
+                  <FormControl>
+                    <Textarea
+                      rows={12}
+                      placeholder={t('Enter one keyword per line')}
+                      {...field}
+                    />
+                  </FormControl>
+                  <FormDescription>
+                    {t(
+                      'Each line represents one keyword. Matching prompts are blocked before any request is sent upstream.'
+                    )}
+                  </FormDescription>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+          )}
 
           <FormField
             control={form.control}
@@ -211,93 +193,98 @@ export function SensitiveWordsSection({
             )}
           />
 
-          <FormField
-            control={form.control}
-            name='ModerationModels'
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>{t('Moderation models')}</FormLabel>
-                <FormControl>
-                  <MultiSelect
-                    options={modelOptions}
-                    selected={parseSettingList(field.value)}
-                    onChange={(values) => field.onChange(values.join('\n'))}
-                    placeholder={t(
-                      'Select moderation models in priority order...'
-                    )}
-                    allowCreate
-                  />
-                </FormControl>
-                <FormDescription>
-                  {t(
-                    'Models are tried in order. On 429, 5xx, timeout, or an unreadable answer the next model is used. If every model fails, the request is allowed through unchecked.'
-                  )}
-                </FormDescription>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
-          {(['ModerationExemptModels', 'ModerationExemptGroups'] as const).map(
-            (name) => (
+          {moderationEnabled && (
+            <>
               <FormField
-                key={name}
                 control={form.control}
-                name={name}
+                name='ModerationModels'
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>
-                      {name === 'ModerationExemptModels'
-                        ? t('Exempt models')
-                        : t('Exempt user groups')}
-                    </FormLabel>
+                    <FormLabel>{t('Moderation models')}</FormLabel>
                     <FormControl>
                       <MultiSelect
-                        options={
-                          name === 'ModerationExemptModels'
-                            ? modelOptions
-                            : (groups.data ?? []).map((group) => ({
-                                value: group,
-                                label: group,
-                              }))
-                        }
+                        className='min-h-14 py-2'
+                        options={modelOptions}
                         selected={parseSettingList(field.value)}
-                        onChange={(values) =>
-                          field.onChange(JSON.stringify(values))
-                        }
-                        allowCreate
+                        onChange={(values) => field.onChange(values.join('\n'))}
+                        placeholder={t(
+                          'Select moderation models in priority order...'
+                        )}
                       />
                     </FormControl>
+                    <FormDescription>
+                      {t(
+                        'Models are tried in order while upstream generation runs. Flagged output is stopped and withheld; on errors the next model is used.'
+                      )}
+                    </FormDescription>
                     <FormMessage />
                   </FormItem>
                 )}
               />
-            )
-          )}
-          <FormField
-            control={form.control}
-            name='ModerationExemptUsers'
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>{t('Exempt users')}</FormLabel>
-                <FormControl>
-                  <SettingsUserSelect
-                    selected={parseSettingList(field.value)
-                      .map(Number)
-                      .filter((id) => Number.isSafeInteger(id) && id > 0)}
-                    onChange={(values) =>
-                      field.onChange(JSON.stringify(values))
-                    }
-                  />
-                </FormControl>
-                <FormDescription>
-                  {t(
-                    'Exemptions skip both sensitive keyword filtering and model-based moderation.'
+              {(
+                ['ModerationExemptModels', 'ModerationExemptGroups'] as const
+              ).map((name) => (
+                <FormField
+                  key={name}
+                  control={form.control}
+                  name={name}
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>
+                        {name === 'ModerationExemptModels'
+                          ? t('Exempt models')
+                          : t('Exempt user groups')}
+                      </FormLabel>
+                      <FormControl>
+                        <MultiSelect
+                          className='min-h-14 py-2'
+                          options={
+                            name === 'ModerationExemptModels'
+                              ? modelOptions
+                              : (groups.data ?? []).map((group) => ({
+                                  value: group,
+                                  label: group,
+                                }))
+                          }
+                          selected={parseSettingList(field.value)}
+                          onChange={(values) =>
+                            field.onChange(JSON.stringify(values))
+                          }
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
                   )}
-                </FormDescription>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
+                />
+              ))}
+              <FormField
+                control={form.control}
+                name='ModerationExemptUsers'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('Exempt users')}</FormLabel>
+                    <FormControl>
+                      <SettingsUserSelect
+                        className='min-h-14 py-2'
+                        selected={parseSettingList(field.value)
+                          .map(Number)
+                          .filter((id) => Number.isSafeInteger(id) && id > 0)}
+                        onChange={(values) =>
+                          field.onChange(JSON.stringify(values))
+                        }
+                      />
+                    </FormControl>
+                    <FormDescription>
+                      {t(
+                        'Exemptions skip both sensitive keyword filtering and model-based moderation.'
+                      )}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </>
+          )}
         </SettingsForm>
       </Form>
     </SettingsSection>

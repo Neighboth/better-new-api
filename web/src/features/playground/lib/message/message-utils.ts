@@ -45,6 +45,17 @@ export function getCurrentVersion(message: Message): MessageVersion {
   return message.versions[0] || { id: 'default', content: '' }
 }
 
+/** Returns the next stable order for events sharing the same content anchor. */
+export function getNextMessageTimelineOrder(message: Message): number {
+  const orders = [
+    ...(message.toolEvents ?? []).map((event) => event.timelineOrder),
+    ...(message.thoughts ?? []).map((thought) => thought.timelineOrder),
+    message.reasoning?.timelineOrder,
+  ].filter((order): order is number => order !== undefined)
+
+  return orders.length > 0 ? Math.max(...orders) + 1 : 0
+}
+
 /**
  * Get displayable content from the current message version.
  */

@@ -24,7 +24,7 @@ import type {
   MessageAttachment,
   ToolEvent,
 } from '../../types'
-import { getCurrentVersion } from './message-utils'
+import { getCurrentVersion, getNextMessageTimelineOrder } from './message-utils'
 
 /**
  * Record a tool call that just started executing on the assistant message and
@@ -36,6 +36,36 @@ export function applyToolEventStart(
   event: ToolEvent
 ): Message {
   const contentLength = getCurrentVersion(message).content.length
+  const reasoningState = message.reasoning
+  const reasoning = reasoningState?.content.trim()
+  const completedAt = Date.now()
+  const existingThoughts = message.thoughts ?? []
+  const hasOpenThought = existingThoughts.some(
+    (thought) => thought.completedAt === undefined
+  )
+  const thoughts = existingThoughts.map((thought) =>
+    thought.completedAt === undefined ? { ...thought, completedAt } : thought
+  )
+  if (reasoning && reasoningState) {
+    thoughts.push({
+      id: nanoid(),
+      content: reasoningState.content,
+      anchor: contentLength,
+      startedAt: reasoningState.startedAt,
+      completedAt,
+      timelineOrder:
+        reasoningState.timelineOrder ?? getNextMessageTimelineOrder(message),
+    })
+  }
+  const messageWithFrozenReasoning: Message =
+    reasoning || hasOpenThought
+      ? {
+          ...message,
+          reasoning: reasoning ? undefined : message.reasoning,
+          isReasoningStreaming: false,
+          thoughts: thoughts.length > 0 ? thoughts : undefined,
+        }
+      : message
   const existing = (message.toolEvents ?? []).find(
     (item) => item.id === event.id
   )
@@ -44,25 +74,34 @@ export function applyToolEventStart(
     // indicator while the call is still arriving; keep its original anchor and
     // fill in the final arguments/name without duplicating the row.
     return {
-      ...message,
-      toolEvents: (message.toolEvents ?? []).map((item) =>
-        item.id === event.id
-          ? {
-              ...item,
-              ...event,
-              anchor: item.anchor ?? event.anchor ?? contentLength,
-              startedAt: item.startedAt ?? event.startedAt,
-            }
-          : item
-      ),
+      ...messageWithFrozenReasoning,
+      toolEvents: (messageWithFrozenReasoning.toolEvents ?? []).map((item) => {
+        if (item.id !== event.id) return item
+        return {
+          ...item,
+          ...event,
+          anchor: item.anchor ?? event.anchor ?? contentLength,
+          startedAt: item.startedAt ?? event.startedAt,
+          timelineOrder:
+            item.timelineOrder ??
+            event.timelineOrder ??
+            getNextMessageTimelineOrder(messageWithFrozenReasoning),
+        }
+      }),
       activeTool: event.name,
     }
   }
   return {
-    ...message,
+    ...messageWithFrozenReasoning,
     toolEvents: [
-      ...(message.toolEvents ?? []),
-      { ...event, anchor: event.anchor ?? contentLength },
+      ...(messageWithFrozenReasoning.toolEvents ?? []),
+      {
+        ...event,
+        anchor: event.anchor ?? contentLength,
+        timelineOrder:
+          event.timelineOrder ??
+          getNextMessageTimelineOrder(messageWithFrozenReasoning),
+      },
     ],
     activeTool: event.name,
   }
@@ -114,6 +153,7 @@ export function applyToolEventFinish(
         anchor: event?.anchor ?? getCurrentVersion(message).content.length,
         startedAt: event?.startedAt,
         completedAt: event?.completedAt,
+        timelineOrder: getNextMessageTimelineOrder(message),
       },
     ]
   }

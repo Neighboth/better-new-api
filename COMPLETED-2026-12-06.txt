@@ -1,0 +1,54 @@
+COMPLETION REPORT - 2026-12-06
+
+Scope
+- This report records work verified in this checkout. It does not claim that
+  every item in TASKS-2026-12-06.txt is complete.
+
+Verified changes
+- CAPTCHA: added token length validation, one-use replay prevention using
+  Redis SetNX or a bounded expiring in-memory store, and rejection of failed
+  verification-service HTTP responses. Added CAPTCHA and per-user critical
+  rate limiting to authenticated ticket creation, and sent ticket CAPTCHA
+  tokens in request headers. Added replay, failure, and ticket-flow tests.
+- Moderation: keyword scanning remains before upstream requests; model-based
+  moderation starts after the first upstream channel is ready and gates
+  response output. Removed the old prompt-moderation timing option from the
+  settings UI.
+- Blog: sandboxed YouTube embeds and added a regression test.
+- Playground: preserved event order for tool events interleaved with reasoning
+  and thought text; added timeline regression coverage.
+- Studio/task media: retained frame and reference metadata during task request
+  decoding, preserved attached reference details in Studio history, fixed
+  handling of normalized top-level image references in the Aepi adapter, and
+  added regression tests. Studio storage failures now fail the task and mark
+  held quota for refund instead of exposing an expiring upstream URL as a
+  successful result.
+- Settings and dashboard: removed uptime monitor group suffixes; moderation
+  selectors use model display names with ID fallback, fields are conditionally
+  shown, and the old prompt-only toggle is no longer exposed.
+- Studio download action styling was aligned with neighboring controls.
+
+Verification
+- `go test ./...` passed, including the new Aepi reference regression test.
+- Frontend Vitest: 78 files and 404 tests passed.
+- `bun run typecheck` passed.
+- `bun run build` passed.
+- Changed frontend files linted with no errors; existing warnings remain.
+- All ten frontend files requiring formatting passed targeted `oxfmt --check`.
+- Repository-wide `bun run format:check` still reports formatting differences
+  in many files outside this change set; those files were not mass-formatted.
+- Linux bubblewrap isolation could not be exercised on this Windows host. The
+  integration test skips unless run on Linux with bubblewrap available.
+
+Still open or not production-verified
+- Proxy-source research/pool expansion, assigned-proxy health and 429 policy,
+  Psiphon/VPNGate live capacity verification, and system-timeout root cause.
+- Usage-log presentation for interrupted/resumed streams and JavaScript-heavy
+  webpage rendering with sandbox limits.
+- Full Studio mixed-modality propagation to upstream providers, remaining
+  generation/edit/remix workflows, and production persistence/reload behavior
+  require additional implementation or provider-side verification.
+- Discord video workflows and remaining ticket/ad selector behavior.
+- Sandbox behavior on supported Linux/Docker/WSL environments and the original
+  Linux-side 400 report require a runnable environment and further evidence.
+- No live production credentials, databases, or upstream services were used.

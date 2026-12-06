@@ -52,9 +52,14 @@ export function mergeAdjacentThoughts(
   thoughts: ThoughtBlock[],
   toolEvents: ToolEvent[] = []
 ): ThoughtBlock[] {
-  const sorted = [...thoughts].sort(
-    (a, b) => a.anchor - b.anchor || thoughtTime(a) - thoughtTime(b)
-  )
+  const sorted = [...thoughts].sort((a, b) => {
+    const anchorDifference = a.anchor - b.anchor
+    if (anchorDifference !== 0) return anchorDifference
+    if (a.timelineOrder !== undefined && b.timelineOrder !== undefined) {
+      return a.timelineOrder - b.timelineOrder
+    }
+    return thoughtTime(a) - thoughtTime(b)
+  })
   const merged: ThoughtBlock[] = []
 
   for (const thought of sorted) {
@@ -69,6 +74,16 @@ export function mergeAdjacentThoughts(
       const anchor = clampAnchor(event.anchor, content.length)
       if (anchor > previous.anchor && anchor < thought.anchor) return true
       if (anchor === previous.anchor || anchor === thought.anchor) {
+        if (
+          previous.timelineOrder !== undefined &&
+          event.timelineOrder !== undefined &&
+          thought.timelineOrder !== undefined
+        ) {
+          return (
+            event.timelineOrder > previous.timelineOrder &&
+            event.timelineOrder < thought.timelineOrder
+          )
+        }
         const previousEnd = previous.completedAt ?? previous.startedAt ?? 0
         const nextStart =
           thought.startedAt ?? thought.completedAt ?? Number.MAX_SAFE_INTEGER
@@ -110,62 +125,82 @@ export function buildMessageRenderItems(message: Message): MessageRenderItem[] {
     (event) => event.status !== 'running'
   )
 
-  // Group finished tool events sharing the same anchor so each batch renders
-  // inline at the exact spot between text segments where the model invoked them.
-  const finishedByAnchor = new Map<number, ToolEvent[]>()
-  for (const event of finishedEvents) {
-    const anchor = clampAnchor(event.anchor, content.length)
-    const list = finishedByAnchor.get(anchor) ?? []
-    list.push(event)
-    finishedByAnchor.set(anchor, list)
-  }
-
   type Positioned = {
     anchor: number
     time: number
     order: number
-    item: MessageRenderItem
+    timelineOrder?: number
+    item: MessageRenderItem | { kind: 'tool-finished'; event: ToolEvent }
   }
-  // Anchors alone cannot order events that share the same visible-text
-  // position (all the thinking and tool calls before the first token). The
-  // timestamps break those ties so a tool call renders before the thinking
-  // that followed it.
   const positioned: Positioned[] = [
     ...thoughts.map((thought, order) => ({
       anchor: clampAnchor(thought.anchor, content.length),
       time: thoughtTime(thought),
       order,
+      timelineOrder: thought.timelineOrder,
       item: { kind: 'thought' as const, key: thought.id, thought },
     })),
-    ...[...finishedByAnchor.entries()].map(([anchor, events], order) => ({
-      anchor,
-      time: events.reduce(
-        (earliest, event) => Math.min(earliest, toolTime(event)),
-        Number.MAX_SAFE_INTEGER
-      ),
+    ...finishedEvents.map((event, order) => ({
+      anchor: clampAnchor(event.anchor, content.length),
+      time: toolTime(event),
       order: thoughts.length + order,
-      item: {
-        kind: 'tool-group' as const,
-        key: `tools-${anchor}-${events.map((e) => e.id).join('-')}`,
-        events,
-      },
+      timelineOrder: event.timelineOrder,
+      item: { kind: 'tool-finished' as const, event },
     })),
     ...runningEvents.map((event, order) => ({
       anchor: clampAnchor(event.anchor, content.length),
       time: toolTime(event),
-      order: thoughts.length + finishedByAnchor.size + order,
+      order: thoughts.length + finishedEvents.length + order,
+      timelineOrder: event.timelineOrder,
       item: { kind: 'tool-running' as const, key: event.id, event },
     })),
-  ].sort((a, b) => a.anchor - b.anchor || a.time - b.time || a.order - b.order)
+  ]
+  const hasCompleteTimeline = positioned.every(
+    (entry) => entry.timelineOrder !== undefined
+  )
+  positioned.sort((a, b) => {
+    const anchorDifference = a.anchor - b.anchor
+    if (anchorDifference !== 0) return anchorDifference
+    if (
+      hasCompleteTimeline &&
+      a.timelineOrder !== undefined &&
+      b.timelineOrder !== undefined
+    ) {
+      return a.timelineOrder - b.timelineOrder
+    }
+    return a.time - b.time || a.order - b.order
+  })
 
   const items: MessageRenderItem[] = []
   let cursor = 0
-  for (const entry of positioned) {
+  for (let index = 0; index < positioned.length; index += 1) {
+    const entry = positioned[index]
     const text = content.slice(cursor, entry.anchor)
     if (text) {
       items.push({ kind: 'text', key: `text-${cursor}`, text })
     }
-    items.push(entry.item)
+    if (entry.item.kind === 'tool-finished') {
+      const events = [entry.item.event]
+      while (true) {
+        const next = positioned[index + 1]
+        if (
+          !next ||
+          next.anchor !== entry.anchor ||
+          next.item.kind !== 'tool-finished'
+        ) {
+          break
+        }
+        events.push(next.item.event)
+        index += 1
+      }
+      items.push({
+        kind: 'tool-group',
+        key: `tools-${entry.anchor}-${events.map((event) => event.id).join('-')}`,
+        events,
+      })
+    } else {
+      items.push(entry.item)
+    }
     cursor = entry.anchor
   }
 

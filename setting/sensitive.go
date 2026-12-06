@@ -3,6 +3,9 @@ package setting
 import "strings"
 
 var CheckSensitiveEnabled = true
+
+// CheckSensitiveOnPromptEnabled is retained for reading legacy installations.
+// Prompt keyword scanning now follows CheckSensitiveEnabled directly.
 var CheckSensitiveOnPromptEnabled = true
 
 //var CheckSensitiveOnCompletionEnabled = true
@@ -84,7 +87,7 @@ func SensitiveWordsFromString(s string) {
 }
 
 func ShouldCheckPromptSensitive() bool {
-	return CheckSensitiveEnabled && CheckSensitiveOnPromptEnabled
+	return CheckSensitiveEnabled
 }
 
 //func ShouldCheckCompletionSensitive() bool {

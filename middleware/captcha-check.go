@@ -2,9 +2,14 @@ package middleware
 
 import (
 	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -14,6 +19,73 @@ import (
 )
 
 var captchaHTTPClient = &http.Client{Timeout: 10 * time.Second}
+
+const (
+	captchaTokenMaxLength = 2048
+	captchaReplayTTL      = 5 * time.Minute
+	captchaReplayMaxItems = 20000
+)
+
+var usedCaptchaTokens = struct {
+	sync.Mutex
+	items map[string]time.Time
+}{items: make(map[string]time.Time)}
+
+var turnstileSiteVerifyURL = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
+
+func consumeCaptchaToken(token string) (bool, error) {
+	if token == "" || len(token) > captchaTokenMaxLength {
+		return false, errors.New("captcha token length is invalid")
+	}
+
+	sum := sha256.Sum256([]byte(token))
+	key := "captcha:used:" + hex.EncodeToString(sum[:])
+	if common.RedisEnabled {
+		if common.RDB == nil {
+			return false, errors.New("Redis client is not initialized")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		return common.RDB.SetNX(ctx, key, "1", captchaReplayTTL).Result()
+	}
+
+	now := time.Now()
+	usedCaptchaTokens.Lock()
+	defer usedCaptchaTokens.Unlock()
+	if expiresAt, exists := usedCaptchaTokens.items[key]; exists && now.Before(expiresAt) {
+		return false, nil
+	}
+	if len(usedCaptchaTokens.items) >= captchaReplayMaxItems {
+		for existingKey, expiresAt := range usedCaptchaTokens.items {
+			if !now.Before(expiresAt) {
+				delete(usedCaptchaTokens.items, existingKey)
+			}
+		}
+		if len(usedCaptchaTokens.items) >= captchaReplayMaxItems {
+			return false, errors.New("captcha replay store is full")
+		}
+	}
+	usedCaptchaTokens.items[key] = now.Add(captchaReplayTTL)
+	return true, nil
+}
+
+func acceptVerifiedCaptcha(c *gin.Context, token string) bool {
+	consumed, err := consumeCaptchaToken(token)
+	if err != nil {
+		common.SysLog("captcha replay check unavailable: " + err.Error())
+		c.JSON(http.StatusServiceUnavailable, gin.H{
+			"success": false,
+			"message": i18n.T(c, i18n.MsgCaptchaVerifyFailed),
+		})
+		c.Abort()
+		return false
+	}
+	if !consumed {
+		abortWithCaptchaError(c, i18n.T(c, i18n.MsgCaptchaVerifyFailed))
+		return false
+	}
+	return true
+}
 
 type captchaVerifyResponse struct {
 	Success bool `json:"success"`
@@ -29,6 +101,9 @@ func verifyCaptchaToken(verifyURL string, secret string, response string, remote
 		return false, err
 	}
 	defer rawRes.Body.Close()
+	if rawRes.StatusCode < http.StatusOK || rawRes.StatusCode >= http.StatusMultipleChoices {
+		return false, errors.New("captcha verification service returned an unsuccessful status")
+	}
 	var res captchaVerifyResponse
 	if err := common.DecodeJson(rawRes.Body, &res); err != nil {
 		return false, err
@@ -140,6 +215,11 @@ func TurnstileCheck() gin.HandlerFunc {
 			}
 		}
 
+		if len(token) > captchaTokenMaxLength {
+			abortWithCaptchaError(c, i18n.T(c, i18n.MsgCaptchaVerifyFailed))
+			return
+		}
+
 		if provider == common.CaptchaTypeImage {
 			// The image captcha packs "captchaID:answer" into the same field so
 			// every existing caller keeps a single token parameter.
@@ -148,14 +228,16 @@ func TurnstileCheck() gin.HandlerFunc {
 				abortWithCaptchaError(c, i18n.T(c, i18n.MsgCaptchaImageInvalid))
 				return
 			}
-			c.Next()
+			if acceptVerifiedCaptcha(c, token) {
+				c.Next()
+			}
 			return
 		}
 
 		var verifyURL, secret string
 		switch provider {
 		case common.CaptchaTypeTurnstile:
-			verifyURL = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
+			verifyURL = turnstileSiteVerifyURL
 			secret = common.TurnstileSecretKey
 		case common.CaptchaTypeRecaptcha:
 			verifyURL = "https://www.google.com/recaptcha/api/siteverify"
@@ -170,7 +252,9 @@ func TurnstileCheck() gin.HandlerFunc {
 				abortWithCaptchaError(c, i18n.T(c, i18n.MsgCaptchaVerifyFailed))
 				return
 			}
-			c.Next()
+			if acceptVerifiedCaptcha(c, token) {
+				c.Next()
+			}
 			return
 		case common.CaptchaTypeMTCaptcha:
 			ok, err := verifyMTCaptcha(common.MTCaptchaPrivateKey, token, c.ClientIP())
@@ -183,7 +267,9 @@ func TurnstileCheck() gin.HandlerFunc {
 				abortWithCaptchaError(c, i18n.T(c, i18n.MsgCaptchaVerifyFailed))
 				return
 			}
-			c.Next()
+			if acceptVerifiedCaptcha(c, token) {
+				c.Next()
+			}
 			return
 		default:
 			abortWithCaptchaError(c, i18n.T(c, i18n.MsgCaptchaProviderMismatch))
@@ -204,6 +290,8 @@ func TurnstileCheck() gin.HandlerFunc {
 			abortWithCaptchaError(c, i18n.T(c, i18n.MsgCaptchaVerifyFailed))
 			return
 		}
-		c.Next()
+		if acceptVerifiedCaptcha(c, token) {
+			c.Next()
+		}
 	}
 }

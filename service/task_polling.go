@@ -587,9 +587,6 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 			task.PrivateData.ResultURL = taskcommon.BuildProxyURL(task.TaskID)
 		} else if taskResult.Url != "" {
 			// Store the file server-side so the upstream expiry never reaches the client.
-			// When the user's server-side storage is full the store is skipped
-			// on purpose: the client imports the video into the browser's
-			// IndexedDB instead, so generation is never blocked by the quota.
 			storeCtx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 			videoModelName := strings.TrimSpace(task.Properties.OriginModelName)
 			if videoModelName == "" {
@@ -606,12 +603,22 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 			storedURL, storeErr := StoreVideoFromURLForModelWithProxy(storeCtx, task.UserId, task.GetUpstreamTaskID(), taskResult.Url, "video", videoModelName, storageProxy)
 			releaseStorageTunnel()
 			cancel()
-			if errors.Is(storeErr, ErrVideoStorageQuotaExceeded) {
-				logger.LogInfo(ctx, fmt.Sprintf("task %s: user over video storage quota, keeping upstream URL for IndexedDB import", task.TaskID))
-				task.PrivateData.ResultURL = taskResult.Url
-			} else if storeErr != nil {
-				common.SysError(fmt.Sprintf("task %s: failed to store video from %s: %s", task.TaskID, taskResult.Url, storeErr.Error()))
-				task.PrivateData.ResultURL = taskResult.Url
+			if storeErr != nil {
+				// A successful upstream task is not publishable until its media is
+				// owned by this server. Never expose the expiring provider URL as a
+				// successful result: it bypasses local FPS/quality/watermark rules.
+				if errors.Is(storeErr, ErrVideoStorageQuotaExceeded) {
+					task.FailReason = "Video storage quota is full; the generated video could not be stored on this server"
+				} else {
+					task.FailReason = "The generated video could not be stored on this server"
+				}
+				common.SysError(fmt.Sprintf("task %s: failed to store generated video: %s", task.TaskID, storeErr.Error()))
+				task.Status = model.TaskStatusFailure
+				task.Progress = taskcommon.ProgressComplete
+				task.FinishTime = now
+				shouldRefund = quota != 0
+				shouldSettle = false
+				markHeldTaskRefundPending(task)
 			} else {
 				task.PrivateData.ResultURL = storedURL
 			}
@@ -619,7 +626,7 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 			// No URL from adaptor - construct proxy URL using public task ID
 			task.PrivateData.ResultURL = taskcommon.BuildProxyURL(task.TaskID)
 		}
-		shouldSettle = true
+		shouldSettle = task.Status == model.TaskStatusSuccess
 	case model.TaskStatusFailure:
 		logger.LogJson(ctx, fmt.Sprintf("Task %s failed", taskId), task)
 		task.Status = model.TaskStatusFailure

@@ -9,6 +9,7 @@ export function SettingsUserSelect(props: {
   id?: string
   selected: number[]
   onChange: (users: number[]) => void
+  className?: string
 }) {
   const { t } = useTranslation()
   const [search, setSearch] = useState('')
@@ -36,6 +37,7 @@ export function SettingsUserSelect(props: {
       onChange={(values) => props.onChange(values.map(Number))}
       onSearchChange={setSearch}
       placeholder={t('Search and select users...')}
+      className={props.className}
       emptyText={
         users.isError ? t('Failed to load users') : t('No matching items')
       }

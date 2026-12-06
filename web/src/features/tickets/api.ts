@@ -77,10 +77,19 @@ export async function getUserTickets(params: {
 
 export async function createTicket(
   data: CreateTicketInput,
-  options?: { silent?: boolean }
+  options?: {
+    silent?: boolean
+    turnstile?: string
+    captcha_provider?: string
+  }
 ): Promise<ApiResponse<Ticket>> {
+  const headers = getClientTimezoneHeaders()
+  if (options?.turnstile) headers['X-Captcha-Token'] = options.turnstile
+  if (options?.captcha_provider) {
+    headers['X-Captcha-Provider'] = options.captcha_provider
+  }
   const res = await api.post<ApiResponse<Ticket>>('/api/ticket', data, {
-    headers: getClientTimezoneHeaders(),
+    headers,
     skipErrorHandler: options?.silent,
   })
   return res.data
@@ -90,10 +99,13 @@ export async function getTicketDetail(
   id: number,
   options?: { silent?: boolean }
 ): Promise<ApiResponse<TicketDetailResponse>> {
-  const res = await api.get<ApiResponse<TicketDetailResponse>>(`/api/ticket/${id}`, {
-    headers: getClientTimezoneHeaders(),
-    skipErrorHandler: options?.silent,
-  })
+  const res = await api.get<ApiResponse<TicketDetailResponse>>(
+    `/api/ticket/${id}`,
+    {
+      headers: getClientTimezoneHeaders(),
+      skipErrorHandler: options?.silent,
+    }
+  )
   return res.data
 }
 
@@ -182,16 +194,19 @@ export async function adminGetAllTickets(params: {
   priority?: string
   search?: string
 }): Promise<ApiResponse<TicketListResponse>> {
-  const res = await api.get<ApiResponse<TicketListResponse>>('/api/admin/ticket', {
-    params: {
-      page: params.page ?? 1,
-      page_size: params.pageSize ?? 20,
-      status: params.status,
-      category: params.category,
-      priority: params.priority,
-      search: params.search,
-    },
-  })
+  const res = await api.get<ApiResponse<TicketListResponse>>(
+    '/api/admin/ticket',
+    {
+      params: {
+        page: params.page ?? 1,
+        page_size: params.pageSize ?? 20,
+        status: params.status,
+        category: params.category,
+        priority: params.priority,
+        search: params.search,
+      },
+    }
+  )
   return res.data
 }
 
@@ -203,13 +218,19 @@ export async function adminUpdateTicket(
   return res.data
 }
 
-export async function adminDeleteTicket(id: number): Promise<ApiResponse<void>> {
+export async function adminDeleteTicket(
+  id: number
+): Promise<ApiResponse<void>> {
   const res = await api.delete<ApiResponse<void>>(`/api/admin/ticket/${id}`)
   return res.data
 }
 
-export async function adminPermanentDeleteTicket(id: number): Promise<ApiResponse<void>> {
-  const res = await api.delete<ApiResponse<void>>(`/api/admin/ticket/${id}/permanent`)
+export async function adminPermanentDeleteTicket(
+  id: number
+): Promise<ApiResponse<void>> {
+  const res = await api.delete<ApiResponse<void>>(
+    `/api/admin/ticket/${id}/permanent`
+  )
   return res.data
 }
 
@@ -298,7 +319,9 @@ export async function adminDeleteTicketTemplate(
 }
 
 export async function downloadTicketTranscript(id: number): Promise<void> {
-  const res = await api.get(`/api/ticket/${id}/transcript`, { responseType: 'blob' })
+  const res = await api.get(`/api/ticket/${id}/transcript`, {
+    responseType: 'blob',
+  })
   const blob = new Blob([res.data], { type: 'text/markdown;charset=utf-8' })
   const url = window.URL.createObjectURL(blob)
   const a = document.createElement('a')
@@ -324,9 +347,11 @@ export async function createGuestTicket(data: {
   turnstile?: string
   captcha_provider?: string
 }): Promise<ApiResponse<Ticket>> {
-  const params: Record<string, string> = {}
-  if (data.turnstile) params.turnstile = data.turnstile
-  if (data.captcha_provider) params.captcha_provider = data.captcha_provider
+  const headers = getClientTimezoneHeaders()
+  if (data.turnstile) headers['X-Captcha-Token'] = data.turnstile
+  if (data.captcha_provider) {
+    headers['X-Captcha-Provider'] = data.captcha_provider
+  }
   const res = await api.post<ApiResponse<Ticket>>(
     '/api/ticket/guest',
     {
@@ -334,8 +359,7 @@ export async function createGuestTicket(data: {
       content: data.content,
     },
     {
-      params,
-      headers: getClientTimezoneHeaders(),
+      headers,
       skipErrorHandler: true,
     }
   )
@@ -393,7 +417,9 @@ export async function uploadGuestTicketMedia(
   return res.data
 }
 
-export async function downloadGuestTicketTranscript(sessionKey: string): Promise<void> {
+export async function downloadGuestTicketTranscript(
+  sessionKey: string
+): Promise<void> {
   const res = await api.get(
     `/api/ticket/guest/${encodeURIComponent(sessionKey)}/transcript`,
     {

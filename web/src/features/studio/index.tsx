@@ -41,7 +41,6 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
-import { api } from '@/lib/api'
 
 import {
   AlertDialog,
@@ -77,18 +76,24 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import type { StudioItem, StudioMode } from './types'
+import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { getPlaygroundRuntimeConfig } from '@/features/playground/api'
 import {
   EMPTY_PLAYGROUND_RUNTIME_CONFIG,
   type MediaModelRuntime,
 } from '@/features/playground/types'
+import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
-import { Switch } from '@/components/ui/switch'
 
+import {
+  StudioDiscordGateDialog,
+  type StudioDiscordGateStatus,
+} from './components/studio-discord-gate-dialog'
 import { StudioGenerationError } from './components/studio-generation-error'
+import { StudioItemDetailsDialog } from './components/studio-item-details-dialog'
+import { VideoJsPlayer } from './components/video-js-player'
 import { useStudioGeneration } from './hooks/use-studio-generation'
 import {
   resolveEffectiveModelOptions,
@@ -96,13 +101,9 @@ import {
   type EffectiveModelOptions,
 } from './lib/model-constraints'
 import { getStudioVideo } from './lib/studio-indexeddb'
-import { StudioItemDetailsDialog } from './components/studio-item-details-dialog'
-import {
-  StudioDiscordGateDialog,
-  type StudioDiscordGateStatus,
-} from './components/studio-discord-gate-dialog'
-import { VideoJsPlayer } from './components/video-js-player'
+import { partitionStudioMediaFiles } from './lib/studio-media'
 import { STUDIO_ITEMS_PURGED_EVENT } from './lib/studio-sync'
+import type { StudioItem, StudioMode } from './types'
 
 /** Serves media through local cache proxy to avoid 12-hour upstream expiration. */
 function getPlayableMediaUrl(url?: string): string {
@@ -118,7 +119,10 @@ function getPlayableMediaUrl(url?: string): string {
  * storage is full, otherwise through the media proxy (or the raw same-origin
  * path). Callers must hydrate `localOnly` URLs separately with useLocalOnlyUrls.
  */
-function getPlayableItemUrl(item: StudioItem, localUrls: Record<string, string>): string {
+function getPlayableItemUrl(
+  item: StudioItem,
+  localUrls: Record<string, string>
+): string {
   if (item.localOnly) {
     return localUrls[item.id] ?? ''
   }
@@ -134,7 +138,9 @@ function useLocalOnlyUrls(
 
   useEffect(() => {
     let cancelled = false
-    const pending = items.filter((item) => item.localOnly && !(item.urls?.length) && !localUrls[item.id])
+    const pending = items.filter(
+      (item) => item.localOnly && !item.urls?.length && !localUrls[item.id]
+    )
     if (pending.length === 0) return
     void (async () => {
       for (const item of pending) {
@@ -250,7 +256,7 @@ function SettingsChips(props: {
     <div className='flex flex-wrap gap-1.5'>
       {entries.map(([key, value]) => (
         <span
-          className='rounded-md border border-border/60 bg-muted/50 px-2 py-0.5 text-[11px] font-mono text-muted-foreground'
+          className='border-border/60 bg-muted/50 text-muted-foreground rounded-md border px-2 py-0.5 font-mono text-[11px]'
           key={key}
         >
           {key}: {String(value)}
@@ -281,7 +287,9 @@ type AttachedMedia = {
 
 function formatBytes(value?: number): string {
   if (!Number.isFinite(value ?? NaN) || !value) return '0 MB'
-  if (value >= 1024 * 1024 * 1024) return `${(value / (1024 * 1024 * 1024)).toFixed(2)} GB`
+  if (value >= 1024 * 1024 * 1024) {
+    return `${(value / (1024 * 1024 * 1024)).toFixed(2)} GB`
+  }
   return `${(value / (1024 * 1024)).toFixed(1)} MB`
 }
 
@@ -291,13 +299,22 @@ interface VideoStorageQuotaProps {
 }
 
 /** Shows the per-user video storage quota and offers to free space by deleting the oldest videos. Compact single-row design. */
-function VideoStorageQuota({ onConfirmOldest, deleting }: VideoStorageQuotaProps) {
+function VideoStorageQuota({
+  onConfirmOldest,
+  deleting,
+}: VideoStorageQuotaProps) {
   const { t } = useTranslation()
   const { data } = useQuery({
     queryKey: ['media-storage'],
     queryFn: async () => {
-      const res = await api.get('/api/media/storage', { skipErrorHandler: true } as Record<string, unknown>)
-      return (res?.data?.data ?? null) as { used_bytes?: number; limit_bytes?: number; count?: number } | null
+      const res = await api.get('/api/media/storage', {
+        skipErrorHandler: true,
+      } as Record<string, unknown>)
+      return (res?.data?.data ?? null) as {
+        used_bytes?: number
+        limit_bytes?: number
+        count?: number
+      } | null
     },
     staleTime: 30_000,
   })
@@ -308,39 +325,56 @@ function VideoStorageQuota({ onConfirmOldest, deleting }: VideoStorageQuotaProps
   const percent = Math.round(ratio * 100)
 
   return (
-    <div className='border-b border-border/60 bg-muted/30 px-3 sm:px-4 py-1.5 flex items-center gap-2'>
-      <FolderIcon className='size-3 shrink-0 text-muted-foreground' />
+    <div className='border-border/60 bg-muted/30 flex items-center gap-2 border-b px-3 py-1.5 sm:px-4'>
+      <FolderIcon className='text-muted-foreground size-3 shrink-0' />
       <div className='min-w-0 flex-1'>
         <div className='flex items-center justify-between gap-2 text-[10px] leading-tight'>
           <span className='text-muted-foreground truncate'>
             {t('Video storage')}{' '}
-            <span className={over ? 'text-amber-600 dark:text-amber-400 font-medium' : 'text-foreground/80 font-medium'}>
+            <span
+              className={
+                over
+                  ? 'font-medium text-amber-600 dark:text-amber-400'
+                  : 'text-foreground/80 font-medium'
+              }
+            >
               {formatBytes(used)} / {formatBytes(limit)}
             </span>
           </span>
-          <span className='text-[9px] text-muted-foreground tabular-nums shrink-0'>{percent}%</span>
+          <span className='text-muted-foreground shrink-0 text-[9px] tabular-nums'>
+            {percent}%
+          </span>
         </div>
-        <div className='mt-0.5 h-1 w-full overflow-hidden rounded-full bg-muted'>
+        <div className='bg-muted mt-0.5 h-1 w-full overflow-hidden rounded-full'>
           <div
-            className={cn('h-full rounded-full transition-all', over ? 'bg-amber-500' : 'bg-primary')}
+            className={cn(
+              'h-full rounded-full transition-all',
+              over ? 'bg-amber-500' : 'bg-primary'
+            )}
             style={{ width: `${percent}%` }}
           />
         </div>
         {over && (
           <p className='mt-0.5 text-[9px] leading-tight text-amber-600 dark:text-amber-400'>
-            {t('Server storage is full - new videos will be kept only in this browser (IndexedDB). Existing videos are not affected.')}
+            {t(
+              'Server storage is full - new videos will be kept only in this browser (IndexedDB). Existing videos are not affected.'
+            )}
           </p>
         )}
       </div>
       <button
         type='button'
-        className='shrink-0 inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[9px] font-medium text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors disabled:opacity-40 disabled:pointer-events-none'
+        className='text-muted-foreground hover:text-destructive hover:bg-destructive/10 inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-[9px] font-medium transition-colors disabled:pointer-events-none disabled:opacity-40'
         disabled={deleting || used <= 0}
         onClick={onConfirmOldest}
         title={t('Delete the oldest videos to free up space')}
       >
-        {deleting ? <Loader2Icon className='size-3 animate-spin' /> : <Trash2Icon className='size-3' />}
-        <span className='hidden xs:inline sm:inline'>{t('Delete oldest')}</span>
+        {deleting ? (
+          <Loader2Icon className='size-3 animate-spin' />
+        ) : (
+          <Trash2Icon className='size-3' />
+        )}
+        <span className='xs:inline hidden sm:inline'>{t('Delete oldest')}</span>
       </button>
     </div>
   )
@@ -365,7 +399,9 @@ export function Studio() {
   const [isDragging, setIsDragging] = useState(false)
   const [attachedMedia, setAttachedMedia] = useState<AttachedMedia | null>(null)
   const [popoverOpen, setPopoverOpen] = useState(false)
-  const [deleteConfirmItemId, setDeleteConfirmItemId] = useState<string | null>(null)
+  const [deleteConfirmItemId, setDeleteConfirmItemId] = useState<string | null>(
+    null
+  )
   const [detailsItemId, setDetailsItemId] = useState<string | null>(null)
   const queryClient = useQueryClient()
   const [confirmOldestOpen, setConfirmOldestOpen] = useState(false)
@@ -384,12 +420,22 @@ export function Studio() {
       await queryClient.invalidateQueries({ queryKey: ['media-storage'] })
       if (deletedUrls.length > 0) {
         window.dispatchEvent(
-          new CustomEvent(STUDIO_ITEMS_PURGED_EVENT, { detail: { urls: deletedUrls } })
+          new CustomEvent(STUDIO_ITEMS_PURGED_EVENT, {
+            detail: { urls: deletedUrls },
+          })
         )
       }
-      toast.success(t('Freed {{freed}} of storage by deleting oldest videos.', { freed: formatBytes(freed) }))
+      toast.success(
+        t('Freed {{freed}} of storage by deleting oldest videos.', {
+          freed: formatBytes(freed),
+        })
+      )
     } catch (err) {
-      const response = (err as { response?: { status?: number; data?: Record<string, unknown> } })?.response
+      const response = (
+        err as {
+          response?: { status?: number; data?: Record<string, unknown> }
+        }
+      )?.response
       if (
         response?.status === 409 &&
         response.data?.code === 'would_delete_all_stored'
@@ -408,7 +454,9 @@ export function Studio() {
   }
 
   // Track active stage item during this session (stored in localStorage so returning to tab keeps finished item on stage)
-  const [activeSessionItemId, setActiveSessionItemIdState] = useState<string | null>(() => {
+  const [activeSessionItemId, setActiveSessionItemIdState] = useState<
+    string | null
+  >(() => {
     try {
       return localStorage.getItem('studio_active_item_id') || null
     } catch {
@@ -430,7 +478,9 @@ export function Studio() {
   const [historyTab, setHistoryTab] = useState<'all' | StudioMode>('all')
   // Items whose media URL failed to load (e.g. an expired upstream link).
   // Broken videos render an explicit state instead of an endless 0:00 player.
-  const [brokenMediaIds, setBrokenMediaIds] = useState<ReadonlySet<string>>(new Set())
+  const [brokenMediaIds, setBrokenMediaIds] = useState<ReadonlySet<string>>(
+    new Set()
+  )
   const markMediaBroken = (id: string) =>
     setBrokenMediaIds((prev) => {
       if (prev.has(id)) return prev
@@ -459,7 +509,8 @@ export function Studio() {
   const [endFrame, setEndFrame] = useState('')
   const [showAdvancedOptions, setShowAdvancedOptions] = useState(false)
   const [optimizerPickerOpen, setOptimizerPickerOpen] = useState(false)
-  const [discordGateStatus, setDiscordGateStatus] = useState<StudioDiscordGateStatus | null>(null)
+  const [discordGateStatus, setDiscordGateStatus] =
+    useState<StudioDiscordGateStatus | null>(null)
   const [discordGateOpen, setDiscordGateOpen] = useState(false)
   const prevDiscordSatisfiedRef = useRef<boolean | null>(null)
   const [optimizerModel, setOptimizerModel] = useState<string>(() => {
@@ -485,7 +536,12 @@ export function Studio() {
       .filter(Boolean)
     if (fromList.length > 0) return fromList
     const single = runtime.studio?.prompt_optimizer_model?.trim()
-    return single ? single.split(',').map((value) => value.trim()).filter(Boolean) : []
+    return single
+      ? single
+          .split(',')
+          .map((value) => value.trim())
+          .filter(Boolean)
+      : []
   }, [runtime.studio])
 
   // Keep the stored selection valid against the configured list.
@@ -547,7 +603,8 @@ export function Studio() {
   }, [mode, selectedVideoModel, selectedImageModel])
 
   const currentModelName = currentModelRuntime?.model || ''
-  const currentModelDisplayName = currentModelRuntime?.display_name || currentModelName || t('Select Model')
+  const currentModelDisplayName =
+    currentModelRuntime?.display_name || currentModelName || t('Select Model')
 
   useEffect(() => {
     if (selectedImageModel && selectedImageModel.model !== imageModel) {
@@ -570,7 +627,9 @@ export function Studio() {
     appliedVideoModelRef.current = model
     setVideoModel(model)
     setVideoDuration(
-      selectedVideoModel.default_duration ? String(selectedVideoModel.default_duration) : ''
+      selectedVideoModel.default_duration
+        ? String(selectedVideoModel.default_duration)
+        : ''
     )
     setVideoRatio('')
     setVideoQuality('')
@@ -624,7 +683,9 @@ export function Studio() {
       0
   )
   const ratio =
-    videoRatio || selectedVideoModel?.default_ratio || runtime.video.default_ratio
+    videoRatio ||
+    selectedVideoModel?.default_ratio ||
+    runtime.video.default_ratio
   const videoQualityValue =
     videoQuality ||
     selectedVideoModel?.default_quality ||
@@ -649,12 +710,16 @@ export function Studio() {
       resolveEffectiveModelOptions(
         selectedImageModel ?? {},
         undefined,
-        imageQuality || selectedImageModel?.default_quality || runtime.image.default_quality || undefined,
+        imageQuality ||
+          selectedImageModel?.default_quality ||
+          runtime.image.default_quality ||
+          undefined,
         undefined
       ),
     [selectedImageModel, imageQuality, runtime.image.default_quality]
   )
-  const activeEffective = mode === 'video' ? effectiveVideoOptions : effectiveImageOptions
+  const activeEffective =
+    mode === 'video' ? effectiveVideoOptions : effectiveImageOptions
   const offeredDurations = effectiveVideoOptions.durations.length
     ? effectiveVideoOptions.durations
     : videoDurations
@@ -689,15 +754,21 @@ export function Studio() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [effectiveVideoOptions.durations])
   useEffect(() => {
-    if (videoQualityValue && effectiveVideoOptions.qualities.length > 0 &&
-        !effectiveVideoOptions.qualities.includes(videoQualityValue)) {
+    if (
+      videoQualityValue &&
+      effectiveVideoOptions.qualities.length > 0 &&
+      !effectiveVideoOptions.qualities.includes(videoQualityValue)
+    ) {
       setVideoQuality(effectiveVideoOptions.qualities[0])
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [effectiveVideoOptions.qualities])
   useEffect(() => {
-    if (ratio && effectiveVideoOptions.ratios.length > 0 &&
-        !effectiveVideoOptions.ratios.includes(ratio)) {
+    if (
+      ratio &&
+      effectiveVideoOptions.ratios.length > 0 &&
+      !effectiveVideoOptions.ratios.includes(ratio)
+    ) {
       setVideoRatio(effectiveVideoOptions.ratios[0])
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -709,7 +780,9 @@ export function Studio() {
     if (referenceImages.length > referenceCap) {
       setReferenceImages((prev) => prev.slice(0, referenceCap))
       toast.info(
-        t('Reference images are not available at these settings for this model.')
+        t(
+          'Reference images are not available at these settings for this model.'
+        )
       )
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -768,7 +841,8 @@ export function Studio() {
 
     // If item is completed, check if it was seen before this reload
     try {
-      const seen = sessionStorage.getItem('studio_seen_completed_' + item.id) === '1'
+      const seen =
+        sessionStorage.getItem('studio_seen_completed_' + item.id) === '1'
       if (seen) {
         // Page was reloaded after item was already viewed: archive to popup!
         setActiveSessionItemId(null)
@@ -794,7 +868,10 @@ export function Studio() {
 
   // Track viewing completed item so subsequent reloads archive it
   useEffect(() => {
-    if (activeItem && (activeItem.status === 'ready' || activeItem.status === 'error')) {
+    if (
+      activeItem &&
+      (activeItem.status === 'ready' || activeItem.status === 'error')
+    ) {
       try {
         sessionStorage.setItem('studio_seen_completed_' + activeItem.id, '1')
       } catch {}
@@ -814,7 +891,12 @@ export function Studio() {
 
   // Safety timeout for localOnly media: if blob loading hangs longer than 4s, mark it broken to show retry
   useEffect(() => {
-    if (!activeItem || !activeItem.localOnly || singleVideoUrl || brokenMediaIds.has(activeItem.id)) {
+    if (
+      !activeItem ||
+      !activeItem.localOnly ||
+      singleVideoUrl ||
+      brokenMediaIds.has(activeItem.id)
+    ) {
       return
     }
     const timer = setTimeout(() => {
@@ -823,24 +905,25 @@ export function Studio() {
     return () => clearTimeout(timer)
   }, [activeItem, singleVideoUrl, brokenMediaIds])
 
-  const fetchDiscordGateStatus = useCallback(async (): Promise<StudioDiscordGateStatus | null> => {
-    try {
-      const res = await api.get<{
-        success: boolean
-        data?: StudioDiscordGateStatus
-      }>('/api/user/studio/discord-gate/status', {
-        skipErrorHandler: true,
-        skipBusinessError: true,
-      } as Record<string, unknown>)
-      if (res.data?.success && res.data.data) {
-        setDiscordGateStatus(res.data.data)
-        return res.data.data
+  const fetchDiscordGateStatus =
+    useCallback(async (): Promise<StudioDiscordGateStatus | null> => {
+      try {
+        const res = await api.get<{
+          success: boolean
+          data?: StudioDiscordGateStatus
+        }>('/api/user/studio/discord-gate/status', {
+          skipErrorHandler: true,
+          skipBusinessError: true,
+        } as Record<string, unknown>)
+        if (res.data?.success && res.data.data) {
+          setDiscordGateStatus(res.data.data)
+          return res.data.data
+        }
+      } catch {
+        // ignore transient network errors during background 1s polling
       }
-    } catch {
-      // ignore transient network errors during background 1s polling
-    }
-    return null
-  }, [])
+      return null
+    }, [])
 
   // Fetch initial Discord gate config on Studio mount
   useEffect(() => {
@@ -848,7 +931,10 @@ export function Studio() {
   }, [fetchDiscordGateStatus])
 
   const isModelInDiscordGate = useCallback(
-    (modelId: string, statusObj: StudioDiscordGateStatus | null = discordGateStatus): boolean => {
+    (
+      modelId: string,
+      statusObj: StudioDiscordGateStatus | null = discordGateStatus
+    ): boolean => {
       if (!statusObj?.active) return false
       const target = modelId.trim().toLowerCase()
       if (!target) return false
@@ -880,9 +966,15 @@ export function Studio() {
       prevDiscordSatisfiedRef.current = null
       return
     }
-    const satisfied = Boolean(discordGateStatus?.discord_linked && discordGateStatus?.in_server)
+    const satisfied = Boolean(
+      discordGateStatus?.discord_linked && discordGateStatus?.in_server
+    )
     if (satisfied && prevDiscordSatisfiedRef.current === false) {
-      toast.success(t('Discord server membership verified! You can now generate with this model.'))
+      toast.success(
+        t(
+          'Discord server membership verified! You can now generate with this model.'
+        )
+      )
     }
     if (satisfied && discordGateOpen) {
       setDiscordGateOpen(false)
@@ -907,11 +999,15 @@ export function Studio() {
     [discordGateStatus, fetchDiscordGateStatus, isModelInDiscordGate]
   )
 
-  const editModeOnly = mode === 'video' && selectedVideoModel?.edit_mode === 'only'
+  const editModeOnly =
+    mode === 'video' && selectedVideoModel?.edit_mode === 'only'
   const editReady = !editModeOnly || attachedMedia?.type === 'video'
   const audioRenderAvailable = Boolean(selectedVideoModel?.audio)
   const canGenerate =
-    prompt.trim().length > 0 && !hasActivePending && Boolean(currentModelName) && editReady
+    prompt.trim().length > 0 &&
+    !hasActivePending &&
+    Boolean(currentModelName) &&
+    editReady
 
   const handleGenerate = async () => {
     if (!canGenerate || hasActivePending) return
@@ -949,7 +1045,9 @@ export function Studio() {
           count: imageCount,
           referenceImages: imageRefs,
           referenceCap,
-          metadata: optimizerModel ? { optimizer_model: optimizerModel } : undefined,
+          metadata: optimizerModel
+            ? { optimizer_model: optimizerModel }
+            : undefined,
         },
         (id) => setActiveSessionItemId(id)
       )
@@ -998,7 +1096,9 @@ export function Studio() {
     new Promise<string>((resolve, reject) => {
       const reader = new FileReader()
       reader.onload = () =>
-        typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('read failed'))
+        typeof reader.result === 'string'
+          ? resolve(reader.result)
+          : reject(new Error('read failed'))
       reader.onerror = () => reject(reader.error ?? new Error('read failed'))
       reader.readAsDataURL(file)
     })
@@ -1020,7 +1120,10 @@ export function Studio() {
       audio: audioReferences,
       video: videoReferences,
     } as const
-    const setterByKind: Record<'image' | 'audio' | 'video', React.Dispatch<React.SetStateAction<string[]>>> = {
+    const setterByKind: Record<
+      'image' | 'audio' | 'video',
+      React.Dispatch<React.SetStateAction<string[]>>
+    > = {
       image: setReferenceImages,
       audio: setAudioReferences,
       video: setVideoReferences,
@@ -1029,7 +1132,9 @@ export function Studio() {
     const current = currentByKind[kind]
     const setter = setterByKind[kind]
     const MAX_REFERENCE_FILE_BYTES = 8 << 20
-    const rejectedForSize = [...files].filter((file) => file.size > MAX_REFERENCE_FILE_BYTES).length
+    const rejectedForSize = [...files].filter(
+      (file) => file.size > MAX_REFERENCE_FILE_BYTES
+    ).length
     if (rejectedForSize > 0) {
       toast.error(
         t('Reference files must be under 8 MB each ({{count}} skipped).', {
@@ -1042,7 +1147,9 @@ export function Studio() {
     )
     if (cap <= 0) {
       const message = {
-        image: t('This model does not accept reference images at these settings.'),
+        image: t(
+          'This model does not accept reference images at these settings.'
+        ),
         audio: t('This model does not accept audio references.'),
         video: t('This model does not accept video references.'),
       }[kind]
@@ -1053,7 +1160,10 @@ export function Studio() {
     const accepted = filesWithinLimit.slice(0, room)
     if (accepted.length === 0) {
       toast.info(
-        t('The model accepts at most {{max}} reference file(s) at these settings.', { max: cap })
+        t(
+          'The model accepts at most {{max}} reference file(s) at these settings.',
+          { max: cap }
+        )
       )
       return
     }
@@ -1066,40 +1176,46 @@ export function Studio() {
     }
     if (filesWithinLimit.length > accepted.length) {
       toast.info(
-        t('The model accepts at most {{max}} reference file(s) at these settings.', { max: cap })
+        t(
+          'The model accepts at most {{max}} reference file(s) at these settings.',
+          { max: cap }
+        )
       )
     }
   }
 
-  // The '+' button of the composer covers every reference role:
-  //  - exactly one image/video picked -> the single attachment (frame source / edit source)
-  //  - everything else (audio or multiple files) -> the modality reference lists
-  //    attached to the generation as reference_images / reference_audio_count / reference_video_count
-  const handleMediaPick = (files: FileList | null) => {
+  const handleMediaPick = async (files: FileList | null) => {
     if (!files || files.length === 0) return
-    const list = [...files]
-    const images = list.filter((f) => f.type.startsWith('image/'))
-    const videos = list.filter((f) => f.type.startsWith('video/'))
-    const audios = list.filter((f) => f.type.startsWith('audio/'))
-    if (list.length === 1 && (images.length === 1 || videos.length === 1)) {
-      // Single attachment keeps the legacy frame/edit-source behavior.
-      const file = list[0]
-      const reader = new FileReader()
-      reader.onload = () => {
-        if (typeof reader.result === 'string') {
-          setAttachedMedia({
-            url: reader.result,
-            name: file.name,
-            type: images.length === 1 ? 'image' : 'video',
+    const picked = partitionStudioMediaFiles([...files], Boolean(attachedMedia))
+    if (picked.source) {
+      if (picked.source.size > 8 << 20) {
+        toast.error(
+          t('Reference files must be under 8 MB each ({{count}} skipped).', {
+            count: 1,
           })
+        )
+      } else {
+        try {
+          const url = await readFileAsDataURL(picked.source)
+          setAttachedMedia({
+            url,
+            name: picked.source.name,
+            type: picked.sourceType ?? 'video',
+          })
+        } catch {
+          toast.error(t('Failed to read one of the files.'))
         }
       }
-      reader.readAsDataURL(file)
-      return
     }
-    if (images.length > 0) void handleReferenceFiles(images, 'image')
-    if (audios.length > 0) void handleReferenceFiles(audios, 'audio')
-    if (videos.length > 0) void handleReferenceFiles(videos, 'video')
+    if (picked.images.length > 0) {
+      await handleReferenceFiles(picked.images, 'image')
+    }
+    if (picked.audios.length > 0) {
+      await handleReferenceFiles(picked.audios, 'audio')
+    }
+    if (picked.videos.length > 0) {
+      await handleReferenceFiles(picked.videos, 'video')
+    }
   }
 
   // Paste files (Ctrl+V / Cmd+V) straight into the composer textarea -
@@ -1143,11 +1259,9 @@ export function Studio() {
 
   if (runtimeData && !runtime.studio.enabled) {
     return (
-      <div className='flex h-full flex-col items-center justify-center gap-2 p-8 text-center text-muted-foreground'>
+      <div className='text-muted-foreground flex h-full flex-col items-center justify-center gap-2 p-8 text-center'>
         <SparklesIcon className='size-8' />
-        <p className='text-sm'>
-          {t('Studio is disabled by administrator.')}
-        </p>
+        <p className='text-sm'>{t('Studio is disabled by administrator.')}</p>
       </div>
     )
   }
@@ -1157,32 +1271,30 @@ export function Studio() {
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
-      className='relative flex h-full min-h-0 w-full flex-col overflow-y-auto overscroll-contain bg-background text-foreground'
+      className='bg-background text-foreground relative flex h-full min-h-0 w-full flex-col overflow-y-auto overscroll-contain'
     >
       {/* File Drop Overlay */}
       {isDragging && (
-        <div className='absolute inset-0 z-50 flex items-center justify-center bg-background/85 backdrop-blur-sm border-2 border-dashed border-primary/50 m-4 rounded-3xl pointer-events-none'>
-          <p className='text-sm font-medium'>
-            {t('Drop media file here')}
-          </p>
+        <div className='bg-background/85 border-primary/50 pointer-events-none absolute inset-0 z-50 m-4 flex items-center justify-center rounded-3xl border-2 border-dashed backdrop-blur-sm'>
+          <p className='text-sm font-medium'>{t('Drop media file here')}</p>
         </div>
       )}
 
       {/* Main Canvas Area */}
       <div className='mx-auto flex w-full max-w-4xl flex-1 flex-col justify-between p-4 md:p-8'>
         {/* Stage Area */}
-        <div className='flex flex-1 flex-col justify-start sm:justify-center py-4 pb-28 sm:pb-36'>
+        <div className='flex flex-1 flex-col justify-start py-4 pb-28 sm:justify-center sm:pb-36'>
           {activeItem ? (
             <div className='space-y-6'>
               {/* Active / Latest Generation Display Card */}
-              <div className='relative isolate z-0 mx-auto w-full max-w-2xl overflow-hidden rounded-2xl border border-border/80 bg-card shadow-sm'>
+              <div className='border-border/80 bg-card relative isolate z-0 mx-auto w-full max-w-2xl overflow-hidden rounded-2xl border shadow-sm'>
                 {/* Top action buttons: Previous Generations & Dismiss/Clear */}
                 <div className='absolute end-3 top-3 z-10 flex items-center gap-1.5'>
                   <Button
                     size='sm'
                     variant='ghost'
                     onClick={() => setHistoryOpen(true)}
-                    className='h-7 px-2.5 text-xs text-muted-foreground hover:text-foreground bg-background/80 backdrop-blur-sm border border-border/50 hover:bg-background rounded-lg gap-1.5 shadow-xs'
+                    className='text-muted-foreground hover:text-foreground bg-background/80 border-border/50 hover:bg-background h-7 gap-1.5 rounded-lg border px-2.5 text-xs shadow-xs backdrop-blur-sm'
                     title={t('History')}
                   >
                     <HistoryIcon className='size-3.5' />
@@ -1203,7 +1315,9 @@ export function Studio() {
                         ? 'text-destructive hover:text-destructive bg-destructive/10 hover:bg-destructive/20 border-destructive/30 font-medium'
                         : 'text-muted-foreground hover:text-foreground bg-background/80 hover:bg-background'
                     )}
-                    title={activeItem.status === 'pending' ? t('Stop') : t('Hide')}
+                    title={
+                      activeItem.status === 'pending' ? t('Stop') : t('Hide')
+                    }
                   >
                     {activeItem.status === 'pending' ? (
                       <>
@@ -1219,42 +1333,48 @@ export function Studio() {
                   </Button>
                 </div>
 
-                <div className='relative flex min-h-[220px] max-h-[380px] items-center justify-center overflow-hidden bg-muted/20'>
+                <div className='bg-muted/20 relative flex max-h-[380px] min-h-[220px] items-center justify-center overflow-hidden'>
                   {activeItem.status === 'pending' && (
                     <div className='flex flex-col items-center justify-center gap-3 p-6 text-center'>
-                      <Loader2Icon className='size-7 animate-spin text-muted-foreground' />
+                      <Loader2Icon className='text-muted-foreground size-7 animate-spin' />
                       <div className='space-y-1'>
                         <p className='text-sm font-medium'>
                           {activeItem.mode === 'video'
                             ? t('Generating video...')
                             : t('Generating image...')}
                         </p>
-                        <p className='line-clamp-2 max-w-sm text-xs text-muted-foreground'>
+                        <p className='text-muted-foreground line-clamp-2 max-w-sm text-xs'>
                           &ldquo;{activeItem.prompt}&rdquo;
                         </p>
                       </div>
-                      {activeItem.mode === 'video' && activeItem.queuePosition !== undefined && (
-                        <div className='inline-flex flex-col items-center gap-1 rounded-full border border-border/60 bg-background/85 px-4 py-1.5 text-[11px] font-medium text-muted-foreground shadow-sm backdrop-blur'>
-                          <span className='inline-flex items-center gap-2'>
-                            <Loader2Icon className='size-3 animate-spin' />
-                            {t('In queue - you are in line')}
-                          </span>
-                          <span className='text-[10px] text-muted-foreground/80'>
-                            {activeItem.queuePosition <= 1
-                              ? t('In queue - you are next')
-                              : t('In queue - you are #{{position}} in line', {
-                                  position: activeItem.queuePosition,
-                                })}
-                          </span>
-                        </div>
-                      )}
+                      {activeItem.mode === 'video' &&
+                        activeItem.queuePosition !== undefined && (
+                          <div className='border-border/60 bg-background/85 text-muted-foreground inline-flex flex-col items-center gap-1 rounded-full border px-4 py-1.5 text-[11px] font-medium shadow-sm backdrop-blur'>
+                            <span className='inline-flex items-center gap-2'>
+                              <Loader2Icon className='size-3 animate-spin' />
+                              {t('In queue - you are in line')}
+                            </span>
+                            <span className='text-muted-foreground/80 text-[10px]'>
+                              {activeItem.queuePosition <= 1
+                                ? t('In queue - you are next')
+                                : t(
+                                    'In queue - you are #{{position}} in line',
+                                    {
+                                      position: activeItem.queuePosition,
+                                    }
+                                  )}
+                            </span>
+                          </div>
+                        )}
                       {activeItem.mode === 'video' && (
-                        <div className='w-full max-w-xs flex items-center gap-3'>
+                        <div className='flex w-full max-w-xs items-center gap-3'>
                           <Progress
-                            value={progressPercentOf(activeItem.progress ?? '') ?? 0}
+                            value={
+                              progressPercentOf(activeItem.progress ?? '') ?? 0
+                            }
                             className='h-1.5 flex-1'
                           />
-                          <span className='font-mono text-xs text-muted-foreground shrink-0 min-w-[36px] text-right'>
+                          <span className='text-muted-foreground min-w-[36px] shrink-0 text-right font-mono text-xs'>
                             {activeItem.progress || '0%'}
                           </span>
                         </div>
@@ -1264,7 +1384,7 @@ export function Studio() {
 
                   {activeItem.status === 'error' && (
                     <div className='flex w-full flex-col items-center justify-center gap-3 p-6'>
-                      <span className='flex size-8 items-center justify-center rounded-full bg-destructive/10 text-xs font-bold text-destructive'>
+                      <span className='bg-destructive/10 text-destructive flex size-8 items-center justify-center rounded-full text-xs font-bold'>
                         !
                       </span>
                       <p className='text-destructive max-w-md text-center text-xs font-medium'>
@@ -1274,7 +1394,7 @@ export function Studio() {
                   )}
 
                   {activeItem.status === 'ready' && (
-                    <div className='relative w-full p-2 flex flex-col items-center justify-center gap-2'>
+                    <div className='relative flex w-full flex-col items-center justify-center gap-2 p-2'>
                       {activeItem.mode === 'video' ? (
                         (() => {
                           if (activeItem.localOnly && !singleVideoUrl) {
@@ -1282,20 +1402,24 @@ export function Studio() {
                             // brief local read.
                             return (
                               <div className='flex flex-col items-center justify-center gap-3 p-10 text-center'>
-                                <Loader2Icon className='size-9 animate-spin text-muted-foreground' />
-                                <p className='text-sm font-medium'>{t('Loading local video…')}</p>
+                                <Loader2Icon className='text-muted-foreground size-9 animate-spin' />
+                                <p className='text-sm font-medium'>
+                                  {t('Loading local video…')}
+                                </p>
                               </div>
                             )
                           }
                           if (brokenMediaIds.has(activeItem.id)) {
                             return (
                               <div className='flex flex-col items-center justify-center gap-3 p-10 text-center'>
-                                <VideoIcon className='size-10 text-muted-foreground/40' />
-                                <p className='text-sm font-medium text-muted-foreground'>
+                                <VideoIcon className='text-muted-foreground/40 size-10' />
+                                <p className='text-muted-foreground text-sm font-medium'>
                                   {t('The video could not be loaded.')}
                                 </p>
-                                <p className='max-w-xs text-[11px] text-muted-foreground/70'>
-                                  {t('The upstream link may have expired, or the file could not be stored on the server. Regenerate to create a fresh copy.')}
+                                <p className='text-muted-foreground/70 max-w-xs text-[11px]'>
+                                  {t(
+                                    'The upstream link may have expired, or the file could not be stored on the server. Regenerate to create a fresh copy.'
+                                  )}
                                 </p>
                                 <button
                                   type='button'
@@ -1306,7 +1430,7 @@ export function Studio() {
                                       return next
                                     })
                                   }
-                                  className='h-8 rounded-lg border bg-background px-4 text-xs font-medium text-foreground transition hover:bg-muted'
+                                  className='bg-background text-foreground hover:bg-muted h-8 rounded-lg border px-4 text-xs font-medium transition'
                                 >
                                   {t('Retry')}
                                 </button>
@@ -1318,13 +1442,20 @@ export function Studio() {
                               key={singleVideoUrl}
                               autoPlay
                               loop={false}
-                              className='max-h-[380px] w-full object-contain bg-black rounded-lg'
-                              src={getPlayableItemUrl(activeItem, localOnlyUrls) || singleVideoUrl}
-                              qualityLabel={activeItem.settings?.quality != null ? String(activeItem.settings.quality) : undefined}
+                              className='max-h-[380px] w-full rounded-lg bg-black object-contain'
+                              src={
+                                getPlayableItemUrl(activeItem, localOnlyUrls) ||
+                                singleVideoUrl
+                              }
+                              qualityLabel={
+                                activeItem.settings?.quality != null
+                                  ? String(activeItem.settings.quality)
+                                  : undefined
+                              }
                               onError={() => markMediaBroken(activeItem.id)}
                             />
                           ) : (
-                            <p className='max-w-sm py-8 text-center text-sm font-medium text-muted-foreground'>
+                            <p className='text-muted-foreground max-w-sm py-8 text-center text-sm font-medium'>
                               {t('The video could not be loaded.')}
                             </p>
                           )
@@ -1332,7 +1463,7 @@ export function Studio() {
                       ) : (
                         <img
                           alt={activeItem.prompt}
-                          className='max-h-[380px] w-full object-contain rounded-lg'
+                          className='max-h-[380px] w-full rounded-lg object-contain'
                           src={getPlayableItemUrl(activeItem, localOnlyUrls)}
                         />
                       )}
@@ -1341,24 +1472,29 @@ export function Studio() {
                 </div>
 
                 {/* Metadata & Download Bar */}
-                <div className='flex flex-wrap items-center justify-between gap-3 border-t border-border/60 bg-card p-3.5'>
+                <div className='border-border/60 bg-card flex flex-wrap items-center justify-between gap-3 border-t p-3.5'>
                   <div className='min-w-0 flex-1 space-y-1.5'>
-                    <p className='truncate text-xs font-medium leading-relaxed'>
+                    <p className='truncate text-xs leading-relaxed font-medium'>
                       {activeItem.prompt}
                     </p>
                     <SettingsChips settings={activeItem.settings} />
                   </div>
-                  {(activeItem.status === 'ready' || (activeItem.status === 'error' && activeItem.urls.length > 0)) && (
+                  {(activeItem.status === 'ready' ||
+                    (activeItem.status === 'error' &&
+                      activeItem.urls.length > 0)) && (
                     <div className='flex items-center gap-1.5'>
                       {(() => {
-                        const stagePlayable = getPlayableItemUrl(activeItem, localOnlyUrls)
+                        const stagePlayable = getPlayableItemUrl(
+                          activeItem,
+                          localOnlyUrls
+                        )
                         return (
                           <a
                             href={stagePlayable || undefined}
                             download
                             rel='noreferrer'
                             target='_blank'
-                            className='inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border bg-background hover:bg-muted text-xs font-medium text-foreground transition shadow-xs aria-disabled:pointer-events-none aria-disabled:opacity-50'
+                            className='bg-background hover:bg-muted text-foreground inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium shadow-xs transition aria-disabled:pointer-events-none aria-disabled:opacity-50'
                             aria-disabled={!stagePlayable}
                           >
                             <DownloadIcon className='size-3.5' />
@@ -1375,7 +1511,7 @@ export function Studio() {
             /* Google Flow Empty State: Pixel Flower + Subtitle + Önceki Üretimler Button */
             <div className='my-auto flex flex-col items-center justify-center gap-4 py-12 text-center select-none'>
               <PixelFlowerIcon className='size-20 transition-transform duration-300 hover:scale-105' />
-              <h1 className='text-xl sm:text-2xl font-normal tracking-tight text-foreground/90 max-w-lg'>
+              <h1 className='text-foreground/90 max-w-lg text-xl font-normal tracking-tight sm:text-2xl'>
                 {t('Start creating or drop media files')}
               </h1>
               {items.length > 0 && (
@@ -1383,11 +1519,11 @@ export function Studio() {
                   variant='outline'
                   size='sm'
                   onClick={() => setHistoryOpen(true)}
-                  className='mt-2 inline-flex items-center gap-1.5 rounded-full border border-border/70 bg-card hover:bg-muted text-xs font-medium px-4 py-1.5 h-8 text-muted-foreground hover:text-foreground shadow-xs transition'
+                  className='border-border/70 bg-card hover:bg-muted text-muted-foreground hover:text-foreground mt-2 inline-flex h-8 items-center gap-1.5 rounded-full border px-4 py-1.5 text-xs font-medium shadow-xs transition'
                 >
                   <HistoryIcon className='size-3.5' />
                   <span>{t('Previous Generations')}</span>
-                  <span className='rounded-full bg-muted px-1.5 py-0.2 text-[10px] font-mono text-foreground'>
+                  <span className='bg-muted py-0.2 text-foreground rounded-full px-1.5 font-mono text-[10px]'>
                     {items.length}
                   </span>
                 </Button>
@@ -1403,9 +1539,9 @@ export function Studio() {
             audioReferences.length > 0 ||
             videoReferences.length > 0 ||
             attachedMedia) && (
-            <div className='mb-2 flex max-w-full items-center gap-2 overflow-x-auto rounded-xl border border-border/60 bg-card/90 p-1.5 backdrop-blur-md w-fit'>
+            <div className='border-border/60 bg-card/90 mb-2 flex w-fit max-w-full items-center gap-2 overflow-x-auto rounded-xl border p-1.5 backdrop-blur-md'>
               {attachedMedia && (
-                <div className='flex shrink-0 items-center gap-2 rounded-lg border border-border/60 bg-background/60 py-1 pe-2 ps-1.5'>
+                <div className='border-border/60 bg-background/60 flex shrink-0 items-center gap-2 rounded-lg border py-1 ps-1.5 pe-2'>
                   {(() => {
                     if (attachedMedia.type === 'image') {
                       return (
@@ -1418,18 +1554,18 @@ export function Studio() {
                     }
                     if (attachedMedia.type === 'audio') {
                       return (
-                        <div className='flex size-7 items-center justify-center rounded-md bg-muted'>
-                          <FileAudioIcon className='size-4 text-foreground' />
+                        <div className='bg-muted flex size-7 items-center justify-center rounded-md'>
+                          <FileAudioIcon className='text-foreground size-4' />
                         </div>
                       )
                     }
                     return (
-                      <div className='flex size-7 items-center justify-center rounded-md bg-muted'>
-                        <VideoIcon className='size-4 text-foreground' />
+                      <div className='bg-muted flex size-7 items-center justify-center rounded-md'>
+                        <VideoIcon className='text-foreground size-4' />
                       </div>
                     )
                   })()}
-                  <span className='max-w-[140px] truncate text-xs font-medium text-foreground'>
+                  <span className='text-foreground max-w-[140px] truncate text-xs font-medium'>
                     {attachedMedia.name
                       ? attachedMedia.name
                       : (() => {
@@ -1447,7 +1583,7 @@ export function Studio() {
                     type='button'
                     aria-label={t('Remove reference')}
                     onClick={() => setAttachedMedia(null)}
-                    className='text-muted-foreground transition hover:text-foreground'
+                    className='text-muted-foreground hover:text-foreground transition'
                   >
                     <XIcon className='size-3.5' />
                   </button>
@@ -1456,7 +1592,7 @@ export function Studio() {
               {referenceImages.map((url, index) => (
                 <div
                   key={`img-${referenceKey(url)}`}
-                  className='relative flex size-14 shrink-0 items-end overflow-hidden rounded-lg border border-border/60'
+                  className='border-border/60 relative flex size-14 shrink-0 items-end overflow-hidden rounded-lg border'
                 >
                   <img
                     src={url}
@@ -1468,9 +1604,13 @@ export function Studio() {
                   </span>
                   <button
                     type='button'
-                    aria-label={t('Remove reference image {{index}}', { index: index + 1 })}
+                    aria-label={t('Remove reference image {{index}}', {
+                      index: index + 1,
+                    })}
                     onClick={() =>
-                      setReferenceImages((prev) => prev.filter((_, i) => i !== index))
+                      setReferenceImages((prev) =>
+                        prev.filter((_, i) => i !== index)
+                      )
                     }
                     className='absolute end-0.5 top-0.5 rounded-md bg-black/60 p-0.5 text-white transition hover:bg-black/80'
                   >
@@ -1481,17 +1621,21 @@ export function Studio() {
               {audioReferences.map((_url, index) => (
                 <div
                   key={`aud-${referenceKey(_url)}`}
-                  className='relative flex size-14 shrink-0 flex-col items-center justify-center gap-0.5 overflow-hidden rounded-lg border border-border/60 bg-muted'
+                  className='border-border/60 bg-muted relative flex size-14 shrink-0 flex-col items-center justify-center gap-0.5 overflow-hidden rounded-lg border'
                 >
-                  <FileAudioIcon className='size-5 text-foreground/80' />
-                  <span className='text-[9px] font-semibold text-muted-foreground'>
+                  <FileAudioIcon className='text-foreground/80 size-5' />
+                  <span className='text-muted-foreground text-[9px] font-semibold'>
                     {t('Audio {{index}}', { index: index + 1 })}
                   </span>
                   <button
                     type='button'
-                    aria-label={t('Remove audio reference {{index}}', { index: index + 1 })}
+                    aria-label={t('Remove audio reference {{index}}', {
+                      index: index + 1,
+                    })}
                     onClick={() =>
-                      setAudioReferences((prev) => prev.filter((_, i) => i !== index))
+                      setAudioReferences((prev) =>
+                        prev.filter((_, i) => i !== index)
+                      )
                     }
                     className='absolute end-0.5 top-0.5 rounded-md bg-black/60 p-0.5 text-white transition hover:bg-black/80'
                   >
@@ -1502,17 +1646,21 @@ export function Studio() {
               {videoReferences.map((_url, index) => (
                 <div
                   key={`vid-${referenceKey(_url)}`}
-                  className='relative flex size-14 shrink-0 flex-col items-center justify-center gap-0.5 overflow-hidden rounded-lg border border-border/60 bg-muted'
+                  className='border-border/60 bg-muted relative flex size-14 shrink-0 flex-col items-center justify-center gap-0.5 overflow-hidden rounded-lg border'
                 >
-                  <VideoIcon className='size-5 text-foreground/80' />
-                  <span className='text-[9px] font-semibold text-muted-foreground'>
+                  <VideoIcon className='text-foreground/80 size-5' />
+                  <span className='text-muted-foreground text-[9px] font-semibold'>
                     {t('Video {{index}}', { index: index + 1 })}
                   </span>
                   <button
                     type='button'
-                    aria-label={t('Remove video reference {{index}}', { index: index + 1 })}
+                    aria-label={t('Remove video reference {{index}}', {
+                      index: index + 1,
+                    })}
                     onClick={() =>
-                      setVideoReferences((prev) => prev.filter((_, i) => i !== index))
+                      setVideoReferences((prev) =>
+                        prev.filter((_, i) => i !== index)
+                      )
                     }
                     className='absolute end-0.5 top-0.5 rounded-md bg-black/60 p-0.5 text-white transition hover:bg-black/80'
                   >
@@ -1520,22 +1668,26 @@ export function Studio() {
                   </button>
                 </div>
               ))}
-              <span className='shrink-0 ps-1 text-[10px] font-medium tabular-nums text-muted-foreground'>
-                {referenceImages.length + audioReferences.length + videoReferences.length} /{' '}
-                {referenceCap + audioReferenceCap + videoReferenceCap}
+              <span className='text-muted-foreground shrink-0 ps-1 text-[10px] font-medium tabular-nums'>
+                {referenceImages.length +
+                  audioReferences.length +
+                  videoReferences.length}{' '}
+                / {referenceCap + audioReferenceCap + videoReferenceCap}
               </span>
             </div>
           )}
 
-          <div className='w-full rounded-2xl border border-border/80 bg-card shadow-2xl transition focus-within:border-border'>
+          <div className='border-border/80 bg-card focus-within:border-border w-full rounded-2xl border shadow-2xl transition'>
             {/* Tabs: Video | Image */}
-            <div className='relative flex items-center gap-1 border-b border-border/50 px-3 pt-2'>
+            <div className='border-border/50 relative flex items-center gap-1 border-b px-3 pt-2'>
               {runtime.video.enabled && (
                 <button
                   type='button'
                   className={cn(
                     'relative flex items-center gap-1.5 px-3 pb-2.5 pt-1.5 text-[13px] font-medium transition-colors',
-                    mode === 'video' ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'
+                    mode === 'video'
+                      ? 'text-foreground'
+                      : 'text-muted-foreground hover:text-foreground'
                   )}
                   onClick={() => {
                     setMode('video')
@@ -1546,7 +1698,7 @@ export function Studio() {
                   <VideoIcon className='size-3.5' />
                   {t('Video')}
                   {mode === 'video' && (
-                    <span className='absolute bottom-[-1px] left-2 right-2 h-0.5 rounded-full bg-foreground' />
+                    <span className='bg-foreground absolute right-2 bottom-[-1px] left-2 h-0.5 rounded-full' />
                   )}
                 </button>
               )}
@@ -1555,7 +1707,9 @@ export function Studio() {
                   type='button'
                   className={cn(
                     'relative flex items-center gap-1.5 px-3 pb-2.5 pt-1.5 text-[13px] font-medium transition-colors',
-                    mode === 'image' ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'
+                    mode === 'image'
+                      ? 'text-foreground'
+                      : 'text-muted-foreground hover:text-foreground'
                   )}
                   onClick={() => {
                     setMode('image')
@@ -1566,35 +1720,37 @@ export function Studio() {
                   <ImageIcon className='size-3.5' />
                   {t('Image')}
                   {mode === 'image' && (
-                    <span className='absolute bottom-[-1px] left-2 right-2 h-0.5 rounded-full bg-foreground' />
+                    <span className='bg-foreground absolute right-2 bottom-[-1px] left-2 h-0.5 rounded-full' />
                   )}
                 </button>
               )}
-              <div className='ml-auto pe-1 pb-1.5 text-[10px] tabular-nums text-muted-foreground/70'>
-                {prompt.length > 0 ? t('{{count}} / 15000 characters', { count: prompt.length }) : ''}
+              <div className='text-muted-foreground/70 ml-auto pe-1 pb-1.5 text-[10px] tabular-nums'>
+                {prompt.length > 0
+                  ? t('{{count}} / 15000 characters', { count: prompt.length })
+                  : ''}
               </div>
             </div>
 
             {/* Prompt input */}
-            <div className='px-4 pb-1 pt-3'>
+            <div className='px-4 pt-3 pb-1'>
               <textarea
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value.slice(0, 15000))}
                 onKeyDown={handleKeyDown}
                 onPaste={handlePromptPaste}
                 placeholder={t('What do you want to create?')}
-                className='h-12 sm:h-14 w-full resize-none border-0 bg-transparent p-0 text-sm leading-6 text-foreground placeholder:text-muted-foreground/60 focus:outline-none focus:ring-0'
+                className='text-foreground placeholder:text-muted-foreground/60 h-12 w-full resize-none border-0 bg-transparent p-0 text-sm leading-6 focus:ring-0 focus:outline-none sm:h-14'
                 rows={2}
                 maxLength={15000}
               />
             </div>
 
             {/* Bottom toolbar */}
-            <div className='flex min-w-0 items-center gap-1.5 overflow-hidden px-2.5 pb-2.5 pt-1'>
+            <div className='flex min-w-0 items-center gap-1.5 overflow-hidden px-2.5 pt-1 pb-2.5'>
               {/* Left Action: Plus file attach button */}
               <label
                 htmlFor='studio-file-upload'
-                className='flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-border/70 bg-muted/40 text-muted-foreground transition hover:border-border hover:bg-muted hover:text-foreground'
+                className='border-border/70 bg-muted/40 text-muted-foreground hover:border-border hover:bg-muted hover:text-foreground flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border transition'
                 title={t('Add media file')}
               >
                 <PlusIcon className='size-4' />
@@ -1614,416 +1770,530 @@ export function Studio() {
 
               <div className='flex-1' />
 
-            {/* Right Controls: Model Pill & Send Arrow */}
-            <div className='flex min-w-0 shrink items-center gap-1.5 sm:gap-2'>
-              {/* Model Pill Trigger displaying ONLY model name per requirements */}
-              <Popover open={popoverOpen} onOpenChange={setPopoverOpen}>
-                <PopoverTrigger
-                  className='inline-flex h-8 min-w-0 shrink items-center gap-1 rounded-lg border border-border/70 bg-muted/40 px-2.5 text-xs font-medium text-foreground transition hover:border-border hover:bg-muted'
-                >
-                  <span className='max-w-[72px] min-w-0 truncate min-[420px]:max-w-[120px] sm:max-w-[140px]'>
-                    {currentModelDisplayName}
-                  </span>
-                  {currentModelRuntime?.tag && (
-                    <span className='hidden min-[420px]:inline rounded bg-primary/10 px-1.5 py-0.2 text-[9px] font-semibold text-primary uppercase border border-primary/20 shrink-0'>
-                      {currentModelRuntime.tag}
+              {/* Right Controls: Model Pill & Send Arrow */}
+              <div className='flex min-w-0 shrink items-center gap-1.5 sm:gap-2'>
+                {/* Model Pill Trigger displaying ONLY model name per requirements */}
+                <Popover open={popoverOpen} onOpenChange={setPopoverOpen}>
+                  <PopoverTrigger className='border-border/70 bg-muted/40 text-foreground hover:border-border hover:bg-muted inline-flex h-8 min-w-0 shrink items-center gap-1 rounded-lg border px-2.5 text-xs font-medium transition'>
+                    <span className='max-w-[72px] min-w-0 truncate min-[420px]:max-w-[120px] sm:max-w-[140px]'>
+                      {currentModelDisplayName}
                     </span>
-                  )}
-                  <ChevronDownIcon className='size-3.5 shrink-0 text-muted-foreground' />
-                </PopoverTrigger>
-
-                <PopoverContent
-                  align='end'
-                  side='top'
-                  className='w-80 rounded-2xl border border-border/80 bg-card p-3.5 shadow-xl backdrop-blur-md space-y-3'
-                >
-                                    {/* Model select */}
-                  <div className='space-y-1.5'>
-                    <Label className='text-xs font-medium text-foreground/80'>{t('Model')}</Label>
-                    <Select
-                      onValueChange={(val) => {
-                        const v = String(val)
-                        if (mode === 'video') {
-                          setVideoModel(v)
-                          const target = videoModels.find((m) => m.model === v)
-                          if (target?.default_duration) {
-                            setVideoDuration(String(target.default_duration))
-                          }
-                        } else if (mode === 'image') setImageModel(v)
-                        checkModelDiscordGateOnUserPick(v)
-                      }}
-                      value={currentModelName}
-                    >
-                      <SelectTrigger className='h-9 w-full rounded-xl border border-border/60 bg-background px-3 text-xs font-medium'>
-                        <SelectValue placeholder={t('Select Model')} />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {(mode === 'video' ? videoModels : imageModels).map((m) => (
-                          <SelectItem key={m.model} value={m.model} className='text-xs'>
-                            <div className='flex items-center justify-between w-full gap-2'>
-                              <span>{m.display_name || m.model}</span>
-                              {m.tag && (
-                                <span className='rounded bg-primary/10 px-1.5 py-0.2 text-[9px] font-semibold text-primary uppercase border border-primary/20 shrink-0'>
-                                  {m.tag}
-                                </span>
-                              )}
-                            </div>
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-
-                  {/* Video parameters (Oran, Süre, Kalite) */}
-                  {mode === 'video' && (
-                    <>
-                    <div className='grid grid-cols-3 gap-2 pt-0.5'>
-                      <div className='space-y-1'>
-                        <Label className='text-xs font-medium text-muted-foreground'>{t('Oran')}</Label>
-                        <Select onValueChange={(val) => setVideoRatio(val ?? '')} value={ratio}>
-                          <SelectTrigger className='h-8 w-full rounded-xl border border-border/60 bg-background px-2.5 text-xs font-medium'>
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {offeredRatios.map((r) => (
-                              <SelectItem key={r} value={r} className='text-xs'>
-                                {r}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      </div>
-
-                      <div className='space-y-1'>
-                        <Label className='text-xs font-medium text-muted-foreground'>{t('Duration')}</Label>
-                        <Select onValueChange={(val) => setVideoDuration(val ?? '')} value={String(duration)}>
-                          <SelectTrigger className='h-8 w-full rounded-xl border border-border/60 bg-background px-2.5 text-xs font-medium'>
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {offeredDurations.map((d) => (
-                              <SelectItem key={d} value={String(d)} className='text-xs'>
-                                {d}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      </div>
-
-                      <div className='space-y-1'>
-                        <Label className='text-xs font-medium text-muted-foreground'>{t('Quality')}</Label>
-                        <Select onValueChange={(val) => setVideoQuality(val ?? '')} value={videoQualityValue}>
-                          <SelectTrigger className='h-8 w-full rounded-xl border border-border/60 bg-background px-2.5 text-xs font-medium'>
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {offeredVideoQualities.map((q) => (
-                              <SelectItem key={q} value={q} className='text-xs'>
-                                {q}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      </div>
-                    </div>
-
-                    {/* Advanced Controls Collapsible */}
-                    <div className='space-y-1.5 pt-2 border-t border-border/40'>
-                      <button
-                        type='button'
-                        onClick={() => setShowAdvancedOptions(!showAdvancedOptions)}
-                        className='flex items-center justify-between w-full text-xs font-medium text-muted-foreground hover:text-foreground transition'
-                      >
-                        <span>{t('Advanced Frame & Negative Options')}</span>
-                        <span className='text-[10px] font-mono'>{showAdvancedOptions ? '▲' : '▼'}</span>
-                      </button>
-                      {showAdvancedOptions && (
-                        <div className='space-y-2 pt-1'>
-                          {/* Edit-mode hint for edit-capable video models */}
-                          {selectedVideoModel?.edit_mode && selectedVideoModel.edit_mode !== 'none' && (
-                            <p className='rounded-lg border border-border/60 bg-muted/30 px-2 py-1.5 text-[10px] leading-snug text-muted-foreground'>
-                              {selectedVideoModel.edit_mode === 'only'
-                                ? t('This model edits an input video - attach the video to edit with the + button before generating.')
-                                : t('This model can edit an input video - attach a video with the + button to edit it, or generate from text or image as usual.')}
-                            </p>
-                          )}
-
-                          {/* Generate audio - disabled with reason when the model can't */}
-                          <div className='flex items-center justify-between gap-2 px-1 py-1.5'>
-                            <div className='min-w-0'>
-                              <Label
-                                className='text-[11px] text-foreground/90'
-                                htmlFor='studio-generate-audio'
-                              >
-                                {t('Generate audio')}
-                              </Label>
-                              <p className='text-[9px] leading-snug text-muted-foreground'>
-                                {audioRenderAvailable
-                                  ? t('The model renders an audio track with the video.')
-                                  : t('This model does not generate audio.')}
-                              </p>
-                            </div>
-                            <Switch
-                              checked={audioEnabled}
-                              disabled={!audioRenderAvailable}
-                              id='studio-generate-audio'
-                              onCheckedChange={setAudioEnabled}
-                            />
-                          </div>
-
-                          <div className='space-y-1'>
-                            <Label className='text-[11px] text-muted-foreground'>{t('Negative Prompt')}</Label>
-                            <Input
-                              value={negativePrompt}
-                              onChange={(e) => setNegativePrompt(e.target.value)}
-                              placeholder={t('Avoid blur, bad anatomy, text...')}
-                              className='h-7 text-xs'
-                            />
-                          </div>
-                          <div className='grid grid-cols-2 gap-2'>
-                            {/* Start Frame File Upload with Thumbnail */}
-                            <div className='space-y-1'>
-                              <Label className='text-[11px] text-muted-foreground'>{t('Start Frame')}</Label>
-                              {startFrame ? (
-                                <div className='relative flex items-center gap-1.5 rounded-lg border border-border/70 p-1 bg-muted/30'>
-                                  <img
-                                    src={startFrame}
-                                    alt='Start frame'
-                                    className='size-7 rounded object-cover border border-border/40'
-                                  />
-                                  <span className='text-[10px] text-muted-foreground truncate flex-1 font-mono'>
-                                    {t('Start Frame')}
-                                  </span>
-                                  <button
-                                    type='button'
-                                    onClick={() => setStartFrame('')}
-                                    className='text-muted-foreground hover:text-destructive p-0.5'
-                                    title={t('Clear')}
-                                  >
-                                    <XIcon className='size-3.5' />
-                                  </button>
-                                </div>
-                              ) : (
-                                <label className='flex h-7 items-center justify-center gap-1.5 rounded-lg border border-dashed border-border/80 hover:border-border hover:bg-muted/40 cursor-pointer text-[10px] text-muted-foreground transition px-2'>
-                                  <PlusIcon className='size-3' />
-                                  <span>{t('Upload Image')}</span>
-                                  <input
-                                    type='file'
-                                    accept='image/*'
-                                    className='hidden'
-                                    onChange={(e) => {
-                                      const file = e.target.files?.[0]
-                                      if (file) {
-                                        const reader = new FileReader()
-                                        reader.onload = () => {
-                                          if (typeof reader.result === 'string') {
-                                            setStartFrame(reader.result)
-                                          }
-                                        }
-                                        reader.readAsDataURL(file)
-                                      }
-                                    }}
-                                  />
-                                </label>
-                              )}
-                            </div>
-
-                            {/* End Frame File Upload with Thumbnail */}
-                            <div className='space-y-1'>
-                              <Label className='text-[11px] text-muted-foreground'>{t('End Frame')}</Label>
-                              {endFrame ? (
-                                <div className='relative flex items-center gap-1.5 rounded-lg border border-border/70 p-1 bg-muted/30'>
-                                  <img
-                                    src={endFrame}
-                                    alt='End frame'
-                                    className='size-7 rounded object-cover border border-border/40'
-                                  />
-                                  <span className='text-[10px] text-muted-foreground truncate flex-1 font-mono'>
-                                    {t('End Frame')}
-                                  </span>
-                                  <button
-                                    type='button'
-                                    onClick={() => setEndFrame('')}
-                                    className='text-muted-foreground hover:text-destructive p-0.5'
-                                    title={t('Clear')}
-                                  >
-                                    <XIcon className='size-3.5' />
-                                  </button>
-                                </div>
-                              ) : (
-                                <label className='flex h-7 items-center justify-center gap-1.5 rounded-lg border border-dashed border-border/80 hover:border-border hover:bg-muted/40 cursor-pointer text-[10px] text-muted-foreground transition px-2'>
-                                  <PlusIcon className='size-3' />
-                                  <span>{t('Upload Image')}</span>
-                                  <input
-                                    type='file'
-                                    accept='image/*'
-                                    className='hidden'
-                                    onChange={(e) => {
-                                      const file = e.target.files?.[0]
-                                      if (file) {
-                                        const reader = new FileReader()
-                                        reader.onload = () => {
-                                          if (typeof reader.result === 'string') {
-                                            setEndFrame(reader.result)
-                                          }
-                                        }
-                                        reader.readAsDataURL(file)
-                                      }
-                                    }}
-                                  />
-                                </label>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                    </>
-                  )}
-
-                  {/* Image parameters */}
-                  {mode === 'image' && (
-                    <div className='grid grid-cols-2 gap-2 pt-0.5'>
-                      <div className='space-y-1'>
-                        <Label className='text-xs font-medium text-muted-foreground'>{t('Size')}</Label>
-                        <Select onValueChange={(val) => setImageSize(val ?? '')} value={size}>
-                          <SelectTrigger className='h-8 w-full rounded-xl border border-border/60 bg-background px-2.5 text-xs font-medium'>
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {imageSizes.map((s) => (
-                              <SelectItem key={s} value={s} className='text-xs'>
-                                {s}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      </div>
-
-                      <div className='space-y-1'>
-                        <Label className='text-xs font-medium text-muted-foreground'>{t('Quality')}</Label>
-                        <Select onValueChange={(val) => setImageQuality(val ?? '')} value={quality}>
-                          <SelectTrigger className='h-8 w-full rounded-xl border border-border/60 bg-background px-2.5 text-xs font-medium'>
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {offeredImageQualities.map((q) => (
-                              <SelectItem key={q} value={q} className='text-xs'>
-                                {q}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Mandatory prompt optimizer notice when it is not configured */}
-                  {!runtime.studio?.prompt_optimizer_model?.trim() && (
-                    <div className='mt-2 flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-2 text-[11px] leading-snug text-amber-700 dark:text-amber-400'>
-                      <TriangleAlertIcon className='mt-0.5 size-3.5 shrink-0' />
-                      <span>
-                        {t('A prompt optimizer model is required for every Studio generation. Set it under System Settings → Playground & Studio.')}
+                    {currentModelRuntime?.tag && (
+                      <span className='bg-primary/10 py-0.2 text-primary border-primary/20 hidden shrink-0 rounded border px-1.5 text-[9px] font-semibold uppercase min-[420px]:inline'>
+                        {currentModelRuntime.tag}
                       </span>
-                    </div>
-                  )}
-                </PopoverContent>
-              </Popover>
-
-              {/* Prompt optimizer model picker - only when several models are configured */}
-              {optimizerModels.length > 1 && (
-                <Popover open={optimizerPickerOpen} onOpenChange={setOptimizerPickerOpen}>
-                  <PopoverTrigger
-                    className='hidden sm:flex h-8 max-w-[160px] shrink-0 items-center gap-1.5 rounded-lg border border-border/70 bg-muted/40 px-2.5 text-xs font-medium text-muted-foreground transition hover:border-border hover:bg-muted hover:text-foreground'
-                    title={t('Prompt optimizer model')}
-                  >
-                    <span className='truncate font-mono'>
-                      {optimizerModel || optimizerModels[0]}
-                    </span>
-                    <ChevronDownIcon className='size-3 shrink-0' />
+                    )}
+                    <ChevronDownIcon className='text-muted-foreground size-3.5 shrink-0' />
                   </PopoverTrigger>
+
                   <PopoverContent
                     align='end'
                     side='top'
-                    className='w-64 rounded-2xl border border-border/80 bg-card p-2 shadow-xl'
+                    className='border-border/80 bg-card w-80 space-y-3 rounded-2xl border p-3.5 shadow-xl backdrop-blur-md'
                   >
-                    <p className='px-2 pb-1 pt-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground'>
-                      {t('Prompt optimizer model')}
-                    </p>
-                    {optimizerModels.map((model) => (
-                      <button
-                        key={model}
-                        type='button'
-                        onClick={() => {
-                          setOptimizerModel(model)
-                          setOptimizerPickerOpen(false)
+                    {/* Model select */}
+                    <div className='space-y-1.5'>
+                      <Label className='text-foreground/80 text-xs font-medium'>
+                        {t('Model')}
+                      </Label>
+                      <Select
+                        onValueChange={(val) => {
+                          const v = String(val)
+                          if (mode === 'video') {
+                            setVideoModel(v)
+                            const target = videoModels.find(
+                              (m) => m.model === v
+                            )
+                            if (target?.default_duration) {
+                              setVideoDuration(String(target.default_duration))
+                            }
+                          } else if (mode === 'image') setImageModel(v)
+                          checkModelDiscordGateOnUserPick(v)
                         }}
-                        className={cn(
-                          'flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs font-mono transition hover:bg-muted',
-                          optimizerModel === model ? 'text-foreground' : 'text-muted-foreground'
-                        )}
+                        value={currentModelName}
                       >
-                        <span className='truncate'>{model}</span>
-                        {optimizerModel === model && <CheckIcon className='size-3.5 shrink-0' />}
-                      </button>
-                    ))}
+                        <SelectTrigger className='border-border/60 bg-background h-9 w-full rounded-xl border px-3 text-xs font-medium'>
+                          <SelectValue placeholder={t('Select Model')} />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {(mode === 'video' ? videoModels : imageModels).map(
+                            (m) => (
+                              <SelectItem
+                                key={m.model}
+                                value={m.model}
+                                className='text-xs'
+                              >
+                                <div className='flex w-full items-center justify-between gap-2'>
+                                  <span>{m.display_name || m.model}</span>
+                                  {m.tag && (
+                                    <span className='bg-primary/10 py-0.2 text-primary border-primary/20 shrink-0 rounded border px-1.5 text-[9px] font-semibold uppercase'>
+                                      {m.tag}
+                                    </span>
+                                  )}
+                                </div>
+                              </SelectItem>
+                            )
+                          )}
+                        </SelectContent>
+                      </Select>
+                    </div>
+
+                    {/* Video parameters (Oran, Süre, Kalite) */}
+                    {mode === 'video' && (
+                      <>
+                        <div className='grid grid-cols-3 gap-2 pt-0.5'>
+                          <div className='space-y-1'>
+                            <Label className='text-muted-foreground text-xs font-medium'>
+                              {t('Oran')}
+                            </Label>
+                            <Select
+                              onValueChange={(val) => setVideoRatio(val ?? '')}
+                              value={ratio}
+                            >
+                              <SelectTrigger className='border-border/60 bg-background h-8 w-full rounded-xl border px-2.5 text-xs font-medium'>
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                {offeredRatios.map((r) => (
+                                  <SelectItem
+                                    key={r}
+                                    value={r}
+                                    className='text-xs'
+                                  >
+                                    {r}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          </div>
+
+                          <div className='space-y-1'>
+                            <Label className='text-muted-foreground text-xs font-medium'>
+                              {t('Duration')}
+                            </Label>
+                            <Select
+                              onValueChange={(val) =>
+                                setVideoDuration(val ?? '')
+                              }
+                              value={String(duration)}
+                            >
+                              <SelectTrigger className='border-border/60 bg-background h-8 w-full rounded-xl border px-2.5 text-xs font-medium'>
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                {offeredDurations.map((d) => (
+                                  <SelectItem
+                                    key={d}
+                                    value={String(d)}
+                                    className='text-xs'
+                                  >
+                                    {d}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          </div>
+
+                          <div className='space-y-1'>
+                            <Label className='text-muted-foreground text-xs font-medium'>
+                              {t('Quality')}
+                            </Label>
+                            <Select
+                              onValueChange={(val) =>
+                                setVideoQuality(val ?? '')
+                              }
+                              value={videoQualityValue}
+                            >
+                              <SelectTrigger className='border-border/60 bg-background h-8 w-full rounded-xl border px-2.5 text-xs font-medium'>
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                {offeredVideoQualities.map((q) => (
+                                  <SelectItem
+                                    key={q}
+                                    value={q}
+                                    className='text-xs'
+                                  >
+                                    {q}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          </div>
+                        </div>
+
+                        {/* Advanced Controls Collapsible */}
+                        <div className='border-border/40 space-y-1.5 border-t pt-2'>
+                          <button
+                            type='button'
+                            onClick={() =>
+                              setShowAdvancedOptions(!showAdvancedOptions)
+                            }
+                            className='text-muted-foreground hover:text-foreground flex w-full items-center justify-between text-xs font-medium transition'
+                          >
+                            <span>
+                              {t('Advanced Frame & Negative Options')}
+                            </span>
+                            <span className='font-mono text-[10px]'>
+                              {showAdvancedOptions ? '▲' : '▼'}
+                            </span>
+                          </button>
+                          {showAdvancedOptions && (
+                            <div className='space-y-2 pt-1'>
+                              {/* Edit-mode hint for edit-capable video models */}
+                              {selectedVideoModel?.edit_mode &&
+                                selectedVideoModel.edit_mode !== 'none' && (
+                                  <p className='border-border/60 bg-muted/30 text-muted-foreground rounded-lg border px-2 py-1.5 text-[10px] leading-snug'>
+                                    {selectedVideoModel.edit_mode === 'only'
+                                      ? t(
+                                          'This model edits an input video - attach the video to edit with the + button before generating.'
+                                        )
+                                      : t(
+                                          'This model can edit an input video - attach a video with the + button to edit it, or generate from text or image as usual.'
+                                        )}
+                                  </p>
+                                )}
+
+                              {/* Generate audio - disabled with reason when the model can't */}
+                              <div className='flex items-center justify-between gap-2 px-1 py-1.5'>
+                                <div className='min-w-0'>
+                                  <Label
+                                    className='text-foreground/90 text-[11px]'
+                                    htmlFor='studio-generate-audio'
+                                  >
+                                    {t('Generate audio')}
+                                  </Label>
+                                  <p className='text-muted-foreground text-[9px] leading-snug'>
+                                    {audioRenderAvailable
+                                      ? t(
+                                          'The model renders an audio track with the video.'
+                                        )
+                                      : t(
+                                          'This model does not generate audio.'
+                                        )}
+                                  </p>
+                                </div>
+                                <Switch
+                                  checked={audioEnabled}
+                                  disabled={!audioRenderAvailable}
+                                  id='studio-generate-audio'
+                                  onCheckedChange={setAudioEnabled}
+                                />
+                              </div>
+
+                              <div className='space-y-1'>
+                                <Label className='text-muted-foreground text-[11px]'>
+                                  {t('Negative Prompt')}
+                                </Label>
+                                <Input
+                                  value={negativePrompt}
+                                  onChange={(e) =>
+                                    setNegativePrompt(e.target.value)
+                                  }
+                                  placeholder={t(
+                                    'Avoid blur, bad anatomy, text...'
+                                  )}
+                                  className='h-7 text-xs'
+                                />
+                              </div>
+                              <div className='grid grid-cols-2 gap-2'>
+                                {/* Start Frame File Upload with Thumbnail */}
+                                <div className='space-y-1'>
+                                  <Label className='text-muted-foreground text-[11px]'>
+                                    {t('Start Frame')}
+                                  </Label>
+                                  {startFrame ? (
+                                    <div className='border-border/70 bg-muted/30 relative flex items-center gap-1.5 rounded-lg border p-1'>
+                                      <img
+                                        src={startFrame}
+                                        alt='Start frame'
+                                        className='border-border/40 size-7 rounded border object-cover'
+                                      />
+                                      <span className='text-muted-foreground flex-1 truncate font-mono text-[10px]'>
+                                        {t('Start Frame')}
+                                      </span>
+                                      <button
+                                        type='button'
+                                        onClick={() => setStartFrame('')}
+                                        className='text-muted-foreground hover:text-destructive p-0.5'
+                                        title={t('Clear')}
+                                      >
+                                        <XIcon className='size-3.5' />
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <label className='border-border/80 hover:border-border hover:bg-muted/40 text-muted-foreground flex h-7 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-dashed px-2 text-[10px] transition'>
+                                      <PlusIcon className='size-3' />
+                                      <span>{t('Upload Image')}</span>
+                                      <input
+                                        type='file'
+                                        accept='image/*'
+                                        className='hidden'
+                                        onChange={(e) => {
+                                          const file = e.target.files?.[0]
+                                          if (file) {
+                                            const reader = new FileReader()
+                                            reader.onload = () => {
+                                              if (
+                                                typeof reader.result ===
+                                                'string'
+                                              ) {
+                                                setStartFrame(reader.result)
+                                              }
+                                            }
+                                            reader.readAsDataURL(file)
+                                          }
+                                        }}
+                                      />
+                                    </label>
+                                  )}
+                                </div>
+
+                                {/* End Frame File Upload with Thumbnail */}
+                                <div className='space-y-1'>
+                                  <Label className='text-muted-foreground text-[11px]'>
+                                    {t('End Frame')}
+                                  </Label>
+                                  {endFrame ? (
+                                    <div className='border-border/70 bg-muted/30 relative flex items-center gap-1.5 rounded-lg border p-1'>
+                                      <img
+                                        src={endFrame}
+                                        alt='End frame'
+                                        className='border-border/40 size-7 rounded border object-cover'
+                                      />
+                                      <span className='text-muted-foreground flex-1 truncate font-mono text-[10px]'>
+                                        {t('End Frame')}
+                                      </span>
+                                      <button
+                                        type='button'
+                                        onClick={() => setEndFrame('')}
+                                        className='text-muted-foreground hover:text-destructive p-0.5'
+                                        title={t('Clear')}
+                                      >
+                                        <XIcon className='size-3.5' />
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <label className='border-border/80 hover:border-border hover:bg-muted/40 text-muted-foreground flex h-7 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-dashed px-2 text-[10px] transition'>
+                                      <PlusIcon className='size-3' />
+                                      <span>{t('Upload Image')}</span>
+                                      <input
+                                        type='file'
+                                        accept='image/*'
+                                        className='hidden'
+                                        onChange={(e) => {
+                                          const file = e.target.files?.[0]
+                                          if (file) {
+                                            const reader = new FileReader()
+                                            reader.onload = () => {
+                                              if (
+                                                typeof reader.result ===
+                                                'string'
+                                              ) {
+                                                setEndFrame(reader.result)
+                                              }
+                                            }
+                                            reader.readAsDataURL(file)
+                                          }
+                                        }}
+                                      />
+                                    </label>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      </>
+                    )}
+
+                    {/* Image parameters */}
+                    {mode === 'image' && (
+                      <div className='grid grid-cols-2 gap-2 pt-0.5'>
+                        <div className='space-y-1'>
+                          <Label className='text-muted-foreground text-xs font-medium'>
+                            {t('Size')}
+                          </Label>
+                          <Select
+                            onValueChange={(val) => setImageSize(val ?? '')}
+                            value={size}
+                          >
+                            <SelectTrigger className='border-border/60 bg-background h-8 w-full rounded-xl border px-2.5 text-xs font-medium'>
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {imageSizes.map((s) => (
+                                <SelectItem
+                                  key={s}
+                                  value={s}
+                                  className='text-xs'
+                                >
+                                  {s}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
+
+                        <div className='space-y-1'>
+                          <Label className='text-muted-foreground text-xs font-medium'>
+                            {t('Quality')}
+                          </Label>
+                          <Select
+                            onValueChange={(val) => setImageQuality(val ?? '')}
+                            value={quality}
+                          >
+                            <SelectTrigger className='border-border/60 bg-background h-8 w-full rounded-xl border px-2.5 text-xs font-medium'>
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {offeredImageQualities.map((q) => (
+                                <SelectItem
+                                  key={q}
+                                  value={q}
+                                  className='text-xs'
+                                >
+                                  {q}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Mandatory prompt optimizer notice when it is not configured */}
+                    {!runtime.studio?.prompt_optimizer_model?.trim() && (
+                      <div className='mt-2 flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-2 text-[11px] leading-snug text-amber-700 dark:text-amber-400'>
+                        <TriangleAlertIcon className='mt-0.5 size-3.5 shrink-0' />
+                        <span>
+                          {t(
+                            'A prompt optimizer model is required for every Studio generation. Set it under System Settings → Playground & Studio.'
+                          )}
+                        </span>
+                      </div>
+                    )}
                   </PopoverContent>
                 </Popover>
-              )}
 
-              {/* Circular Send Arrow Button */}
-              <button
-                type='button'
-                disabled={!canGenerate || hasActivePending}
-                title={(() => {
-                  if (hasActivePending) {
-                    return t('An active generation is in progress. Please wait for it to complete or clear it from the stage.')
-                  }
-                  if (!prompt.trim()) return t('Please enter a prompt')
-                  if (!currentModelName) return t('Please select a model')
-                  return t('Generate')
-                })()}
-                onClick={() => void handleGenerate()}
-                className='flex size-8 sm:size-9 shrink-0 items-center justify-center rounded-full bg-foreground text-background hover:bg-foreground/90 disabled:opacity-30 disabled:cursor-not-allowed transition shadow-sm'
-              >
-                {isGenerating || hasActivePending ? (
-                  <Loader2Icon className='size-4 animate-spin' />
-                ) : (
-                  <ArrowUpIcon className='size-4' />
+                {/* Prompt optimizer model picker - only when several models are configured */}
+                {optimizerModels.length > 1 && (
+                  <Popover
+                    open={optimizerPickerOpen}
+                    onOpenChange={setOptimizerPickerOpen}
+                  >
+                    <PopoverTrigger
+                      className='border-border/70 bg-muted/40 text-muted-foreground hover:border-border hover:bg-muted hover:text-foreground hidden h-8 max-w-[160px] shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition sm:flex'
+                      title={t('Prompt optimizer model')}
+                    >
+                      <span className='truncate font-mono'>
+                        {optimizerModel || optimizerModels[0]}
+                      </span>
+                      <ChevronDownIcon className='size-3 shrink-0' />
+                    </PopoverTrigger>
+                    <PopoverContent
+                      align='end'
+                      side='top'
+                      className='border-border/80 bg-card w-64 rounded-2xl border p-2 shadow-xl'
+                    >
+                      <p className='text-muted-foreground px-2 pt-1 pb-1 text-[10px] font-semibold tracking-wide uppercase'>
+                        {t('Prompt optimizer model')}
+                      </p>
+                      {optimizerModels.map((model) => (
+                        <button
+                          key={model}
+                          type='button'
+                          onClick={() => {
+                            setOptimizerModel(model)
+                            setOptimizerPickerOpen(false)
+                          }}
+                          className={cn(
+                            'flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs font-mono transition hover:bg-muted',
+                            optimizerModel === model
+                              ? 'text-foreground'
+                              : 'text-muted-foreground'
+                          )}
+                        >
+                          <span className='truncate'>{model}</span>
+                          {optimizerModel === model && (
+                            <CheckIcon className='size-3.5 shrink-0' />
+                          )}
+                        </button>
+                      ))}
+                    </PopoverContent>
+                  </Popover>
                 )}
-              </button>
+
+                {/* Circular Send Arrow Button */}
+                <button
+                  type='button'
+                  disabled={!canGenerate || hasActivePending}
+                  title={(() => {
+                    if (hasActivePending) {
+                      return t(
+                        'An active generation is in progress. Please wait for it to complete or clear it from the stage.'
+                      )
+                    }
+                    if (!prompt.trim()) return t('Please enter a prompt')
+                    if (!currentModelName) return t('Please select a model')
+                    return t('Generate')
+                  })()}
+                  onClick={() => void handleGenerate()}
+                  className='bg-foreground text-background hover:bg-foreground/90 flex size-8 shrink-0 items-center justify-center rounded-full shadow-sm transition disabled:cursor-not-allowed disabled:opacity-30 sm:size-9'
+                >
+                  {isGenerating || hasActivePending ? (
+                    <Loader2Icon className='size-4 animate-spin' />
+                  ) : (
+                    <ArrowUpIcon className='size-4' />
+                  )}
+                </button>
+              </div>
             </div>
           </div>
         </div>
       </div>
-      </div>
 
       {/* Previous Generations Dialog (Item 11) */}
       <Dialog open={historyOpen} onOpenChange={setHistoryOpen}>
-        <DialogContent className='w-[96vw] sm:w-[95vw] md:max-w-6xl lg:max-w-7xl h-[90vh] sm:h-[85vh] max-h-[92vh] flex flex-col p-0 overflow-hidden rounded-2xl'>
-          <DialogHeader className='p-3 sm:p-4 border-b flex flex-row items-center justify-between space-y-0'>
+        <DialogContent className='flex h-[90vh] max-h-[92vh] w-[96vw] flex-col overflow-hidden rounded-2xl p-0 sm:h-[85vh] sm:w-[95vw] md:max-w-6xl lg:max-w-7xl'>
+          <DialogHeader className='flex flex-row items-center justify-between space-y-0 border-b p-3 sm:p-4'>
             <div>
-              <DialogTitle className='text-sm sm:text-base font-semibold'>
+              <DialogTitle className='text-sm font-semibold sm:text-base'>
                 {t('Previous Generations')}
               </DialogTitle>
-              <DialogDescription className='text-xs text-muted-foreground'>
+              <DialogDescription className='text-muted-foreground text-xs'>
                 {t('Your previous video and image creations.')}
               </DialogDescription>
             </div>
           </DialogHeader>
 
           {/* Filter tabs */}
-          <div className='px-3 sm:px-4 pt-2.5 sm:pt-3 border-b pb-2 sm:pb-2.5 flex items-center justify-between gap-2 overflow-x-auto no-scrollbar'>
-            <Tabs value={historyTab} onValueChange={(val) => setHistoryTab(val as typeof historyTab)} className='w-full sm:w-auto'>
-              <TabsList className='inline-flex h-8 w-auto min-w-full sm:min-w-0 justify-start gap-1 p-1'>
-                <TabsTrigger value='all' className='text-xs px-2.5 sm:px-3 shrink-0'>
+          <div className='no-scrollbar flex items-center justify-between gap-2 overflow-x-auto border-b px-3 pt-2.5 pb-2 sm:px-4 sm:pt-3 sm:pb-2.5'>
+            <Tabs
+              value={historyTab}
+              onValueChange={(val) => setHistoryTab(val as typeof historyTab)}
+              className='w-full sm:w-auto'
+            >
+              <TabsList className='inline-flex h-8 w-auto min-w-full justify-start gap-1 p-1 sm:min-w-0'>
+                <TabsTrigger
+                  value='all'
+                  className='shrink-0 px-2.5 text-xs sm:px-3'
+                >
                   {t('All')} ({items.length})
                 </TabsTrigger>
-                <TabsTrigger value='video' className='text-xs px-2.5 sm:px-3 shrink-0'>
-                  {t('Video')} ({items.filter((i) => i.mode === 'video').length})
+                <TabsTrigger
+                  value='video'
+                  className='shrink-0 px-2.5 text-xs sm:px-3'
+                >
+                  {t('Video')} ({items.filter((i) => i.mode === 'video').length}
+                  )
                 </TabsTrigger>
-                <TabsTrigger value='image' className='text-xs px-2.5 sm:px-3 shrink-0'>
-                  {t('Image')} ({items.filter((i) => i.mode === 'image').length})
+                <TabsTrigger
+                  value='image'
+                  className='shrink-0 px-2.5 text-xs sm:px-3'
+                >
+                  {t('Image')} ({items.filter((i) => i.mode === 'image').length}
+                  )
                 </TabsTrigger>
               </TabsList>
             </Tabs>
@@ -2037,7 +2307,7 @@ export function Studio() {
           {/* Items Grid */}
           <div className='flex-1 overflow-y-auto p-4'>
             {filteredHistoryItems.length === 0 ? (
-              <div className='py-12 text-center text-xs text-muted-foreground'>
+              <div className='text-muted-foreground py-12 text-center text-xs'>
                 {t('No previous generations yet.')}
               </div>
             ) : (
@@ -2045,12 +2315,12 @@ export function Studio() {
                 {filteredHistoryItems.map((item) => (
                   <div
                     key={item.id}
-                    className='group relative flex flex-col justify-between overflow-hidden rounded-xl border border-border/70 bg-card shadow-xs transition hover:border-border'
+                    className='group border-border/70 bg-card hover:border-border relative flex flex-col justify-between overflow-hidden rounded-xl border shadow-xs transition'
                   >
-                    <div className='p-2 pb-0 flex items-center justify-between gap-2'>
+                    <div className='flex items-center justify-between gap-2 p-2 pb-0'>
                       <div className='flex items-center gap-1.5'>
                         <Badge
-                          className='gap-1 border-border/50 bg-background/80 text-[10px]'
+                          className='border-border/50 bg-background/80 gap-1 text-[10px]'
                           variant='outline'
                         >
                           {item.mode === 'video' ? (
@@ -2069,12 +2339,12 @@ export function Studio() {
                           </Badge>
                         )}
                       </div>
-                      <span className='text-[10px] text-muted-foreground font-mono'>
+                      <span className='text-muted-foreground font-mono text-[10px]'>
                         {new Date(item.createdAt).toLocaleDateString()}
                       </span>
                     </div>
 
-                    <div className='relative my-2 flex min-h-36 max-h-48 items-center justify-center overflow-hidden bg-muted/20 rounded-md mx-2'>
+                    <div className='bg-muted/20 relative mx-2 my-2 flex max-h-48 min-h-36 items-center justify-center overflow-hidden rounded-md'>
                       {(() => {
                         const playable = item.localOnly
                           ? (localOnlyUrls[item.id] ?? '')
@@ -2082,20 +2352,28 @@ export function Studio() {
                         if (item.status === 'pending') {
                           return (
                             <div className='flex flex-col items-center justify-center gap-1.5 p-4 text-center'>
-                              <Loader2Icon className='size-5 animate-spin text-muted-foreground' />
-                              <span className='text-xs text-muted-foreground'>{t('Generating...')}</span>
+                              <Loader2Icon className='text-muted-foreground size-5 animate-spin' />
+                              <span className='text-muted-foreground text-xs'>
+                                {t('Generating...')}
+                              </span>
                             </div>
                           )
                         }
                         if (item.localOnly && !playable) {
                           return (
                             <div className='flex flex-col items-center justify-center gap-1.5 p-4 text-center'>
-                              <Loader2Icon className='size-5 animate-spin text-muted-foreground' />
-                              <span className='text-[10px] text-muted-foreground'>{t('Loading local video…')}</span>
+                              <Loader2Icon className='text-muted-foreground size-5 animate-spin' />
+                              <span className='text-muted-foreground text-[10px]'>
+                                {t('Loading local video…')}
+                              </span>
                             </div>
                           )
                         }
-                        if (item.status === 'error' && playable && !brokenMediaIds.has(item.id)) {
+                        if (
+                          item.status === 'error' &&
+                          playable &&
+                          !brokenMediaIds.has(item.id)
+                        ) {
                           return (
                             <VideoJsPlayer
                               key={playable}
@@ -2103,8 +2381,12 @@ export function Studio() {
                               preload='metadata'
                               src={playable}
                               onError={() => markMediaBroken(item.id)}
-                              qualityLabel={item.settings?.quality != null ? String(item.settings.quality) : undefined}
-                              className='max-h-48 w-full object-contain bg-black rounded'
+                              qualityLabel={
+                                item.settings?.quality != null
+                                  ? String(item.settings.quality)
+                                  : undefined
+                              }
+                              className='max-h-48 w-full rounded bg-black object-contain'
                             />
                           )
                         }
@@ -2118,8 +2400,10 @@ export function Studio() {
                         if (brokenMediaIds.has(item.id)) {
                           return (
                             <div className='flex h-full flex-col items-center justify-center gap-1.5 p-4 text-center'>
-                              <VideoIcon className='size-6 text-muted-foreground/40' />
-                              <span className='text-[10px] text-muted-foreground'>{t('The video could not be loaded.')}</span>
+                              <VideoIcon className='text-muted-foreground/40 size-6' />
+                              <span className='text-muted-foreground text-[10px]'>
+                                {t('The video could not be loaded.')}
+                              </span>
                             </div>
                           )
                         }
@@ -2131,14 +2415,18 @@ export function Studio() {
                               preload='metadata'
                               src={playable}
                               onError={() => markMediaBroken(item.id)}
-                              qualityLabel={item.settings?.quality != null ? String(item.settings.quality) : undefined}
-                              className='max-h-48 w-full object-contain bg-black rounded'
+                              qualityLabel={
+                                item.settings?.quality != null
+                                  ? String(item.settings.quality)
+                                  : undefined
+                              }
+                              className='max-h-48 w-full rounded bg-black object-contain'
                             />
                           ) : (
                             <img
                               alt={item.prompt}
                               src={playable}
-                              className='max-h-48 w-full object-contain rounded'
+                              className='max-h-48 w-full rounded object-contain'
                             />
                           )
                         }
@@ -2147,12 +2435,15 @@ export function Studio() {
                     </div>
 
                     <div className='space-y-2 p-2.5 pt-0'>
-                      <p className='line-clamp-2 text-xs font-medium' title={item.prompt}>
+                      <p
+                        className='line-clamp-2 text-xs font-medium'
+                        title={item.prompt}
+                      >
                         {item.prompt}
                       </p>
                       <SettingsChips settings={item.settings} />
 
-                      <div className='flex items-center justify-between gap-1 pt-2 border-t border-border/40'>
+                      <div className='border-border/40 flex items-center justify-between gap-1 border-t pt-2'>
                         <Button
                           size='sm'
                           variant='outline'
@@ -2160,31 +2451,41 @@ export function Studio() {
                             setActiveSessionItemId(item.id)
                             setHistoryOpen(false)
                           }}
-                          className='h-7 px-2 text-[11px] gap-1'
+                          className='h-7 gap-1 px-2 text-[11px]'
                         >
                           <EyeIcon className='size-3' />
                           {t('Show on Stage')}
                         </Button>
 
                         <div className='flex items-center gap-1'>
-                          {item.status === 'ready' && (item.urls[0] || item.localOnly) && (
-                            <a
-                              download
-                              href={(item.localOnly ? localOnlyUrls[item.id] : getPlayableMediaUrl(item.urls[0])) || undefined}
-                              rel='noreferrer'
-                              target='_blank'
-                              className='inline-flex items-center justify-center size-7 rounded-md border bg-background hover:bg-muted text-foreground transition aria-disabled:pointer-events-none aria-disabled:opacity-50'
-                              aria-disabled={!(item.localOnly ? localOnlyUrls[item.id] : item.urls[0])}
-                              title={t('Download')}
-                            >
-                              <DownloadIcon className='size-3.5' />
-                            </a>
-                          )}
+                          {item.status === 'ready' &&
+                            (item.urls[0] || item.localOnly) && (
+                              <a
+                                download
+                                href={
+                                  (item.localOnly
+                                    ? localOnlyUrls[item.id]
+                                    : getPlayableMediaUrl(item.urls[0])) ||
+                                  undefined
+                                }
+                                rel='noreferrer'
+                                target='_blank'
+                                className='bg-background hover:bg-muted text-foreground inline-flex size-7 items-center justify-center rounded-md border transition aria-disabled:pointer-events-none aria-disabled:opacity-50'
+                                aria-disabled={
+                                  !(item.localOnly
+                                    ? localOnlyUrls[item.id]
+                                    : item.urls[0])
+                                }
+                                title={t('Download')}
+                              >
+                                <DownloadIcon className='size-3.5' />
+                              </a>
+                            )}
                           <Button
                             size='icon'
                             variant='ghost'
                             onClick={() => setDetailsItemId(item.id)}
-                            className='size-7 text-muted-foreground hover:text-foreground'
+                            className='text-muted-foreground hover:text-foreground size-7'
                             title={t('Details')}
                             aria-label={t('Details')}
                           >
@@ -2194,7 +2495,7 @@ export function Studio() {
                             size='icon'
                             variant='ghost'
                             onClick={() => setDeleteConfirmItemId(item.id)}
-                            className='size-7 text-muted-foreground hover:text-destructive'
+                            className='text-muted-foreground hover:text-destructive size-7'
                             title={t('Delete')}
                           >
                             <Trash2Icon className='size-3.5' />
@@ -2219,7 +2520,9 @@ export function Studio() {
           <AlertDialogHeader>
             <AlertDialogTitle>{t('Delete Generation')}</AlertDialogTitle>
             <AlertDialogDescription>
-              {t('Are you sure you want to permanently delete this generation? This action cannot be undone.')}
+              {t(
+                'Are you sure you want to permanently delete this generation? This action cannot be undone.'
+              )}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -2246,9 +2549,13 @@ export function Studio() {
       <AlertDialog open={confirmOldestOpen} onOpenChange={setConfirmOldestOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>{t('Delete the oldest videos?')}</AlertDialogTitle>
+            <AlertDialogTitle>
+              {t('Delete the oldest videos?')}
+            </AlertDialogTitle>
             <AlertDialogDescription>
-              {t('The oldest stored videos are deleted until at least 256 MB are freed. This cannot be undone.')}
+              {t(
+                'The oldest stored videos are deleted until at least 256 MB are freed. This cannot be undone.'
+              )}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -2270,11 +2577,16 @@ export function Studio() {
       <AlertDialog open={confirmAllOpen} onOpenChange={setConfirmAllOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>{t('Delete ALL stored videos?')}</AlertDialogTitle>
+            <AlertDialogTitle>
+              {t('Delete ALL stored videos?')}
+            </AlertDialogTitle>
             <AlertDialogDescription>
               {t(
                 'Freeing that much space would delete your entire stored library ({{count}} videos · {{size}}). Delete everything?',
-                { count: totalToWipe.count, size: formatBytes(totalToWipe.bytes) }
+                {
+                  count: totalToWipe.count,
+                  size: formatBytes(totalToWipe.bytes),
+                }
               )}
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -2295,7 +2607,11 @@ export function Studio() {
 
       {/* Item details dialog */}
       <StudioItemDetailsDialog
-        item={detailsItemId ? (items.find((i) => i.id === detailsItemId) ?? null) : null}
+        item={
+          detailsItemId
+            ? (items.find((i) => i.id === detailsItemId) ?? null)
+            : null
+        }
         open={Boolean(detailsItemId)}
         onOpenChange={(open) => !open && setDetailsItemId(null)}
       />

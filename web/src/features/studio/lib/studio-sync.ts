@@ -38,16 +38,40 @@ export function stripVolatileMediaFields(item: StudioItem): StudioItem {
   delete clone.queuePosition
   if (clone.details) {
     const details = { ...clone.details }
-    if (typeof details.startFrame === 'string' && details.startFrame.startsWith('data:')) {
+    if (
+      typeof details.startFrame === 'string' &&
+      details.startFrame.startsWith('data:')
+    ) {
       details.startFrame = undefined
     }
-    if (typeof details.endFrame === 'string' && details.endFrame.startsWith('data:')) {
+    if (
+      typeof details.endFrame === 'string' &&
+      details.endFrame.startsWith('data:')
+    ) {
       details.endFrame = undefined
     }
     if (Array.isArray(details.referenceImages)) {
-      details.referenceImages = details.referenceImages.filter((url) => !url.startsWith('data:'))
+      details.referenceImages = details.referenceImages.filter(
+        (url) => !url.startsWith('data:')
+      )
       if (details.referenceImages.length === 0) {
         details.referenceImages = undefined
+      }
+    }
+    if (Array.isArray(details.referenceAudios)) {
+      details.referenceAudios = details.referenceAudios.filter(
+        (url) => !url.startsWith('data:')
+      )
+      if (details.referenceAudios.length === 0) {
+        details.referenceAudios = undefined
+      }
+    }
+    if (Array.isArray(details.referenceVideos)) {
+      details.referenceVideos = details.referenceVideos.filter(
+        (url) => !url.startsWith('data:')
+      )
+      if (details.referenceVideos.length === 0) {
+        details.referenceVideos = undefined
       }
     }
     clone.details = details
@@ -76,7 +100,13 @@ export function isStudioItem(value: unknown): value is StudioItem {
   if (typeof value.prompt !== 'string') return false
   if (typeof value.createdAt !== 'number') return false
   if (value.mode !== 'video' && value.mode !== 'image') return false
-  if (value.status !== 'pending' && value.status !== 'ready' && value.status !== 'error') return false
+  if (
+    value.status !== 'pending' &&
+    value.status !== 'ready' &&
+    value.status !== 'error'
+  ) {
+    return false
+  }
   if (!Array.isArray(value.urls)) return false
   if (!isRecord(value.settings)) return false
   return true
@@ -88,7 +118,10 @@ export function isStudioItem(value: unknown): value is StudioItem {
  * first sync), so switching devices never shows an item the other device
  * already deleted.
  */
-export function mergeStudioItems(local: StudioItem[], remoteRows: StudioItemRow[]): StudioItem[] {
+export function mergeStudioItems(
+  local: StudioItem[],
+  remoteRows: StudioItemRow[]
+): StudioItem[] {
   const byId = new Map<string, StudioItem>()
   for (const item of local) {
     if (item?.id) byId.set(item.id, item)
@@ -100,11 +133,16 @@ export function mergeStudioItems(local: StudioItem[], remoteRows: StudioItemRow[
     // server's row timestamps shadow it as the freshness signal.
     byId.set(remoteItem.id, remoteItem)
   }
-  return [...byId.values()].sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0))
+  return [...byId.values()].sort(
+    (a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0)
+  )
 }
 
 /** Compares two items by stable content; used to skip no-op sync uploads. */
-export function studioItemsEqual(a: StudioItem | undefined, b: StudioItem | undefined): boolean {
+export function studioItemsEqual(
+  a: StudioItem | undefined,
+  b: StudioItem | undefined
+): boolean {
   if (!a || !b) return a === b
   return JSON.stringify(a) === JSON.stringify(b)
 }

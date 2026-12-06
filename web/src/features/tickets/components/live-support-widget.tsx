@@ -150,9 +150,9 @@ export function LiveSupportWidget() {
   >([])
   const [sending, setSending] = useState(false)
   const [widgetError, setWidgetError] = useState<string | null>(null)
-  const [guestCaptchaToken, setGuestCaptchaToken] = useState('')
-  const [guestCaptchaProvider, setGuestCaptchaProvider] = useState('')
-  const [guestCaptchaReset, setGuestCaptchaReset] = useState(0)
+  const [supportCaptchaToken, setSupportCaptchaToken] = useState('')
+  const [supportCaptchaProvider, setSupportCaptchaProvider] = useState('')
+  const [supportCaptchaReset, setSupportCaptchaReset] = useState(0)
   const [lastLiveTicketId, setLastLiveTicketId] = useState<number | null>(null)
   const [dismissedClosedTicketId, setDismissedClosedTicketId] = useState<
     number | null
@@ -166,10 +166,13 @@ export function LiveSupportWidget() {
   const userFileInputRef = useRef<HTMLInputElement>(null)
   const guestFileInputRef = useRef<HTMLInputElement>(null)
 
-  const handleGuestCaptchaChange = useCallback((tok: string, prov: string) => {
-    setGuestCaptchaToken(tok)
-    setGuestCaptchaProvider(prov)
-  }, [])
+  const handleSupportCaptchaChange = useCallback(
+    (tok: string, prov: string) => {
+      setSupportCaptchaToken(tok)
+      setSupportCaptchaProvider(prov)
+    },
+    []
+  )
 
   const resolveSupportError = (
     errOrRes: unknown,
@@ -482,6 +485,10 @@ export function LiveSupportWidget() {
     e.preventDefault()
     if (!quickMessage.trim() && pendingUserFiles.length === 0) return
     if (!auth.user) return
+    if (!activeLiveTicket?.id && isCaptchaEnabled && !supportCaptchaToken) {
+      setWidgetError(t('Please complete the human verification below'))
+      return
+    }
 
     const textToSend = quickMessage.trim()
     const filesToSend = [...pendingUserFiles]
@@ -527,17 +534,24 @@ export function LiveSupportWidget() {
             live_support: true,
             defer_ai: hasFiles,
           } as any,
-          { silent: true }
+          {
+            silent: true,
+            turnstile: supportCaptchaToken,
+            captcha_provider: supportCaptchaProvider,
+          }
         )
         if (!created.success || !created.data) {
           setOptimisticUserMsgs((prev) =>
             prev.filter((m) => m.id !== optimisticId)
           )
           setQuickMessage(textToSend)
+          setSupportCaptchaReset((n) => n + 1)
           setWidgetError(resolveSupportError(created, 'Failed to send message'))
           return
         }
         targetTicketId = created.data.id
+        setSupportCaptchaToken('')
+        setSupportCaptchaProvider('')
         if (hasFiles && targetTicketId) {
           const upRes = await uploadTicketMedia(
             targetTicketId,
@@ -611,6 +625,7 @@ export function LiveSupportWidget() {
     } catch (err) {
       setOptimisticUserMsgs((prev) => prev.filter((m) => m.id !== optimisticId))
       setQuickMessage(textToSend)
+      if (!activeLiveTicket?.id) setSupportCaptchaReset((n) => n + 1)
       setWidgetError(resolveSupportError(err, 'Failed to send message'))
     } finally {
       setSending(false)
@@ -624,7 +639,7 @@ export function LiveSupportWidget() {
       setWidgetError(t('Please enter your contact information and message'))
       return
     }
-    if (isCaptchaEnabled && !guestCaptchaToken) {
+    if (isCaptchaEnabled && !supportCaptchaToken) {
       setWidgetError(t('Please complete the human verification below'))
       return
     }
@@ -634,8 +649,8 @@ export function LiveSupportWidget() {
       const res = await createGuestTicket({
         contact: guestContact.trim(),
         content: guestMessage.trim(),
-        turnstile: guestCaptchaToken || undefined,
-        captcha_provider: guestCaptchaProvider || undefined,
+        turnstile: supportCaptchaToken || undefined,
+        captcha_provider: supportCaptchaProvider || undefined,
       })
       if (res.success && res.data) {
         const sessionKey = res.data.guest_session_key || ''
@@ -644,16 +659,16 @@ export function LiveSupportWidget() {
           localStorage.setItem(GUEST_SESSION_KEY, sessionKey)
         } catch {}
         setGuestMessage('')
-        setGuestCaptchaToken('')
-        setGuestCaptchaProvider('')
+        setSupportCaptchaToken('')
+        setSupportCaptchaProvider('')
       } else {
-        setGuestCaptchaReset((n) => n + 1)
+        setSupportCaptchaReset((n) => n + 1)
         setWidgetError(
           resolveSupportError(res, 'Failed to create support request')
         )
       }
     } catch (err) {
-      setGuestCaptchaReset((n) => n + 1)
+      setSupportCaptchaReset((n) => n + 1)
       setWidgetError(
         resolveSupportError(err, 'Failed to create support request')
       )
@@ -1008,8 +1023,8 @@ export function LiveSupportWidget() {
                       {isCaptchaEnabled && captchaProviders.length > 0 && (
                         <InlineCaptchaChallenge
                           providers={captchaProviders}
-                          resetCounter={guestCaptchaReset}
-                          onChange={handleGuestCaptchaChange}
+                          resetCounter={supportCaptchaReset}
+                          onChange={handleSupportCaptchaChange}
                         />
                       )}
                       <Button
@@ -1017,7 +1032,7 @@ export function LiveSupportWidget() {
                         size='sm'
                         className='w-full'
                         disabled={
-                          sending || (isCaptchaEnabled && !guestCaptchaToken)
+                          sending || (isCaptchaEnabled && !supportCaptchaToken)
                         }
                       >
                         {sending ? (
@@ -1255,6 +1270,15 @@ export function LiveSupportWidget() {
                   onRemove={(id) => removeFileFrom(id, setPendingUserFiles)}
                   compact
                 />
+                {!effectiveLiveTicketId &&
+                  isCaptchaEnabled &&
+                  captchaProviders.length > 0 && (
+                    <InlineCaptchaChallenge
+                      providers={captchaProviders}
+                      resetCounter={supportCaptchaReset}
+                      onChange={handleSupportCaptchaChange}
+                    />
+                  )}
                 <form
                   onSubmit={handleSendQuickMessage}
                   className='flex w-full items-center gap-1.5'
@@ -1298,7 +1322,10 @@ export function LiveSupportWidget() {
                     className='h-9 w-9 shrink-0'
                     disabled={
                       sending ||
-                      (!quickMessage.trim() && pendingUserFiles.length === 0)
+                      (!quickMessage.trim() && pendingUserFiles.length === 0) ||
+                      (!effectiveLiveTicketId &&
+                        isCaptchaEnabled &&
+                        !supportCaptchaToken)
                     }
                   >
                     {sending ? (

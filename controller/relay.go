@@ -351,40 +351,6 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	}()
 
 	var moderation *moderationGate
-	if needModeration && relayFormat != types.RelayFormatOpenAIRealtime && meta != nil && strings.TrimSpace(meta.CombineText) != "" {
-		moderationCtx, cancelModeration := context.WithCancel(c.Request.Context())
-		c.Request = c.Request.WithContext(moderationCtx)
-		moderation = newModerationGate(c.Writer, moderationCtx, cancelModeration)
-		headers := c.Writer.Header().Clone()
-		c.Writer = moderation
-		classifier := c.Copy()
-		classifier.Request = c.Request.Clone(moderationCtx)
-		classifier.Set("internal_relay_cancel_with_parent", true)
-		userID, group, text := c.GetInt("id"), relayInfo.UserGroup, meta.CombineText
-		go func() {
-			flagged, reason := moderatePromptContent(classifier, userID, group, text)
-			moderation.resolve(moderationVerdict{Flagged: flagged, Reason: reason})
-		}()
-		// Registered after billing cleanup so a rejected verdict is visible to
-		// the existing refund path, even if upstream finished without a body.
-		defer func() {
-			_ = moderation.wait()
-			c.Writer = moderation.ResponseWriter
-			if moderation.blocked() {
-				for key := range c.Writer.Header() {
-					c.Writer.Header().Del(key)
-				}
-				for key, values := range headers {
-					c.Writer.Header()[key] = values
-				}
-				newAPIError = types.NewErrorWithStatusCode(
-					fmt.Errorf("prompt rejected by content moderation: %s", moderation.verdict.Reason),
-					types.ErrorCodeSensitiveWordsDetected, http.StatusBadRequest, types.ErrOptionWithSkipRetry(),
-				)
-			}
-			cancelModeration()
-		}()
-	}
 
 	// Blocklist of the account, written by an administrator: a blocked channel
 	// is never used (also not while the fallback chain walks other models) and
@@ -475,6 +441,42 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		}
 		c.Request.Body = io.NopCloser(bodyStorage)
 		relayInfo.ResetFirstResponseTime()
+		if moderation == nil && needModeration && relayFormat != types.RelayFormatOpenAIRealtime && meta != nil && strings.TrimSpace(meta.CombineText) != "" {
+			// Start classification only after the first upstream channel is ready
+			// to run. The output gate withholds response bytes until a verdict exists.
+			moderationCtx, cancelModeration := context.WithCancel(c.Request.Context())
+			c.Request = c.Request.WithContext(moderationCtx)
+			moderation = newModerationGate(c.Writer, moderationCtx, cancelModeration)
+			headers := c.Writer.Header().Clone()
+			c.Writer = moderation
+			classifier := c.Copy()
+			classifier.Request = c.Request.Clone(moderationCtx)
+			classifier.Set("internal_relay_cancel_with_parent", true)
+			userID, group, text := c.GetInt("id"), relayInfo.UserGroup, meta.CombineText
+			go func() {
+				flagged, reason := moderatePromptContent(classifier, userID, group, text)
+				moderation.resolve(moderationVerdict{Flagged: flagged, Reason: reason})
+			}()
+			// Registered after billing cleanup so a rejected verdict is visible to
+			// the existing refund path, even if upstream finishes without a body.
+			defer func() {
+				_ = moderation.wait()
+				c.Writer = moderation.ResponseWriter
+				if moderation.blocked() {
+					for key := range c.Writer.Header() {
+						c.Writer.Header().Del(key)
+					}
+					for key, values := range headers {
+						c.Writer.Header()[key] = values
+					}
+					newAPIError = types.NewErrorWithStatusCode(
+						fmt.Errorf("prompt rejected by content moderation: %s", moderation.verdict.Reason),
+						types.ErrorCodeSensitiveWordsDetected, http.StatusBadRequest, types.ErrOptionWithSkipRetry(),
+					)
+				}
+				cancelModeration()
+			}()
+		}
 
 		switch relayFormat {
 		case types.RelayFormatOpenAIRealtime:

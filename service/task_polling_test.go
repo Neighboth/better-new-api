@@ -34,6 +34,41 @@ type sunoFailurePollingAdaptor struct {
 	failReason string
 }
 
+type successfulVideoPollingAdaptor struct {
+	resultURL   string
+	settleCalls int
+}
+
+func (a *successfulVideoPollingAdaptor) Init(_ *relaycommon.RelayInfo) {}
+
+func (a *successfulVideoPollingAdaptor) FetchTask(_ string, _ string, body map[string]any, _ string) (*http.Response, error) {
+	taskID, _ := body["task_id"].(string)
+	responseBody, err := common.Marshal(taskdto.TaskResponse[model.Task]{
+		Code: taskdto.TaskSuccessCode,
+		Data: model.Task{
+			TaskID:     taskID,
+			Status:     model.TaskStatusSuccess,
+			FailReason: a.resultURL,
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Body:       io.NopCloser(bytes.NewReader(responseBody)),
+	}, nil
+}
+
+func (a *successfulVideoPollingAdaptor) ParseTaskResult([]byte) (*relaycommon.TaskInfo, error) {
+	return nil, nil
+}
+
+func (a *successfulVideoPollingAdaptor) AdjustBillingOnComplete(_ *model.Task, _ *relaycommon.TaskInfo) int {
+	a.settleCalls++
+	return 0
+}
+
 func (a *sunoFailurePollingAdaptor) Init(_ *relaycommon.RelayInfo) {}
 
 func (a *sunoFailurePollingAdaptor) FetchTask(_ string, _ string, body map[string]any, _ string) (*http.Response, error) {
@@ -223,6 +258,44 @@ func TestUpdateVideoTasksCanSkipPollingSleepPerChannel(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, 2, adaptor.fetchCount())
+}
+
+func TestVideoTaskStorageFailureDoesNotPublishUpstreamURLOrSettle(t *testing.T) {
+	truncate(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.ProxyPoolChannelPsiphon{}))
+	const userID, channelID = 502, 502
+	seedUser(t, userID, 1_000)
+	seedTaskPollingChannel(t, channelID, true)
+	task := &model.Task{
+		TaskID:    "task_storage_failure",
+		Platform:  constant.TaskPlatform("kling"),
+		UserId:    userID,
+		ChannelId: channelID,
+		Action:    constant.TaskActionGenerate,
+		Status:    model.TaskStatusInProgress,
+		Progress:  "30%",
+		CreatedAt: time.Now().Unix(),
+		UpdatedAt: time.Now().Unix(),
+		PrivateData: model.TaskPrivateData{
+			UpstreamTaskID: "upstream_storage_failure",
+		},
+	}
+	require.NoError(t, model.DB.Create(task).Error)
+	var channel model.Channel
+	require.NoError(t, model.DB.First(&channel, channelID).Error)
+	adaptor := &successfulVideoPollingAdaptor{resultURL: "http://127.0.0.1/video.mp4"}
+
+	err := updateVideoSingleTask(context.Background(), adaptor, &channel, task.GetUpstreamTaskID(), map[string]*model.Task{
+		task.GetUpstreamTaskID(): task,
+	})
+
+	require.NoError(t, err)
+	var stored model.Task
+	require.NoError(t, model.DB.First(&stored, task.ID).Error)
+	assert.EqualValues(t, model.TaskStatusFailure, stored.Status)
+	assert.Empty(t, stored.GetResultURL())
+	assert.NotContains(t, stored.FailReason, "127.0.0.1")
+	assert.Zero(t, adaptor.settleCalls)
 }
 
 func TestUpdateVideoTasksDefaultSleepDoesNotBlockOtherChannels(t *testing.T) {

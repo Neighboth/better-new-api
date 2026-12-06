@@ -93,6 +93,7 @@ const reasoningSchema = z.object({
   startedAt: z.number().optional(),
   completedAt: z.number().optional(),
   durationMs: z.number().optional(),
+  timelineOrder: z.number().optional(),
 })
 
 const toolEventSchema = z.object({
@@ -103,6 +104,7 @@ const toolEventSchema = z.object({
   error: z.string().optional(),
   startedAt: z.number().optional(),
   completedAt: z.number().optional(),
+  timelineOrder: z.number().optional(),
   anchor: z.number().optional(),
   arguments: z.string().optional(),
   result: z.string().optional(),
@@ -114,6 +116,7 @@ const thoughtBlockSchema = z.object({
   anchor: z.number(),
   startedAt: z.number().optional(),
   completedAt: z.number().optional(),
+  timelineOrder: z.number().optional(),
 })
 
 const downloadCardSchema = z.object({

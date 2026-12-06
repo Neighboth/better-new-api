@@ -4,11 +4,13 @@ import (
 	"encoding/json"
 	"testing"
 
+	rootcommon "github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestParseAspectAndResolution(t *testing.T) {
@@ -85,6 +87,18 @@ func TestVideoExplicitQualityAndRatioOverrideLegacyMetadata(t *testing.T) {
 	assert.Equal(t, "720p", job.Resolution)
 	assert.Equal(t, "9:16", job.Aspect)
 	assert.Equal(t, 5, job.Duration)
+}
+
+func TestConvertToAepiJobRequestKeepsTopLevelReferenceImages(t *testing.T) {
+	var req relaycommon.TaskSubmitReq
+	require.NoError(t, rootcommon.Unmarshal([]byte(`{"prompt":"A short video","reference_images":["upload_reference"]}`), &req))
+
+	info := &relaycommon.RelayInfo{
+		ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: "seedance-2.0-fast"},
+	}
+	job, err := (&TaskAdaptor{}).convertToAepiJobRequest(nil, &req, info)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"upload_reference"}, job.ReferenceImages)
 }
 
 func TestConvertToAepiJobRequest_Music(t *testing.T) {

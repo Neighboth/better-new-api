@@ -22,10 +22,12 @@ import { RichContent } from '@/components/rich-content'
 import { VideoJsPlayer } from '@/features/studio/components/video-js-player'
 import { cn } from '@/lib/utils'
 
-type ContentBlock =
+type ParsedContentBlock =
   | { type: 'markdown'; content: string }
   | { type: 'youtube'; videoId: string }
   | { type: 'video'; src: string }
+
+type ContentBlock = ParsedContentBlock & { key: string }
 
 const VIDEO_EXT_RE = /\.(mp4|webm|mov|m4v|mkv|ogv)(?:[?#][^\s)]*)?$/i
 
@@ -33,6 +35,7 @@ const VIDEO_EXT_RE = /\.(mp4|webm|mov|m4v|mkv|ogv)(?:[?#][^\s)]*)?$/i
  * Extracts a YouTube 11-character video ID from any standard YouTube URL
  * (watch?v=, youtu.be/, /embed/, /shorts/, /live/) or a bare 11-char ID.
  */
+// eslint-disable-next-line react-refresh/only-export-components -- shared parser utility stays beside its parser
 export function extractYouTubeVideoId(input: string): string | null {
   const raw = input.trim()
   if (!raw) return null
@@ -46,7 +49,11 @@ export function extractYouTubeVideoId(input: string): string | null {
       const seg = parsed.pathname.split('/').filter(Boolean)[0] ?? ''
       return /^[a-zA-Z0-9_-]{11}$/.test(seg) ? seg : null
     }
-    if (host === 'youtube.com' || host === 'm.youtube.com' || host === 'youtube-nocookie.com') {
+    if (
+      host === 'youtube.com' ||
+      host === 'm.youtube.com' ||
+      host === 'youtube-nocookie.com'
+    ) {
       const vParam = parsed.searchParams.get('v')
       if (vParam && /^[a-zA-Z0-9_-]{11}$/.test(vParam)) {
         return vParam
@@ -54,7 +61,10 @@ export function extractYouTubeVideoId(input: string): string | null {
       const parts = parsed.pathname.split('/').filter(Boolean)
       if (
         parts.length >= 2 &&
-        (parts[0] === 'embed' || parts[0] === 'shorts' || parts[0] === 'live' || parts[0] === 'v') &&
+        (parts[0] === 'embed' ||
+          parts[0] === 'shorts' ||
+          parts[0] === 'live' ||
+          parts[0] === 'v') &&
         /^[a-zA-Z0-9_-]{11}$/.test(parts[1])
       ) {
         return parts[1]
@@ -69,10 +79,12 @@ export function extractYouTubeVideoId(input: string): string | null {
 function isSafeMediaSrc(raw: string): boolean {
   const s = raw.trim()
   if (!s) return false
-  return s.startsWith('https://') || s.startsWith('http://') || s.startsWith('/')
+  return (
+    s.startsWith('https://') || s.startsWith('http://') || s.startsWith('/')
+  )
 }
 
-function matchLineEmbed(line: string): ContentBlock | null {
+function matchLineEmbed(line: string): ParsedContentBlock | null {
   const trimmed = line.trim()
   if (!trimmed) return null
 
@@ -91,7 +103,9 @@ function matchLineEmbed(line: string): ContentBlock | null {
   }
 
   // 3. Markdown image/embed syntax: ![youtube](URL) or ![video](URL) or ![...](*.mp4)
-  const mdEmbed = trimmed.match(/^!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)\s*$/)
+  const mdEmbed = trimmed.match(
+    /^!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)\s*$/
+  )
   if (mdEmbed) {
     const alt = mdEmbed[1].trim().toLowerCase()
     const target = mdEmbed[2].trim()
@@ -105,14 +119,20 @@ function matchLineEmbed(line: string): ContentBlock | null {
   }
 
   // 4. Raw HTML <video ... src="..."> tag on its own line
-  const htmlVideo = trimmed.match(/^<video\b[^>]*\bsrc=["']([^"']+)["'][^>]*>(?:<\/video>)?\s*$/i)
+  const htmlVideo = trimmed.match(
+    /^<video\b[^>]*\bsrc=["']([^"']+)["'][^>]*>(?:<\/video>)?\s*$/i
+  )
   if (htmlVideo) {
     const src = htmlVideo[1].trim()
     if (isSafeMediaSrc(src)) return { type: 'video', src }
   }
 
   // 5. Standalone YouTube URL on its own line
-  if (/^https?:\/\/(?:www\.|m\.)?(?:youtube\.com|youtu\.be|youtube-nocookie\.com)\/\S+$/i.test(trimmed)) {
+  if (
+    /^https?:\/\/(?:www\.|m\.)?(?:youtube\.com|youtu\.be|youtube-nocookie\.com)\/\S+$/i.test(
+      trimmed
+    )
+  ) {
     const id = extractYouTubeVideoId(trimmed)
     if (id) return { type: 'youtube', videoId: id }
   }
@@ -135,7 +155,11 @@ function parseBlogMarkdownBlocks(markdown: string): ContentBlock[] {
   const flushMarkdown = () => {
     const joined = mdBuffer.join('\n')
     if (joined.trim().length > 0) {
-      blocks.push({ type: 'markdown', content: joined })
+      blocks.push({
+        key: `markdown-${blocks.length}`,
+        type: 'markdown',
+        content: joined,
+      })
     }
     mdBuffer = []
   }
@@ -159,7 +183,7 @@ function parseBlogMarkdownBlocks(markdown: string): ContentBlock[] {
       const embed = matchLineEmbed(line)
       if (embed) {
         flushMarkdown()
-        blocks.push(embed)
+        blocks.push({ ...embed, key: `${embed.type}-${blocks.length}` })
         continue
       }
     }
@@ -183,7 +207,10 @@ export interface BlogMarkdownProps {
  * - Full Studio Video.js player (`::video[URL]`, `![video](URL)`, or direct `.mp4/.webm/.mov` URL)
  */
 export function BlogMarkdown({ content, className }: BlogMarkdownProps) {
-  const blocks = useMemo(() => parseBlogMarkdownBlocks(content || ''), [content])
+  const blocks = useMemo(
+    () => parseBlogMarkdownBlocks(content || ''),
+    [content]
+  )
 
   if (blocks.length === 0) {
     return null
@@ -191,17 +218,18 @@ export function BlogMarkdown({ content, className }: BlogMarkdownProps) {
 
   return (
     <div className={cn('space-y-4', className)}>
-      {blocks.map((block, idx) => {
+      {blocks.map((block) => {
         if (block.type === 'youtube') {
           return (
             <div
-              key={`yt-${idx}-${block.videoId}`}
+              key={block.key}
               className='my-4 aspect-video w-full overflow-hidden rounded-lg border bg-black shadow-sm'
             >
               <iframe
                 src={`https://www.youtube.com/embed/${block.videoId}?rel=0`}
                 title={`YouTube video ${block.videoId}`}
                 className='h-full w-full border-0'
+                sandbox='allow-scripts allow-presentation'
                 allow='accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share'
                 referrerPolicy='strict-origin-when-cross-origin'
                 loading='lazy'
@@ -214,7 +242,7 @@ export function BlogMarkdown({ content, className }: BlogMarkdownProps) {
         if (block.type === 'video') {
           return (
             <div
-              key={`vid-${idx}-${block.src}`}
+              key={block.key}
               className='my-4 w-full overflow-hidden rounded-lg border bg-black shadow-sm'
             >
               <VideoJsPlayer
@@ -230,7 +258,7 @@ export function BlogMarkdown({ content, className }: BlogMarkdownProps) {
 
         return (
           <RichContent
-            key={`md-${idx}`}
+            key={block.key}
             content={block.content}
             mode='markdown'
             className='max-w-none'

@@ -96,6 +96,8 @@ export interface ToolEvent {
   error?: string
   startedAt?: number
   completedAt?: number
+  /** Monotonic order among reasoning and tool events at the same text offset. */
+  timelineOrder?: number
   /**
    * Character offset into the assistant content where the call happened, so
    * transient indicators render at the usage position instead of the top.
@@ -115,6 +117,8 @@ export interface ThoughtBlock {
   anchor: number
   startedAt?: number
   completedAt?: number
+  /** Monotonic order among reasoning and tool events at the same text offset. */
+  timelineOrder?: number
 }
 
 export interface Message {
@@ -138,6 +142,7 @@ export interface Message {
     startedAt?: number
     completedAt?: number
     durationMs?: number
+    timelineOrder?: number
   }
   isReasoningStreaming?: boolean
   isReasoningComplete?: boolean

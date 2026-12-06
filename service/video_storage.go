@@ -27,9 +27,8 @@ const (
 )
 
 // ErrVideoStorageQuotaExceeded is returned by StoreVideoFromURL when the user
-// is over their per-user video storage cap. The caller records the upstream
-// URL instead - the frontend imports the video into the browser's IndexedDB,
-// and generation is never blocked by a full storage bucket.
+// is over their per-user video storage cap. The task poller fails the task
+// rather than exposing an expiring upstream URL as a successful result.
 var ErrVideoStorageQuotaExceeded = errors.New("video storage quota exceeded")
 
 // VideoMaxQuotaBytes exposes the per-user cap for callers that render quota UI.
@@ -53,9 +52,7 @@ func VideoStorageStats(userID int) (used int64, limit int64, count int64, err er
 }
 
 // CheckVideoStorageQuota reports whether the user already sits on their storage
-// limit. Admins are exempt. Kept for callers that want the current state;
-// generation is never blocked by this now - the store path simply skips
-// server-side storage and the frontend falls back to IndexedDB.
+// limit. Admins are exempt. Kept for callers that want the current state.
 func CheckVideoStorageQuota(userID int) *types.NewAPIError {
 	if model.IsAdmin(userID) {
 		return nil
@@ -92,10 +89,9 @@ func IsVideoStorageQuotaExhausted(userID int) bool {
 }
 
 // StoreVideoFromURL downloads an upstream media URL to local disk and records it
-// against the user's quota. Returns the local public URL. When the user is on or
-// over their quota the store is skipped and ErrVideoStorageQuotaExceeded is
-// returned so the caller keeps the upstream URL instead - generation itself is
-// never blocked.
+// against the user's quota. Returns the local public URL. A quota or storage
+// failure is returned to the task poller; callers must not publish the
+// short-lived upstream URL as a successful result.
 func StoreVideoFromURL(ctx context.Context, userID int, taskID string, upstreamURL string, kind string) (string, error) {
 	return StoreVideoFromURLForModel(ctx, userID, taskID, upstreamURL, kind, "")
 }

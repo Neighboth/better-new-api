@@ -598,14 +598,25 @@ func (a *TaskAdaptor) convertToAepiJobRequest(c *gin.Context, req *relaycommon.T
 			}
 		}
 
-		if refs, ok := req.Metadata["reference_images"].([]any); ok && len(refs) > 0 {
+		var refs []string
+		switch value := req.Metadata["reference_images"].(type) {
+		case []string:
+			refs = value
+		case []any:
+			for _, ref := range value {
+				if refString, ok := ref.(string); ok {
+					refs = append(refs, refString)
+				}
+			}
+		}
+		if len(refs) > 0 {
 			var refIDs []string
-			for _, r := range refs {
-				if rStr, ok := r.(string); ok && rStr != "" {
-					if resolved, err := a.resolveSource(c, rStr); err == nil && resolved != "" {
+			for _, ref := range refs {
+				if ref != "" {
+					if resolved, err := a.resolveSource(c, ref); err == nil && resolved != "" {
 						refIDs = append(refIDs, resolved)
 					} else {
-						refIDs = append(refIDs, rStr)
+						refIDs = append(refIDs, ref)
 					}
 				}
 			}

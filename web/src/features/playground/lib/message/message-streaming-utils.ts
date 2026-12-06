@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { t } from 'i18next'
+import { nanoid } from 'nanoid'
 
 import { ERROR_MESSAGES, MESSAGE_ROLES, MESSAGE_STATUS } from '../../constants'
 import type { ChatCompletionResponse, Message } from '../../types'
@@ -27,6 +28,7 @@ import {
   startReasoningTiming,
 } from './message-timing-utils'
 import {
+  getNextMessageTimelineOrder,
   getCurrentVersion,
   hasMessageContent,
   updateCurrentVersionContent,
@@ -78,6 +80,49 @@ function getAppendableChunk(currentContent: string, chunk: string): string {
   return chunk.slice(currentContent.length)
 }
 
+function appendPostToolReasoning(message: Message, chunk: string): Message {
+  const thoughts = [...(message.thoughts ?? [])]
+  let activeThoughtIndex = -1
+  for (let index = thoughts.length - 1; index >= 0; index -= 1) {
+    if (thoughts[index].completedAt === undefined) {
+      activeThoughtIndex = index
+      break
+    }
+  }
+  const activeThought = thoughts[activeThoughtIndex]
+  const appendableChunk = getAppendableChunk(
+    activeThought?.content ?? '',
+    chunk
+  )
+  if (!appendableChunk) {
+    return { ...message, isReasoningStreaming: true }
+  }
+
+  if (activeThought) {
+    thoughts[activeThoughtIndex] = {
+      ...activeThought,
+      content: activeThought.content + appendableChunk,
+    }
+  } else {
+    thoughts.push({
+      id: nanoid(),
+      content: appendableChunk,
+      anchor: getCurrentVersion(message).content.length,
+      startedAt: Date.now(),
+      timelineOrder: getNextMessageTimelineOrder(message),
+    })
+  }
+
+  return {
+    ...message,
+    reasoning: undefined,
+    thoughts,
+    isReasoningStreaming: true,
+    activeTool: null,
+    status: MESSAGE_STATUS.STREAMING,
+  }
+}
+
 export function applyStreamingChunk(
   message: Message,
   type: StreamChunkType,
@@ -88,6 +133,9 @@ export function applyStreamingChunk(
   }
 
   if (type === 'reasoning') {
+    if (message.toolEvents?.some((event) => event.status !== 'running')) {
+      return appendPostToolReasoning(message, chunk)
+    }
     const reasoning = startReasoningTiming(message)
     const appendableChunk = getAppendableChunk(reasoning.content, chunk)
 
@@ -96,6 +144,8 @@ export function applyStreamingChunk(
       reasoning: {
         ...reasoning,
         content: reasoning.content + appendableChunk,
+        timelineOrder:
+          reasoning.timelineOrder ?? getNextMessageTimelineOrder(message),
       },
       isReasoningStreaming: true,
       // Fresh output means the tool execution phase is over; drop the
@@ -107,7 +157,17 @@ export function applyStreamingChunk(
 
   const currentVersion = getCurrentVersion(message)
   const appendableChunk = getAppendableChunk(currentVersion.content, chunk)
-  const contentMessage = processStreamingContent(message, appendableChunk)
+  const contentMessage = processStreamingContent(
+    {
+      ...message,
+      thoughts: message.thoughts?.map((thought) =>
+        thought.completedAt === undefined
+          ? { ...thought, completedAt: Date.now() }
+          : thought
+      ),
+    },
+    appendableChunk
+  )
 
   return {
     ...(contentMessage.isReasoningStreaming
@@ -146,6 +206,11 @@ export function finalizeMessage(
           content: finalReasoning,
         }
       : undefined,
+    thoughts: message.thoughts?.map((thought) =>
+      thought.completedAt === undefined
+        ? { ...thought, completedAt: Date.now() }
+        : thought
+    ),
     isReasoningStreaming: false,
     // Finalization ends every in-flight tool interaction; anything still
     // marked running was interrupted.

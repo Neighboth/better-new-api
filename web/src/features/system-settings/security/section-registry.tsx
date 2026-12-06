@@ -48,7 +48,6 @@ const SECURITY_SECTIONS = [
       <SensitiveWordsSection
         defaultValues={{
           CheckSensitiveEnabled: settings.CheckSensitiveEnabled,
-          CheckSensitiveOnPromptEnabled: settings.CheckSensitiveOnPromptEnabled,
           SensitiveWords: settings.SensitiveWords,
           ModerationEnabled: settings.ModerationEnabled,
           ModerationModels: settings.ModerationModels,

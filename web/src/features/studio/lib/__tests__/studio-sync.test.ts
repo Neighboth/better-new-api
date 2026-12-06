@@ -19,12 +19,12 @@ For commercial licensing, please contact support@quantumnous.com
 
 import { describe, expect, it } from 'vitest'
 
+import type { StudioItem } from '../../types'
 import {
   isStudioItem,
   mergeStudioItems,
   stripVolatileMediaFields,
 } from '../studio-sync'
-import type { StudioItem } from '../../types'
 
 function makeItem(overrides: Partial<StudioItem> = {}): StudioItem {
   return {
@@ -42,14 +42,30 @@ function makeItem(overrides: Partial<StudioItem> = {}): StudioItem {
 describe('mergeStudioItems', () => {
   it('unions local and remote items and sorts newest first', () => {
     const local = [makeItem({ id: 'local-only', createdAt: 100 })]
-    const remote = [{ item_id: 'remote-only', payload: makeItem({ id: 'remote-only', createdAt: 200 }) }]
+    const remote = [
+      {
+        item_id: 'remote-only',
+        payload: makeItem({ id: 'remote-only', createdAt: 200 }),
+      },
+    ]
     const merged = mergeStudioItems(local, remote)
     expect(merged.map((item) => item.id)).toEqual(['remote-only', 'local-only'])
   })
 
   it('remote payload wins for the same id (account-wide truth)', () => {
-    const local = [makeItem({ id: 'shared', prompt: 'local prompt', createdAt: 100 })]
-    const remote = [{ item_id: 'shared', payload: makeItem({ id: 'shared', prompt: 'remote prompt', createdAt: 100 }) }]
+    const local = [
+      makeItem({ id: 'shared', prompt: 'local prompt', createdAt: 100 }),
+    ]
+    const remote = [
+      {
+        item_id: 'shared',
+        payload: makeItem({
+          id: 'shared',
+          prompt: 'remote prompt',
+          createdAt: 100,
+        }),
+      },
+    ]
     const merged = mergeStudioItems(local, remote)
     expect(merged).toHaveLength(1)
     expect(merged[0].prompt).toBe('remote prompt')
@@ -83,20 +99,42 @@ describe('stripVolatileMediaFields', () => {
       details: {
         startFrame: 'data:image/png;base64,AAAA',
         endFrame: 'https://cdn.example/end.png',
-        referenceImages: ['data:image/png;base64,BBBB', 'https://cdn.example/ref.png'],
+        referenceImages: [
+          'data:image/png;base64,BBBB',
+          'https://cdn.example/ref.png',
+        ],
+        referenceAudios: [
+          'data:audio/wav;base64,AAAA',
+          'https://cdn.example/ref.wav',
+        ],
+        referenceVideos: [
+          'data:video/mp4;base64,AAAA',
+          'https://cdn.example/ref.mp4',
+        ],
         negativePrompt: 'no blur',
       },
     })
     const stripped = stripVolatileMediaFields(item)
     expect(stripped.details?.startFrame).toBeUndefined()
     expect(stripped.details?.endFrame).toBe('https://cdn.example/end.png')
-    expect(stripped.details?.referenceImages).toEqual(['https://cdn.example/ref.png'])
+    expect(stripped.details?.referenceImages).toEqual([
+      'https://cdn.example/ref.png',
+    ])
+    expect(stripped.details?.referenceAudios).toEqual([
+      'https://cdn.example/ref.wav',
+    ])
+    expect(stripped.details?.referenceVideos).toEqual([
+      'https://cdn.example/ref.mp4',
+    ])
     expect(stripped.details?.negativePrompt).toBe('no blur')
   })
 
   it('drops the details object entirely when nothing remains', () => {
     const item = makeItem({
-      details: { startFrame: 'data:image/png;base64,AAAA', referenceImages: ['data:image/png;base64,BBBB'] },
+      details: {
+        startFrame: 'data:image/png;base64,AAAA',
+        referenceImages: ['data:image/png;base64,BBBB'],
+      },
     })
     const stripped = stripVolatileMediaFields(item)
     expect(stripped.details).toBeUndefined()
@@ -113,8 +151,15 @@ describe('stripVolatileMediaFields', () => {
 
   it('keeps non-data reference lists as-is', () => {
     const item = makeItem({
-      details: { referenceImages: ['https://cdn.example/a.png', 'https://cdn.example/b.png'] },
+      details: {
+        referenceImages: [
+          'https://cdn.example/a.png',
+          'https://cdn.example/b.png',
+        ],
+      },
     })
-    expect(stripVolatileMediaFields(item).details?.referenceImages).toHaveLength(2)
+    expect(
+      stripVolatileMediaFields(item).details?.referenceImages
+    ).toHaveLength(2)
   })
 })

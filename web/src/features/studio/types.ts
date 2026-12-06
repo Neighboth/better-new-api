@@ -30,6 +30,10 @@ export type StudioItemDetails = {
   endFrame?: string
   /** Character/style reference images passed to the engine. */
   referenceImages?: string[]
+  /** Audio reference clips passed to the engine. */
+  referenceAudios?: string[]
+  /** Video reference clips passed to the engine. */
+  referenceVideos?: string[]
   /** Engine/model variant selected, if set. */
   engine?: string
   /** Sampling seed, when the provider exposes one. */

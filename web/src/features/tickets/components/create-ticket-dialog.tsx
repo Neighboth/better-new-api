@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Loader2 } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -33,6 +33,8 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
+import { InlineCaptchaChallenge } from '@/features/auth/components/captcha-dialog'
+import { useCaptcha } from '@/features/auth/hooks/use-captcha'
 
 import { createTicket } from '../api'
 import type { TicketCategory, TicketPriority } from '../types'
@@ -49,11 +51,22 @@ export function CreateTicketDialog({
   onSuccess,
 }: CreateTicketDialogProps) {
   const { t } = useTranslation()
+  const { isCaptchaEnabled, providers: captchaProviders } = useCaptcha()
   const [loading, setLoading] = useState(false)
   const [title, setTitle] = useState('')
   const [category, setCategory] = useState<TicketCategory>('technical')
   const [priority, setPriority] = useState<TicketPriority>('normal')
   const [content, setContent] = useState('')
+  const [captchaToken, setCaptchaToken] = useState('')
+  const [captchaProvider, setCaptchaProvider] = useState('')
+  const [captchaReset, setCaptchaReset] = useState(0)
+
+  useEffect(() => {
+    if (!open) return
+    setCaptchaToken('')
+    setCaptchaProvider('')
+    setCaptchaReset((current) => current + 1)
+  }, [open])
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -65,15 +78,25 @@ export function CreateTicketDialog({
       toast.error(t('Please enter your message'))
       return
     }
+    if (isCaptchaEnabled && !captchaToken) {
+      toast.error(t('Please complete the human verification below'))
+      return
+    }
 
     try {
       setLoading(true)
-      const res = await createTicket({
-        title: title.trim(),
-        category,
-        priority,
-        content: content.trim(),
-      })
+      const res = await createTicket(
+        {
+          title: title.trim(),
+          category,
+          priority,
+          content: content.trim(),
+        },
+        {
+          turnstile: captchaToken,
+          captcha_provider: captchaProvider,
+        }
+      )
 
       if (res.success) {
         toast.success(t('Ticket created successfully!'))
@@ -81,12 +104,16 @@ export function CreateTicketDialog({
         setContent('')
         setCategory('technical')
         setPriority('normal')
+        setCaptchaToken('')
+        setCaptchaProvider('')
         onOpenChange(false)
         onSuccess()
       } else {
+        setCaptchaReset((current) => current + 1)
         toast.error(res.message || t('Failed to create ticket'))
       }
     } catch {
+      setCaptchaReset((current) => current + 1)
       toast.error(t('Failed to create ticket'))
     } finally {
       setLoading(false)
@@ -114,7 +141,9 @@ export function CreateTicketDialog({
         if (!loading) onOpenChange(val)
       }}
       title={t('Create Support Ticket')}
-      description={t('Describe your issue or question and our support team will get back to you.')}
+      description={t(
+        'Describe your issue or question and our support team will get back to you.'
+      )}
       contentClassName='sm:max-w-lg'
       bodyClassName='space-y-4 py-2'
       footer={
@@ -130,7 +159,12 @@ export function CreateTicketDialog({
           <Button
             type='button'
             onClick={handleSubmit}
-            disabled={loading || !title.trim() || !content.trim()}
+            disabled={
+              loading ||
+              !title.trim() ||
+              !content.trim() ||
+              (isCaptchaEnabled && !captchaToken)
+            }
           >
             {loading && <Loader2 className='mr-2 h-4 w-4 animate-spin' />}
             {t('Submit Ticket')}
@@ -165,10 +199,16 @@ export function CreateTicketDialog({
                 </SelectValue>
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value='billing'>{t('Billing & Payments')}</SelectItem>
-                <SelectItem value='technical'>{t('Technical Issue')}</SelectItem>
+                <SelectItem value='billing'>
+                  {t('Billing & Payments')}
+                </SelectItem>
+                <SelectItem value='technical'>
+                  {t('Technical Issue')}
+                </SelectItem>
                 <SelectItem value='account'>{t('Account & Auth')}</SelectItem>
-                <SelectItem value='feature_request'>{t('Feature Request')}</SelectItem>
+                <SelectItem value='feature_request'>
+                  {t('Feature Request')}
+                </SelectItem>
                 <SelectItem value='other'>{t('Other')}</SelectItem>
               </SelectContent>
             </Select>
@@ -202,11 +242,24 @@ export function CreateTicketDialog({
             id='ticket-content'
             value={content}
             onChange={(e) => setContent(e.target.value)}
-            placeholder={t('Please provide details, error messages, or steps to reproduce...')}
+            placeholder={t(
+              'Please provide details, error messages, or steps to reproduce...'
+            )}
             rows={5}
             disabled={loading}
           />
         </div>
+
+        {isCaptchaEnabled && captchaProviders.length > 0 && (
+          <InlineCaptchaChallenge
+            providers={captchaProviders}
+            resetCounter={captchaReset}
+            onChange={(token, provider) => {
+              setCaptchaToken(token)
+              setCaptchaProvider(provider)
+            }}
+          />
+        )}
       </form>
     </Dialog>
   )

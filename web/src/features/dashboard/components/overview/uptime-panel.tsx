@@ -39,6 +39,10 @@ const STATUS_COLOR_MAP: Record<number, string> = {
   3: 'bg-blue-500',
 }
 const DEFAULT_STATUS_COLOR = 'bg-muted-foreground/40'
+const UPTIME_TICKS = Array.from(
+  { length: 20 },
+  (_, index) => `uptime-tick-${index}`
+)
 
 const StatusDot = memo(function StatusDot(props: { status: number }) {
   const color = STATUS_COLOR_MAP[props.status] ?? DEFAULT_STATUS_COLOR
@@ -155,29 +159,34 @@ export function UptimePanel() {
                   >
                     <div className='flex min-w-0 flex-1 items-center gap-2'>
                       <StatusDot status={monitor.status} />
-                      <span className='truncate text-sm font-medium text-foreground' title={monitor.name}>
+                      <span
+                        className='text-foreground truncate text-sm font-medium'
+                        title={monitor.name}
+                      >
                         {monitor.name}
                       </span>
-                      {monitor.group && (
-                        <span className='text-muted-foreground/60 shrink-0 text-xs truncate max-w-[120px]'>
-                          ({monitor.group})
-                        </span>
-                      )}
                     </div>
-                    <div className='flex items-center gap-2.5 shrink-0 ml-2'>
-                      <div className='hidden sm:flex gap-[2px] items-center h-3 flex-nowrap'>
-                        {Array.from({ length: 20 }).map((_, i) => (
+                    <div className='ml-2 flex shrink-0 items-center gap-2.5'>
+                      <div className='hidden h-3 flex-nowrap items-center gap-[2px] sm:flex'>
+                        {UPTIME_TICKS.map((tick, i) => (
                           <div
-                            key={i}
+                            key={tick}
                             className={cn(
                               'w-[3px] h-full rounded-[1px] opacity-85',
-                              monitor.status === 1 || i < 18 ? 'bg-emerald-500' : 'bg-red-500'
+                              monitor.status === 1 || i < 18
+                                ? 'bg-emerald-500'
+                                : 'bg-red-500'
                             )}
                           />
                         ))}
                       </div>
-                      <span className='text-foreground font-mono text-xs sm:text-sm font-semibold tabular-nums'>
-                        {(((monitor.uptime ?? 0) <= 1 ? (monitor.uptime ?? 0) : (monitor.uptime ?? 0) / 100) * 100).toFixed(2)}%
+                      <span className='text-foreground font-mono text-xs font-semibold tabular-nums sm:text-sm'>
+                        {(
+                          ((monitor.uptime ?? 0) <= 1
+                            ? (monitor.uptime ?? 0)
+                            : (monitor.uptime ?? 0) / 100) * 100
+                        ).toFixed(2)}
+                        %
                       </span>
                     </div>
                   </div>

@@ -597,8 +597,8 @@ func SetApiRouter(router *gin.Engine) {
 		ticketRoute := apiRouter.Group("/ticket")
 		ticketRoute.Use(middleware.UserAuth())
 		{
-			ticketRoute.POST("", middleware.CriticalRateLimit(), controller.CreateTicket)
-			ticketRoute.POST("/", middleware.CriticalRateLimit(), controller.CreateTicket)
+			ticketRoute.POST("", middleware.CriticalRateLimit(), middleware.UserCriticalRateLimit("ticket-create"), middleware.TurnstileCheck(), controller.CreateTicket)
+			ticketRoute.POST("/", middleware.CriticalRateLimit(), middleware.UserCriticalRateLimit("ticket-create"), middleware.TurnstileCheck(), controller.CreateTicket)
 			ticketRoute.GET("/:id", controller.GetTicketDetail)
 			ticketRoute.POST("/:id/message", controller.AddTicketMessage)
 			ticketRoute.POST("/:id/upload", controller.UploadTicketMedia)
