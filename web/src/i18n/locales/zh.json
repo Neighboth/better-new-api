@@ -9917,6 +9917,12 @@
     "Models are tried in order. On 429, 5xx, timeout, or an unreadable answer the next model is used. If every model fails, the request is allowed through unchecked.": "按顺序尝试模型。遇到 429、5xx、超时或无法解析的回答时切换到下一个模型。如果所有模型都失败，请求将不做检查直接放行。",
     "Prompt & response payload is not available for this log (not captured or expired).": "该日志没有可用的提示词与响应内容（未捕获或已过期）。",
     "Moderation": "内容审核",
-    "Save moderation": "保存审核设置"
+    "Save moderation": "保存审核设置",
+    "Guest Daily Ticket Creation Limit (per IP)": "访客每日工单创建上限（每个 IP）",
+    "Maximum tickets a guest IP can create per day (0 = unlimited).": "每个访客 IP 每日可创建的工单数上限（0 = 不限）。",
+    "Authenticated Daily Ticket Creation Limit": "已登录用户每日工单创建上限",
+    "Maximum tickets each authenticated account can create per day (0 = unlimited).": "每个已登录账户每日可创建的工单数上限（0 = 不限）。",
+    "Shared Ticket Creation Cooldown (seconds)": "共享工单创建冷却时间（秒）",
+    "Minimum seconds between ticket creations from one IP, shared by guests and authenticated users (0 = disabled).": "同一 IP 创建工单的最短间隔，访客和已登录用户共用（0 = 禁用）。"
   }
 }

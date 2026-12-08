@@ -97,14 +97,14 @@ func TestGuestLiveSupportEmailWhitelistReturnsI18nCode(t *testing.T) {
 	assert.Equal(t, "EMAIL_DOMAIN_WHITELIST_LIVE_SUPPORT", resp["code"])
 }
 
-func TestLiveSupportConcurrentAndDailyIPLimits(t *testing.T) {
+func TestGuestTicketDailyLimitAppliesWithoutActiveSessionLimit(t *testing.T) {
 	cleanup := setupTicketTestEnv(t)
 	defer cleanup()
 
 	ts := operation_setting.GetTicketSetting()
-	ts.LiveSupportMaxConcurrentPerIP = 1
-	ts.LiveSupportDailyGuestLimit = 2
-	resetLiveSupportGuestDailyCountersForTest()
+	ts.GuestDailyCreateLimit = 2
+	ts.CreateCooldownSeconds = 0
+	resetTicketCreationLimitStoreForTest()
 
 	postGuest := func(ip string) (int, map[string]any) {
 		w := httptest.NewRecorder()
@@ -118,27 +118,81 @@ func TestLiveSupportConcurrentAndDailyIPLimits(t *testing.T) {
 		return w.Code, resp
 	}
 
-	// 1st guest session succeeds
+	// Both guest sessions succeed despite the first one remaining active.
 	_, r1 := postGuest("203.0.113.10")
 	require.Equal(t, true, r1["success"])
-	t1ID := int(r1["data"].(map[string]any)["id"].(float64))
-
-	// 2nd concurrent session from same IP must fail with concurrent limit
 	_, r2 := postGuest("203.0.113.10")
-	assert.Equal(t, false, r2["success"])
-	assert.Equal(t, "LIVE_SUPPORT_CONCURRENT_LIMIT", r2["code"])
+	require.Equal(t, true, r2["success"])
 
-	// Delete 1st ticket (simulating admin archive/delete on close) -> 2nd today succeeds
-	require.NoError(t, model.DeleteTicket(t1ID))
 	_, r3 := postGuest("203.0.113.10")
-	require.Equal(t, true, r3["success"])
-	t3ID := int(r3["data"].(map[string]any)["id"].(float64))
+	assert.Equal(t, false, r3["success"])
+	assert.Equal(t, "TICKET_GUEST_DAILY_LIMIT", r3["code"])
+}
 
-	// Delete 2nd ticket -> 3rd today MUST still hit daily limit of 2
-	require.NoError(t, model.DeleteTicket(t3ID))
-	_, r4 := postGuest("203.0.113.10")
-	assert.Equal(t, false, r4["success"])
-	assert.Equal(t, "LIVE_SUPPORT_DAILY_GUEST_LIMIT", r4["code"])
+func TestTicketCreateCooldownIsSharedAcrossGuestAndAuthenticated(t *testing.T) {
+	cleanup := setupTicketTestEnv(t)
+	defer cleanup()
+
+	ts := operation_setting.GetTicketSetting()
+	ts.GuestDailyCreateLimit = 0
+	ts.AuthenticatedDailyCreateLimit = 0
+	ts.CreateCooldownSeconds = 60
+	resetTicketCreationLimitStoreForTest()
+
+	guestRecorder := httptest.NewRecorder()
+	guestContext, _ := gin.CreateTestContext(guestRecorder)
+	guestContext.Request = httptest.NewRequest(http.MethodPost, "/api/ticket/guest", bytes.NewBufferString(`{"contact":"guest@example.com","content":"hello"}`))
+	guestContext.Request.Header.Set("Content-Type", "application/json")
+	guestContext.Request.RemoteAddr = "203.0.113.20:12345"
+	CreateGuestTicket(guestContext)
+	require.Equal(t, http.StatusOK, guestRecorder.Code)
+	var guestResponse map[string]any
+	require.NoError(t, json.Unmarshal(guestRecorder.Body.Bytes(), &guestResponse))
+	require.Equal(t, true, guestResponse["success"])
+
+	userRecorder := httptest.NewRecorder()
+	userContext, _ := gin.CreateTestContext(userRecorder)
+	userContext.Set("id", 42)
+	userContext.Request = httptest.NewRequest(http.MethodPost, "/api/ticket", bytes.NewBufferString(`{"title":"Follow-up","content":"hello"}`))
+	userContext.Request.Header.Set("Content-Type", "application/json")
+	userContext.Request.RemoteAddr = "203.0.113.20:12345"
+	CreateTicket(userContext)
+
+	assert.Equal(t, http.StatusTooManyRequests, userRecorder.Code)
+	var resp map[string]any
+	require.NoError(t, json.Unmarshal(userRecorder.Body.Bytes(), &resp))
+	assert.Equal(t, "TICKET_CREATE_COOLDOWN", resp["code"])
+}
+
+func TestAuthenticatedTicketDailyLimitIsPerAccount(t *testing.T) {
+	cleanup := setupTicketTestEnv(t)
+	defer cleanup()
+
+	ts := operation_setting.GetTicketSetting()
+	ts.GuestDailyCreateLimit = 0
+	ts.AuthenticatedDailyCreateLimit = 1
+	ts.CreateCooldownSeconds = 0
+	resetTicketCreationLimitStoreForTest()
+
+	post := func(userID int) map[string]any {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Set("id", userID)
+		c.Request = httptest.NewRequest(http.MethodPost, "/api/ticket", bytes.NewBufferString(`{"title":"Question","content":"hello"}`))
+		c.Request.Header.Set("Content-Type", "application/json")
+		c.Request.RemoteAddr = "203.0.113.30:12345"
+		CreateTicket(c)
+		var response map[string]any
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
+		return response
+	}
+
+	first := post(42)
+	require.Equal(t, true, first["success"])
+	blocked := post(42)
+	assert.Equal(t, "TICKET_AUTHENTICATED_DAILY_LIMIT", blocked["code"])
+	otherUser := post(43)
+	assert.Equal(t, true, otherUser["success"])
 }
 
 func TestIsAllowedLiveSupportMedia(t *testing.T) {

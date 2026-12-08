@@ -9917,6 +9917,12 @@
     "Models are tried in order. On 429, 5xx, timeout, or an unreadable answer the next model is used. If every model fails, the request is allowed through unchecked.": "Các mô hình được thử theo thứ tự. Khi gặp 429, 5xx, quá thời gian hoặc phản hồi không đọc được, mô hình tiếp theo sẽ được dùng. Nếu tất cả đều thất bại, yêu cầu được cho qua mà không kiểm tra.",
     "Prompt & response payload is not available for this log (not captured or expired).": "Nội dung lời nhắc và phản hồi không có sẵn cho nhật ký này (chưa được ghi lại hoặc đã hết hạn).",
     "Moderation": "Kiểm duyệt",
-    "Save moderation": "Lưu kiểm duyệt"
+    "Save moderation": "Lưu kiểm duyệt",
+    "Guest Daily Ticket Creation Limit (per IP)": "Giới hạn tạo yêu cầu hằng ngày cho khách (mỗi IP)",
+    "Maximum tickets a guest IP can create per day (0 = unlimited).": "Số yêu cầu tối đa mà một IP khách có thể tạo mỗi ngày (0 = không giới hạn).",
+    "Authenticated Daily Ticket Creation Limit": "Giới hạn tạo yêu cầu hằng ngày cho tài khoản đã đăng nhập",
+    "Maximum tickets each authenticated account can create per day (0 = unlimited).": "Số yêu cầu tối đa mỗi tài khoản đã đăng nhập có thể tạo mỗi ngày (0 = không giới hạn).",
+    "Shared Ticket Creation Cooldown (seconds)": "Thời gian chờ chung giữa các lần tạo yêu cầu (giây)",
+    "Minimum seconds between ticket creations from one IP, shared by guests and authenticated users (0 = disabled).": "Khoảng thời gian tối thiểu giữa các lần tạo yêu cầu từ cùng một IP, dùng chung cho khách và người dùng đã đăng nhập (0 = tắt)."
   }
 }

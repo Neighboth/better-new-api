@@ -9918,6 +9918,12 @@
     "Models are tried in order. On 429, 5xx, timeout, or an unreadable answer the next model is used. If every model fails, the request is allowed through unchecked.": "Modeller sırayla denenir. 429, 5xx, zaman aşımı veya okunamayan yanıtta bir sonraki model kullanılır. Tüm modeller başarısız olursa istek kontrol edilmeden geçirilir.",
     "Prompt & response payload is not available for this log (not captured or expired).": "Bu günlük için istem ve yanıt içeriği mevcut değil (kaydedilmemiş veya süresi dolmuş).",
     "Moderation": "Moderasyon",
-    "Save moderation": "Moderasyonu kaydet"
+    "Save moderation": "Moderasyonu kaydet",
+    "Guest Daily Ticket Creation Limit (per IP)": "Misafir Günlük Destek Talebi Oluşturma Sınırı (IP başına)",
+    "Maximum tickets a guest IP can create per day (0 = unlimited).": "Bir misafir IP adresinin günde oluşturabileceği maksimum destek talebi sayısı (0 = sınırsız).",
+    "Authenticated Daily Ticket Creation Limit": "Oturum Açmış Hesaplar İçin Günlük Destek Talebi Sınırı",
+    "Maximum tickets each authenticated account can create per day (0 = unlimited).": "Her oturum açmış hesabın günde oluşturabileceği maksimum destek talebi sayısı (0 = sınırsız).",
+    "Shared Ticket Creation Cooldown (seconds)": "Ortak Destek Talebi Oluşturma Bekleme Süresi (saniye)",
+    "Minimum seconds between ticket creations from one IP, shared by guests and authenticated users (0 = disabled).": "Misafirler ve oturum açmış kullanıcılar için aynı IP üzerinden destek talebi oluşturma arasındaki en kısa süre (0 = devre dışı)."
   }
 }

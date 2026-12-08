@@ -9917,6 +9917,12 @@
     "Models are tried in order. On 429, 5xx, timeout, or an unreadable answer the next model is used. If every model fails, the request is allowed through unchecked.": "Модели пробуются по порядку. При 429, 5xx, тайм-ауте или нечитаемом ответе используется следующая модель. Если все модели недоступны, запрос пропускается без проверки.",
     "Prompt & response payload is not available for this log (not captured or expired).": "Запрос и ответ недоступны для этого журнала (не сохранены или истекли).",
     "Moderation": "Модерация",
-    "Save moderation": "Сохранить модерацию"
+    "Save moderation": "Сохранить модерацию",
+    "Guest Daily Ticket Creation Limit (per IP)": "Дневной лимит создания обращений гостями (на IP)",
+    "Maximum tickets a guest IP can create per day (0 = unlimited).": "Максимальное число обращений, которое гостевой IP может создать за день (0 = без ограничений).",
+    "Authenticated Daily Ticket Creation Limit": "Дневной лимит обращений для аккаунта",
+    "Maximum tickets each authenticated account can create per day (0 = unlimited).": "Максимальное число обращений, которое каждый авторизованный аккаунт может создать за день (0 = без ограничений).",
+    "Shared Ticket Creation Cooldown (seconds)": "Общий интервал между созданием обращений (секунды)",
+    "Minimum seconds between ticket creations from one IP, shared by guests and authenticated users (0 = disabled).": "Минимальный интервал между созданием обращений с одного IP для гостей и авторизованных пользователей (0 = отключено)."
   }
 }

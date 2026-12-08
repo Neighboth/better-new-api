@@ -47,7 +47,9 @@ function parseAutoModelRankings(raw: unknown): Record<string, string[]> {
   if (typeof raw !== 'string' || raw.trim() === '') return {}
   try {
     const parsed = JSON.parse(raw) as unknown
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return {}
+    }
     const result: Record<string, string[]> = {}
     for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
       if (!Array.isArray(value)) continue
@@ -74,10 +76,10 @@ const OPERATIONS_SECTIONS = [
           ModelsAPIRequireKey: settings.ModelsAPIRequireKey ?? true,
         }}
       />
-      ),
-    },
-    {
-      id: 'relay-fallback',
+    ),
+  },
+  {
+    id: 'relay-fallback',
     titleKey: 'Relay Fallback',
     build: (settings: OperationsSettings) => (
       <RelayFallbackSection
@@ -146,11 +148,14 @@ const OPERATIONS_SECTIONS = [
           mediaMaxPerTicketMB: Number(
             settings['ticket_setting.media_max_per_ticket_mb'] ?? 500
           ),
-          liveSupportMaxConcurrentPerIP: Number(
-            settings['ticket_setting.live_support_max_concurrent_per_ip'] ?? 1
+          guestDailyCreateLimit: Number(
+            settings['ticket_setting.guest_daily_create_limit'] ?? 10
           ),
-          liveSupportDailyGuestLimit: Number(
-            settings['ticket_setting.live_support_daily_guest_limit'] ?? 10
+          authenticatedDailyCreateLimit: Number(
+            settings['ticket_setting.authenticated_daily_create_limit'] ?? 20
+          ),
+          createCooldownSeconds: Number(
+            settings['ticket_setting.create_cooldown_seconds'] ?? 30
           ),
         }}
       />

@@ -9917,6 +9917,12 @@
     "Models are tried in order. On 429, 5xx, timeout, or an unreadable answer the next model is used. If every model fails, the request is allowed through unchecked.": "モデルは順番に試されます。429、5xx、タイムアウト、または解析できない応答の場合は次のモデルを使用します。すべて失敗した場合、リクエストは検査なしで通過します。",
     "Prompt & response payload is not available for this log (not captured or expired).": "このログのプロンプトと応答は利用できません（未取得または期限切れ）。",
     "Moderation": "モデレーション",
-    "Save moderation": "モデレーションを保存"
+    "Save moderation": "モデレーションを保存",
+    "Guest Daily Ticket Creation Limit (per IP)": "ゲストの1日あたりのチケット作成上限（IPごと）",
+    "Maximum tickets a guest IP can create per day (0 = unlimited).": "ゲスト IP が1日に作成できるチケット数の上限（0 = 無制限）。",
+    "Authenticated Daily Ticket Creation Limit": "認証済みアカウントの1日あたりのチケット作成上限",
+    "Maximum tickets each authenticated account can create per day (0 = unlimited).": "各認証済みアカウントが1日に作成できるチケット数の上限（0 = 無制限）。",
+    "Shared Ticket Creation Cooldown (seconds)": "共通チケット作成クールダウン（秒）",
+    "Minimum seconds between ticket creations from one IP, shared by guests and authenticated users (0 = disabled).": "ゲストと認証済みユーザーで共通する、同一 IP からのチケット作成最短間隔（秒、0 = 無効）。"
   }
 }

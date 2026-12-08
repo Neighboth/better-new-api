@@ -659,28 +659,39 @@ func GenerateTicketTranscript(ticket *Ticket, messages []*TicketMessage) string 
 	return sb.String()
 }
 
-func CountActiveLiveSupportTicketsByIP(clientIP string) (int64, error) {
+func CountGuestTicketsCreatedSinceByIP(clientIP string, sinceUnix int64) (int64, error) {
 	ip := NormalizeBannedIP(clientIP)
 	if ip == "" {
 		return 0, nil
 	}
 	var count int64
 	err := DB.Model(&Ticket{}).
-		Where("is_live_support = ? AND status <> ? AND client_ip = ?", true, TicketStatusClosed, ip).
+		Where("is_guest = ? AND client_ip = ? AND created_at >= ?", true, ip, sinceUnix).
 		Count(&count).Error
 	return count, err
 }
 
-func CountTodayGuestLiveSupportTicketsByIP(clientIP string, dayStartUnix int64) (int64, error) {
+func CountUserTicketsCreatedSince(userId int, sinceUnix int64) (int64, error) {
+	var count int64
+	err := DB.Model(&Ticket{}).
+		Where("is_guest = ? AND user_id = ? AND created_at >= ?", false, userId, sinceUnix).
+		Count(&count).Error
+	return count, err
+}
+
+func GetLastTicketCreatedAtByIP(clientIP string) (int64, error) {
 	ip := NormalizeBannedIP(clientIP)
 	if ip == "" {
 		return 0, nil
 	}
-	var count int64
+	var lastCreatedAt int64
 	err := DB.Model(&Ticket{}).
-		Where("is_live_support = ? AND is_guest = ? AND client_ip = ? AND created_at >= ?", true, true, ip, dayStartUnix).
-		Count(&count).Error
-	return count, err
+		Select("created_at").
+		Where("client_ip = ?", ip).
+		Order("created_at DESC").
+		Limit(1).
+		Scan(&lastCreatedAt).Error
+	return lastCreatedAt, err
 }
 
 func UpdateTicketRating(ticketId int, rating int) error {

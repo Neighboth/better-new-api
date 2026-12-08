@@ -94,6 +94,9 @@ export interface TicketConfig {
   notify_user_on_reply: boolean
   media_max_global_gb?: number
   media_max_per_ticket_mb?: number
+  guest_daily_create_limit?: number
+  authenticated_daily_create_limit?: number
+  create_cooldown_seconds?: number
 }
 
 export interface CreateTicketInput {

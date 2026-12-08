@@ -93,6 +93,45 @@ func TestRedisUserRateLimiterUsesSharedFixedWindow(t *testing.T) {
 	assert.Equal(t, 23*time.Second, redisServer.TTL(key))
 }
 
+func TestGlobalAPIRateLimiterDefersTicketCreatesToTicketLimits(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	_, _ = useRateLimitMiniRedis(t)
+
+	previousEnabled := common.GlobalApiRateLimitEnable
+	previousMaximum := common.GlobalApiRateLimitNum
+	previousDuration := common.GlobalApiRateLimitDuration
+	common.GlobalApiRateLimitEnable = true
+	common.GlobalApiRateLimitNum = 1
+	common.GlobalApiRateLimitDuration = 60
+	t.Cleanup(func() {
+		common.GlobalApiRateLimitEnable = previousEnabled
+		common.GlobalApiRateLimitNum = previousMaximum
+		common.GlobalApiRateLimitDuration = previousDuration
+	})
+
+	router := gin.New()
+	require.NoError(t, router.SetTrustedProxies(nil))
+	router.Use(GlobalAPIRateLimit())
+	router.POST("/api/ticket", func(c *gin.Context) { c.Status(http.StatusNoContent) })
+	router.POST("/api/ticket/guest", func(c *gin.Context) { c.Status(http.StatusNoContent) })
+	router.POST("/api/other", func(c *gin.Context) { c.Status(http.StatusNoContent) })
+
+	remoteAddr := "192.0.2.80:12345"
+	post := func(path string) *httptest.ResponseRecorder {
+		recorder := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodPost, path, nil)
+		request.RemoteAddr = remoteAddr
+		router.ServeHTTP(recorder, request)
+		return recorder
+	}
+	for range 2 {
+		assert.Equal(t, http.StatusNoContent, post("/api/ticket").Code)
+		assert.Equal(t, http.StatusNoContent, post("/api/ticket/guest").Code)
+	}
+	assert.Equal(t, http.StatusNoContent, post("/api/other").Code)
+	assert.Equal(t, http.StatusTooManyRequests, post("/api/other").Code)
+}
+
 func TestRedisEmailVerificationRateLimiterPreservesResponseAndTTL(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	redisServer, _ := useRateLimitMiniRedis(t)

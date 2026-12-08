@@ -16,22 +16,26 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-var liveSupportGuestDailyStore = struct {
+var ticketCreationLimitStore = struct {
 	sync.Mutex
-	counts map[string]int64
-}{counts: make(map[string]int64)}
+	dailyCounts   map[string]int64
+	lastCreatedAt map[string]int64
+}{dailyCounts: make(map[string]int64), lastCreatedAt: make(map[string]int64)}
 
-func resetLiveSupportGuestDailyCountersForTest() {
-	liveSupportGuestDailyStore.Lock()
-	liveSupportGuestDailyStore.counts = make(map[string]int64)
-	liveSupportGuestDailyStore.Unlock()
+var ticketCreationMu sync.Mutex
+
+func resetTicketCreationLimitStoreForTest() {
+	ticketCreationLimitStore.Lock()
+	ticketCreationLimitStore.dailyCounts = make(map[string]int64)
+	ticketCreationLimitStore.lastCreatedAt = make(map[string]int64)
+	ticketCreationLimitStore.Unlock()
 }
 
-func liveSupportUTCDateWindow(now time.Time) (dayKey string, dayStartUnix int64, ttl time.Duration) {
+func ticketCreationUTCDateWindow(now time.Time) (dayKey string, dayStartUnix int64, ttl time.Duration) {
 	u := now.UTC()
 	dayStart := time.Date(u.Year(), u.Month(), u.Day(), 0, 0, 0, 0, time.UTC)
 	nextDay := dayStart.Add(24 * time.Hour)
-	return dayStart.Format("2006-01-02"), dayStart.Unix(), time.Until(nextDay) + time.Minute
+	return dayStart.Format("2006-01-02"), dayStart.Unix(), nextDay.Sub(now) + time.Minute
 }
 
 func liveSupportDisabledBlocked(c *gin.Context) bool {
@@ -46,97 +50,119 @@ func liveSupportDisabledBlocked(c *gin.Context) bool {
 	return true
 }
 
-func liveSupportConcurrentBlocked(c *gin.Context, clientIP string) bool {
-	limit := operation_setting.GetLiveSupportMaxConcurrentPerIP()
-	if limit <= 0 || clientIP == "" {
-		return false
+func ticketCreationRateLimitBlocked(c *gin.Context, userID int, isGuest bool, clientIP string) bool {
+	now := time.Now()
+	dayKey, dayStartUnix, _ := ticketCreationUTCDateWindow(now)
+	dailyLimit := operation_setting.GetAuthenticatedDailyCreateLimit()
+	subject := fmt.Sprintf("user:%d", userID)
+	var dbCount int64
+	var err error
+	if isGuest {
+		dailyLimit = operation_setting.GetGuestDailyCreateLimit()
+		subject = "guest:" + clientIP
+		if clientIP != "" && dailyLimit > 0 {
+			dbCount, err = model.CountGuestTicketsCreatedSinceByIP(clientIP, dayStartUnix)
+		}
+	} else if dailyLimit > 0 {
+		dbCount, err = model.CountUserTicketsCreatedSince(userID, dayStartUnix)
 	}
-	active, err := model.CountActiveLiveSupportTicketsByIP(clientIP)
 	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "Unable to verify ticket creation limits"})
+		return true
+	}
+
+	if dailyLimit > 0 && (!isGuest || clientIP != "") {
+		storeKey := dayKey + ":" + subject
+		count := dbCount
+		ticketCreationLimitStore.Lock()
+		if ticketCreationLimitStore.dailyCounts[storeKey] > count {
+			count = ticketCreationLimitStore.dailyCounts[storeKey]
+		}
+		ticketCreationLimitStore.Unlock()
+		if common.RedisEnabled && common.RDB != nil {
+			redisKey := fmt.Sprintf("ticket:create:daily:%s:%s", dayKey, subject)
+			if redisCount, redisErr := common.RDB.Get(c.Request.Context(), redisKey).Int64(); redisErr == nil && redisCount > count {
+				count = redisCount
+			}
+		}
+		if count >= int64(dailyLimit) {
+			code := "TICKET_AUTHENTICATED_DAILY_LIMIT"
+			message := "Daily ticket creation limit reached. Please try again tomorrow."
+			if isGuest {
+				code = "TICKET_GUEST_DAILY_LIMIT"
+				message = "Daily guest ticket creation limit reached for your IP address. Please try again tomorrow."
+			}
+			c.JSON(http.StatusTooManyRequests, gin.H{"success": false, "code": code, "message": message})
+			return true
+		}
+	}
+
+	cooldownSeconds := int64(operation_setting.GetCreateCooldownSeconds())
+	if cooldownSeconds == 0 || clientIP == "" {
 		return false
 	}
-	if active >= int64(limit) {
+	lastCreatedAt, err := model.GetLastTicketCreatedAtByIP(clientIP)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "Unable to verify ticket creation limits"})
+		return true
+	}
+	ticketCreationLimitStore.Lock()
+	if cached := ticketCreationLimitStore.lastCreatedAt[clientIP]; cached > lastCreatedAt {
+		lastCreatedAt = cached
+	}
+	ticketCreationLimitStore.Unlock()
+	if common.RedisEnabled && common.RDB != nil {
+		if redisLast, redisErr := common.RDB.Get(c.Request.Context(), "ticket:create:last:"+clientIP).Int64(); redisErr == nil && redisLast > lastCreatedAt {
+			lastCreatedAt = redisLast
+		}
+	}
+	cutoff := now.Unix() - cooldownSeconds
+	if lastCreatedAt > 0 && lastCreatedAt >= cutoff {
 		c.JSON(http.StatusTooManyRequests, gin.H{
 			"success": false,
-			"code":    "LIVE_SUPPORT_CONCURRENT_LIMIT",
-			"message": "An active live support session already exists from your IP address. Please continue your existing conversation or wait until it is closed.",
+			"code":    "TICKET_CREATE_COOLDOWN",
+			"message": "Please wait before creating another support ticket.",
 		})
 		return true
 	}
 	return false
 }
 
-func getGuestDailyLiveSupportCount(clientIP string, now time.Time) int64 {
-	if clientIP == "" {
-		return 0
+func recordTicketCreation(ctx context.Context, userID int, isGuest bool, clientIP string, now time.Time) {
+	dayKey, _, ttl := ticketCreationUTCDateWindow(now)
+	subject := fmt.Sprintf("user:%d", userID)
+	if isGuest {
+		subject = "guest:" + clientIP
 	}
-	dayKey, dayStartUnix, _ := liveSupportUTCDateWindow(now)
-	dbCount, _ := model.CountTodayGuestLiveSupportTicketsByIP(clientIP, dayStartUnix)
-
-	var memOrRedis int64
-	if common.RedisEnabled && common.RDB != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		redisKey := fmt.Sprintf("live_support:guest_daily:%s:%s", dayKey, clientIP)
-		if val, err := common.RDB.Get(ctx, redisKey).Int64(); err == nil {
-			memOrRedis = val
+	if !isGuest || clientIP != "" {
+		storeKey := dayKey + ":" + subject
+		ticketCreationLimitStore.Lock()
+		if len(ticketCreationLimitStore.dailyCounts) > 10000 {
+			prefix := dayKey + ":"
+			for key := range ticketCreationLimitStore.dailyCounts {
+				if !strings.HasPrefix(key, prefix) {
+					delete(ticketCreationLimitStore.dailyCounts, key)
+				}
+			}
 		}
-	} else {
-		storeKey := dayKey + ":" + clientIP
-		liveSupportGuestDailyStore.Lock()
-		memOrRedis = liveSupportGuestDailyStore.counts[storeKey]
-		liveSupportGuestDailyStore.Unlock()
-	}
-
-	if dbCount > memOrRedis {
-		return dbCount
-	}
-	return memOrRedis
-}
-
-func recordGuestDailyLiveSupportCreation(clientIP string, now time.Time) {
-	if clientIP == "" {
-		return
-	}
-	dayKey, _, ttl := liveSupportUTCDateWindow(now)
-	if common.RedisEnabled && common.RDB != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		redisKey := fmt.Sprintf("live_support:guest_daily:%s:%s", dayKey, clientIP)
-		if cnt, err := common.RDB.Incr(ctx, redisKey).Result(); err == nil && cnt == 1 {
-			_ = common.RDB.Expire(ctx, redisKey, ttl).Err()
-		}
-		return
-	}
-	storeKey := dayKey + ":" + clientIP
-	liveSupportGuestDailyStore.Lock()
-	// Prune stale dates occasionally
-	if len(liveSupportGuestDailyStore.counts) > 10000 {
-		prefix := dayKey + ":"
-		for k := range liveSupportGuestDailyStore.counts {
-			if !strings.HasPrefix(k, prefix) {
-				delete(liveSupportGuestDailyStore.counts, k)
+		ticketCreationLimitStore.dailyCounts[storeKey]++
+		ticketCreationLimitStore.Unlock()
+		if common.RedisEnabled && common.RDB != nil {
+			redisKey := fmt.Sprintf("ticket:create:daily:%s:%s", dayKey, subject)
+			if count, err := common.RDB.Incr(ctx, redisKey).Result(); err == nil && count == 1 {
+				_ = common.RDB.Expire(ctx, redisKey, ttl).Err()
 			}
 		}
 	}
-	liveSupportGuestDailyStore.counts[storeKey]++
-	liveSupportGuestDailyStore.Unlock()
-}
-
-func liveSupportGuestDailyBlocked(c *gin.Context, clientIP string) bool {
-	limit := operation_setting.GetLiveSupportDailyGuestLimit()
-	if limit <= 0 || clientIP == "" {
-		return false
+	if clientIP == "" {
+		return
 	}
-	if getGuestDailyLiveSupportCount(clientIP, time.Now()) >= int64(limit) {
-		c.JSON(http.StatusTooManyRequests, gin.H{
-			"success": false,
-			"code":    "LIVE_SUPPORT_DAILY_GUEST_LIMIT",
-			"message": "Daily guest live support limit reached for your IP address. Please sign in or try again tomorrow.",
-		})
-		return true
+	ticketCreationLimitStore.Lock()
+	ticketCreationLimitStore.lastCreatedAt[clientIP] = now.Unix()
+	ticketCreationLimitStore.Unlock()
+	if common.RedisEnabled && common.RDB != nil {
+		_ = common.RDB.Set(ctx, "ticket:create:last:"+clientIP, now.Unix(), 24*time.Hour).Err()
 	}
-	return false
 }
 
 func captureTicketClientTimezone(c *gin.Context, ticketId int) {
@@ -204,14 +230,15 @@ func GetTicketConfig(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"data": gin.H{
-			"enabled":                            setting.Enabled,
-			"live_support_enabled":               setting.LiveSupportEnabled,
-			"notify_admin_on_new_ticket":         setting.NotifyAdminOnNewTicket,
-			"notify_user_on_reply":               setting.NotifyUserOnReply,
-			"media_max_global_gb":                setting.MediaMaxGlobalGB,
-			"media_max_per_ticket_mb":            setting.MediaMaxPerTicketMB,
-			"live_support_max_concurrent_per_ip": operation_setting.GetLiveSupportMaxConcurrentPerIP(),
-			"live_support_daily_guest_limit":     operation_setting.GetLiveSupportDailyGuestLimit(),
+			"enabled":                          setting.Enabled,
+			"live_support_enabled":             setting.LiveSupportEnabled,
+			"notify_admin_on_new_ticket":       setting.NotifyAdminOnNewTicket,
+			"notify_user_on_reply":             setting.NotifyUserOnReply,
+			"media_max_global_gb":              setting.MediaMaxGlobalGB,
+			"media_max_per_ticket_mb":          setting.MediaMaxPerTicketMB,
+			"guest_daily_create_limit":         operation_setting.GetGuestDailyCreateLimit(),
+			"authenticated_daily_create_limit": operation_setting.GetAuthenticatedDailyCreateLimit(),
+			"create_cooldown_seconds":          operation_setting.GetCreateCooldownSeconds(),
 		},
 	})
 }
@@ -292,15 +319,11 @@ func CreateTicket(c *gin.Context) {
 	req.Content = strings.TrimSpace(req.Content)
 
 	clientIP := model.NormalizeBannedIP(c.ClientIP())
-	role := c.GetInt("role")
 	if req.LiveSupport {
 		if liveSupportDisabledBlocked(c) {
 			return
 		}
 		if restrictedLiveSupportBlocked(c) {
-			return
-		}
-		if role < common.RoleAdminUser && liveSupportConcurrentBlocked(c, clientIP) {
 			return
 		}
 	}
@@ -319,6 +342,11 @@ func CreateTicket(c *gin.Context) {
 		})
 		return
 	}
+	ticketCreationMu.Lock()
+	if ticketCreationRateLimitBlocked(c, userId, false, clientIP) {
+		ticketCreationMu.Unlock()
+		return
+	}
 
 	ticket := &model.Ticket{
 		UserId:        userId,
@@ -330,12 +358,15 @@ func CreateTicket(c *gin.Context) {
 	}
 
 	if err := model.CreateTicket(ticket, req.Content, req.Attachments); err != nil {
+		ticketCreationMu.Unlock()
 		c.JSON(http.StatusOK, gin.H{
 			"success": false,
 			"message": err.Error(),
 		})
 		return
 	}
+	recordTicketCreation(c.Request.Context(), userId, false, clientIP, time.Now())
+	ticketCreationMu.Unlock()
 
 	captureTicketClientTimezone(c, ticket.Id)
 
@@ -906,18 +937,19 @@ func CreateGuestTicket(c *gin.Context) {
 		return
 	}
 	clientIP := model.NormalizeBannedIP(c.ClientIP())
-	if liveSupportConcurrentBlocked(c, clientIP) {
-		return
-	}
-	if liveSupportGuestDailyBlocked(c, clientIP) {
+	ticketCreationMu.Lock()
+	if ticketCreationRateLimitBlocked(c, 0, true, clientIP) {
+		ticketCreationMu.Unlock()
 		return
 	}
 	ticket, err := model.CreateGuestTicket(req.Contact, req.Content, clientIP)
 	if err != nil {
+		ticketCreationMu.Unlock()
 		c.JSON(http.StatusOK, gin.H{"success": false, "message": err.Error()})
 		return
 	}
-	recordGuestDailyLiveSupportCreation(clientIP, time.Now())
+	recordTicketCreation(c.Request.Context(), 0, true, clientIP, time.Now())
+	ticketCreationMu.Unlock()
 	captureTicketClientTimezone(c, ticket.Id)
 	service.GlobalTicketHub.BroadcastToAdmins("new_ticket", ticket)
 	service.NotifyAdminNewTicketEmail(ticket, req.Content)

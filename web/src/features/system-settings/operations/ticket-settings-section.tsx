@@ -23,8 +23,6 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { z } from 'zod'
 
-import { Input } from '@/components/ui/input'
-import { Textarea } from '@/components/ui/textarea'
 import {
   Form,
   FormControl,
@@ -34,7 +32,9 @@ import {
   FormLabel,
   FormMessage,
 } from '@/components/ui/form'
+import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
+import { Textarea } from '@/components/ui/textarea'
 
 import {
   SettingsForm,
@@ -56,8 +56,9 @@ const schema = z.object({
   aiAssistantSystemPrompt: z.string(),
   mediaMaxGlobalGB: z.coerce.number().min(0),
   mediaMaxPerTicketMB: z.coerce.number().min(0),
-  liveSupportMaxConcurrentPerIP: z.coerce.number().int().min(0),
-  liveSupportDailyGuestLimit: z.coerce.number().int().min(0),
+  guestDailyCreateLimit: z.coerce.number().int().min(0),
+  authenticatedDailyCreateLimit: z.coerce.number().int().min(0),
+  createCooldownSeconds: z.coerce.number().int().min(0),
 })
 
 type Values = z.infer<typeof schema>
@@ -75,8 +76,9 @@ export function TicketSettingsSection({
     aiAssistantSystemPrompt?: string
     mediaMaxGlobalGB?: number
     mediaMaxPerTicketMB?: number
-    liveSupportMaxConcurrentPerIP?: number
-    liveSupportDailyGuestLimit?: number
+    guestDailyCreateLimit?: number
+    authenticatedDailyCreateLimit?: number
+    createCooldownSeconds?: number
   }
 }) {
   const { t } = useTranslation()
@@ -94,9 +96,10 @@ export function TicketSettingsSection({
       'You are a helpful customer support agent for our API platform. Use markdown and BUTTON[Text](url) when directing users to external links.',
     mediaMaxGlobalGB: defaultValues.mediaMaxGlobalGB ?? 50,
     mediaMaxPerTicketMB: defaultValues.mediaMaxPerTicketMB ?? 500,
-    liveSupportMaxConcurrentPerIP:
-      defaultValues.liveSupportMaxConcurrentPerIP ?? 1,
-    liveSupportDailyGuestLimit: defaultValues.liveSupportDailyGuestLimit ?? 10,
+    guestDailyCreateLimit: defaultValues.guestDailyCreateLimit ?? 10,
+    authenticatedDailyCreateLimit:
+      defaultValues.authenticatedDailyCreateLimit ?? 20,
+    createCooldownSeconds: defaultValues.createCooldownSeconds ?? 30,
   })
 
   const form = useForm<Values>({
@@ -117,8 +120,9 @@ export function TicketSettingsSection({
     defaultValues.aiAssistantSystemPrompt,
     defaultValues.mediaMaxGlobalGB,
     defaultValues.mediaMaxPerTicketMB,
-    defaultValues.liveSupportMaxConcurrentPerIP,
-    defaultValues.liveSupportDailyGuestLimit,
+    defaultValues.guestDailyCreateLimit,
+    defaultValues.authenticatedDailyCreateLimit,
+    defaultValues.createCooldownSeconds,
   ])
 
   const onSubmit = async (values: Values) => {
@@ -135,10 +139,10 @@ export function TicketSettingsSection({
           values.aiAssistantSystemPrompt,
         'ticket_setting.media_max_global_gb': values.mediaMaxGlobalGB,
         'ticket_setting.media_max_per_ticket_mb': values.mediaMaxPerTicketMB,
-        'ticket_setting.live_support_max_concurrent_per_ip':
-          values.liveSupportMaxConcurrentPerIP,
-        'ticket_setting.live_support_daily_guest_limit':
-          values.liveSupportDailyGuestLimit,
+        'ticket_setting.guest_daily_create_limit': values.guestDailyCreateLimit,
+        'ticket_setting.authenticated_daily_create_limit':
+          values.authenticatedDailyCreateLimit,
+        'ticket_setting.create_cooldown_seconds': values.createCooldownSeconds,
       })
 
       form.reset(values)
@@ -160,7 +164,9 @@ export function TicketSettingsSection({
                 <SettingsSwitchContent>
                   <FormLabel>{t('Enable Support Ticket System')}</FormLabel>
                   <FormDescription>
-                    {t('Allow registered users to open and manage support tickets from their dashboard.')}
+                    {t(
+                      'Allow registered users to open and manage support tickets from their dashboard.'
+                    )}
                   </FormDescription>
                 </SettingsSwitchContent>
                 <FormControl>
@@ -181,7 +187,9 @@ export function TicketSettingsSection({
                 <SettingsSwitchContent>
                   <FormLabel>{t('Enable Live Support System')}</FormLabel>
                   <FormDescription>
-                    {t('Enable or disable the live support system across the floating widget, support tickets page, and API.')}
+                    {t(
+                      'Enable or disable the live support system across the floating widget, support tickets page, and API.'
+                    )}
                   </FormDescription>
                 </SettingsSwitchContent>
                 <FormControl>
@@ -202,7 +210,9 @@ export function TicketSettingsSection({
                 <SettingsSwitchContent>
                   <FormLabel>{t('Notify Admin on New Ticket')}</FormLabel>
                   <FormDescription>
-                    {t('Send an email notification to the system administrator whenever a new ticket is opened.')}
+                    {t(
+                      'Send an email notification to the system administrator whenever a new ticket is opened.'
+                    )}
                   </FormDescription>
                 </SettingsSwitchContent>
                 <FormControl>
@@ -223,7 +233,9 @@ export function TicketSettingsSection({
                 <SettingsSwitchContent>
                   <FormLabel>{t('Notify User on Support Reply')}</FormLabel>
                   <FormDescription>
-                    {t('Send an email notification to the user when support responds to their ticket.')}
+                    {t(
+                      'Send an email notification to the user when support responds to their ticket.'
+                    )}
                   </FormDescription>
                 </SettingsSwitchContent>
                 <FormControl>
@@ -244,7 +256,9 @@ export function TicketSettingsSection({
                 <SettingsSwitchContent>
                   <FormLabel>{t('Enable AI Support Assistant')}</FormLabel>
                   <FormDescription>
-                    {t('Automatically respond to live support and tickets using AI when no human agent is online.')}
+                    {t(
+                      'Automatically respond to live support and tickets using AI when no human agent is online.'
+                    )}
                   </FormDescription>
                 </SettingsSwitchContent>
                 <FormControl>
@@ -265,13 +279,12 @@ export function TicketSettingsSection({
                 <FormItem>
                   <FormLabel>{t('AI Assistant Model')}</FormLabel>
                   <FormControl>
-                    <Input
-                      placeholder='gemini-1.5-flash'
-                      {...field}
-                    />
+                    <Input placeholder='gemini-1.5-flash' {...field} />
                   </FormControl>
                   <FormDescription>
-                    {t('Model used by the AI support assistant (e.g. gemini-1.5-flash, gpt-4o-mini).')}
+                    {t(
+                      'Model used by the AI support assistant (e.g. gemini-1.5-flash, gpt-4o-mini).'
+                    )}
                   </FormDescription>
                   <FormMessage />
                 </FormItem>
@@ -282,7 +295,9 @@ export function TicketSettingsSection({
               name='mediaMaxGlobalGB'
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>{t('Global Ticket Media Storage Limit (GB)')}</FormLabel>
+                  <FormLabel>
+                    {t('Global Ticket Media Storage Limit (GB)')}
+                  </FormLabel>
                   <FormControl>
                     <Input
                       type='number'
@@ -293,7 +308,9 @@ export function TicketSettingsSection({
                     />
                   </FormControl>
                   <FormDescription>
-                    {t('Maximum total disk space across all tickets (0 = unlimited). Files are removed automatically when a ticket is deleted.')}
+                    {t(
+                      'Maximum total disk space across all tickets (0 = unlimited). Files are removed automatically when a ticket is deleted.'
+                    )}
                   </FormDescription>
                   <FormMessage />
                 </FormItem>
@@ -304,7 +321,9 @@ export function TicketSettingsSection({
               name='mediaMaxPerTicketMB'
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>{t('Per-Ticket Media Storage Limit (MB)')}</FormLabel>
+                  <FormLabel>
+                    {t('Per-Ticket Media Storage Limit (MB)')}
+                  </FormLabel>
                   <FormControl>
                     <Input
                       type='number'
@@ -315,7 +334,9 @@ export function TicketSettingsSection({
                     />
                   </FormControl>
                   <FormDescription>
-                    {t('Maximum cumulative attachment size allowed per single ticket (0 = unlimited). Each message is capped at 100 MB.')}
+                    {t(
+                      'Maximum cumulative attachment size allowed per single ticket (0 = unlimited). Each message is capped at 100 MB.'
+                    )}
                   </FormDescription>
                   <FormMessage />
                 </FormItem>
@@ -323,32 +344,12 @@ export function TicketSettingsSection({
             />
             <FormField
               control={form.control}
-              name='liveSupportMaxConcurrentPerIP'
+              name='guestDailyCreateLimit'
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>{t('Max Concurrent Live Support per IP')}</FormLabel>
-                  <FormControl>
-                    <Input
-                      type='number'
-                      min={0}
-                      step={1}
-                      placeholder='1'
-                      {...field}
-                    />
-                  </FormControl>
-                  <FormDescription>
-                    {t('Maximum number of simultaneous active live support sessions allowed from the same IP address (0 = unlimited).')}
-                  </FormDescription>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <FormField
-              control={form.control}
-              name='liveSupportDailyGuestLimit'
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>{t('Daily Guest Live Support Limit (per IP)')}</FormLabel>
+                  <FormLabel>
+                    {t('Guest Daily Ticket Creation Limit (per IP)')}
+                  </FormLabel>
                   <FormControl>
                     <Input
                       type='number'
@@ -359,7 +360,61 @@ export function TicketSettingsSection({
                     />
                   </FormControl>
                   <FormDescription>
-                    {t('Maximum number of live support sessions an unauthenticated visitor can open per day from the same IP address (0 = unlimited).')}
+                    {t(
+                      'Maximum tickets a guest IP can create per day (0 = unlimited).'
+                    )}
+                  </FormDescription>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            <FormField
+              control={form.control}
+              name='authenticatedDailyCreateLimit'
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>
+                    {t('Authenticated Daily Ticket Creation Limit')}
+                  </FormLabel>
+                  <FormControl>
+                    <Input
+                      type='number'
+                      min={0}
+                      step={1}
+                      placeholder='20'
+                      {...field}
+                    />
+                  </FormControl>
+                  <FormDescription>
+                    {t(
+                      'Maximum tickets each authenticated account can create per day (0 = unlimited).'
+                    )}
+                  </FormDescription>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            <FormField
+              control={form.control}
+              name='createCooldownSeconds'
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>
+                    {t('Shared Ticket Creation Cooldown (seconds)')}
+                  </FormLabel>
+                  <FormControl>
+                    <Input
+                      type='number'
+                      min={0}
+                      step={1}
+                      placeholder='30'
+                      {...field}
+                    />
+                  </FormControl>
+                  <FormDescription>
+                    {t(
+                      'Minimum seconds between ticket creations from one IP, shared by guests and authenticated users (0 = disabled).'
+                    )}
                   </FormDescription>
                   <FormMessage />
                 </FormItem>
@@ -381,7 +436,9 @@ export function TicketSettingsSection({
                   />
                 </FormControl>
                 <FormDescription>
-                  {t('Instructions for the AI assistant. Supports Markdown and clickable BUTTON[Text](url) syntax.')}
+                  {t(
+                    'Instructions for the AI assistant. Supports Markdown and clickable BUTTON[Text](url) syntax.'
+                  )}
                 </FormDescription>
                 <FormMessage />
               </FormItem>

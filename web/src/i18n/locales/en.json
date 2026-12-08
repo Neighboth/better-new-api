@@ -9918,6 +9918,12 @@
     "Models are tried in order. On 429, 5xx, timeout, or an unreadable answer the next model is used. If every model fails, the request is allowed through unchecked.": "Models are tried in order. On 429, 5xx, timeout, or an unreadable answer the next model is used. If every model fails, the request is allowed through unchecked.",
     "Prompt & response payload is not available for this log (not captured or expired).": "Prompt & response payload is not available for this log (not captured or expired).",
     "Moderation": "Moderation",
-    "Save moderation": "Save moderation"
+    "Save moderation": "Save moderation",
+    "Guest Daily Ticket Creation Limit (per IP)": "Guest Daily Ticket Creation Limit (per IP)",
+    "Maximum tickets a guest IP can create per day (0 = unlimited).": "Maximum tickets a guest IP can create per day (0 = unlimited).",
+    "Authenticated Daily Ticket Creation Limit": "Authenticated Daily Ticket Creation Limit",
+    "Maximum tickets each authenticated account can create per day (0 = unlimited).": "Maximum tickets each authenticated account can create per day (0 = unlimited).",
+    "Shared Ticket Creation Cooldown (seconds)": "Shared Ticket Creation Cooldown (seconds)",
+    "Minimum seconds between ticket creations from one IP, shared by guests and authenticated users (0 = disabled).": "Minimum seconds between ticket creations from one IP, shared by guests and authenticated users (0 = disabled)."
   }
 }
