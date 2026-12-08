@@ -22,7 +22,10 @@ not implemented or not verified.
 
 ## Request checklist
 
-1. OPEN — Restyle/position CAPTCHA in authenticated live support.
+1. DONE — Put the authenticated first-message CAPTCHA in a responsive, labeled
+   verification panel above the composer. Added a regression test for accessible
+   identification, ordering, and submit gating. Widget tests, frontend typecheck,
+   scoped lint, and diff checks pass.
 2. DONE — Replaced ticket-creation throttles with guest daily creates,
    authenticated daily creates, and a shared per-IP cooldown. Removed the
    previous active-session and route-level generic ticket-create limits. Added

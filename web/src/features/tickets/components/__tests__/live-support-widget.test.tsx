@@ -11,7 +11,15 @@ const i18n = (await import('i18next')).default
 await i18n.use(initReactI18next).init({ lng: 'en', resources: {} })
 
 vi.mock('@/features/auth/hooks/use-captcha', () => ({
-  useCaptcha: () => ({ isCaptchaEnabled: false, providers: [] }),
+  useCaptcha: vi.fn(),
+}))
+
+vi.mock('@/components/turnstile', () => ({
+  Turnstile: (props: { onVerify: (token: string) => void }) => (
+    <button type='button' onClick={() => props.onVerify('verified-token')}>
+      Verify challenge
+    </button>
+  ),
 }))
 
 vi.mock('@/stores/auth-store', () => ({ useAuthStore: vi.fn() }))
@@ -34,6 +42,7 @@ vi.mock('../../api', () => ({
 
 const ticketAPI = await import('../../api')
 const authStore = await import('@/stores/auth-store')
+const captchaHook = await import('@/features/auth/hooks/use-captcha')
 const nativeScrollTo = HTMLElement.prototype.scrollTo
 
 const closedTicket = {
@@ -69,6 +78,12 @@ const clients: QueryClient[] = []
 
 beforeEach(() => {
   vi.resetAllMocks()
+  vi.mocked(captchaHook.useCaptcha).mockReturnValue({
+    captchaType: 'off',
+    siteKey: '',
+    isCaptchaEnabled: false,
+    providers: [],
+  })
   vi.mocked(authStore.useAuthStore).mockReturnValue({
     auth: { user: { id: 3 }, accessToken: '', session: null },
   } as never)
@@ -244,6 +259,41 @@ describe('LiveSupportWidget', () => {
     expect(
       screen.queryByText('This support ticket has been closed.')
     ).not.toBeInTheDocument()
+  })
+
+  test('an authenticated first message shows CAPTCHA above the composer and requires verification', async () => {
+    vi.mocked(captchaHook.useCaptcha).mockReturnValue({
+      captchaType: 'turnstile',
+      siteKey: 'test-site-key',
+      isCaptchaEnabled: true,
+      providers: [{ type: 'turnstile', siteKey: 'test-site-key' }],
+    })
+
+    await renderWidget()
+    fireEvent.click(await screen.findByRole('button', { name: 'Live Support' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Start New Conversation' })
+    )
+
+    const verification = await screen.findByRole('group', {
+      name: 'Human verification',
+    })
+    const input = await screen.findByPlaceholderText(
+      'Type a message to support...'
+    )
+    expect(
+      verification.compareDocumentPosition(input) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
+
+    fireEvent.change(input, { target: { value: 'Please help' } })
+    const form = input.closest('form')
+    expect(form).not.toBeNull()
+    const submit = form?.querySelector('button[type="submit"]')
+    expect(submit).toBeDisabled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Verify challenge' }))
+    expect(submit).toBeEnabled()
   })
 
   test('a failed support reply displays an inline error and preserves the message without a toast', async () => {
