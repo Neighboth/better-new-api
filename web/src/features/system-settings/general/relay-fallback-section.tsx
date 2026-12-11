@@ -1,8 +1,10 @@
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useTranslation } from 'react-i18next'
+import { useQuery } from '@tanstack/react-query'
 import { useForm } from 'react-hook-form'
+import { useTranslation } from 'react-i18next'
 import * as z from 'zod'
 
+import { MultiSelect } from '@/components/multi-select'
 import {
   Form,
   FormControl,
@@ -14,6 +16,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
+import { getSiteModels } from '@/features/channels/api'
 
 import {
   SettingsForm,
@@ -24,6 +27,7 @@ import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
 import { useResetForm } from '../hooks/use-reset-form'
 import { useUpdateOption } from '../hooks/use-update-option'
+import { parseSettingList } from '../lib/setting-lists'
 
 const fallbackSchema = z.object({
   enable_fallback: z.boolean(),
@@ -47,6 +51,19 @@ export function RelayFallbackSection({
 }: RelayFallbackSectionProps) {
   const { t } = useTranslation()
   const updateOption = useUpdateOption()
+  const models = useQuery({
+    queryKey: ['site-models', 'relay-fallback'],
+    queryFn: getSiteModels,
+    staleTime: 60_000,
+  })
+  const modelOptions = (models.data?.data ?? []).map((model) => {
+    const displayName =
+      typeof model.display_name === 'string' ? model.display_name.trim() : ''
+    return { value: model.id, label: displayName || model.id }
+  })
+  let modelEmptyText = t('No matching items')
+  if (models.isPending) modelEmptyText = t('Loading...')
+  if (models.isError) modelEmptyText = t('Failed to load models')
 
   const form = useForm({
     resolver: zodResolver(fallbackSchema),
@@ -93,7 +110,9 @@ export function RelayFallbackSection({
                 <SettingsSwitchContent>
                   <FormLabel>{t('Enable Relay Fallback')}</FormLabel>
                   <FormDescription>
-                    {t('When the requested model fails or has no price configured, try the fallback models below.')}
+                    {t(
+                      'When the requested model fails or has no price configured, try the fallback models below.'
+                    )}
                   </FormDescription>
                 </SettingsSwitchContent>
                 <FormControl>
@@ -112,13 +131,20 @@ export function RelayFallbackSection({
               <FormItem>
                 <FormLabel>{t('Chat Fallback Models')}</FormLabel>
                 <FormControl>
-                  <Input
-                    {...field}
-                    placeholder='gpt-4o-mini, gemini-2.0-flash, claude-3-5-haiku'
+                  <MultiSelect
+                    aria-label={t('Chat Fallback Models')}
+                    allowCreate
+                    emptyText={modelEmptyText}
+                    options={modelOptions}
+                    selected={parseSettingList(field.value)}
+                    onChange={(values) => field.onChange(values.join(','))}
+                    placeholder={t('Select items...')}
                   />
                 </FormControl>
                 <FormDescription>
-                  {t('Fallback models for chat and text completions. If left blank, general fallback models will be used.')}
+                  {t(
+                    'Fallback models for chat and text completions. If left blank, general fallback models will be used.'
+                  )}
                 </FormDescription>
               </FormItem>
             )}
@@ -130,13 +156,20 @@ export function RelayFallbackSection({
               <FormItem>
                 <FormLabel>{t('Image Fallback Models')}</FormLabel>
                 <FormControl>
-                  <Input
-                    {...field}
-                    placeholder='dall-e-3, flux-schnell, sdxl'
+                  <MultiSelect
+                    aria-label={t('Image Fallback Models')}
+                    allowCreate
+                    emptyText={modelEmptyText}
+                    options={modelOptions}
+                    selected={parseSettingList(field.value)}
+                    onChange={(values) => field.onChange(values.join(','))}
+                    placeholder={t('Select items...')}
                   />
                 </FormControl>
                 <FormDescription>
-                  {t('Separate fallback models for image generation requests so image models do not fall back to chat models.')}
+                  {t(
+                    'Separate fallback models for image generation requests so image models do not fall back to chat models.'
+                  )}
                 </FormDescription>
               </FormItem>
             )}
@@ -148,9 +181,14 @@ export function RelayFallbackSection({
               <FormItem>
                 <FormLabel>{t('TTS (Speech) Fallback Models')}</FormLabel>
                 <FormControl>
-                  <Input
-                    {...field}
-                    placeholder='tts-1, tts-1-hd'
+                  <MultiSelect
+                    aria-label={t('TTS (Speech) Fallback Models')}
+                    allowCreate
+                    emptyText={modelEmptyText}
+                    options={modelOptions}
+                    selected={parseSettingList(field.value)}
+                    onChange={(values) => field.onChange(values.join(','))}
+                    placeholder={t('Select items...')}
                   />
                 </FormControl>
                 <FormDescription>
@@ -164,15 +202,24 @@ export function RelayFallbackSection({
             name='fallback_stt_models'
             render={({ field }) => (
               <FormItem>
-                <FormLabel>{t('STT (Audio Transcription) Fallback Models')}</FormLabel>
+                <FormLabel>
+                  {t('STT (Audio Transcription) Fallback Models')}
+                </FormLabel>
                 <FormControl>
-                  <Input
-                    {...field}
-                    placeholder='whisper-1'
+                  <MultiSelect
+                    aria-label={t('STT (Audio Transcription) Fallback Models')}
+                    allowCreate
+                    emptyText={modelEmptyText}
+                    options={modelOptions}
+                    selected={parseSettingList(field.value)}
+                    onChange={(values) => field.onChange(values.join(','))}
+                    placeholder={t('Select items...')}
                   />
                 </FormControl>
                 <FormDescription>
-                  {t('Fallback models for audio transcription and translation requests.')}
+                  {t(
+                    'Fallback models for audio transcription and translation requests.'
+                  )}
                 </FormDescription>
               </FormItem>
             )}
@@ -184,9 +231,14 @@ export function RelayFallbackSection({
               <FormItem>
                 <FormLabel>{t('Video Fallback Models')}</FormLabel>
                 <FormControl>
-                  <Input
-                    {...field}
-                    placeholder='sora, kling'
+                  <MultiSelect
+                    aria-label={t('Video Fallback Models')}
+                    allowCreate
+                    emptyText={modelEmptyText}
+                    options={modelOptions}
+                    selected={parseSettingList(field.value)}
+                    onChange={(values) => field.onChange(values.join(','))}
+                    placeholder={t('Select items...')}
                   />
                 </FormControl>
                 <FormDescription>
@@ -208,7 +260,9 @@ export function RelayFallbackSection({
                   />
                 </FormControl>
                 <FormDescription>
-                  {t('Global fallback models used as default for text chat when specific chat fallback is unset.')}
+                  {t(
+                    'Global fallback models used as default for text chat when specific chat fallback is unset.'
+                  )}
                 </FormDescription>
               </FormItem>
             )}
@@ -223,7 +277,9 @@ export function RelayFallbackSection({
                   <Textarea
                     {...field}
                     rows={4}
-                    placeholder={t('Optional system prompt applied to every relay attempt')}
+                    placeholder={t(
+                      'Optional system prompt applied to every relay attempt'
+                    )}
                   />
                 </FormControl>
                 <FormDescription>

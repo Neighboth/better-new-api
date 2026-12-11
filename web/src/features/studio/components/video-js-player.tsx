@@ -24,16 +24,23 @@ For commercial licensing, please contact support@quantumnous.com
  */
 import '@videojs/react/video/skin.css'
 import './video-js-player.css'
-import { useState, useRef, useEffect, useMemo, useCallback } from 'react'
-import { useTranslation } from 'react-i18next'
-import { createPortal } from 'react-dom'
 import { VideoPlayer, VideoSkin, Video } from '@videojs/react/video'
-import { cn } from '@/lib/utils'
+import { useState, useRef, useEffect, useMemo, useCallback } from 'react'
+import { createPortal } from 'react-dom'
+import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
-import { VideoStatsDialog } from './video-stats-dialog'
+
+import { cn } from '@/lib/utils'
+
+import { getVideoFrameAspectRatio } from '../lib/video-layout-utils'
+import {
+  VideoContextMenu,
+  type QualityItem,
+  type FpsItem,
+} from './video-context-menu'
 import { VideoReplayOverlay } from './video-replay-overlay'
-import { VideoContextMenu, type QualityItem, type FpsItem } from './video-context-menu'
 import { VideoSettingsPopover } from './video-settings-popover'
+import { VideoStatsDialog } from './video-stats-dialog'
 
 export interface VideoJsPlayerProps {
   src: string
@@ -82,7 +89,11 @@ function getFullUrl(sourceUrl: string): string {
   return `${window.location.origin}${cleanPath}`
 }
 
-function buildTranscodedUrl(rawUrl: string, height: number | null, fps: number | null): string {
+function buildTranscodedUrl(
+  rawUrl: string,
+  height: number | null,
+  fps: number | null
+): string {
   if (!height && !fps) {
     if (rawUrl.startsWith('http://') || rawUrl.startsWith('https://')) {
       return `/api/media/cache?url=${encodeURIComponent(rawUrl)}`
@@ -119,11 +130,18 @@ export function VideoJsPlayer({
   const [playbackSpeed, setPlaybackSpeed] = useState(1)
 
   // Context menu state
-  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; maxHeight?: number; isWide?: boolean } | null>(null)
+  const [contextMenu, setContextMenu] = useState<{
+    x: number
+    y: number
+    maxHeight?: number
+    isWide?: boolean
+  } | null>(null)
 
   // Native metadata & selected options
   const [nativeWidth, setNativeWidth] = useState<number | undefined>(undefined)
-  const [nativeHeight, setNativeHeight] = useState<number | undefined>(undefined)
+  const [nativeHeight, setNativeHeight] = useState<number | undefined>(
+    undefined
+  )
   const [nativeFps, setNativeFps] = useState<number | undefined>(undefined)
   const [selectedQuality, setSelectedQuality] = useState<number | null>(null)
   const [selectedFps, setSelectedFps] = useState<number | null>(null)
@@ -133,7 +151,8 @@ export function VideoJsPlayer({
   fpsRef.current = selectedFps
 
   // Portal target for bottom controls bar
-  const [controlsPrimaryEl, setControlsPrimaryEl] = useState<HTMLElement | null>(null)
+  const [controlsPrimaryEl, setControlsPrimaryEl] =
+    useState<HTMLElement | null>(null)
 
   // Update currentSrc when external src changes
   useEffect(() => {
@@ -141,6 +160,9 @@ export function VideoJsPlayer({
     setSelectedQuality(null)
     setSelectedFps(null)
     setIsEnded(false)
+    setNativeWidth(undefined)
+    setNativeHeight(undefined)
+    setNativeFps(undefined)
   }, [src])
 
   // Probe media metadata on mount/src change
@@ -178,7 +200,8 @@ export function VideoJsPlayer({
     }
 
     document.addEventListener('fullscreenchange', handleFullscreenChange)
-    return () => document.removeEventListener('fullscreenchange', handleFullscreenChange)
+    return () =>
+      document.removeEventListener('fullscreenchange', handleFullscreenChange)
   }, [])
 
   // Close context menu on outside click
@@ -199,7 +222,9 @@ export function VideoJsPlayer({
   useEffect(() => {
     const locateControls = () => {
       if (containerRef.current) {
-        const el = containerRef.current.querySelector('.video-controls-primary') as HTMLElement | null
+        const el = containerRef.current.querySelector(
+          '.video-controls-primary'
+        ) as HTMLElement | null
         if (el && el !== controlsPrimaryEl) {
           setControlsPrimaryEl(el)
         }
@@ -275,7 +300,11 @@ export function VideoJsPlayer({
               video.seekable && video.seekable.length > 0
                 ? video.seekable.end(video.seekable.length - 1)
                 : 0
-            if (currentTime > 0 && maxSeekable > 0 && currentTime <= maxSeekable) {
+            if (
+              currentTime > 0 &&
+              maxSeekable > 0 &&
+              currentTime <= maxSeekable
+            ) {
               video.currentTime = currentTime
             }
           } catch {}
@@ -426,7 +455,9 @@ export function VideoJsPlayer({
     e.stopPropagation()
 
     const fsEl = document.fullscreenElement as HTMLElement | null
-    const skinEl = containerRef.current?.querySelector('.studio-video-skin') as HTMLElement | null
+    const skinEl = containerRef.current?.querySelector(
+      '.studio-video-skin'
+    ) as HTMLElement | null
     const container = fsEl || skinEl || containerRef.current
     if (!container) return
 
@@ -498,12 +529,21 @@ export function VideoJsPlayer({
   return (
     <div
       ref={containerRef}
-      className={cn('relative w-full h-full select-none overflow-hidden rounded-inherit group/studio-player', className)}
+      className={cn(
+        'relative w-full min-h-0 select-none overflow-hidden rounded-inherit group/studio-player',
+        className
+      )}
+      style={{
+        aspectRatio: getVideoFrameAspectRatio(nativeWidth, nativeHeight),
+      }}
       onContextMenu={handleContextMenu}
     >
       <VideoPlayer>
         <VideoSkin
-          className={cn('studio-video-skin', isEnded && !isLooping && 'has-replay-overlay')}
+          className={cn(
+            'studio-video-skin',
+            isEnded && !isLooping && 'has-replay-overlay'
+          )}
         >
           <Video
             ref={videoRef}
@@ -525,7 +565,9 @@ export function VideoJsPlayer({
           />
 
           {/* 1. Large Central Replay Button (When ended && !isLooping) */}
-          {isEnded && !isLooping && <VideoReplayOverlay onReplay={handleReplay} />}
+          {isEnded && !isLooping && (
+            <VideoReplayOverlay onReplay={handleReplay} />
+          )}
 
           {/* 2. Stats for Nerds (Geliştirici Bilgisi) Overlay */}
           {showStats && (

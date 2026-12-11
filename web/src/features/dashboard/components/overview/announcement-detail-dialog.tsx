@@ -21,6 +21,10 @@ import { useTranslation } from 'react-i18next'
 import { Dialog } from '@/components/dialog'
 import { RichContent } from '@/components/rich-content'
 import { ScrollArea } from '@/components/ui/scroll-area'
+import {
+  resolveContentTranslation,
+  type ContentTranslations,
+} from '@/lib/console-content-config'
 import { formatDateTimeObject } from '@/lib/time'
 
 interface AnnouncementDetailModalProps {
@@ -32,6 +36,7 @@ interface AnnouncementDetailModalProps {
     tag?: string
     publishDate?: string
     extra?: string
+    translations?: ContentTranslations
   } | null
 }
 
@@ -40,7 +45,19 @@ export function AnnouncementDetailModal({
   onOpenChange,
   announcement,
 }: AnnouncementDetailModalProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const content = resolveContentTranslation(
+    announcement?.translations,
+    'content',
+    announcement?.content,
+    i18n.language
+  )
+  const extra = resolveContentTranslation(
+    announcement?.translations,
+    'extra',
+    announcement?.extra,
+    i18n.language
+  )
   return (
     <Dialog
       open={open}
@@ -57,20 +74,20 @@ export function AnnouncementDetailModal({
     >
       <ScrollArea className='max-h-[min(58vh,520px)] pr-4'>
         <div className='space-y-4'>
-          {announcement?.content && (
+          {content && (
             <div>
               <h4 className='mb-2 font-medium'>{t('Content')}</h4>
-              <RichContent breaks content={announcement.content} />
+              <RichContent breaks content={content} />
             </div>
           )}
-          {announcement?.extra && (
+          {extra && (
             <div>
               <h4 className='mb-2 font-medium'>
                 {t('Additional Information')}
               </h4>
               <RichContent
                 breaks
-                content={announcement.extra}
+                content={extra}
                 className='text-muted-foreground'
               />
             </div>

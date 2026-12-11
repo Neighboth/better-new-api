@@ -34,10 +34,26 @@ export const STUDIO_ITEMS_PURGED_EVENT = 'studio-items-purged'
  * would hammer the sync endpoint while a generation runs. */
 export function stripVolatileMediaFields(item: StudioItem): StudioItem {
   const clone: StudioItem = { ...item }
+  if (clone.inputs) {
+    clone.inputs = {
+      ...clone.inputs,
+      details: stripVolatileMediaFields({
+        ...item,
+        inputs: undefined,
+        details: clone.inputs.details,
+      }).details,
+    }
+  }
   delete clone.progress
   delete clone.queuePosition
   if (clone.details) {
     const details = { ...clone.details }
+    if (
+      details.sourceMedia?.url.startsWith('data:') ||
+      details.sourceMedia?.url.startsWith('blob:')
+    ) {
+      details.sourceMedia = undefined
+    }
     if (
       typeof details.startFrame === 'string' &&
       details.startFrame.startsWith('data:')

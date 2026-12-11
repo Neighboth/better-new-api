@@ -223,9 +223,10 @@ export async function batchDeleteChannels(
  * refused and the response lists the differing fields. Pass `dryRun: true`
  * to preview the comparison without touching anything.
  */
-export async function mergeChannels(
-  params: { ids: number[]; dryRun?: boolean }
-): Promise<{
+export async function mergeChannels(params: {
+  ids: number[]
+  dryRun?: boolean
+}): Promise<{
   success: boolean
   message?: string
   data?: {
@@ -239,7 +240,11 @@ export async function mergeChannels(
     differing_count?: number
   }
 }> {
-  const res = await api.post('/api/channel/merge', { ids: params.ids, dry_run: params.dryRun === true }, channelActionConfig())
+  const res = await api.post(
+    '/api/channel/merge',
+    { ids: params.ids, dry_run: params.dryRun === true },
+    channelActionConfig()
+  )
   return res.data
 }
 
@@ -453,7 +458,11 @@ export type ChannelOAuthCredentialResponse = {
 export async function startChannelOAuth(
   provider: ChannelOAuthProvider
 ): Promise<ChannelOAuthFlowResponse> {
-  const res = await api.post('/api/channel/oauth/start', { provider }, channelActionConfig())
+  const res = await api.post(
+    '/api/channel/oauth/start',
+    { provider },
+    channelActionConfig()
+  )
   return res.data
 }
 
@@ -733,9 +742,20 @@ export async function updateAllChannelsBalance(): Promise<{
 export async function getAllModels(): Promise<{
   success: boolean
   message?: string
-  data?: Array<{ id: string; [key: string]: unknown }>
+  data?: Array<{ id: string; display_name?: string; [key: string]: unknown }>
 }> {
   const res = await api.get('/api/channel/models')
+  return res.data
+}
+
+/** Configured site models with resolved display names, across user groups. */
+export async function getSiteModels(): ReturnType<typeof getAllModels> {
+  const res = await api.get('/api/channel/models', {
+    params: { scope: 'site' },
+  })
+  if (!res.data.success) {
+    throw new Error(res.data.message || 'Failed to load models')
+  }
   return res.data
 }
 

@@ -45,6 +45,7 @@ func PlaygroundImages(c *gin.Context) {
 	modelName, _ := imageReq["model"].(string)
 	size, _ := imageReq["size"].(string)
 	quality, _ := imageReq["quality"].(string)
+	prompt, _ := imageReq["prompt"].(string)
 	md, mdOk := imageReq["metadata"].(map[string]interface{})
 	if !mdOk {
 		md = nil
@@ -54,7 +55,10 @@ func PlaygroundImages(c *gin.Context) {
 	if !enforceStudioDiscordGate(c, modelName) {
 		return
 	}
-	if !enforceStudioImageRules(c, modelName, size, quality, md) {
+	if !enforceStudioImageRules(c, modelName, size, quality, prompt, md) {
+		return
+	}
+	if acknowledgeStudioGeneration(c, bodyBytes, "image", PlaygroundImages) {
 		return
 	}
 
@@ -111,6 +115,8 @@ func PlaygroundImages(c *gin.Context) {
 		bodyBytes, _ = common.Marshal(imageReq)
 	}
 	if len(bodyBytes) > 0 {
+		common.CleanupBodyStorage(c)
+		c.Set(common.KeyRequestBody, nil)
 		c.Request.Body = io.NopCloser(bytes.NewReader(bodyBytes))
 		c.Request.ContentLength = int64(len(bodyBytes))
 	}
@@ -120,8 +126,9 @@ func PlaygroundImages(c *gin.Context) {
 	if studioOptimize && md != nil {
 		if itemId := metadataStringValue(md, "studio_item_id"); itemId != "" {
 			overlay := model.StudioItemOverlay{
-				Prompt:   originalPrompt,
-				Settings: map[string]string{"model": modelName},
+				ExistingOnly: c.GetBool("studio_generation_worker"),
+				Prompt:       originalPrompt,
+				Settings:     map[string]string{"model": modelName},
 			}
 			if optimized != nil {
 				overlay.OptimizedPrompt = optimized.Prompt
@@ -142,9 +149,11 @@ func PlaygroundVideo(c *gin.Context) {
 	// The user may refresh or switch tabs while a provider accepts the job.
 	// Finish the bounded submission and persist its public ID independently
 	// of the HTTP connection so account-wide history can recover it.
-	requestCtx, cancelSubmission := context.WithTimeout(context.WithoutCancel(c.Request.Context()), 5*time.Minute)
-	defer cancelSubmission()
-	c.Request = c.Request.WithContext(requestCtx)
+	if !c.GetBool("studio_generation_worker") {
+		requestCtx, cancelSubmission := context.WithTimeout(context.WithoutCancel(c.Request.Context()), 5*time.Minute)
+		defer cancelSubmission()
+		c.Request = c.Request.WithContext(requestCtx)
+	}
 	if c.GetBool("use_access_token") {
 		c.JSON(http.StatusForbidden, gin.H{
 			"error": gin.H{"message": "access token is not supported for this endpoint", "type": "invalid_request_error"},
@@ -183,6 +192,9 @@ func PlaygroundVideo(c *gin.Context) {
 		if !enforceStudioVideoRules(c, req) {
 			return
 		}
+	}
+	if acknowledgeStudioGeneration(c, bodyBytes, "video", PlaygroundVideo) {
+		return
 	}
 
 	if studioOptimize && req != nil {
@@ -237,6 +249,8 @@ func PlaygroundVideo(c *gin.Context) {
 	}
 
 	// Hand the (possibly rewritten) body to the relay.
+	common.CleanupBodyStorage(c)
+	c.Set(common.KeyRequestBody, nil)
 	c.Request.Body = io.NopCloser(bytes.NewReader(bodyBytes))
 	c.Request.ContentLength = int64(len(bodyBytes))
 
@@ -296,6 +310,7 @@ func PlaygroundVideo(c *gin.Context) {
 				settings["duration"] = fmt.Sprintf("%d", req.Duration)
 			}
 			overlay := model.StudioItemOverlay{
+				ExistingOnly:    c.GetBool("studio_generation_worker"),
 				TaskID:          taskId,
 				Prompt:          req.Prompt,
 				OptimizedPrompt: "",

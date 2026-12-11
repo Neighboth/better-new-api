@@ -20,9 +20,26 @@ import type { Message, ThoughtBlock, ToolEvent } from '../../types'
 
 export type MessageRenderItem =
   | { kind: 'text'; key: string; text: string }
-  | { kind: 'thought'; key: string; thought: ThoughtBlock }
+  | {
+      kind: 'thought'
+      key: string
+      thought: ThoughtBlock
+      isStreaming?: boolean
+    }
   | { kind: 'tool-running'; key: string; event: ToolEvent }
   | { kind: 'tool-group'; key: string; events: ToolEvent[] }
+  | {
+      kind: 'reasoning-group'
+      key: string
+      items: Array<
+        | { kind: 'thought'; thought: ThoughtBlock; isStreaming?: boolean }
+        | { kind: 'tool-running'; event: ToolEvent }
+        | { kind: 'tool-group'; events: ToolEvent[] }
+      >
+      isStreaming: boolean
+    }
+
+type RenderThought = ThoughtBlock & { isStreaming?: boolean }
 
 function clampAnchor(
   anchor: number | undefined,
@@ -49,9 +66,9 @@ function toolTime(event: ToolEvent): number {
  */
 export function mergeAdjacentThoughts(
   content: string,
-  thoughts: ThoughtBlock[],
+  thoughts: RenderThought[],
   toolEvents: ToolEvent[] = []
-): ThoughtBlock[] {
+): RenderThought[] {
   const sorted = [...thoughts].sort((a, b) => {
     const anchorDifference = a.anchor - b.anchor
     if (anchorDifference !== 0) return anchorDifference
@@ -60,7 +77,7 @@ export function mergeAdjacentThoughts(
     }
     return thoughtTime(a) - thoughtTime(b)
   })
-  const merged: ThoughtBlock[] = []
+  const merged: RenderThought[] = []
 
   for (const thought of sorted) {
     const previous = merged.at(-1)
@@ -96,6 +113,7 @@ export function mergeAdjacentThoughts(
     if (between === '' && !toolSeparates) {
       previous.content = `${previous.content}\n\n${thought.content}`
       previous.completedAt = thought.completedAt ?? previous.completedAt
+      previous.isStreaming = thought.isStreaming ?? previous.isStreaming
     } else {
       merged.push({ ...thought })
     }
@@ -113,9 +131,25 @@ export function buildMessageRenderItems(message: Message): MessageRenderItem[] {
   const nonThinkTools = (message.toolEvents ?? []).filter(
     (event) => event.name !== 'think'
   )
+  const activeReasoning = message.reasoning?.content.trim()
+    ? [
+        {
+          id: `reasoning-${message.key}`,
+          content: message.reasoning.content,
+          // Native reasoning is emitted before visible text. If a message
+          // already has frozen post-tool thoughts, keep the active pass after
+          // the text accumulated by those rounds.
+          anchor: message.thoughts?.length ? content.length : 0,
+          startedAt: message.reasoning.startedAt,
+          completedAt: message.reasoning.completedAt,
+          timelineOrder: message.reasoning.timelineOrder,
+          isStreaming: message.isReasoningStreaming,
+        },
+      ]
+    : []
   const thoughts = mergeAdjacentThoughts(
     content,
-    message.thoughts ?? [],
+    [...(message.thoughts ?? []), ...activeReasoning],
     nonThinkTools
   )
   const runningEvents = nonThinkTools.filter(
@@ -138,7 +172,12 @@ export function buildMessageRenderItems(message: Message): MessageRenderItem[] {
       time: thoughtTime(thought),
       order,
       timelineOrder: thought.timelineOrder,
-      item: { kind: 'thought' as const, key: thought.id, thought },
+      item: {
+        kind: 'thought' as const,
+        key: thought.id,
+        thought,
+        isStreaming: thought.isStreaming,
+      },
     })),
     ...finishedEvents.map((event, order) => ({
       anchor: clampAnchor(event.anchor, content.length),
@@ -209,5 +248,56 @@ export function buildMessageRenderItems(message: Message): MessageRenderItem[] {
     items.push({ kind: 'text', key: `text-${cursor}`, text: rest })
   }
 
-  return items
+  const groupedItems: MessageRenderItem[] = []
+  for (let index = 0; index < items.length; ) {
+    if (items[index].kind === 'text') {
+      groupedItems.push(items[index])
+      index += 1
+      continue
+    }
+
+    const run: Array<
+      Exclude<MessageRenderItem, { kind: 'text' | 'reasoning-group' }>
+    > = []
+    while (
+      index < items.length &&
+      items[index].kind !== 'text' &&
+      items[index].kind !== 'reasoning-group'
+    ) {
+      run.push(items[index] as (typeof run)[number])
+      index += 1
+    }
+
+    const hasThought = run.some((item) => item.kind === 'thought')
+    const hasTool = run.some(
+      (item) => item.kind === 'tool-group' || item.kind === 'tool-running'
+    )
+    if (!hasThought || !hasTool) {
+      groupedItems.push(...run)
+      continue
+    }
+
+    groupedItems.push({
+      kind: 'reasoning-group',
+      key: `reasoning-group-${run.map((item) => item.key).join('-')}`,
+      items: run.map((item) => {
+        if (item.kind === 'thought') {
+          return {
+            kind: 'thought' as const,
+            thought: item.thought,
+            isStreaming: item.isStreaming,
+          }
+        }
+        if (item.kind === 'tool-group') {
+          return { kind: 'tool-group' as const, events: item.events }
+        }
+        return { kind: 'tool-running' as const, event: item.event }
+      }),
+      isStreaming: run.some(
+        (item) => item.kind === 'thought' && item.isStreaming
+      ),
+    })
+  }
+
+  return groupedItems
 }

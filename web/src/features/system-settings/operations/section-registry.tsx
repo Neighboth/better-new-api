@@ -1,3 +1,4 @@
+import { RelayFallbackSection } from '../general/relay-fallback-section'
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -17,24 +18,23 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { SystemBehaviorSection } from '../general/system-behavior-section'
-import { RelayFallbackSection } from '../general/relay-fallback-section'
-import { TicketSettingsSection } from './ticket-settings-section'
-import { ByogSettingsSection } from './byog-settings-section'
-import { OnlineSearchSettingsSection } from './online-search-settings-section'
-import { PlaygroundSettingsSection } from './playground-settings-section'
-import { VideoStorageSettingsSection } from './video-storage-settings-section'
-import { DiscordBotSettingsSection } from './discord-bot-settings-section'
 import { EmailSettingsSection } from '../integrations/email-settings-section'
 import { MonitoringSettingsSection } from '../integrations/monitoring-settings-section'
 import { WorkerSettingsSection } from '../integrations/worker-settings-section'
 import { LogSettingsSection } from '../maintenance/log-settings-section'
 import { PerformanceSection } from '../maintenance/performance-section'
-import { AutoModelSettingsSection } from './auto-model-settings-section'
-import { ProxySettingsSection } from './proxy-settings-section'
 import { SystemFilesSection } from '../maintenance/system-files-section'
 import { UpdateCheckerSection } from '../maintenance/update-checker-section'
 import type { OperationsSettings } from '../types'
 import { createSectionRegistry } from '../utils/section-registry'
+import { AutoModelSettingsSection } from './auto-model-settings-section'
+import { ByogSettingsSection } from './byog-settings-section'
+import { DiscordBotSettingsSection } from './discord-bot-settings-section'
+import { OnlineSearchSettingsSection } from './online-search-settings-section'
+import { PlaygroundSettingsSection } from './playground-settings-section'
+import { ProxySettingsSection } from './proxy-settings-section'
+import { TicketSettingsSection } from './ticket-settings-section'
+import { VideoStorageSettingsSection } from './video-storage-settings-section'
 
 /**
  * Reads the rankings of the Auto Model.
@@ -51,7 +51,9 @@ function parseAutoModelRankings(raw: unknown): Record<string, string[]> {
       return {}
     }
     const result: Record<string, string[]> = {}
-    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+    for (const [key, value] of Object.entries(
+      parsed as Record<string, unknown>
+    )) {
       if (!Array.isArray(value)) continue
       result[key] = value
         .map((entry) => (typeof entry === 'string' ? entry.trim() : ''))
@@ -218,7 +220,8 @@ const OPERATIONS_SECTIONS = [
       <VideoStorageSettingsSection
         defaultValues={{
           maxVideoQuotaBytes: Number(
-            settings['video_storage_setting.max_video_quota_bytes'] ?? 1073741824
+            settings['video_storage_setting.max_video_quota_bytes'] ??
+              1073741824
           ),
           retentionDays: Number(
             settings['video_storage_setting.retention_days'] ?? 30
@@ -268,8 +271,13 @@ const OPERATIONS_SECTIONS = [
           rpcSmallText: settings['discord_bot.rpc_small_text'] ?? '',
           autoReplyChannelId:
             settings['discord_bot.auto_reply_channel_id'] ?? '',
+          chatChannelId: settings['discord_bot.chat_channel_id'] ?? '',
+          imageChannelId: settings['discord_bot.image_channel_id'] ?? '',
+          videoChannelId: settings['discord_bot.video_channel_id'] ?? '',
           autoReplyModel: settings['discord_bot.auto_reply_model'] ?? '',
           imageModel: settings['discord_bot.image_model'] ?? '',
+          videoEnabled: settings['discord_bot.video_enabled'] ?? false,
+          videoModel: settings['discord_bot.video_model'] ?? '',
           onlyLinkedAccounts:
             settings['discord_bot.only_linked_accounts'] ?? false,
         }}
@@ -283,8 +291,11 @@ const OPERATIONS_SECTIONS = [
       <ProxySettingsSection
         defaultValues={{
           ProxyPoolEnabled: settings.ProxyPoolEnabled ?? true,
-          ProxyAutoTestIntervalMinutes: settings.ProxyAutoTestIntervalMinutes ? Number(settings.ProxyAutoTestIntervalMinutes) : 15,
-          ProxyAutoDisableUnhealthy: settings.ProxyAutoDisableUnhealthy ?? false,
+          ProxyAutoTestIntervalMinutes: settings.ProxyAutoTestIntervalMinutes
+            ? Number(settings.ProxyAutoTestIntervalMinutes)
+            : 15,
+          ProxyAutoDisableUnhealthy:
+            settings.ProxyAutoDisableUnhealthy ?? false,
         }}
       />
     ),
@@ -490,6 +501,17 @@ function playgroundDefaults(settings: OperationsSettings) {
     codeExecTimeoutValue: Number(
       settings['playground_setting.code_exec_timeout_value'] ?? 30
     ),
+    codeExecUploadBandwidthValue: Number(
+      settings['playground_setting.code_exec_upload_bandwidth_value'] ?? 1024
+    ),
+    codeExecUploadBandwidthUnit:
+      settings['playground_setting.code_exec_upload_bandwidth_unit'] ?? 'KiB/s',
+    codeExecDownloadBandwidthValue: Number(
+      settings['playground_setting.code_exec_download_bandwidth_value'] ?? 1024
+    ),
+    codeExecDownloadBandwidthUnit:
+      settings['playground_setting.code_exec_download_bandwidth_unit'] ??
+      'KiB/s',
     codeExecTimeoutUnit:
       (settings['playground_setting.code_exec_timeout_unit'] as
         | 'seconds'
@@ -514,7 +536,9 @@ function playgroundDefaults(settings: OperationsSettings) {
       Boolean(settings['discord_bot.enabled']) &&
       Boolean(
         String(
-          settings['discord_bot.token'] || settings['discord_bot.bot_token'] || ''
+          settings['discord_bot.token'] ||
+            settings['discord_bot.bot_token'] ||
+            ''
         ).trim()
       ),
   }

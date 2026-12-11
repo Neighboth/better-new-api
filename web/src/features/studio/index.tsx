@@ -21,7 +21,6 @@ import {
   ArrowUpIcon,
   CheckIcon,
   ChevronDownIcon,
-  DownloadIcon,
   EyeIcon,
   EyeOffIcon,
   HistoryIcon,
@@ -87,17 +86,24 @@ import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
+import { ensureDurableStudioMedia, uploadStudioReference } from './api'
+import { StudioAudioReference } from './components/studio-audio-reference'
 import {
   StudioDiscordGateDialog,
   type StudioDiscordGateStatus,
 } from './components/studio-discord-gate-dialog'
+import { StudioDownloadAction } from './components/studio-download-action'
 import { StudioGenerationError } from './components/studio-generation-error'
 import { StudioItemDetailsDialog } from './components/studio-item-details-dialog'
+import { StudioReuseActions } from './components/studio-reuse-actions'
 import { VideoJsPlayer } from './components/video-js-player'
 import { useStudioGeneration } from './hooks/use-studio-generation'
+import type { StudioReuseInputs } from './lib/generation-reuse'
 import {
   resolveEffectiveModelOptions,
   pickStillValid,
+  truncateStudioPrompt,
+  getRemainingReferenceCapacity,
   type EffectiveModelOptions,
 } from './lib/model-constraints'
 import { getStudioVideo } from './lib/studio-indexeddb'
@@ -494,7 +500,11 @@ export function Studio() {
   const [imageModel, setImageModel] = useState('')
   const [imageSize, setImageSize] = useState('')
   const [imageQuality, setImageQuality] = useState('')
-  const [imageCount] = useState(1)
+  const [imageCount, setImageCount] = useState(1)
+  const [reusedDetails, setReusedDetails] = useState<{
+    engine?: string
+    seed?: number
+  }>({})
 
   const [videoModel, setVideoModel] = useState('')
   const [videoDuration, setVideoDuration] = useState('')
@@ -507,6 +517,7 @@ export function Studio() {
   const [negativePrompt, setNegativePrompt] = useState('')
   const [startFrame, setStartFrame] = useState('')
   const [endFrame, setEndFrame] = useState('')
+  const [frameUploading, setFrameUploading] = useState(false)
   const [showAdvancedOptions, setShowAdvancedOptions] = useState(false)
   const [optimizerPickerOpen, setOptimizerPickerOpen] = useState(false)
   const [discordGateStatus, setDiscordGateStatus] =
@@ -734,12 +745,14 @@ export function Studio() {
     : imageQualities
   const referenceCap = activeEffective.maxReferenceImages
   const referencesAllowed = activeEffective.referencesAllowed
-  const audioReferenceCap = selectedVideoModel?.audio_reference
-    ? Math.max(1, selectedVideoModel.max_audio_references ?? 3)
-    : 0
-  const videoReferenceCap = selectedVideoModel?.video_reference
-    ? Math.max(1, selectedVideoModel.max_video_references ?? 2)
-    : 0
+  const audioReferenceCap = activeEffective.maxAudioReferences
+  const videoReferenceCap = activeEffective.maxVideoReferences
+  const promptMaxLength = activeEffective.maxPromptLength
+  const combinedReferenceCap = activeEffective.maxTotalReferences
+  const totalReferenceCount =
+    referenceImages.length + audioReferences.length + videoReferences.length
+  const referencesWithinCombinedCap =
+    combinedReferenceCap <= 0 || totalReferenceCount <= combinedReferenceCap
 
   // Keep the selected values inside the rule-narrowed lists; if the rules
   // disallow the current selection, fall back to the first offered option.
@@ -805,6 +818,41 @@ export function Studio() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [videoReferenceCap])
+  useEffect(() => {
+    if (combinedReferenceCap <= 0) return
+    const total =
+      referenceImages.length + audioReferences.length + videoReferences.length
+    if (total <= combinedReferenceCap) return
+    let remaining = combinedReferenceCap
+    const nextImages = referenceImages.slice(0, remaining)
+    remaining -= nextImages.length
+    const nextAudios = audioReferences.slice(0, remaining)
+    remaining -= nextAudios.length
+    const nextVideos = videoReferences.slice(0, remaining)
+    setReferenceImages(nextImages)
+    setAudioReferences(nextAudios)
+    setVideoReferences(nextVideos)
+    toast.info(
+      t('The model accepts at most {{max}} reference file(s) combined.', {
+        max: combinedReferenceCap,
+      })
+    )
+  }, [
+    combinedReferenceCap,
+    referenceImages,
+    audioReferences,
+    videoReferences,
+    t,
+  ])
+  useEffect(() => {
+    if (prompt.length <= promptMaxLength) return
+    setPrompt((current) => truncateStudioPrompt(current, promptMaxLength))
+    toast.info(
+      t('Prompt was shortened to this model’s {{max}}-character limit.', {
+        max: promptMaxLength,
+      })
+    )
+  }, [promptMaxLength, prompt, t])
 
   const {
     items,
@@ -1005,12 +1053,15 @@ export function Studio() {
   const audioRenderAvailable = Boolean(selectedVideoModel?.audio)
   const canGenerate =
     prompt.trim().length > 0 &&
+    prompt.length <= promptMaxLength &&
+    referencesWithinCombinedCap &&
+    !frameUploading &&
     !hasActivePending &&
     Boolean(currentModelName) &&
     editReady
 
   const handleGenerate = async () => {
-    if (!canGenerate || hasActivePending) return
+    if (!canGenerate || hasActivePending || !referencesWithinCombinedCap) return
 
     // Live check before starting generation: catches default gated model on first submit,
     // AND catches users who left the Discord server right before clicking Generate.
@@ -1045,9 +1096,10 @@ export function Studio() {
           count: imageCount,
           referenceImages: imageRefs,
           referenceCap,
-          metadata: optimizerModel
-            ? { optimizer_model: optimizerModel }
-            : undefined,
+          metadata: {
+            ...reusedDetails,
+            ...(optimizerModel ? { optimizer_model: optimizerModel } : {}),
+          },
         },
         (id) => setActiveSessionItemId(id)
       )
@@ -1064,6 +1116,7 @@ export function Studio() {
         ratio: ratio || undefined,
         quality: videoQualityValue || undefined,
         imageUrl: attachedMedia?.url || undefined,
+        sourceMedia: attachedMedia || undefined,
         startFrame: startFrame.trim() || undefined,
         endFrame: endFrame.trim() || undefined,
         negativePrompt: negativePrompt.trim() || undefined,
@@ -1072,6 +1125,7 @@ export function Studio() {
         videoReferences: videoRefs,
         referenceCap,
         metadata: {
+          ...reusedDetails,
           ...(optimizerModel ? { optimizer_model: optimizerModel } : {}),
           ...(audioOfModel ? { audio: audioEnabled } : {}),
           ...(editMode && editMode !== 'none' && attachedMedia?.type === 'video'
@@ -1083,6 +1137,90 @@ export function Studio() {
     )
   }
 
+  const restoreGeneration = async (
+    inputs: StudioReuseInputs,
+    model: MediaModelRuntime,
+    itemMode: StudioMode
+  ) => {
+    // Local URLs belong to this tab and must become durable before reuse.
+    const details = { ...inputs.details }
+    if (details.sourceMedia) {
+      details.sourceMedia = {
+        ...details.sourceMedia,
+        url: await ensureDurableStudioMedia(
+          details.sourceMedia.url,
+          details.sourceMedia.type
+        ),
+      }
+    }
+    if (details.startFrame) {
+      details.startFrame = await ensureDurableStudioMedia(
+        details.startFrame,
+        'image'
+      )
+    }
+    if (details.endFrame) {
+      details.endFrame = await ensureDurableStudioMedia(
+        details.endFrame,
+        'image'
+      )
+    }
+    const makeReferencesDurable = async (
+      urls: string[] | undefined,
+      kind: 'image' | 'audio' | 'video'
+    ) =>
+      urls
+        ? Promise.all(urls.map((url) => ensureDurableStudioMedia(url, kind)))
+        : undefined
+    details.referenceImages = await makeReferencesDurable(
+      details.referenceImages,
+      'image'
+    )
+    details.referenceAudios = await makeReferencesDurable(
+      details.referenceAudios,
+      'audio'
+    )
+    details.referenceVideos = await makeReferencesDurable(
+      details.referenceVideos,
+      'video'
+    )
+    defaultModelAppliedRef.current = true
+    appliedVideoModelRef.current = model.model
+    setMode(itemMode)
+    if (itemMode === 'image') {
+      setImageModel(model.model)
+      setImageSize(String(inputs.settings.size ?? ''))
+      setImageQuality(String(inputs.settings.quality ?? ''))
+      setImageCount(Number(inputs.settings.count ?? inputs.settings.n ?? 1))
+    } else {
+      setVideoModel(model.model)
+      setVideoDuration(
+        String(inputs.settings.duration ?? model.default_duration ?? '')
+      )
+      setVideoRatio(String(inputs.settings.ratio ?? ''))
+      setVideoQuality(String(inputs.settings.quality ?? ''))
+    }
+    setPrompt(inputs.prompt)
+    setReferenceImages(details.referenceImages ?? [])
+    setAudioReferences(details.referenceAudios ?? [])
+    setVideoReferences(details.referenceVideos ?? [])
+    setStartFrame(details.startFrame ?? '')
+    setEndFrame(details.endFrame ?? '')
+    setNegativePrompt(details.negativePrompt ?? '')
+    setAudioEnabled(details.audioEnabled ?? true)
+    if (
+      details.optimizerModel &&
+      optimizerModels.includes(details.optimizerModel)
+    ) {
+      setOptimizerModel(details.optimizerModel)
+    }
+    setReusedDetails({ engine: details.engine, seed: details.seed })
+    setAttachedMedia(details.sourceMedia ?? null)
+    setHistoryOpen(false)
+    setActiveSessionItemId(null)
+    checkModelDiscordGateOnUserPick(model.model)
+  }
+
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault()
@@ -1092,16 +1230,26 @@ export function Studio() {
     }
   }
 
-  const readFileAsDataURL = (file: File) =>
-    new Promise<string>((resolve, reject) => {
-      const reader = new FileReader()
-      reader.onload = () =>
-        typeof reader.result === 'string'
-          ? resolve(reader.result)
-          : reject(new Error('read failed'))
-      reader.onerror = () => reject(reader.error ?? new Error('read failed'))
-      reader.readAsDataURL(file)
-    })
+  const handleFrameUpload = async (
+    file: File | undefined,
+    frame: 'start' | 'end'
+  ): Promise<void> => {
+    if (!file || frameUploading) return
+    if (file.size > 8 << 20) {
+      toast.error(t('Reference file is too large (max 8 MB).'))
+      return
+    }
+    setFrameUploading(true)
+    try {
+      const url = await uploadStudioReference(file)
+      if (frame === 'start') setStartFrame(url)
+      else setEndFrame(url)
+    } catch {
+      toast.error(t('Failed to read one of the files.'))
+    } finally {
+      setFrameUploading(false)
+    }
+  }
 
   // Adds reference files (image/audio/video) to the matching chip list,
   // honoring the model's per-modality cap and the current option rules.
@@ -1156,7 +1304,14 @@ export function Studio() {
       toast.error(message)
       return
     }
-    const room = Math.max(0, cap - current.length)
+    const totalPicked =
+      referenceImages.length + audioReferences.length + videoReferences.length
+    const room = getRemainingReferenceCapacity(
+      cap,
+      current.length,
+      combinedReferenceCap,
+      totalPicked
+    )
     const accepted = filesWithinLimit.slice(0, room)
     if (accepted.length === 0) {
       toast.info(
@@ -1168,7 +1323,7 @@ export function Studio() {
       return
     }
     try {
-      const urls = await Promise.all(accepted.map(readFileAsDataURL))
+      const urls = await Promise.all(accepted.map(uploadStudioReference))
       setter((prev) => [...new Set([...prev, ...urls])].slice(0, cap))
     } catch {
       toast.error(t('Failed to read one of the files.'))
@@ -1196,7 +1351,7 @@ export function Studio() {
         )
       } else {
         try {
-          const url = await readFileAsDataURL(picked.source)
+          const url = await uploadStudioReference(picked.source)
           setAttachedMedia({
             url,
             name: picked.source.name,
@@ -1489,17 +1644,37 @@ export function Studio() {
                           localOnlyUrls
                         )
                         return (
-                          <a
-                            href={stagePlayable || undefined}
-                            download
-                            rel='noreferrer'
-                            target='_blank'
-                            className='bg-background hover:bg-muted text-foreground inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium shadow-xs transition aria-disabled:pointer-events-none aria-disabled:opacity-50'
-                            aria-disabled={!stagePlayable}
-                          >
-                            <DownloadIcon className='size-3.5' />
-                            {t('Download')}
-                          </a>
+                          <>
+                            <StudioDownloadAction
+                              url={stagePlayable || undefined}
+                            />
+                            <StudioReuseActions
+                              item={activeItem}
+                              resultUrl={
+                                activeItem.localOnly
+                                  ? stagePlayable || undefined
+                                  : activeItem.urls[0]
+                              }
+                              models={
+                                activeItem.mode === 'image'
+                                  ? imageModels
+                                  : videoModels
+                              }
+                              disabled={
+                                hasActivePending ||
+                                !(activeItem.mode === 'image'
+                                  ? runtime.image.enabled
+                                  : runtime.video.enabled)
+                              }
+                              onConfirm={(inputs, model) =>
+                                restoreGeneration(
+                                  inputs,
+                                  model,
+                                  activeItem.mode
+                                )
+                              }
+                            />
+                          </>
                         )
                       })()}
                     </div>
@@ -1618,30 +1793,17 @@ export function Studio() {
                   </button>
                 </div>
               ))}
-              {audioReferences.map((_url, index) => (
-                <div
-                  key={`aud-${referenceKey(_url)}`}
-                  className='border-border/60 bg-muted relative flex size-14 shrink-0 flex-col items-center justify-center gap-0.5 overflow-hidden rounded-lg border'
-                >
-                  <FileAudioIcon className='text-foreground/80 size-5' />
-                  <span className='text-muted-foreground text-[9px] font-semibold'>
-                    {t('Audio {{index}}', { index: index + 1 })}
-                  </span>
-                  <button
-                    type='button'
-                    aria-label={t('Remove audio reference {{index}}', {
-                      index: index + 1,
-                    })}
-                    onClick={() =>
-                      setAudioReferences((prev) =>
-                        prev.filter((_, i) => i !== index)
-                      )
-                    }
-                    className='absolute end-0.5 top-0.5 rounded-md bg-black/60 p-0.5 text-white transition hover:bg-black/80'
-                  >
-                    <XIcon className='size-3' />
-                  </button>
-                </div>
+              {audioReferences.map((url, index) => (
+                <StudioAudioReference
+                  key={`aud-${referenceKey(url)}`}
+                  url={url}
+                  index={index}
+                  onRemove={() =>
+                    setAudioReferences((prev) =>
+                      prev.filter((_, i) => i !== index)
+                    )
+                  }
+                />
               ))}
               {videoReferences.map((_url, index) => (
                 <div
@@ -1669,10 +1831,9 @@ export function Studio() {
                 </div>
               ))}
               <span className='text-muted-foreground shrink-0 ps-1 text-[10px] font-medium tabular-nums'>
-                {referenceImages.length +
-                  audioReferences.length +
-                  videoReferences.length}{' '}
-                / {referenceCap + audioReferenceCap + videoReferenceCap}
+                {totalReferenceCount} /{' '}
+                {combinedReferenceCap ||
+                  referenceCap + audioReferenceCap + videoReferenceCap}
               </span>
             </div>
           )}
@@ -1726,7 +1887,10 @@ export function Studio() {
               )}
               <div className='text-muted-foreground/70 ml-auto pe-1 pb-1.5 text-[10px] tabular-nums'>
                 {prompt.length > 0
-                  ? t('{{count}} / 15000 characters', { count: prompt.length })
+                  ? t('{{count}} / {{max}} characters', {
+                      count: prompt.length,
+                      max: promptMaxLength,
+                    })
                   : ''}
               </div>
             </div>
@@ -1735,13 +1899,16 @@ export function Studio() {
             <div className='px-4 pt-3 pb-1'>
               <textarea
                 value={prompt}
-                onChange={(e) => setPrompt(e.target.value.slice(0, 15000))}
+                onChange={(e) =>
+                  setPrompt(
+                    truncateStudioPrompt(e.target.value, promptMaxLength)
+                  )
+                }
                 onKeyDown={handleKeyDown}
                 onPaste={handlePromptPaste}
                 placeholder={t('What do you want to create?')}
                 className='text-foreground placeholder:text-muted-foreground/60 h-12 w-full resize-none border-0 bg-transparent p-0 text-sm leading-6 focus:ring-0 focus:outline-none sm:h-14'
                 rows={2}
-                maxLength={15000}
               />
             </div>
 
@@ -2006,7 +2173,7 @@ export function Studio() {
                                     <div className='border-border/70 bg-muted/30 relative flex items-center gap-1.5 rounded-lg border p-1'>
                                       <img
                                         src={startFrame}
-                                        alt='Start frame'
+                                        alt={t('Start frame')}
                                         className='border-border/40 size-7 rounded border object-cover'
                                       />
                                       <span className='text-muted-foreground flex-1 truncate font-mono text-[10px]'>
@@ -2029,20 +2196,11 @@ export function Studio() {
                                         type='file'
                                         accept='image/*'
                                         className='hidden'
+                                        disabled={frameUploading}
                                         onChange={(e) => {
                                           const file = e.target.files?.[0]
-                                          if (file) {
-                                            const reader = new FileReader()
-                                            reader.onload = () => {
-                                              if (
-                                                typeof reader.result ===
-                                                'string'
-                                              ) {
-                                                setStartFrame(reader.result)
-                                              }
-                                            }
-                                            reader.readAsDataURL(file)
-                                          }
+                                          e.target.value = ''
+                                          void handleFrameUpload(file, 'start')
                                         }}
                                       />
                                     </label>
@@ -2058,7 +2216,7 @@ export function Studio() {
                                     <div className='border-border/70 bg-muted/30 relative flex items-center gap-1.5 rounded-lg border p-1'>
                                       <img
                                         src={endFrame}
-                                        alt='End frame'
+                                        alt={t('End frame')}
                                         className='border-border/40 size-7 rounded border object-cover'
                                       />
                                       <span className='text-muted-foreground flex-1 truncate font-mono text-[10px]'>
@@ -2081,20 +2239,11 @@ export function Studio() {
                                         type='file'
                                         accept='image/*'
                                         className='hidden'
+                                        disabled={frameUploading}
                                         onChange={(e) => {
                                           const file = e.target.files?.[0]
-                                          if (file) {
-                                            const reader = new FileReader()
-                                            reader.onload = () => {
-                                              if (
-                                                typeof reader.result ===
-                                                'string'
-                                              ) {
-                                                setEndFrame(reader.result)
-                                              }
-                                            }
-                                            reader.readAsDataURL(file)
-                                          }
+                                          e.target.value = ''
+                                          void handleFrameUpload(file, 'end')
                                         }}
                                       />
                                     </label>
@@ -2458,28 +2607,37 @@ export function Studio() {
                         </Button>
 
                         <div className='flex items-center gap-1'>
+                          <StudioReuseActions
+                            item={item}
+                            resultUrl={
+                              item.localOnly
+                                ? localOnlyUrls[item.id]
+                                : item.urls[0]
+                            }
+                            models={
+                              item.mode === 'image' ? imageModels : videoModels
+                            }
+                            disabled={
+                              hasActivePending ||
+                              !(item.mode === 'image'
+                                ? runtime.image.enabled
+                                : runtime.video.enabled)
+                            }
+                            onConfirm={(inputs, model) =>
+                              restoreGeneration(inputs, model, item.mode)
+                            }
+                          />
                           {item.status === 'ready' &&
                             (item.urls[0] || item.localOnly) && (
-                              <a
-                                download
-                                href={
+                              <StudioDownloadAction
+                                iconOnly
+                                url={
                                   (item.localOnly
                                     ? localOnlyUrls[item.id]
                                     : getPlayableMediaUrl(item.urls[0])) ||
                                   undefined
                                 }
-                                rel='noreferrer'
-                                target='_blank'
-                                className='bg-background hover:bg-muted text-foreground inline-flex size-7 items-center justify-center rounded-md border transition aria-disabled:pointer-events-none aria-disabled:opacity-50'
-                                aria-disabled={
-                                  !(item.localOnly
-                                    ? localOnlyUrls[item.id]
-                                    : item.urls[0])
-                                }
-                                title={t('Download')}
-                              >
-                                <DownloadIcon className='size-3.5' />
-                              </a>
+                              />
                             )}
                           <Button
                             size='icon'
@@ -2529,9 +2687,17 @@ export function Studio() {
             <AlertDialogCancel>{t('Cancel')}</AlertDialogCancel>
             <AlertDialogAction
               className='bg-destructive text-destructive-foreground hover:bg-destructive/90'
-              onClick={() => {
+              onClick={async (event) => {
                 if (deleteConfirmItemId) {
-                  removeItem(deleteConfirmItemId)
+                  event.preventDefault()
+                  try {
+                    await removeItem(deleteConfirmItemId)
+                  } catch {
+                    return
+                  }
+                  void queryClient.invalidateQueries({
+                    queryKey: ['media-storage'],
+                  })
                   if (activeSessionItemId === deleteConfirmItemId) {
                     setActiveSessionItemId(null)
                   }

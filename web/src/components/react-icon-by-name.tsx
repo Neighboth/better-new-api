@@ -136,6 +136,7 @@ async function resolveReactIcon(iconName: string): Promise<IconType | null> {
 
 type ReactIconByNameProps = IconBaseProps & {
   name?: string | null
+  fallbackIcon?: IconType
 }
 
 type ResolvedIconState = {
@@ -143,7 +144,11 @@ type ResolvedIconState = {
   Icon: IconType | null
 }
 
-export function ReactIconByName({ name, ...props }: ReactIconByNameProps) {
+export function ReactIconByName({
+  name,
+  fallbackIcon: FallbackIcon,
+  ...props
+}: ReactIconByNameProps) {
   const iconName = normalizeIconName(name)
   const [resolvedIcon, setResolvedIcon] = useState<ResolvedIconState | null>(
     null
@@ -164,6 +169,9 @@ export function ReactIconByName({ name, ...props }: ReactIconByNameProps) {
   }, [iconName])
 
   if (!iconName || resolvedIcon?.iconName !== iconName || !resolvedIcon.Icon) {
+    if (FallbackIcon) {
+      return <FallbackIcon {...props} data-icon-fallback='true' />
+    }
     return null
   }
 

@@ -18,14 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import dayjs from 'dayjs'
-import {
-  Check,
-  Copy,
-  Loader2,
-  Plus,
-  ShieldCheck,
-  Trash2,
-} from 'lucide-react'
+import { Check, Copy, Loader2, Plus, ShieldCheck, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -42,6 +35,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { BlogInteractiveGuide } from '@/features/blog/components/blog-interactive-guide'
 import { api } from '@/lib/api'
 
 export type ScopedApiScope = 'blog' | 'file_manager'
@@ -278,9 +272,7 @@ curl -X DELETE "${apiBase}?path=docs/changelog.md" -H "Authorization: Bearer ${s
         {
           method: 'GET',
           path: '/info',
-          desc: t(
-            'Get metadata, public link, and download link (?path=...)'
-          ),
+          desc: t('Get metadata, public link, and download link (?path=...)'),
         },
         {
           method: 'POST',
@@ -292,9 +284,7 @@ curl -X DELETE "${apiBase}?path=docs/changelog.md" -H "Authorization: Bearer ${s
         {
           method: 'POST',
           path: '/mkdir',
-          desc: t(
-            'Create folder and missing parent folders ({"path":"a/b"})'
-          ),
+          desc: t('Create folder and missing parent folders ({"path":"a/b"})'),
         },
         {
           method: 'GET',
@@ -360,9 +350,7 @@ curl -X DELETE "${apiBase}?path=docs/changelog.md" -H "Authorization: Bearer ${s
               <TabsTrigger value='keys'>
                 {t('API Keys')} ({keys.length})
               </TabsTrigger>
-              <TabsTrigger value='docs'>
-                {t('API Documentation')}
-              </TabsTrigger>
+              <TabsTrigger value='docs'>{t('API Documentation')}</TabsTrigger>
             </TabsList>
           </div>
 
@@ -430,17 +418,20 @@ curl -X DELETE "${apiBase}?path=docs/changelog.md" -H "Authorization: Bearer ${s
               )}
 
               <div className='divide-y rounded-lg border'>
-                {keysQuery.isLoading ? (
+                {keysQuery.isLoading && (
                   <div className='flex items-center justify-center py-8'>
                     <Loader2 className='text-muted-foreground h-4 w-4 animate-spin' />
                   </div>
-                ) : keys.length === 0 ? (
+                )}
+                {!keysQuery.isLoading && keys.length === 0 && (
                   <div className='text-muted-foreground py-8 text-center text-sm'>
                     {t(
                       'No API keys created yet. External API access is currently inactive.'
                     )}
                   </div>
-                ) : (
+                )}
+                {!keysQuery.isLoading &&
+                  keys.length > 0 &&
                   keys.map((item) => (
                     <div
                       key={item.id}
@@ -460,7 +451,9 @@ curl -X DELETE "${apiBase}?path=docs/changelog.md" -H "Authorization: Bearer ${s
                         </div>
                         <div className='text-muted-foreground text-xs'>
                           {t('Created')}:{' '}
-                          {dayjs.unix(item.created_at).format('YYYY-MM-DD HH:mm')}
+                          {dayjs
+                            .unix(item.created_at)
+                            .format('YYYY-MM-DD HH:mm')}
                           {item.last_used_at > 0
                             ? ` · ${t('Last used')}: ${dayjs.unix(item.last_used_at).format('YYYY-MM-DD HH:mm')}`
                             : ` · ${t('Never used')}`}
@@ -484,8 +477,7 @@ curl -X DELETE "${apiBase}?path=docs/changelog.md" -H "Authorization: Bearer ${s
                         <Trash2 className='h-4 w-4' />
                       </Button>
                     </div>
-                  ))
-                )}
+                  ))}
               </div>
             </TabsContent>
 
@@ -496,7 +488,7 @@ curl -X DELETE "${apiBase}?path=docs/changelog.md" -H "Authorization: Bearer ${s
                   <span className='text-muted-foreground shrink-0 font-medium'>
                     {t('Base URL')}
                   </span>
-                  <div className='flex min-w-0 max-w-full items-center gap-1'>
+                  <div className='flex max-w-full min-w-0 items-center gap-1'>
                     <code className='bg-muted truncate rounded px-2 py-0.5 font-mono'>
                       {apiBase}
                     </code>
@@ -507,8 +499,9 @@ curl -X DELETE "${apiBase}?path=docs/changelog.md" -H "Authorization: Bearer ${s
                   <span className='text-muted-foreground shrink-0 font-medium'>
                     {t('Authentication Header')}
                   </span>
-                  <code className='bg-muted max-w-full break-all rounded px-2 py-0.5 font-mono'>
-                    Authorization: Bearer {isBlog ? 'sk-blog-...' : 'sk-files-...'}
+                  <code className='bg-muted max-w-full rounded px-2 py-0.5 font-mono break-all'>
+                    Authorization: Bearer{' '}
+                    {isBlog ? 'sk-blog-...' : 'sk-files-...'}
                   </code>
                 </div>
                 {isBlog && (
@@ -516,7 +509,7 @@ curl -X DELETE "${apiBase}?path=docs/changelog.md" -H "Authorization: Bearer ${s
                     <span className='text-muted-foreground shrink-0 font-medium'>
                       {t('Supported Locales')}
                     </span>
-                    <code className='bg-muted max-w-full break-all rounded px-2 py-0.5 font-mono'>
+                    <code className='bg-muted max-w-full rounded px-2 py-0.5 font-mono break-all'>
                       en, tr, zhCN, zhTW, fr, ja, ru, vi
                     </code>
                   </div>
@@ -553,6 +546,7 @@ curl -X DELETE "${apiBase}?path=docs/changelog.md" -H "Authorization: Bearer ${s
 
               {isBlog ? (
                 <>
+                  <BlogInteractiveGuide />
                   {/* Markdown YouTube & Studio Video Player guide */}
                   <div className='min-w-0 space-y-2 rounded-lg border p-3 text-xs'>
                     <div className='font-semibold'>

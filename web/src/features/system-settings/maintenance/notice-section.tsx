@@ -31,44 +31,63 @@ import {
   FormMessage,
 } from '@/components/ui/form'
 import { Textarea } from '@/components/ui/textarea'
+import { parseContentTranslations } from '@/lib/console-content-config'
 
 import { SettingsForm } from '../components/settings-form-layout'
 import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
-import { useUpdateOption } from '../hooks/use-update-option'
+import { ContentTranslationsEditor } from '../content/content-translations-editor'
+import { useUpdateOptionsBulk } from '../hooks/use-update-option'
 
 const noticeSchema = z.object({
   Notice: z.string().optional(),
+  translations: z.record(
+    z.string(),
+    z.object({ content: z.string().max(65536).optional() })
+  ),
 })
 
 type NoticeFormValues = z.infer<typeof noticeSchema>
 
 type NoticeSectionProps = {
   defaultValue: string
+  defaultTranslations?: string
 }
 
-export function NoticeSection({ defaultValue }: NoticeSectionProps) {
+export function NoticeSection({
+  defaultValue,
+  defaultTranslations = '{}',
+}: NoticeSectionProps) {
   const { t } = useTranslation()
-  const updateOption = useUpdateOption()
+  const updateOption = useUpdateOptionsBulk()
   const form = useForm<NoticeFormValues>({
     resolver: zodResolver(noticeSchema),
     defaultValues: {
       Notice: defaultValue ?? '',
+      translations: parseContentTranslations(defaultTranslations),
     },
   })
 
   useEffect(() => {
-    form.reset({ Notice: defaultValue ?? '' })
-  }, [defaultValue, form])
+    form.reset({
+      Notice: defaultValue ?? '',
+      translations: parseContentTranslations(defaultTranslations),
+    })
+  }, [defaultValue, defaultTranslations, form])
 
   const onSubmit = async (values: NoticeFormValues) => {
     const normalized = values.Notice ?? ''
-    if (normalized === (defaultValue ?? '')) {
+    const translations = JSON.stringify(values.translations)
+    if (
+      normalized === (defaultValue ?? '') &&
+      translations ===
+        JSON.stringify(parseContentTranslations(defaultTranslations))
+    ) {
       return
     }
     await updateOption.mutateAsync({
-      key: 'Notice',
-      value: normalized,
+      Notice: normalized,
+      NoticeTranslations: translations,
     })
   }
 
@@ -96,6 +115,26 @@ export function NoticeSection({ defaultValue }: NoticeSectionProps) {
                     {...field}
                   />
                 </FormControl>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+          <FormField
+            control={form.control}
+            name='translations'
+            render={({ field }) => (
+              <FormItem>
+                <ContentTranslationsEditor
+                  value={field.value}
+                  onChange={field.onChange}
+                  fields={[
+                    {
+                      key: 'content',
+                      label: t('Announcement content'),
+                      maxLength: 65536,
+                    },
+                  ]}
+                />
                 <FormMessage />
               </FormItem>
             )}

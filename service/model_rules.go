@@ -29,12 +29,20 @@ import (
 // model after its conditional option rules are applied for a concrete
 // (duration, quality, ratio) selection.
 type EffectiveStudioModel struct {
-	Durations        []int
-	Qualities        []string
-	Ratios           []string
-	MaxReferenceImages int // 0 = reference images disallowed
-	ReferencesAllowed  bool
+	Durations              []int
+	Qualities              []string
+	Ratios                 []string
+	MaxReferenceImages     int // 0 = reference images disallowed
+	ReferencesAllowed      bool
+	MaxAudioReferences     int
+	MaxVideoReferences     int
+	MaxTotalReferences     int // 0 = no combined cap
+	MaxPromptLength        int
+	AudioReferencesAllowed bool
+	VideoReferencesAllowed bool
 }
+
+const DefaultStudioPromptMaxLength = 15000
 
 func intersectInts(base []int, only []int) []int {
 	if len(only) == 0 {
@@ -124,6 +132,25 @@ func ResolveEffectiveStudioModel(model operation_setting.MediaModel, duration in
 			maxRefs = 5
 		}
 	}
+	audioRefs := 0
+	if model.AudioReference {
+		audioRefs = model.MaxAudioReferences
+		if audioRefs <= 0 {
+			audioRefs = 3
+		}
+	}
+	videoRefs := 0
+	if model.VideoReference {
+		videoRefs = model.MaxVideoReferences
+		if videoRefs <= 0 {
+			videoRefs = 2
+		}
+	}
+	totalRefs := model.MaxTotalReferences
+	promptMax := model.MaxPromptLength
+	if promptMax <= 0 {
+		promptMax = DefaultStudioPromptMaxLength
+	}
 	for _, rule := range model.Constraints {
 		if !ruleMatches(rule, duration, durationSet, quality, ratio) {
 			continue
@@ -136,16 +163,38 @@ func ResolveEffectiveStudioModel(model operation_setting.MediaModel, duration in
 		} else if rule.MaxReferenceImages >= 1 {
 			maxRefs = rule.MaxReferenceImages
 		}
+		if rule.MaxTotalReferences > 0 {
+			totalRefs = rule.MaxTotalReferences
+		}
+		if rule.MaxPromptLength > 0 {
+			promptMax = rule.MaxPromptLength
+		}
+		if rule.MaxAudioReferences == -1 {
+			audioRefs = 0
+		} else if rule.MaxAudioReferences > 0 && model.AudioReference {
+			audioRefs = rule.MaxAudioReferences
+		}
+		if rule.MaxVideoReferences == -1 {
+			videoRefs = 0
+		} else if rule.MaxVideoReferences > 0 && model.VideoReference {
+			videoRefs = rule.MaxVideoReferences
+		}
 	}
 	if !model.ReferenceImage {
 		maxRefs = 0
 	}
 	return EffectiveStudioModel{
-		Durations:          durations,
-		Qualities:          qualities,
-		Ratios:             ratios,
-		MaxReferenceImages: maxRefs,
-		ReferencesAllowed:  maxRefs > 0,
+		Durations:              durations,
+		Qualities:              qualities,
+		Ratios:                 ratios,
+		MaxReferenceImages:     maxRefs,
+		ReferencesAllowed:      maxRefs > 0,
+		MaxAudioReferences:     audioRefs,
+		MaxVideoReferences:     videoRefs,
+		MaxTotalReferences:     totalRefs,
+		MaxPromptLength:        promptMax,
+		AudioReferencesAllowed: audioRefs > 0,
+		VideoReferencesAllowed: videoRefs > 0,
 	}
 }
 

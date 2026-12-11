@@ -16,7 +16,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import {
+  useMutation,
+  useQueryClient,
+  type QueryClient,
+} from '@tanstack/react-query'
 import i18next from 'i18next'
 import { toast } from 'sonner'
 
@@ -41,6 +45,10 @@ const STATUS_RELATED_KEYS = new Set([
   'SidebarModuleTagColor',
   'CustomNavItems',
   'Notice',
+  'NoticeTranslations',
+  'console_setting.faq',
+  'console_setting.announcements',
+  'console_setting.api_info',
   'LogConsumeEnabled',
   'QuotaPerUnit',
   'USDExchangeRate',
@@ -114,6 +122,12 @@ export function useUpdateOption() {
         // Always refresh system-options and system-config
         queryClient.invalidateQueries({ queryKey: ['system-options'] })
         queryClient.invalidateQueries({ queryKey: ['system-config'] })
+        if (
+          variables.key === 'Notice' ||
+          variables.key === 'NoticeTranslations'
+        ) {
+          queryClient.invalidateQueries({ queryKey: ['notice'] })
+        }
         if (variables.key.startsWith('ticket_setting.')) {
           queryClient.invalidateQueries({ queryKey: ['ticket-config'] })
         }
@@ -167,8 +181,15 @@ export function useUpdateOptionsBulk() {
         applyOptionsToCache(queryClient, variables)
         queryClient.invalidateQueries({ queryKey: ['system-options'] })
         queryClient.invalidateQueries({ queryKey: ['system-config'] })
-        queryClient.invalidateQueries({ queryKey: ['playground-runtime-config'] })
-        if (Object.keys(variables).some((k) => k.startsWith('ticket_setting.'))) {
+        queryClient.invalidateQueries({
+          queryKey: ['playground-runtime-config'],
+        })
+        if ('Notice' in variables || 'NoticeTranslations' in variables) {
+          queryClient.invalidateQueries({ queryKey: ['notice'] })
+        }
+        if (
+          Object.keys(variables).some((k) => k.startsWith('ticket_setting.'))
+        ) {
           queryClient.invalidateQueries({ queryKey: ['ticket-config'] })
         }
         if (Object.keys(variables).some(isStatusRelated)) {

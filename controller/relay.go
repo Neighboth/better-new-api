@@ -83,6 +83,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	var (
 		newAPIError     *types.NewAPIError
 		ws              *websocket.Conn
+		moderation      *moderationGate
 		payloadCapture  *service.LogPayloadResponseWriter
 		capturedModel   string
 		capturedReqBody []byte
@@ -133,18 +134,25 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			}
 			logger.LogError(c, fmt.Sprintf("relay error: %s", common.LocalLogPreview(newAPIError.Error())))
 			newAPIError.SetMessage(common.MessageWithRequestId(newAPIError.Error(), requestId))
-			switch relayFormat {
-			case types.RelayFormatOpenAIRealtime:
-				helper.WssError(c, ws, newAPIError.ToOpenAIError())
-			case types.RelayFormatClaude:
-				c.JSON(newAPIError.StatusCode, gin.H{
-					"type":  "error",
-					"error": newAPIError.ToClaudeError(),
-				})
-			default:
-				c.JSON(newAPIError.StatusCode, gin.H{
-					"error": newAPIError.ToOpenAIError(),
-				})
+			// Streaming moderation may reject after an earlier chunk is already
+			// committed. In that case the gate has stopped subsequent output, but
+			// an HTTP error envelope cannot replace the bytes already delivered.
+			suppressModerationError := moderation != nil &&
+				moderation.blocked() && moderation.responseStarted()
+			if !suppressModerationError {
+				switch relayFormat {
+				case types.RelayFormatOpenAIRealtime:
+					helper.WssError(c, ws, newAPIError.ToOpenAIError())
+				case types.RelayFormatClaude:
+					c.JSON(newAPIError.StatusCode, gin.H{
+						"type":  "error",
+						"error": newAPIError.ToClaudeError(),
+					})
+				default:
+					c.JSON(newAPIError.StatusCode, gin.H{
+						"error": newAPIError.ToOpenAIError(),
+					})
+				}
 			}
 		}
 		if payloadCapture != nil && requestId != "" {
@@ -350,8 +358,6 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		}
 	}()
 
-	var moderation *moderationGate
-
 	// Blocklist of the account, written by an administrator: a blocked channel
 	// is never used (also not while the fallback chain walks other models) and
 	// a blocked model is never requested on their behalf. The list is not a
@@ -443,10 +449,12 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		relayInfo.ResetFirstResponseTime()
 		if moderation == nil && needModeration && relayFormat != types.RelayFormatOpenAIRealtime && meta != nil && strings.TrimSpace(meta.CombineText) != "" {
 			// Start classification only after the first upstream channel is ready
-			// to run. The output gate withholds response bytes until a verdict exists.
+			// to run. Streaming responses are released immediately; if moderation
+			// later flags the prompt, already-sent bytes cannot be recalled, so the
+			// gate cancels upstream and suppresses all remaining output.
 			moderationCtx, cancelModeration := context.WithCancel(c.Request.Context())
 			c.Request = c.Request.WithContext(moderationCtx)
-			moderation = newModerationGate(c.Writer, moderationCtx, cancelModeration)
+			moderation = newModerationGate(c.Writer, moderationCtx, cancelModeration, relayInfo.IsStream)
 			headers := c.Writer.Header().Clone()
 			c.Writer = moderation
 			classifier := c.Copy()
@@ -495,6 +503,10 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		if newAPIError == nil {
 			relayInfo.LastError = nil
 			return
+		}
+		// A rate limit terminates this request before channel/key/model fallback.
+		if shouldStopAnonymousRateLimit(c, newAPIError) {
+			break
 		}
 
 		newAPIError = service.NormalizeViolationFeeError(newAPIError)
@@ -613,7 +625,25 @@ func isUserFacingNoRetryError(apiErr *types.NewAPIError) bool {
 	}
 }
 
+func shouldStopAnonymousRateLimit(c *gin.Context, apiErr *types.NewAPIError) bool {
+	if c.GetBool(service.AnonymousRateLimitContextKey) {
+		return true
+	}
+	if apiErr == nil || apiErr.StatusCode != http.StatusTooManyRequests {
+		return false
+	}
+	switch common.GetContextKeyInt(c, constant.ContextKeyChannelType) {
+	case constant.ChannelTypeOpenCode, constant.ChannelTypeKiloCodeAnon, constant.ChannelTypeOHVCloudAnon:
+		return true
+	default:
+		return false
+	}
+}
+
 func shouldRetryOtherChannel(c *gin.Context, apiErr *types.NewAPIError) bool {
+	if shouldStopAnonymousRateLimit(c, apiErr) {
+		return false
+	}
 	if apiErr == nil || service.ShouldSkipRetryAfterChannelAffinityFailure(c) {
 		return false
 	}

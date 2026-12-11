@@ -172,13 +172,14 @@ describe('buildMessageRenderItems', () => {
 
     const items = buildMessageRenderItems(message)
 
-    expect(items.map((item) => item.kind)).toEqual([
-      'thought',
-      'tool-group',
-      'thought',
-    ])
-    expect(items[0]).toMatchObject({ thought: { content: 'before tool' } })
-    expect(items[2]).toMatchObject({ thought: { content: 'after tool' } })
+    expect(items.map((item) => item.kind)).toEqual(['reasoning-group'])
+    expect(items[0]).toMatchObject({
+      items: [
+        { kind: 'thought', thought: { content: 'before tool' } },
+        { kind: 'tool-group', events: [{ id: 'call_1' }] },
+        { kind: 'thought', thought: { content: 'after tool' } },
+      ],
+    })
   })
 
   it('clamps anchors that exceed the content length', () => {
@@ -217,10 +218,38 @@ describe('buildMessageRenderItems', () => {
 
     const items = buildMessageRenderItems(message)
 
-    expect(items.map((item) => item.kind)).toEqual([
-      'tool-group',
-      'thought',
-      'text',
-    ])
+    expect(items.map((item) => item.kind)).toEqual(['reasoning-group', 'text'])
+  })
+
+  it('keeps active reasoning and tool cards in one ordered render flow', () => {
+    const message = assistantMessage('answer')
+    message.status = 'streaming'
+    message.isReasoningStreaming = true
+    message.reasoning = {
+      content: 'checking the result',
+      duration: 0,
+      timelineOrder: 0,
+    }
+    message.toolEvents = [
+      {
+        id: 'call_1',
+        name: 'web_search',
+        status: 'done',
+        anchor: 0,
+        timelineOrder: 1,
+      },
+    ]
+
+    const items = buildMessageRenderItems(message)
+
+    expect(items.map((item) => item.kind)).toEqual(['reasoning-group', 'text'])
+    expect(items[0]).toMatchObject({
+      kind: 'reasoning-group',
+      isStreaming: true,
+      items: [
+        { kind: 'thought', thought: { content: 'checking the result' } },
+        { kind: 'tool-group', events: [{ id: 'call_1' }] },
+      ],
+    })
   })
 })

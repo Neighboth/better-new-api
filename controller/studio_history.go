@@ -10,6 +10,10 @@ package controller
 import (
 	"encoding/json"
 	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -39,7 +43,9 @@ func GetStudioItems(c *gin.Context) {
 		item, err := model.GetStudioItem(userId, itemID)
 		items := []gin.H{}
 		if err == nil {
-			items = append(items, gin.H{"item_id": item.ItemId, "payload": json.RawMessage(item.Payload)})
+			rows := []model.StudioItem{*item}
+			reconcilePendingStudioItems(userId, rows)
+			items = append(items, gin.H{"item_id": item.ItemId, "payload": json.RawMessage(rows[0].Payload)})
 		}
 		c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{"items": items}})
 		return
@@ -89,6 +95,17 @@ func reconcilePendingStudioItems(userId int, items []model.StudioItem) {
 		tid = strings.TrimSpace(tid)
 		status, _ := payload["status"].(string)
 		mode, _ := payload["mode"].(string)
+		if status == "pending" && items[i].GenerationState == "running" && items[i].GenerationExpiresAt > 0 && time.Now().Unix() > items[i].GenerationExpiresAt && tid == "" {
+			patch := map[string]interface{}{"status": "error", "error": "The generation was interrupted; check Previous Generations before retrying"}
+			if err := model.UpdateStudioGeneration(userId, items[i].ItemId, "error", patch, time.Now().Unix()); err == nil {
+				for key, value := range patch {
+					payload[key] = value
+				}
+				encoded, _ := common.Marshal(payload)
+				items[i].Payload = string(encoded)
+			}
+			continue
+		}
 		if status != "pending" || mode != "video" {
 			continue
 		}
@@ -203,7 +220,12 @@ func reconcilePendingStudioItems(userId int, items []model.StudioItem) {
 		items[entry.idx].Payload = string(rawBytes)
 		items[entry.idx].UpdatedAt = now
 		if persist {
-			_ = model.UpsertStudioItem(userId, items[entry.idx].ItemId, items[entry.idx].Payload, now)
+			if items[entry.idx].GenerationState != "" {
+				state, _ := entry.payload["status"].(string)
+				_ = model.UpdateStudioGeneration(userId, items[entry.idx].ItemId, state, entry.payload, now)
+			} else {
+				_ = model.UpsertStudioItem(userId, items[entry.idx].ItemId, items[entry.idx].Payload, now)
+			}
 		}
 	}
 }
@@ -270,9 +292,95 @@ func DeleteStudioItem(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "invalid item id"})
 		return
 	}
+	item, itemErr := model.GetStudioItem(userId, id)
 	if err := model.DeleteStudioItem(userId, id); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "failed to delete studio item"})
 		return
 	}
+	if itemErr == nil {
+		cleanupUnusedStudioReferences(userId, studioItemReferenceURLs(item.Payload))
+	}
 	c.JSON(http.StatusOK, gin.H{"success": true})
+}
+
+func studioItemReferenceURLs(payload string) []string {
+	type savedReferences struct {
+		SourceMedia struct {
+			URL string `json:"url"`
+		} `json:"sourceMedia"`
+		StartFrame      string   `json:"startFrame"`
+		EndFrame        string   `json:"endFrame"`
+		ReferenceImages []string `json:"referenceImages"`
+		ReferenceAudios []string `json:"referenceAudios"`
+		ReferenceVideos []string `json:"referenceVideos"`
+	}
+	var item struct {
+		URLs    []string        `json:"urls"`
+		Details savedReferences `json:"details"`
+		Inputs  struct {
+			Details savedReferences `json:"details"`
+		} `json:"inputs"`
+	}
+	if err := common.UnmarshalJsonStr(payload, &item); err != nil {
+		return nil
+	}
+	urls := item.URLs
+	for _, details := range []savedReferences{item.Details, item.Inputs.Details} {
+		urls = append(urls, details.StartFrame, details.EndFrame, details.SourceMedia.URL)
+		urls = append(urls, details.ReferenceImages...)
+		urls = append(urls, details.ReferenceAudios...)
+		urls = append(urls, details.ReferenceVideos...)
+	}
+	return urls
+}
+
+func cleanupUnusedStudioReferences(userID int, candidates []string) {
+	if userID <= 0 || len(candidates) == 0 {
+		return
+	}
+	remaining, err := model.ListStudioItems(userID, 500)
+	if err != nil || len(remaining) >= 500 {
+		return
+	}
+	usedPaths := make(map[string]bool)
+	for _, item := range remaining {
+		for _, reference := range studioItemReferenceURLs(item.Payload) {
+			if parsed, err := url.Parse(reference); err == nil {
+				usedPaths[parsed.Path] = true
+			}
+		}
+	}
+	hasAssets := model.DB.Migrator().HasTable(&model.VideoAsset{})
+	for _, rawURL := range candidates {
+		parsed, err := url.Parse(rawURL)
+		if err != nil || !strings.HasPrefix(parsed.Path, "/uploads/videos/") {
+			continue
+		}
+		parts := strings.Split(strings.TrimPrefix(parsed.Path, "/uploads/videos/"), "/")
+		if len(parts) != 2 || parts[0] != strconv.Itoa(userID) || filepath.Base(parts[1]) != parts[1] || strings.ContainsAny(parts[1], `/\`) || strings.Contains(parts[1], "..") {
+			continue
+		}
+		generated := strings.HasPrefix(parts[1], "studio-ref-") || strings.HasPrefix(parts[1], "studio-image-")
+		if !generated && hasAssets {
+			var count int64
+			if err := model.DB.Model(&model.VideoAsset{}).Where("user_id = ? AND file_name = ?", userID, parts[1]).Count(&count).Error; err != nil {
+				continue
+			}
+			generated = count > 0
+		}
+		if !generated {
+			continue
+		}
+		if !usedPaths[parsed.Path] {
+			if err := os.Remove(filepath.Join(studioReferenceRoot, parts[0], parts[1])); err != nil && !os.IsNotExist(err) {
+				common.SysError("studio: could not remove unused generated media: " + err.Error())
+				continue
+			}
+			if hasAssets {
+				if err := model.DB.Model(&model.VideoAsset{}).Where("user_id = ? AND file_name = ? AND deleted = ?", userID, parts[1], false).Updates(map[string]interface{}{"deleted": true, "deleted_reason": "user_delete"}).Error; err != nil {
+					common.SysError("studio: could not release deleted media quota: " + err.Error())
+				}
+			}
+		}
+	}
 }

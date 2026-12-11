@@ -22,22 +22,24 @@ import (
 
 // PsiphonRuntimeStatus captures the live tunnel status for an OpenCode channel.
 type PsiphonRuntimeStatus struct {
-	Enabled       bool   `json:"enabled"`
-	Status        string `json:"status"` // stopped | starting | connected | reconnecting | rotating | error
-	ProxyURL      string `json:"proxy_url"`
-	EgressIP      string `json:"egress_ip"`
-	Region        string `json:"region"`
-	LastError     string `json:"last_error"`
-	TunnelCount   int    `json:"tunnel_count"`
-	TargetTunnels int    `json:"target_tunnels"`
+	Enabled     bool   `json:"enabled"`
+	Status      string `json:"status"` // stopped | starting | connected | reconnecting | rotating | error
+	ProxyURL    string `json:"proxy_url"`
+	EgressIP    string `json:"egress_ip"`
+	Region      string `json:"region"`
+	LastError   string `json:"last_error"`
+	TunnelCount int    `json:"tunnel_count"`
+	// TargetTunnels is intentionally omitted. The core's configured pool size
+	// is not evidence of live tunnels; TunnelCount is the observed notice value.
+	TargetTunnels int `json:"target_tunnels,omitempty"`
 }
 
 var psiphonRotationRegions = []string{
 	"", "US", "GB", "DE", "NL", "CA", "FR", "SG", "JP", "CH", "SE", "AT", "BE", "ES", "IT", "PL",
 }
 
-// psiphonTunnelPoolSize is fixed: one psiphon-tunnel-core process keeps 24
-// simultaneous tunnels, each normally obtaining its own egress IP.
+// psiphonTunnelPoolSize is a bounded core configuration value. The runtime
+// status reports only the number observed from the core, never this cap.
 const psiphonTunnelPoolSize = 24
 
 type psiphonTunnelInstance struct {
@@ -590,7 +592,7 @@ func StartPsiphonForChannel(channelID int) (PsiphonRuntimeStatus, error) {
 			Region:        existing.region,
 			LastError:     existing.lastError,
 			TunnelCount:   existing.tunnelCount,
-			TargetTunnels: psiphonTunnelPoolSize,
+			TargetTunnels: 0,
 		}
 		psiphonMu.Unlock()
 		return st, nil
@@ -603,7 +605,7 @@ func StartPsiphonForChannel(channelID int) (PsiphonRuntimeStatus, error) {
 			Enabled:       true,
 			Status:        "error",
 			LastError:     err.Error(),
-			TargetTunnels: psiphonTunnelPoolSize,
+			TargetTunnels: 0,
 		}, err
 	}
 
@@ -735,7 +737,7 @@ func GetPsiphonStatus(channelID int) PsiphonRuntimeStatus {
 			Region:        inst.region,
 			LastError:     inst.lastError,
 			TunnelCount:   inst.tunnelCount,
-			TargetTunnels: psiphonTunnelPoolSize,
+			TargetTunnels: 0,
 		}
 		psiphonMu.Unlock()
 		return st
@@ -744,7 +746,7 @@ func GetPsiphonStatus(channelID int) PsiphonRuntimeStatus {
 
 	rec, err := model.GetChannelPsiphon(channelID)
 	if err != nil || rec == nil || !rec.Enabled {
-		return PsiphonRuntimeStatus{Enabled: false, Status: "stopped", TargetTunnels: psiphonTunnelPoolSize}
+		return PsiphonRuntimeStatus{Enabled: false, Status: "stopped"}
 	}
 
 	// The persisted assignment survives restarts but the in-process tunnel
@@ -762,7 +764,7 @@ func GetPsiphonStatus(channelID int) PsiphonRuntimeStatus {
 			Enabled:       true,
 			Status:        "vpngate_only",
 			LastError:     "Optional psiphon-tunnel-core binary not installed; running embedded pure-Go VPNGate multi-tunnel pool",
-			TargetTunnels: psiphonTunnelPoolSize,
+			TargetTunnels: 0,
 		}
 	}
 	switch rec.Status {
@@ -778,6 +780,6 @@ func GetPsiphonStatus(channelID int) PsiphonRuntimeStatus {
 		EgressIP:      rec.EgressIP,
 		Region:        rec.Region,
 		LastError:     rec.LastError,
-		TargetTunnels: psiphonTunnelPoolSize,
+		TargetTunnels: 0,
 	}
 }

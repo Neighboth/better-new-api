@@ -76,6 +76,7 @@ export async function getNotice(): Promise<{
   success: boolean
   message?: string
   data?: string
+  translations?: import('./console-content-config').ContentTranslations
 }> {
   const res = await api.get('/api/notice')
   return res.data

@@ -133,6 +133,31 @@ describe('LiveSupportWidget', () => {
     ).not.toBeInTheDocument()
   })
 
+  test('the open widget exposes a labeled close button that collapses it', async () => {
+    await renderWidget()
+    fireEvent.click(await screen.findByRole('button', { name: 'Live Support' }))
+
+    const closeButton = await screen.findByRole('button', { name: 'Close' })
+    expect(closeButton).toHaveAttribute('title', 'Close')
+    fireEvent.click(closeButton)
+
+    expect(screen.getByRole('button', { name: 'Live Support' })).toBeVisible()
+    expect(
+      screen.queryByPlaceholderText('Type a message to support...')
+    ).not.toBeInTheDocument()
+  })
+
+  test('the support panel fits the mobile viewport and keeps its close header above page banners', async () => {
+    await renderWidget()
+    fireEvent.click(await screen.findByRole('button', { name: 'Live Support' }))
+
+    const panel = await screen.findByRole('region', { name: 'Live Support' })
+    expect(panel).toHaveClass('max-h-[calc(100dvh-2rem)]', 'overflow-hidden')
+    expect(panel.parentElement).toHaveClass('fixed', 'z-[65]')
+    const close = screen.getByRole('button', { name: 'Close' })
+    expect(close.closest('[data-slot="card-header"]')).toHaveClass('shrink-0')
+  })
+
   test('a system join notice renders as a centered system line, not a user bubble', async () => {
     const activeTicket = { ...closedTicket, status: 'open' as const }
     vi.mocked(ticketAPI.getUserTickets).mockResolvedValue({

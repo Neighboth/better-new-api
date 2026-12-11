@@ -12,6 +12,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"html"
 	"io"
@@ -44,7 +45,8 @@ var (
 )
 
 type fetchWebpageRequest struct {
-	URL string `json:"url" binding:"required"`
+	URL    string `json:"url" binding:"required"`
+	Render *bool  `json:"render"`
 }
 
 // blockTagToNewline converts the block-level tags to newlines so the raw
@@ -111,6 +113,7 @@ func htmlToMarkdown(htmlText string) string {
 // markdown. Used by both the Playground `fetch_webpage` tool and the Blog AI
 // assistant so models can read public web pages safely behind SSRF protection.
 func PlaygroundFetchWebpage(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16<<10)
 	var req fetchWebpageRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "url is required"})
@@ -119,6 +122,30 @@ func PlaygroundFetchWebpage(c *gin.Context) {
 	target := strings.TrimSpace(req.URL)
 	if target == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "url is required"})
+		return
+	}
+	render := service.WebpageRendererConfigured()
+	if req.Render != nil {
+		render = *req.Render
+	}
+	if render {
+		page, err := service.RenderWebpage(c.Request.Context(), target)
+		if err != nil {
+			status := http.StatusBadGateway
+			message := "could not render the page within isolation limits"
+			if errors.Is(err, service.ErrWebpageRendererUnavailable) {
+				status = http.StatusServiceUnavailable
+				message = "isolated webpage renderer is not configured or unavailable"
+			}
+			if errors.Is(err, service.ErrWebpageRendererBusy) {
+				status = http.StatusServiceUnavailable
+				c.Header("Retry-After", "5")
+				message = "isolated webpage renderer is busy"
+			}
+			c.JSON(status, gin.H{"success": false, "message": message})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{"url": target, "title": page.Title, "markdown": page.Markdown, "bytes": page.Bytes, "fetched": time.Now().Unix(), "rendered": true}})
 		return
 	}
 	if err := service.ValidateSSRFProtectedFetchURL(target); err != nil {
@@ -186,6 +213,7 @@ func PlaygroundFetchWebpage(c *gin.Context) {
 			"markdown": markdown,
 			"bytes":    len(body),
 			"fetched":  time.Now().Unix(),
+			"rendered": false,
 		},
 	})
 }

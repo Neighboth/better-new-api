@@ -1,0 +1,68 @@
+# Isolated webpage rendering
+
+Optional server-side renderer for the authenticated Playground/Blog webpage-fetch
+tool. Without configuration the existing text-only fetch remains available and
+returns `rendered: false`. With configuration rendering is the default; callers can
+send `render: false` for text-only fetch or `render: true` to require rendering.
+A render failure never falls back to a host browser or disables its sandbox.
+
+## Deployment
+
+Requires a dedicated Linux Docker host with cgroup memory/CPU/PID enforcement,
+unprivileged user namespaces and Chromium sandbox support. Build and inspect the
+image before enabling it:
+
+```sh
+docker build -t new-api-webpage-renderer:1.65.2 tools/webpage-renderer
+export WEBPAGE_RENDERER_IMAGE=new-api-webpage-renderer:1.65.2
+export WEBPAGE_RENDERER_SECCOMP=/absolute/path/to/tools/webpage-renderer/seccomp.json
+```
+
+Image and seccomp paths are server-owned configuration, not request parameters.
+Use an approved image digest in production and update Playwright and its image
+together. The Docker CLI needs the daemon; do not mount its socket in the browser
+worker. Docker access from the API process itself is privileged infrastructure;
+prefer a dedicated host/daemon, not a daemon shared with sensitive workloads.
+
+The seccomp allowlist is based on the approach in Microsoft's [Playwright Docker
+guide](https://playwright.dev/docs/docker) and [v1.65.2 example profile](https://github.com/microsoft/playwright/blob/v1.65.2/utils/docker/seccomp_profile.json),
+with a reduced syscall set, explicit clone3 fallback and x86-64/ARM64 targets.
+It retains namespace syscalls needed by Chromium; it does not use
+`seccomp=unconfined`, root, `--no-sandbox`, host networking or host mounts.
+If the kernel/profile cannot run the sandbox, fix deployment rather than weakening
+isolation. This environment has no running Linux Docker daemon, so actual kernel,
+cgroup, profile and browser behavior still require deployment verification.
+
+## Bounds and network policy
+
+- Two renders per API process, 25-second host deadline, 24-second worker deadline.
+- 512 MiB RAM and swap ceiling, one CPU, 128 PIDs, read-only root, non-root user,
+  no capabilities, no new privileges, bounded tmpfs/shared memory, no host mounts.
+- `--network=none`: browser traffic can only use intercepted GET resource requests
+  sent over stdin/stdout. No WebSockets, direct DNS, POSTs, service workers,
+  downloads, nested documents or binary media through the broker.
+- 64 requests, 2 MiB per decoded response, 8 MiB aggregate, 32 KiB response headers,
+  eight seconds per resource. All HTTP redirect hops return through the broker.
+- Only HTTP(S) ports 80/443; no URL credentials or private/reserved IPs, even if
+  general fetch settings allow them. Existing admin domain/IP/port filters narrow
+  access. DNS answers are checked at dial time and connections use validated IPs.
+  Environment proxies, insecure TLS settings, cookies and caller headers are not
+  inherited. Cookie and authentication response headers are not forwarded.
+- 24,000 rendered text characters and 1,024 title characters. This is readable
+  page text, not a faithful visual snapshot. Interactive POST-only/login content
+  and pages that never reach network idle can fail by design.
+- Cancellation or errors explicitly remove only the uniquely named render worker.
+  An API crash can leave a daemon-owned container; the worker's own deadline exits
+  it, but the operator must monitor and reap orphaned `webpage-render-*` containers.
+
+Do not use this tool to bypass authentication, CAPTCHA, anti-bot checks or provider
+rate limits. It has no retries or identity rotation.
+
+## Verification
+
+`go test ./service -run WebpageRender` exercises resource budgets, URL/dial policy,
+redirect handling, credential stripping and the broker protocol without public
+network requests. `go test ./controller -run PlaygroundFetch` checks explicit
+unavailable rendering fails closed. Linux integration verification must additionally
+load a controlled JS-rendered page and test cgroup OOM/timeouts, blocked egress,
+private redirects/rebinding, cancellation and container removal before enabling.

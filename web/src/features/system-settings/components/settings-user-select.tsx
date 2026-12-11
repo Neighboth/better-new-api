@@ -1,16 +1,18 @@
 import { useQuery } from '@tanstack/react-query'
-import { useDeferredValue, useState } from 'react'
+import { useDeferredValue, useState, type AriaAttributes } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { MultiSelect } from '@/components/multi-select'
 import { searchUsers } from '@/features/users/api'
 
-export function SettingsUserSelect(props: {
-  id?: string
-  selected: number[]
-  onChange: (users: number[]) => void
-  className?: string
-}) {
+export function SettingsUserSelect(
+  props: {
+    id?: string
+    selected: number[]
+    onChange: (users: number[]) => void
+    className?: string
+  } & Pick<AriaAttributes, 'aria-label' | 'aria-describedby' | 'aria-invalid'>
+) {
   const { t } = useTranslation()
   const [search, setSearch] = useState('')
   const keyword = useDeferredValue(search)
@@ -29,6 +31,9 @@ export function SettingsUserSelect(props: {
   return (
     <MultiSelect
       id={props.id}
+      aria-label={props['aria-label'] ?? t('Search and select users...')}
+      aria-describedby={props['aria-describedby']}
+      aria-invalid={props['aria-invalid']}
       options={(users.data ?? []).map((user) => ({
         value: String(user.id),
         label: `${user.username} (#${user.id})`,

@@ -30,11 +30,12 @@ import { Markdown } from '@/components/ui/markdown'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { useFAQ } from '@/features/dashboard/hooks/use-status-data'
 import type { FAQItem } from '@/features/dashboard/types'
+import { resolveContentTranslation } from '@/lib/console-content-config'
 
 import { PanelWrapper } from '../ui/panel-wrapper'
 
 export function FAQPanel() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const { items: list, loading } = useFAQ()
 
   return (
@@ -67,12 +68,22 @@ export function FAQPanel() {
               >
                 <AccordionTrigger className='text-start hover:no-underline'>
                   <Markdown className='text-sm leading-relaxed font-semibold'>
-                    {item.question}
+                    {resolveContentTranslation(
+                      item.translations,
+                      'question',
+                      item.question,
+                      i18n.language
+                    )}
                   </Markdown>
                 </AccordionTrigger>
                 <AccordionContent>
                   <Markdown className='text-muted-foreground/60 text-sm'>
-                    {item.answer}
+                    {resolveContentTranslation(
+                      item.translations,
+                      'answer',
+                      item.answer,
+                      i18n.language
+                    )}
                   </Markdown>
                 </AccordionContent>
               </AccordionItem>

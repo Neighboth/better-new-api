@@ -28,6 +28,7 @@ import {
 } from '@/features/dashboard/lib/api-info'
 import type { ApiInfoItem, PingStatus } from '@/features/dashboard/types'
 import { getBgColorClass } from '@/lib/colors'
+import { resolveContentTranslation } from '@/lib/console-content-config'
 import { cn } from '@/lib/utils'
 
 interface ApiInfoItemProps {
@@ -37,7 +38,7 @@ interface ApiInfoItemProps {
 }
 
 export function ApiInfoItemComponent(props: ApiInfoItemProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const item = props.item
   const status = props.status
 
@@ -54,10 +55,20 @@ export function ApiInfoItemComponent(props: ApiInfoItemProps) {
         <div className='flex min-w-0 flex-1 flex-col gap-0.5'>
           <div className='flex items-baseline gap-2'>
             <span className='font-mono text-sm font-semibold'>
-              {item.route}
+              {resolveContentTranslation(
+                item.translations,
+                'route',
+                item.route,
+                i18n.language
+              )}
             </span>
             <span className='text-muted-foreground/60 hidden truncate text-xs md:inline'>
-              {item.description}
+              {resolveContentTranslation(
+                item.translations,
+                'description',
+                item.description,
+                i18n.language
+              )}
             </span>
           </div>
           <span className='text-muted-foreground/40 truncate font-mono text-xs'>

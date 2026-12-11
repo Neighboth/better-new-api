@@ -16,8 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { SystemInfoSection } from '../general/system-info-section'
 import { MaintenanceModeSection } from '../general/maintenance-mode-section'
+import { SystemInfoSection } from '../general/system-info-section'
 import {
   normalizeSidebarTagColor,
   parseHeaderNavModules,
@@ -69,7 +69,10 @@ const SITE_SECTIONS = [
     id: 'notice',
     titleKey: 'System Notice',
     build: (settings: SiteSettings) => (
-      <NoticeSection defaultValue={settings.Notice ?? ''} />
+      <NoticeSection
+        defaultValue={settings.Notice ?? ''}
+        defaultTranslations={settings.NoticeTranslations}
+      />
     ),
   },
   {

@@ -60,11 +60,13 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
+import type { ContentTranslations } from '@/lib/console-content-config'
 import dayjs from '@/lib/dayjs'
 
 import { SettingsSwitchField } from '../components/settings-form-layout'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOption } from '../hooks/use-update-option'
+import { ContentTranslationsEditor } from './content-translations-editor'
 
 type Announcement = {
   id: number
@@ -72,6 +74,7 @@ type Announcement = {
   publishDate: string
   type: 'default' | 'ongoing' | 'success' | 'warning' | 'error'
   extra?: string
+  translations?: ContentTranslations
 }
 
 type AnnouncementsSectionProps = {
@@ -90,6 +93,13 @@ const announcementSchema = z.object({
     .string()
     .max(100, 'Extra must be less than 100 characters')
     .optional(),
+  translations: z.record(
+    z.string(),
+    z.object({
+      content: z.string().max(500).optional(),
+      extra: z.string().max(100).optional(),
+    })
+  ),
 })
 
 type AnnouncementFormValues = z.infer<typeof announcementSchema>
@@ -152,6 +162,7 @@ export function AnnouncementsSection({
       publishDate: new Date().toISOString(),
       type: 'default',
       extra: '',
+      translations: {},
     },
   })
 
@@ -195,6 +206,7 @@ export function AnnouncementsSection({
       publishDate: new Date().toISOString(),
       type: 'default',
       extra: '',
+      translations: {},
     })
     setShowDialog(true)
   }
@@ -206,6 +218,7 @@ export function AnnouncementsSection({
       publishDate: announcement.publishDate,
       type: announcement.type,
       extra: announcement.extra || '',
+      translations: announcement.translations ?? {},
     })
     setShowDialog(true)
   }
@@ -579,6 +592,27 @@ export function AnnouncementsSection({
                       'Optional supplementary information (max 100 characters)'
                     )}
                   </FormDescription>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            <FormField
+              control={form.control}
+              name='translations'
+              render={({ field }) => (
+                <FormItem>
+                  <ContentTranslationsEditor
+                    value={field.value}
+                    onChange={field.onChange}
+                    fields={[
+                      { key: 'content', label: t('Content'), maxLength: 500 },
+                      {
+                        key: 'extra',
+                        label: t('Additional Information'),
+                        maxLength: 100,
+                      },
+                    ]}
+                  />
                   <FormMessage />
                 </FormItem>
               )}

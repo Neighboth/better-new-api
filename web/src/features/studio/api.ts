@@ -1,3 +1,13 @@
+import {
+  generateImages as submitImages,
+  generateVideo as submitVideo,
+} from '@/features/playground/api'
+import type {
+  ImageGenerationRequest,
+  ImageGenerationResponse,
+  VideoGenerationRequest,
+  VideoGenerationResponse,
+} from '@/features/playground/types'
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -16,13 +26,140 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-export {
-  generateImages,
-  generateVideo,
-  getPlaygroundRuntimeConfig,
-} from '@/features/playground/api'
+import { api } from '@/lib/api'
+
+import { isStudioItem } from './lib/studio-sync'
+import type { StudioItem } from './types'
+
+export { getPlaygroundRuntimeConfig } from '@/features/playground/api'
 export {
   pollVideoTask,
   resolveSubmittedTaskId,
   resolveSubmittedTaskIdWithLookup,
 } from '@/features/playground/lib/tools/video-task-utils'
+
+/** Poll durable account history rather than holding the submission HTTP open.
+ * This also works after remounting or reopening Studio on another device. */
+export async function pollStudioGeneration(
+  itemId: string,
+  signal?: AbortSignal,
+  untilTask = false
+): Promise<StudioItem> {
+  const deadline = Date.now() + 45 * 60 * 1000
+  while (Date.now() < deadline) {
+    signal?.throwIfAborted()
+    try {
+      const response = await api.get('/api/studio/items', {
+        params: { item_id: itemId },
+        signal,
+        skipErrorHandler: true,
+      } as Record<string, unknown>)
+      const item: unknown = response.data?.data?.items?.[0]?.payload
+      if (isStudioItem(item)) {
+        if (item.status !== 'pending' || (untilTask && item.taskId)) return item
+      }
+    } catch {
+      // A lost poll response is not a failed (or a new) billable generation.
+      signal?.throwIfAborted()
+    }
+    await new Promise<void>((resolve, reject) => {
+      const onAbort = () => {
+        clearTimeout(timer)
+        reject(new DOMException('Aborted', 'AbortError'))
+      }
+      const timer = setTimeout(() => {
+        signal?.removeEventListener('abort', onAbort)
+        resolve()
+      }, 4000)
+      signal?.addEventListener('abort', onAbort, { once: true })
+    })
+  }
+  throw new Error(
+    'The generation is still processing. Check Previous Generations.'
+  )
+}
+
+export async function generateImages(
+  payload: ImageGenerationRequest,
+  signal?: AbortSignal
+): Promise<ImageGenerationResponse> {
+  const response = await submitImages(payload, signal)
+  if (!('studio_item_id' in response)) return response
+  const item = await pollStudioGeneration(
+    String(response.studio_item_id),
+    signal
+  )
+  if (item.status === 'error') {
+    throw new Error(item.error || 'The generation failed')
+  }
+  return {
+    created: Math.floor(item.createdAt / 1000),
+    data: item.urls.map((url) => ({ url })),
+  }
+}
+
+export async function generateVideo(
+  payload: VideoGenerationRequest,
+  signal?: AbortSignal
+): Promise<VideoGenerationResponse> {
+  const response = await submitVideo(payload, signal)
+  if (!('studio_item_id' in response)) return response
+  const item = await pollStudioGeneration(
+    String(response.studio_item_id),
+    signal,
+    true
+  )
+  if (item.status === 'error') {
+    throw new Error(item.error || 'The generation failed')
+  }
+  return { task_id: item.taskId }
+}
+
+export async function uploadStudioReference(file: File): Promise<string> {
+  const formData = new FormData()
+  formData.append('file', file)
+  const response = await api.post('/api/studio/references', formData, {
+    skipErrorHandler: true,
+  } as Record<string, unknown>)
+  const url = response.data?.data?.url
+  if (response.data?.success !== true || typeof url !== 'string' || !url) {
+    throw new Error(response.data?.message || 'Reference upload failed')
+  }
+  return url
+}
+
+export async function ensureDurableStudioMedia(
+  url: string,
+  kind: 'image' | 'video' | 'audio'
+): Promise<string> {
+  if (!url.startsWith('blob:') && !url.startsWith('data:')) return url
+  const response = await fetch(url)
+  if (!response.ok) throw new Error('Local media is no longer available')
+  const blob = await response.blob()
+  const mediaType = blob.type.split(';', 1)[0].toLowerCase()
+  if (!mediaType.startsWith(`${kind}/`)) {
+    throw new Error('Local media type is not supported')
+  }
+  const extensions: Record<string, string> = {
+    'image/png': 'png',
+    'image/jpeg': 'jpg',
+    'image/webp': 'webp',
+    'image/gif': 'gif',
+    'video/mp4': 'mp4',
+    'video/webm': 'webm',
+    'video/quicktime': 'mov',
+    'audio/mpeg': 'mp3',
+    'audio/mp3': 'mp3',
+    'audio/wav': 'wav',
+    'audio/wave': 'wav',
+    'audio/x-wav': 'wav',
+    'audio/ogg': 'ogg',
+    'audio/mp4': 'm4a',
+  }
+  const extension = extensions[mediaType]
+  if (!extension) throw new Error('Local media type is not supported')
+  const file = new File([blob], `studio-reuse.${extension}`, {
+    type: mediaType,
+  })
+  return uploadStudioReference(file)
+}

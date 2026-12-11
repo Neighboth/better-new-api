@@ -25,9 +25,14 @@ type Settings struct {
 	RPCLargeImageText  string
 	RPCSmallImageKey   string
 	RPCSmallImageText  string
+	ChatChannelID      string
+	ImageChannelID     string
+	VideoChannelID     string
 	AutoReplyChannelID string
 	AutoReplyModel     string
 	ImageModel         string
+	VideoEnabled       bool
+	VideoModel         string
 	OnlyLinkedAccounts bool
 }
 
@@ -45,6 +50,7 @@ var defaultSettings = Settings{
 	RPCLargeImageKey:   "bot_logo",
 	RPCLargeImageText:  "AI Service",
 	AutoReplyModel:     "gpt-4o-mini",
+	VideoEnabled:       false,
 	OnlyLinkedAccounts: false,
 }
 
@@ -109,11 +115,29 @@ func SyncSettingsFromOptions() Settings {
 	if val, ok := getOptionValue("discord_bot.auto_reply_channel_id"); ok {
 		settings.AutoReplyChannelID = val
 	}
+	if val, ok := getOptionValue("discord_bot.chat_channel_id"); ok {
+		settings.ChatChannelID = val
+	}
+	if settings.ChatChannelID == "" {
+		settings.ChatChannelID = settings.AutoReplyChannelID
+	}
+	if val, ok := getOptionValue("discord_bot.image_channel_id"); ok {
+		settings.ImageChannelID = val
+	}
+	if val, ok := getOptionValue("discord_bot.video_channel_id"); ok {
+		settings.VideoChannelID = val
+	}
 	if val, ok := getOptionValue("discord_bot.auto_reply_model"); ok && val != "" {
 		settings.AutoReplyModel = val
 	}
 	if val, ok := getOptionValue("discord_bot.image_model"); ok && val != "" {
 		settings.ImageModel = val
+	}
+	if val, ok := getOptionValue("discord_bot.video_enabled"); ok {
+		settings.VideoEnabled = val == "true"
+	}
+	if val, ok := getOptionValue("discord_bot.video_model"); ok && val != "" {
+		settings.VideoModel = val
 	}
 	if val, ok := getOptionValue("discord_bot.rpc_enabled"); ok {
 		settings.RPCEnabled = val == "true"

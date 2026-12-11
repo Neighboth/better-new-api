@@ -310,6 +310,7 @@ func brokerSandboxTunnel(ctx context.Context, conn net.Conn) {
 					if dialErr != nil {
 						response.Error = "sandbox tunnel connection failed"
 					} else {
+						upstream = limitSandboxConn(ctx, upstream)
 						responseData, marshalErr := common.Marshal(response)
 						if marshalErr != nil || writeSandboxBrokerFrame(conn, responseData) != nil {
 							_ = upstream.Close()
@@ -473,6 +474,7 @@ func copySandboxWorkspace(source, destination string, maxBytes int64) error {
 }
 
 func runSandboxWorker(ctx context.Context, req SandboxExecRequest, workspace string, maxBytes int64, setting *operation_setting.PlaygroundSetting) (string, string, int, error) {
+	ctx = withSandboxBandwidthLimits(ctx, setting)
 	bwrap := detectBwrapBinary()
 	if bwrap == "" {
 		return "", "", 1, fmt.Errorf("%w: OS isolation is required; unsafe fallback is disabled", ErrSandboxUnavailable)

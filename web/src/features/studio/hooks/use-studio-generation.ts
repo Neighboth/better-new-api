@@ -28,6 +28,7 @@ import {
   generateImages as submitImageGeneration,
   generateVideo as submitVideoGeneration,
   pollVideoTask,
+  pollStudioGeneration,
   resolveSubmittedTaskIdWithLookup,
 } from '../api'
 import { putStudioVideo, deleteStudioVideo } from '../lib/studio-indexeddb'
@@ -37,7 +38,7 @@ import {
   stripVolatileMediaFields,
   STUDIO_ITEMS_PURGED_EVENT,
 } from '../lib/studio-sync'
-import type { StudioItem } from '../types'
+import type { StudioItem, StudioItemDetails } from '../types'
 
 /** Streams a remote or same-origin media URL into this browser's IndexedDB. */
 async function importVideoToIndexedDB(
@@ -125,6 +126,7 @@ type VideoParams = {
   ratio?: string
   quality?: string
   imageUrl?: string
+  sourceMedia?: StudioItemDetails['sourceMedia']
   startFrame?: string
   endFrame?: string
   /** Image reference images (uploads) - capped by the model's rules. */
@@ -398,7 +400,9 @@ export function useStudioGeneration() {
           // never synced stay local.
           const doomed = prev.filter(
             (item) =>
-              syncedIdsRef.current.has(item.id) && !remoteIds.has(item.id)
+              syncedIdsRef.current.has(item.id) &&
+              !remoteIds.has(item.id) &&
+              !controllersRef.current.has(item.id)
           )
           for (const item of doomed) {
             syncedIdsRef.current.delete(item.id)
@@ -458,7 +462,9 @@ export function useStudioGeneration() {
   // activePollingTasks and controllersRef deduplicate each item individually.
   useEffect(() => {
     const pendingVideos = items.filter(
-      (item) => item.status === 'pending' && item.mode === 'video'
+      (item) =>
+        item.status === 'pending' &&
+        (item.mode === 'video' || item.serverManaged)
     )
 
     if (pendingVideos.length > 0) {
@@ -476,7 +482,11 @@ export function useStudioGeneration() {
       // poll /api/task/self for 45 minutes - give them a clear error
       // immediately instead.
       const itemAgeMs = Date.now() - (item.createdAt ?? Date.now())
-      if (!item.taskId && itemAgeMs > 2 * 60 * 60 * 1000) {
+      if (
+        !item.serverManaged &&
+        !item.taskId &&
+        itemAgeMs > 2 * 60 * 60 * 1000
+      ) {
         patchItem(item.id, {
           status: 'error',
           error:
@@ -491,6 +501,14 @@ export function useStudioGeneration() {
 
       const resumePolling = async () => {
         try {
+          if (item.serverManaged) {
+            const finished = await pollStudioGeneration(
+              item.id,
+              controller.signal
+            )
+            patchItem(item.id, finished)
+            return
+          }
           let currentTaskId = item.taskId
           if (!currentTaskId) {
             // The task may take a long time to become visible - the network can
@@ -594,10 +612,36 @@ export function useStudioGeneration() {
   const startItem = useCallback(
     (item: Omit<StudioItem, 'id' | 'createdAt' | 'status' | 'urls'>) => {
       const id = nanoid()
-      setItems((prev) => [
-        { ...item, id, createdAt: Date.now(), status: 'pending', urls: [] },
-        ...prev,
-      ])
+      const newItem: StudioItem = {
+        ...item,
+        inputs: {
+          prompt: item.prompt,
+          settings: { ...item.settings },
+          details: item.details ? { ...item.details } : undefined,
+        },
+        id,
+        createdAt: Date.now(),
+        status: 'pending',
+        serverManaged: true,
+        urls: [],
+      }
+      const nextItems = [newItem, ...itemsRef.current]
+      itemsRef.current = nextItems
+      setItems(nextItems)
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(nextItems))
+      } catch {
+        // The request can still proceed if browser storage is unavailable.
+      }
+      const payload = stripVolatileMediaFields(newItem)
+      const serialized = JSON.stringify(payload)
+      lastSyncedRef.current.set(id, serialized)
+      syncedIdsRef.current.add(id)
+      persistSyncedIds(syncedIdsRef.current)
+      void api.put('/api/studio/items', { items: [payload] }).catch(() => {
+        // The normal debounced sync will retry if this immediate write fails.
+        lastSyncedRef.current.delete(id)
+      })
       return id
     },
     []
@@ -615,6 +659,18 @@ export function useStudioGeneration() {
           count: params.count,
         },
         details: {
+          engine:
+            typeof params.metadata?.engine === 'string'
+              ? params.metadata.engine
+              : undefined,
+          seed:
+            typeof params.metadata?.seed === 'number'
+              ? params.metadata.seed
+              : undefined,
+          optimizerModel:
+            typeof params.metadata?.optimizer_model === 'string'
+              ? params.metadata.optimizer_model
+              : undefined,
           referenceImages: params.referenceImages?.length
             ? params.referenceImages
             : undefined,
@@ -642,6 +698,7 @@ export function useStudioGeneration() {
             metadata: {
               ...params.metadata,
               studio_optimize: true,
+              studio_async: true,
               studio_item_id: id,
               reference_images: imageRefs,
               reference_image_count: imageRefs.length,
@@ -693,6 +750,23 @@ export function useStudioGeneration() {
           quality: params.quality,
         },
         details: {
+          engine:
+            typeof params.metadata?.engine === 'string'
+              ? params.metadata.engine
+              : undefined,
+          seed:
+            typeof params.metadata?.seed === 'number'
+              ? params.metadata.seed
+              : undefined,
+          sourceMedia: params.sourceMedia,
+          audioEnabled:
+            typeof params.metadata?.audio === 'boolean'
+              ? params.metadata.audio
+              : undefined,
+          optimizerModel:
+            typeof params.metadata?.optimizer_model === 'string'
+              ? params.metadata.optimizer_model
+              : undefined,
           negativePrompt: params.negativePrompt?.trim() || undefined,
           startFrame: params.startFrame,
           endFrame: params.endFrame,
@@ -738,6 +812,7 @@ export function useStudioGeneration() {
             metadata: {
               ...params.metadata,
               studio_optimize: true,
+              studio_async: true,
               studio_item_id: id,
               reference_images: allReferences,
               reference_image_count: imageRefs.length,
@@ -815,7 +890,13 @@ export function useStudioGeneration() {
     [patchItem]
   )
 
-  const removeItem = useCallback((id: string) => {
+  const removeItem = useCallback(async (id: string) => {
+    const response = await api.delete(
+      `/api/studio/items/${encodeURIComponent(id)}`
+    )
+    if (response.data?.success === false) {
+      throw new Error('Could not delete generation')
+    }
     controllersRef.current.get(id)?.abort()
     controllersRef.current.delete(id)
     activePollingTasks.current.delete(id)
@@ -825,34 +906,9 @@ export function useStudioGeneration() {
     persistSyncedIds(syncedIdsRef.current)
     setItems((prev) => {
       const itemToDelete = prev.find((item) => item.id === id)
-      if (itemToDelete?.urls?.length) {
-        itemToDelete.urls.forEach((u) => {
-          if (!u) return
-          // /uploads/merged/ is gone with the stitching feature; legacy merged
-          // URLs still route through the same delete endpoint, which knows them.
-          if (
-            u.startsWith('/uploads/videos/') ||
-            u.startsWith('/uploads/merged/')
-          ) {
-            void api
-              .delete('/api/media/file', { params: { url: u } })
-              .catch(() => {})
-            return
-          }
-          if (itemToDelete.localOnly) {
-            return // the IndexedDB blob is removed below
-          }
-          void api
-            .delete('/api/media/cache', { params: { url: u } })
-            .catch(() => {})
-        })
-      }
       if (itemToDelete?.localOnly) {
         void deleteStudioVideo(id).catch(() => {})
       }
-      void api
-        .delete(`/api/studio/items/${encodeURIComponent(id)}`)
-        .catch(() => {})
       return prev.filter((item) => item.id !== id)
     })
   }, [])

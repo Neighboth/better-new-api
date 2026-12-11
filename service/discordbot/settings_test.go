@@ -87,6 +87,11 @@ func TestSyncSettingsFromOptionsAppliesBooleanAndColorValues(t *testing.T) {
 		"discord_bot.image_model":           "dall-e-3",
 		"discord_bot.auto_reply_model":      "gpt-4o-mini",
 		"discord_bot.auto_reply_channel_id": "1234",
+		"discord_bot.chat_channel_id":       "2345",
+		"discord_bot.image_channel_id":      "3456",
+		"discord_bot.video_channel_id":      "4567",
+		"discord_bot.video_enabled":         "true",
+		"discord_bot.video_model":           "video-model",
 	})
 
 	settings := SyncSettingsFromOptions()
@@ -98,6 +103,20 @@ func TestSyncSettingsFromOptionsAppliesBooleanAndColorValues(t *testing.T) {
 	assert.Equal(t, 0x1a2b3c, settings.EmbedColor)
 	assert.Equal(t, "dall-e-3", settings.ImageModel)
 	assert.Equal(t, "1234", settings.AutoReplyChannelID)
+	assert.Equal(t, "2345", settings.ChatChannelID)
+	assert.Equal(t, "3456", settings.ImageChannelID)
+	assert.Equal(t, "4567", settings.VideoChannelID)
+	assert.True(t, settings.VideoEnabled)
+	assert.Equal(t, "video-model", settings.VideoModel)
+}
+
+func TestSyncSettingsFromOptionsUsesLegacyAutoReplyChannelForChat(t *testing.T) {
+	withOptionMap(t, map[string]string{
+		"discord_bot.auto_reply_channel_id": "legacy-chat",
+	})
+
+	settings := SyncSettingsFromOptions()
+	assert.Equal(t, "legacy-chat", settings.ChatChannelID)
 }
 
 func TestSyncSettingsFromOptionsFallsBackToDefaults(t *testing.T) {

@@ -23,12 +23,19 @@ import {
   pickStillValid,
   resolveEffectiveModelOptions,
   DEFAULT_REFERENCE_IMAGE_CAP,
+  truncateStudioPrompt,
+  getRemainingReferenceCapacity,
 } from '../model-constraints'
 
 describe('resolveEffectiveModelOptions', () => {
   it('returns the configured lists untouched when no rules match', () => {
     const out = resolveEffectiveModelOptions(
-      { qualities: ['720p', '1080p'], durations: [5, 10, 15], ratios: ['16:9'], reference_image: true },
+      {
+        qualities: ['720p', '1080p'],
+        durations: [5, 10, 15],
+        ratios: ['16:9'],
+        reference_image: true,
+      },
       5,
       '720p',
       '16:9'
@@ -145,5 +152,62 @@ describe('pickStillValid', () => {
   })
   it('returns undefined for an empty list', () => {
     expect(pickStillValid(15, [])).toBeUndefined()
+  })
+})
+
+describe('Studio prompt limits', () => {
+  it('truncates by UTF-16 character units without splitting a surrogate pair', () => {
+    expect(truncateStudioPrompt('A😀B', 3)).toBe('A😀')
+    expect(truncateStudioPrompt('A😀B', 2)).toBe('A')
+  })
+})
+
+describe('Studio modality reference quotas', () => {
+  it('keeps independent modality caps and applies a shared cap and conditional override', () => {
+    const options = resolveEffectiveModelOptions(
+      {
+        reference_image: true,
+        max_reference_images: 5,
+        max_total_references: 15,
+        max_prompt_length: 12000,
+        audio_reference: true,
+        max_audio_references: 3,
+        video_reference: true,
+        max_video_references: 10,
+        constraints: [
+          {
+            durations: [10],
+            max_total_references: 12,
+            max_prompt_length: 8000,
+            max_audio_references: -1,
+          },
+        ],
+      },
+      10
+    )
+
+    expect(options.maxReferenceImages).toBe(5)
+    expect(options.maxAudioReferences).toBe(0)
+    expect(options.maxVideoReferences).toBe(10)
+    expect(options.maxTotalReferences).toBe(12)
+    expect(options.maxPromptLength).toBe(8000)
+  })
+
+  it('reserves shared quota after another modality uses its independent cap', () => {
+    const imageCap = 5
+    const videoCap = 10
+    const audioCap = 3
+    const sharedCap = 15
+    const imagesSelected = 5
+    const videosSelected = 9
+    const totalSelected = imagesSelected + videosSelected
+
+    expect(
+      getRemainingReferenceCapacity(audioCap, 0, sharedCap, totalSelected)
+    ).toBe(1)
+    expect(
+      getRemainingReferenceCapacity(videoCap, videosSelected, sharedCap, 15)
+    ).toBe(0)
+    expect(getRemainingReferenceCapacity(imageCap, 0, 0, 0)).toBe(5)
   })
 })

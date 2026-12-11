@@ -37,7 +37,7 @@ export function getCustomNavIcon(name: string): ElementType {
   if (cached) return cached
 
   function CustomNavIcon(props: IconBaseProps) {
-    return <ReactIconByName name={trimmed} {...props} />
+    return <ReactIconByName name={trimmed} fallbackIcon={Link2} {...props} />
   }
 
   ICON_CACHE.set(trimmed, CustomNavIcon)

@@ -347,6 +347,8 @@ export interface MediaModelRuntime {
   reference_image?: boolean
   /** Max reference images for this model (uploads + web-search-discovered combined). */
   max_reference_images?: number
+  max_total_references?: number
+  max_prompt_length?: number
   /** Conditional option rules, applied in order, last matching rule wins per field. */
   constraints?: MediaModelConstraintRuntime[]
   /** 'none' = no video edit, 'supported' = may edit an input video, 'only' = edit-only. */
@@ -375,6 +377,10 @@ export interface MediaModelConstraintRuntime {
   ratios_only?: string[]
   /** 0 = no override, -1 = reference images disabled, >=1 = cap override. */
   max_reference_images?: number
+  max_total_references?: number
+  max_prompt_length?: number
+  max_audio_references?: number
+  max_video_references?: number
 }
 
 /**

@@ -62,3 +62,23 @@ test('selects a searched user by ID while preserving existing selections', async
   ).toBeVisible()
   client.clear()
 })
+
+test('uses the configured field label for the user selector', () => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  render(
+    <QueryClientProvider client={client}>
+      <SettingsUserSelect
+        aria-label='Ad-Free Users'
+        selected={[]}
+        onChange={() => undefined}
+      />
+    </QueryClientProvider>
+  )
+
+  expect(
+    screen.getByRole('combobox', { name: 'Ad-Free Users' })
+  ).toBeInTheDocument()
+  client.clear()
+})

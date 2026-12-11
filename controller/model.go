@@ -3,6 +3,7 @@ package controller
 import (
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
@@ -462,6 +463,27 @@ func ListModels(c *gin.Context, modelType int) {
 }
 
 func ChannelListModels(c *gin.Context) {
+	if c.Query("scope") == "site" {
+		// Settings need the installation's catalogue, not the static list used
+		// when adding channels. Pricing already resolves metadata name rules
+		// and excludes disabled models, without limiting this list to one group.
+		type siteModel struct {
+			ID          string `json:"id"`
+			DisplayName string `json:"display_name"`
+		}
+		pricing := model.GetPricing()
+		models := make([]siteModel, 0, len(pricing))
+		for _, item := range pricing {
+			name := strings.TrimSpace(item.DisplayName)
+			if name == "" {
+				name = item.ModelName
+			}
+			models = append(models, siteModel{ID: item.ModelName, DisplayName: name})
+		}
+		sort.Slice(models, func(i, j int) bool { return models[i].ID < models[j].ID })
+		common.ApiSuccess(c, models)
+		return
+	}
 	c.JSON(200, gin.H{
 		"success": true,
 		"data":    openAIModels,

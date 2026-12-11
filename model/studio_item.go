@@ -1,10 +1,12 @@
 package model
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/QuantumNous/new-api/common"
 )
@@ -25,6 +27,10 @@ type StudioItem struct {
 	Payload   string `json:"payload" gorm:"type:text;not null"`
 	CreatedAt int64  `json:"created_at" gorm:"not null;index"`
 	UpdatedAt int64  `json:"updated_at" gorm:"not null;index"`
+	// Set only by the server. Browser history synchronization cannot roll a
+	// completed generation back to pending or submit the same item twice.
+	GenerationState     string `json:"-" gorm:"size:16"`
+	GenerationExpiresAt int64  `json:"-"`
 }
 
 func (StudioItem) TableName() string { return "studio_items" }
@@ -57,15 +63,38 @@ func GetStudioItem(userID int, itemID string) (*StudioItem, error) {
 func UpsertStudioItem(userId int, itemId, payload string, now int64) error {
 	return DB.Transaction(func(tx *gorm.DB) error {
 		var item StudioItem
-		err := tx.Where("user_id = ? AND item_id = ?", userId, itemId).First(&item).Error
+		err := lockForUpdate(tx).Where("user_id = ? AND item_id = ?", userId, itemId).First(&item).Error
 		if err == nil {
 			merged, mergeErr := mergeStudioPayloadPreservingServerFacts(item.Payload, payload)
 			if mergeErr == nil {
 				payload = merged
 			}
+			if item.GenerationState != "" {
+				var stored, incoming map[string]interface{}
+				if err := common.UnmarshalJsonStr(item.Payload, &stored); err != nil {
+					return err
+				}
+				if err := common.UnmarshalJsonStr(payload, &incoming); err != nil {
+					return err
+				}
+				for _, key := range []string{"status", "urls", "error", "taskId", "progress", "serverManaged", "inputs"} {
+					delete(incoming, key)
+					if value, exists := stored[key]; exists {
+						incoming[key] = value
+					}
+				}
+				encoded, err := common.Marshal(incoming)
+				if err != nil {
+					return err
+				}
+				payload = string(encoded)
+			}
 			item.Payload = payload
 			item.UpdatedAt = now
 			return tx.Save(&item).Error
+		}
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
 		}
 		created := StudioItem{
 			UserId:    userId,
@@ -75,6 +104,91 @@ func UpsertStudioItem(userId int, itemId, payload string, now int64) error {
 			UpdatedAt: now,
 		}
 		return tx.Create(&created).Error
+	})
+}
+
+// BeginStudioGeneration atomically claims an item once, including concurrent
+// retries on different application instances. An expired claim is never replayed:
+// the upstream may already have accepted (and billed) it.
+func BeginStudioGeneration(userID int, itemID string, initial map[string]interface{}, now, expiresAt int64) (bool, error) {
+	encoded, err := common.Marshal(initial)
+	if err != nil {
+		return false, err
+	}
+	claimed := false
+	err = DB.Transaction(func(tx *gorm.DB) error {
+		row := StudioItem{UserId: userID, ItemId: itemID, Payload: string(encoded), CreatedAt: now, UpdatedAt: now}
+		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&row).Error; err != nil {
+			return err
+		}
+		if err := lockForUpdate(tx).Where("user_id = ? AND item_id = ?", userID, itemID).First(&row).Error; err != nil {
+			return err
+		}
+		if row.GenerationState != "" {
+			return nil
+		}
+		var payload map[string]interface{}
+		if err := common.UnmarshalJsonStr(row.Payload, &payload); err != nil {
+			return err
+		}
+		if payload == nil {
+			payload = map[string]interface{}{}
+		}
+		for key, value := range initial {
+			if _, exists := payload[key]; !exists {
+				payload[key] = value
+			}
+		}
+		payload["status"] = "pending"
+		if inputs, ok := initial["inputs"]; ok {
+			payload["inputs"] = inputs
+		}
+		payload["serverManaged"] = true
+		payload["urls"] = []string{}
+		delete(payload, "error")
+		encoded, err := common.Marshal(payload)
+		if err != nil {
+			return err
+		}
+		result := tx.Model(&StudioItem{}).Where("id = ? AND (generation_state = ? OR generation_state IS NULL)", row.ID, "").Updates(map[string]interface{}{
+			"payload": string(encoded), "generation_state": "running", "generation_expires_at": expiresAt, "updated_at": now,
+		})
+		claimed = result.RowsAffected == 1
+		return result.Error
+	})
+	return claimed, err
+}
+
+// UpdateStudioGeneration merges authoritative worker/task results into the latest
+// payload. Updating an existing row (not upserting) prevents deleted cards from
+// being resurrected by a late completion.
+func UpdateStudioGeneration(userID int, itemID, state string, patch map[string]interface{}, now int64) error {
+	return DB.Transaction(func(tx *gorm.DB) error {
+		var row StudioItem
+		err := lockForUpdate(tx).Where("user_id = ? AND item_id = ?", userID, itemID).First(&row).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		var payload map[string]interface{}
+		if err := common.UnmarshalJsonStr(row.Payload, &payload); err != nil {
+			return err
+		}
+		for key, value := range patch {
+			payload[key] = value
+		}
+		if state == "ready" {
+			delete(payload, "error")
+			delete(payload, "queuePosition")
+		}
+		payload["updatedAt"] = now * 1000
+		encoded, err := common.Marshal(payload)
+		if err != nil {
+			return err
+		}
+		return tx.Model(&StudioItem{}).Where("id = ?", row.ID).Updates(map[string]interface{}{"payload": string(encoded), "generation_state": state, "updated_at": now}).Error
 	})
 }
 
@@ -151,7 +265,13 @@ func OverlayStudioItem(userId int, itemId string, overlay StudioItemOverlay, now
 	}
 	return DB.Transaction(func(tx *gorm.DB) error {
 		var row StudioItem
-		fetchErr := tx.Where("user_id = ? AND item_id = ?", userId, itemId).First(&row).Error
+		fetchErr := lockForUpdate(tx).Where("user_id = ? AND item_id = ?", userId, itemId).First(&row).Error
+		if fetchErr != nil && !errors.Is(fetchErr, gorm.ErrRecordNotFound) {
+			return fetchErr
+		}
+		if errors.Is(fetchErr, gorm.ErrRecordNotFound) && overlay.ExistingOnly {
+			return nil
+		}
 		payload := map[string]interface{}{}
 		if fetchErr == nil {
 			if strings.TrimSpace(row.Payload) != "" {
@@ -242,6 +362,7 @@ func OverlayStudioItem(userId int, itemId string, overlay StudioItemOverlay, now
 
 // StudioItemOverlay carries the server-side facts of one generation.
 type StudioItemOverlay struct {
+	ExistingOnly    bool
 	TaskID          string
 	Prompt          string
 	NegativePrompt  string

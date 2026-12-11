@@ -112,6 +112,7 @@ export type SystemTaskListResponse = {
 
 export type SiteSettings = {
   Notice: string
+  NoticeTranslations?: string
   SystemName: string
   Logo: string
   LogoDark: string
@@ -818,8 +819,13 @@ export type OperationsSettings = {
   'discord_bot.rpc_small_image'?: string
   'discord_bot.rpc_small_text'?: string
   'discord_bot.auto_reply_channel_id'?: string
+  'discord_bot.chat_channel_id'?: string
+  'discord_bot.image_channel_id'?: string
+  'discord_bot.video_channel_id'?: string
   'discord_bot.auto_reply_model'?: string
   'discord_bot.image_model'?: string
+  'discord_bot.video_enabled'?: boolean
+  'discord_bot.video_model'?: string
   'discord_bot.only_linked_accounts'?: boolean
   // Playground & studio: media models, tool toggles and web search surfaces.
   'playground_setting.web_search_playground_enabled'?: boolean
@@ -863,6 +869,10 @@ export type OperationsSettings = {
   'playground_setting.code_exec_per_container_ram_mb'?: number
   'playground_setting.code_exec_per_container_storage_mb'?: number
   'playground_setting.code_exec_per_container_cpu_percent'?: number
+  'playground_setting.code_exec_upload_bandwidth_value'?: number
+  'playground_setting.code_exec_upload_bandwidth_unit'?: 'KiB/s' | 'MiB/s'
+  'playground_setting.code_exec_download_bandwidth_value'?: number
+  'playground_setting.code_exec_download_bandwidth_unit'?: 'KiB/s' | 'MiB/s'
   'playground_setting.code_exec_timeout_value'?: number
   'playground_setting.code_exec_timeout_unit'?: string
   'playground_setting.code_exec_global_max_ram_mb'?: number

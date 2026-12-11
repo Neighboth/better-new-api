@@ -60,10 +60,12 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { getBgColorClass } from '@/lib/colors'
+import type { ContentTranslations } from '@/lib/console-content-config'
 
 import { SettingsSwitchField } from '../components/settings-form-layout'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOption } from '../hooks/use-update-option'
+import { ContentTranslationsEditor } from './content-translations-editor'
 
 type ApiInfo = {
   id: number
@@ -71,6 +73,7 @@ type ApiInfo = {
   route: string
   description: string
   color: string
+  translations?: ContentTranslations
 }
 
 type ApiInfoSectionProps = {
@@ -84,6 +87,13 @@ const createApiInfoSchema = (t: (key: string) => string) =>
     route: z.string().min(1, t('Route is required')),
     description: z.string().min(1, t('Description is required')),
     color: z.string().min(1, t('Color is required')),
+    translations: z.record(
+      z.string(),
+      z.object({
+        route: z.string().max(100).optional(),
+        description: z.string().max(200).optional(),
+      })
+    ),
   })
 
 type ApiInfoFormValues = z.infer<ReturnType<typeof createApiInfoSchema>>
@@ -146,6 +156,7 @@ export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
       route: '',
       description: '',
       color: 'blue',
+      translations: {},
     },
   })
 
@@ -169,6 +180,7 @@ export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
       route: '',
       description: '',
       color: 'blue',
+      translations: {},
     })
     setShowDialog(true)
   }
@@ -180,6 +192,7 @@ export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
       route: apiInfo.route,
       description: apiInfo.description,
       color: apiInfo.color,
+      translations: apiInfo.translations ?? {},
     })
     setShowDialog(true)
   }
@@ -506,6 +519,31 @@ export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
                   <FormDescription>
                     {t('Visual indicator color for the API card')}
                   </FormDescription>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            <FormField
+              control={form.control}
+              name='translations'
+              render={({ field }) => (
+                <FormItem>
+                  <ContentTranslationsEditor
+                    value={field.value}
+                    onChange={field.onChange}
+                    fields={[
+                      {
+                        key: 'route',
+                        label: t('Route Description'),
+                        maxLength: 100,
+                      },
+                      {
+                        key: 'description',
+                        label: t('Description'),
+                        maxLength: 200,
+                      },
+                    ]}
+                  />
                   <FormMessage />
                 </FormItem>
               )}

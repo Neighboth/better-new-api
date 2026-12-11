@@ -35,7 +35,13 @@ func (b *Bot) handleCommand(s *discordgo.Session, m *discordgo.MessageCreate, se
 	case "models", "modeller":
 		b.sendModelsPanel(s, m.ChannelID)
 	case "imagine", "resim":
+		if settings.ImageChannelID != "" && m.ChannelID != settings.ImageChannelID {
+			_, _ = sendPanel(s, m.ChannelID, textDisplay("Image commands are only enabled in the configured image channel."))
+			return
+		}
 		b.generateImage(s, m, strings.Join(args[1:], " "), settings)
+	case "video", "video-start", "video-start-frame", "video-baslat":
+		b.generateVideo(s, m, strings.Join(args[1:], " "), settings, strings.EqualFold(args[0], "video-start") || strings.EqualFold(args[0], "video-start-frame") || strings.EqualFold(args[0], "video-baslat"))
 	case "owner", "panel", "admin", "yonetim", "yönetim":
 		b.handleOwnerPanelCommand(s, m)
 	}
@@ -63,6 +69,8 @@ func (b *Bot) sendHelpPanel(s *discordgo.Session, channelID string, settings Set
 		fmt.Sprintf("%s - bu kanaldaki sohbet hafizanizi sifirlar", inlineCode(prefix+"reset")),
 		fmt.Sprintf("%s - sunucudaki kullanilabilir modelleri listeler", inlineCode(prefix+"models")),
 		fmt.Sprintf("%s <prompt> - gorsel uretir", inlineCode(prefix+"imagine")),
+		fmt.Sprintf("%s <prompt> [ekler] - video uretir", inlineCode(prefix+"video")),
+		fmt.Sprintf("%s <prompt> [ilk resim baslangic karesi] - baslangic kareli video uretir", inlineCode(prefix+"video-start")),
 		fmt.Sprintf("%s - yonetici paneli (yalnizca DM, hesabi bagli yoneticiler)", inlineCode(prefix+"owner")),
 	}
 	if _, err := sendPanel(s, channelID, textDisplay(strings.Join(lines, "\n"))); err != nil {
@@ -323,6 +331,10 @@ func (b *Bot) handleApplicationCommand(s *discordgo.Session, i *discordgo.Intera
 		_ = respondPanel(s, i, textDisplay(fmt.Sprintf("🏓 **Pong!** Bot gecikmesi: `%dms`", heartbeat)))
 
 	case "imagine":
+		if settings.ImageChannelID != "" && i.ChannelID != settings.ImageChannelID {
+			_ = respondPanel(s, i, textDisplay("Image commands are only enabled in the configured image channel."))
+			return
+		}
 		prompt := ""
 		for _, opt := range data.Options {
 			if opt.Name == "prompt" {
@@ -420,12 +432,93 @@ func (b *Bot) handleApplicationCommand(s *discordgo.Session, i *discordgo.Intera
 			})
 		}()
 
+	case "video":
+		if settings.VideoChannelID != "" && i.ChannelID != settings.VideoChannelID {
+			_ = respondPanel(s, i, textDisplay("Video commands are only enabled in the configured video channel."))
+			return
+		}
+		if !settings.VideoEnabled {
+			_ = respondPanel(s, i, textDisplay("Video generation is disabled by the administrator."))
+			return
+		}
+		if strings.TrimSpace(settings.VideoModel) == "" {
+			_ = respondPanel(s, i, textDisplay("No Discord video model is configured."))
+			return
+		}
+		if settings.OnlyLinkedAccounts && !b.userIsLinked(interactionUserID(i)) {
+			_ = respondPanel(s, i, textDisplay("Your Discord account is not linked to a site account."))
+			return
+		}
+		prompt, startFrame, hasStartFrame := videoInteractionInput(data)
+		if prompt == "" {
+			_ = respondPanel(s, i, textDisplay("Lütfen video açıklamasını girin."))
+			return
+		}
+		if hasStartFrame && startFrame == "" {
+			_ = respondPanel(s, i, textDisplay("Başlangıç karesi olarak bir görüntü ekleyin."))
+			return
+		}
+		_ = s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
+			Type: discordgo.InteractionResponseDeferredChannelMessageWithSource,
+		})
+		go func() {
+			references := make([]string, 0, 1)
+			if startFrame != "" {
+				references = append(references, startFrame)
+			}
+			request := buildVideoRequest(settings.VideoModel, prompt, startFrame, references)
+			var response videoGenerationResponse
+			if err := postToLocalRelay(discordVideoRelayPath, request, &response); err != nil {
+				_, _ = s.FollowupMessageCreate(i.Interaction, true, &discordgo.WebhookParams{Content: "❌ Video üretilemedi: " + err.Error()})
+				return
+			}
+			if response.Error != nil && response.Error.Message != "" {
+				_, _ = s.FollowupMessageCreate(i.Interaction, true, &discordgo.WebhookParams{Content: "❌ Video üretilemedi: " + response.Error.Message})
+				return
+			}
+			taskID := response.ID
+			if taskID == "" {
+				taskID = response.TaskID
+			}
+			if taskID == "" {
+				_, _ = s.FollowupMessageCreate(i.Interaction, true, &discordgo.WebhookParams{Content: "❌ Video görevi oluşturulamadı."})
+				return
+			}
+			go b.waitForVideoInteraction(s, i, taskID, prompt)
+		}()
+
 	case "owner", "panel", "admin":
 		_ = respondPanel(s, i, textDisplay("🛡️ **Yönetici Paneli**\nYönetici kontrol panelini kullanmak için lütfen bota doğrudan özel mesaj (DM) üzerinden `!owner` yazın."))
 
 	default:
 		_ = respondPanel(s, i, textDisplay("Bilinmeyen komut."))
 	}
+}
+
+func videoInteractionInput(data discordgo.ApplicationCommandInteractionData) (prompt, startFrame string, hasStartFrame bool) {
+	if option := data.GetOption("prompt"); option != nil {
+		prompt = strings.TrimSpace(option.StringValue())
+	}
+	option := data.GetOption("start_frame")
+	if option == nil {
+		return prompt, "", false
+	}
+	hasStartFrame = true
+	if option.Type != discordgo.ApplicationCommandOptionAttachment {
+		return prompt, "", true
+	}
+	attachmentID, ok := option.Value.(string)
+	if !ok || data.Resolved == nil {
+		return prompt, "", true
+	}
+	attachment := data.Resolved.Attachments[attachmentID]
+	if attachment == nil {
+		return prompt, "", true
+	}
+	if isImageAttachment(attachment.ContentType, attachment.Filename) {
+		startFrame = attachment.URL
+	}
+	return prompt, startFrame, true
 }
 
 func (b *Bot) handleLegacyComponent(s *discordgo.Session, i *discordgo.InteractionCreate, data discordgo.MessageComponentInteractionData) {

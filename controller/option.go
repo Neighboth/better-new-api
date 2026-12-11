@@ -33,6 +33,17 @@ var completionRatioMetaOptionKeys = []string{
 	"AudioCompletionRatio",
 }
 
+const videoWatermarkConfigOptionKey = "video_storage_setting.watermark_config"
+
+func cleanupVideoWatermarkAssets(previous operation_setting.VideoWatermarkConfig) {
+	if err := service.CleanupUnusedVideoWatermarkAssets(
+		previous,
+		operation_setting.GetVideoWatermarkConfig(),
+	); err != nil {
+		common.SysError("video watermark asset cleanup failed: " + err.Error())
+	}
+}
+
 func isPaymentComplianceOptionKey(key string) bool {
 	return strings.HasPrefix(key, "payment_setting.compliance_")
 }
@@ -61,6 +72,35 @@ var patRestrictedSecurityOptionKeys = map[string]bool{
 }
 
 func validatePlaygroundSandboxLimits(updates map[string]string) error {
+	cur := operation_setting.GetPlaygroundSetting()
+	for _, bandwidth := range []struct {
+		prefix string
+		value  int
+		unit   string
+	}{
+		{"playground_setting.code_exec_upload_bandwidth_", cur.CodeExecUploadBandwidthValue, cur.CodeExecUploadBandwidthUnit},
+		{"playground_setting.code_exec_download_bandwidth_", cur.CodeExecDownloadBandwidthValue, cur.CodeExecDownloadBandwidthUnit},
+	} {
+		rawValue, valueTouched := updates[bandwidth.prefix+"value"]
+		unit, unitTouched := updates[bandwidth.prefix+"unit"]
+		if !valueTouched && !unitTouched {
+			continue
+		}
+		value := bandwidth.value
+		if valueTouched {
+			var err error
+			value, err = strconv.Atoi(strings.TrimSpace(rawValue))
+			if err != nil {
+				return fmt.Errorf("sandbox bandwidth must be a valid integer")
+			}
+		}
+		if !unitTouched {
+			unit = bandwidth.unit
+		}
+		if _, err := operation_setting.SandboxBandwidthBytesPerSecond(value, unit); err != nil {
+			return err
+		}
+	}
 	keys := []string{
 		"playground_setting.code_exec_per_container_ram_mb",
 		"playground_setting.code_exec_per_container_storage_mb",
@@ -80,7 +120,6 @@ func validatePlaygroundSandboxLimits(updates map[string]string) error {
 		return nil
 	}
 
-	cur := operation_setting.GetPlaygroundSetting()
 	perRAM := cur.CodeExecPerContainerRAMMB
 	perStorage := cur.CodeExecPerContainerStorageMB
 	perCPU := cur.CodeExecPerContainerCPUPercent
@@ -182,8 +221,8 @@ func buildCompletionRatioMetaValue(optionValues map[string]string) string {
 // secrets, including on privileged settings reads.
 var captchaSettingKeys = map[string]bool{
 	"TurnstileSiteKey": true,
-	"RecaptchaSiteKey":  true,
-	"HCaptchaSiteKey":   true,
+	"RecaptchaSiteKey": true,
+	"HCaptchaSiteKey":  true,
 	// The MTCaptcha site key is public (it ships in the page), the private
 	// key stays hidden like every other secret. Without the site key in this
 	// whitelist the settings page lost the value on every reload.
@@ -593,10 +632,18 @@ func UpdateOption(c *gin.Context) {
 			return
 		}
 	}
+	var previousWatermarkConfig operation_setting.VideoWatermarkConfig
+	updatesWatermarkConfig := option.Key == videoWatermarkConfigOptionKey
+	if updatesWatermarkConfig {
+		previousWatermarkConfig = operation_setting.GetVideoWatermarkConfig()
+	}
 	err = model.UpdateOption(option.Key, option.Value.(string))
 	if err != nil {
 		common.ApiError(c, err)
 		return
+	}
+	if updatesWatermarkConfig {
+		cleanupVideoWatermarkAssets(previousWatermarkConfig)
 	}
 	if strings.HasPrefix(option.Key, "byog_setting.") {
 		val := option.Value.(string) == "true"
@@ -694,9 +741,17 @@ func UpdateOptionsBulk(c *gin.Context) {
 		})
 		return
 	}
+	previousWatermarkConfig := operation_setting.VideoWatermarkConfig{}
+	_, updatesWatermarkConfig := values[videoWatermarkConfigOptionKey]
+	if updatesWatermarkConfig {
+		previousWatermarkConfig = operation_setting.GetVideoWatermarkConfig()
+	}
 	if err := model.UpdateOptionsBulk(values); err != nil {
 		common.ApiError(c, err)
 		return
+	}
+	if updatesWatermarkConfig {
+		cleanupVideoWatermarkAssets(previousWatermarkConfig)
 	}
 
 	for key := range values {

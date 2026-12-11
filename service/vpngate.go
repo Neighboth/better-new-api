@@ -38,6 +38,7 @@ const (
 	vpngatePrimaryMaxSessions  = 5
 	vpngateDefaultMaxLatencyMs = 8000
 	vpngateSlotConnectTimeout  = 15 * time.Second
+	vpngateMaxInflightPerSlot  = 4
 )
 
 // VPNGateServer represents one relay parsed from VPNGate's public CSV feed.
@@ -1009,6 +1010,12 @@ func (m *VPNGateManager) AcquireTunnel(excludeProxies map[string]bool) (*Unified
 		if slot == nil || slot.status != "connected" || slot.proxyURL == "" {
 			continue
 		}
+		// A slot is usable only after its traffic probe has passed. The
+		// connected state alone only describes the VPN handshake and is not
+		// evidence that relay traffic can leave the tunnel.
+		if slot.lastProbed.IsZero() || slot.inflight >= vpngateMaxInflightPerSlot {
+			continue
+		}
 		if excludeProxies != nil && excludeProxies[slot.proxyURL] {
 			continue
 		}
@@ -1038,13 +1045,16 @@ func (m *VPNGateManager) AcquireTunnel(excludeProxies map[string]bool) (*Unified
 		Country:   best.server.CountryShort,
 		Sessions:  best.server.NumVpnSessions,
 		SlotIndex: best.index,
-		Release: func() {
+	}
+	var releaseOnce sync.Once
+	sel.Release = func() {
+		releaseOnce.Do(func() {
 			m.mu.Lock()
 			if chosenSlot.inflight > 0 {
 				chosenSlot.inflight--
 			}
 			m.mu.Unlock()
-		},
+		})
 	}
 	return sel, true
 }
@@ -1079,20 +1089,22 @@ func (m *VPNGateManager) SpinUpFreshUntestedTunnel(excludeProxies map[string]boo
 		return nil, false
 	}
 	srv := candidates[0]
-	m.triedIPs[srv.IP] = time.Now()
 
-	// Pick an empty slot or replace the oldest cooled/failed slot.
+	// Pick an empty, unhealthy, cooled, or explicitly excluded slot, but never
+	// tear down a slot while a request still holds a capacity lease.
 	slotIdx := -1
 	for i := 0; i < m.targetSlots; i++ {
 		s := m.slots[i]
-		if s == nil || s.status != "connected" || IsProxyRateLimited(s.proxyURL) {
+		if s == nil || (s.inflight == 0 && (s.status != "connected" || IsProxyRateLimited(s.proxyURL) || (excludeProxies != nil && excludeProxies[s.proxyURL]))) {
 			slotIdx = i
 			break
 		}
 	}
 	if slotIdx < 0 {
-		slotIdx = 0
+		m.mu.Unlock()
+		return nil, false
 	}
+	m.triedIPs[srv.IP] = time.Now()
 	m.mu.Unlock()
 
 	slot := m.startSlot(slotIdx, srv)
@@ -1106,8 +1118,12 @@ func (m *VPNGateManager) SpinUpFreshUntestedTunnel(excludeProxies map[string]boo
 	if slot.status != "connected" || slot.proxyURL == "" || (excludeProxies != nil && excludeProxies[slot.proxyURL]) {
 		return nil, false
 	}
+	if slot.lastProbed.IsZero() || slot.inflight >= vpngateMaxInflightPerSlot {
+		return nil, false
+	}
 	slot.inflight++
 	slot.lastUsedAt = time.Now()
+	var releaseOnce sync.Once
 	return &UnifiedTunnelSelection{
 		ProxyURL:  slot.proxyURL,
 		Provider:  "vpngate",
@@ -1116,11 +1132,13 @@ func (m *VPNGateManager) SpinUpFreshUntestedTunnel(excludeProxies map[string]boo
 		Sessions:  slot.server.NumVpnSessions,
 		SlotIndex: slot.index,
 		Release: func() {
-			m.mu.Lock()
-			if slot.inflight > 0 {
-				slot.inflight--
-			}
-			m.mu.Unlock()
+			releaseOnce.Do(func() {
+				m.mu.Lock()
+				if slot.inflight > 0 {
+					slot.inflight--
+				}
+				m.mu.Unlock()
+			})
 		},
 	}, true
 }
@@ -1173,9 +1191,16 @@ func (m *VPNGateManager) Status() VPNGatePoolStatus {
 		}
 		switch s.status {
 		case "connected":
+			if s.lastProbed.IsZero() || IsProxyRateLimited(s.proxyURL) {
+				break
+			}
 			st.ActiveSlots++
 		case "warming":
 			st.WarmingSlots++
+		}
+		latency := int64(0)
+		if s.status == "connected" && !s.lastProbed.IsZero() {
+			latency = s.latencyMs
 		}
 		st.Slots = append(st.Slots, VPNGateSlotSummary{
 			SlotIndex:   s.index,
@@ -1184,13 +1209,23 @@ func (m *VPNGateManager) Status() VPNGatePoolStatus {
 			IP:          s.server.IP,
 			Country:     s.server.CountryShort,
 			Sessions:    s.server.NumVpnSessions,
-			LatencyMs:   s.latencyMs,
+			LatencyMs:   latency,
 			Inflight:    s.inflight,
 			Status:      s.status,
 			CooldownSec: proxy429CooldownRemaining(s.proxyURL),
 			LastError:   s.lastError,
 		})
 	}
+	sort.SliceStable(st.Slots, func(i, j int) bool {
+		a, b := st.Slots[i], st.Slots[j]
+		if (a.LatencyMs > 0) != (b.LatencyMs > 0) {
+			return a.LatencyMs > 0
+		}
+		if a.LatencyMs != b.LatencyMs {
+			return a.LatencyMs < b.LatencyMs
+		}
+		return a.SlotIndex < b.SlotIndex
+	})
 	if st.ActiveSlots > 0 {
 		st.LastError = ""
 	}
@@ -1244,10 +1279,12 @@ func StartUnifiedTunnelForChannel(channelID int) (PsiphonRuntimeStatus, VPNGateP
 	}
 
 	psStatus := PsiphonRuntimeStatus{
-		Enabled:       true,
-		Status:        "vpngate_only",
-		LastError:     "Optional psiphon-tunnel-core binary not installed; running embedded pure-Go VPNGate multi-tunnel pool",
-		TargetTunnels: psiphonTunnelPoolSize,
+		Enabled:   true,
+		Status:    "vpngate_only",
+		LastError: "Optional psiphon-tunnel-core binary not installed; running embedded pure-Go VPNGate multi-tunnel pool",
+		// Psiphon reports observed tunnel notices only; no configured target is
+		// exposed as an active connection count.
+		TargetTunnels: 0,
 	}
 	_ = model.SetChannelPsiphon(channelID, true, "", "vpngate_only", "", psStatus.LastError)
 	return psStatus, defaultVPNGateManager.Status(), nil
@@ -1273,19 +1310,16 @@ func IsUnifiedTunnelEnabledForChannel(channelID int) bool {
 	return model.IsChannelPsiphonEnabled(channelID)
 }
 
-// AcquireUnifiedAnonTunnel implements the exact routing priority:
-//  1. Healthy pre-warmed VPNGate tunnel (weighted least-inflight + least-sessions load balancing).
-//  2. If no healthy VPNGate tunnel is available -> Psiphon tunnel.
-//  3. If Psiphon is unavailable/excluded and untested VPNGate servers exist -> spin up fresh VPNGate tunnel.
+// AcquireUnifiedAnonTunnel selects an enabled Psiphon tunnel, a probed warm
+// VPNGate slot, or a fresh probed slot, subject to cooldown and capacity.
 func AcquireUnifiedAnonTunnel(channelID int, excludeProxies map[string]bool) (*UnifiedTunnelSelection, bool) {
 	if !IsUnifiedTunnelEnabledForChannel(channelID) {
 		return nil, false
 	}
 	defaultVPNGateManager.Start(channelID)
 
-	// Priority 1: Psiphon is the primary anonymiser. A single core process
-	// keeps a multi-tunnel pool (24 exits by default), so consecutive
-	// requests leave from different egress IPs.
+	// The configured pool size does not establish the number of live tunnels
+	// or distinct exits. Readiness comes from observed core notices.
 	if psURL, ok := GetPsiphonProxyURL(channelID); ok && psURL != "" {
 		if (excludeProxies == nil || !excludeProxies[psURL]) && !IsProxyRateLimited(psURL) {
 			st := GetPsiphonStatus(channelID)
@@ -1315,7 +1349,7 @@ func AcquireUnifiedAnonTunnel(channelID int, excludeProxies map[string]bool) (*U
 	return nil, false
 }
 
-// RotateUnifiedAnonTunnel obtains the next distinct exit after a 429 or transport error.
+// RotateUnifiedAnonTunnel obtains the next distinct exit after a transport error.
 //  1. Rotate Psiphon to a new egress region/IP (primary provider).
 //  2. Fall back to an already warmed healthy VPNGate tunnel.
 //  3. Spin up a fresh untested VPNGate server when the warm pool is empty.

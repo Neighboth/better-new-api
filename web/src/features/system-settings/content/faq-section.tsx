@@ -50,15 +50,18 @@ import {
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
+import type { ContentTranslations } from '@/lib/console-content-config'
 
 import { SettingsSwitchField } from '../components/settings-form-layout'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOption } from '../hooks/use-update-option'
+import { ContentTranslationsEditor } from './content-translations-editor'
 
 type FAQ = {
   id: number
   question: string
   answer: string
+  translations?: ContentTranslations
 }
 
 type FAQSectionProps = {
@@ -75,6 +78,13 @@ const faqSchema = z.object({
     .string()
     .min(1, 'Answer is required')
     .max(1000, 'Answer must be less than 1000 characters'),
+  translations: z.record(
+    z.string(),
+    z.object({
+      question: z.string().max(200).optional(),
+      answer: z.string().max(1000).optional(),
+    })
+  ),
 })
 
 type FAQFormValues = z.infer<typeof faqSchema>
@@ -98,6 +108,7 @@ export function FAQSection({ enabled, data }: FAQSectionProps) {
     defaultValues: {
       question: '',
       answer: '',
+      translations: {},
     },
   })
 
@@ -139,6 +150,7 @@ export function FAQSection({ enabled, data }: FAQSectionProps) {
     form.reset({
       question: '',
       answer: '',
+      translations: {},
     })
     setShowDialog(true)
   }
@@ -148,6 +160,7 @@ export function FAQSection({ enabled, data }: FAQSectionProps) {
     form.reset({
       question: faq.question,
       answer: faq.answer,
+      translations: faq.translations ?? {},
     })
     setShowDialog(true)
   }
@@ -385,6 +398,23 @@ export function FAQSection({ enabled, data }: FAQSectionProps) {
                   <FormDescription>
                     {t('Maximum 1000 characters. Supports Markdown and HTML.')}
                   </FormDescription>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            <FormField
+              control={form.control}
+              name='translations'
+              render={({ field }) => (
+                <FormItem>
+                  <ContentTranslationsEditor
+                    value={field.value}
+                    onChange={field.onChange}
+                    fields={[
+                      { key: 'question', label: t('Question'), maxLength: 200 },
+                      { key: 'answer', label: t('Answer'), maxLength: 1000 },
+                    ]}
+                  />
                   <FormMessage />
                 </FormItem>
               )}

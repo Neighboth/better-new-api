@@ -43,7 +43,10 @@ export type Option = {
   value: string
 }
 
-interface MultiSelectProps {
+interface MultiSelectProps extends Pick<
+  React.AriaAttributes,
+  'aria-label' | 'aria-labelledby' | 'aria-describedby' | 'aria-invalid'
+> {
   options: Option[]
   selected: string[]
   onChange: (values: string[]) => void
@@ -350,7 +353,13 @@ export function MultiSelect(props: MultiSelectProps) {
               : undefined
           }
           onKeyDown={handleKeyDown}
-          aria-label={placeholder}
+          aria-label={
+            props['aria-label'] ??
+            (props['aria-labelledby'] ? undefined : placeholder)
+          }
+          aria-labelledby={props['aria-labelledby']}
+          aria-describedby={props['aria-describedby']}
+          aria-invalid={props['aria-invalid']}
         />
       </ComboboxChips>
 

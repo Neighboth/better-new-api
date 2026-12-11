@@ -11,6 +11,33 @@ export const SUPPORTED_CONTENT_LOCALES = [
 
 export type ContentLocale = (typeof SUPPORTED_CONTENT_LOCALES)[number]
 
+export type ContentTranslations = Record<
+  string,
+  Record<string, string | undefined>
+>
+
+export function parseContentTranslations(raw: string): ContentTranslations {
+  try {
+    return sanitizeNestedStringRecord(JSON.parse(raw))
+  } catch {
+    return {}
+  }
+}
+
+export function resolveContentTranslation(
+  translations: ContentTranslations | undefined,
+  field: string,
+  fallback: string | undefined,
+  lang?: string
+): string {
+  const values: Record<string, string> = {}
+  for (const [locale, fields] of Object.entries(translations ?? {})) {
+    const value = fields?.[field]
+    if (typeof value === 'string') values[locale] = value
+  }
+  return resolveLocalizedText(values, fallback ?? '', lang)
+}
+
 export const CONTENT_LOCALE_LABELS: Record<ContentLocale, string> = {
   en: 'English',
   tr: 'Türkçe',
@@ -52,7 +79,14 @@ export function resolveLocalizedText(
   if (exact) return exact
   const en = i18nMap?.en?.trim()
   if (en) return en
-  return fallback.trim()
+  if (fallback.trim()) return fallback.trim()
+  // Keep partial content configurations visible even when they only contain a
+  // different language. Use a stable order, independent of JSON property order.
+  for (const key of Object.keys(i18nMap ?? {}).sort()) {
+    const available = i18nMap?.[key]?.trim()
+    if (available) return available
+  }
+  return ''
 }
 
 export function resolveLocalizedLines(
@@ -61,11 +95,15 @@ export function resolveLocalizedLines(
   lang?: string
 ): string[] {
   const locale = normalizeContentLocale(lang)
-  const exact = i18nMap?.[locale]
-  if (Array.isArray(exact) && exact.length > 0) return exact
-  const en = i18nMap?.en
-  if (Array.isArray(en) && en.length > 0) return en
-  return fallback
+  const candidates = [i18nMap?.[locale], i18nMap?.en, fallback]
+  for (const key of Object.keys(i18nMap ?? {}).sort()) {
+    candidates.push(i18nMap?.[key])
+  }
+  for (const candidate of candidates) {
+    const lines = sanitizeLines(candidate)
+    if (lines.length > 0) return lines
+  }
+  return []
 }
 
 function sanitizeStringRecord(raw: unknown): Record<string, string> {

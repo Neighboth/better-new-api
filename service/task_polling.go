@@ -600,6 +600,7 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 					releaseStorageTunnel = sel.Release
 				}
 			}
+			storageStarted := time.Now()
 			storedURL, storeErr := StoreVideoFromURLForModelWithProxy(storeCtx, task.UserId, task.GetUpstreamTaskID(), taskResult.Url, "video", videoModelName, storageProxy)
 			releaseStorageTunnel()
 			cancel()
@@ -608,11 +609,17 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 				// owned by this server. Never expose the expiring provider URL as a
 				// successful result: it bypasses local FPS/quality/watermark rules.
 				if errors.Is(storeErr, ErrVideoStorageQuotaExceeded) {
-					task.FailReason = "Video storage quota is full; the generated video could not be stored on this server"
+					task.FailReason = "Video storage quota is full; free space in Storage before generating another video."
 				} else {
-					task.FailReason = "The generated video could not be stored on this server"
+					task.FailReason = storeErr.Error()
 				}
-				common.SysError(fmt.Sprintf("task %s: failed to store generated video: %s", task.TaskID, storeErr.Error()))
+				stage, statusCode := "quota", 0
+				var storageErr *VideoStorageError
+				if errors.As(storeErr, &storageErr) {
+					stage, statusCode = storageErr.Stage, storageErr.StatusCode
+				}
+				common.SysError(fmt.Sprintf("task %s: video storage failed stage=%s upstream_status=%d elapsed_ms=%d: %s", task.TaskID, stage, statusCode, time.Since(storageStarted).Milliseconds(), task.FailReason))
+				task.PrivateData.ResultURL = ""
 				task.Status = model.TaskStatusFailure
 				task.Progress = taskcommon.ProgressComplete
 				task.FinishTime = now

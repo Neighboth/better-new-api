@@ -1,6 +1,7 @@
 package operation_setting
 
 import (
+	"fmt"
 	"sort"
 	"strconv"
 	"strings"
@@ -28,6 +29,10 @@ type MediaModelConstraint struct {
 	RatiosOnly    []string `json:"ratios_only,omitempty"`
 	// 0 = no override, -1 = references disabled, >=1 = cap override.
 	MaxReferenceImages int `json:"max_reference_images,omitempty"`
+	MaxTotalReferences int `json:"max_total_references,omitempty"`
+	MaxPromptLength    int `json:"max_prompt_length,omitempty"`
+	MaxAudioReferences int `json:"max_audio_references,omitempty"`
+	MaxVideoReferences int `json:"max_video_references,omitempty"`
 }
 
 // MediaModel is one image or video model the administrator offers in the
@@ -53,6 +58,10 @@ type MediaModel struct {
 	// web-search-discovered references combined). 0 = unset (clients treat it
 	// as 5). Ignored when ReferenceImage is false.
 	MaxReferenceImages int `json:"max_reference_images,omitempty"`
+	// MaxTotalReferences caps image, audio, and video references together; 0 is uncapped.
+	MaxTotalReferences int `json:"max_total_references,omitempty"`
+	// MaxPromptLength is the maximum prompt length in Unicode characters; 0 uses the default.
+	MaxPromptLength int `json:"max_prompt_length,omitempty"`
 	// Constraints are conditional rules narrowing the options per selection.
 	Constraints []MediaModelConstraint `json:"constraints,omitempty"`
 	// EditMode: "" = no video editing, "supported" = may edit an input video,
@@ -122,6 +131,10 @@ type PlaygroundSetting struct {
 	CodeExecPerContainerCPUPercent int     `json:"code_exec_per_container_cpu_percent"`
 	CodeExecTimeoutValue           int     `json:"code_exec_timeout_value"`
 	CodeExecTimeoutUnit            string  `json:"code_exec_timeout_unit"`
+	CodeExecUploadBandwidthValue   int     `json:"code_exec_upload_bandwidth_value"`
+	CodeExecUploadBandwidthUnit    string  `json:"code_exec_upload_bandwidth_unit"`
+	CodeExecDownloadBandwidthValue int     `json:"code_exec_download_bandwidth_value"`
+	CodeExecDownloadBandwidthUnit  string  `json:"code_exec_download_bandwidth_unit"`
 	CodeExecGlobalMaxRAMMB         int     `json:"code_exec_global_max_ram_mb"`
 	CodeExecGlobalMaxStorageMB     int     `json:"code_exec_global_max_storage_mb"`
 	CodeExecGlobalMaxCPUPercent    int     `json:"code_exec_global_max_cpu_percent"`
@@ -192,11 +205,46 @@ var playgroundSetting = PlaygroundSetting{
 	CodeExecPerContainerCPUPercent: 50,
 	CodeExecTimeoutValue:           30,
 	CodeExecTimeoutUnit:            "seconds",
+	CodeExecUploadBandwidthValue:   1024,
+	CodeExecUploadBandwidthUnit:    "KiB/s",
+	CodeExecDownloadBandwidthValue: 1024,
+	CodeExecDownloadBandwidthUnit:  "KiB/s",
 	CodeExecGlobalMaxRAMMB:         2048,
 	CodeExecGlobalMaxStorageMB:     2048,
 	CodeExecGlobalMaxCPUPercent:    80,
 	PlaygroundDownloadsMaxGlobalGB: 20,
 	PlaygroundDownloadsRetentionHr: 72,
+}
+
+// SandboxBandwidthBytesPerSecond validates before multiplying, including on
+// 32-bit hosts. Units are bytes, not bits; no zero/unlimited setting is accepted.
+func SandboxBandwidthBytesPerSecond(value int, unit string) (int64, error) {
+	var multiplier int64
+	switch unit {
+	case "KiB/s":
+		multiplier = 1024
+	case "MiB/s":
+		multiplier = 1024 * 1024
+	default:
+		return 0, fmt.Errorf("sandbox bandwidth unit must be KiB/s or MiB/s")
+	}
+	if value < 1 || int64(value) > (1024*1024*1024)/multiplier {
+		return 0, fmt.Errorf("sandbox bandwidth must be between 1 KiB/s and 1 GiB/s")
+	}
+	return int64(value) * multiplier, nil
+}
+
+// Invalid legacy/on-disk values must not disable enforcement.
+func (s *PlaygroundSetting) CodeExecBandwidthLimits() (upload, download int64) {
+	upload, err := SandboxBandwidthBytesPerSecond(s.CodeExecUploadBandwidthValue, s.CodeExecUploadBandwidthUnit)
+	if err != nil {
+		upload = 1024 * 1024
+	}
+	download, err = SandboxBandwidthBytesPerSecond(s.CodeExecDownloadBandwidthValue, s.CodeExecDownloadBandwidthUnit)
+	if err != nil {
+		download = 1024 * 1024
+	}
+	return upload, download
 }
 
 func (s *PlaygroundSetting) CodeExecTimeoutDuration() time.Duration {

@@ -22,6 +22,7 @@ package controller
 import (
 	"fmt"
 	"strings"
+	"unicode/utf16"
 
 	"github.com/gin-gonic/gin"
 
@@ -112,6 +113,41 @@ func denyStudioRequest(c *gin.Context, format string, args ...interface{}) bool 
 	return false
 }
 
+func studioPromptLength(prompt string) int {
+	return len(utf16.Encode([]rune(prompt)))
+}
+
+func truncateStudioPrompt(prompt string, maxLength int) string {
+	if maxLength <= 0 || studioPromptLength(prompt) <= maxLength {
+		return prompt
+	}
+	units := 0
+	for byteIndex, char := range prompt {
+		charUnits := len(utf16.Encode([]rune{char}))
+		if units+charUnits > maxLength {
+			return prompt[:byteIndex]
+		}
+		units += charUnits
+	}
+	return prompt
+}
+
+func studioReferencesWithinCaps(c *gin.Context, modelName string, images, audio, video, flatCount, totalCap int) bool {
+	if images < 0 || audio < 0 || video < 0 || images > flatCount || audio > flatCount-images || video != flatCount-images-audio {
+		return denyStudioRequest(c, "Reference counts do not match the submitted media.")
+	}
+	if totalCap > 0 {
+		remaining := totalCap
+		for _, count := range []int{images, audio, video} {
+			if count > remaining {
+				return denyStudioRequest(c, "Model %s accepts at most %d reference file(s) combined.", modelName, totalCap)
+			}
+			remaining -= count
+		}
+	}
+	return true
+}
+
 // enforceStudioVideoRules validates a video submission against the configured
 // model's option rules (durations, qualities, ratios, reference caps, audio,
 // edit mode). Unconfigured models pass through. Returns true when the request
@@ -119,9 +155,13 @@ func denyStudioRequest(c *gin.Context, format string, args ...interface{}) bool 
 func enforceStudioVideoRules(c *gin.Context, req *relaycommon.TaskSubmitReq) bool {
 	m := service.FindMediaModel("video", req.Model)
 	if m == nil {
-		return true
+		return studioPromptLength(req.Prompt) <= service.DefaultStudioPromptMaxLength ||
+			denyStudioRequest(c, "Prompt exceeds the %d-character limit.", service.DefaultStudioPromptMaxLength)
 	}
 	effective := service.ResolveEffectiveStudioModel(*m, req.Duration, req.Duration > 0, req.Quality, req.Ratio)
+	if studioPromptLength(req.Prompt) > effective.MaxPromptLength {
+		return denyStudioRequest(c, "Prompt exceeds the %d-character limit for model %s.", effective.MaxPromptLength, m.Model)
+	}
 	if len(effective.Durations) > 0 && req.Duration > 0 && !containsIntFold(effective.Durations, req.Duration) {
 		return denyStudioRequest(c, "Model %s does not support a %ds duration at these settings.", m.Model, req.Duration)
 	}
@@ -134,6 +174,9 @@ func enforceStudioVideoRules(c *gin.Context, req *relaycommon.TaskSubmitReq) boo
 
 	flat := metadataReferenceImages(req.Metadata)
 	images, audio, video := referenceCounts(req.Metadata, flat)
+	if !studioReferencesWithinCaps(c, m.Model, images, audio, video, len(flat), effective.MaxTotalReferences) {
+		return false
+	}
 
 	imageCap := effective.MaxReferenceImages
 	if images > imageCap {
@@ -142,20 +185,8 @@ func enforceStudioVideoRules(c *gin.Context, req *relaycommon.TaskSubmitReq) boo
 		}
 		return denyStudioRequest(c, "Model %s accepts at most %d reference image(s) at these settings.", m.Model, imageCap)
 	}
-	audioCap := 0
-	if m.AudioReference {
-		audioCap = m.MaxAudioReferences
-		if audioCap <= 0 {
-			audioCap = 3
-		}
-	}
-	videoCap := 0
-	if m.VideoReference {
-		videoCap = m.MaxVideoReferences
-		if videoCap <= 0 {
-			videoCap = 2
-		}
-	}
+	audioCap := effective.MaxAudioReferences
+	videoCap := effective.MaxVideoReferences
 	if audio > audioCap {
 		if audioCap <= 0 {
 			return denyStudioRequest(c, "Model %s does not accept audio references.", m.Model)
@@ -196,8 +227,16 @@ func enforceStudioVideoRules(c *gin.Context, req *relaycommon.TaskSubmitReq) boo
 // enforceStudioImageRules validates an image submission against the configured
 // model's option rules (sizes, qualities, reference caps). Unconfigured models
 // pass through.
-func enforceStudioImageRules(c *gin.Context, modelName string, size string, quality string, metadata map[string]interface{}) bool {
+func enforceStudioImageRules(c *gin.Context, modelName string, size string, quality string, prompt string, metadata map[string]interface{}) bool {
 	m := service.FindMediaModel("image", modelName)
+	maxLength := service.DefaultStudioPromptMaxLength
+	if m != nil {
+		effective := service.ResolveEffectiveStudioModel(*m, 0, false, quality, "")
+		maxLength = effective.MaxPromptLength
+	}
+	if studioPromptLength(prompt) > maxLength {
+		return denyStudioRequest(c, "Prompt exceeds the %d-character limit.", maxLength)
+	}
 	if m == nil {
 		return true
 	}
@@ -210,6 +249,9 @@ func enforceStudioImageRules(c *gin.Context, modelName string, size string, qual
 	}
 	flat := metadataReferenceImages(metadata)
 	images, _, _ := referenceCounts(metadata, flat)
+	if !studioReferencesWithinCaps(c, m.Model, images, 0, 0, len(flat), effective.MaxTotalReferences) {
+		return false
+	}
 	if images > effective.MaxReferenceImages {
 		if !effective.ReferencesAllowed {
 			return denyStudioRequest(c, "Model %s does not accept reference images.", m.Model)

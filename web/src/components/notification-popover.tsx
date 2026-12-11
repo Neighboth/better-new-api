@@ -41,6 +41,10 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { Separator } from '@/components/ui/separator'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { getAnnouncementColorClass } from '@/lib/colors'
+import {
+  resolveContentTranslation,
+  type ContentTranslations,
+} from '@/lib/console-content-config'
 import { formatDateTimeObject } from '@/lib/time'
 import { cn } from '@/lib/utils'
 
@@ -50,6 +54,7 @@ interface AnnouncementItem {
   content?: string
   extra?: string
   publishDate?: string | Date
+  translations?: ContentTranslations
 }
 
 interface NotificationPopoverProps {
@@ -216,12 +221,11 @@ function NoticeContent({
 function AnnouncementsContent({
   announcements,
   loading,
-  t,
 }: {
   announcements: AnnouncementItem[]
   loading: boolean
-  t: TFunction
 }) {
+  const { t, i18n } = useTranslation()
   if (loading) {
     return (
       <EmptyState
@@ -243,6 +247,18 @@ function AnnouncementsContent({
       <div className='flex flex-col'>
         {announcements.map((item, idx) => {
           const announcementKey = getAnnouncementRenderKey(item)
+          const content = resolveContentTranslation(
+            item.translations,
+            'content',
+            item.content,
+            i18n.language
+          )
+          const extra = resolveContentTranslation(
+            item.translations,
+            'extra',
+            item.extra,
+            i18n.language
+          )
           const publishDate = item.publishDate
             ? new Date(item.publishDate)
             : null
@@ -260,12 +276,12 @@ function AnnouncementsContent({
                   <AnnouncementDot type={item.type} />
                   <div className='flex min-w-0 flex-1 flex-col gap-2'>
                     <div className='text-sm'>
-                      <RichContent breaks content={item.content || ''} />
+                      <RichContent breaks content={content} />
                     </div>
 
-                    {item.extra ? (
+                    {extra ? (
                       <div className='text-muted-foreground text-xs'>
-                        <RichContent breaks content={item.extra} />
+                        <RichContent breaks content={extra} />
                       </div>
                     ) : null}
 
@@ -360,7 +376,6 @@ export function NotificationPopover({
             <AnnouncementsContent
               announcements={announcements}
               loading={loading}
-              t={t}
             />
           </TabsContent>
         </Tabs>

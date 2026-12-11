@@ -49,6 +49,7 @@ import {
   isErrorMessage,
   parseThinkTags,
   type MessageAlignment,
+  type MessageRenderItem,
 } from '../../lib'
 import { getMessageContentStyles } from '../../lib/message/message-styles'
 import type { Message, ThoughtBlock } from '../../types'
@@ -70,6 +71,45 @@ function getThoughtDuration(thought: ThoughtBlock): number | undefined {
   )
 }
 
+function getReasoningGroupDuration(
+  items: Extract<MessageRenderItem, { kind: 'reasoning-group' }>['items']
+): number | undefined {
+  const thoughtTimes = items.flatMap((item) => {
+    if (
+      item.kind !== 'thought' ||
+      item.thought.startedAt === undefined ||
+      item.thought.completedAt === undefined
+    ) {
+      return []
+    }
+    return [
+      {
+        startedAt: item.thought.startedAt,
+        completedAt: item.thought.completedAt,
+      },
+    ]
+  })
+  if (thoughtTimes.length === 0) return undefined
+
+  const startedAt = Math.min(
+    ...thoughtTimes.map((thought) => thought.startedAt)
+  )
+  const completedAt = Math.max(
+    ...thoughtTimes.map((thought) => thought.completedAt)
+  )
+  return Math.max(0, Math.round((completedAt - startedAt) / 1000))
+}
+
+function formatFileSize(size: number, largeUnitDecimals: number): string {
+  if (size >= 1024 * 1024) {
+    return `${(size / (1024 * 1024)).toFixed(largeUnitDecimals)} MB`
+  }
+  if (size >= 1024) {
+    return `${(size / 1024).toFixed(1)} KB`
+  }
+  return `${size} B`
+}
+
 type PlaygroundMessageContentProps = {
   actions: ReactNode
   alignment: MessageAlignment
@@ -88,16 +128,11 @@ export function PlaygroundMessageContent({
   versionContent,
 }: PlaygroundMessageContentProps) {
   const { t } = useTranslation()
-  const {
-    hasReasoning,
-    hasSources,
-    reasoningContent,
-    showLoader,
-    showMessageContent,
-    sources,
-  } = getMessageContentState(message, versionContent)
+  const { hasSources, showLoader, showMessageContent, sources } =
+    getMessageContentState(message, versionContent)
   const isError = isErrorMessage(message)
   const attachments = message.attachments ?? []
+  const documents = message.documents ?? []
   const hasAttachments = attachments.length > 0
   const isMessageFinal =
     message.status !== MESSAGE_STATUS.LOADING &&
@@ -112,15 +147,6 @@ export function PlaygroundMessageContent({
     [isError, message]
   )
   const hasNonTextItems = renderItems.some((item) => item.kind !== 'text')
-  const hasInlineToolItems = renderItems.some(
-    (item) => item.kind === 'tool-group' || item.kind === 'tool-running'
-  )
-  // Safety net: some tool calls arrive without a usable content anchor (or are
-  // finalized after the text was rewritten). Always surface the finished tool
-  // history so a reply that used tools never looks like plain text.
-  const fallbackToolEvents = toolEvents.filter(
-    (event) => event.name !== 'think' && event.status !== 'running'
-  )
 
   return (
     <div
@@ -142,21 +168,6 @@ export function PlaygroundMessageContent({
             ))}
           </SourcesContent>
         </Sources>
-      )}
-
-      {hasReasoning && (
-        <Reasoning
-          defaultOpen
-          duration={message.reasoning?.duration}
-          isStreaming={message.isReasoningStreaming}
-        >
-          <ReasoningTrigger />
-          <ReasoningContent>{reasoningContent}</ReasoningContent>
-        </Reasoning>
-      )}
-
-      {!hasInlineToolItems && fallbackToolEvents.length > 0 && (
-        <PlaygroundToolsSummary events={fallbackToolEvents} />
       )}
 
       {showLoader && (
@@ -196,15 +207,9 @@ export function PlaygroundMessageContent({
         />
       )}
 
-      {!isError && (message.documents?.length ?? 0) > 0 && (
+      {!isError && documents.length > 0 && (
         <div className='mb-2.5 flex flex-wrap gap-2'>
-          {message.documents!.map((doc) => {
-            const sizeLabel =
-              doc.size >= 1024 * 1024
-                ? `${(doc.size / (1024 * 1024)).toFixed(1)} MB`
-                : doc.size >= 1024
-                  ? `${(doc.size / 1024).toFixed(1)} KB`
-                  : `${doc.size} B`
+          {documents.map((doc) => {
             return (
               <div
                 key={doc.id}
@@ -216,7 +221,7 @@ export function PlaygroundMessageContent({
                 <div className='min-w-0 flex-1'>
                   <div className='truncate font-medium'>{doc.filename}</div>
                   <div className='text-muted-foreground text-[11px]'>
-                    {doc.kind.toUpperCase()} · {sizeLabel}
+                    {doc.kind.toUpperCase()} · {formatFileSize(doc.size, 1)}
                   </div>
                 </div>
               </div>
@@ -228,7 +233,7 @@ export function PlaygroundMessageContent({
       {!isError &&
         (showMessageContent ||
           hasAttachments ||
-          (message.documents?.length ?? 0) > 0 ||
+          documents.length > 0 ||
           (message.downloads?.length ?? 0) > 0 ||
           hasNonTextItems) && (
           <>
@@ -258,18 +263,13 @@ export function PlaygroundMessageContent({
                   keyPrefix: string
                 ) => {
                   const isZip = dl.filename.toLowerCase().endsWith('.zip')
-                  const sizeLabel =
-                    dl.size_bytes >= 1024 * 1024
-                      ? `${(dl.size_bytes / (1024 * 1024)).toFixed(2)} MB`
-                      : dl.size_bytes >= 1024
-                        ? `${(dl.size_bytes / 1024).toFixed(1)} KB`
-                        : `${dl.size_bytes} B`
+                  const sizeLabel = formatFileSize(dl.size_bytes, 2)
                   return (
                     <a
                       key={`${keyPrefix}-${dl.file_uuid}`}
                       href={dl.download_url}
                       download={dl.filename}
-                      className='bg-card hover:bg-muted/60 group my-1.5 inline-flex min-w-[220px] max-w-sm items-center gap-3 rounded-xl border px-3.5 py-2.5 shadow-xs transition-colors'
+                      className='bg-card hover:bg-muted/60 group my-1.5 inline-flex max-w-sm min-w-[220px] items-center gap-3 rounded-xl border px-3.5 py-2.5 shadow-xs transition-colors'
                     >
                       <div className='bg-primary/10 text-primary flex size-9 shrink-0 items-center justify-center rounded-lg'>
                         {isZip ? (
@@ -308,10 +308,15 @@ export function PlaygroundMessageContent({
                       downloadsMap.size > 0 &&
                       text.includes('[[download:')
                     ) {
-                      const parts = text.split(/(\[\[download:[a-zA-Z0-9_-]+\]\])/g)
+                      const parts = text.split(
+                        /(\[\[download:[a-zA-Z0-9_-]+\]\])/g
+                      )
+                      const partOccurrences = new Map<string, number>()
                       return (
                         <div key={item.key} className='flex flex-col gap-1'>
-                          {parts.map((part, idx) => {
+                          {parts.map((part) => {
+                            const occurrence = partOccurrences.get(part) ?? 0
+                            partOccurrences.set(part, occurrence + 1)
                             const match = part.match(
                               /^\[\[download:([a-zA-Z0-9_-]+)\]\]$/
                             )
@@ -320,8 +325,11 @@ export function PlaygroundMessageContent({
                               if (dl) {
                                 placedDownloadIds.add(dl.file_uuid)
                                 return (
-                                  <div key={`${item.key}-dl-${idx}`}>
-                                    {renderDownloadCard(dl, `${item.key}-${idx}`)}
+                                  <div key={`${item.key}-dl-${dl.file_uuid}`}>
+                                    {renderDownloadCard(
+                                      dl,
+                                      `${item.key}-${dl.file_uuid}`
+                                    )}
                                   </div>
                                 )
                               }
@@ -330,10 +338,12 @@ export function PlaygroundMessageContent({
                             return (
                               <MessageContent
                                 className={cn(getMessageContentStyles())}
-                                key={`${item.key}-seg-${idx}`}
+                                key={`${item.key}-seg-${part}-${occurrence}`}
                                 variant='flat'
                               >
-                                <Response final={isMessageFinal}>{part}</Response>
+                                <Response final={isMessageFinal}>
+                                  {part}
+                                </Response>
                               </MessageContent>
                             )
                           })}
@@ -356,12 +366,63 @@ export function PlaygroundMessageContent({
                       <Reasoning
                         defaultOpen
                         duration={getThoughtDuration(item.thought)}
-                        isStreaming={false}
+                        isStreaming={item.isStreaming ?? false}
                         key={item.key}
                       >
                         <ReasoningTrigger />
                         <ReasoningContent>
                           {item.thought.content}
+                        </ReasoningContent>
+                      </Reasoning>
+                    )
+                  }
+
+                  if (item.kind === 'reasoning-group') {
+                    return (
+                      <Reasoning
+                        defaultOpen
+                        duration={getReasoningGroupDuration(item.items)}
+                        isStreaming={item.isStreaming}
+                        key={item.key}
+                      >
+                        <ReasoningTrigger />
+                        <ReasoningContent>
+                          <div className='flex min-w-0 flex-col gap-1.5'>
+                            {item.items.map((entry) => {
+                              if (entry.kind === 'thought') {
+                                return (
+                                  <Response
+                                    className='grid max-w-full min-w-0 gap-1.5 [overflow-wrap:anywhere] break-words [&_code]:break-all [&_code]:whitespace-pre-wrap [&_li]:my-0.5 [&_ol]:my-1.5 [&_p]:my-1.5 [&_p]:leading-5 [&_pre]:max-w-full [&_pre]:overflow-x-auto [&_pre]:break-words [&_pre]:whitespace-pre-wrap [&_ul]:my-1.5'
+                                    final={!entry.isStreaming}
+                                    key={`thought-${entry.thought.id}`}
+                                    parserId='new-api-reasoning'
+                                  >
+                                    {entry.thought.content}
+                                  </Response>
+                                )
+                              }
+                              if (entry.kind === 'tool-group') {
+                                return (
+                                  <div
+                                    className='my-1.5'
+                                    key={`tools-${entry.events.map((event) => event.id).join('-')}`}
+                                  >
+                                    <PlaygroundToolsSummary
+                                      events={entry.events}
+                                    />
+                                  </div>
+                                )
+                              }
+                              return (
+                                <div
+                                  aria-live='polite'
+                                  key={`tool-${entry.event.id}`}
+                                >
+                                  <PlaygroundToolRunning event={entry.event} />
+                                </div>
+                              )
+                            })}
+                          </div>
                         </ReasoningContent>
                       </Reasoning>
                     )

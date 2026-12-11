@@ -16,9 +16,9 @@ import {
   Terminal,
   XIcon,
 } from 'lucide-react'
+import { nanoid } from 'nanoid'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { nanoid } from 'nanoid'
 import { toast } from 'sonner'
 
 import { JsonCodeEditor } from '@/components/json-code-editor'
@@ -74,6 +74,11 @@ export type MediaModelConstraintConfig = {
   ratios_only?: string[]
   /** 0 = no override, -1 = reference images disabled, >=1 = cap override. */
   max_reference_images?: number
+  /** 0 = unchanged, -1 = disabled, >=1 = maximum references. */
+  max_audio_references?: number
+  max_video_references?: number
+  max_total_references?: number
+  max_prompt_length?: number
 }
 
 export type MediaModelConfig = {
@@ -88,6 +93,8 @@ export type MediaModelConfig = {
   reference_image?: boolean
   /** Max reference images for this model (uploads + web search combined). */
   max_reference_images?: number
+  max_total_references?: number
+  max_prompt_length?: number
   /** Conditional option rules, applied in order, last match wins per field. */
   constraints?: MediaModelConstraintConfig[]
   /** '' = no video edit, 'supported' = may edit an input video, 'only' = edit-only. */
@@ -127,6 +134,10 @@ export type PlaygroundSettingsDefaults = {
   codeExecPerContainerCPUPercent?: number
   codeExecTimeoutValue?: number
   codeExecTimeoutUnit?: 'seconds' | 'minutes' | 'hours'
+  codeExecUploadBandwidthValue?: number
+  codeExecUploadBandwidthUnit?: 'KiB/s' | 'MiB/s'
+  codeExecDownloadBandwidthValue?: number
+  codeExecDownloadBandwidthUnit?: 'KiB/s' | 'MiB/s'
   codeExecGlobalMaxRAMMB?: number
   codeExecGlobalMaxStorageMB?: number
   codeExecGlobalMaxCPUPercent?: number
@@ -325,6 +336,50 @@ function ReferenceImageBlock(props: MediaModelBlockProps) {
           </SettingsDescription>
         </div>
       )}
+      <div className='grid grid-cols-1 gap-3 sm:grid-cols-2'>
+        <div className='flex items-center gap-3'>
+          <Label className='shrink-0 text-sm font-medium'>
+            {t('Max combined references')}
+          </Label>
+          <Input
+            aria-label={t('Max combined references')}
+            className='w-24'
+            max={50}
+            min={0}
+            onChange={(event) =>
+              onChange({
+                max_total_references: clampInt(event.target.value, 0, 50, 0),
+              })
+            }
+            type='number'
+            value={value.max_total_references ?? 0}
+          />
+          <SettingsDescription>{t('0 = no combined cap')}</SettingsDescription>
+        </div>
+        <div className='flex items-center gap-3'>
+          <Label className='shrink-0 text-sm font-medium'>
+            {t('Prompt character limit')}
+          </Label>
+          <Input
+            aria-label={t('Prompt character limit')}
+            className='w-28'
+            max={50000}
+            min={1}
+            onChange={(event) =>
+              onChange({
+                max_prompt_length: clampInt(
+                  event.target.value,
+                  1,
+                  50000,
+                  15000
+                ),
+              })
+            }
+            type='number'
+            value={value.max_prompt_length ?? 15000}
+          />
+        </div>
+      </div>
     </div>
   )
 }
@@ -442,6 +497,96 @@ function RuleEditorRow(props: RuleRowProps) {
               )}
             </SelectContent>
           </Select>
+        </div>
+        {model.audio_reference && (
+          <div className='space-y-1.5'>
+            <Label className='text-sm font-medium'>
+              {t('Audio references')}
+            </Label>
+            <Select
+              onValueChange={(next) =>
+                onChange({ max_audio_references: Number(next) })
+              }
+              value={String(rule.max_audio_references ?? 0)}
+            >
+              <SelectTrigger aria-label={t('Audio references')}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value='0'>{t('Unchanged')}</SelectItem>
+                <SelectItem value='-1'>{t('Disabled')}</SelectItem>
+                {Array.from({ length: 10 }, (_, position) => position + 1).map(
+                  (n) => (
+                    <SelectItem key={n} value={String(n)}>
+                      {n}
+                    </SelectItem>
+                  )
+                )}
+              </SelectContent>
+            </Select>
+          </div>
+        )}
+        {model.video_reference && (
+          <div className='space-y-1.5'>
+            <Label className='text-sm font-medium'>
+              {t('Video references')}
+            </Label>
+            <Select
+              onValueChange={(next) =>
+                onChange({ max_video_references: Number(next) })
+              }
+              value={String(rule.max_video_references ?? 0)}
+            >
+              <SelectTrigger aria-label={t('Video references')}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value='0'>{t('Unchanged')}</SelectItem>
+                <SelectItem value='-1'>{t('Disabled')}</SelectItem>
+                {Array.from({ length: 10 }, (_, position) => position + 1).map(
+                  (n) => (
+                    <SelectItem key={n} value={String(n)}>
+                      {n}
+                    </SelectItem>
+                  )
+                )}
+              </SelectContent>
+            </Select>
+          </div>
+        )}
+        <div className='space-y-1.5'>
+          <Label className='text-sm font-medium'>
+            {t('Max combined references')}
+          </Label>
+          <Input
+            aria-label={t('Max combined references')}
+            max={50}
+            min={0}
+            onChange={(event) =>
+              onChange({
+                max_total_references: clampInt(event.target.value, 0, 50, 0),
+              })
+            }
+            type='number'
+            value={rule.max_total_references ?? 0}
+          />
+        </div>
+        <div className='space-y-1.5'>
+          <Label className='text-sm font-medium'>
+            {t('Prompt character limit')}
+          </Label>
+          <Input
+            aria-label={t('Prompt character limit')}
+            max={50000}
+            min={0}
+            onChange={(event) =>
+              onChange({
+                max_prompt_length: clampInt(event.target.value, 0, 50000, 0),
+              })
+            }
+            type='number'
+            value={rule.max_prompt_length ?? 0}
+          />
         </div>
       </div>
     </div>
@@ -786,185 +931,191 @@ function ModelCard(props: ModelCardProps) {
             </div>
           </div>
 
-      {mode === 'image' ? (
-        <>
-          <SettingsFormGrid>
-            <TagField
-              label={t('Sizes')}
-              onChange={(sizes) => update({ sizes })}
-              placeholder='1024x1024'
-              values={value.sizes ?? []}
-            />
-            <TagField
-              label={t('Quality levels')}
-              onChange={(qualities) => update({ qualities })}
-              placeholder='standard, hd'
-              values={value.qualities ?? []}
-            />
-          </SettingsFormGrid>
-          <SettingsFormGrid>
-            <div className='space-y-1.5'>
-              <Label className='text-sm font-medium'>{t('Default size')}</Label>
-              <Select
-                onValueChange={(next) => update({ default_size: String(next) })}
-                value={value.default_size || sizeOptions[0] || ''}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder={t('First size')} />
-                </SelectTrigger>
-                <SelectContent>
-                  {sizeOptions.map((size) => (
-                    <SelectItem key={size} value={size}>
-                      {size}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className='space-y-1.5'>
-              <Label className='text-sm font-medium'>
-                {t('Default quality')}
-              </Label>
-              <Select
-                onValueChange={(next) =>
-                  update({ default_quality: String(next) })
-                }
-                value={value.default_quality || qualityOptions[0] || ''}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder={t('First quality')} />
-                </SelectTrigger>
-                <SelectContent>
-                  {qualityOptions.map((quality) => (
-                    <SelectItem key={quality} value={quality}>
-                      {quality}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          </SettingsFormGrid>
-        </>
-      ) : (
-        <>
-          <SettingsFormGrid>
-            <TagField
-              label={t('Durations (seconds)')}
-              description={t(
-                'The studio offers exactly these durations and derives the shortest and the longest clip from them.'
-              )}
-              onChange={(raw) =>
-                update({
-                  durations: raw
-                    .map((item) => Number(item))
-                    .filter((item) => Number.isFinite(item) && item > 0)
-                    .sort((a, b) => a - b),
-                })
-              }
-              placeholder='5, 10'
-              values={(value.durations ?? []).map(String)}
-            />
-            <TagField
-              label={t('Aspect ratios')}
-              onChange={(ratios) => update({ ratios })}
-              placeholder='16:9, 9:16'
-              values={value.ratios ?? []}
-            />
-          </SettingsFormGrid>
-          <SettingsFormGrid>
-            <TagField
-              label={t('Quality levels')}
-              onChange={(qualities) => update({ qualities })}
-              placeholder='standard, high'
-              values={value.qualities ?? []}
-            />
-            <div className='grid grid-cols-1 gap-3 sm:grid-cols-3'>
-              <div className='space-y-1.5'>
-                <Label className='text-sm font-medium'>
-                  {t('Default ratio')}
-                </Label>
-                <Select
-                  onValueChange={(next) =>
-                    update({ default_ratio: String(next) })
+          {mode === 'image' ? (
+            <>
+              <SettingsFormGrid>
+                <TagField
+                  label={t('Sizes')}
+                  onChange={(sizes) => update({ sizes })}
+                  placeholder='1024x1024'
+                  values={value.sizes ?? []}
+                />
+                <TagField
+                  label={t('Quality levels')}
+                  onChange={(qualities) => update({ qualities })}
+                  placeholder='standard, hd'
+                  values={value.qualities ?? []}
+                />
+              </SettingsFormGrid>
+              <SettingsFormGrid>
+                <div className='space-y-1.5'>
+                  <Label className='text-sm font-medium'>
+                    {t('Default size')}
+                  </Label>
+                  <Select
+                    onValueChange={(next) =>
+                      update({ default_size: String(next) })
+                    }
+                    value={value.default_size || sizeOptions[0] || ''}
+                  >
+                    <SelectTrigger>
+                      <SelectValue placeholder={t('First size')} />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {sizeOptions.map((size) => (
+                        <SelectItem key={size} value={size}>
+                          {size}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className='space-y-1.5'>
+                  <Label className='text-sm font-medium'>
+                    {t('Default quality')}
+                  </Label>
+                  <Select
+                    onValueChange={(next) =>
+                      update({ default_quality: String(next) })
+                    }
+                    value={value.default_quality || qualityOptions[0] || ''}
+                  >
+                    <SelectTrigger>
+                      <SelectValue placeholder={t('First quality')} />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {qualityOptions.map((quality) => (
+                        <SelectItem key={quality} value={quality}>
+                          {quality}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </SettingsFormGrid>
+            </>
+          ) : (
+            <>
+              <SettingsFormGrid>
+                <TagField
+                  label={t('Durations (seconds)')}
+                  description={t(
+                    'The studio offers exactly these durations and derives the shortest and the longest clip from them.'
+                  )}
+                  onChange={(raw) =>
+                    update({
+                      durations: raw
+                        .map((item) => Number(item))
+                        .filter((item) => Number.isFinite(item) && item > 0)
+                        .sort((a, b) => a - b),
+                    })
                   }
-                  value={value.default_ratio || ratioOptions[0] || ''}
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder={t('First ratio')} />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {ratioOptions.map((ratio) => (
-                      <SelectItem key={ratio} value={ratio}>
-                        {ratio}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className='space-y-1.5'>
-                <Label className='text-sm font-medium'>
-                  {t('Default duration')}
-                </Label>
-                <Select
-                  onValueChange={(next) =>
-                    update({ default_duration: Number(next) || undefined })
-                  }
-                  value={(() => {
-                    if (value.default_duration)
-                      return String(value.default_duration)
-                    if (durationOptions[0] != null)
-                      return String(durationOptions[0])
-                    return ''
-                  })()}
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder={t('First duration')} />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {durationOptions.map((duration) => (
-                      <SelectItem key={duration} value={String(duration)}>
-                        {duration}s
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className='space-y-1.5'>
-                <Label className='text-sm font-medium'>
-                  {t('Default quality')}
-                </Label>
-                <Select
-                  onValueChange={(next) =>
-                    update({ default_quality: String(next) })
-                  }
-                  value={value.default_quality || qualityOptions[0] || ''}
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder={t('First quality')} />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {qualityOptions.map((quality) => (
-                      <SelectItem key={quality} value={quality}>
-                        {quality}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-          </SettingsFormGrid>
-        </>
-      )}
-      <Separator />
-      <ReferenceImageBlock onChange={update} value={value} />
-      <Separator />
-      <OptionRulesBlock onChange={update} value={value} />
-      {mode === 'video' && (
-        <>
+                  placeholder='5, 10'
+                  values={(value.durations ?? []).map(String)}
+                />
+                <TagField
+                  label={t('Aspect ratios')}
+                  onChange={(ratios) => update({ ratios })}
+                  placeholder='16:9, 9:16'
+                  values={value.ratios ?? []}
+                />
+              </SettingsFormGrid>
+              <SettingsFormGrid>
+                <TagField
+                  label={t('Quality levels')}
+                  onChange={(qualities) => update({ qualities })}
+                  placeholder='standard, high'
+                  values={value.qualities ?? []}
+                />
+                <div className='grid grid-cols-1 gap-3 sm:grid-cols-3'>
+                  <div className='space-y-1.5'>
+                    <Label className='text-sm font-medium'>
+                      {t('Default ratio')}
+                    </Label>
+                    <Select
+                      onValueChange={(next) =>
+                        update({ default_ratio: String(next) })
+                      }
+                      value={value.default_ratio || ratioOptions[0] || ''}
+                    >
+                      <SelectTrigger>
+                        <SelectValue placeholder={t('First ratio')} />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {ratioOptions.map((ratio) => (
+                          <SelectItem key={ratio} value={ratio}>
+                            {ratio}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className='space-y-1.5'>
+                    <Label className='text-sm font-medium'>
+                      {t('Default duration')}
+                    </Label>
+                    <Select
+                      onValueChange={(next) =>
+                        update({ default_duration: Number(next) || undefined })
+                      }
+                      value={(() => {
+                        if (value.default_duration) {
+                          return String(value.default_duration)
+                        }
+                        if (durationOptions[0] != null) {
+                          return String(durationOptions[0])
+                        }
+                        return ''
+                      })()}
+                    >
+                      <SelectTrigger>
+                        <SelectValue placeholder={t('First duration')} />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {durationOptions.map((duration) => (
+                          <SelectItem key={duration} value={String(duration)}>
+                            {duration}s
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className='space-y-1.5'>
+                    <Label className='text-sm font-medium'>
+                      {t('Default quality')}
+                    </Label>
+                    <Select
+                      onValueChange={(next) =>
+                        update({ default_quality: String(next) })
+                      }
+                      value={value.default_quality || qualityOptions[0] || ''}
+                    >
+                      <SelectTrigger>
+                        <SelectValue placeholder={t('First quality')} />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {qualityOptions.map((quality) => (
+                          <SelectItem key={quality} value={quality}>
+                            {quality}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+              </SettingsFormGrid>
+            </>
+          )}
           <Separator />
-          <VideoCapabilitiesBlock onChange={update} value={value} />
-        </>
-      )}
+          <ReferenceImageBlock onChange={update} value={value} />
+          <Separator />
+          <OptionRulesBlock onChange={update} value={value} />
+          {mode === 'video' && (
+            <>
+              <Separator />
+              <VideoCapabilitiesBlock onChange={update} value={value} />
+            </>
+          )}
         </div>
       )}
     </div>
@@ -985,6 +1136,20 @@ export function PlaygroundSettingsSection({
     status?.discord_oauth && status?.discord_client_id
   )
   const discordGatePrereqsMet = discordBotReady && discordOAuthReady
+  let discordGatePrerequisiteMessage = ''
+  if (!discordBotReady && !discordOAuthReady) {
+    discordGatePrerequisiteMessage = t(
+      'Enable both Discord Bot (with a valid Bot Token) and Discord OAuth Login in System Settings before configuring conditional Studio models.'
+    )
+  } else if (!discordBotReady) {
+    discordGatePrerequisiteMessage = t(
+      'Discord Bot is currently disabled or missing a Bot Token. Enable Discord Bot in Operations → Discord Bot to unlock this feature.'
+    )
+  } else {
+    discordGatePrerequisiteMessage = t(
+      'Discord OAuth Login is currently disabled. Enable Discord Login in Auth → OAuth to unlock this feature.'
+    )
+  }
 
   const [imageEnabled, setImageEnabled] = useState<boolean>(
     defaultValues.imageEnabled ?? true
@@ -1027,6 +1192,38 @@ export function PlaygroundSettingsSection({
   const [codeExecTimeoutUnit, setCodeExecTimeoutUnit] = useState<
     'seconds' | 'minutes' | 'hours'
   >(defaultValues.codeExecTimeoutUnit ?? 'seconds')
+  const [uploadBandwidth, setUploadBandwidth] = useState({
+    value: String(defaultValues.codeExecUploadBandwidthValue ?? 1024),
+    unit: defaultValues.codeExecUploadBandwidthUnit ?? 'KiB/s',
+  })
+  const [downloadBandwidth, setDownloadBandwidth] = useState({
+    value: String(defaultValues.codeExecDownloadBandwidthValue ?? 1024),
+    unit: defaultValues.codeExecDownloadBandwidthUnit ?? 'KiB/s',
+  })
+  const bandwidthFields = [
+    {
+      id: 'sandbox-upload-bandwidth',
+      label: t('Sandbox upload bandwidth'),
+      unitLabel: t('Upload bandwidth unit'),
+      draft: uploadBandwidth,
+      onChange: setUploadBandwidth,
+    },
+    {
+      id: 'sandbox-download-bandwidth',
+      label: t('Sandbox download bandwidth'),
+      unitLabel: t('Download bandwidth unit'),
+      draft: downloadBandwidth,
+      onChange: setDownloadBandwidth,
+    },
+  ].map((field) => {
+    const value = Number(field.draft.value)
+    const max = field.draft.unit === 'MiB/s' ? 1024 : 1048576
+    return {
+      ...field,
+      max,
+      invalid: !Number.isInteger(value) || value < 1 || value > max,
+    }
+  })
   const [codeExecGlobalRAMText, setCodeExecGlobalRAMText] = useState<string>(
     String(defaultValues.codeExecGlobalMaxRAMMB ?? 2048)
   )
@@ -1036,9 +1233,7 @@ export function PlaygroundSettingsSection({
     String(defaultValues.codeExecGlobalMaxCPUPercent ?? 80)
   )
   const [downloadsMaxGlobalGBText, setDownloadsMaxGlobalGBText] =
-    useState<string>(
-      String(defaultValues.playgroundDownloadsMaxGlobalGB ?? 20)
-    )
+    useState<string>(String(defaultValues.playgroundDownloadsMaxGlobalGB ?? 20))
   const [downloadsRetentionHoursText, setDownloadsRetentionHoursText] =
     useState<string>(
       String(defaultValues.playgroundDownloadsRetentionHours ?? 72)
@@ -1128,6 +1323,10 @@ export function PlaygroundSettingsSection({
     code_exec_per_container_cpu_percent: codeExecPerCPU,
     code_exec_timeout_value: codeExecTimeoutVal,
     code_exec_timeout_unit: codeExecTimeoutUnit,
+    code_exec_upload_bandwidth_value: Number(uploadBandwidth.value),
+    code_exec_upload_bandwidth_unit: uploadBandwidth.unit,
+    code_exec_download_bandwidth_value: Number(downloadBandwidth.value),
+    code_exec_download_bandwidth_unit: downloadBandwidth.unit,
     code_exec_global_max_ram_mb: codeExecGlobalRAM,
     code_exec_global_max_storage_mb: codeExecGlobalStorage,
     code_exec_global_max_cpu_percent: codeExecGlobalCPU,
@@ -1196,12 +1395,18 @@ export function PlaygroundSettingsSection({
   const modelOptions = useMemo(() => {
     const raw = modelsData?.data ?? []
     return raw
-      .map((entry) => (typeof entry === 'string' ? entry : entry?.id ?? ''))
+      .map((entry) => (typeof entry === 'string' ? entry : (entry?.id ?? '')))
       .filter(Boolean)
       .sort((a, b) => a.localeCompare(b))
   }, [modelsData])
 
   const save = async () => {
+    if (bandwidthFields.some((field) => field.invalid)) {
+      toast.error(
+        t('Bandwidth must be a whole number between 1 KiB/s and 1 GiB/s.')
+      )
+      return
+    }
     if (!promptOptimizerModel.trim()) {
       toast.error(
         t('A prompt optimizer model is required for Studio generations')
@@ -1210,7 +1415,11 @@ export function PlaygroundSettingsSection({
     }
     if (codeExecutionEnabled) {
       if (codeExecPerRAM < 32 || codeExecGlobalRAM < 128) {
-        toast.error(t('RAM limits must be at least 32 MB per container and 128 MB globally'))
+        toast.error(
+          t(
+            'RAM limits must be at least 32 MB per container and 128 MB globally'
+          )
+        )
         return
       }
       if (codeExecPerRAM > codeExecGlobalRAM) {
@@ -1218,14 +1427,24 @@ export function PlaygroundSettingsSection({
         return
       }
       if (codeExecPerStorage < 16 || codeExecGlobalStorage < 128) {
-        toast.error(t('Storage limits must be at least 16 MB per container and 128 MB globally'))
+        toast.error(
+          t(
+            'Storage limits must be at least 16 MB per container and 128 MB globally'
+          )
+        )
         return
       }
       if (codeExecPerStorage > codeExecGlobalStorage) {
-        toast.error(t('Storage Limit per Container cannot exceed Global Max Storage'))
+        toast.error(
+          t('Storage Limit per Container cannot exceed Global Max Storage')
+        )
         return
       }
-      if (codeExecPerCPU < 5 || codeExecGlobalCPU < 10 || codeExecGlobalCPU > 6400) {
+      if (
+        codeExecPerCPU < 5 ||
+        codeExecGlobalCPU < 10 ||
+        codeExecGlobalCPU > 6400
+      ) {
         toast.error(t('CPU limits must be between 5% and 6400%'))
         return
       }
@@ -1278,6 +1497,14 @@ export function PlaygroundSettingsSection({
         'playground_setting.code_exec_timeout_value':
           String(codeExecTimeoutVal),
         'playground_setting.code_exec_timeout_unit': codeExecTimeoutUnit,
+        'playground_setting.code_exec_upload_bandwidth_value':
+          uploadBandwidth.value,
+        'playground_setting.code_exec_upload_bandwidth_unit':
+          uploadBandwidth.unit,
+        'playground_setting.code_exec_download_bandwidth_value':
+          downloadBandwidth.value,
+        'playground_setting.code_exec_download_bandwidth_unit':
+          downloadBandwidth.unit,
         'playground_setting.code_exec_global_max_ram_mb':
           String(codeExecGlobalRAM),
         'playground_setting.code_exec_global_max_storage_mb': String(
@@ -1536,7 +1763,7 @@ export function PlaygroundSettingsSection({
                         value={downloadsMaxGlobalGBText}
                         onChange={(e) =>
                           setDownloadsMaxGlobalGBText(
-                            e.target.value.replace(/[^0-9]/g, '')
+                            e.target.value.replaceAll(/[^0-9]/g, '')
                           )
                         }
                       />
@@ -1556,7 +1783,7 @@ export function PlaygroundSettingsSection({
                         value={downloadsRetentionHoursText}
                         onChange={(e) =>
                           setDownloadsRetentionHoursText(
-                            e.target.value.replace(/[^0-9]/g, '')
+                            e.target.value.replaceAll(/[^0-9]/g, '')
                           )
                         }
                       />
@@ -1737,17 +1964,7 @@ export function PlaygroundSettingsSection({
                             {t('Discord Bot and Discord Login Required')}
                           </div>
                           <p className='text-xs leading-relaxed opacity-90'>
-                            {!discordBotReady && !discordOAuthReady
-                              ? t(
-                                  'Enable both Discord Bot (with a valid Bot Token) and Discord OAuth Login in System Settings before configuring conditional Studio models.'
-                                )
-                              : !discordBotReady
-                                ? t(
-                                    'Discord Bot is currently disabled or missing a Bot Token. Enable Discord Bot in Operations → Discord Bot to unlock this feature.'
-                                  )
-                                : t(
-                                    'Discord OAuth Login is currently disabled. Enable Discord Login in Auth → OAuth to unlock this feature.'
-                                  )}
+                            {discordGatePrerequisiteMessage}
                           </p>
                         </div>
                       </div>
@@ -1987,7 +2204,7 @@ export function PlaygroundSettingsSection({
                               value={codeExecPerRAMText}
                               onChange={(e) =>
                                 setCodeExecPerRAMText(
-                                  e.target.value.replace(/[^0-9]/g, '')
+                                  e.target.value.replaceAll(/[^0-9]/g, '')
                                 )
                               }
                               aria-invalid={sandboxLimitErrors.ram}
@@ -2008,7 +2225,7 @@ export function PlaygroundSettingsSection({
                               value={codeExecPerStorageText}
                               onChange={(e) =>
                                 setCodeExecPerStorageText(
-                                  e.target.value.replace(/[^0-9]/g, '')
+                                  e.target.value.replaceAll(/[^0-9]/g, '')
                                 )
                               }
                               aria-invalid={sandboxLimitErrors.storage}
@@ -2029,7 +2246,7 @@ export function PlaygroundSettingsSection({
                               value={codeExecPerCPUText}
                               onChange={(e) =>
                                 setCodeExecPerCPUText(
-                                  e.target.value.replace(/[^0-9]/g, '')
+                                  e.target.value.replaceAll(/[^0-9]/g, '')
                                 )
                               }
                               aria-invalid={sandboxLimitErrors.cpu}
@@ -2051,7 +2268,7 @@ export function PlaygroundSettingsSection({
                                 value={codeExecTimeoutValText}
                                 onChange={(e) =>
                                   setCodeExecTimeoutValText(
-                                    e.target.value.replace(/[^0-9]/g, '')
+                                    e.target.value.replaceAll(/[^0-9]/g, '')
                                   )
                                 }
                                 className='flex-1'
@@ -2085,6 +2302,68 @@ export function PlaygroundSettingsSection({
                               </Select>
                             </div>
                           </div>
+                          {bandwidthFields.map((field) => (
+                            <div key={field.id} className='min-w-0 space-y-1.5'>
+                              <Label htmlFor={field.id}>{field.label}</Label>
+                              <div className='flex items-center gap-2'>
+                                <Input
+                                  id={field.id}
+                                  type='number'
+                                  min={1}
+                                  max={field.max}
+                                  step={1}
+                                  value={field.draft.value}
+                                  aria-invalid={field.invalid}
+                                  aria-describedby={`${field.id}-help`}
+                                  onChange={(e) =>
+                                    field.onChange({
+                                      ...field.draft,
+                                      value: e.target.value,
+                                    })
+                                  }
+                                />
+                                <Select
+                                  value={field.draft.unit}
+                                  items={[
+                                    { value: 'KiB/s', label: 'KiB/s' },
+                                    { value: 'MiB/s', label: 'MiB/s' },
+                                  ]}
+                                  onValueChange={(unit) => {
+                                    if (unit === 'KiB/s' || unit === 'MiB/s') {
+                                      field.onChange({ ...field.draft, unit })
+                                    }
+                                  }}
+                                >
+                                  <SelectTrigger
+                                    aria-label={field.unitLabel}
+                                    className='w-28 shrink-0'
+                                  >
+                                    <SelectValue />
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    <SelectItem value='KiB/s'>KiB/s</SelectItem>
+                                    <SelectItem value='MiB/s'>MiB/s</SelectItem>
+                                  </SelectContent>
+                                </Select>
+                              </div>
+                              <p
+                                id={`${field.id}-help`}
+                                className={
+                                  field.invalid
+                                    ? 'text-destructive text-xs'
+                                    : 'text-muted-foreground text-xs'
+                                }
+                              >
+                                {field.invalid
+                                  ? t(
+                                      'Bandwidth must be a whole number between 1 KiB/s and 1 GiB/s.'
+                                    )
+                                  : t(
+                                      'Per execution, shared by all sandbox connections. Upload sends data; download receives data. Maximum burst: 32 KiB.'
+                                    )}
+                              </p>
+                            </div>
+                          ))}
                         </div>
                       </div>
 
@@ -2103,7 +2382,7 @@ export function PlaygroundSettingsSection({
                               value={codeExecGlobalRAMText}
                               onChange={(e) =>
                                 setCodeExecGlobalRAMText(
-                                  e.target.value.replace(/[^0-9]/g, '')
+                                  e.target.value.replaceAll(/[^0-9]/g, '')
                                 )
                               }
                               aria-invalid={sandboxLimitErrors.ram}
@@ -2119,7 +2398,7 @@ export function PlaygroundSettingsSection({
                               value={codeExecGlobalStorageText}
                               onChange={(e) =>
                                 setCodeExecGlobalStorageText(
-                                  e.target.value.replace(/[^0-9]/g, '')
+                                  e.target.value.replaceAll(/[^0-9]/g, '')
                                 )
                               }
                               aria-invalid={sandboxLimitErrors.storage}
@@ -2135,7 +2414,7 @@ export function PlaygroundSettingsSection({
                               value={codeExecGlobalCPUText}
                               onChange={(e) =>
                                 setCodeExecGlobalCPUText(
-                                  e.target.value.replace(/[^0-9]/g, '')
+                                  e.target.value.replaceAll(/[^0-9]/g, '')
                                 )
                               }
                               aria-invalid={sandboxLimitErrors.cpu}

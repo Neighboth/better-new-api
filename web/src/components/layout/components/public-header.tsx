@@ -20,10 +20,10 @@ import { Link, useNavigate, useRouterState } from '@tanstack/react-router'
 import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Dialog } from '@/components/dialog'
 import { ConfigDrawer } from '@/components/config-drawer'
-import { LanguageSwitcher } from '@/components/language-switcher'
 import { CurrencySwitcher } from '@/components/currency-switcher'
+import { Dialog } from '@/components/dialog'
+import { LanguageSwitcher } from '@/components/language-switcher'
 import { NotificationPopover } from '@/components/notification-popover'
 import { ProfileDropdown } from '@/components/profile-dropdown'
 import { ThemeSwitch } from '@/components/theme-switch'
@@ -220,8 +220,8 @@ export function PublicHeader(props: PublicHeaderProps) {
             className={cn(
               'flex items-center justify-between gap-2 transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)]',
               scrolled
-                ? 'bg-background/60 ring-border/50 h-12 rounded-2xl pr-2 pl-3.5 shadow-[0_2px_16px_-6px_rgba(0,0,0,0.08),0_0_0_0.5px_rgba(0,0,0,0.02)] ring-[0.5px] backdrop-blur-2xl dark:shadow-[0_2px_16px_-6px_rgba(0,0,0,0.4)]'
-                : 'h-16 px-2'
+                ? 'bg-background/60 ring-border/50 h-[var(--app-header-height,3rem)] rounded-2xl pr-2 pl-3.5 shadow-[0_2px_16px_-6px_rgba(0,0,0,0.08),0_0_0_0.5px_rgba(0,0,0,0.02)] ring-[0.5px] backdrop-blur-2xl dark:shadow-[0_2px_16px_-6px_rgba(0,0,0,0.4)]'
+                : 'h-[var(--app-header-height,3rem)] px-2 sm:h-16'
             )}
           >
             {/* Logo */}
@@ -231,13 +231,20 @@ export function PublicHeader(props: PublicHeaderProps) {
             >
               <div
                 className='flex shrink-0 items-center justify-center transition-all duration-300 group-hover:scale-105'
-                style={{ height: `${headerLogoHeight}px`, minWidth: `${headerLogoHeight}px` }}
+                style={{
+                  height: `${headerLogoHeight}px`,
+                  minWidth: `${headerLogoHeight}px`,
+                }}
               >
                 {logoContent}
               </div>
               {!hideHeaderSiteName && (
                 <span className='max-w-[120px] truncate text-sm font-semibold tracking-tight whitespace-nowrap sm:max-w-[160px]'>
-                  {loading ? <Skeleton className='h-4 w-16' /> : displaySiteName}
+                  {loading ? (
+                    <Skeleton className='h-4 w-16' />
+                  ) : (
+                    displaySiteName
+                  )}
                 </span>
               )}
             </Link>

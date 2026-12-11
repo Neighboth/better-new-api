@@ -1,0 +1,119 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { getSiteModels } from '@/features/channels/api'
+import { api } from '@/lib/api'
+
+import { SettingsPageProvider } from '../../components/settings-page-context'
+import { RelayFallbackSection } from '../relay-fallback-section'
+
+vi.mock('@/features/channels/api', () => ({ getSiteModels: vi.fn() }))
+vi.mock('@/lib/api', () => ({ api: { get: vi.fn(), put: vi.fn() } }))
+
+const clients: QueryClient[] = []
+
+function renderFallback(chatModels = '') {
+  const client = new QueryClient({
+    defaultOptions: {
+      queries: { retry: false },
+      mutations: { retry: false },
+    },
+  })
+  clients.push(client)
+  const actions = document.createElement('div')
+  document.body.append(actions)
+  render(
+    <QueryClientProvider client={client}>
+      <SettingsPageProvider actionsContainer={actions}>
+        <RelayFallbackSection
+          defaultValues={{
+            enable_fallback: true,
+            fallback_models: '',
+            fallback_chat_models: chatModels,
+            fallback_image_models: '',
+            fallback_tts_models: '',
+            fallback_stt_models: '',
+            fallback_video_models: '',
+            fallback_system_prompt: '',
+          }}
+        />
+      </SettingsPageProvider>
+    </QueryClientProvider>
+  )
+}
+
+function mockModels() {
+  vi.mocked(getSiteModels).mockResolvedValue({
+    success: true,
+    data: [
+      { id: 'site-alpha', display_name: 'Alpha Model' },
+      { id: 'site-beta', display_name: '' },
+    ],
+  })
+  vi.mocked(api.put).mockResolvedValue({ data: { success: true } })
+}
+
+afterEach(() => {
+  cleanup()
+  for (const client of clients.splice(0)) client.clear()
+  document.body.replaceChildren()
+  vi.resetAllMocks()
+})
+
+describe('Relay fallback model selectors', () => {
+  it('shows site display names and saves selected model IDs in priority order', async () => {
+    mockModels()
+    renderFallback('site-beta')
+    const user = userEvent.setup()
+    const input = screen.getByRole('combobox', { name: 'Chat Fallback Models' })
+
+    await user.click(input)
+    await user.click(await screen.findByRole('option', { name: 'Alpha Model' }))
+    await user.keyboard('{Escape}')
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+
+    await waitFor(() =>
+      expect(api.put).toHaveBeenCalledWith('/api/option/', {
+        key: 'relay_fallback_setting.fallback_chat_models',
+        value: 'site-beta,site-alpha',
+      })
+    )
+    expect(getSiteModels).toHaveBeenCalledOnce()
+  })
+
+  it('keeps retired IDs visible and accepts a custom ID when the site catalogue is empty', async () => {
+    vi.mocked(getSiteModels).mockResolvedValue({ success: true, data: [] })
+    renderFallback('retired-model')
+    expect(screen.getByText('retired-model')).toBeVisible()
+
+    const user = userEvent.setup()
+    const input = screen.getByRole('combobox', {
+      name: 'Image Fallback Models',
+    })
+    await user.click(input)
+    await user.type(input, 'custom-image,')
+    await user.keyboard('{Escape}')
+
+    expect(screen.getByText('custom-image')).toBeVisible()
+    expect(
+      screen.getByRole('combobox', { name: 'Video Fallback Models' })
+    ).toBeEnabled()
+  })
+
+  it('shows a catalogue error while retaining configured IDs', async () => {
+    vi.mocked(getSiteModels).mockRejectedValue(new Error('offline'))
+    renderFallback('retired-model')
+    const user = userEvent.setup()
+
+    await user.click(
+      screen.getByRole('combobox', {
+        name: 'STT (Audio Transcription) Fallback Models',
+      })
+    )
+
+    expect(await screen.findByText('Failed to load models')).toBeVisible()
+    expect(screen.getByText('retired-model')).toBeVisible()
+  })
+})

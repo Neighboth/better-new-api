@@ -18,6 +18,10 @@ import (
 // size.
 const localRelayMaxBody = 16 << 20
 
+// Discord's default upload limit is 25 MiB. Keep a little headroom so the bot
+// never buffers an attachment that Discord will reject.
+const localRelayMaxMediaBody = 24 << 20
+
 // postToLocalRelay posts a JSON payload to this instance's own relay so the bot
 // reuses channel routing, quota accounting and request logging instead of
 // bypassing the gateway.
@@ -32,6 +36,38 @@ func postToLocalRelay(path string, payload any, out any) error {
 // getFromLocalRelay reads a JSON document from this instance's own relay.
 func getFromLocalRelay(path string, out any) error {
 	return doLocalRelay(http.MethodGet, path, nil, out)
+}
+
+func getMediaFromLocalRelay(path string) ([]byte, string, error) {
+	req, err := http.NewRequest(http.MethodGet, localRelayURL(path), nil)
+	if err != nil {
+		return nil, "", err
+	}
+	if token := localRelayToken(); token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+
+	resp, err := (&http.Client{Timeout: 120 * time.Second}).Do(req)
+	if err != nil {
+		return nil, "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		if readErr != nil {
+			return nil, "", readErr
+		}
+		return nil, "", fmt.Errorf("relay returned HTTP %d: %s", resp.StatusCode, truncateText(string(raw), 300))
+	}
+
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, localRelayMaxMediaBody+1))
+	if err != nil {
+		return nil, "", err
+	}
+	if len(raw) > localRelayMaxMediaBody {
+		return nil, "", fmt.Errorf("video exceeds the Discord upload limit")
+	}
+	return raw, resp.Header.Get("Content-Type"), nil
 }
 
 func doLocalRelay(method, path string, body io.Reader, out any) error {
@@ -56,7 +92,7 @@ func doLocalRelay(method, path string, body io.Reader, out any) error {
 	if err != nil {
 		return err
 	}
-	if resp.StatusCode != http.StatusOK {
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		return fmt.Errorf("relay returned HTTP %d: %s", resp.StatusCode, truncateText(string(raw), 300))
 	}
 	if out == nil {

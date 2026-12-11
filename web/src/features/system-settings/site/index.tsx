@@ -26,6 +26,7 @@ import {
 
 const defaultSiteSettings: SiteSettings = {
   Notice: '',
+  NoticeTranslations: '{}',
   SystemName: 'New API',
   Logo: '',
   LogoDark: '',

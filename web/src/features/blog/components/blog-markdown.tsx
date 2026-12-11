@@ -22,10 +22,13 @@ import { RichContent } from '@/components/rich-content'
 import { VideoJsPlayer } from '@/features/studio/components/video-js-player'
 import { cn } from '@/lib/utils'
 
+import { BlogInteractiveExample } from './blog-interactive-example'
+
 type ParsedContentBlock =
   | { type: 'markdown'; content: string }
   | { type: 'youtube'; videoId: string }
   | { type: 'video'; src: string }
+  | { type: 'interactive'; content: string }
 
 type ContentBlock = ParsedContentBlock & { key: string }
 
@@ -164,7 +167,40 @@ function parseBlogMarkdownBlocks(markdown: string): ContentBlock[] {
     mdBuffer = []
   }
 
-  for (const line of lines) {
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index]
+    if (!inFence) {
+      const opening = line.match(/^ {0,3}(`{3,}|~{3,})interactive-html\s*$/i)
+      if (opening) {
+        const marker = opening[1]
+        let end = index + 1
+        while (end < lines.length) {
+          const closing = lines[end].match(/^ {0,3}(`{3,}|~{3,})\s*$/)
+          if (
+            closing &&
+            closing[1][0] === marker[0] &&
+            closing[1].length >= marker.length
+          ) {
+            break
+          }
+          end += 1
+        }
+        const html = lines.slice(index + 1, end).join('\n')
+        if (
+          end < lines.length &&
+          new TextEncoder().encode(html).byteLength <= 256 * 1024
+        ) {
+          flushMarkdown()
+          blocks.push({
+            type: 'interactive',
+            content: html,
+            key: `interactive-${blocks.length}`,
+          })
+          index = end
+          continue
+        }
+      }
+    }
     const fenceMatch = line.match(/^\s*(```+|~~~+)/)
     if (fenceMatch) {
       const marker = fenceMatch[1][0]
@@ -219,6 +255,14 @@ export function BlogMarkdown({ content, className }: BlogMarkdownProps) {
   return (
     <div className={cn('space-y-4', className)}>
       {blocks.map((block) => {
+        if (block.type === 'interactive') {
+          return (
+            <BlogInteractiveExample
+              key={`${block.key}:${block.content}`}
+              html={block.content}
+            />
+          )
+        }
         if (block.type === 'youtube') {
           return (
             <div

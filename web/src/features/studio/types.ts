@@ -22,6 +22,9 @@ export type StudioItemStatus = 'pending' | 'ready' | 'error'
 
 /** Generation details shown in the Previous Generations details view. */
 export type StudioItemDetails = {
+  sourceMedia?: { url: string; type: 'image' | 'video' | 'audio'; name: string }
+  audioEnabled?: boolean
+  optimizerModel?: string
   /** Optimized prompt negative prompt handed to the engine, if any. */
   negativePrompt?: string
   /** Start frame used for the (only) shot, as URL or data URI. */
@@ -46,6 +49,8 @@ export type StudioItem = {
   prompt: string
   createdAt: number
   status: StudioItemStatus
+  /** Acknowledged work and its result are owned by the server, not this tab. */
+  serverManaged?: boolean
   /** Image or video source. Local #/uploads paths play as-is; remote URLs are
    * proxied through /api/media/cache for playback. Empty when the video lives
    * in this browser's IndexedDB (localOnly). */
@@ -62,6 +67,12 @@ export type StudioItem = {
   /** Generation details for the details view (start/end frames, references,
    * negative prompt, engine, seed). */
   details?: StudioItemDetails
+  /** Original submitted inputs, separate from the optimizer's derived details. */
+  inputs?: {
+    prompt: string
+    settings: StudioItem['settings']
+    details?: StudioItemDetails
+  }
   /** True when the bytes live in this browser's IndexedDB (server storage full). */
   localOnly?: boolean
 }

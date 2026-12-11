@@ -1346,8 +1346,6 @@ export function ProxyPool() {
                                       channel.vpngate_target_slots || 24
                                     const psCount =
                                       channel.psiphon_tunnel_count ?? 0
-                                    const psTarget =
-                                      channel.psiphon_target_tunnels || 24
                                     const psConnected =
                                       channel.psiphon_status === 'connected'
                                     const psError =
@@ -1385,12 +1383,12 @@ export function ProxyPool() {
                                         className={cn(psBadgeClass)}
                                         title={
                                           channel.psiphon_error ||
-                                          `Psiphon ${psCount}/${psTarget} · VPNGate ${vgActive}/${vgTarget} · ${psShortLabel}`
+                                          `Psiphon ${psCount} · VPNGate ${vgActive}/${vgTarget} · ${psShortLabel}`
                                         }
                                       >
                                         <Shield className='mr-1 h-3 w-3 shrink-0' />
-                                        Psiphon {psCount}/{psTarget} · VPNGate{' '}
-                                        {vgActive}/{vgTarget}
+                                        Psiphon {psCount} · VPNGate {vgActive}/
+                                        {vgTarget}
                                       </Badge>
                                     )
                                   })()
@@ -2742,8 +2740,7 @@ export function ProxyPool() {
                               {psiphonStatusLabel}
                             </Badge>
                             <Badge variant='secondary' className='text-[10px]'>
-                              {channelDetailData.psiphon.tunnel_count ?? 0} /{' '}
-                              {channelDetailData.psiphon.target_tunnels ?? 24}{' '}
+                              {channelDetailData.psiphon.tunnel_count ?? 0}{' '}
                               {t('tunnels')}
                             </Badge>
                           </div>

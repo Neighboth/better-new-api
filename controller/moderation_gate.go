@@ -7,25 +7,37 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// moderationGate lets upstream inference and moderation run concurrently, but
-// never commits response bytes or headers before the classifier allows them.
+// moderationGate lets upstream inference and moderation run concurrently. For
+// non-streaming requests it withholds output until the classifier allows it;
+// streaming requests are cut off if a later verdict flags the prompt.
 type moderationGate struct {
 	gin.ResponseWriter
-	ctx     context.Context
-	cancel  context.CancelFunc
-	done    chan struct{}
-	verdict moderationVerdict
-	mu      sync.Mutex
-	status  int
+	ctx               context.Context
+	cancel            context.CancelFunc
+	done              chan struct{}
+	verdict           moderationVerdict
+	mu                sync.Mutex
+	status            int
+	streaming         bool
+	responseCommitted bool
 }
 
-func newModerationGate(writer gin.ResponseWriter, ctx context.Context, cancel context.CancelFunc) *moderationGate {
-	return &moderationGate{ResponseWriter: writer, ctx: ctx, cancel: cancel, done: make(chan struct{}), status: writer.Status()}
+func newModerationGate(writer gin.ResponseWriter, ctx context.Context, cancel context.CancelFunc, streaming bool) *moderationGate {
+	return &moderationGate{
+		ResponseWriter: writer,
+		ctx:            ctx,
+		cancel:         cancel,
+		done:           make(chan struct{}),
+		status:         writer.Status(),
+		streaming:      streaming,
+	}
 }
 
 func (w *moderationGate) resolve(verdict moderationVerdict) {
+	w.mu.Lock()
 	w.verdict = verdict
 	close(w.done)
+	w.mu.Unlock()
 	if verdict.Flagged {
 		w.cancel()
 	}
@@ -64,24 +76,46 @@ func (w *moderationGate) Status() int {
 	return w.status
 }
 
+func (w *moderationGate) responseStarted() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.responseCommitted
+}
+
 func (w *moderationGate) WriteHeaderNow() {
-	if w.wait() != nil {
+	if !w.streaming && w.wait() != nil {
 		return
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.verdict.Flagged || w.ctx.Err() != nil {
+		return
+	}
 	w.ResponseWriter.WriteHeader(w.status)
 	w.ResponseWriter.WriteHeaderNow()
+	w.responseCommitted = true
 }
 
 func (w *moderationGate) Write(data []byte) (int, error) {
-	if err := w.wait(); err != nil {
-		return 0, err
+	if !w.streaming {
+		if err := w.wait(); err != nil {
+			return 0, err
+		}
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.verdict.Flagged {
+		return 0, context.Canceled
+	}
+	if err := w.ctx.Err(); err != nil {
+		return 0, err
+	}
 	w.ResponseWriter.WriteHeader(w.status)
-	return w.ResponseWriter.Write(data)
+	n, err := w.ResponseWriter.Write(data)
+	if n > 0 || err == nil {
+		w.responseCommitted = true
+	}
+	return n, err
 }
 
 func (w *moderationGate) WriteString(data string) (int, error) {
@@ -89,11 +123,15 @@ func (w *moderationGate) WriteString(data string) (int, error) {
 }
 
 func (w *moderationGate) Flush() {
-	if w.wait() != nil {
+	if !w.streaming && w.wait() != nil {
 		return
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.verdict.Flagged || w.ctx.Err() != nil {
+		return
+	}
 	w.ResponseWriter.WriteHeader(w.status)
 	w.ResponseWriter.Flush()
+	w.responseCommitted = true
 }

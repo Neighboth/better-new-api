@@ -35,7 +35,7 @@ import {
 } from '@/components/ui/form'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
-import { getAllModels } from '@/features/channels/api'
+import { getSiteModels } from '@/features/channels/api'
 import { api } from '@/lib/api'
 
 import {
@@ -71,8 +71,8 @@ export function SensitiveWordsSection({
   const { t } = useTranslation()
   const updateOption = useUpdateOption()
   const models = useQuery({
-    queryKey: ['all-models-moderation'],
-    queryFn: getAllModels,
+    queryKey: ['site-models', 'moderation'],
+    queryFn: getSiteModels,
     staleTime: 60_000,
   })
   const groups = useQuery({
@@ -88,6 +88,9 @@ export function SensitiveWordsSection({
       typeof model.display_name === 'string' ? model.display_name.trim() : ''
     return { value: model.id, label: displayName || model.id }
   })
+  let modelEmptyText = t('No matching items')
+  if (models.isPending) modelEmptyText = t('Loading...')
+  if (models.isError) modelEmptyText = t('Failed to load models')
   const form = useForm<SensitiveFormValues>({
     resolver: zodResolver(sensitiveSchema),
     defaultValues,
@@ -179,7 +182,7 @@ export function SensitiveWordsSection({
                   <FormLabel>{t('Model-based moderation')}</FormLabel>
                   <FormDescription>
                     {t(
-                      'Checks prompts while the upstream model runs. Flagged requests are stopped immediately; output is withheld until moderation finishes.'
+                      'Checks prompts alongside generation. Flagged requests are stopped. Streaming output may arrive before the verdict and cannot be recalled; non-streaming output waits for the verdict.'
                     )}
                   </FormDescription>
                 </SettingsSwitchContent>
@@ -199,11 +202,13 @@ export function SensitiveWordsSection({
                 control={form.control}
                 name='ModerationModels'
                 render={({ field }) => (
-                  <FormItem>
+                  <FormItem data-settings-form-span='full'>
                     <FormLabel>{t('Moderation models')}</FormLabel>
                     <FormControl>
                       <MultiSelect
-                        className='min-h-14 py-2'
+                        className='min-h-10 py-1.5'
+                        aria-label={t('Moderation models')}
+                        emptyText={modelEmptyText}
                         options={modelOptions}
                         selected={parseSettingList(field.value)}
                         onChange={(values) => field.onChange(values.join('\n'))}
@@ -214,7 +219,7 @@ export function SensitiveWordsSection({
                     </FormControl>
                     <FormDescription>
                       {t(
-                        'Models are tried in order while upstream generation runs. Flagged output is stopped and withheld; on errors the next model is used.'
+                        'Choose site models in priority order. On errors, the next model is tried; flagged prompts stop the request.'
                       )}
                     </FormDescription>
                     <FormMessage />
@@ -237,7 +242,17 @@ export function SensitiveWordsSection({
                       </FormLabel>
                       <FormControl>
                         <MultiSelect
-                          className='min-h-14 py-2'
+                          className='min-h-10 py-1.5'
+                          aria-label={
+                            name === 'ModerationExemptModels'
+                              ? t('Exempt models')
+                              : t('Exempt user groups')
+                          }
+                          emptyText={
+                            name === 'ModerationExemptModels'
+                              ? modelEmptyText
+                              : undefined
+                          }
                           options={
                             name === 'ModerationExemptModels'
                               ? modelOptions
@@ -252,6 +267,15 @@ export function SensitiveWordsSection({
                           }
                         />
                       </FormControl>
+                      <FormDescription>
+                        {name === 'ModerationExemptModels'
+                          ? t(
+                              'Requests for these models skip keyword filtering and model-based moderation.'
+                            )
+                          : t(
+                              'Requests from these user groups skip keyword filtering and model-based moderation.'
+                            )}
+                      </FormDescription>
                       <FormMessage />
                     </FormItem>
                   )}
@@ -265,7 +289,8 @@ export function SensitiveWordsSection({
                     <FormLabel>{t('Exempt users')}</FormLabel>
                     <FormControl>
                       <SettingsUserSelect
-                        className='min-h-14 py-2'
+                        className='min-h-10 py-1.5'
+                        aria-label={t('Exempt users')}
                         selected={parseSettingList(field.value)
                           .map(Number)
                           .filter((id) => Number.isSafeInteger(id) && id > 0)}

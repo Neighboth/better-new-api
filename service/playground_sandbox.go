@@ -217,6 +217,8 @@ func sandboxSafeHTTPFetch(ctx context.Context, method, rawURL string, headers ma
 	if os.Getenv("PLAYGROUND_ISOLATED_WORKER") == "1" {
 		return sandboxBrokerHTTPFetch(method, rawURL, headers, body)
 	}
+	ctx, cancel := context.WithTimeout(ctx, sandboxHTTPTimeout)
+	defer cancel()
 	parsed, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Hostname() == "" {
 		return 0, nil, nil, errors.New("only public http:// and https:// URLs are permitted in sandbox")
@@ -245,9 +247,14 @@ func sandboxSafeHTTPFetch(ctx context.Context, method, rawURL string, headers ma
 					return nil, fmt.Errorf("blocked connection to private/local IP %s", ipAddr.IP.String())
 				}
 			}
-			return dialer.DialContext(dCtx, network, net.JoinHostPort(ips[0].IP.String(), p))
+			conn, err := dialer.DialContext(dCtx, network, net.JoinHostPort(ips[0].IP.String(), p))
+			if err != nil {
+				return nil, err
+			}
+			return limitSandboxConn(ctx, conn), nil
 		},
 	}
+	defer transport.CloseIdleConnections()
 	client := &http.Client{
 		Transport: transport,
 		Timeout:   sandboxHTTPTimeout,

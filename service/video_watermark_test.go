@@ -1,6 +1,8 @@
 package service
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
@@ -49,4 +51,57 @@ func TestShouldApplyVideoWatermarkModelExemption(t *testing.T) {
 
 	st.WatermarkEnabled = false
 	assert.False(t, ShouldApplyVideoWatermark(0, "kling-2.1"))
+}
+
+func TestCleanupUnusedVideoWatermarkAssetsRemovesReplacedAssets(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{
+		"logo_old.png",
+		"logo_new.png",
+		VideoWatermarkLogoFile,
+		VideoWatermarkTextFile,
+		VideoWatermarkCombinedFile,
+		"unrelated.txt",
+	} {
+		require.NoError(t, os.WriteFile(filepath.Join(root, name), []byte("asset"), 0o600))
+	}
+
+	previous := operation_setting.VideoWatermarkConfig{
+		LogoURL:    "/uploads/videos/watermark/logo_old.png",
+		Text:       "Old label",
+		LayoutMode: "combined",
+	}
+	next := operation_setting.VideoWatermarkConfig{
+		LogoURL:    "/uploads/videos/watermark/logo_new.png",
+		Text:       "New label",
+		LayoutMode: "independent",
+	}
+
+	require.NoError(t, cleanupUnusedVideoWatermarkAssetsAt(root, previous, next))
+	for _, name := range []string{
+		"logo_old.png",
+		VideoWatermarkLogoFile,
+		VideoWatermarkTextFile,
+		VideoWatermarkCombinedFile,
+	} {
+		_, err := os.Stat(filepath.Join(root, name))
+		assert.True(t, os.IsNotExist(err), "%s should be removed", name)
+	}
+	for _, name := range []string{"logo_new.png", "unrelated.txt"} {
+		_, err := os.Stat(filepath.Join(root, name))
+		assert.NoError(t, err, "%s should be preserved", name)
+	}
+}
+
+func TestCleanupUnusedVideoWatermarkAssetsRejectsLogoPathTraversal(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "keep.png"), []byte("keep"), 0o600))
+	previous := operation_setting.VideoWatermarkConfig{
+		LogoURL: "/uploads/videos/watermark/../keep.png",
+	}
+	next := operation_setting.VideoWatermarkConfig{}
+
+	require.NoError(t, cleanupUnusedVideoWatermarkAssetsAt(root, previous, next))
+	_, err := os.Stat(filepath.Join(root, "keep.png"))
+	assert.NoError(t, err)
 }

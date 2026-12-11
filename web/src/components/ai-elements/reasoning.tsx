@@ -20,6 +20,7 @@ For commercial licensing, please contact support@quantumnous.com
 
 import { BrainIcon, ChevronDownIcon } from 'lucide-react'
 import {
+  type ReactNode,
   type ComponentProps,
   createContext,
   memo,
@@ -187,7 +188,7 @@ export const ReasoningTrigger = memo(
 export type ReasoningContentProps = ComponentProps<
   typeof CollapsibleContent
 > & {
-  children: string
+  children: ReactNode
 }
 
 function sanitizeReasoningMarkdown(raw: string): string {
@@ -205,7 +206,18 @@ function sanitizeReasoningMarkdown(raw: string): string {
 export const ReasoningContent = memo(
   ({ className, children, ...props }: ReasoningContentProps) => {
     const { isStreaming } = useReasoning()
-    const safeMarkdown = sanitizeReasoningMarkdown(children)
+    const content =
+      typeof children === 'string' ? (
+        <Response
+          className='grid max-w-full min-w-0 gap-1.5 [overflow-wrap:anywhere] break-words [&_code]:break-all [&_code]:whitespace-pre-wrap [&_li]:my-0.5 [&_ol]:my-1.5 [&_p]:my-1.5 [&_p]:leading-5 [&_pre]:max-w-full [&_pre]:overflow-x-auto [&_pre]:break-words [&_pre]:whitespace-pre-wrap [&_ul]:my-1.5'
+          final={!isStreaming}
+          parserId='new-api-reasoning'
+        >
+          {sanitizeReasoningMarkdown(children)}
+        </Response>
+      ) : (
+        children
+      )
 
     return (
       <CollapsibleContent
@@ -216,14 +228,8 @@ export const ReasoningContent = memo(
         )}
         {...props}
       >
-        <div className='min-w-0 max-w-full overflow-x-hidden transition-[opacity,transform] duration-200 ease-out group-data-[closed]/reasoning-content:-translate-y-1 group-data-[closed]/reasoning-content:opacity-0 group-data-[open]/reasoning-content:translate-y-0 group-data-[open]/reasoning-content:opacity-100 motion-reduce:transition-none'>
-          <Response
-            className='grid min-w-0 max-w-full gap-1.5 break-words [overflow-wrap:anywhere] [&_code]:break-all [&_code]:whitespace-pre-wrap [&_li]:my-0.5 [&_ol]:my-1.5 [&_p]:my-1.5 [&_p]:leading-5 [&_pre]:max-w-full [&_pre]:overflow-x-auto [&_pre]:break-words [&_pre]:whitespace-pre-wrap [&_ul]:my-1.5'
-            final={!isStreaming}
-            parserId='new-api-reasoning'
-          >
-            {safeMarkdown}
-          </Response>
+        <div className='max-w-full min-w-0 overflow-x-hidden transition-[opacity,transform] duration-200 ease-out group-data-[closed]/reasoning-content:-translate-y-1 group-data-[closed]/reasoning-content:opacity-0 group-data-[open]/reasoning-content:translate-y-0 group-data-[open]/reasoning-content:opacity-100 motion-reduce:transition-none'>
+          {content}
         </div>
       </CollapsibleContent>
     )

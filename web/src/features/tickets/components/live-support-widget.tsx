@@ -793,11 +793,15 @@ export function LiveSupportWidget() {
     liveTicketDetail?.data?.ticket?.id ?? activeLiveTicket?.id
 
   return (
-    <div className='fixed right-4 bottom-4 z-50 max-w-[calc(100vw-2rem)] sm:right-5 sm:bottom-5'>
+    <div className='fixed right-4 bottom-4 z-[65] max-w-[calc(100vw-2rem)] sm:right-5 sm:bottom-5'>
       {open ? (
-        <Card className='border-border/80 bg-card animate-in fade-in zoom-in-95 flex w-[calc(100vw-2rem)] max-w-[390px] flex-col gap-0 overflow-hidden rounded-2xl border py-0 shadow-xl duration-150 sm:w-[390px]'>
+        <Card
+          role='region'
+          aria-label={t('Live Support')}
+          className='border-border/80 bg-card animate-in fade-in zoom-in-95 flex max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-[390px] flex-col gap-0 overflow-hidden rounded-2xl border py-0 shadow-xl duration-150 sm:w-[390px]'
+        >
           {/* Widget Header */}
-          <CardHeader className='bg-card flex flex-row items-center justify-between space-y-0 border-b px-4 py-3.5'>
+          <CardHeader className='bg-card flex shrink-0 flex-row items-center justify-between space-y-0 border-b px-4 py-3.5'>
             <div className='flex items-center gap-2.5'>
               <div className='bg-primary/10 text-primary relative flex h-9 w-9 items-center justify-center rounded-full'>
                 <Headphones className='h-4 w-4' />
@@ -818,6 +822,8 @@ export function LiveSupportWidget() {
                 variant='ghost'
                 size='icon'
                 className='text-muted-foreground hover:text-foreground h-8 w-8 rounded-full'
+                aria-label={t('Close')}
+                title={t('Close')}
                 onClick={() => setOpen(false)}
               >
                 <X className='h-4 w-4' />

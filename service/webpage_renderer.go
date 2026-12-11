@@ -1,0 +1,274 @@
+package service
+
+import (
+	"bufio"
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/QuantumNous/new-api/common"
+)
+
+var ErrWebpageRendererUnavailable = errors.New("isolated webpage renderer unavailable")
+var ErrWebpageRendererBusy = errors.New("webpage renderer is busy")
+
+const (
+	webpageRenderTimeout = 25 * time.Second
+	webpageResourceLimit = 2 << 20
+	webpageNetworkLimit  = 8 << 20
+	webpageRequestLimit  = 64
+)
+
+var webpageRenderSlots = make(chan struct{}, 2)
+
+type RenderedWebpage struct {
+	Title    string `json:"title"`
+	Markdown string `json:"markdown"`
+	Bytes    int    `json:"bytes"`
+}
+
+// The container has no network interface. Every browser resource is fulfilled
+// over this bounded stdio protocol by a credential-free, DNS-pinning HTTP broker.
+type webpageRenderMessage struct {
+	Type     string            `json:"type"`
+	ID       int               `json:"id,omitempty"`
+	URL      string            `json:"url,omitempty"`
+	Status   int               `json:"status,omitempty"`
+	Headers  map[string]string `json:"headers,omitempty"`
+	Body     string            `json:"body,omitempty"`
+	Error    string            `json:"error,omitempty"`
+	Title    string            `json:"title,omitempty"`
+	Markdown string            `json:"markdown,omitempty"`
+}
+
+func WebpageRendererConfigured() bool {
+	return strings.TrimSpace(os.Getenv("WEBPAGE_RENDERER_IMAGE")) != ""
+}
+
+// Rendering never inherits permissive private-network settings or proxy/TLS
+// bypasses intended for trusted provider channels. Admin filters may narrow it.
+func webpageRenderProtection() (*common.SSRFProtection, bool, error) {
+	p, enabled, err := currentFetchProtection()
+	if err != nil {
+		return nil, true, err
+	}
+	policy := common.SSRFProtection{AllowedPorts: []int{80, 443}, ApplyIPFilterForDomain: true}
+	if enabled && p != nil {
+		policy = *p
+		policy.AllowedPorts = nil
+		for _, port := range []int{80, 443} {
+			if len(p.AllowedPorts) == 0 {
+				policy.AllowedPorts = append(policy.AllowedPorts, port)
+				continue
+			}
+			for _, allowed := range p.AllowedPorts {
+				if allowed == port {
+					policy.AllowedPorts = append(policy.AllowedPorts, port)
+					break
+				}
+			}
+		}
+		if len(policy.AllowedPorts) == 0 {
+			policy.AllowedPorts = []int{-1}
+		}
+	}
+	policy.AllowPrivateIp = false
+	policy.ApplyIPFilterForDomain = true
+	return &policy, true, nil
+}
+
+func validateWebpageRenderURL(target string) error {
+	if len(target) > 8192 {
+		return fmt.Errorf("page URL is too long")
+	}
+	u, err := url.Parse(target)
+	if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || strings.Contains(u.Host, "%") {
+		return fmt.Errorf("only public HTTP(S) URLs without credentials are allowed")
+	}
+	port := 80
+	if u.Scheme == "https" {
+		port = 443
+	}
+	if u.Port() != "" {
+		port, err = strconv.Atoi(u.Port())
+		if err != nil {
+			return fmt.Errorf("invalid page port")
+		}
+	}
+	policy, _, err := webpageRenderProtection()
+	if err != nil {
+		return err
+	}
+	return policy.ValidateNetworkTarget(u.Hostname(), port)
+}
+
+func newWebpageRenderHTTPClient() *http.Client {
+	dialer := &protectedFetchDialer{resolver: net.DefaultResolver, dialContext: (&net.Dialer{Timeout: 5 * time.Second}).DialContext, getProtection: webpageRenderProtection}
+	return &http.Client{
+		Transport: &http.Transport{DialContext: dialer.DialContext, TLSHandshakeTimeout: 5 * time.Second, ResponseHeaderTimeout: 5 * time.Second, MaxResponseHeaderBytes: 32 << 10, MaxIdleConns: 8, MaxIdleConnsPerHost: 2, IdleConnTimeout: 30 * time.Second},
+		Timeout:   8 * time.Second,
+		// Chromium follows redirects, so each hop returns through the broker.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+}
+
+type webpageResourceBroker struct {
+	client   *http.Client
+	requests int
+	bytes    int
+}
+
+func (b *webpageResourceBroker) fetch(ctx context.Context, message webpageRenderMessage) webpageRenderMessage {
+	response := webpageRenderMessage{Type: "response", ID: message.ID}
+	b.requests++
+	if b.requests > webpageRequestLimit || b.bytes >= webpageNetworkLimit {
+		response.Error = "page network budget exceeded"
+		return response
+	}
+	if err := validateWebpageRenderURL(message.URL); err != nil {
+		response.Error = "page resource URL is not allowed"
+		return response
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, message.URL, nil)
+	if err != nil {
+		response.Error = "invalid page resource"
+		return response
+	}
+	req.Header.Set("Accept", "text/html,application/xhtml+xml,text/css,application/javascript,application/json,text/plain;q=0.9")
+	req.Header.Set("User-Agent", "NewAPIWebpageRenderer/1.0")
+	res, err := b.client.Do(req)
+	if err != nil {
+		response.Error = "page resource fetch failed"
+		return response
+	}
+	defer res.Body.Close()
+	limit := min(webpageResourceLimit, webpageNetworkLimit-b.bytes)
+	body, err := io.ReadAll(io.LimitReader(res.Body, int64(limit)+1))
+	b.bytes += len(body)
+	if err != nil || len(body) > limit {
+		response.Error = "page resource size limit exceeded"
+		return response
+	}
+	response.Status = res.StatusCode
+	response.Headers = make(map[string]string)
+	// Do not forward Set-Cookie, authentication challenges or arbitrary headers.
+	for _, key := range []string{"Content-Type", "Location", "Content-Security-Policy", "Access-Control-Allow-Origin", "X-Content-Type-Options"} {
+		if value := res.Header.Get(key); value != "" {
+			response.Headers[key] = value
+		}
+	}
+	response.Body = base64.StdEncoding.EncodeToString(body)
+	return response
+}
+
+// serve keeps untrusted worker output bounded and rejects malformed protocol
+// messages. In particular the worker cannot ask for POSTs, headers or credentials.
+func (b *webpageResourceBroker) serve(ctx context.Context, input io.Reader, output io.Writer) (*RenderedWebpage, error) {
+	scanner := bufio.NewScanner(input)
+	scanner.Buffer(make([]byte, 4096), 256<<10)
+	for scanner.Scan() {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		var message webpageRenderMessage
+		if err := common.Unmarshal(scanner.Bytes(), &message); err != nil {
+			return nil, fmt.Errorf("invalid renderer response")
+		}
+		switch message.Type {
+		case "request":
+			if message.ID <= 0 || b.requests >= webpageRequestLimit {
+				return nil, fmt.Errorf("page request limit exceeded")
+			}
+			response := b.fetch(ctx, message)
+			encoded, err := common.Marshal(response)
+			if err != nil {
+				return nil, err
+			}
+			if _, err = output.Write(append(encoded, '\n')); err != nil {
+				return nil, err
+			}
+		case "done":
+			if len(message.Markdown) > 96000 || len(message.Title) > 4096 {
+				return nil, fmt.Errorf("renderer text size limit exceeded")
+			}
+			return &RenderedWebpage{Title: message.Title, Markdown: message.Markdown, Bytes: b.bytes}, nil
+		default:
+			return nil, fmt.Errorf("page could not be rendered within isolation limits")
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, fmt.Errorf("renderer output limit exceeded: %w", err)
+	}
+	return nil, fmt.Errorf("renderer ended without a result")
+}
+
+func RenderWebpage(ctx context.Context, target string) (*RenderedWebpage, error) {
+	image := strings.TrimSpace(os.Getenv("WEBPAGE_RENDERER_IMAGE"))
+	if image == "" {
+		return nil, ErrWebpageRendererUnavailable
+	}
+	profile := strings.TrimSpace(os.Getenv("WEBPAGE_RENDERER_SECCOMP"))
+	if profile == "" {
+		return nil, ErrWebpageRendererUnavailable
+	}
+	if info, err := os.Stat(profile); err != nil || !info.Mode().IsRegular() {
+		return nil, ErrWebpageRendererUnavailable
+	}
+	if err := validateWebpageRenderURL(target); err != nil {
+		return nil, err
+	}
+	docker, err := exec.LookPath("docker")
+	if err != nil {
+		return nil, ErrWebpageRendererUnavailable
+	}
+	select {
+	case webpageRenderSlots <- struct{}{}:
+	default:
+		return nil, ErrWebpageRendererBusy
+	}
+	defer func() { <-webpageRenderSlots }()
+	ctx, cancel := context.WithTimeout(ctx, webpageRenderTimeout)
+	defer cancel()
+	name := "webpage-render-" + common.GetUUID()
+	args := []string{"run", "--rm", "--pull=never", "--name", name, "-i", "--network=none", "--read-only", "--memory=512m", "--memory-swap=512m", "--cpus=1", "--pids-limit=128", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--security-opt=seccomp=" + profile, "--user=1000:1000", "--tmpfs=/tmp:rw,nosuid,nodev,size=64m", "--shm-size=64m", "--env=HOME=/tmp", "--entrypoint=node", image, "/app/render.mjs"}
+	cmd := exec.CommandContext(ctx, docker, args...)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		_ = stdin.Close()
+		return nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		_ = stdin.Close()
+		_ = stdout.Close()
+		return nil, ErrWebpageRendererUnavailable
+	}
+	// Killing the docker CLI alone does not stop a running daemon-owned container.
+	defer func() {
+		cleanup, stop := context.WithTimeout(context.Background(), 5*time.Second)
+		defer stop()
+		_ = exec.CommandContext(cleanup, docker, "rm", "--force", name).Run()
+	}()
+	defer func() { _ = stdin.Close(); cancel(); _ = cmd.Wait() }()
+	initial, _ := common.Marshal(webpageRenderMessage{Type: "start", URL: target})
+	if _, err := stdin.Write(append(initial, '\n')); err != nil {
+		return nil, fmt.Errorf("could not start isolated renderer")
+	}
+	client := newWebpageRenderHTTPClient()
+	defer client.CloseIdleConnections()
+	broker := webpageResourceBroker{client: client}
+	return broker.serve(ctx, stdout, stdin)
+}

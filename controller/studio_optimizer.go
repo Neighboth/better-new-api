@@ -497,6 +497,9 @@ func RunStudioOptimization(parent *gin.Context, userID int, group string, req *r
 	effective := service.ResolveEffectiveStudioModel(
 		mdl, req.Duration, req.Duration > 0, req.Quality, req.Ratio,
 	)
+	if studioPromptLength(req.Prompt) > effective.MaxPromptLength {
+		req.Prompt = truncateStudioPrompt(req.Prompt, effective.MaxPromptLength)
+	}
 
 	// The reference list is a flat multimodal channel upstream, ordered by the
 	// client as image, audio, video - the explicit counters in the metadata
@@ -519,24 +522,19 @@ func RunStudioOptimization(parent *gin.Context, userID int, group string, req *r
 	userAudioRefs := rest[:audioCount]
 	userVideoRefs := rest[audioCount : audioCount+videoCount]
 
-	audioCap := 0
-	if mdl.AudioReference {
-		audioCap = mdl.MaxAudioReferences
-		if audioCap <= 0 {
-			audioCap = 3
-		}
-	}
-	videoCap := 0
-	if mdl.VideoReference {
-		videoCap = mdl.MaxVideoReferences
-		if videoCap <= 0 {
-			videoCap = 2
+	audioCap := effective.MaxAudioReferences
+	videoCap := effective.MaxVideoReferences
+	maxImageRefs := effective.MaxReferenceImages
+	if effective.MaxTotalReferences > 0 {
+		remainingForImages := effective.MaxTotalReferences - len(userAudioRefs) - len(userVideoRefs)
+		if remainingForImages < maxImageRefs {
+			maxImageRefs = max(0, remainingForImages)
 		}
 	}
 	if !effective.ReferencesAllowed {
 		userImageRefs = nil
-	} else if len(userImageRefs) > effective.MaxReferenceImages {
-		userImageRefs = userImageRefs[:effective.MaxReferenceImages]
+	} else if len(userImageRefs) > maxImageRefs {
+		userImageRefs = userImageRefs[:maxImageRefs]
 	}
 	if len(userAudioRefs) > audioCap {
 		userAudioRefs = userAudioRefs[:audioCap]
@@ -560,7 +558,7 @@ func RunStudioOptimization(parent *gin.Context, userID int, group string, req *r
 	merged := append([]string{}, userImageRefs...)
 	if effective.ReferencesAllowed {
 		for _, ref := range searchRefs {
-			if len(merged) >= effective.MaxReferenceImages {
+			if len(merged) >= maxImageRefs {
 				break
 			}
 			dup := false
@@ -579,7 +577,7 @@ func RunStudioOptimization(parent *gin.Context, userID int, group string, req *r
 	merged = append(merged, userVideoRefs...)
 
 	return &StudioOptimizeResult{
-		Prompt:         answer,
+		Prompt:         truncateStudioPrompt(answer, effective.MaxPromptLength),
 		NegativePrompt: negativeOut,
 		References:     merged,
 		Optimized:      true,
@@ -592,7 +590,7 @@ func effectiveModelFor(modelName string, kind string) operation_setting.MediaMod
 	if m == nil {
 		// Unconfigured model - behave as an all-options-enabled model so no
 		// arbitrary rejections occur for custom channels and self-hosted models.
-		return operation_setting.MediaModel{Model: modelName, ReferenceImage: true, MaxReferenceImages: 5}
+		return operation_setting.MediaModel{Model: modelName, ReferenceImage: true, MaxReferenceImages: 5, MaxPromptLength: service.DefaultStudioPromptMaxLength}
 	}
 	return *m
 }

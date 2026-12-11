@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import type { ContentTranslations } from '@/lib/console-content-config'
 import type { TimeGranularity } from '@/lib/time'
 
 // ============================================================================
@@ -220,6 +221,7 @@ export interface ApiInfoItem {
   route: string
   description: string
   color: string
+  translations?: ContentTranslations
 }
 
 export interface PingStatus {
@@ -262,6 +264,7 @@ export interface AnnouncementItem {
   publishDate?: string
   type?: 'default' | 'ongoing' | 'success' | 'warning' | 'error'
   extra?: string
+  translations?: ContentTranslations
 }
 
 // ============================================================================
@@ -272,4 +275,5 @@ export interface FAQItem {
   id?: number
   question: string
   answer: string
+  translations?: ContentTranslations
 }

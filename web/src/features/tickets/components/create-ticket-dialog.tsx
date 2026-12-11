@@ -193,7 +193,7 @@ export function CreateTicketDialog({
               onValueChange={(val) => setCategory(val as TicketCategory)}
               disabled={loading}
             >
-              <SelectTrigger>
+              <SelectTrigger aria-label={t('Category')}>
                 <SelectValue placeholder={t('Select category')}>
                   {categoryLabels[category]}
                 </SelectValue>
@@ -221,7 +221,7 @@ export function CreateTicketDialog({
               onValueChange={(val) => setPriority(val as TicketPriority)}
               disabled={loading}
             >
-              <SelectTrigger>
+              <SelectTrigger aria-label={t('Priority')}>
                 <SelectValue placeholder={t('Select priority')}>
                   {priorityLabels[priority]}
                 </SelectValue>

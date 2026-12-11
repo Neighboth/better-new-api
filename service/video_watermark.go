@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"image"
 	_ "image/png"
@@ -240,6 +241,56 @@ func resolveWatermarkLayers(cfg operation_setting.VideoWatermarkConfig) []waterm
 		}
 	}
 	return layers
+}
+
+// CleanupUnusedVideoWatermarkAssets removes uploaded and rendered watermark
+// files that are no longer referenced by the newly saved settings.
+func CleanupUnusedVideoWatermarkAssets(previous, next operation_setting.VideoWatermarkConfig) error {
+	return cleanupUnusedVideoWatermarkAssetsAt(VideoWatermarkDir, previous, next)
+}
+
+func cleanupUnusedVideoWatermarkAssetsAt(root string, previous, next operation_setting.VideoWatermarkConfig) error {
+	var paths []string
+	previousLogo := videoWatermarkLogoAssetPath(root, previous.LogoURL)
+	nextLogo := videoWatermarkLogoAssetPath(root, next.LogoURL)
+	if previousLogo != "" && previousLogo != nextLogo {
+		paths = append(paths, previousLogo)
+	}
+	if previous.LogoURL != next.LogoURL || strings.TrimSpace(next.LogoURL) == "" {
+		paths = append(paths, filepath.Join(root, VideoWatermarkLogoFile))
+	}
+	if previous.Text != next.Text || strings.TrimSpace(next.Text) == "" {
+		paths = append(paths, filepath.Join(root, VideoWatermarkTextFile))
+	}
+	if next.LayoutMode == "independent" {
+		paths = append(paths, filepath.Join(root, VideoWatermarkCombinedFile))
+	}
+
+	var cleanupErrors []error
+	for _, path := range paths {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			cleanupErrors = append(cleanupErrors, fmt.Errorf("remove watermark asset %q: %w", path, err))
+		}
+	}
+	return errors.Join(cleanupErrors...)
+}
+
+func videoWatermarkLogoAssetPath(root, rawURL string) string {
+	const assetPrefix = "/uploads/videos/watermark/"
+	if !strings.HasPrefix(rawURL, assetPrefix) {
+		return ""
+	}
+	name := strings.TrimPrefix(rawURL, assetPrefix)
+	if name == "" || filepath.Base(name) != name || strings.ContainsAny(name, `/\\`) ||
+		strings.Contains(name, "..") || !strings.HasPrefix(name, "logo_") {
+		return ""
+	}
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".png", ".jpg", ".jpeg", ".webp", ".gif":
+		return filepath.Join(root, name)
+	default:
+		return ""
+	}
 }
 
 // ApplyVideoWatermarkToFile burns the configured watermark stamp(s) into videoPath

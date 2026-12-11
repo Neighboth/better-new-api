@@ -18,9 +18,11 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
 import { useState, useMemo } from 'react'
+import { useTranslation } from 'react-i18next'
 
 import { useStatus } from '@/hooks/use-status'
 import { getNotice } from '@/lib/api'
+import { resolveContentTranslation } from '@/lib/console-content-config'
 import { useNotificationStore } from '@/stores/notification-store'
 
 function hashString(input: string): string {
@@ -63,6 +65,7 @@ function getAnnouncementKey(item: Record<string, unknown>): string {
  * Provides unread counts and read status management
  */
 export function useNotifications() {
+  const { i18n } = useTranslation()
   const [popoverOpen, setPopoverOpen] = useState(false)
   const [activeTab, setActiveTab] = useState<'notice' | 'announcements'>(
     'notice'
@@ -82,33 +85,54 @@ export function useNotifications() {
   // Fetch Announcements from status
   const { status, loading: statusLoading } = useStatus()
   const announcementsEnabled = status?.announcements_enabled ?? false
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const announcements: Record<string, unknown>[] = announcementsEnabled
-    ? ((status?.announcements || []) as Record<string, unknown>[]).slice(0, 20)
-    : []
+  const announcements = useMemo<Record<string, unknown>[]>(() => {
+    if (!announcementsEnabled) return []
+    return ((status?.announcements || []) as Record<string, unknown>[]).slice(
+      0,
+      20
+    )
+  }, [announcementsEnabled, status?.announcements])
 
   // Notification store
   const {
     lastReadNotice,
     markNoticeRead,
     markAnnouncementsRead,
-    isAnnouncementRead,
+    readAnnouncementKeys,
   } = useNotificationStore()
 
   // Extract notice content
   const noticeContent = noticeResponse?.success
     ? (noticeResponse.data || '').trim()
     : ''
+  const noticeTranslations = noticeResponse?.success
+    ? noticeResponse.translations
+    : undefined
+  const localizedNotice = resolveContentTranslation(
+    noticeTranslations,
+    'content',
+    noticeContent,
+    i18n.language
+  )
+  // Identity is language-independent: switching the UI must not create an
+  // unread notice. Include saved translations so translation-only edits do.
+  const translationEntries = Object.entries(noticeTranslations ?? {}).sort(
+    ([a], [b]) => a.localeCompare(b)
+  )
+  const noticeSignature =
+    translationEntries.length > 0
+      ? JSON.stringify([noticeContent, translationEntries])
+      : noticeContent
 
   // Calculate unread counts
   const unreadCounts = useMemo(() => {
     const noticeUnread =
-      noticeContent && noticeContent !== lastReadNotice ? 1 : 0
+      localizedNotice && noticeSignature !== lastReadNotice ? 1 : 0
 
     const announcementsUnread = announcements.filter(
       (item: Record<string, unknown>) => {
         const key = getAnnouncementKey(item)
-        return !isAnnouncementRead(key)
+        return !readAnnouncementKeys.includes(key)
       }
     ).length
 
@@ -117,7 +141,13 @@ export function useNotifications() {
       announcements: announcementsUnread,
       total: noticeUnread + announcementsUnread,
     }
-  }, [noticeContent, lastReadNotice, announcements, isAnnouncementRead])
+  }, [
+    localizedNotice,
+    noticeSignature,
+    lastReadNotice,
+    announcements,
+    readAnnouncementKeys,
+  ])
 
   const markAnnouncementsAsRead = () => {
     if (announcements.length > 0) {
@@ -133,8 +163,8 @@ export function useNotifications() {
     const nextTab = tab || activeTab
 
     // Mark currently visible content as read when opening the notification center
-    if (noticeContent) {
-      markNoticeRead(noticeContent)
+    if (localizedNotice) {
+      markNoticeRead(noticeSignature)
     }
     if (nextTab === 'announcements') {
       markAnnouncementsAsRead()
@@ -164,7 +194,7 @@ export function useNotifications() {
 
   return {
     // Data
-    notice: noticeContent,
+    notice: localizedNotice,
     announcements,
     loading: noticeLoading || statusLoading,
 

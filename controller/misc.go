@@ -67,26 +67,26 @@ func resolveFullUrl(u string, c *gin.Context) string {
 }
 
 func GetStatus(c *gin.Context) {
-
-	cs := console_setting.GetConsoleSetting()
-	common.OptionMapRWMutex.RLock()
-	defer common.OptionMapRWMutex.RUnlock()
-
-	passkeySetting := system_setting.GetPasskeySettings()
-	legalSetting := system_setting.GetLegalSettings()
-
 	lang := resolveRequestLanguage(c)
 	sysName := getLocalizedMiscOption("SystemName", lang)
+	footerHtml := getLocalizedMiscOption("Footer", lang)
+	homePageContent := getLocalizedMiscOption("HomePageContent", lang)
+	docsLink := getLocalizedMiscOption("DocsLink", lang)
+
+	// Only snapshot local configuration while holding the option lock. A slow
+	// dependency or client must not block sync/settings writers (and, behind a
+	// waiting writer, every subsequent reader). Localized helpers acquire their
+	// own read lock above: recursive RLock can deadlock when a writer is queued.
+	common.OptionMapRWMutex.RLock()
+	cs := *console_setting.GetConsoleSetting()
+	passkeySetting := system_setting.GetPasskeySettings()
+	legalSetting := system_setting.GetLegalSettings()
 	if sysName == "" {
 		sysName = common.SystemName
 	}
-	footerHtml := getLocalizedMiscOption("Footer", lang)
 	if footerHtml == "" {
 		footerHtml = common.Footer
 	}
-	homePageContent := getLocalizedMiscOption("HomePageContent", lang)
-
-	docsLink := getLocalizedMiscOption("DocsLink", lang)
 	if docsLink == "" {
 		docsLink = operation_setting.GetGeneralSetting().DocsLink
 	}
@@ -138,7 +138,6 @@ func GetStatus(c *gin.Context) {
 		"quota_display_type":            operation_setting.GetQuotaDisplayType(),
 		"custom_currency_symbol":        operation_setting.GetGeneralSetting().CustomCurrencySymbol,
 		"custom_currency_exchange_rate": operation_setting.GetGeneralSetting().CustomCurrencyExchangeRate,
-		"display_currencies":            service.ResolveDisplayCurrencies(),
 		"auto_exchange_rates":           operation_setting.GetGeneralSetting().AutoExchangeRates,
 		"enable_batch_update":           common.BatchUpdateEnabled,
 		"enable_drawing":                common.DrawingEnabled,
@@ -169,8 +168,6 @@ func GetStatus(c *gin.Context) {
 		"model_tags_config":            cs.ModelTagsConfig,
 		"pricing_page_config":          cs.PricingPageConfig,
 		"web_search_enabled":           strings.TrimSpace(operation_setting.GetOnlineSearchSetting().SearXNGURL) != "",
-		"subscriptions_enabled":        hasEnabledSubscriptionPlans(),
-		"byog_enabled":                 model.IsByogGloballyEnabled(),
 
 		// 模块管理配置
 		"HeaderNavModules":      common.OptionMap["HeaderNavModules"],
@@ -196,16 +193,30 @@ func GetStatus(c *gin.Context) {
 		"privacy_policy_enabled":      legalSetting.PrivacyPolicy != "" || hasAnyLegalOption("legal.privacy_policy", "PrivacyPolicy"),
 		"checkin_enabled":             operation_setting.GetCheckinSetting().Enabled,
 	}
+	common.OptionMapRWMutex.RUnlock()
+
+	data["display_currencies"] = service.ResolveDisplayCurrencies()
+	data["subscriptions_enabled"] = hasEnabledSubscriptionPlans()
+	data["byog_enabled"] = model.IsByogGloballyEnabled()
 
 	// 根据启用状态注入可选内容
-	if cs.ApiInfoEnabled {
-		data["api_info"] = console_setting.GetApiInfo()
-	}
-	if cs.AnnouncementsEnabled {
-		data["announcements"] = console_setting.GetAnnouncements()
-	}
-	if cs.FAQEnabled {
-		data["faq"] = console_setting.GetFAQ()
+	// Parse the captured strings, not the mutable global configuration.
+	for _, content := range []struct {
+		key, raw string
+		enabled  bool
+	}{
+		{"api_info", cs.ApiInfo, cs.ApiInfoEnabled},
+		{"announcements", cs.Announcements, cs.AnnouncementsEnabled},
+		{"faq", cs.FAQ, cs.FAQEnabled},
+	} {
+		if !content.enabled {
+			continue
+		}
+		items := []map[string]interface{}{}
+		if content.raw != "" {
+			_ = common.UnmarshalJsonStr(content.raw, &items)
+		}
+		data[content.key] = items
 	}
 
 	// Add enabled custom OAuth providers
@@ -257,11 +268,17 @@ func hasEnabledSubscriptionPlans() bool {
 
 func GetNotice(c *gin.Context) {
 	common.OptionMapRWMutex.RLock()
-	defer common.OptionMapRWMutex.RUnlock()
+	notice, rawTranslations := common.OptionMap["Notice"], common.OptionMap["NoticeTranslations"]
+	common.OptionMapRWMutex.RUnlock()
+	translations, err := console_setting.ParseNoticeTranslations(rawTranslations)
+	if err != nil {
+		translations = map[string]map[string]string{}
+	}
 	c.JSON(http.StatusOK, gin.H{
-		"success": true,
-		"message": "",
-		"data":    common.OptionMap["Notice"],
+		"success":      true,
+		"message":      "",
+		"data":         notice,
+		"translations": translations,
 	})
 	return
 }

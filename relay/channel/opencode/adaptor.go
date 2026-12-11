@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,7 +18,6 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relay/channel"
 	"github.com/QuantumNous/new-api/relay/channel/openai"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
@@ -115,37 +113,12 @@ func (a *Adaptor) SetupRequestHeader(c *gin.Context, header *http.Header, info *
 	return nil
 }
 
-// RefreshRequestHeaders rotates the session & project IDs on an outgoing
-// OpenCode request after an IP/proxy switch (e.g. Psiphon IP rotation on 429).
-func RefreshRequestHeaders(req *http.Request, channelID int) {
-	if req == nil {
-		return
-	}
-	sessionID := RotateOpenCodeSessionID(channelID)
-	projectID := generateOpenCodeProjectID()
-	req.Header.Set("x-opencode-session", sessionID)
-	req.Header.Set("x-opencode-session-id", sessionID)
-	req.Header.Set("x-session-affinity", sessionID)
-	req.Header.Set("X-Session-Id", sessionID)
-	req.Header.Set("x-opencode-project", projectID)
-	req.Header.Del("x-opencode-request")
-}
-
 // generateOpenCodeProjectID mints a fresh 40-character lowercase hex project ID
 // (git-SHA-shaped), matching OpenCode CLI's x-opencode-project header.
 func generateOpenCodeProjectID() string {
 	b := make([]byte, 20)
 	_, _ = rand.Read(b)
 	return hex.EncodeToString(b)
-}
-
-// RotateOpenCodeSessionID mints a fresh descending ses_ identifier for the channel.
-func RotateOpenCodeSessionID(channelID int) string {
-	id := generateOpenCodeID("ses", true)
-	sessionMu.Lock()
-	channelSesID[channelID] = id
-	sessionMu.Unlock()
-	return id
 }
 
 func getOrCreateOpenCodeSessionID(channelID int) string {
@@ -222,6 +195,9 @@ func (a *Adaptor) ConvertOpenAIRequest(c *gin.Context, info *relaycommon.RelayIn
 }
 
 func (a *Adaptor) DoRequest(c *gin.Context, info *relaycommon.RelayInfo, requestBody io.Reader) (any, error) {
+	if resp := service.AnonymousChannelCooldownResponse(c, info.ChannelId); resp != nil {
+		return resp, nil
+	}
 	fullRequestURL, err := a.GetRequestURL(info)
 	if err != nil {
 		return nil, fmt.Errorf("get request url failed: %w", err)
@@ -288,66 +264,8 @@ func (a *Adaptor) DoRequest(c *gin.Context, info *relaycommon.RelayInfo, request
 		return nil, types.NewError(err, types.ErrorCodeDoRequestFailed, types.ErrOptionWithHideErrMsg("upstream error: do request failed"))
 	}
 
-	// Automatic Psiphon IP rotation on 429 (up to 3 fresh egress IPs)
-	if usingPsiphon && resp.StatusCode == http.StatusTooManyRequests {
-		for retry := 0; retry < 3; retry++ {
-			nextProxy, rotErr := service.RotatePsiphonForChannel(info.ChannelId, rawProxyURL)
-			if rotErr != nil || nextProxy == "" {
-				errDetail := "rotation unavailable"
-				if rotErr != nil {
-					errDetail = rotErr.Error()
-				}
-				model.RecordProxyPoolEvent(info.ChannelId, -1, 0, rawProxyURL, "psiphon_error", fmt.Sprintf("Psiphon IP rotation failed after 429 (attempt %d/3): %s", retry+1, errDetail))
-				continue
-			}
-			rawProxyURL = nextProxy
-			st := service.GetPsiphonStatus(info.ChannelId)
-			model.RecordProxyPoolEvent(info.ChannelId, -1, 0, rawProxyURL, "psiphon_rotate_429", fmt.Sprintf("Rotated Psiphon IP after upstream 429 (attempt %d/3, region=%s, ip=%s)", retry+1, st.Region, st.EgressIP))
-			_ = resp.Body.Close()
-
-			RefreshRequestHeaders(req, info.ChannelId)
-			newResp, doErr := doBunHTTPRequest(reqCtx, req, bodyBytes, rawProxyURL)
-			if doErr != nil {
-				model.RecordProxyPoolEvent(info.ChannelId, -1, 0, rawProxyURL, "psiphon_error", fmt.Sprintf("Retry request failed over rotated Psiphon IP (attempt %d/3): %s", retry+1, doErr.Error()))
-				continue
-			}
-			resp = newResp
-			if resp.StatusCode != http.StatusTooManyRequests {
-				break
-			}
-		}
-	}
-
-	// Smart retry on 429 across proxy pool (30m cooldown, max 6 retries)
-	if !usingPsiphon && !isLocalhost && resp.StatusCode == http.StatusTooManyRequests && common.OptionMap["ProxyPoolEnabled"] == "true" {
-		for retry := 0; retry < 6; retry++ {
-			service.RecordProxyRateLimitedWithChannel(rawProxyURL, info.ChannelId, 30*time.Minute)
-			nextProxy := service.GetNextProxyForAnonChannel(info.ChannelId, rawProxyURL)
-			if nextProxy == "" || nextProxy == rawProxyURL {
-				service.RecordPoolExhausted(info.ChannelId)
-				break
-			}
-			rawProxyURL = nextProxy
-			model.RecordProxyPoolEvent(info.ChannelId, -1, 0, rawProxyURL, "switch_429", fmt.Sprintf("Switched proxy after an upstream 429 (attempt %d/6)", retry+1))
-			_ = resp.Body.Close()
-
-			RefreshRequestHeaders(req, info.ChannelId)
-			if service.IsCloudflareWorkerProxy(rawProxyURL) {
-				if parsedW, pErr := url.Parse(rawProxyURL); pErr == nil {
-					req.Header.Set("X-Target-URL", fullRequestURL)
-					req.URL = parsedW
-					req.Host = parsedW.Host
-				}
-			}
-			newResp, doErr := doBunHTTPRequest(reqCtx, req, bodyBytes, rawProxyURL)
-			if doErr != nil {
-				break
-			}
-			resp = newResp
-			if resp.StatusCode != http.StatusTooManyRequests {
-				break
-			}
-		}
+	if resp.StatusCode == http.StatusTooManyRequests {
+		service.RecordAnonymousChannelRateLimit(c, info.ChannelId, rawProxyURL, resp)
 	}
 
 	if c != nil {

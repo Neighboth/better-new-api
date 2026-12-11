@@ -119,9 +119,24 @@ function parseCustomAds(raw: string): CustomAdDraft[] {
         _draftKey: `draft-ad-${idx}-${Math.random().toString(36).slice(2, 9)}`,
         id: ad.id as string,
         image: typeof ad.image === 'string' ? ad.image : '',
-        images: typeof (ad as { images?: unknown }).images === 'object' && (ad as { images?: Record<string, string> }).images ? ((ad as { images: Record<string, string> }).images) : {},
-        popupImages: typeof (ad as { popup_images?: unknown }).popup_images === 'object' && (ad as { popup_images?: Record<string, string> }).popup_images ? ((ad as { popup_images: Record<string, string> }).popup_images) : {},
-        popupSkipSeconds: typeof (ad as { popup_skip_seconds?: unknown }).popup_skip_seconds === 'number' && Number.isFinite(Number((ad as { popup_skip_seconds?: number }).popup_skip_seconds)) ? (ad as { popup_skip_seconds?: number }).popup_skip_seconds : 0,
+        images:
+          typeof (ad as { images?: unknown }).images === 'object' &&
+          (ad as { images?: Record<string, string> }).images
+            ? (ad as { images: Record<string, string> }).images
+            : {},
+        popupImages:
+          typeof (ad as { popup_images?: unknown }).popup_images === 'object' &&
+          (ad as { popup_images?: Record<string, string> }).popup_images
+            ? (ad as { popup_images: Record<string, string> }).popup_images
+            : {},
+        popupSkipSeconds:
+          typeof (ad as { popup_skip_seconds?: unknown }).popup_skip_seconds ===
+            'number' &&
+          Number.isFinite(
+            Number((ad as { popup_skip_seconds?: number }).popup_skip_seconds)
+          )
+            ? (ad as { popup_skip_seconds?: number }).popup_skip_seconds
+            : 0,
         url: typeof ad.url === 'string' ? ad.url : '',
         placements: parsePlacements(
           (ad as { placements?: unknown }).placements
@@ -162,17 +177,17 @@ function LanguageImageGrid(props: {
       ? props.uploadingSlot.lang
       : null
   return (
-    <div className='bg-muted/20 space-y-2 rounded-lg border border-border/50 p-2.5'>
+    <div className='bg-muted/20 border-border/50 space-y-2 rounded-lg border p-2.5'>
       <div className='flex items-center justify-between gap-2'>
         <div>
-          <p className='text-xs font-semibold text-foreground'>
+          <p className='text-foreground text-xs font-semibold'>
             {props.header}
-            {props.required && <span className='ml-1 text-destructive'>*</span>}
+            {props.required && <span className='text-destructive ml-1'>*</span>}
           </p>
-          <p className='text-[10px] text-muted-foreground'>{props.hint}</p>
+          <p className='text-muted-foreground text-[10px]'>{props.hint}</p>
         </div>
         {props.required && (
-          <span className='text-[10px] text-muted-foreground'>
+          <span className='text-muted-foreground text-[10px]'>
             {props.t('At least one image required')}
           </span>
         )}
@@ -191,7 +206,7 @@ function LanguageImageGrid(props: {
                 value={props.values[lang.code] || ''}
                 onChange={(e) => props.onImageChange(lang.code, e.target.value)}
                 placeholder={`${lang.label} URL...`}
-                className='h-7 text-xs flex-1'
+                className='h-7 flex-1 text-xs'
               />
               <Button
                 type='button'
@@ -220,7 +235,10 @@ export function AdsSection({ defaultValues }: AdsSectionProps) {
   const { t } = useTranslation()
   const updateOption = useUpdateOption()
   const fileInputRef = useRef<HTMLInputElement>(null)
-  const [uploadingSlot, setUploadingSlot] = useState<{ index: number; lang: string } | null>(null)
+  const [uploadingSlot, setUploadingSlot] = useState<{
+    index: number
+    lang: string
+  } | null>(null)
 
   const form = useForm<AdsFormValues>({
     // The numeric field coerces its input, so the resolver is cast to the form
@@ -236,12 +254,17 @@ export function AdsSection({ defaultValues }: AdsSectionProps) {
   const groupsQuery = useQuery({
     queryKey: ['admin-group-list'],
     queryFn: async () => {
-      const res = await api.get<{ success: boolean; data?: string[] }>('/api/group/')
+      const res = await api.get<{ success: boolean; data?: string[] }>(
+        '/api/group/'
+      )
       return Array.isArray(res.data?.data) ? res.data.data : []
     },
     staleTime: 60_000,
   })
-  const groupOptions = (groupsQuery.data ?? []).map((g) => ({ value: g, label: g }))
+  const groupOptions = (groupsQuery.data ?? []).map((g) => ({
+    value: g,
+    label: g,
+  }))
 
   const parseExemptGroupList = (raw?: string): string[] => {
     const trimmed = (raw ?? '').trim()
@@ -249,7 +272,9 @@ export function AdsSection({ defaultValues }: AdsSectionProps) {
     if (trimmed.startsWith('[')) {
       try {
         const arr = JSON.parse(trimmed)
-        if (Array.isArray(arr)) return arr.map((v) => String(v).trim()).filter(Boolean)
+        if (Array.isArray(arr)) {
+          return arr.map((v) => String(v).trim()).filter(Boolean)
+        }
       } catch {
         // fallback to comma split
       }
@@ -361,7 +386,9 @@ export function AdsSection({ defaultValues }: AdsSectionProps) {
 
     const sanitizedAds = customAds.map((ad) => {
       const popupImages = Object.fromEntries(
-        Object.entries(ad.popupImages ?? {}).filter(([, v]) => v && v.trim() !== '')
+        Object.entries(ad.popupImages ?? {}).filter(
+          ([, v]) => v && v.trim() !== ''
+        )
       )
       const images = Object.fromEntries(
         Object.entries(ad.images ?? {}).filter(([, v]) => v && v.trim() !== '')
@@ -377,7 +404,10 @@ export function AdsSection({ defaultValues }: AdsSectionProps) {
         image: anyImg,
         images,
         popup_images: popupImages,
-        popup_skip_seconds: Math.max(0, Math.min(60, Math.floor(Number(ad.popupSkipSeconds) || 0))),
+        popup_skip_seconds: Math.max(
+          0,
+          Math.min(60, Math.floor(Number(ad.popupSkipSeconds) || 0))
+        ),
         url: ad.url,
         placements: ad.placements,
       }
@@ -456,7 +486,11 @@ export function AdsSection({ defaultValues }: AdsSectionProps) {
     setCustomAds((current) => current.filter((_, i) => i !== index))
   }
 
-  const handleFileUpload = async (index: number, langKey: string, file: File) => {
+  const handleFileUpload = async (
+    index: number,
+    langKey: string,
+    file: File
+  ) => {
     const isPopup = langKey.startsWith('popup:')
     const lang = isPopup ? langKey.slice('popup:'.length) : langKey
     const formData = new FormData()
@@ -469,8 +503,15 @@ export function AdsSection({ defaultValues }: AdsSectionProps) {
       if (res.data?.success && res.data?.data) {
         const ad = customAds[index]
         if (isPopup) {
-          const updatedImages = { ...(ad?.popupImages || {}), [lang]: res.data.data }
-          updateCustomAd(index, 'popupImages' as keyof CustomAdDraft, updatedImages)
+          const updatedImages = {
+            ...(ad?.popupImages || {}),
+            [lang]: res.data.data,
+          }
+          updateCustomAd(
+            index,
+            'popupImages' as keyof CustomAdDraft,
+            updatedImages
+          )
         } else {
           const updatedImages = { ...(ad?.images || {}), [lang]: res.data.data }
           updateCustomAd(index, 'images' as keyof CustomAdDraft, updatedImages)
@@ -488,6 +529,11 @@ export function AdsSection({ defaultValues }: AdsSectionProps) {
 
   const showAdsenseFields = adsMode === 'adsense' || adsMode === 'both'
   const showCustomAds = adsMode === 'custom' || adsMode === 'both'
+  const adSourceOptions = [
+    { value: 'adsense', label: t('Google AdSense only') },
+    { value: 'custom', label: t('Custom image ads only') },
+    { value: 'both', label: t('Both') },
+  ]
   const stats = statsQuery.data
 
   return (
@@ -515,10 +561,13 @@ export function AdsSection({ defaultValues }: AdsSectionProps) {
                   <FormLabel>{t('Ad-Free User Groups')}</FormLabel>
                   <FormControl>
                     <MultiSelect
+                      aria-label={t('Ad-Free User Groups')}
                       options={mergedOptions}
                       selected={selectedGroups}
                       onChange={(next) => field.onChange(next.join(','))}
-                      placeholder={t('Select groups that should never see ads...')}
+                      placeholder={t(
+                        'Select groups that should never see ads...'
+                      )}
                       allowCreate
                     />
                   </FormControl>
@@ -541,6 +590,7 @@ export function AdsSection({ defaultValues }: AdsSectionProps) {
                 <FormLabel>{t('Ad-Free Users')}</FormLabel>
                 <FormControl>
                   <SettingsUserSelect
+                    aria-label={t('Ad-Free Users')}
                     selected={parseSettingList(field.value)
                       .map(Number)
                       .filter((id) => Number.isSafeInteger(id) && id > 0)}
@@ -588,20 +638,22 @@ export function AdsSection({ defaultValues }: AdsSectionProps) {
                 render={({ field }) => (
                   <FormItem>
                     <FormLabel>{t('Ad source')}</FormLabel>
-                    <Select value={field.value} onValueChange={field.onChange}>
+                    <Select
+                      value={field.value}
+                      onValueChange={field.onChange}
+                      items={adSourceOptions}
+                    >
                       <FormControl>
                         <SelectTrigger>
                           <SelectValue />
                         </SelectTrigger>
                       </FormControl>
                       <SelectContent alignItemWithTrigger={false}>
-                        <SelectItem value='adsense'>
-                          {t('Google AdSense only')}
-                        </SelectItem>
-                        <SelectItem value='custom'>
-                          {t('Custom image ads only')}
-                        </SelectItem>
-                        <SelectItem value='both'>{t('Both')}</SelectItem>
+                        {adSourceOptions.map((option) => (
+                          <SelectItem key={option.value} value={option.value}>
+                            {option.label}
+                          </SelectItem>
+                        ))}
                       </SelectContent>
                     </Select>
                     <FormMessage />
@@ -671,7 +723,10 @@ export function AdsSection({ defaultValues }: AdsSectionProps) {
                     </p>
                   )}
                   {customAds.map((ad, index) => (
-                    <Card key={ad._draftKey || `ad-slot-${index}`} className='py-3'>
+                    <Card
+                      key={ad._draftKey || `ad-slot-${index}`}
+                      className='py-3'
+                    >
                       <CardContent className='grid gap-3 px-3'>
                         <div className='flex items-center justify-between gap-2'>
                           <div className='flex-1'>
@@ -703,15 +758,24 @@ export function AdsSection({ defaultValues }: AdsSectionProps) {
                             t={t}
                             required
                             header={t('Banner images (Blog & Console)')}
-                            hint={t('Banner strip for the blog and the console (1000 x 200). Missing languages fall back to English.')}
+                            hint={t(
+                              'Banner strip for the blog and the console (1000 x 200). Missing languages fall back to English.'
+                            )}
                             values={ad.images ?? {}}
                             uploadingSlot={uploadingSlot}
                             adIndex={index}
                             popup={false}
                             onImageChange={(lang, url) => {
-                              const updatedImages = { ...(ad.images || {}), [lang]: url }
+                              const updatedImages = {
+                                ...(ad.images || {}),
+                                [lang]: url,
+                              }
                               if (!url) delete updatedImages[lang]
-                              updateCustomAd(index, 'images' as keyof CustomAdDraft, updatedImages)
+                              updateCustomAd(
+                                index,
+                                'images' as keyof CustomAdDraft,
+                                updatedImages
+                              )
                             }}
                             onUpload={(langKey) => {
                               setUploadingSlot({ index, lang: langKey })
@@ -724,15 +788,24 @@ export function AdsSection({ defaultValues }: AdsSectionProps) {
                             t={t}
                             required
                             header={t('Popup images')}
-                            hint={t('Tall rectangle required for the popup (1600 x 900). The popup never uses banner images.')}
+                            hint={t(
+                              'Tall rectangle required for the popup (1600 x 900). The popup never uses banner images.'
+                            )}
                             values={ad.popupImages ?? {}}
                             uploadingSlot={uploadingSlot}
                             adIndex={index}
                             popup
                             onImageChange={(lang, url) => {
-                              const updatedImages = { ...(ad.popupImages || {}), [lang]: url }
+                              const updatedImages = {
+                                ...(ad.popupImages || {}),
+                                [lang]: url,
+                              }
                               if (!url) delete updatedImages[lang]
-                              updateCustomAd(index, 'popupImages' as keyof CustomAdDraft, updatedImages)
+                              updateCustomAd(
+                                index,
+                                'popupImages' as keyof CustomAdDraft,
+                                updatedImages
+                              )
                             }}
                             onUpload={(langKey) => {
                               setUploadingSlot({ index, lang: langKey })
@@ -802,12 +875,17 @@ export function AdsSection({ defaultValues }: AdsSectionProps) {
                                     'popupSkipSeconds',
                                     Math.max(
                                       0,
-                                      Math.min(60, Math.floor(Number(event.target.value) || 0))
+                                      Math.min(
+                                        60,
+                                        Math.floor(
+                                          Number(event.target.value) || 0
+                                        )
+                                      )
                                     )
                                   )
                                 }
                               />
-                              <span className='text-[10px] text-muted-foreground'>
+                              <span className='text-muted-foreground text-[10px]'>
                                 {t('0 = skip button active immediately')}
                               </span>
                             </div>

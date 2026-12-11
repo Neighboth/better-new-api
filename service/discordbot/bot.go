@@ -154,6 +154,7 @@ func (b *Bot) ready(s *discordgo.Session, event *discordgo.Ready) {
 	if err := s.UpdateGameStatus(0, statusText); err != nil {
 		log.Printf("Discord bot could not update its status: %v", err)
 	}
+	go b.ensurePinnedInstructionEmbeds(s, settings)
 }
 
 func (b *Bot) registerSlashCommands(s *discordgo.Session) {
@@ -179,6 +180,24 @@ func (b *Bot) registerSlashCommands(s *discordgo.Session) {
 					Name:        "prompt",
 					Description: "Görsel açıklaması",
 					Required:    true,
+				},
+			},
+		},
+		{
+			Name:        "video",
+			Description: "Yapay zeka ile video üretir; isteğe bağlı başlangıç karesi ekler",
+			Options: []*discordgo.ApplicationCommandOption{
+				{
+					Type:        discordgo.ApplicationCommandOptionString,
+					Name:        "prompt",
+					Description: "Video açıklaması",
+					Required:    true,
+				},
+				{
+					Type:        discordgo.ApplicationCommandOptionAttachment,
+					Name:        "start_frame",
+					Description: "İsteğe bağlı başlangıç karesi",
+					Required:    false,
 				},
 			},
 		},
@@ -224,7 +243,11 @@ func (b *Bot) messageCreate(s *discordgo.Session, m *discordgo.MessageCreate) {
 		return
 	}
 
-	if settings.AutoReplyChannelID != "" && m.ChannelID == settings.AutoReplyChannelID {
+	chatChannelID := settings.ChatChannelID
+	if chatChannelID == "" {
+		chatChannelID = settings.AutoReplyChannelID
+	}
+	if chatChannelID != "" && m.ChannelID == chatChannelID {
 		b.handleAutoReply(s, m, settings)
 	}
 }

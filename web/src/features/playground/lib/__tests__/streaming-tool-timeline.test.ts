@@ -30,8 +30,7 @@ describe('streaming tool timeline', () => {
     })
 
     expect(buildMessageRenderItems(message).map((item) => item.kind)).toEqual([
-      'thought',
-      'tool-running',
+      'reasoning-group',
     ])
 
     message = applyToolEventFinish(message, 'search', { status: 'done' })
@@ -50,19 +49,17 @@ describe('streaming tool timeline', () => {
     // The persisted chat must retain the exact same interleaving on refresh.
     const restored = messagesSchema.parse(structuredClone([message]))[0]
     const items = buildMessageRenderItems(restored)
-    expect(items.map((item) => item.kind)).toEqual([
-      'thought',
-      'tool-group',
-      'thought',
-      'tool-group',
-      'thought',
-      'text',
-    ])
-    expect(
-      items
-        .filter((item) => item.kind === 'thought')
-        .map((item) => item.thought.content)
-    ).toEqual(['Before search', 'Before fetch', 'After fetch'])
+    expect(items.map((item) => item.kind)).toEqual(['reasoning-group', 'text'])
+    expect(items[0]).toMatchObject({
+      kind: 'reasoning-group',
+      items: [
+        { kind: 'thought', thought: { content: 'Before search' } },
+        { kind: 'tool-group', events: [{ id: 'search' }] },
+        { kind: 'thought', thought: { content: 'Before fetch' } },
+        { kind: 'tool-group', events: [{ id: 'fetch' }] },
+        { kind: 'thought', thought: { content: 'After fetch' } },
+      ],
+    })
   })
 
   it('appends cumulative post-tool reasoning without mutating an earlier message snapshot', () => {
@@ -91,8 +88,7 @@ describe('streaming tool timeline', () => {
     message = applyStreamingChunk(message, 'reasoning', 'Second pass')
 
     expect(buildMessageRenderItems(message).map((item) => item.kind)).toEqual([
-      'tool-group',
-      'thought',
+      'reasoning-group',
       'text',
       'thought',
     ])

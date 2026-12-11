@@ -37,6 +37,7 @@ import {
 } from '@/components/ui/dialog'
 
 import type { StudioItem, StudioItemDetails } from '../types'
+import { StudioAudioReference } from './studio-audio-reference'
 
 function Section({
   label,
@@ -83,6 +84,7 @@ function FrameImage({ src, alt }: { src?: string; alt: string }) {
 }
 
 function ReferenceStrip({ urls }: { urls?: string[] }) {
+  const { t } = useTranslation()
   if (!urls || urls.length === 0) return null
   return (
     <div className='flex flex-wrap gap-2'>
@@ -90,7 +92,7 @@ function ReferenceStrip({ urls }: { urls?: string[] }) {
         <img
           key={url}
           src={url}
-          alt='reference'
+          alt={t('Reference images')}
           className='border-border/60 bg-muted/40 size-20 rounded-md border object-cover'
           loading='lazy'
         />
@@ -106,15 +108,10 @@ function ReferenceMediaStrip(props: {
   if (!props.urls || props.urls.length === 0) return null
   return (
     <div className='space-y-2'>
-      {props.urls.map((url) => (
+      {props.urls.map((url, index) => (
         <div key={url} className='flex items-center gap-2'>
           {props.type === 'audio' ? (
-            <audio
-              controls
-              preload='metadata'
-              src={url}
-              className='max-w-full'
-            />
+            <StudioAudioReference url={url} index={index} />
           ) : (
             <video
               controls
@@ -277,7 +274,10 @@ export function StudioItemDetailsDialog(props: {
                     <p className='text-muted-foreground text-[10px]'>
                       {t('Start frame')}
                     </p>
-                    <FrameImage src={details.startFrame} alt='start frame' />
+                    <FrameImage
+                      src={details.startFrame}
+                      alt={t('Start frame')}
+                    />
                   </div>
                 )}
                 {details?.endFrame && (
@@ -285,7 +285,7 @@ export function StudioItemDetailsDialog(props: {
                     <p className='text-muted-foreground text-[10px]'>
                       {t('End frame')}
                     </p>
-                    <FrameImage src={details.endFrame} alt='end frame' />
+                    <FrameImage src={details.endFrame} alt={t('End frame')} />
                   </div>
                 )}
               </div>
@@ -293,6 +293,21 @@ export function StudioItemDetailsDialog(props: {
           )}
 
           {/* Reference images */}
+          {details?.sourceMedia && (
+            <Section label={t('Source media')}>
+              {details.sourceMedia.type === 'image' ? (
+                <FrameImage
+                  src={details.sourceMedia.url}
+                  alt={t('Source media')}
+                />
+              ) : (
+                <ReferenceMediaStrip
+                  urls={[details.sourceMedia.url]}
+                  type={details.sourceMedia.type}
+                />
+              )}
+            </Section>
+          )}
           {details?.referenceImages && details.referenceImages.length > 0 && (
             <Section label={t('Reference images')}>
               <ReferenceStrip urls={details.referenceImages} />

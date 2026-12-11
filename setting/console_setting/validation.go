@@ -95,6 +95,9 @@ func validateApiInfo(apiInfoStr string) error {
 	}
 
 	for i, apiInfo := range apiInfoList {
+		if err := validateContentTranslations(apiInfo["translations"], map[string]int{"route": 100, "description": 200}, true); err != nil {
+			return err
+		}
 		urlStr, ok := apiInfo["url"].(string)
 		if !ok || urlStr == "" {
 			return fmt.Errorf("第%d个API信息缺少URL字段", i+1)
@@ -156,6 +159,9 @@ func validateAnnouncements(announcementsStr string) error {
 		"default": true, "ongoing": true, "success": true, "warning": true, "error": true,
 	}
 	for i, ann := range list {
+		if err := validateContentTranslations(ann["translations"], map[string]int{"content": 500, "extra": 100}, false); err != nil {
+			return err
+		}
 		content, ok := ann["content"].(string)
 		if !ok || content == "" {
 			return fmt.Errorf("第%d个公告缺少内容字段", i+1)
@@ -199,6 +205,9 @@ func validateFAQ(faqStr string) error {
 		return fmt.Errorf("FAQ数量不能超过100个")
 	}
 	for i, faq := range list {
+		if err := validateContentTranslations(faq["translations"], map[string]int{"question": 200, "answer": 1000}, false); err != nil {
+			return err
+		}
 		question, ok := faq["question"].(string)
 		if !ok || question == "" {
 			return fmt.Errorf("第%d个FAQ缺少问题字段", i+1)
