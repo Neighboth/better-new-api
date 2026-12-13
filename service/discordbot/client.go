@@ -2,109 +2,88 @@ package discordbot
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 )
 
-// localRelayMaxBody bounds how much of a relay response the bot buffers; relays
-// can return large payloads (base64 images) and the bot must not depend on their
-// size.
 const localRelayMaxBody = 16 << 20
-
-// Discord's default upload limit is 25 MiB. Keep a little headroom so the bot
-// never buffers an attachment that Discord will reject.
 const localRelayMaxMediaBody = 24 << 20
 
-// postToLocalRelay posts a JSON payload to this instance's own relay so the bot
-// reuses channel routing, quota accounting and request logging instead of
-// bypassing the gateway.
-func postToLocalRelay(path string, payload any, out any) error {
-	body, err := common.Marshal(payload)
-	if err != nil {
-		return err
-	}
-	return doLocalRelay(http.MethodPost, path, bytes.NewReader(body), out)
+var relayPause retryPause
+var relayCapacity = make(chan struct{}, 8)
+var relayHTTP = &http.Client{Timeout: 120 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
+type localRelay struct {
+	ctx       context.Context
+	discordID string
+	linked    bool
+	tokenID   int
+	accountID int
 }
 
-// getFromLocalRelay reads a JSON document from this instance's own relay.
-func getFromLocalRelay(path string, out any) error {
-	return doLocalRelay(http.MethodGet, path, nil, out)
+func (b *Bot) relayFor(discordID string, settings Settings) (*localRelay, error) {
+	if _, err := strconv.ParseUint(discordID, 10, 64); err != nil || !settings.Enabled {
+		return nil, errors.New("Discord relay unavailable")
+	}
+	client := &localRelay{ctx: b.ctx, discordID: discordID, linked: settings.OnlyLinkedAccounts}
+	token, err := client.identity()
+	if err != nil {
+		return nil, err
+	}
+	client.tokenID, client.accountID = token.Id, token.UserId
+	return client, nil
 }
 
-func getMediaFromLocalRelay(path string) ([]byte, string, error) {
-	req, err := http.NewRequest(http.MethodGet, localRelayURL(path), nil)
-	if err != nil {
-		return nil, "", err
+// Recheck revocation and ownership for every tool turn and task read. A
+// different token must never take over an existing task, even after relinking.
+func (l *localRelay) identity() (*model.Token, error) {
+	settings := currentSettings()
+	if l.ctx.Err() != nil || !settings.Enabled || settings.OnlyLinkedAccounts != l.linked {
+		return nil, errors.New("Discord relay disabled or settings changed")
 	}
-	if token := localRelayToken(); token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
-
-	resp, err := (&http.Client{Timeout: 120 * time.Second}).Do(req)
-	if err != nil {
-		return nil, "", err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		if readErr != nil {
-			return nil, "", readErr
+	var token *model.Token
+	var err error
+	if l.linked {
+		token, err = model.DiscordLinkedRelayToken(l.discordID)
+		if err != nil {
+			return nil, errors.New("Link your account and enable one API key named discord-bot:<Discord ID>.")
 		}
-		return nil, "", fmt.Errorf("relay returned HTTP %d: %s", resp.StatusCode, truncateText(string(raw), 300))
+	} else {
+		token, err = model.DiscordSharedRelayToken(strings.TrimPrefix(strings.TrimSpace(os.Getenv("DISCORD_RELAY_API_KEY")), "sk-"))
+		if err != nil {
+			return nil, errors.New("The administrator must configure a dedicated Discord relay key.")
+		}
 	}
+	if token.Key == "" || strings.ContainsAny(token.Key, "- \t\r\n") || token.Id <= 0 || (token.ExpiredTime != -1 && token.ExpiredTime <= common.GetTimestamp()) || (l.tokenID != 0 && (l.tokenID != token.Id || l.accountID != token.UserId)) {
+		return nil, errors.New("Discord relay key unavailable")
+	}
+	return token, nil
+}
 
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, localRelayMaxMediaBody+1))
+func (l *localRelay) request(path string, payload any, output any) ([]byte, string, error) {
+	select {
+	case relayCapacity <- struct{}{}:
+		defer func() { <-relayCapacity }()
+	default:
+		return nil, "", errors.New("Discord relay is busy")
+	}
+	if until := relayPause.deadline(); until.After(time.Now()) {
+		return nil, "", fmt.Errorf("relay rate limited (429); retry after %d s", int64(time.Until(until)/time.Second)+1)
+	}
+	token, err := l.identity()
 	if err != nil {
 		return nil, "", err
 	}
-	if len(raw) > localRelayMaxMediaBody {
-		return nil, "", fmt.Errorf("video exceeds the Discord upload limit")
-	}
-	return raw, resp.Header.Get("Content-Type"), nil
-}
-
-func doLocalRelay(method, path string, body io.Reader, out any) error {
-	req, err := http.NewRequest(method, localRelayURL(path), body)
-	if err != nil {
-		return err
-	}
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	if token := localRelayToken(); token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
-
-	resp, err := (&http.Client{Timeout: 120 * time.Second}).Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
-	raw, err := readLimitedBody(resp.Body)
-	if err != nil {
-		return err
-	}
-	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return fmt.Errorf("relay returned HTTP %d: %s", resp.StatusCode, truncateText(string(raw), 300))
-	}
-	if out == nil {
-		return nil
-	}
-	if err := common.Unmarshal(raw, out); err != nil {
-		return fmt.Errorf("cannot decode relay response: %w; body: %s", err, truncateText(string(raw), 200))
-	}
-	return nil
-}
-
-func localRelayURL(path string) string {
 	port := os.Getenv("PORT")
 	if port == "" && common.Port != nil {
 		port = strconv.Itoa(*common.Port)
@@ -112,22 +91,52 @@ func localRelayURL(path string) string {
 	if port == "" {
 		port = "3000"
 	}
-	return fmt.Sprintf("http://127.0.0.1:%s%s", port, path)
-}
-
-// localRelayToken finds a usable API key for the in-process relay, preferring
-// the root account and falling back to any enabled token.
-func localRelayToken() string {
-	var token model.Token
-	if err := model.DB.Where("user_id = 1").First(&token).Error; err == nil {
-		return token.Key
+	if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 {
+		return nil, "", errors.New("invalid relay port")
 	}
-	if err := model.DB.Where("status = 1").First(&token).Error; err == nil {
-		return token.Key
+	var body io.Reader
+	method := http.MethodGet
+	if payload != nil {
+		raw, err := common.Marshal(payload)
+		if err != nil {
+			return nil, "", errors.New("invalid relay request")
+		}
+		body = bytes.NewReader(raw)
+		method = http.MethodPost
 	}
-	return ""
-}
-
-func readLimitedBody(reader io.Reader) ([]byte, error) {
-	return io.ReadAll(io.LimitReader(reader, localRelayMaxBody))
+	req, err := http.NewRequestWithContext(l.ctx, method, "http://127.0.0.1:"+port+path, body)
+	if err != nil {
+		return nil, "", errors.New("invalid relay endpoint")
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	req.Header.Set("Authorization", "Bearer sk-"+token.Key)
+	resp, err := relayHTTP.Do(req)
+	if err != nil {
+		return nil, "", errors.New("local relay unavailable")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusTooManyRequests {
+		relayPause.record(resp.Header.Get("Retry-After"), 0)
+		return nil, "", fmt.Errorf("relay rate limited (429); retry after %d s", int64(time.Until(relayPause.deadline())/time.Second)+1)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, "", fmt.Errorf("relay returned HTTP %d", resp.StatusCode)
+	}
+	limit := int64(localRelayMaxBody)
+	if output == nil {
+		limit = localRelayMaxMediaBody
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil || len(raw) == 0 || int64(len(raw)) > limit {
+		return nil, "", errors.New("empty or oversized relay response")
+	}
+	if output != nil {
+		if common.Unmarshal(raw, output) != nil {
+			return nil, "", errors.New("invalid relay response")
+		}
+		return nil, "", nil
+	}
+	return raw, resp.Header.Get("Content-Type"), nil
 }

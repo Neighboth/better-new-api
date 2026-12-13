@@ -18,6 +18,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
 	"github.com/QuantumNous/new-api/relay"
+	channelapi "github.com/QuantumNous/new-api/relay/channel"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relay/helper"
@@ -505,7 +506,11 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			return
 		}
 		// A rate limit terminates this request before channel/key/model fallback.
-		if shouldStopAnonymousRateLimit(c, newAPIError) {
+		if c.GetBool(channelapi.ProviderRateLimited) || newAPIError.StatusCode == http.StatusTooManyRequests {
+			newAPIError = types.NewErrorWithStatusCode(errors.New("provider rate limited"), types.ErrorCodeBadResponseStatusCode, http.StatusTooManyRequests, types.ErrOptionWithSkipRetry())
+			break
+		}
+		if shouldStopAnonymousRateLimit(c, newAPIError) || channelapi.DiscordRelay(c) {
 			break
 		}
 
@@ -1102,6 +1107,15 @@ func RelayTask(c *gin.Context) {
 			if taskErr == nil {
 				break
 			}
+			if c.GetBool(channelapi.ProviderRateLimited) || taskErr.StatusCode == http.StatusTooManyRequests || taskErr.UpstreamStatusCode == http.StatusTooManyRequests {
+				taskErr = service.TaskErrorWrapperLocal(errors.New("provider rate limited"), "rate_limited", http.StatusTooManyRequests)
+				respondTaskError(c, taskErr)
+				return
+			}
+			if channelapi.DiscordRelay(c) {
+				respondTaskError(c, taskErr)
+				return
+			}
 
 			if !taskErr.LocalError {
 				previousTaskErr = taskErr
@@ -1197,7 +1211,7 @@ func RelayTask(c *gin.Context) {
 	}
 
 	if taskErr != nil {
-		// Aepi storm: upstream keeps answering 429/5xx after every inline
+		// Aepi storm: upstream keeps answering 5xx after every inline
 		// retry is exhausted. Park the submission in the queue and keep
 		// trying for fifteen minutes instead of failing the user.
 		if parked := relay.TryParkAepiUpstreamFailure(c, relayInfo, taskErr); parked != nil {
@@ -1230,7 +1244,7 @@ func shouldRetryTaskRelay(c *gin.Context, channelId int, taskErr *taskdto.TaskEr
 		return false
 	}
 	if taskErr.StatusCode == http.StatusTooManyRequests {
-		return true
+		return false
 	}
 	if taskErr.StatusCode == 307 {
 		return true

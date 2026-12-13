@@ -2932,7 +2932,7 @@
     "decides the top-up ratio, which groups the user can pick for tokens, and whether an override ratio applies.": "détermine le taux de recharge, les groupes que l’utilisateur peut choisir pour ses jetons, et si un taux de remplacement s’applique.",
     "decides which channels are used and which base ratio applies.": "détermine les canaux utilisés et le taux de base appliqué.",
     "Decreased user quota by {{quota}}": "Quota de l'utilisateur diminué de {{quota}}",
-    "Deduct quota from linked user accounts. If enabled, commands from unlinked Discord users will not be charged balance.": "Déduire le quota uniquement des utilisateurs ayant lié leur compte. Si activé, les commandes des utilisateurs Discord non liés ne consommeront pas de solde.",
+    "When enabled, each linked account needs one active API key named discord-bot:<Discord ID>. Otherwise, set DISCORD_RELAY_API_KEY on the server to a regular user’s quota-limited key named discord-bot.": "Si cette option est activée, chaque compte lié doit avoir une seule clé API active nommée discord-bot:<Discord ID>. Sinon, définissez DISCORD_RELAY_API_KEY sur le serveur avec la clé à quota limité d’un utilisateur standard, nommée discord-bot.",
     "Deducted by subscription": "Déduit par abonnement",
     "Deducted from user balance per search result call.": "Montant déduit du solde utilisateur à chaque appel de recherche web.",
     "Deducted Quota": "Deducted Quota",

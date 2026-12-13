@@ -243,11 +243,16 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 	// never stored and the studio could not find a task id for a generation
 	// that the upstream had already accepted and billed.
 	if resp != nil && (resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices) {
-		responseBody, _ := io.ReadAll(resp.Body)
+		defer resp.Body.Close()
+		if resp.StatusCode == http.StatusTooManyRequests {
+			c.Header("Retry-After", resp.Header.Get("Retry-After"))
+			return nil, service.TaskErrorWrapperLocal(errors.New("provider rate limited"), "rate_limited", http.StatusTooManyRequests)
+		}
+		responseBody, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 		status := resp.StatusCode
 		taskErr := service.TaskErrorWrapper(fmt.Errorf("%s", string(responseBody)), "fail_to_fetch_task", http.StatusBadGateway)
 		// Keep the provider's status so the Aepi queue can distinguish a
-		// retryable upstream storm (429/5xx) from a real client error.
+		// retryable upstream storm (5xx) from a real client error.
 		taskErr.UpstreamStatusCode = status
 		return nil, taskErr
 	}
@@ -332,7 +337,7 @@ var fetchRespBuilders = map[int]func(c *gin.Context) (respBody []byte, taskResp 
 func RelayTaskFetch(c *gin.Context, relayMode int) (taskResp *dto.TaskError) {
 	respBuilder, ok := fetchRespBuilders[relayMode]
 	if !ok {
-		taskResp = service.TaskErrorWrapperLocal(errors.New("invalid_relay_mode"), "invalid_relay_mode", http.StatusBadRequest)
+		return service.TaskErrorWrapperLocal(errors.New("invalid_relay_mode"), "invalid_relay_mode", http.StatusBadRequest)
 	}
 
 	respBody, taskErr := respBuilder(c)

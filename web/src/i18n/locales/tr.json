@@ -2933,7 +2933,7 @@
     "decides the top-up ratio, which groups the user can pick for tokens, and whether an override ratio applies.": "yükleme oranını, kullanıcının tokenler için seçebileceği grupları ve geçersiz kılma oranının uygulanıp uygulanmadığını belirler.",
     "decides which channels are used and which base ratio applies.": "hangi kanalların kullanıldığını ve hangi temel oranın uygulandığını belirler.",
     "Decreased user quota by {{quota}}": "Kullanıcı kotası {{quota}} azaltıldı",
-    "Deduct quota from linked user accounts. If enabled, commands from unlinked Discord users will not be charged balance.": "Kota yalnızca hesaplarını bağlamış kullanıcılardan düşülür. Etkinleştirilirse, hesabı bağlı olmayan kullanıcılardan bakiye kesilmez.",
+    "When enabled, each linked account needs one active API key named discord-bot:<Discord ID>. Otherwise, set DISCORD_RELAY_API_KEY on the server to a regular user’s quota-limited key named discord-bot.": "Açıkken her bağlı hesabın discord-bot:<Discord ID> adında tek bir etkin API anahtarı olmalıdır. Kapalıyken sunucuda DISCORD_RELAY_API_KEY değerini normal bir kullanıcının discord-bot adlı sınırlı kotalı anahtarı olarak ayarlayın.",
     "Deducted by subscription": "Abonelik tarafından düşüldü",
     "Deducted from user balance per search result call.": "Her arama sonucu çağrısında kullanıcı bakiyesinden düşülecek tutar.",
     "Deducted Quota": "Düşülecek Bakiye",

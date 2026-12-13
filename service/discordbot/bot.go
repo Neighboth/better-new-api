@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/QuantumNous/new-api/service"
 	"github.com/bwmarrin/discordgo"
 )
 
@@ -22,6 +23,7 @@ var (
 
 type Bot struct {
 	Session      *discordgo.Session
+	fetchImage   func(context.Context, string) (*http.Response, error)
 	stop         context.CancelFunc
 	ctx          context.Context
 	instructions instructionQueue
@@ -64,6 +66,7 @@ func StartBot() error {
 		return err
 	}
 	if err := bot.Start(); err != nil {
+		bot.Stop()
 		log.Printf("Failed to start Discord bot: %v", err)
 		return err
 	}
@@ -139,6 +142,7 @@ func NewBot() (*Bot, error) {
 	bot := &Bot{
 		ctx: ctx, stop: cancel,
 		Session:       session,
+		fetchImage:    service.FetchStudioReference,
 		UserHistory:   make(map[string][]MessageHistory),
 		ownerSessions: make(map[string]*ownerSession),
 		ownerAuth:     make(map[string]*ownerAuthRequest),
@@ -220,6 +224,7 @@ func (b *Bot) registerSlashCommands(s *discordgo.Session) {
 					Description: "Görsel açıklaması",
 					Required:    true,
 				},
+				{Type: discordgo.ApplicationCommandOptionAttachment, Name: "reference", Description: "İsteğe bağlı referans görüntüsü"},
 			},
 		},
 		{
@@ -238,6 +243,7 @@ func (b *Bot) registerSlashCommands(s *discordgo.Session) {
 					Description: "İsteğe bağlı başlangıç karesi",
 					Required:    false,
 				},
+				{Type: discordgo.ApplicationCommandOptionAttachment, Name: "reference", Description: "İsteğe bağlı referans görüntüsü"},
 			},
 		},
 		{
@@ -314,6 +320,11 @@ func (b *Bot) messageCreate(s *discordgo.Session, m *discordgo.MessageCreate) {
 }
 
 func (b *Bot) handleAutoReply(s *discordgo.Session, m *discordgo.MessageCreate, settings Settings) {
+	relay, err := b.relayFor(m.Author.ID, settings)
+	if err != nil {
+		sendBotText(s, m.ChannelID, err.Error())
+		return
+	}
 	b.historyMu.Lock()
 	userKey := m.Author.ID + "@" + m.ChannelID
 	cutoff := time.Now().Add(-30 * 24 * time.Hour)
@@ -326,6 +337,7 @@ func (b *Bot) handleAutoReply(s *discordgo.Session, m *discordgo.MessageCreate, 
 	}
 	history = append(history, MessageHistory{Role: "user", Content: m.Content, Timestamp: time.Now(), AuthorID: m.Author.ID})
 	b.UserHistory[userKey] = history
+	history = append([]MessageHistory(nil), history...)
 	b.historyMu.Unlock()
 
 	systemPrompt := settings.AISystemPrompt
@@ -342,7 +354,7 @@ func (b *Bot) handleAutoReply(s *discordgo.Session, m *discordgo.MessageCreate, 
 		modelName = "gpt-4o-mini"
 	}
 
-	reply, err := callLocalChatCompletionWithTools(s, m, modelName, messages)
+	reply, err := relay.callLocalChatCompletionWithTools(s, m, modelName, messages)
 	ref := &discordgo.MessageReference{
 		MessageID: m.ID,
 		ChannelID: m.ChannelID,
@@ -389,7 +401,7 @@ type chatMessageRequest struct {
 }
 
 // callLocalChatCompletionWithTools handles conversational AI with native tool execution and permission checks.
-func callLocalChatCompletionWithTools(s *discordgo.Session, m *discordgo.MessageCreate, modelName string, initialMessages []chatMessage) (string, error) {
+func (relay *localRelay) callLocalChatCompletionWithTools(s *discordgo.Session, m *discordgo.MessageCreate, modelName string, initialMessages []chatMessage) (string, error) {
 	_ = s.ChannelTyping(m.ChannelID)
 	tools := GetDiscordBotTools()
 	messages := make([]chatMessage, len(initialMessages))
@@ -425,11 +437,11 @@ func callLocalChatCompletionWithTools(s *discordgo.Session, m *discordgo.Message
 				Message string `json:"message"`
 			} `json:"error"`
 		}
-		if err := postToLocalRelay("/v1/chat/completions", request, &completion); err != nil {
+		if _, _, err := relay.request("/v1/chat/completions", request, &completion); err != nil {
 			return "", err
 		}
 		if completion.Error != nil && completion.Error.Message != "" {
-			return "", fmt.Errorf("%s", completion.Error.Message)
+			return "", fmt.Errorf("relay rejected chat request")
 		}
 		if len(completion.Choices) == 0 {
 			return "", fmt.Errorf("relay returned no completion choices")

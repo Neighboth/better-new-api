@@ -764,7 +764,8 @@ export function DiscordBotSettingsSection({
                       </FormLabel>
                       <FormDescription>
                         {t(
-                          'Deduct quota from linked user accounts. If enabled, commands from unlinked Discord users will not be charged balance.'
+                          'When enabled, each linked account needs one active API key named discord-bot:<Discord ID>. Otherwise, set DISCORD_RELAY_API_KEY on the server to a regular user’s quota-limited key named discord-bot.',
+                          { nsSeparator: false }
                         )}
                       </FormDescription>
                       <FormMessage />

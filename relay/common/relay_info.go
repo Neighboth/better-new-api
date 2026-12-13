@@ -670,6 +670,10 @@ func GenRelayInfo(c *gin.Context, relayFormat types.RelayFormat, request dto.Req
 		return nil, errors.New("request is not a AlphaSearchRequest")
 	case types.RelayFormatTask:
 		info = genBaseRelayInfo(c, nil)
+		// The path alone cannot distinguish a video GET from image generation.
+		if mode := c.GetInt("relay_mode"); mode != relayconstant.RelayModeUnknown {
+			info.RelayMode = mode
+		}
 		info.TaskRelayInfo = &TaskRelayInfo{}
 	case types.RelayFormatMjProxy:
 		info = genBaseRelayInfo(c, nil)

@@ -4,12 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
-	"path/filepath"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -250,7 +249,8 @@ func (a *TaskAdaptor) DoRequest(c *gin.Context, info *relaycommon.RelayInfo, req
 }
 
 func (a *TaskAdaptor) DoResponse(c *gin.Context, resp *http.Response, info *relaycommon.RelayInfo) (taskID string, taskData []byte, taskErr *taskdto.TaskError) {
-	responseBody, err := io.ReadAll(resp.Body)
+	defer resp.Body.Close()
+	responseBody, err := ReadMediaBody(resp.Body, 2<<20)
 	if err != nil {
 		taskErr = service.TaskErrorWrapper(err, "read_response_body_failed", http.StatusInternalServerError)
 		return
@@ -267,6 +267,9 @@ func (a *TaskAdaptor) DoResponse(c *gin.Context, resp *http.Response, info *rela
 		return
 	}
 
+	if strings.TrimSpace(aepiResp.Id) == "" {
+		return "", nil, service.TaskErrorWrapperLocal(errors.New("provider returned no job id"), "invalid_response", http.StatusBadGateway)
+	}
 	ov := dto.NewOpenAIVideo()
 	ov.ID = info.PublicTaskID
 	ov.TaskID = info.PublicTaskID
@@ -298,7 +301,21 @@ func (a *TaskAdaptor) FetchTask(baseUrl, key string, body map[string]any, proxy 
 	if err != nil {
 		return nil, fmt.Errorf("new proxy http client failed: %w", err)
 	}
-	return client.Do(req)
+	resp, err := service.DoProviderRequest(client, req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("provider status HTTP %d", resp.StatusCode)
+	}
+	data, err := ReadMediaBody(resp.Body, 2<<20)
+	if err != nil {
+		return nil, err
+	}
+	result := *resp
+	result.Body = io.NopCloser(bytes.NewReader(data))
+	return &result, nil
 }
 
 func (a *TaskAdaptor) absoluteOutputURL(u string) string {
@@ -434,6 +451,18 @@ func (a *TaskAdaptor) convertToAepiJobRequest(c *gin.Context, req *relaycommon.T
 		}
 	}
 
+	start, _ := req.Metadata["start_frame"].(string)
+	if start == "" {
+		start, _ = req.Metadata["startFrame"].(string)
+	}
+	end, _ := req.Metadata["end_frame"].(string)
+	if end == "" {
+		end, _ = req.Metadata["endFrame"].(string)
+	}
+	// image_url is a compatibility alias for the same start frame.
+	if rawSource == start && req.InputReference == start && req.Metadata["source"] == nil {
+		rawSource = ""
+	}
 	sourceID, err := a.resolveSource(c, rawSource)
 	if err != nil {
 		return nil, fmt.Errorf("failed to process reference source: %w", err)
@@ -570,31 +599,16 @@ func (a *TaskAdaptor) convertToAepiJobRequest(c *gin.Context, req *relaycommon.T
 	}
 
 	if req.Metadata != nil {
-		if sf, ok := req.Metadata["start_frame"].(string); ok && sf != "" {
-			if resolved, err := a.resolveSource(c, sf); err == nil && resolved != "" {
-				job.StartFrame = resolved
-			} else {
-				job.StartFrame = sf
-			}
-		} else if sf, ok := req.Metadata["startFrame"].(string); ok && sf != "" {
-			if resolved, err := a.resolveSource(c, sf); err == nil && resolved != "" {
-				job.StartFrame = resolved
-			} else {
-				job.StartFrame = sf
+		if start != "" {
+			job.StartFrame, err = a.resolveSource(c, start)
+			if err != nil {
+				return nil, err
 			}
 		}
-
-		if ef, ok := req.Metadata["end_frame"].(string); ok && ef != "" {
-			if resolved, err := a.resolveSource(c, ef); err == nil && resolved != "" {
-				job.EndFrame = resolved
-			} else {
-				job.EndFrame = ef
-			}
-		} else if ef, ok := req.Metadata["endFrame"].(string); ok && ef != "" {
-			if resolved, err := a.resolveSource(c, ef); err == nil && resolved != "" {
-				job.EndFrame = resolved
-			} else {
-				job.EndFrame = ef
+		if end != "" {
+			job.EndFrame, err = a.resolveSource(c, end)
+			if err != nil {
+				return nil, err
 			}
 		}
 
@@ -609,20 +623,9 @@ func (a *TaskAdaptor) convertToAepiJobRequest(c *gin.Context, req *relaycommon.T
 				}
 			}
 		}
-		if len(refs) > 0 {
-			var refIDs []string
-			for _, ref := range refs {
-				if ref != "" {
-					if resolved, err := a.resolveSource(c, ref); err == nil && resolved != "" {
-						refIDs = append(refIDs, resolved)
-					} else {
-						refIDs = append(refIDs, ref)
-					}
-				}
-			}
-			if len(refIDs) > 0 {
-				job.ReferenceImages = refIDs
-			}
+		job.ReferenceImages, err = a.ResolveReferences(c, refs)
+		if err != nil {
+			return nil, err
 		}
 
 		if neg, ok := req.Metadata["negative_prompt"].(string); ok && neg != "" {
@@ -687,6 +690,34 @@ func parseAspectAndResolution(size string) (aspect string, resolution string) {
 	}
 }
 
+func (a *TaskAdaptor) ResolveReferences(c *gin.Context, refs []string) ([]string, error) {
+	if len(refs) > 50 {
+		return nil, errors.New("too many media references")
+	}
+	var ids []string
+	for _, ref := range refs {
+		if strings.TrimSpace(ref) == "" {
+			return nil, errors.New("empty media reference")
+		}
+		id, err := a.resolveSource(c, ref)
+		if err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, nil
+}
+
+func ReadMediaBody(r io.Reader, limit int64) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if err != nil || len(data) == 0 || int64(len(data)) > limit {
+		return nil, errors.New("invalid or oversized media body")
+	}
+	return data, nil
+}
+
+const maxSourceBytes = service.StudioReferenceMaxMiB << 20
+
 func (a *TaskAdaptor) resolveSource(c *gin.Context, rawSource string) (string, error) {
 	rawSource = strings.TrimSpace(rawSource)
 	if strings.HasPrefix(rawSource, "upload_") {
@@ -694,23 +725,21 @@ func (a *TaskAdaptor) resolveSource(c *gin.Context, rawSource string) (string, e
 	}
 
 	// 1. Check if multipart form contains uploaded file
-	if c != nil && c.Request != nil && strings.HasPrefix(c.GetHeader("Content-Type"), "multipart/form-data") {
+	if rawSource == "" && c != nil && c.Request != nil && strings.HasPrefix(c.GetHeader("Content-Type"), "multipart/form-data") {
 		if mf, err := c.MultipartForm(); err == nil && mf != nil {
 			for _, key := range []string{"input_reference", "image", "source", "file"} {
 				if files, ok := mf.File[key]; ok && len(files) > 0 {
 					fh := files[0]
 					f, err := fh.Open()
-					if err == nil {
-						defer f.Close()
-						data, readErr := io.ReadAll(f)
-						if readErr == nil && len(data) > 0 {
-							contentType := fh.Header.Get("Content-Type")
-							if contentType == "" {
-								contentType = http.DetectContentType(data)
-							}
-							return a.uploadBinary(fh.Filename, contentType, data)
-						}
+					if err != nil {
+						return "", errors.New("media attachment unavailable")
 					}
+					defer f.Close()
+					data, err := ReadMediaBody(f, maxSourceBytes)
+					if err != nil {
+						return "", err
+					}
+					return a.uploadBinary(c, fh.Filename, http.DetectContentType(data), data)
 				}
 			}
 		}
@@ -742,31 +771,30 @@ func (a *TaskAdaptor) resolveSource(c *gin.Context, rawSource string) (string, e
 				ext = ".webp"
 			}
 		}
-		data, err := base64.StdEncoding.DecodeString(payload)
+		data, err := ReadMediaBody(base64.NewDecoder(base64.StdEncoding, strings.NewReader(payload)), maxSourceBytes)
 		if err != nil {
 			return "", fmt.Errorf("failed to decode base64 source: %w", err)
 		}
-		return a.uploadBinary("source"+ext, mimeType, data)
+		return a.uploadBinary(c, "source"+ext, mimeType, data)
 	}
 
 	// 3. HTTP / HTTPS URL
 	if strings.HasPrefix(rawSource, "http://") || strings.HasPrefix(rawSource, "https://") {
-		client := service.GetSSRFProtectedHTTPClient()
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
 		defer cancel()
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawSource, nil)
+		resp, err := service.FetchStudioReference(ctx, rawSource)
 		if err != nil {
-			return "", err
-		}
-		resp, err := client.Do(req)
-		if err != nil {
-			return "", fmt.Errorf("failed to fetch remote source URL: %w", err)
+			return "", errors.New("remote media unavailable")
 		}
 		defer resp.Body.Close()
+		if resp.StatusCode == http.StatusTooManyRequests {
+			c.Set(channel.ProviderRateLimited, true)
+			c.Header("Retry-After", resp.Header.Get("Retry-After"))
+		}
 		if resp.StatusCode != http.StatusOK {
 			return "", fmt.Errorf("failed to download remote source URL, status: %d", resp.StatusCode)
 		}
-		data, err := io.ReadAll(resp.Body)
+		data, err := ReadMediaBody(resp.Body, maxSourceBytes)
 		if err != nil {
 			return "", fmt.Errorf("failed to read remote source data: %w", err)
 		}
@@ -774,17 +802,14 @@ func (a *TaskAdaptor) resolveSource(c *gin.Context, rawSource string) (string, e
 		if contentType == "" {
 			contentType = http.DetectContentType(data)
 		}
-		name := filepath.Base(rawSource)
-		if name == "" || name == "." || name == "/" {
-			name = "source.png"
-		}
-		return a.uploadBinary(name, contentType, data)
+		u, _ := url.Parse(rawSource)
+		return a.uploadBinary(c, path.Base(u.Path), contentType, data)
 	}
 
 	return rawSource, nil
 }
 
-func (a *TaskAdaptor) uploadBinary(filename, contentType string, data []byte) (string, error) {
+func (a *TaskAdaptor) uploadBinary(c *gin.Context, filename, contentType string, data []byte) (string, error) {
 	client, err := service.GetHttpClientWithProxy(a.proxy)
 	if err != nil {
 		return "", err
@@ -793,7 +818,7 @@ func (a *TaskAdaptor) uploadBinary(filename, contentType string, data []byte) (s
 		filename = "source.png"
 	}
 	uploadURL := fmt.Sprintf("%s/v1/uploads?name=%s", a.baseURL, url.QueryEscape(filename))
-	req, err := http.NewRequest(http.MethodPost, uploadURL, bytes.NewReader(data))
+	req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodPost, uploadURL, bytes.NewReader(data))
 	if err != nil {
 		return "", err
 	}
@@ -806,25 +831,25 @@ func (a *TaskAdaptor) uploadBinary(filename, contentType string, data []byte) (s
 		req.Header.Set("Content-Type", "application/octet-stream")
 	}
 
-	resp, err := client.Do(req)
+	resp, err := channel.DoMediaRequest(c, client, req)
 	if err != nil {
-		return "", fmt.Errorf("failed to upload binary to Aepi: %w", err)
+		return "", errors.New("provider upload unavailable")
 	}
 	defer resp.Body.Close()
-	respBody, err := io.ReadAll(resp.Body)
+	respBody, err := ReadMediaBody(resp.Body, 64<<10)
 	if err != nil {
 		return "", fmt.Errorf("failed to read upload response body: %w", err)
 	}
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
-		return "", fmt.Errorf("aepi upload returned %d: %s", resp.StatusCode, string(respBody))
+		return "", fmt.Errorf("aepi upload returned %d", resp.StatusCode)
 	}
 
 	var upRes AepiUploadResponse
-	if err := json.Unmarshal(respBody, &upRes); err != nil {
+	if err := common.Unmarshal(respBody, &upRes); err != nil {
 		return "", fmt.Errorf("failed to parse aepi upload response: %w", err)
 	}
 	if upRes.Id == "" {
-		return "", fmt.Errorf("aepi upload returned empty id: %s", string(respBody))
+		return "", errors.New("aepi upload returned empty id")
 	}
 	return upRes.Id, nil
 }

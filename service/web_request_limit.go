@@ -57,14 +57,18 @@ var webpageLimits = &webRequestLimits{hosts: make(map[string]*webHostState)}
 var ErrWebRequestCapacity = errors.New("web request capacity is busy")
 
 type webLimitTransport struct {
-	base   http.RoundTripper
-	limits *webRequestLimits
+	base     http.RoundTripper
+	limits   *webRequestLimits
+	provider string
 }
 
 // Reserve a record before dialing, including on redirects, so concurrent 429s
 // cannot fill the table and cause an active cooldown to be discarded.
 func (t webLimitTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	host := strings.TrimSuffix(strings.ToLower(req.URL.Hostname()), ".")
+	if t.provider != "" {
+		host = t.provider
+	}
 	limits := t.limits
 	limits.Lock()
 	now := time.Now()
@@ -79,6 +83,9 @@ func (t webLimitTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 		}
 		if len(limits.hosts) >= 1024 {
 			limits.Unlock()
+			if req.Body != nil {
+				_ = req.Body.Close()
+			}
 			return nil, ErrWebRequestCapacity
 		}
 		state = &webHostState{}
@@ -87,6 +94,9 @@ func (t webLimitTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 	if state.deadline.After(now) {
 		err := webRateLimit(state.deadline, now)
 		limits.Unlock()
+		if req.Body != nil {
+			_ = req.Body.Close()
+		}
 		return nil, err
 	}
 	state.active++
@@ -130,4 +140,31 @@ func (limits *webRequestLimits) get(client *http.Client, req *http.Request) (*ht
 
 func FetchWebpageText(req *http.Request) (*http.Response, error) {
 	return webpageLimits.get(GetSSRFProtectedHTTPClient(), req)
+}
+
+// Share the cooldown across provider operations, independent of the selected
+// account, key, model, proxy or route. Keep it separate from public web fetches.
+var providerLimits = &webRequestLimits{hosts: make(map[string]*webHostState)}
+
+func DoProviderRequest(client *http.Client, req *http.Request) (*http.Response, error) {
+	guarded := *client
+	base := guarded.Transport
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	host := strings.TrimSuffix(strings.ToLower(req.URL.Hostname()), ".")
+	if port := req.URL.Port(); port != "" && port != "443" && port != "80" {
+		host += ":" + port
+	}
+	guarded.Transport = webLimitTransport{base: base, limits: providerLimits, provider: host}
+	guarded.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	if guarded.Timeout == 0 || guarded.Timeout > 120*time.Second {
+		guarded.Timeout = 120 * time.Second
+	}
+	res, err := guarded.Do(req)
+	var limited *WebRateLimitError
+	if errors.As(err, &limited) {
+		return nil, limited
+	}
+	return res, err
 }

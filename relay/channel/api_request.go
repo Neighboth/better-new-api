@@ -637,8 +637,14 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 		}
 	}
 
-	resp, err := relayClient.Do(req)
-	if err != nil && usingUnifiedTunnel && req.GetBody != nil {
+	guarded := info.ChannelType == rootconstant.ChannelTypeAepi || DiscordRelay(c)
+	var resp *http.Response
+	if guarded {
+		resp, err = DoMediaRequest(c, &relayClient, req.WithContext(c.Request.Context()))
+	} else {
+		resp, err = relayClient.Do(req)
+	}
+	if !guarded && err != nil && usingUnifiedTunnel && req.GetBody != nil {
 		// Dead/broken tunnel transport failure: report for isolated single-port replacement & failover across up to 3 fresh tunnels!
 		for failoverAttempt := 0; failoverAttempt < 3 && err != nil; failoverAttempt++ {
 			if activeTunnelSel != nil && activeTunnelSel.Provider == "vpngate" {

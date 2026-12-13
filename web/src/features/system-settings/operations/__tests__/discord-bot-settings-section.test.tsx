@@ -107,6 +107,8 @@ test('requires the first token, then submits token and enable together and clear
 
 test('saves channel IDs, configured model ID and video toggle together without replacing a stored token', async () => {
   const queryClient = renderBot(true)
+  expect(screen.getByText(/DISCORD_RELAY_API_KEY/)).toBeVisible()
+  expect(screen.getByText(/discord-bot:<Discord ID>/)).toBeVisible()
   const user = userEvent.setup()
   fireEvent.change(screen.getByRole('textbox', { name: 'Chat Channel ID' }), {
     target: { value: 'chat-channel' },

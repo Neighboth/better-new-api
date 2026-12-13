@@ -96,6 +96,10 @@ func AdmitQueuedAepiTaskOnce() bool {
 	testCtx.Set("aepi_queued_task_force_public", task.TaskID)
 
 	RelayTask(testCtx)
+	if w.Code == http.StatusTooManyRequests {
+		failQueuedAepiTask(task.ID, "Provider rate limited admission (429); wait before submitting a new task.")
+		return true
+	}
 
 	// The replay may have finished a few ways. Re-read the placeholder:
 	//   QUEUED  - the park logic put it back to wait for the next attempt

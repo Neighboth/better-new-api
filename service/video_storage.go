@@ -332,6 +332,29 @@ func storedAssetLocation(userID int, asset model.VideoAsset) (diskPath string, p
 	return filepath.Join(videoUploadsDir, directory, asset.FileName), "/uploads/videos/" + directory + "/" + asset.FileName
 }
 
+// OpenTaskVideo is restricted to the exact active asset written by task polling.
+func OpenTaskVideo(task *model.Task) (*os.File, error) {
+	name := filepath.Base(task.PrivateData.ResultURL)
+	if task.UserId <= 0 || !filepath.IsLocal(name) || strings.ContainsAny(name, `\/:`) || name == "." {
+		return nil, os.ErrNotExist
+	}
+	var asset model.VideoAsset
+	err := model.DB.Where("user_id = ? AND task_id = ? AND file_name = ? AND kind = ? AND deleted = ? AND expires_at > ?",
+		task.UserId, task.GetUpstreamTaskID(), name, "video", false, time.Now().Unix()).First(&asset).Error
+	if err != nil || asset.FileName != name || asset.TaskId != task.GetUpstreamTaskID() {
+		return nil, os.ErrNotExist
+	}
+	path, expected := storedAssetLocation(task.UserId, asset)
+	if task.PrivateData.ResultURL != expected {
+		return nil, os.ErrNotExist
+	}
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() != asset.Size {
+		return nil, os.ErrNotExist
+	}
+	return os.OpenInRoot(filepath.Dir(path), name)
+}
+
 // removeStoredAssetFile removes the primary stored file and, for legacy rows,
 // the uploads/merged bucket as well. Missing files are never an error.
 func removeStoredAssetFile(userID int, asset model.VideoAsset) error {

@@ -7,18 +7,15 @@
 // the "10 concurrent" ceiling is enforced without failing users.
 //
 // The same queue absorbs a transient upstream storm: when Aepi answers a
-// submit with 429 (or 5xx / no response at all) after every inline retry is
+// submit with 5xx / no response at all after every inline retry is
 // exhausted, the submission is parked as QUEUED and retried by the dispatcher
 // for up to fifteen minutes. If the storm outlasts the window the task is marked
 // FAILURE with a clear reason instead of an opaque upstream error - the user
 // is never surprised by a task that disappears, and billing is never leaked
 // (the pre-consumption is refunded, and the admission replay bills fresh).
 //
-// Multi-node correctness: the dispatcher claim is a CAS on the row, and the
-// in-flight count is read from the shared task table, so several nodes do not
-// admit the same task twice. A node that over-admits by a race window only
-// wastes one admission attempt, which the upstream then 429s back into the
-// queue - the five-minute window absorbs it.
+// A CAS protects each dispatcher claim. The in-flight count and submission
+// are not atomic: if the provider refuses admission with 429, stop the job.
 package relay
 
 import (
@@ -35,6 +32,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/relay/channel"
 	taskaepi "github.com/QuantumNous/new-api/relay/channel/task/aepi"
 	taskcommon "github.com/QuantumNous/new-api/relay/channel/task/taskcommon"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
@@ -69,13 +67,13 @@ func IsAepiConcurrentLimitedModel(modelName string) bool {
 }
 
 // IsRetryableUpstreamFailureStatus reports whether an upstream answer is a
-// transient capacity/health storm rather than a client error: 429, 5xx, and
+// transient health storm rather than a rate limit: 5xx and
 // 0 (no answer at the transport layer).
 func IsRetryableUpstreamFailureStatus(status int) bool {
 	if status == 0 {
 		return true
 	}
-	return status == http.StatusTooManyRequests || (status >= 500 && status < 600)
+	return status >= 500 && status < 600
 }
 
 // upstreamRetryDelay grows the wait between admission attempts: attempt 1 -> 5s,
@@ -191,6 +189,11 @@ func EnqueueAepiRelay(c *gin.Context, relayInfo *relaycommon.RelayInfo) (*relayd
 	if AepiInflightCount() < AepiConcurrentSlots {
 		return nil, nil
 	}
+	// The dispatcher cannot revalidate Discord opt-in and token ownership.
+	if channel.DiscordRelay(c) {
+		c.Header("Retry-After", "60")
+		return nil, service.TaskErrorWrapperLocal(fmt.Errorf("provider capacity exhausted"), "capacity", http.StatusTooManyRequests)
+	}
 	bodyData, contentType, ok := queuedRowBody(c)
 	if !ok {
 		return nil, nil
@@ -215,7 +218,7 @@ func EnqueueAepiRelay(c *gin.Context, relayInfo *relaycommon.RelayInfo) (*relayd
 	return ov, nil
 }
 
-// TryParkAepiUpstreamFailure absorbs a retryable upstream storm (429/5xx/transport
+// TryParkAepiUpstreamFailure absorbs a retryable upstream storm (5xx/transport
 // error) into the queue after every inline retry is exhausted. It returns the
 // parked video object (respond HTTP 202 with it) or nil when the failure is
 // not retryable/queueable, in which case the caller proceeds to the normal
@@ -224,10 +227,10 @@ func EnqueueAepiRelay(c *gin.Context, relayInfo *relaycommon.RelayInfo) (*relayd
 // Fresh inline failure: a new QUEUED row is created and the caller's pre-consume
 // hold is refunded (the admission replay bills fresh). Admission replay
 // (aepi_queued_task_force_public is set): the claimed placeholder is re-queued
-// with an attempts counter and a backoff; when the five-minute window from the
+// with an attempts counter and a backoff; when the fifteen-minute window from the
 // original park is exhausted the placeholder is marked FAILURE instead.
 func TryParkAepiUpstreamFailure(c *gin.Context, relayInfo *relaycommon.RelayInfo, taskErr *dto.TaskError) *relaydto.OpenAIVideo {
-	if taskErr == nil || taskErr.LocalError {
+	if taskErr == nil || taskErr.LocalError || taskErr.StatusCode == http.StatusTooManyRequests || channel.DiscordRelay(c) || c.GetBool(channel.ProviderRateLimited) {
 		return nil
 	}
 	if !IsAepiConcurrentLimitedModel(relayInfo.OriginModelName) {
@@ -254,7 +257,7 @@ func TryParkAepiUpstreamFailure(c *gin.Context, relayInfo *relaycommon.RelayInfo
 		}
 		attempts := row.PrivateData.AttemptCount + 1
 		if now >= enqueuedAt+AepiUpstreamRetryWindowSeconds {
-			reason := "Aepi kept returning 429 (upstream capacity) for 15 minutes; the task was cancelled"
+			reason := "Aepi submission retry window expired after 15 minutes; the task was cancelled"
 			_ = model.DB.Model(&model.Task{}).
 				Where("id = ?", row.ID).
 				Updates(map[string]interface{}{
@@ -263,7 +266,7 @@ func TryParkAepiUpstreamFailure(c *gin.Context, relayInfo *relaycommon.RelayInfo
 					"fail_reason": reason,
 					"finish_time": now,
 				}).Error
-			common.SysError(fmt.Sprintf("aepi queue: task %s abandoned after %d attempts and %d seconds of upstream 429s", forced, attempts, now-enqueuedAt))
+			common.SysError(fmt.Sprintf("aepi queue: task %s abandoned after %d attempts and %d seconds", forced, attempts, now-enqueuedAt))
 			return nil
 		}
 		privateData := row.PrivateData
@@ -335,7 +338,7 @@ func failExpiredQueuedAepiTasks(now int64) int {
 		if enqueuedAt == 0 || now < enqueuedAt+AepiUpstreamRetryWindowSeconds {
 			continue
 		}
-		reason := "Aepi kept returning 429 (upstream capacity) for 15 minutes; the task was cancelled"
+		reason := "Aepi submission retry window expired after 15 minutes; the task was cancelled"
 		res := model.DB.Model(&model.Task{}).
 			Where("id = ? AND status = ?", row.ID, model.TaskStatusQueued).
 			Updates(map[string]interface{}{
@@ -345,7 +348,7 @@ func failExpiredQueuedAepiTasks(now int64) int {
 				"finish_time": now,
 			})
 		if res.RowsAffected == 1 {
-			common.SysError(fmt.Sprintf("aepi queue: task %s abandoned after 15 minute retry window (upstream 429)", row.TaskID))
+			common.SysError(fmt.Sprintf("aepi queue: task %s abandoned after 15 minute retry window", row.TaskID))
 			failed++
 		}
 	}

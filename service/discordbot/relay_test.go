@@ -1,0 +1,171 @@
+package discordbot
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/model"
+	"github.com/bwmarrin/discordgo"
+	"github.com/glebarez/sqlite"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
+)
+
+func discordRelayFixture(t *testing.T, handler http.HandlerFunc) (*Bot, *discordgo.MessageCreate, *[]string) {
+	t.Helper()
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	conn, err := db.DB()
+	require.NoError(t, err)
+	conn.SetMaxOpenConns(1)
+	oldDB := model.DB
+	model.DB = db
+	t.Cleanup(func() { model.DB = oldDB; _ = conn.Close() })
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Token{}))
+	require.NoError(t, db.Create(&[]model.User{{Id: 1, Username: "fixture-root", Role: common.RoleRootUser, AffCode: "a"}, {Id: 2, Username: "fixture-user", DiscordId: "8", AffCode: "b"}, {Id: 3, Username: "fixture-bot", AffCode: "c"}}).Error)
+	require.NoError(t, db.Create(&[]model.Token{{UserId: 1, Key: "fixtureRoot", RemainQuota: 1}, {UserId: 2, Key: "fixturePrivate", Name: "other", RemainQuota: 1}, {UserId: 3, Key: "fixtureShared", RemainQuota: 1, Name: "discord-bot"}}).Error)
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	t.Setenv("PORT", strings.TrimPrefix(server.URL, "http://127.0.0.1:"))
+	t.Setenv("DISCORD_RELAY_API_KEY", "")
+	var responses []string
+	b := instructionBot(t, 0, func(r *http.Request) (int, string) {
+		data, err := io.ReadAll(r.Body)
+		assert.NoError(t, err)
+		responses = append(responses, string(data))
+		return 200, `{"id":"21"}`
+	})
+	m := &discordgo.MessageCreate{Message: &discordgo.Message{ID: "20", Author: &discordgo.User{ID: "8"}, Content: "!imagine blue", ChannelID: "12", GuildID: "23"}}
+	return b, m, &responses
+}
+
+func TestDiscordRelayRequiresExplicitBillingIdentity(t *testing.T) {
+	var calls atomic.Int32
+	b, m, replies := discordRelayFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		assert.Equal(t, "Bearer sk-fixtureOptIn", r.Header.Get("Authorization"))
+		w.WriteHeader(403)
+		_, _ = w.Write([]byte(`{"error":{"message":"sensitive fixture"}}`))
+	})
+	settings := currentSettings()
+	b.handleCommand(b.Session, m, settings)
+	settings.OnlyLinkedAccounts = true
+	setCurrentSettings(settings)
+	b.handleCommand(b.Session, m, settings)
+	assert.Zero(t, calls.Load())
+	require.NoError(t, model.DB.Create(&model.Token{UserId: 2, Name: "discord-bot:8", Key: "fixtureOptIn", RemainQuota: 1}).Error)
+	b.handleCommand(b.Session, m, settings)
+	require.NoError(t, model.DB.Model(&model.User{}).Where("id = ?", 2).Update("status", common.UserStatusDisabled).Error)
+	b.handleCommand(b.Session, m, settings)
+	assert.Equal(t, int32(1), calls.Load())
+	assert.NotContains(t, strings.Join(*replies, ""), "sensitive fixture")
+}
+
+func TestDiscordRelayRejectsUnconfiguredMediaChannels(t *testing.T) {
+	var calls atomic.Int32
+	b, m, replies := discordRelayFixture(t, func(w http.ResponseWriter, r *http.Request) { calls.Add(1); w.WriteHeader(403) })
+	settings := currentSettings()
+	settings.ChatChannelID = "12"
+	settings.ImageChannelID = ""
+	settings.VideoChannelID = ""
+	setCurrentSettings(settings)
+	for _, command := range []string{"!imagine blue", "!video sky"} {
+		m.Content = command
+		b.handleCommand(b.Session, m, settings)
+	}
+	assert.Zero(t, calls.Load())
+	assert.Contains(t, strings.Join(*replies, ""), "configured image channel")
+	assert.Contains(t, strings.Join(*replies, ""), "configured video channel")
+}
+
+func TestDiscordMediaDispatchUsesAttachmentBytesAndDeliversFiles(t *testing.T) {
+	const frame = "data:image/png;base64,iVBORw0KGgph"
+	const ref = "data:image/png;base64,iVBORw0KGgpi"
+	const videoBytes = "\x00\x00\x00\x18ftypisom"
+	for _, tc := range []struct {
+		command      string
+		slash, start bool
+	}{
+		{"imagine", false, false}, {"imagine", true, false}, {"video", false, false}, {"video", true, false}, {"video-start", false, true}, {"video", true, true},
+	} {
+		name := "!" + tc.command
+		if tc.slash {
+			name = "slash-" + tc.command
+			if tc.start {
+				name += "-start"
+			}
+		}
+		t.Run(name, func(t *testing.T) {
+			var submissions atomic.Int32
+			b, m, replies := discordRelayFixture(t, func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, "Bearer sk-fixtureShared", r.Header.Get("Authorization"))
+				switch r.URL.Path {
+				case "/v1/images/generations", "/v1/videos":
+					submissions.Add(1)
+					assert.Equal(t, http.MethodPost, r.Method)
+					var body map[string]any
+					assert.NoError(t, common.DecodeJson(r.Body, &body))
+					if tc.command == "imagine" {
+						assert.Equal(t, map[string]any{"model": "image", "prompt": "blue", "n": float64(1), "images": []any{ref}}, body)
+						_, _ = io.WriteString(w, `{"data":[{"b64_json":"iVBORw0KGgph"}]}`)
+						return
+					}
+					expected := map[string]any{"prompt": "blue", "model": "video", "reference_images": []any{ref}}
+					if tc.start {
+						expected["image_url"] = frame
+						expected["start_frame"] = frame
+					}
+					assert.Equal(t, expected, body)
+					w.WriteHeader(202)
+					_, _ = io.WriteString(w, `{"id":"task_public","status":"queued"}`)
+				case "/v1/videos/task_public":
+					_, _ = io.WriteString(w, `{"id":"task_public","status":"completed"}`)
+				case "/v1/videos/task_public/content":
+					_, _ = io.WriteString(w, videoBytes)
+				default:
+					t.Errorf("unexpected path %s", r.URL.Path)
+					w.WriteHeader(400)
+				}
+			})
+			t.Setenv("DISCORD_RELAY_API_KEY", "sk-fixtureShared")
+			b.fetchImage = func(ctx context.Context, raw string) (*http.Response, error) {
+				data := "\x89PNG\r\n\x1a\n" + raw[len(raw)-1:]
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(data)), ContentLength: -1}, nil
+			}
+			a := &discordgo.MessageAttachment{URL: "https://cdn.discordapp.com/attachments/1/2.png?signature=a", ContentType: "image/png"}
+			z := &discordgo.MessageAttachment{URL: "https://cdn.discordapp.com/attachments/1/3.png?signature=b", ContentType: "image/png"}
+			if tc.slash {
+				data := discordgo.ApplicationCommandInteractionData{Name: tc.command, Options: []*discordgo.ApplicationCommandInteractionDataOption{{Name: "prompt", Type: discordgo.ApplicationCommandOptionString, Value: "blue"}, {Name: "reference", Type: discordgo.ApplicationCommandOptionAttachment, Value: "3"}}, Resolved: &discordgo.ApplicationCommandInteractionDataResolved{Attachments: map[string]*discordgo.MessageAttachment{"2": a, "3": z}}}
+				if tc.start {
+					data.Options = append(data.Options, &discordgo.ApplicationCommandInteractionDataOption{Name: "start_frame", Type: discordgo.ApplicationCommandOptionAttachment, Value: "2"})
+				}
+				b.HandleInteraction(b.Session, &discordgo.InteractionCreate{Interaction: &discordgo.Interaction{Type: discordgo.InteractionApplicationCommand, ID: "42", AppID: "7", Token: "fixture", ChannelID: m.ChannelID, Member: &discordgo.Member{User: m.Author}, Data: data}})
+			} else {
+				m.Content = "!" + tc.command + " blue"
+				if tc.start {
+					m.Attachments = append(m.Attachments, a)
+				}
+				m.Attachments = append(m.Attachments, z)
+				b.handleCommand(b.Session, m, currentSettings())
+			}
+			require.EqualValues(t, 1, submissions.Load())
+			require.Len(t, *replies, 2)
+			last := (*replies)[1]
+			assert.NotContains(t, last, "signature=")
+			if tc.command == "imagine" {
+				assert.Contains(t, last, "image.png")
+				assert.Contains(t, last, "\x89PNG\r\n\x1a\na")
+			} else {
+				assert.Contains(t, last, "video.mp4")
+				assert.Contains(t, last, videoBytes)
+			}
+		})
+	}
+}

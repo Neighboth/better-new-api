@@ -21,7 +21,7 @@ const (
 )
 
 func accentColor() *int {
-	color := CurrentSettings.EmbedColor
+	color := currentSettings().EmbedColor
 	if color <= 0 {
 		color = 0x5865F2
 	}
@@ -182,10 +182,7 @@ func respondPanel(s *discordgo.Session, i *discordgo.InteractionCreate, componen
 func extractV1(components []discordgo.MessageComponent) (*discordgo.MessageEmbed, []discordgo.MessageComponent) {
 	var sb strings.Builder
 	var rows []discordgo.MessageComponent
-	color := 0x5865F2
-	if CurrentSettings.EmbedColor > 0 {
-		color = CurrentSettings.EmbedColor
-	}
+	color := *accentColor()
 
 	var walk func(c discordgo.MessageComponent)
 	walk = func(c discordgo.MessageComponent) {

@@ -48,7 +48,7 @@
 | R22 | VERIFIED_LOCAL | Composer ve ayrıntılar ortak büyük önizlemeyi açar. Video ortak player, ses kontrolleri, görüntü contain; klavye, odak dönüşü ve kapatma React testlerinde doğrulandı. |
 | R23 | VERIFIED_LOCAL | Moderasyon, otomatik yönlendirme, medya, asistan ve kullanıcı engellerinde gerçek site kataloğu ve görünen ad/ID. Kanal düzenleme sağlayıcı kataloğunu korur. |
 | R24 | VERIFIED_LOCAL | Moderasyon ve filigran muafiyetlerinde kompakt, açıklamalı seçimler; filigran modelleri site kataloğundan. Sekiz dil kontrol edildi. |
-| R25 | IN_PROGRESS | Discord video modeli/toggle ve ayrı sohbet/görüntü/video kanalları toplu kaydediliyor. Attachment referansları, komutla start frame ve gerçek relay kontratı henüz doğrulanmadı. |
+| R25 | VERIFIED_LOCAL | Ayrı sohbet/görüntü/video kanalları, model ve video anahtarı; prefix/slash komutlarında görüntü referansı ve video başlangıç karesi. Discord REST taklidi ve gerçek relay → SQLite → yerel Aepi HTTP kontratı ayrı ayrı doğrulandı. Canlı bot, ücretli üretim ve tüm adaptörler denenmedi. |
 | R26 | VERIFIED_LOCAL | Görüntü/video kanalındaki yeni mesajlardan sonra yönerge altta yeniden gönderilir ve sabitlenir; ardından eski bot yönergesi silinir. Yeniden bağlanma, izin ve 429 davranışı yerel Discord REST taklidiyle doğrulandı. |
 | R27 | VERIFIED_LOCAL | Discord OAuth kapalıysa UI ve backend botu etkinleştirmez. OAuth kapatılınca bot bayrağı aynı işlemde kapanır ve yerel bot durur. |
 | R28 | OPEN | Discord /link tek kullanımlık süreli kod ve link; profil bağlamaları kod girişi/OAuth butonu/link ile bağlasın; login redirect güvenli; hesap çalma/replay önlensin. |
@@ -558,10 +558,33 @@
   `go build ./...`, `git diff --check` PASS. Canlı Discord ve birden fazla
   eşzamanlı bot instance'ı denenmedi. Bekleme kaydı process içindedir.
 
+### Dilim 19 — R25 Discord medya ve relay
+
+- R26 `ef0be195325c73831fd65fb8d581c774ccb3b83c` önceki uzak main.
+- İlk route testinde video GET modu, queued durum eşlemesi ve yerel video içeriği
+  başarısızdı. Ardından çift frame yüklemesi, kaybolan image edit girdisi, Aepi
+  202 sonrası nil usage panic ve boş çıktının 200 olması FAIL olarak gözlendi.
+  Tamamlanan yerel videoda kullanıcı/görev/aktif dosya kaydı ve boyut eşleştirilir.
+- `!imagine`, `!video`, `!video-start`, `/imagine`, `/video` aynı iş yolunu
+  kullanır. Discord CDN imzaları sağlayıcıya aktarılmaz. 8 MiB toplam giriş,
+  4 eşzamanlı medya işi, en çok 120 durum okuması; 24 MiB ikili çıktı sınırı.
+  Bağlı hesap için tek açık `discord-bot:<Discord ID>` anahtarı; paylaşımlı
+  kullanımda `DISCORD_RELAY_API_KEY` ile sonlu kotalı normal kullanıcının
+  `discord-bot` anahtarı gerekir. Her relay isteğinde sahiplik tekrar kontrol edilir.
+- Aepi yükleme/submit/poll yanıtları boyut ve süre sınırlı. Sağlayıcı 429 ve
+  90001 s Retry-After için ikinci istek yerel reddedildi, yeniden gönderim veya
+  kuyruk satırı yok. Discord dolu Aepi kuyruğuna girmez. Cooldown process içi;
+  video worker'ın DB/dosya yazma adımı fixture'da simüle edildi. R43 açık.
+- `go test ./router ./service/discordbot ./relay/channel/task/aepi ./relay/channel -count=1 -timeout=110s` PASS.
+  `go test ./router ./relay/channel/task/aepi ./relay/channel ./relay ./service ./controller ./model -run 'TestDiscordMedia|TestConvertToAepi|TestConvertToOpenAIVideo|TestAnonymous|TestStudioReference|TestWebpageRenderRespects|TestRetryAfterCooldown|TestVideoProxy|TestTaskStatus|TestAepi' -count=1 -timeout=90s` PASS (relay ve model eşleşme yok).
+- `bun run test discord-oauth-save.test.tsx discord-bot-settings-section.test.tsx --maxWorkers=2 --testTimeout=20000`: 2 dosya/4 PASS. `bun run typecheck`, değişen
+  iki TSX'te oxlint/oxfmt check, `bun run build` (64.194 MB), `go build ./...`,
+  `git diff --check` PASS. Windows, SQLite, sentetik Discord ve loopback provider.
+
 ## Devam kaydı
 
 - R01/R02, R08–R15 commit/push/ref doğrulandı. R16 Linux doğrulaması engelli.
-- R17–R24 ve R33 yerel doğrulandı. Sıradaki işler: R25–R32 ve R34–R49 açık maddeler. R01 production güvenlik garantisi değildir.
+- R17–R27 ve R33 yerel doğrulandı. Sıradaki işler: R28–R32 ve R34–R49 açık maddeler. R01 production güvenlik garantisi değildir.
 - R07 kalan: görünür tarayıcı fullscreen/resizing ve ham video bağlamları.
 - Eski 30 maddelik listedeki 12/27/30 engelleri yeni kimliklerle R16/R44/R48:
   Linux izolasyonu veya sanitize production request/stack kanıtı olmadan kapatma.

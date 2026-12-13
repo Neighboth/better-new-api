@@ -56,6 +56,20 @@ func VideoProxy(c *gin.Context) {
 			fmt.Sprintf("Task is not completed yet, current status: %s", task.Status))
 		return
 	}
+	// The poller already stored (and processed) this task's video. Never send
+	// a local upload path to a provider or trust the URL as a filesystem path.
+	if strings.HasPrefix(task.PrivateData.ResultURL, "/uploads/videos/") {
+		file, err := service.OpenTaskVideo(task)
+		if err != nil {
+			videoProxyError(c, http.StatusNotFound, "invalid_request_error", "Video is unavailable")
+			return
+		}
+		defer file.Close()
+		c.Header("Cache-Control", "private, no-store")
+		c.Header("X-Content-Type-Options", "nosniff")
+		http.ServeContent(c.Writer, c.Request, filepath.Base(file.Name()), time.Time{}, file)
+		return
+	}
 
 	channel, err := model.CacheGetChannel(task.ChannelId)
 	if err != nil {

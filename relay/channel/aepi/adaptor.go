@@ -2,7 +2,6 @@ package aepi
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -10,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/relay/channel"
 	taskaepi "github.com/QuantumNous/new-api/relay/channel/task/aepi"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
@@ -101,6 +102,32 @@ func (a *Adaptor) ConvertImageRequest(c *gin.Context, info *relaycommon.RelayInf
 		Resolution: resolution,
 	}
 
+	var refs []string
+	for _, raw := range [][]byte{request.Image, request.ImageURL, request.Images} {
+		if len(raw) == 0 || string(raw) == "null" {
+			continue
+		}
+		var items []string
+		if err := common.Unmarshal(raw, &items); err != nil {
+			var single string
+			if err := common.Unmarshal(raw, &single); err != nil {
+				return nil, errors.New("invalid image reference")
+			}
+			items = []string{single}
+		}
+		refs = append(refs, items...)
+	}
+	if len(refs) > 0 {
+		var uploads taskaepi.TaskAdaptor
+		uploads.Init(info)
+		ids, err := uploads.ResolveReferences(c, refs)
+		if err != nil {
+			return nil, err
+		}
+		jobReq.Operation = "image_edit"
+		jobReq.Source = ids[0]
+		jobReq.ReferenceImages = ids[1:]
+	}
 	return jobReq, nil
 }
 
@@ -120,12 +147,12 @@ func (a *Adaptor) DoRequest(c *gin.Context, info *relaycommon.RelayInfo, request
 	if err := a.SetupRequestHeader(c, &req.Header, info); err != nil {
 		return nil, err
 	}
-	return client.Do(req)
+	return channel.DoMediaRequest(c, client, req)
 }
 
 func (a *Adaptor) DoResponse(c *gin.Context, resp *http.Response, info *relaycommon.RelayInfo) (usage any, err *types.NewAPIError) {
 	defer resp.Body.Close()
-	respBody, readErr := io.ReadAll(resp.Body)
+	respBody, readErr := taskaepi.ReadMediaBody(resp.Body, 2<<20)
 	if readErr != nil {
 		return nil, types.NewOpenAIError(readErr, types.ErrorCodeReadResponseBodyFailed, http.StatusInternalServerError)
 	}
@@ -135,12 +162,12 @@ func (a *Adaptor) DoResponse(c *gin.Context, resp *http.Response, info *relaycom
 	}
 
 	var submitResp taskaepi.AepiJobResponse
-	if unmarshalErr := json.Unmarshal(respBody, &submitResp); unmarshalErr != nil {
+	if unmarshalErr := common.Unmarshal(respBody, &submitResp); unmarshalErr != nil {
 		return nil, types.NewOpenAIError(unmarshalErr, types.ErrorCodeBadResponseStatusCode, http.StatusInternalServerError)
 	}
 
 	jobID := submitResp.Id
-	if jobID == "" {
+	if jobID == "" || strings.ContainsAny(jobID, "/?#%") || jobID == "." || jobID == ".." {
 		return nil, types.NewOpenAIError(errors.New("empty job id from aepi"), types.ErrorCodeBadResponseStatusCode, http.StatusInternalServerError)
 	}
 
@@ -170,26 +197,26 @@ func (a *Adaptor) DoResponse(c *gin.Context, resp *http.Response, info *relaycom
 			pollReq.Header.Set("X-API-Key", a.apiKey)
 			pollReq.Header.Set("Accept", "application/json")
 
-			pResp, pErr := client.Do(pollReq)
+			pResp, pErr := channel.DoMediaRequest(c, client, pollReq)
 			if pErr != nil {
-				continue
+				return nil, types.NewOpenAIError(errors.New("image status unavailable"), types.ErrorCodeDoRequestFailed, http.StatusBadGateway)
 			}
 
-			pBody, _ := io.ReadAll(pResp.Body)
+			pBody, readErr := taskaepi.ReadMediaBody(pResp.Body, 2<<20)
 			pResp.Body.Close()
 
 			var job taskaepi.AepiJobResponse
-			if err := json.Unmarshal(pBody, &job); err != nil {
-				continue
+			if readErr != nil || pResp.StatusCode != http.StatusOK || common.Unmarshal(pBody, &job) != nil || job.Id != jobID {
+				return nil, types.NewOpenAIError(errors.New("invalid image status"), types.ErrorCodeBadResponse, http.StatusBadGateway)
 			}
 
 			if strings.EqualFold(job.Status, "done") {
-				outURL := ""
-				if job.Output != nil && job.Output.Url != "" {
-					outURL = job.Output.Url
-					if strings.HasPrefix(outURL, "/") {
-						outURL = a.baseURL + outURL
-					}
+				if job.Output == nil || strings.TrimSpace(job.Output.Url) == "" {
+					return nil, types.NewOpenAIError(errors.New("missing image output"), types.ErrorCodeBadResponse, http.StatusBadGateway)
+				}
+				outURL := job.Output.Url
+				if strings.HasPrefix(outURL, "/") {
+					outURL = a.baseURL + outURL
 				}
 				openAIResp := dto.ImageResponse{
 					Created: time.Now().Unix(),
@@ -200,7 +227,7 @@ func (a *Adaptor) DoResponse(c *gin.Context, resp *http.Response, info *relaycom
 					},
 				}
 				c.JSON(http.StatusOK, openAIResp)
-				return nil, nil
+				return &dto.Usage{}, nil
 			}
 
 			if strings.EqualFold(job.Status, "error") {

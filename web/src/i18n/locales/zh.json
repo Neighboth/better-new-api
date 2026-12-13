@@ -2932,7 +2932,7 @@
     "decides the top-up ratio, which groups the user can pick for tokens, and whether an override ratio applies.": "决定充值倍率、用户建令牌时可选哪些分组，以及是否命中覆盖倍率。",
     "decides which channels are used and which base ratio applies.": "决定走哪些渠道、用哪个基础倍率。",
     "Decreased user quota by {{quota}}": "减少用户额度 {{quota}}",
-    "Deduct quota from linked user accounts. If enabled, commands from unlinked Discord users will not be charged balance.": "仅从已绑定本站账户的 Discord 用户中扣除额度；若启用，未绑定账户的用户指令将不会扣除余额。",
+    "When enabled, each linked account needs one active API key named discord-bot:<Discord ID>. Otherwise, set DISCORD_RELAY_API_KEY on the server to a regular user’s quota-limited key named discord-bot.": "启用时，每个已绑定的账户都必须有且仅有一个名为 discord-bot:<Discord ID> 的有效 API 密钥。否则，请在服务器上将 DISCORD_RELAY_API_KEY 设为普通用户的名为 discord-bot 的限额密钥。",
     "Deducted by subscription": "由订阅抵扣",
     "Deducted from user balance per search result call.": "每次调用联网搜索并返回结果时从用户账户扣除的固定额度。",
     "Deducted Quota": "扣除名额",
