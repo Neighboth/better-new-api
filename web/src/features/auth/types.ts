@@ -105,6 +105,7 @@ export interface SystemStatus {
     github_oauth?: boolean
     github_client_id?: string
     discord_oauth?: boolean
+    discord_link_enabled?: boolean
     discord_client_id?: string
     oidc_enabled?: boolean
     oidc_authorization_endpoint?: string
@@ -162,6 +163,7 @@ export interface SystemStatus {
   github_oauth?: boolean
   github_client_id?: string
   discord_oauth?: boolean
+  discord_link_enabled?: boolean
   discord_client_id?: string
   oidc_enabled?: boolean
   oidc_authorization_endpoint?: string

@@ -28,6 +28,7 @@ import { StrictMode } from 'react'
 import ReactDOM from 'react-dom/client'
 import { toast } from 'sonner'
 
+import { captureDiscordLink } from '@/features/auth/lib/discord-link'
 import { getStatus } from '@/lib/api'
 import { installBuildMetadata } from '@/lib/build-metadata'
 import { applyFaviconToDom } from '@/lib/dom-utils'
@@ -48,6 +49,7 @@ import './styles/index.css'
 
 // Ensure VChart theme is initialized before any chart mounts (prevents white default theme flash)
 // VChart theme is driven by our ThemeProvider (html.light/html.dark) via per-chart `theme` prop.
+captureDiscordLink()
 initializeFrontendCache()
 installBuildMetadata()
 
@@ -131,7 +133,8 @@ if (!rootElement) {
       if (saved) {
         const s = JSON.parse(saved)
         if (s?.system_name) apply(s.system_name)
-        const customFavicon = s?.favicon || (s?.logo && s.logo !== '/logo.png' ? s.logo : '')
+        const customFavicon =
+          s?.favicon || (s?.logo && s.logo !== '/logo.png' ? s.logo : '')
         if (customFavicon) applyFaviconToDom(customFavicon as string)
       }
     } catch {
@@ -148,7 +151,8 @@ if (!rootElement) {
             /* empty */
           }
         }
-        const customFavicon = s?.favicon || (s?.logo && s.logo !== '/logo.png' ? s.logo : '')
+        const customFavicon =
+          s?.favicon || (s?.logo && s.logo !== '/logo.png' ? s.logo : '')
         if (customFavicon) applyFaviconToDom(customFavicon as string)
       })
       .catch(() => {

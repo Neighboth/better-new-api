@@ -71,7 +71,8 @@ export function sanitizeAuthRedirect(
 
   if (
     !allowedRedirectProtocols.has(redirectURL.protocol) ||
-    redirectURL.origin !== trustedOrigin.origin
+    redirectURL.origin !== trustedOrigin.origin ||
+    redirectURL.pathname.startsWith('//')
   ) {
     return null
   }

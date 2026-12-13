@@ -26,12 +26,18 @@ import { IconDiscord } from '@/assets/brand-icons'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { StatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { Separator } from '@/components/ui/separator'
 import { createOAuthFlow } from '@/features/auth/api'
 import {
   OAUTH_BIND_CALLBACK_MESSAGE,
   OAUTH_BIND_RESULT_MESSAGE,
 } from '@/features/auth/constants'
+import {
+  discordLinkCode,
+  forgetDiscordLink,
+  pendingDiscordCode,
+} from '@/features/auth/lib/discord-link'
 import { watchOAuthPopupClosed } from '@/features/auth/lib/oauth-bind-window'
 import {
   getOAuthSessionStorage,
@@ -95,6 +101,11 @@ export function AccountBindingsTab({
     null
   )
   const [unbinding, setUnbinding] = useState(false)
+  const [linkCode, setLinkCode] = useState(pendingDiscordCode)
+  const [startingLink, setStartingLink] = useState(false)
+  useEffect(() => {
+    forgetDiscordLink()
+  }, [])
   const pendingOAuthBinding = useRef<PendingOAuthBinding | null>(null)
 
   const clearPendingOAuthBinding = useCallback(
@@ -156,7 +167,11 @@ export function AccountBindingsTab({
   }
 
   const startOAuthBinding = useCallback(
-    async (provider: string, buildUrl: (state: string) => string) => {
+    async (
+      provider: string,
+      buildUrl: (state: string) => string,
+      code?: string
+    ) => {
       const previous = pendingOAuthBinding.current
       if (previous) {
         clearPendingOAuthBinding(previous)
@@ -179,7 +194,11 @@ export function AccountBindingsTab({
       )
       pendingOAuthBinding.current = pending
       try {
-        const state = await createOAuthFlow(provider, 'bind')
+        if (code) {
+          setStartingLink(true)
+          setLinkCode('')
+        }
+        const state = await createOAuthFlow(provider, 'bind', code)
         if (pendingOAuthBinding.current !== pending || popup.closed) return
         // Stamp the popup while it is still same-origin (about:blank). Tying
         // the mark to this state prevents a stale popup from claiming a later
@@ -197,6 +216,8 @@ export function AccountBindingsTab({
         clearPendingOAuthBinding(pending)
         popup.close()
         if (isCurrent) toast.error(t('Failed to initialize OAuth'))
+      } finally {
+        if (code) setStartingLink(false)
       }
     },
     [clearPendingOAuthBinding, t]
@@ -226,6 +247,7 @@ export function AccountBindingsTab({
         !message ||
         message.type !== OAUTH_BIND_CALLBACK_MESSAGE ||
         !pending ||
+        !pending.state ||
         message.provider !== pending.provider ||
         message.state !== pending.state ||
         event.source !== pending.popup
@@ -250,7 +272,10 @@ export function AccountBindingsTab({
           params,
           skipBusinessError: true,
         })
-        success = Boolean(response.data?.success)
+        success =
+          Boolean(response.data?.success) &&
+          (message.provider !== 'discord' ||
+            response.data?.data?.action === 'bind')
         resultMessage = response.data?.message || resultMessage
         if (success) {
           toast.success(t('Binding successful!'))
@@ -341,12 +366,8 @@ export function AccountBindingsTab({
         id: 'discord',
         label: t('Discord'),
         icon: IconDiscord,
-        value: (profile as unknown as Record<string, unknown>).discord_id as
-          | string
-          | undefined,
-        isBound: Boolean(
-          (profile as unknown as Record<string, unknown>).discord_id
-        ),
+        value: profile.discord_id,
+        isBound: Boolean(profile.discord_id),
         isEnabled: status?.discord_oauth || false,
         onBind: () => {
           const clientId = status?.discord_client_id
@@ -416,9 +437,52 @@ export function AccountBindingsTab({
   }, [profile, status, t])
 
   if (!profile || loading) return null
+  const discordClient = status?.discord_client_id
+  const validCode = discordLinkCode.safeParse(linkCode.trim()).success
 
   return (
     <>
+      {status?.discord_oauth &&
+        status.discord_link_enabled &&
+        discordClient &&
+        !profile.discord_id && (
+          <form
+            className='mb-3 space-y-2 rounded-lg border p-3'
+            onSubmit={(event) => {
+              event.preventDefault()
+              if (!validCode || startingLink) return
+              void startOAuthBinding(
+                'discord',
+                (state) => buildDiscordOAuthUrl(discordClient, state),
+                linkCode.trim()
+              )
+            }}
+          >
+            <label className='text-sm font-medium' htmlFor='discord-link-code'>
+              {t('Discord link code')}
+            </label>
+            <p className='text-muted-foreground text-xs' id='discord-link-help'>
+              {t(
+                'Use /link in Discord. Confirm with the same Discord account within five minutes.'
+              )}
+            </p>
+            <div className='flex flex-col gap-2 sm:flex-row'>
+              <Input
+                id='discord-link-code'
+                aria-describedby='discord-link-help'
+                type='password'
+                autoComplete='off'
+                value={linkCode}
+                onChange={(event) => setLinkCode(event.target.value)}
+                disabled={startingLink}
+                aria-invalid={!!linkCode && !validCode}
+              />
+              <Button type='submit' disabled={!validCode || startingLink}>
+                {t('Verify with Discord')}
+              </Button>
+            </div>
+          </form>
+        )}
       <div className='grid grid-cols-1 gap-2.5 sm:grid-cols-2 sm:gap-3'>
         {bindings.map((binding) => {
           let actionLabel = t('Bind')
@@ -458,7 +522,15 @@ export function AccountBindingsTab({
                 size='sm'
                 className='h-7 shrink-0 px-2.5 text-xs'
                 onClick={binding.onBind}
-                disabled={binding.isBound && binding.id !== 'email'}
+                aria-label={
+                  binding.id === 'discord' && !binding.isBound
+                    ? t('Connect your Discord account')
+                    : undefined
+                }
+                disabled={
+                  (binding.isBound && binding.id !== 'email') ||
+                  (binding.id === 'discord' && (!discordClient || startingLink))
+                }
               >
                 {actionLabel}
               </Button>

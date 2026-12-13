@@ -202,6 +202,7 @@ func (b *Bot) ready(s *discordgo.Session, event *discordgo.Ready) {
 
 func (b *Bot) registerSlashCommands(s *discordgo.Session) {
 	commands := []*discordgo.ApplicationCommand{
+		{Name: "link", Description: "Hesabını bağlamak için sana özel, beş dakikalık bağlantı ve kod al"},
 		{
 			Name:        "help",
 			Description: "Bot komutlarını ve yeteneklerini gösterir",

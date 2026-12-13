@@ -43,6 +43,8 @@ describe('authentication redirect validation', () => {
       '',
       'dashboard',
       '//attacker.example/path',
+      '/profile/..//attacker.example',
+      'https://dashboard.example.com//attacker.example',
       'https://attacker.example/path',
       'javascript:alert(1)',
       '/\\attacker.example/path',

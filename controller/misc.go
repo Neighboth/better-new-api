@@ -97,6 +97,7 @@ func GetStatus(c *gin.Context) {
 		"github_oauth":                common.GitHubOAuthEnabled,
 		"github_client_id":            common.GitHubClientId,
 		"discord_oauth":               system_setting.GetDiscordSettings().Enabled,
+		"discord_link_enabled":        system_setting.GetDiscordSettings().Enabled && common.OptionMap["discord_bot.enabled"] == "true" && model.DiscordBotToken(common.OptionMap) != "",
 		"discord_client_id":           system_setting.GetDiscordSettings().ClientId,
 		"linuxdo_oauth":               common.LinuxDOOAuthEnabled,
 		"linuxdo_client_id":           common.LinuxDOClientId,

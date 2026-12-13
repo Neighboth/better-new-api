@@ -33,6 +33,7 @@ import {
   OAUTH_BIND_RESULT_MESSAGE,
 } from '@/features/auth/constants'
 import { sanitizeAuthRedirect } from '@/features/auth/lib/auth-redirect'
+import { resumeDiscordLink } from '@/features/auth/lib/discord-link'
 import {
   parseTelegramBindCallback,
   postTelegramBindResult,
@@ -200,7 +201,11 @@ function OAuthCallback() {
         const response = await api.get(`/api/oauth/${provider}`, config)
         if (response.data?.success && isAuthBundle(response.data?.data)) {
           applyAuthBundle(response.data.data)
-          safeNavigate(search.redirect)
+          const bundle = response.data.data
+          const resume =
+            'resume_discord_link' in bundle &&
+            resumeDiscordLink(bundle.resume_discord_link)
+          safeNavigate(resume ? '/profile' : search.redirect)
           toast.success(i18next.t('Signed in successfully!'))
           return
         }

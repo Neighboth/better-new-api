@@ -21,6 +21,7 @@ import axios from 'axios'
 import { api, refreshAuthentication, type RefreshOutcome } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth-store'
 
+import { pendingDiscordCode } from './lib/discord-link'
 import { getAffiliateCode } from './lib/storage'
 import type { TelegramAuthorization } from './lib/telegram-login'
 import type {
@@ -142,12 +143,20 @@ export async function githubOAuthStart(clientId: string, state: string) {
 // Get OAuth state for CSRF protection
 export async function createOAuthFlow(
   provider: string,
-  intent: 'login' | 'bind'
+  intent: 'login' | 'bind',
+  discordLinkCode?: string
 ): Promise<string> {
   const aff = intent === 'login' ? getAffiliateCode() : ''
+  const resume = intent === 'login' ? pendingDiscordCode() : ''
   const res = await api.post(
     '/api/oauth/state',
-    { provider, intent, aff: aff || undefined },
+    {
+      provider,
+      intent,
+      aff: aff || undefined,
+      ...(discordLinkCode && { discord_link_code: discordLinkCode }),
+      ...(resume && { resume_discord_link: resume }),
+    },
     { skipAuthRefresh: intent === 'login' }
   )
   if (res.data?.success) {

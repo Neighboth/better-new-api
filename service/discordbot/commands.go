@@ -2,10 +2,13 @@ package discordbot
 
 import (
 	"fmt"
+	"net/url"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/bwmarrin/discordgo"
 )
 
@@ -61,6 +64,7 @@ func commandHelp(settings Settings, prefix string) string {
 		inlineCode(prefix+"owner") + " - Yönetici kontrol panelini açar (DM)",
 	}
 	if prefix == "/" {
+		lines = append(lines, "`/link` - Hesap bağlama bağlantısı ve kodu al")
 		lines = append(lines, "`/video` - İlk kare için start_frame ekleyin", "`/stats` - Sunucu ve bot istatistiklerini gösterir", "`/ping` - Bot yanıt süresini ölçer")
 	} else {
 		lines = append(lines, inlineCode(prefix+"video-start <prompt>")+" - İlk görüntüyü başlangıç karesi olarak kullanır")
@@ -133,11 +137,34 @@ func (b *Bot) HandleInteraction(s *discordgo.Session, i *discordgo.InteractionCr
 	_ = s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{Type: discordgo.InteractionResponseDeferredMessageUpdate})
 }
 
+func discordLinkMessage(userID string) string {
+	const unavailable = "Bağlantı oluşturulamadı. Lütfen daha sonra tekrar deneyin."
+	base, err := url.Parse(strings.TrimSpace(system_setting.ServerAddress))
+	if err != nil || base.Scheme != "https" || base.Hostname() == "" || base.User != nil ||
+		(base.Path != "" && base.Path != "/") || base.RawQuery != "" || base.Fragment != "" ||
+		!model.ValidDiscordID(userID) || !model.DiscordLinkEnabled() {
+		return unavailable
+	}
+	code, _, err := model.CreateAuthFlow(model.AuthFlowCreate{
+		Purpose: model.AuthFlowPurposeDiscordLink, Provider: "discord", Intent: model.AuthFlowIntentBind,
+		Payload: userID, ExpiresAt: time.Now().Add(5 * time.Minute),
+	})
+	if err != nil {
+		return unavailable
+	}
+	return fmt.Sprintf("5 dakika içinde kendi hesabına giriş yapıp Discord ile onayla. Bu kodu ve bağlantıyı paylaşma.\n<https://%s/profile#discord-link=%s>\nProfil → Hesap bağlantıları için tek kullanımlık kod: `%s`", base.Host, code, code)
+}
+
 func (b *Bot) handleApplicationCommand(s *discordgo.Session, i *discordgo.InteractionCreate) {
 	data := i.ApplicationCommandData()
 	settings := currentSettings()
 	userID := interactionUserID(i)
 	switch strings.ToLower(data.Name) {
+	case "link":
+		_ = s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
+			Type: discordgo.InteractionResponseChannelMessageWithSource,
+			Data: &discordgo.InteractionResponseData{Flags: discordgo.MessageFlagsEphemeral, Content: discordLinkMessage(userID), AllowedMentions: &discordgo.MessageAllowedMentions{}},
+		})
 	case "help":
 		_ = respondPanel(s, i, textDisplay(commandHelp(settings, "/")))
 	case "reset":

@@ -13,6 +13,7 @@ import (
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/oauth"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
@@ -20,13 +21,34 @@ import (
 const oauthAuthFlowTTL = 10 * time.Minute
 
 type oauthStateRequest struct {
-	Provider string `json:"provider"`
-	Intent   string `json:"intent"`
-	Aff      string `json:"aff,omitempty"`
+	Provider          string `json:"provider"`
+	Intent            string `json:"intent"`
+	Aff               string `json:"aff,omitempty"`
+	DiscordLinkCode   string `json:"discord_link_code,omitempty"`
+	ResumeDiscordLink string `json:"resume_discord_link,omitempty"`
 }
 
 type oauthFlowPayload struct {
 	AffiliateCode string `json:"affiliate_code,omitempty"`
+	DiscordID     string `json:"discord_id,omitempty"`
+	ResumeUntil   int64  `json:"resume_until,omitempty"`
+}
+
+// A full-page login unloads the document that held the fragment. Only the
+// consumed login flow can issue a replacement, with the original deadline.
+func (data oauthFlowPayload) resumeDiscordLink() string {
+	deadline := time.Unix(data.ResumeUntil, 0)
+	if !deadline.After(time.Now()) || !model.ValidDiscordID(data.DiscordID) || !model.DiscordLinkEnabled() {
+		return ""
+	}
+	code, _, err := model.CreateAuthFlow(model.AuthFlowCreate{
+		Purpose: model.AuthFlowPurposeDiscordLink, Provider: "discord", Intent: model.AuthFlowIntentBind,
+		Payload: data.DiscordID, ExpiresAt: deadline,
+	})
+	if err != nil {
+		return ""
+	}
+	return code
 }
 
 // providerParams returns map with Provider key for i18n templates
@@ -62,12 +84,39 @@ func GenerateOAuthCode(c *gin.Context) {
 		userID = identity.UserID
 		sessionID = identity.SessionID
 	}
-	payload, err := common.Marshal(oauthFlowPayload{AffiliateCode: request.Aff})
+	expiresAt := time.Now().Add(oauthAuthFlowTTL)
+	data := oauthFlowPayload{AffiliateCode: request.Aff}
+	match := model.AuthFlowMatch{Purpose: model.AuthFlowPurposeDiscordLink, Provider: "discord", Intent: model.AuthFlowIntentBind}
+	if request.ResumeDiscordLink != "" {
+		if request.Intent != model.AuthFlowIntentLogin || request.DiscordLinkCode != "" {
+			common.ApiErrorI18n(c, i18n.MsgOAuthStateInvalid)
+			return
+		}
+		// An expired optional link must not prevent an ordinary sign-in.
+		if len(request.ResumeDiscordLink) == 43 && model.DiscordLinkEnabled() {
+			if link, err := model.ConsumeAuthFlow(request.ResumeDiscordLink, match); err == nil && model.ValidDiscordID(link.Payload) {
+				data.DiscordID = link.Payload
+				data.ResumeUntil = link.ExpiresAt.Unix()
+			}
+		}
+	} else if request.DiscordLinkCode != "" {
+		if request.Provider != "discord" || request.Intent != model.AuthFlowIntentBind || len(request.DiscordLinkCode) != 43 || !model.DiscordLinkEnabled() {
+			common.ApiErrorI18n(c, i18n.MsgOAuthStateInvalid)
+			return
+		}
+		link, err := model.ConsumeAuthFlow(request.DiscordLinkCode, match)
+		if err != nil || !model.ValidDiscordID(link.Payload) {
+			common.ApiErrorI18n(c, i18n.MsgOAuthStateInvalid)
+			return
+		}
+		data.DiscordID = link.Payload
+		expiresAt = link.ExpiresAt
+	}
+	payload, err := common.Marshal(data)
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	expiresAt := time.Now().Add(oauthAuthFlowTTL)
 	state, _, err := model.CreateAuthFlow(model.AuthFlowCreate{
 		Purpose:   model.AuthFlowPurposeOAuth,
 		Provider:  request.Provider,
@@ -219,11 +268,25 @@ func HandleOAuth(c *gin.Context) {
 	}
 
 	// 9. Setup login
-	setupLogin(user, c)
+	completeDashboardLogin(user, 0, c, payload)
 }
 
 // handleOAuthBind handles binding OAuth account to existing user
 func handleOAuthBind(c *gin.Context, provider oauth.Provider, pendingFlow *model.AuthFlow, flowToken string) {
+	match := model.AuthFlowMatch{
+		Purpose: model.AuthFlowPurposeOAuth, Provider: pendingFlow.Provider, Intent: model.AuthFlowIntentBind,
+		UserId: pendingFlow.UserId, SessionId: pendingFlow.SessionId,
+	}
+	// Claim before contacting Discord so even a rejected account choice spends
+	// this state and simultaneous callbacks cannot both exchange the code.
+	if pendingFlow.Provider == "discord" {
+		flow, err := model.ConsumeAuthFlow(flowToken, match)
+		if err != nil {
+			c.JSON(http.StatusForbidden, gin.H{"success": false, "message": i18n.T(c, i18n.MsgOAuthStateInvalid)})
+			return
+		}
+		pendingFlow = flow
+	}
 	// Exchange code for token
 	code := c.Query("code")
 	token, err := provider.ExchangeToken(c.Request.Context(), code, c)
@@ -236,6 +299,25 @@ func handleOAuthBind(c *gin.Context, provider oauth.Provider, pendingFlow *model
 	oauthUser, err := provider.GetUserInfo(c.Request.Context(), token)
 	if err != nil {
 		handleOAuthError(c, err)
+		return
+	}
+
+	if pendingFlow.Provider == "discord" {
+		var payload oauthFlowPayload
+		if common.UnmarshalJsonStr(pendingFlow.Payload, &payload) != nil || provider.ProviderUserIDColumn() != "discord_id" ||
+			(payload.DiscordID != "" && payload.DiscordID != oauthUser.ProviderUserID) {
+			common.ApiErrorI18n(c, i18n.MsgOAuthStateInvalid)
+			return
+		}
+		err = model.BindDiscordAccount(pendingFlow, oauthUser.ProviderUserID, oauthUser.Username, payload.DiscordID != "")
+		switch {
+		case errors.Is(err, model.ErrDiscordAlreadyBound):
+			common.ApiErrorI18n(c, i18n.MsgOAuthAlreadyBound, providerParams(provider.GetName()))
+		case err != nil:
+			common.ApiErrorI18n(c, i18n.MsgOAuthStateInvalid)
+		default:
+			common.ApiSuccessI18n(c, i18n.MsgOAuthBindSuccess, gin.H{"action": "bind"})
+		}
 		return
 	}
 
@@ -252,13 +334,7 @@ func handleOAuthBind(c *gin.Context, provider oauth.Provider, pendingFlow *model
 		}
 	}
 
-	if _, err := model.ConsumeAuthFlow(flowToken, model.AuthFlowMatch{
-		Purpose:   model.AuthFlowPurposeOAuth,
-		Provider:  pendingFlow.Provider,
-		Intent:    model.AuthFlowIntentBind,
-		UserId:    pendingFlow.UserId,
-		SessionId: pendingFlow.SessionId,
-	}); err != nil {
+	if _, err := model.ConsumeAuthFlow(flowToken, match); err != nil {
 		c.JSON(http.StatusForbidden, gin.H{"success": false, "message": i18n.T(c, i18n.MsgOAuthStateInvalid)})
 		return
 	}
@@ -397,6 +473,11 @@ func findOrCreateOAuthUser(c *gin.Context, provider oauth.Provider, oauthUser *o
 	} else {
 		// Built-in provider: create user and update provider ID in a transaction
 		err := model.DB.Transaction(func(tx *gorm.DB) error {
+			if provider.ProviderUserIDColumn() == "discord_id" {
+				if err := model.CheckDiscordClaim(tx, oauthUser.ProviderUserID, false); err != nil {
+					return err
+				}
+			}
 			// Create user
 			if err := user.InsertWithTx(tx, inviterId); err != nil {
 				return err
@@ -453,6 +534,12 @@ func (e *OAuthEmailAlreadyTakenError) Error() string {
 
 // handleOAuthError handles OAuth errors and returns translated message
 func handleOAuthError(c *gin.Context, err error) {
+	var limited *service.WebRateLimitError
+	if errors.As(err, &limited) {
+		c.Header("Retry-After", strconv.FormatInt(limited.Seconds, 10))
+		c.JSON(http.StatusTooManyRequests, gin.H{"success": false, "message": limited.Error()})
+		return
+	}
 	switch e := err.(type) {
 	case *oauth.OAuthError:
 		if e.Params != nil {

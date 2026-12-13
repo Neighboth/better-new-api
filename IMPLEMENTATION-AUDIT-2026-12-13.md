@@ -51,7 +51,7 @@
 | R25 | VERIFIED_LOCAL | Ayrı sohbet/görüntü/video kanalları, model ve video anahtarı; prefix/slash komutlarında görüntü referansı ve video başlangıç karesi. Discord REST taklidi ve gerçek relay → SQLite → yerel Aepi HTTP kontratı ayrı ayrı doğrulandı. Canlı bot, ücretli üretim ve tüm adaptörler denenmedi. |
 | R26 | VERIFIED_LOCAL | Görüntü/video kanalındaki yeni mesajlardan sonra yönerge altta yeniden gönderilir ve sabitlenir; ardından eski bot yönergesi silinir. Yeniden bağlanma, izin ve 429 davranışı yerel Discord REST taklidiyle doğrulandı. |
 | R27 | VERIFIED_LOCAL | Discord OAuth kapalıysa UI ve backend botu etkinleştirmez. OAuth kapatılınca bot bayrağı aynı işlemde kapanır ve yerel bot durur. |
-| R28 | OPEN | Discord /link tek kullanımlık süreli kod ve link; profil bağlamaları kod girişi/OAuth butonu/link ile bağlasın; login redirect güvenli; hesap çalma/replay önlensin. |
+| R28 | VERIFIED_LOCAL | Discord /link özel yanıtı, beş dakikalık tek kullanımlık kod ve bağlantı, profil kod girişi ve OAuth doğrulaması. Yanlış hesap, oturum, tekrar ve ikinci sahip reddi yerelde doğrulandı. Canlı Discord denenmedi. |
 | R29 | OPEN | Tor/WARP/ProxyLists/WireGuard seçeneklerini gerçek protokol ve lisans/bağımlılık koşullarıyla araştır; dış yazılımsız/24 bağımsız IP beklentisini doğru sınırla; eklenmeyeni DONE deme. |
 | R30 | OPEN | Yetkili proxy kaynaklarında saatlik yenileme/check/dedup, bounded concurrency/memory, gecikme/hız/kapasiteye göre seçim; yüzlerce güvensiz açık proxy taraması ve 429 bypass uygulanmayacak. |
 | R31 | OPEN | Proxy atama health check + cooldown; 429'da Retry-After'a uy, başka IP ile aynı limiti aşma; sıfır hata vaadi yok; kullanıcıya açık sebep. |
@@ -581,10 +581,27 @@
   iki TSX'te oxlint/oxfmt check, `bun run build` (64.194 MB), `go build ./...`,
   `git diff --check` PASS. Windows, SQLite, sentetik Discord ve loopback provider.
 
+### Dilim 20 — R28 Discord hesap bağlama
+
+- R25 `6b96419a3dbbf6d75b3e0cc59ccd36da68b7a021` uzak main ile eşit.
+- Tam sayfa OAuth girişinde kaybolan kod için UI testi FAIL, backend devam testi
+  eksik metotla derlenemedi. Profil fragment'i router öncesinde kaldırılır. Giriş
+  sonrasında eski kod yerine aynı kimlik ve son süreli yeni kod üretilir. URL'de
+  normalizasyon sonrası çift eğik çizgili yönlendirme reddedilir.
+- Kod tek başına bağlamaz. Aynı Discord ID'si ve aktif site oturumu gerekir.
+  Callback tekrarları, başka oturum ve kimlik, kapalı bot, mevcut bağ ve süre
+  aşımı test edildi. Discord HTTP işlemleri boyut/süre/kapasite sınırlıdır.
+- `go test ./controller ./model ./oauth ./service/discordbot ./middleware -run 'TestDiscord|TestOAuth|TestAuthFlow|TestGenerateOAuthCode|TestTryUserAuth|Test.*LoginSession|TestSyncSettings|TestCurrentSettings' -count=1 -timeout=90s` PASS.
+- `bun run test discord-link.test.tsx auth-redirect.test.ts oauth-bind-window oauth-callback-mode discord-oauth-save discord-bot-settings-section auth-session.test.ts --maxWorkers=2 --testTimeout=20000`: 7 dosya/42 PASS. `bun run typecheck`, oxlint ve son oxfmt check
+  PASS. İlk PowerShell alıntılama ve pipeline hatasından sonra `bun -` ile 8 dil,
+  `bun run build` (64198.7 kB, gerçek çıkış kodu 0), `go build ./...` PASS.
+  Windows, SQLite, React/jsdom ve taklit sağlayıcı; uzak DB yarışları, gerçek
+  gateway ve canlı tarayıcı OAuth turu doğrulanmadı.
+
 ## Devam kaydı
 
 - R01/R02, R08–R15 commit/push/ref doğrulandı. R16 Linux doğrulaması engelli.
-- R17–R27 ve R33 yerel doğrulandı. Sıradaki işler: R28–R32 ve R34–R49 açık maddeler. R01 production güvenlik garantisi değildir.
+- R17–R28 ve R33 yerel doğrulandı. Sıradaki işler: R29–R32 ve R34–R49 açık maddeler. R01 production güvenlik garantisi değildir.
 - R07 kalan: görünür tarayıcı fullscreen/resizing ve ham video bağlamları.
 - Eski 30 maddelik listedeki 12/27/30 engelleri yeni kimliklerle R16/R44/R48:
   Linux izolasyonu veya sanitize production request/stack kanıtı olmadan kapatma.

@@ -172,6 +172,10 @@ func setupLogin(user *model.User, c *gin.Context) {
 }
 
 func setupLoginAtAuthVersion(user *model.User, expectedAuthVersion int64, c *gin.Context) {
+	completeDashboardLogin(user, expectedAuthVersion, c, oauthFlowPayload{})
+}
+
+func completeDashboardLogin(user *model.User, expectedAuthVersion int64, c *gin.Context, payload oauthFlowPayload) {
 	if user == nil || user.Id <= 0 {
 		common.ApiErrorI18n(c, i18n.MsgAuthUserBanned)
 		return
@@ -213,16 +217,20 @@ func setupLoginAtAuthVersion(user *model.User, expectedAuthVersion int64, c *gin
 	service.WriteRefreshCookie(c, bundle.RefreshToken)
 	setAuthNoStore(c)
 	recordLoginAudit(user, c)
+	data := gin.H{
+		"access_token":      bundle.AccessToken,
+		"token_type":        bundle.TokenType,
+		"access_expires_at": bundle.AccessExpiresAt,
+		"session":           bundle.Session,
+		"user":              buildSelfUserData(currentUser),
+	}
+	if link := payload.resumeDiscordLink(); link != "" {
+		data["resume_discord_link"] = link
+	}
 	c.JSON(http.StatusOK, gin.H{
 		"message": "",
 		"success": true,
-		"data": gin.H{
-			"access_token":      bundle.AccessToken,
-			"token_type":        bundle.TokenType,
-			"access_expires_at": bundle.AccessExpiresAt,
-			"session":           bundle.Session,
-			"user":              buildSelfUserData(currentUser),
-		},
+		"data":    data,
 	})
 }
 
