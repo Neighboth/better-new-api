@@ -35,7 +35,7 @@
 | R09 | VERIFIED_LOCAL | Görüntü oran seçenekleri/varsayılanı ve oran koşulları UI/backend'de uygulanır; görüntü kurallarında süre alanları gizlidir. Seçim kalıcı girdilerde saklanır, recreate'e aktarılır; Imagen/MiniMax explicit oranı korur. Diğer provider'ların bütün oran desteği iddia edilmez. |
 | R10 | VERIFIED_LOCAL | Tür başına sınırlar, referans varlığı/sayısı koşulları ve tür başına ağırlıklı ortak havuz ayar/composer/backend/optimizer/recreate yollarında uygulanır. Gerçek optimizer relay + loopback provider ve React etkileşimleri doğrulandı; dosya içeriği/tür doğrulaması R11 kapsamındadır. |
 | R11 | VERIFIED_LOCAL | Model/tür/format MiB ayarı; upload, kaynak/frame ve URL snapshot aynı byte sınırını uygular. Varsayılan 8 MiB, üst sınır 256 MiB; format override önceliklidir. SSRF/DNS-pin, içerik sniff, owned-upload, gerçek byte okuma ve 429 cooldown yerel testlerle doğrulandı; production/provider erişilebilirliği ve tam codec doğrulaması iddia edilmez. |
-| R12 | OPEN | Proje ANA dizinini ve source'u gerçek listele; yalnız kanıtlanmış disposable exe/db/log/test output'u sil; worker dağıtımları ve canlı veri korunsun. |
+| R12 | VERIFIED_LOCAL | Ana dizin/source gerçek listelendi; Go metadata ve TestSandbox sembolleriyle kanıtlanan tek disposable `sandbox-regression.test` (94.071.520 byte) silindi. Worker dağıtımları, uploads, loglar, bağımlılıklar ve belirsiz kullanıcı dosyaları korundu. Envanter: `docs/workspace-cleanup-2026-12-13.md`. |
 | R13 | OPEN | Studio generation isteği provider/optimizer'dan önce kalıcı kabul/202 dönsün; gezinme/disconnect/remount sonucu kaybetmesin; stale sync server state'i ezmesin; base64 generation payload'ı olmasın. |
 | R14 | OPEN | Mobil ana sayfa/konsol header yüksekliği ve hamburger yerleşimi tutarlı olsun; yalnız ortak CSS değişkeni ile yetinmeden gerçek iki layout'u doğrula. |
 | R15 | OPEN | Blogda opt-in script/iframe/form ve dış ağ erişimli API tester; kullanıcı açıkça kendi key'ini girebilir ama site cookie/storage/key'lerine erişemez; CORS bypass yok; Blog API popup dokümanı. |
@@ -350,11 +350,24 @@
   İçerik kontrolü container/header sniff düzeyindedir. Çok instance cooldown ortak
   store değildir; Linux/production ve gerçek ücretli provider çağrısı yapılmadı.
 
+### Dilim 9 — R12 çalışma alanı envanteri
+
+- R11 `32e689815c2d656c620c8f457c81b10f7f7fcc1e` ile commit/push edildi;
+  local HEAD ve uzak `main` eşitliği doğrulandı.
+- Ana dizin, source üst seviyesi, work/logs/bin/uploads/worker-binaries listelendi.
+  Recursive aday taraması bağımlılık/vendor/Git ağaçlarını ve reparse point'leri
+  atladı. Source'ta bulunan iki exe izlenen worker dağıtımıydı; silinmedi.
+- Ana dizindeki `sandbox-regression.test` salt-okunur Go build metadata/symbol
+  araçlarıyla Linux service test çıktısı olarak kanıtlandı; SHA-256 ve byte sayısı
+  kaydedildi, yalnız o dosya silindi. `Test-Path` ve yeni ana dizin listesi yokluğunu
+  doğruladı. DB/uploads/log/dependency/vendor/deployment binary silinmedi.
+- Tam karar/istisna/kanıt kaydı: `docs/workspace-cleanup-2026-12-13.md`.
+
 ## Devam kaydı
 
-- R01/R02, R08/R09 ve R10 commit/push/ref doğrulandı. R11 test/build doğrulandı;
-  dilim 8 commit/push/ref doğrulaması sırada.
-- Sıradaki işler: R12–R49 açık maddeler. R01 production güvenlik garantisi değildir.
+- R01/R02, R08/R09, R10 ve R11 commit/push/ref doğrulandı. R12 envanter/temizlik
+  doğrulandı; dilim 9 belge commit/push/ref doğrulaması sırada.
+- Sıradaki işler: R13–R49 açık maddeler. R01 production güvenlik garantisi değildir.
 - R07 kalan: görünür tarayıcı fullscreen/resizing ve ham video bağlamları.
 - Eski 30 maddelik listedeki 12/27/30 engelleri yeni kimliklerle R16/R44/R48:
   Linux izolasyonu veya sanitize production request/stack kanıtı olmadan kapatma.
