@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { z } from 'zod'
 
+import { MultiSelect } from '@/components/multi-select'
 import {
   Form,
   FormControl,
@@ -23,6 +24,7 @@ import {
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
+import { useSiteModelOptions } from '@/features/channels/hooks/use-site-model-options'
 
 import {
   SettingsForm,
@@ -32,7 +34,7 @@ import {
 } from '../components/settings-form-layout'
 import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
-import { useUpdateOption } from '../hooks/use-update-option'
+import { useUpdateOptionsBulk } from '../hooks/use-update-option'
 
 const schema = z.object({
   enabled: z.boolean(),
@@ -69,7 +71,8 @@ export function DiscordBotSettingsSection({
 }: {
   defaultValues: {
     enabled?: boolean
-    botToken?: string
+    oauthEnabled: boolean
+    tokenConfigured: boolean
     botName?: string
     prefix?: string
     status?: string
@@ -96,13 +99,14 @@ export function DiscordBotSettingsSection({
   }
 }) {
   const { t } = useTranslation()
-  const updateOption = useUpdateOption()
+  const updateOption = useUpdateOptionsBulk()
+  const oauthEnabled = defaultValues.oauthEnabled
 
   const form = useForm<Values>({
     resolver: zodResolver(schema),
     defaultValues: {
-      enabled: defaultValues.enabled ?? false,
-      botToken: defaultValues.botToken ?? '',
+      enabled: oauthEnabled && Boolean(defaultValues.enabled),
+      botToken: '',
       botName: defaultValues.botName ?? 'MyAIBot',
       prefix: defaultValues.prefix ?? '!',
       status: defaultValues.status ?? 'Ready to help',
@@ -131,11 +135,14 @@ export function DiscordBotSettingsSection({
   })
 
   const { isDirty, isSubmitting } = form.formState
-  const botEnabled = form.watch('enabled')
+  const botEnabled = oauthEnabled && form.watch('enabled')
+  const { modelOptions, modelEmptyText } = useSiteModelOptions(botEnabled)
 
   async function onSubmit(values: Values) {
     try {
-      if (values.enabled && !String(values.botToken ?? '').trim()) {
+      if (!oauthEnabled) return
+      const token = values.botToken?.trim()
+      if (values.enabled && !token && !defaultValues.tokenConfigured) {
         toast.error(
           t('Please enter the Discord bot token before enabling the bot')
         )
@@ -145,107 +152,33 @@ export function DiscordBotSettingsSection({
         return
       }
       await updateOption.mutateAsync({
-        key: 'discord_bot.enabled',
-        value: String(values.enabled),
+        'discord_bot.enabled': String(values.enabled),
+        ...(token ? { 'discord_bot.token': token } : {}),
+        'discord_bot.bot_name': values.botName ?? 'MyAIBot',
+        'discord_bot.prefix': values.prefix ?? '!',
+        'discord_bot.status': values.status ?? 'Ready to help',
+        'discord_bot.language': values.language ?? 'en',
+        'discord_bot.embed_color': values.embedColor ?? '#00ff00',
+        'discord_bot.ai_system_prompt': values.aiSystemPrompt ?? '',
+        'discord_bot.rpc_enabled': String(values.rpgEnabled),
+        'discord_bot.rpc_app_id': values.rpcAppId ?? '',
+        'discord_bot.rpc_details': values.rpcDetails ?? '',
+        'discord_bot.rpc_state': values.rpcState ?? '',
+        'discord_bot.rpc_large_image': values.rpcLargeImage ?? '',
+        'discord_bot.rpc_large_text': values.rpcLargeText ?? '',
+        'discord_bot.rpc_small_image': values.rpcSmallImage ?? '',
+        'discord_bot.rpc_small_text': values.rpcSmallText ?? '',
+        'discord_bot.auto_reply_channel_id': values.autoReplyChannelId ?? '',
+        'discord_bot.auto_reply_model': values.autoReplyModel ?? '',
+        'discord_bot.chat_channel_id': values.chatChannelId ?? '',
+        'discord_bot.image_channel_id': values.imageChannelId ?? '',
+        'discord_bot.video_channel_id': values.videoChannelId ?? '',
+        'discord_bot.image_model': values.imageModel ?? '',
+        'discord_bot.video_enabled': String(values.videoEnabled),
+        'discord_bot.video_model': values.videoModel ?? '',
+        'discord_bot.only_linked_accounts': String(values.onlyLinkedAccounts),
       })
-      await updateOption.mutateAsync({
-        key: 'discord_bot.token',
-        value: String(values.botToken ?? ''),
-      })
-      await updateOption.mutateAsync({
-        key: 'discord_bot.bot_name',
-        value: String(values.botName ?? 'MyAIBot'),
-      })
-      await updateOption.mutateAsync({
-        key: 'discord_bot.prefix',
-        value: String(values.prefix ?? '!'),
-      })
-      await updateOption.mutateAsync({
-        key: 'discord_bot.status',
-        value: String(values.status ?? 'Ready to help'),
-      })
-      await updateOption.mutateAsync({
-        key: 'discord_bot.language',
-        value: String(values.language ?? 'en'),
-      })
-      await updateOption.mutateAsync({
-        key: 'discord_bot.embed_color',
-        value: String(values.embedColor ?? '#00ff00'),
-      })
-      await updateOption.mutateAsync({
-        key: 'discord_bot.ai_system_prompt',
-        value: String(values.aiSystemPrompt ?? ''),
-      })
-      await updateOption.mutateAsync({
-        key: 'discord_bot.rpc_enabled',
-        value: String(values.rpgEnabled),
-      })
-      await updateOption.mutateAsync({
-        key: 'discord_bot.rpc_app_id',
-        value: String(values.rpcAppId ?? ''),
-      })
-      await updateOption.mutateAsync({
-        key: 'discord_bot.rpc_details',
-        value: String(values.rpcDetails ?? ''),
-      })
-      await updateOption.mutateAsync({
-        key: 'discord_bot.rpc_state',
-        value: String(values.rpcState ?? ''),
-      })
-      await updateOption.mutateAsync({
-        key: 'discord_bot.rpc_large_image',
-        value: String(values.rpcLargeImage ?? ''),
-      })
-      await updateOption.mutateAsync({
-        key: 'discord_bot.rpc_large_text',
-        value: String(values.rpcLargeText ?? ''),
-      })
-      await updateOption.mutateAsync({
-        key: 'discord_bot.rpc_small_image',
-        value: String(values.rpcSmallImage ?? ''),
-      })
-      await updateOption.mutateAsync({
-        key: 'discord_bot.rpc_small_text',
-        value: String(values.rpcSmallText ?? ''),
-      })
-      await updateOption.mutateAsync({
-        key: 'discord_bot.auto_reply_channel_id',
-        value: String(values.autoReplyChannelId ?? ''),
-      })
-      await updateOption.mutateAsync({
-        key: 'discord_bot.auto_reply_model',
-        value: String(values.autoReplyModel ?? ''),
-      })
-      await updateOption.mutateAsync({
-        key: 'discord_bot.chat_channel_id',
-        value: String(values.chatChannelId ?? ''),
-      })
-      await updateOption.mutateAsync({
-        key: 'discord_bot.image_channel_id',
-        value: String(values.imageChannelId ?? ''),
-      })
-      await updateOption.mutateAsync({
-        key: 'discord_bot.video_channel_id',
-        value: String(values.videoChannelId ?? ''),
-      })
-      await updateOption.mutateAsync({
-        key: 'discord_bot.image_model',
-        value: String(values.imageModel ?? ''),
-      })
-      await updateOption.mutateAsync({
-        key: 'discord_bot.video_enabled',
-        value: String(values.videoEnabled),
-      })
-      await updateOption.mutateAsync({
-        key: 'discord_bot.video_model',
-        value: String(values.videoModel ?? ''),
-      })
-      await updateOption.mutateAsync({
-        key: 'discord_bot.only_linked_accounts',
-        value: String(values.onlyLinkedAccounts),
-      })
-
-      form.reset(values)
+      form.reset({ ...values, botToken: '' })
       toast.success(t('Discord Bot settings saved successfully'))
     } catch {
       toast.error(t('Failed to save Discord Bot settings'))
@@ -264,15 +197,20 @@ export function DiscordBotSettingsSection({
                 <SettingsSwitchContent>
                   <FormLabel>{t('Enable Built-in Discord Bot')}</FormLabel>
                   <FormDescription>
-                    {t(
-                      'Connect a Discord bot to interact with users, display models menu, generate images, and auto-reply in designated channels.'
-                    )}
+                    {!oauthEnabled
+                      ? t(
+                          'Discord OAuth Login is currently disabled. Enable Discord Login in Auth → OAuth to unlock this feature.'
+                        )
+                      : t(
+                          'Connect a Discord bot to interact with users, display models menu, generate images, and auto-reply in designated channels.'
+                        )}
                   </FormDescription>
                   <FormMessage />
                 </SettingsSwitchContent>
                 <FormControl>
                   <Switch
-                    checked={field.value}
+                    disabled={!oauthEnabled}
+                    checked={oauthEnabled && field.value}
                     onCheckedChange={field.onChange}
                   />
                 </FormControl>
@@ -292,7 +230,12 @@ export function DiscordBotSettingsSection({
                       <FormControl>
                         <Input
                           type='password'
-                          placeholder='MTAy...'
+                          autoComplete='new-password'
+                          placeholder={
+                            defaultValues.tokenConfigured
+                              ? t('Leave blank to keep the existing credential')
+                              : 'MTAy...'
+                          }
                           {...field}
                           value={field.value ?? ''}
                         />
@@ -462,10 +405,12 @@ export function DiscordBotSettingsSection({
                     <FormItem>
                       <FormLabel>{t('Auto-Reply Model')}</FormLabel>
                       <FormControl>
-                        <Input
-                          placeholder='gpt-4o-mini'
-                          {...field}
-                          value={field.value ?? ''}
+                        <MultiSelect
+                          aria-label={t('Auto-Reply Model')}
+                          options={modelOptions}
+                          emptyText={modelEmptyText}
+                          selected={field.value ? [field.value] : []}
+                          onChange={(ids) => field.onChange(ids.at(-1) ?? '')}
                         />
                       </FormControl>
                       <FormDescription>
@@ -548,10 +493,12 @@ export function DiscordBotSettingsSection({
                     <FormItem>
                       <FormLabel>{t('Image Model')}</FormLabel>
                       <FormControl>
-                        <Input
-                          placeholder='dall-e-3'
-                          {...field}
-                          value={field.value ?? ''}
+                        <MultiSelect
+                          aria-label={t('Image Model')}
+                          options={modelOptions}
+                          emptyText={modelEmptyText}
+                          selected={field.value ? [field.value] : []}
+                          onChange={(ids) => field.onChange(ids.at(-1) ?? '')}
                         />
                       </FormControl>
                       <FormDescription>
@@ -571,10 +518,12 @@ export function DiscordBotSettingsSection({
                     <FormItem>
                       <FormLabel>{t('Discord Video Model')}</FormLabel>
                       <FormControl>
-                        <Input
-                          placeholder='sora-2'
-                          {...field}
-                          value={field.value ?? ''}
+                        <MultiSelect
+                          aria-label={t('Discord Video Model')}
+                          options={modelOptions}
+                          emptyText={modelEmptyText}
+                          selected={field.value ? [field.value] : []}
+                          onChange={(ids) => field.onChange(ids.at(-1) ?? '')}
                         />
                       </FormControl>
                       <FormDescription>
@@ -835,7 +784,7 @@ export function DiscordBotSettingsSection({
           <SettingsPageFormActions
             onSave={form.handleSubmit(onSubmit)}
             isSaving={isSubmitting || updateOption.isPending}
-            isSaveDisabled={!isDirty}
+            isSaveDisabled={!oauthEnabled || !isDirty}
           />
         </SettingsForm>
       </Form>

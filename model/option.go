@@ -342,8 +342,16 @@ func InitOptionMap() {
 }
 
 func loadOptionsFromDatabase() {
-	options, _ := AllOption()
+	discordOptionsMu.Lock()
+	options, err := AllOption()
+	if err == nil {
+		publishDiscordOptions(options)
+	}
+	discordOptionsMu.Unlock()
 	for _, option := range options {
+		if IsDiscordOption(option.Key) {
+			continue
+		}
 		err := updateOptionMap(option.Key, option.Value)
 		if err != nil {
 			common.SysLog("failed to update option map: " + err.Error())
@@ -351,11 +359,12 @@ func loadOptionsFromDatabase() {
 	}
 }
 
-func SyncOptions(frequency int) {
+func SyncOptions(frequency int, afterSync func()) {
 	for {
 		time.Sleep(time.Duration(frequency) * time.Second)
 		common.SysLog("syncing options from database")
 		loadOptionsFromDatabase()
+		afterSync()
 	}
 }
 
@@ -417,6 +426,9 @@ func validateOptionValue(key string, value string) error {
 }
 
 func UpdateOption(key string, value string) error {
+	if IsDiscordOption(key) {
+		return UpdateOptionsBulk(map[string]string{key: value})
+	}
 	if err := validateOptionValue(key, value); err != nil {
 		return err
 	}
@@ -448,13 +460,30 @@ func UpdateOptionsBulk(values map[string]string) error {
 	if len(values) == 0 {
 		return nil
 	}
+	withDiscord := false
 	for key, value := range values {
+		withDiscord = withDiscord || IsDiscordOption(key)
 		if err := validateOptionValue(key, value); err != nil {
 			return err
 		}
 	}
+	var discordRows []*Option
+	if withDiscord {
+		discordOptionsMu.Lock()
+		defer discordOptionsMu.Unlock()
+	}
 	err := DB.Transaction(func(tx *gorm.DB) error {
+		if withDiscord {
+			var err error
+			discordRows, err = saveDiscordOptions(tx, values)
+			if err != nil {
+				return err
+			}
+		}
 		for k, v := range values {
+			if IsDiscordOption(k) {
+				continue
+			}
 			option := Option{Key: k}
 			if err := tx.FirstOrCreate(&option, Option{Key: k}).Error; err != nil {
 				return err
@@ -469,7 +498,13 @@ func UpdateOptionsBulk(values map[string]string) error {
 	if err != nil {
 		return err
 	}
+	if withDiscord {
+		publishDiscordOptions(discordRows)
+	}
 	for k, v := range values {
+		if IsDiscordOption(k) {
+			continue
+		}
 		if err := updateOptionMap(k, v); err != nil {
 			return err
 		}

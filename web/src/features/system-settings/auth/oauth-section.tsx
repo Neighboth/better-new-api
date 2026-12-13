@@ -49,7 +49,10 @@ import {
 } from '../components/settings-form-layout'
 import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
-import { useUpdateOption } from '../hooks/use-update-option'
+import {
+  useUpdateOption,
+  useUpdateOptionsBulk,
+} from '../hooks/use-update-option'
 import {
   buildOAuthCallbackUrl,
   resolveOAuthSiteUrl,
@@ -243,6 +246,7 @@ type OAuthSectionProps = {
 export function OAuthSection(props: OAuthSectionProps) {
   const { t } = useTranslation()
   const updateOption = useUpdateOption()
+  const saveDiscord = useUpdateOptionsBulk()
   const [activeTab, setActiveTab] = useState('github')
   const siteUrl = resolveOAuthSiteUrl(props.serverAddress, t('Site URL'))
   const githubCallbackUrl = buildOAuthCallbackUrl(
@@ -345,11 +349,30 @@ export function OAuthSection(props: OAuthSectionProps) {
       return
     }
 
-    for (const key of changedKeys) {
-      await updateOption.mutateAsync({
-        key,
-        value: normalized[key],
-      })
+    const discordChanges = changedKeys.filter((key) =>
+      key.startsWith('discord.')
+    )
+    try {
+      if (discordChanges.length) {
+        await saveDiscord.mutateAsync(
+          Object.fromEntries(
+            discordChanges.map((key) => [key, normalized[key]])
+          )
+        )
+        normalized['discord.client_secret'] = ''
+        toast.success(t('Setting updated successfully'))
+      }
+      for (const key of changedKeys) {
+        if (key.startsWith('discord.')) continue
+        const result = await updateOption.mutateAsync({
+          key,
+          value: normalized[key],
+        })
+        if (!result.success) return
+      }
+    } catch {
+      toast.error(t('Failed to update setting'))
+      return
     }
 
     baselineRef.current = normalized
@@ -372,7 +395,7 @@ export function OAuthSection(props: OAuthSectionProps) {
             <SettingsPageFormActions
               onSave={form.handleSubmit(onSubmit)}
               onReset={handleReset}
-              isSaving={updateOption.isPending}
+              isSaving={form.formState.isSubmitting}
               isResetDisabled={!form.formState.isDirty}
             />
             <FormDirtyIndicator isDirty={form.formState.isDirty} />

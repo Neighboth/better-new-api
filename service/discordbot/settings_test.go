@@ -76,8 +76,16 @@ func TestSyncSettingsFromOptionsReadsDiscordBotKeysOnly(t *testing.T) {
 	assert.Equal(t, "Helper", settings.BotName)
 }
 
+func TestDiscordBotDoesNotStartFromStaleFlag(t *testing.T) {
+	withOptionMap(t, map[string]string{"discord_bot.enabled": "true", "discord_bot.token": "fixture"})
+	assert.False(t, SyncSettingsFromOptions().Enabled)
+}
+
 func TestSyncSettingsFromOptionsAppliesBooleanAndColorValues(t *testing.T) {
 	withOptionMap(t, map[string]string{
+		"discord.enabled":                   "true",
+		"discord.client_id":                 "id",
+		"discord.client_secret":             "fixture",
 		"discord_bot.enabled":               "true",
 		"discord_bot.token":                 "bot-token",
 		"discord_bot.prefix":                "?",

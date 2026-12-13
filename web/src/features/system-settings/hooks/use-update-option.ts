@@ -65,6 +65,7 @@ const STATUS_RELATED_KEYS = new Set([
 ])
 
 const isStatusRelated = (key: string) =>
+  key === 'discord.enabled' ||
   STATUS_RELATED_KEYS.has(key) ||
   key.startsWith('SystemName_') ||
   key.startsWith('Footer_')
@@ -86,8 +87,26 @@ function normalizeOptionValue(raw: string | boolean | number): string {
  */
 function applyOptionsToCache(
   queryClient: QueryClient,
-  values: Record<string, string | boolean | number>
+  changes: Record<string, string | boolean | number>
 ) {
+  const values = { ...changes }
+  if ('discord_bot.token' in values) {
+    values['discord_bot.token_configured'] = Boolean(
+      String(values['discord_bot.token']).trim()
+    )
+  }
+  if (
+    'discord.enabled' in values &&
+    String(values['discord.enabled']) === 'false'
+  ) {
+    values['discord_bot.enabled'] = false
+  }
+  const hidden = [
+    'discord_bot.token',
+    'discord_bot.bot_token',
+    'discord.client_secret',
+  ]
+  for (const key of hidden) delete values[key]
   queryClient.setQueryData<SystemOptionsResponse | undefined>(
     ['system-options'],
     (current) => {
@@ -95,11 +114,13 @@ function applyOptionsToCache(
       // previous version treated it as an array and crashed with
       // "e.map is not a function" while saving a settings card.
       if (!current || !Array.isArray(current.data)) return current
-      const next = current.data.map((option) =>
-        option.key in values
-          ? { ...option, value: normalizeOptionValue(values[option.key]) }
-          : option
-      )
+      const next = current.data
+        .filter((option) => !hidden.includes(option.key))
+        .map((option) =>
+          option.key in values
+            ? { ...option, value: normalizeOptionValue(values[option.key]) }
+            : option
+        )
       const known = new Set(next.map((option) => option.key))
       for (const [key, value] of Object.entries(values)) {
         if (!known.has(key)) {

@@ -248,6 +248,9 @@ func findUserByDiscordID(discordUserID string) (*model.User, error) {
 // HandleInteraction routes slash commands, component and modal interactions. Non owner-panel
 // interactions fall back to the legacy model selector.
 func (b *Bot) HandleInteraction(s *discordgo.Session, i *discordgo.InteractionCreate) {
+	if !currentSettings().Enabled {
+		return
+	}
 	switch i.Type {
 	case discordgo.InteractionApplicationCommand:
 		b.handleApplicationCommand(s, i)

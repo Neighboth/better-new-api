@@ -803,8 +803,8 @@ export type OperationsSettings = {
   // the section defaults, so an undeclared boolean arrives as the string
   // "false" - which is truthy and failed form validation.
   'discord_bot.enabled'?: boolean
-  'discord_bot.token'?: string
-  'discord_bot.bot_token'?: string
+  'discord.enabled'?: boolean
+  'discord_bot.token_configured'?: boolean
   'discord_bot.bot_name'?: string
   'discord_bot.prefix'?: string
   'discord_bot.status'?: string

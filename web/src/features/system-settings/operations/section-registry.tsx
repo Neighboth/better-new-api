@@ -248,12 +248,11 @@ const OPERATIONS_SECTIONS = [
     titleKey: 'Discord Bot',
     build: (settings: OperationsSettings) => (
       <DiscordBotSettingsSection
+        key={String(settings['discord.enabled'])}
         defaultValues={{
           enabled: settings['discord_bot.enabled'] ?? false,
-          botToken:
-            settings['discord_bot.token'] ??
-            settings['discord_bot.bot_token'] ??
-            '',
+          oauthEnabled: settings['discord.enabled'] === true,
+          tokenConfigured: settings['discord_bot.token_configured'] === true,
           botName: settings['discord_bot.bot_name'] ?? 'MyAIBot',
           prefix: settings['discord_bot.prefix'] ?? '!',
           status: settings['discord_bot.status'] ?? 'Ready to help',
@@ -534,13 +533,8 @@ function playgroundDefaults(settings: OperationsSettings) {
       settings['playground_setting.playground_downloads_retention_hours'] ?? 72
     ),
     discordBotEnabled:
-      Boolean(settings['discord_bot.enabled']) &&
-      Boolean(
-        String(
-          settings['discord_bot.token'] ||
-            settings['discord_bot.bot_token'] ||
-            ''
-        ).trim()
-      ),
+      settings['discord.enabled'] === true &&
+      settings['discord_bot.enabled'] === true &&
+      settings['discord_bot.token_configured'] === true,
   }
 }

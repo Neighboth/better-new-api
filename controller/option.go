@@ -247,8 +247,9 @@ func GetOptions(c *gin.Context) {
 	var options []*model.Option
 	optionValues := make(map[string]string)
 	common.OptionMapRWMutex.Lock()
+	options = append(options, &model.Option{Key: "discord_bot.token_configured", Value: strconv.FormatBool(model.DiscordBotToken(common.OptionMap) != "")})
 	for k, v := range common.OptionMap {
-		if k == "theme.frontend" {
+		if k == "theme.frontend" || k == "discord_bot.token" || k == "discord_bot.bot_token" || k == "discord_bot.token_configured" {
 			continue
 		}
 		value := common.Interface2String(v)
@@ -303,7 +304,7 @@ func UpdateOption(c *gin.Context) {
 		return
 	}
 
-	if c.GetBool("use_access_token") && patRestrictedSecurityOptionKeys[option.Key] {
+	if c.GetBool("use_access_token") && (patRestrictedSecurityOptionKeys[option.Key] || model.IsDiscordOption(option.Key)) {
 		c.JSON(http.StatusForbidden, gin.H{
 			"success": false,
 			"message": "Personal access tokens cannot modify security or authentication settings. Please sign in through the dashboard.",
@@ -368,30 +369,6 @@ func UpdateOption(c *gin.Context) {
 				"message": "无法启用 GitHub OAuth，请先填入 GitHub Client Id 以及 GitHub Client Secret！",
 			})
 			return
-		}
-	case "discord.enabled":
-		if option.Value == "true" && system_setting.GetDiscordSettings().ClientId == "" {
-			c.JSON(http.StatusOK, gin.H{
-				"success": false,
-				"message": "无法启用 Discord OAuth，请先填入 Discord Client Id 以及 Discord Client Secret！",
-			})
-			return
-		}
-	case "discord_bot.enabled":
-		if option.Value == "true" {
-			common.OptionMapRWMutex.RLock()
-			botToken := common.OptionMap["discord_bot.token"]
-			if botToken == "" {
-				botToken = common.OptionMap["discord_bot.bot_token"]
-			}
-			common.OptionMapRWMutex.RUnlock()
-			if botToken == "" {
-				c.JSON(http.StatusOK, gin.H{
-					"success": false,
-					"message": "无法启用 Discord Bot，请先填入 Bot Token！",
-				})
-				return
-			}
 		}
 	case "oidc.enabled":
 		if option.Value == "true" && system_setting.GetOIDCSettings().ClientId == "" {
@@ -659,10 +636,8 @@ func UpdateOption(c *gin.Context) {
 			_ = model.UpdateByogSetting(setting)
 		}
 	}
-	// Only the discord_bot.* namespace configures the bot; discord.* belongs to
-	// the Discord OAuth login and must not restart it.
-	if strings.HasPrefix(option.Key, "discord_bot.") {
-		discordbot.RestartBot()
+	if model.IsDiscordOption(option.Key) {
+		discordbot.ReconcileSettings()
 	}
 	// 出于安全考虑只记录被修改的配置项名称，不记录配置值（可能含密钥等敏感信息）。
 	recordManageAudit(c, "option.update", map[string]interface{}{
@@ -706,6 +681,10 @@ func UpdateOptionsBulk(c *gin.Context) {
 
 	values := make(map[string]string, len(request.Options))
 	for key, raw := range request.Options {
+		if c.GetBool("use_access_token") && (patRestrictedSecurityOptionKeys[key] || model.IsDiscordOption(key)) {
+			c.JSON(http.StatusForbidden, gin.H{"success": false, "message": "Personal access tokens cannot modify security or authentication settings. Please sign in through the dashboard."})
+			return
+		}
 		if key == "" {
 			continue
 		}
@@ -766,6 +745,7 @@ func UpdateOptionsBulk(c *gin.Context) {
 		cleanupVideoWatermarkAssets(previousWatermarkConfig)
 	}
 
+	discordChanged := false
 	for key := range values {
 		if strings.HasPrefix(key, "byog_setting.") {
 			val := values[key] == "true"
@@ -774,9 +754,10 @@ func UpdateOptionsBulk(c *gin.Context) {
 				_ = model.UpdateByogSetting(setting)
 			}
 		}
-		if strings.HasPrefix(key, "discord_bot.") {
-			discordbot.RestartBot()
-		}
+		discordChanged = discordChanged || model.IsDiscordOption(key)
+	}
+	if discordChanged {
+		discordbot.ReconcileSettings()
 	}
 
 	recordManageAudit(c, "option.update_bulk", map[string]interface{}{

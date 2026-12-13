@@ -155,12 +155,10 @@ const defaultOperationsSettings: OperationsSettings = {
   'video_storage_setting.max_video_asset_bytes': 536870912,
   'video_storage_setting.watermark_enabled': false,
   'video_storage_setting.watermark_config': '',
-  // Discord Bot. The bot reads only the discord_bot.* namespace: discord.*
-  // belongs to the Discord OAuth login, and sharing keys between the two made
-  // the bot switch follow the login switch.
+  // Login is a prerequisite, never a substitute for the separate bot opt-in.
+  'discord.enabled': false,
   'discord_bot.enabled': false,
-  'discord_bot.token': '',
-  'discord_bot.bot_token': '',
+  'discord_bot.token_configured': false,
   'discord_bot.bot_name': 'MyAIBot',
   'discord_bot.prefix': '!',
   'discord_bot.status': 'Ready to help',

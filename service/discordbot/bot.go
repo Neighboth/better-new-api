@@ -43,7 +43,7 @@ func StartBot() error {
 	settings := SyncSettingsFromOptions()
 	if !settings.Enabled {
 		stopBotLocked()
-		log.Printf("Discord bot is disabled (discord_bot.enabled is not \"true\"); not starting")
+		log.Printf("Discord bot disabled or prerequisites missing; not starting")
 		return nil
 	}
 	if strings.TrimSpace(settings.BotToken) == "" {
@@ -83,15 +83,36 @@ func stopBotLocked() {
 	log.Printf("Discord bot stopped")
 }
 
+// ReconcileSettings also runs after the periodic database refresh. Disable
+// synchronously; only an actual enabled configuration change queues a restart.
+func ReconcileSettings() {
+	restartMu.Lock()
+	defer restartMu.Unlock()
+	previous := currentSettings()
+	next := SyncSettingsFromOptions()
+	if !next.Enabled {
+		if restartTimer != nil {
+			restartTimer.Stop()
+			restartTimer = nil
+		}
+		StopBot()
+		return
+	}
+	if previous != next {
+		scheduleRestartLocked()
+	}
+}
+
 func RestartBot() {
 	restartMu.Lock()
 	defer restartMu.Unlock()
+	scheduleRestartLocked()
+}
+
+func scheduleRestartLocked() {
 	if restartTimer != nil {
 		restartTimer.Stop()
 	}
-	// Coalesce rapid option saves (the settings form issues ~20 sequential
-	// updates) into a single restart so duplicate sessions never stack up
-	// and every message gets exactly one reply.
 	restartTimer = time.AfterFunc(2*time.Second, func() {
 		if err := StartBot(); err != nil {
 			log.Printf("Discord bot restart failed: %v", err)
@@ -139,6 +160,9 @@ func (b *Bot) Stop() {
 }
 
 func (b *Bot) ready(s *discordgo.Session, event *discordgo.Ready) {
+	if !currentSettings().Enabled {
+		return
+	}
 	log.Printf("Discord bot logged in as %s (id %s)", s.State.User.Username, s.State.User.ID)
 
 	b.registerSlashCommands(s)
@@ -227,6 +251,9 @@ func (b *Bot) messageCreate(s *discordgo.Session, m *discordgo.MessageCreate) {
 	}
 
 	settings := currentSettings()
+	if !settings.Enabled {
+		return
+	}
 	content := strings.TrimSpace(m.Content)
 	if content == "" {
 		return

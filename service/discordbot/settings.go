@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/model"
 )
 
 type Settings struct {
@@ -91,12 +92,9 @@ func SyncSettingsFromOptions() Settings {
 
 	settings := defaultSettings
 
-	if val, ok := getOptionValue("discord_bot.enabled"); ok {
-		settings.Enabled = val == "true"
-	}
-	if val, ok := getOptionValue("discord_bot.token", "discord_bot.bot_token"); ok && val != "" {
-		settings.BotToken = val
-	}
+	settings.BotToken = model.DiscordBotToken(common.OptionMap)
+	settings.Enabled = common.OptionMap["discord_bot.enabled"] == "true" && common.OptionMap["discord.enabled"] == "true" &&
+		strings.TrimSpace(common.OptionMap["discord.client_id"]) != "" && strings.TrimSpace(common.OptionMap["discord.client_secret"]) != "" && settings.BotToken != ""
 	if val, ok := getOptionValue("discord_bot.bot_name"); ok && val != "" {
 		settings.BotName = val
 	}

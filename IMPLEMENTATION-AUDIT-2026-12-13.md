@@ -48,9 +48,9 @@
 | R22 | VERIFIED_LOCAL | Composer ve ayrıntılar ortak büyük önizlemeyi açar. Video ortak player, ses kontrolleri, görüntü contain; klavye, odak dönüşü ve kapatma React testlerinde doğrulandı. |
 | R23 | VERIFIED_LOCAL | Moderasyon, otomatik yönlendirme, medya, asistan ve kullanıcı engellerinde gerçek site kataloğu ve görünen ad/ID. Kanal düzenleme sağlayıcı kataloğunu korur. |
 | R24 | VERIFIED_LOCAL | Moderasyon ve filigran muafiyetlerinde kompakt, açıklamalı seçimler; filigran modelleri site kataloğundan. Sekiz dil kontrol edildi. |
-| R25 | OPEN | Discord video modeli/toggle, ayrı sohbet/görüntü/video kanalları, attachment referansları ve komutla start frame; gerçek relay kontratı. |
+| R25 | IN_PROGRESS | Discord video modeli/toggle ve ayrı sohbet/görüntü/video kanalları toplu kaydediliyor. Attachment referansları, komutla start frame ve gerçek relay kontratı henüz doğrulanmadı. |
 | R26 | OPEN | Görüntü/video kanalında yönerge pinned embed'i; yeni mesajda eski yönerge silinip altta yeniden gönderilsin/pinlensin; reconnect çoğaltmasın, flood/izin hatası güvenli ele alınsın. |
-| R27 | OPEN | Discord OAuth kapalıysa bot etkinleştirilemesin; etkin botta OAuth kapatılınca bot dursun; UI ve backend zorunlu. |
+| R27 | VERIFIED_LOCAL | Discord OAuth kapalıysa UI ve backend botu etkinleştirmez. OAuth kapatılınca bot bayrağı aynı işlemde kapanır ve yerel bot durur. |
 | R28 | OPEN | Discord /link tek kullanımlık süreli kod ve link; profil bağlamaları kod girişi/OAuth butonu/link ile bağlasın; login redirect güvenli; hesap çalma/replay önlensin. |
 | R29 | OPEN | Tor/WARP/ProxyLists/WireGuard seçeneklerini gerçek protokol ve lisans/bağımlılık koşullarıyla araştır; dış yazılımsız/24 bağımsız IP beklentisini doğru sınırla; eklenmeyeni DONE deme. |
 | R30 | OPEN | Yetkili proxy kaynaklarında saatlik yenileme/check/dedup, bounded concurrency/memory, gecikme/hız/kapasiteye göre seçim; yüzlerce güvensiz açık proxy taraması ve 429 bypass uygulanmayacak. |
@@ -515,6 +515,26 @@
 - `bun run typecheck`, oxfmt check, `bun run build` (64.192 MB), `git diff --check`
   PASS; 14 TS/TSX dosyasında oxlint 0 hata, 4 mevcut uyarı. React testleri ağ
   sınırında taklit yanıt kullanır; backend katalog testi SQLite üzerinde çalıştı.
+
+### Dilim 17 — R27 ve R25 ayarları
+
+- R23/R24/R33 `a8fc288c46a0bf412b75cc358a3e00fd7995957b` uzak main ile eşit.
+- Önce Go testlerinde eksik Redis fixture'ı düzeltildi; ardından tekli ve toplu
+  kaydın hatalı etkinleşmesi, OAuth kapanınca botun kalması ve ayar yanıtında
+  iki sentetik token'ın dönmesi FAIL. Dört UI testi de önce FAIL: OAuth formu üç
+  PUT gönderdi, bot anahtarı etkin kaldı, token temizlenmedi, model seçici yoktu.
+- Aynı transaction içinde OAuth satırı kilitlenir, client ID/secret ve bot token
+  kontrol edilir. Kapanış kalıcıdır; OAuth açılması tek başına botu başlatmaz.
+  Startup ve periyodik ayar senkronizasyonunda da önkoşullar yeniden denetlenir.
+  Bot ayarları tek PUT; parola alanı kayıtlı değeri göstermez, boşsa korur.
+  Ortak seçenek cache'ine Discord secret/token yazılmaz. Üç model site kataloğundan
+  seçilir. Mevcut sekiz dilin OAuth uyarısı ve kayıtlı kimlik bilgisi metni kullanıldı.
+- `go test ./controller ./model ./service/discordbot -run 'TestDiscord|TestSyncSettings|TestCurrentSettings|TestUpdateOption|Test.*StudioDiscord|Test.*Option' -count=1 -timeout=90s` PASS.
+- `bun run test discord-oauth-save.test.tsx discord-bot-settings-section.test.tsx --maxWorkers=2 --testTimeout=20000` 2 dosya/4 PASS. Base UI switch için
+  aria-disabled ve tıklama sonrası durum kontrol edildi. Typecheck, oxfmt check,
+  `bun run build` (64.192 MB), `go build ./...`, `git diff --check` PASS;
+  oxlint 0 hata, registry'de mevcut bir uyarı. SQLite ve sentetik bot nesnesi
+  kullanıldı. Canlı Discord gateway, çoklu instance ve uzak DB'ler denenmedi.
 
 ## Devam kaydı
 
