@@ -171,3 +171,32 @@ it('video reference budgets save per-kind weights and reference-presence conditi
     }),
   ])
 })
+
+it('video model file limits save per-kind MiB values and per-format overrides', async () => {
+  renderSettings()
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('tab', { name: /Video Models/ }))
+  await user.click(screen.getByRole('button', { name: /video-rule/ }))
+  fireEvent.change(
+    screen.getByRole('spinbutton', { name: 'Video file limit (MiB)' }),
+    { target: { value: '24' } }
+  )
+  fireEvent.change(screen.getByRole('spinbutton', { name: 'mp4 (MiB)' }), {
+    target: { value: '16' },
+  })
+  await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await waitFor(() => expect(api.put).toHaveBeenCalled())
+  const payload = vi.mocked(api.put).mock.calls[0][1] as {
+    options: Record<string, string>
+  }
+  expect(
+    JSON.parse(payload.options['playground_setting.video_models'])
+  ).toEqual([
+    expect.objectContaining({
+      reference_file_limits: expect.objectContaining({
+        video_max_mib: 24,
+        format_max_mib: { mp4: 16 },
+      }),
+    }),
+  ])
+})

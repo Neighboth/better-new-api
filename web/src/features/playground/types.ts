@@ -338,6 +338,7 @@ export interface WebSearchResponse {
  * it. The studio shows exactly the options of the selected model.
  */
 export interface MediaModelRuntime {
+  reference_file_limits?: import('@/features/studio/lib/reference-files').ReferenceFileLimits
   reference_image_weight?: number
   reference_audio_weight?: number
   reference_video_weight?: number

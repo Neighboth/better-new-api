@@ -1,5 +1,12 @@
 {
   "translation": {
+    "Reference file limits": "參考檔案大小限制",
+    "Image file limit (MiB)": "影像檔案限制 (MiB)",
+    "Audio file limit (MiB)": "音訊檔案限制 (MiB)",
+    "Video file limit (MiB)": "影片檔案限制 (MiB)",
+    "Applies to uploads, source media, frames and fetched URLs. Default: 8 MiB; maximum: 256 MiB. Format values override the media limit.": "適用於上傳檔案、來源媒體、影格及下載的 URL。預設 8 MiB，最大 256 MiB。格式限制優先於媒體類型限制。",
+    "Reference file exceeds the model limit ({{limit}} MiB).": "參考檔案超過模型限制（{{limit}} MiB）。",
+    "Reference files exceed the model format limits ({{count}} skipped).": "參考檔案超過模型的格式限制（已略過 {{count}} 個）。",
     "Image reference cost": "圖像參考成本",
     "Audio reference cost": "音訊參考成本",
     "Video reference cost": "影片參考成本",

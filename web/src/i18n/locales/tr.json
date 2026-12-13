@@ -1,5 +1,12 @@
 {
   "translation": {
+    "Reference file limits": "Referans dosyası sınırları",
+    "Image file limit (MiB)": "Görüntü dosyası sınırı (MiB)",
+    "Audio file limit (MiB)": "Ses dosyası sınırı (MiB)",
+    "Video file limit (MiB)": "Video dosyası sınırı (MiB)",
+    "Applies to uploads, source media, frames and fetched URLs. Default: 8 MiB; maximum: 256 MiB. Format values override the media limit.": "Yüklemelere, kaynak medyaya, karelere ve indirilen URL'lere uygulanır. Varsayılan: 8 MiB; en fazla: 256 MiB. Format değerleri medya türü sınırının yerine geçer.",
+    "Reference file exceeds the model limit ({{limit}} MiB).": "Referans dosyası model sınırını ({{limit}} MiB) aşıyor.",
+    "Reference files exceed the model format limits ({{count}} skipped).": "Referans dosyaları modelin format sınırlarını aşıyor ({{count}} dosya atlandı).",
     "Image reference cost": "Görüntü referansı maliyeti",
     "Audio reference cost": "Ses referansı maliyeti",
     "Video reference cost": "Video referansı maliyeti",

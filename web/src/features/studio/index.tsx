@@ -110,6 +110,7 @@ import {
   getRemainingReferenceCapacity,
   type EffectiveModelOptions,
 } from './lib/model-constraints'
+import { referenceFileLimitMiB } from './lib/reference-files'
 import { getStudioVideo } from './lib/studio-indexeddb'
 import { partitionStudioMediaFiles } from './lib/studio-media'
 import { STUDIO_ITEMS_PURGED_EVENT } from './lib/studio-sync'
@@ -1215,25 +1216,29 @@ export function Studio() {
       }
       // Local URLs belong to this tab and must become durable before reuse.
       const details = { ...inputs.details }
+      const uploadTarget = { model: model.model, mode: item.mode }
       if (details.sourceMedia) {
         details.sourceMedia = {
           ...details.sourceMedia,
           url: await ensureDurableStudioMedia(
             details.sourceMedia.url,
-            details.sourceMedia.type
+            details.sourceMedia.type,
+            uploadTarget
           ),
         }
       }
       if (details.startFrame) {
         details.startFrame = await ensureDurableStudioMedia(
           details.startFrame,
-          'image'
+          'image',
+          uploadTarget
         )
       }
       if (details.endFrame) {
         details.endFrame = await ensureDurableStudioMedia(
           details.endFrame,
-          'image'
+          'image',
+          uploadTarget
         )
       }
       const makeReferencesDurable = async (
@@ -1241,7 +1246,11 @@ export function Studio() {
         kind: 'image' | 'audio' | 'video'
       ) =>
         urls
-          ? Promise.all(urls.map((url) => ensureDurableStudioMedia(url, kind)))
+          ? Promise.all(
+              urls.map((url) =>
+                ensureDurableStudioMedia(url, kind, uploadTarget)
+              )
+            )
           : undefined
       details.referenceImages = await makeReferencesDurable(
         details.referenceImages,
@@ -1352,13 +1361,24 @@ export function Studio() {
     frame: 'start' | 'end'
   ): Promise<void> => {
     if (!file || frameUploading) return
-    if (file.size > 8 << 20) {
-      toast.error(t('Reference file is too large (max 8 MB).'))
+    const model = mode === 'image' ? selectedImageModel : selectedVideoModel
+    const limit = referenceFileLimitMiB(
+      model?.reference_file_limits,
+      file.name,
+      'image'
+    )
+    if (file.size > limit * 2 ** 20) {
+      toast.error(
+        t('Reference file exceeds the model limit ({{limit}} MiB).', { limit })
+      )
       return
     }
     setFrameUploading(true)
     try {
-      const url = await uploadStudioReference(file)
+      const url = await uploadStudioReference(file, {
+        model: model?.model ?? '',
+        mode,
+      })
       if (frame === 'start') setStartFrame(url)
       else setEndFrame(url)
     } catch {
@@ -1396,20 +1416,25 @@ export function Studio() {
     const cap = capByKind[kind]
     const current = currentByKind[kind]
     const setter = setterByKind[kind]
-    const MAX_REFERENCE_FILE_BYTES = 8 << 20
+    const model = mode === 'image' ? selectedImageModel : selectedVideoModel
+    const withinLimit = (file: File) =>
+      file.size <=
+      referenceFileLimitMiB(model?.reference_file_limits, file.name, kind) *
+        2 ** 20
     const rejectedForSize = [...files].filter(
-      (file) => file.size > MAX_REFERENCE_FILE_BYTES
+      (file) => !withinLimit(file)
     ).length
     if (rejectedForSize > 0) {
       toast.error(
-        t('Reference files must be under 8 MB each ({{count}} skipped).', {
-          count: rejectedForSize,
-        })
+        t(
+          'Reference files exceed the model format limits ({{count}} skipped).',
+          {
+            count: rejectedForSize,
+          }
+        )
       )
     }
-    const filesWithinLimit = [...files].filter(
-      (file) => file.size <= MAX_REFERENCE_FILE_BYTES
-    )
+    const filesWithinLimit = [...files].filter(withinLimit)
     if (cap <= 0) {
       const message = {
         image: t(
@@ -1445,7 +1470,11 @@ export function Studio() {
       return
     }
     try {
-      const urls = await Promise.all(accepted.map(uploadStudioReference))
+      const urls = await Promise.all(
+        accepted.map((file) =>
+          uploadStudioReference(file, { model: model?.model ?? '', mode })
+        )
+      )
       setter((prev) => [...new Set([...prev, ...urls])].slice(0, cap))
     } catch {
       toast.error(t('Failed to read one of the files.'))
@@ -1465,15 +1494,30 @@ export function Studio() {
     if (!files || files.length === 0) return
     const picked = partitionStudioMediaFiles([...files], Boolean(attachedMedia))
     if (picked.source) {
-      if (picked.source.size > 8 << 20) {
+      const model = mode === 'image' ? selectedImageModel : selectedVideoModel
+      if (
+        picked.source.size >
+        referenceFileLimitMiB(
+          model?.reference_file_limits,
+          picked.source.name,
+          picked.sourceType ?? 'video'
+        ) *
+          2 ** 20
+      ) {
         toast.error(
-          t('Reference files must be under 8 MB each ({{count}} skipped).', {
-            count: 1,
-          })
+          t(
+            'Reference files exceed the model format limits ({{count}} skipped).',
+            {
+              count: 1,
+            }
+          )
         )
       } else {
         try {
-          const url = await uploadStudioReference(picked.source)
+          const url = await uploadStudioReference(picked.source, {
+            model: model?.model ?? '',
+            mode,
+          })
           setAttachedMedia({
             url,
             name: picked.source.name,

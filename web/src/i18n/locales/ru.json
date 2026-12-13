@@ -1,5 +1,12 @@
 {
   "translation": {
+    "Reference file limits": "Ограничения файлов-референсов",
+    "Image file limit (MiB)": "Лимит файла изображения (MiB)",
+    "Audio file limit (MiB)": "Лимит аудиофайла (MiB)",
+    "Video file limit (MiB)": "Лимит видеофайла (MiB)",
+    "Applies to uploads, source media, frames and fetched URLs. Default: 8 MiB; maximum: 256 MiB. Format values override the media limit.": "Применяется к загрузкам, исходным медиа, кадрам и скачиваемым URL. По умолчанию: 8 MiB; максимум: 256 MiB. Значения для форматов заменяют лимит типа медиа.",
+    "Reference file exceeds the model limit ({{limit}} MiB).": "Файл-референс превышает лимит модели ({{limit}} MiB).",
+    "Reference files exceed the model format limits ({{count}} skipped).": "Файлы-референсы превышают ограничения форматов модели (пропущено: {{count}}).",
     "Image reference cost": "Стоимость изображения-образца",
     "Audio reference cost": "Стоимость аудиообразца",
     "Video reference cost": "Стоимость видеообразца",

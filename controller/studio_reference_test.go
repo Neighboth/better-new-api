@@ -2,7 +2,9 @@ package controller
 
 import (
 	"bytes"
+	"context"
 	"errors"
+	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -14,12 +16,203 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
+	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
+
+func TestStudioReferenceNormalizationAppliesCurrentLimitsAndRejectsKindSpoofing(t *testing.T) {
+	settings := operation_setting.GetPlaygroundSetting()
+	previous := settings.VideoModels
+	t.Cleanup(func() { settings.VideoModels = previous })
+	require.NoError(t, common.UnmarshalJsonStr(`[{"model":"limited","reference_file_limits":{"image_max_mib":1,"video_max_mib":1}}]`, &settings.VideoModels))
+	oldRoot := studioReferenceRoot
+	studioReferenceRoot = t.TempDir()
+	t.Cleanup(func() { studioReferenceRoot = oldRoot })
+	dir := filepath.Join(studioReferenceRoot, "42")
+	require.NoError(t, os.MkdirAll(dir, 0755))
+	large := make([]byte, (1<<20)+1)
+	copy(large, []byte("\x89PNG\r\n\x1a\n"))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "large.png"), large, 0644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "valid.png"), large[:512], 0644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "valid.mp4"), []byte("\x00\x00\x00\x18ftypisom"), 0644))
+	for _, test := range []struct {
+		name, raw string
+		valid     bool
+	}{
+		{"valid image", `{"model":"limited","metadata":{"reference_images":["/uploads/videos/42/valid.png"]}}`, true},
+		{"changed model limit", `{"model":"limited","metadata":{"reference_images":["/uploads/videos/42/large.png"]}}`, false},
+		{"spoofed modality", `{"model":"limited","metadata":{"reference_images":["/uploads/videos/42/valid.mp4"]}}`, false},
+		{"foreign upload", `{"model":"limited","metadata":{"reference_images":["/uploads/videos/43/valid.png"]}}`, false},
+		{"oversize frame", `{"model":"limited","start_frame":"/uploads/videos/42/large.png"}`, false},
+		{"oversize legacy frame", `{"model":"limited","metadata":{"startFrame":"/uploads/videos/42/large.png"}}`, false},
+		{"oversize metadata source", `{"model":"limited","metadata":{"source":"/uploads/videos/42/large.png"}}`, false},
+		{"wrong source kind", `{"model":"limited","image_url":"/uploads/videos/42/valid.mp4"}`, false},
+		{"valid edit source", `{"model":"limited","image_url":"/uploads/videos/42/valid.mp4","metadata":{"operation":"edit"}}`, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var req relaycommon.TaskSubmitReq
+			require.NoError(t, common.UnmarshalJsonStr(test.raw, &req))
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Set("id", 42)
+			c.Request = httptest.NewRequest(http.MethodPost, "/pg/videos/generations", nil)
+			err := normalizeStudioRequestMedia(c, &req, "video")
+			if test.valid {
+				assert.NoError(t, err)
+			} else {
+				assert.Error(t, err)
+			}
+		})
+	}
+}
+
+func TestStudioReferenceNormalizationReturnsAbsoluteProviderFetchableURLs(t *testing.T) {
+	oldRoot, oldAddress := studioReferenceRoot, system_setting.ServerAddress
+	studioReferenceRoot = t.TempDir()
+	system_setting.ServerAddress = "https://studio.example"
+	t.Cleanup(func() { studioReferenceRoot = oldRoot; system_setting.ServerAddress = oldAddress })
+	dir := filepath.Join(studioReferenceRoot, "42")
+	require.NoError(t, os.MkdirAll(dir, 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "valid.png"), []byte("\x89PNG\r\n\x1a\n"), 0644))
+	var req relaycommon.TaskSubmitReq
+	require.NoError(t, common.UnmarshalJsonStr(`{"image_url":"/uploads/videos/42/valid.png","metadata":{"reference_images":["/uploads/videos/42/valid.png"],"endFrame":"/uploads/videos/42/valid.png","source":"/uploads/videos/42/valid.png"}}`, &req))
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Set("id", 42)
+	c.Request = httptest.NewRequest(http.MethodPost, "/pg/videos/generations", nil)
+	require.NoError(t, normalizeStudioRequestMedia(c, &req, "video"))
+	want := "https://studio.example/uploads/videos/42/valid.png"
+	assert.Equal(t, want, req.InputReference)
+	assert.Equal(t, []string{want}, metadataReferenceImages(req.Metadata))
+	assert.Equal(t, want, req.Metadata["end_frame"])
+	assert.NotContains(t, req.Metadata, "endFrame")
+	assert.Equal(t, want, req.Metadata["source"])
+}
+
+func TestStudioReferenceURLSnapshotsEnforceFormatLimitsOnActualBytes(t *testing.T) {
+	oldFetch, oldRoot := fetchStudioReference, studioReferenceRoot
+	settings := operation_setting.GetPlaygroundSetting()
+	oldModels := settings.ImageModels
+	settings.ImageModels = []operation_setting.MediaModel{{Model: "limited", ReferenceFileLimits: operation_setting.ReferenceFileLimits{ImageMaxMiB: 1, FormatMaxMiB: map[string]int{"png": 2}}}}
+	t.Cleanup(func() {
+		fetchStudioReference = oldFetch
+		studioReferenceRoot = oldRoot
+		settings.ImageModels = oldModels
+	})
+	for _, test := range []struct {
+		name   string
+		bytes  int
+		length int64
+		status int
+		valid  bool
+	}{
+		{"exact format boundary", 2 << 20, 2 << 20, 200, true},
+		{"unknown length oversized body", (2 << 20) + 1, -1, 200, false},
+		{"dishonest small length", (2 << 20) + 1, 8, 200, false},
+		{"oversized declared length", 8, (2 << 20) + 1, 200, false},
+		{"rate limited response not saved", 8, 8, 429, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			studioReferenceRoot = t.TempDir()
+			data := make([]byte, test.bytes)
+			copy(data, []byte("\x89PNG\r\n\x1a\n"))
+			calls := 0
+			fetchStudioReference = func(ctx context.Context, rawURL string) (*http.Response, error) {
+				calls++
+				assert.Equal(t, "https://media.example/reference.png", rawURL)
+				return &http.Response{StatusCode: test.status, ContentLength: test.length, Header: http.Header{"Content-Type": {"image/png"}}, Body: io.NopCloser(bytes.NewReader(data))}, nil
+			}
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Set("id", 42)
+			c.Request = httptest.NewRequest(http.MethodPost, "https://studio.example/pg/images/generations", nil)
+			saved, err := normalizeStudioReference(c, "limited", "image", "https://media.example/reference.png", "image")
+			assert.Equal(t, 1, calls)
+			if test.valid {
+				require.NoError(t, err)
+				assert.Contains(t, saved, "/uploads/videos/42/studio-ref-")
+				url := saved[strings.LastIndex(saved, "/")+1:]
+				content, err := os.ReadFile(filepath.Join(studioReferenceRoot, "42", url))
+				require.NoError(t, err)
+				assert.Equal(t, data, content)
+			} else {
+				assert.Error(t, err)
+				files, globErr := filepath.Glob(filepath.Join(studioReferenceRoot, "42", "*"))
+				require.NoError(t, globErr)
+				assert.Empty(t, files, "failed snapshots must not leave partial uploads")
+			}
+		})
+	}
+}
+
+func TestStudioGenerationHandlersRejectOversizeMediaBeforeOptimizerAndRelay(t *testing.T) {
+	oldRoot := studioReferenceRoot
+	studioReferenceRoot = t.TempDir()
+	settings := operation_setting.GetPlaygroundSetting()
+	oldSettings := *settings
+	t.Cleanup(func() { studioReferenceRoot = oldRoot; *settings = oldSettings })
+	configured := operation_setting.MediaModel{Model: "limited", ReferenceImage: true, ReferenceFileLimits: operation_setting.ReferenceFileLimits{ImageMaxMiB: 1}}
+	settings.ImageModels, settings.VideoModels = []operation_setting.MediaModel{configured}, []operation_setting.MediaModel{configured}
+	dir := filepath.Join(studioReferenceRoot, "42")
+	require.NoError(t, os.MkdirAll(dir, 0755))
+	data := make([]byte, (1<<20)+1)
+	copy(data, []byte("\x89PNG\r\n\x1a\n"))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "large.png"), data, 0644))
+	for _, test := range []struct {
+		name    string
+		handler gin.HandlerFunc
+	}{{"image", PlaygroundImages}, {"video", PlaygroundVideo}} {
+		t.Run(test.name, func(t *testing.T) {
+			response := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(response)
+			c.Set("id", 42)
+			c.Request = httptest.NewRequest(http.MethodPost, "/pg/"+test.name+"s/generations", strings.NewReader(`{"model":"limited","prompt":"fixture","metadata":{"studio_optimize":true,"reference_images":["/uploads/videos/42/large.png"]}}`))
+			test.handler(c)
+			assert.Contains(t, response.Body.String(), "MiB limit")
+		})
+	}
+}
+
+func TestUploadStudioReferenceUsesSelectedModelAndFormatMiBLimits(t *testing.T) {
+	settings := operation_setting.GetPlaygroundSetting()
+	previous := settings.ImageModels
+	t.Cleanup(func() { settings.ImageModels = previous })
+	require.NoError(t, common.UnmarshalJsonStr(`[{"model":"limited","reference_file_limits":{"image_max_mib":1,"format_max_mib":{"png":2}}},{"model":"large","reference_file_limits":{"image_max_mib":10}}]`, &settings.ImageModels))
+	oldRoot := studioReferenceRoot
+	studioReferenceRoot = t.TempDir()
+	t.Cleanup(func() { studioReferenceRoot = oldRoot })
+	for _, test := range []struct {
+		name, model, format string
+		size, status        int
+	}{
+		{"format override exact boundary", "limited", "png", 2 << 20, http.StatusOK},
+		{"format override exceeded", "limited", "png", (2 << 20) + 1, http.StatusRequestEntityTooLarge},
+		{"kind default exceeded", "limited", "jpg", (1 << 20) + 1, http.StatusRequestEntityTooLarge},
+		{"above old eight MiB", "large", "png", 9 << 20, http.StatusOK},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			data := make([]byte, test.size)
+			copy(data, []byte("\x89PNG\r\n\x1a\n"))
+			body := new(bytes.Buffer)
+			writer := multipart.NewWriter(body)
+			part, err := writer.CreateFormFile("file", "reference."+test.format)
+			require.NoError(t, err)
+			_, err = part.Write(data)
+			require.NoError(t, err)
+			require.NoError(t, writer.Close())
+			response := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(response)
+			c.Set("id", 42)
+			c.Request = httptest.NewRequest(http.MethodPost, "/api/studio/references?mode=image&model="+test.model, body)
+			c.Request.Header.Set("Content-Type", writer.FormDataContentType())
+			UploadStudioReference(c)
+			assert.Equal(t, test.status, response.Code, response.Body.String())
+		})
+	}
+}
 
 func TestUploadStudioReferenceStoresSmallMediaAndReturnsPublicURL(t *testing.T) {
 	gin.SetMode(gin.TestMode)

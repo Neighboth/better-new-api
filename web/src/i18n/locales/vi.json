@@ -1,5 +1,12 @@
 {
   "translation": {
+    "Reference file limits": "Giới hạn tệp tham chiếu",
+    "Image file limit (MiB)": "Giới hạn tệp hình ảnh (MiB)",
+    "Audio file limit (MiB)": "Giới hạn tệp âm thanh (MiB)",
+    "Video file limit (MiB)": "Giới hạn tệp video (MiB)",
+    "Applies to uploads, source media, frames and fetched URLs. Default: 8 MiB; maximum: 256 MiB. Format values override the media limit.": "Áp dụng cho tệp tải lên, phương tiện nguồn, khung hình và URL được tải về. Mặc định: 8 MiB; tối đa: 256 MiB. Giá trị theo định dạng thay thế giới hạn loại phương tiện.",
+    "Reference file exceeds the model limit ({{limit}} MiB).": "Tệp tham chiếu vượt giới hạn của mô hình ({{limit}} MiB).",
+    "Reference files exceed the model format limits ({{count}} skipped).": "Các tệp tham chiếu vượt giới hạn định dạng của mô hình (đã bỏ qua {{count}} tệp).",
     "Image reference cost": "Chi phí ảnh tham chiếu",
     "Audio reference cost": "Chi phí âm thanh tham chiếu",
     "Video reference cost": "Chi phí video tham chiếu",

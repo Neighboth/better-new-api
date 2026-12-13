@@ -88,6 +88,7 @@ export type MediaModelConstraintConfig = {
 }
 
 export type MediaModelConfig = {
+  reference_file_limits?: import('@/features/studio/lib/reference-files').ReferenceFileLimits
   reference_image_weight?: number
   reference_audio_weight?: number
   reference_video_weight?: number
@@ -489,7 +490,92 @@ function ReferenceImageBlock(props: MediaModelBlockProps) {
         </div>
       </div>
       <ReferenceBudgetFields model={value} value={value} onChange={onChange} />
+      <ReferenceFileLimitFields value={value} onChange={onChange} />
     </div>
+  )
+}
+
+function ReferenceFileLimitFields(props: MediaModelBlockProps) {
+  const { t } = useTranslation()
+  const limits = props.value.reference_file_limits ?? {}
+  const kinds = [
+    {
+      key: 'image_max_mib',
+      label: t('Image file limit (MiB)'),
+      formats: ['png', 'jpg', 'jpeg', 'webp', 'gif'],
+    },
+    {
+      key: 'audio_max_mib',
+      label: t('Audio file limit (MiB)'),
+      formats: ['mp3', 'wav', 'ogg', 'm4a'],
+    },
+    {
+      key: 'video_max_mib',
+      label: t('Video file limit (MiB)'),
+      formats: ['mp4', 'webm', 'mov'],
+    },
+  ] as const
+  return (
+    <fieldset className='space-y-3'>
+      <legend className='text-sm font-medium'>
+        {t('Reference file limits')}
+      </legend>
+      <SettingsDescription>
+        {t(
+          'Applies to uploads, source media, frames and fetched URLs. Default: 8 MiB; maximum: 256 MiB. Format values override the media limit.'
+        )}
+      </SettingsDescription>
+      {kinds.map((kind) => (
+        <div className='space-y-2' key={kind.key}>
+          <Label className='text-sm font-medium'>{kind.label}</Label>
+          <Input
+            aria-label={kind.label}
+            className='w-28'
+            type='number'
+            min={1}
+            max={256}
+            value={limits[kind.key] || 8}
+            onChange={(event) =>
+              props.onChange({
+                reference_file_limits: {
+                  ...limits,
+                  [kind.key]: clampInt(event.target.value, 1, 256, 8),
+                },
+              })
+            }
+          />
+          <div className='grid grid-cols-2 gap-2 sm:grid-cols-5'>
+            {kind.formats.map((format) => (
+              <label className='space-y-1 text-xs' key={format}>
+                <span>{format} (MiB)</span>
+                <Input
+                  aria-label={`${format} (MiB)`}
+                  type='number'
+                  min={1}
+                  max={256}
+                  placeholder={String(limits[kind.key] || 8)}
+                  value={limits.format_max_mib?.[format] ?? ''}
+                  onChange={(event) => {
+                    const formats = { ...limits.format_max_mib }
+                    if (event.target.value === '') {
+                      delete formats[format]
+                    } else {
+                      formats[format] = clampInt(event.target.value, 1, 256, 8)
+                    }
+                    props.onChange({
+                      reference_file_limits: {
+                        ...limits,
+                        format_max_mib: formats,
+                      },
+                    })
+                  }}
+                />
+              </label>
+            ))}
+          </div>
+        </div>
+      ))}
+    </fieldset>
   )
 }
 

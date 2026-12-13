@@ -34,7 +34,7 @@
 | R08 | VERIFIED_LOCAL | Model/koşul prompt limiti ayar UI'sinde kaydedilir; composer UTF-16 sınırında surrogate bölmez, validator reddeder, optimizer giriş/çıkışı aynı kuralla sınırlar. Varsayılan seçim koşulları da uygulanır. Gerçek relay + loopback provider doğrulandı; ücretli production çağrısı yapılmadı. |
 | R09 | VERIFIED_LOCAL | Görüntü oran seçenekleri/varsayılanı ve oran koşulları UI/backend'de uygulanır; görüntü kurallarında süre alanları gizlidir. Seçim kalıcı girdilerde saklanır, recreate'e aktarılır; Imagen/MiniMax explicit oranı korur. Diğer provider'ların bütün oran desteği iddia edilmez. |
 | R10 | VERIFIED_LOCAL | Tür başına sınırlar, referans varlığı/sayısı koşulları ve tür başına ağırlıklı ortak havuz ayar/composer/backend/optimizer/recreate yollarında uygulanır. Gerçek optimizer relay + loopback provider ve React etkileşimleri doğrulandı; dosya içeriği/tür doğrulaması R11 kapsamındadır. |
-| R11 | OPEN | Model + referans türü + dosya formatına göre maksimum MiB; 8 MiB gömülü sınır yerine ayar; upload ve URL/reference validation aynı güvenli sınıra tabi. |
+| R11 | VERIFIED_LOCAL | Model/tür/format MiB ayarı; upload, kaynak/frame ve URL snapshot aynı byte sınırını uygular. Varsayılan 8 MiB, üst sınır 256 MiB; format override önceliklidir. SSRF/DNS-pin, içerik sniff, owned-upload, gerçek byte okuma ve 429 cooldown yerel testlerle doğrulandı; production/provider erişilebilirliği ve tam codec doğrulaması iddia edilmez. |
 | R12 | OPEN | Proje ANA dizinini ve source'u gerçek listele; yalnız kanıtlanmış disposable exe/db/log/test output'u sil; worker dağıtımları ve canlı veri korunsun. |
 | R13 | OPEN | Studio generation isteği provider/optimizer'dan önce kalıcı kabul/202 dönsün; gezinme/disconnect/remount sonucu kaybetmesin; stale sync server state'i ezmesin; base64 generation payload'ı olmasın. |
 | R14 | OPEN | Mobil ana sayfa/konsol header yüksekliği ve hamburger yerleşimi tutarlı olsun; yalnız ortak CSS değişkeni ile yetinmeden gerçek iki layout'u doğrula. |
@@ -316,12 +316,45 @@
   eklenmedi. Önceki otomatik bağlam özetinin R10/R11 birlikte tamamlandı ifadesi
   yanlıştır; gerçek kabul listesinde yalnız R10 yerel doğrulanmıştır.
 
+### Dilim 8 — R11 model/tür/format dosya sınırları
+
+- R10 `6a3fea511b6a53a189d392f9bf0a8368a3a0c82e` ile commit/push edildi;
+  uzak ref önceki bağlamda doğrulandı.
+- İlk yeni testlerde mutlak provider URL'si, legacy frame/source sınırı ve sekiz
+  locale çevirileri eksik olduğu için FAIL görüldü. Geçersiz ayar DB'ye ulaşarak
+  nil fixture panic üretti; model option katmanında save öncesi doğrulama eklendi.
+- Ayar UI'si görüntü/ses/video ve format override MiB değerlerini kaydeder.
+  Composer kaynak, referans ve frame yüklemesini seçili modele göre sınırlar;
+  recreate legacy blob/data dönüşümünde de aynı upload target'ını taşır.
+- Backend upload streaming/immutable dosya kullanır; multipart geçici dosyaları
+  temizler. Generation öncesi ve optimizer'ın eklediği referanslar sonrasında
+  owned-upload boyutu/türü tekrar denetlenir. Uzak URL HEAD kontrolüyle bırakılmaz,
+  public-only DNS-pinned GET üzerinden yerel snapshot'a alınır; eksik veya sahte
+  Content-Length dahil gerçek okunan byte sınırı uygulanır. Başarısız snapshot'ın
+  kısmi dosyası silinir. Yeni snapshot'ların history lifecycle takibi R21'de kalır.
+- URL fetch 8 eşzamanlı slot, 30 saniye HTTP / 60 saniye normalizasyon deadline'ı
+  ve en fazla 1024 host cooldown kaydı kullanır. Otomatik retry, proxy/kimlik
+  değiştirme, Cookie/Authorization veya insecure TLS override yoktur.
+  429 Retry-After uzun süreleri kısaltılmaz; uint64 dışı süre regresyonu önce
+  86400'e kısaldığı için FAIL oldu, taşma güvenli fail-closed sınıra geçirildi.
+- Yeni UI frame testi başlangıçta model menüsü açılmadığı için FAIL oldu; gerçek
+  kullanıcı menü/advanced tıklaması ile düzeltildi (üretim UI'si değiştirilmedi).
+- Güncel doğrulama (2026-12-13; Windows / Go 1.27.0 / SQLite / loopback HTTP):
+  - `go test ./controller ./service ./model -run 'TestStudio|TestUploadStudioReference|TestGetStudioItems|TestResolve|TestWebpageRender' -count=1 -timeout=90s`: controller/service PASS; model eşleşen test yok.
+  - `bun run test src/features/studio src/features/system-settings/operations/__tests__/media-model-rules.test.tsx src/features/system-settings/operations/__tests__/media-model-rules-i18n.test.ts --maxWorkers=1 --testTimeout=20000`: 22 dosya / 99 test PASS.
+  - `bun run typecheck`: PASS; değişen 10 TS/TSX dosyasında oxlint sıfır error,
+    Studio index'te önceki altı warning. oxfmt check: PASS.
+  - `bun run build`: PASS (64.17 MB tüm lazy chunk'lar); `go build ./...`: PASS;
+    `relaykit/` içinde `GOWORK=off go build ./...`: PASS.
+- Bu dilim tam medya decoder/antivirüs veya production egress/CDN kanıtı değildir.
+  İçerik kontrolü container/header sniff düzeyindedir. Çok instance cooldown ortak
+  store değildir; Linux/production ve gerçek ücretli provider çağrısı yapılmadı.
+
 ## Devam kaydı
 
-- R01/R02 ve R08/R09 commit/push/ref doğrulandı. R10 test/build doğrulaması tamamlandı;
-  dilim 7 commit/push/ref doğrulaması sırada.
-- Sıradaki işler: R11 Studio format/model/tür bazlı MiB sınırları;
-  ardından R12–R49 açık maddeler. R01 production güvenlik garantisi değildir.
+- R01/R02, R08/R09 ve R10 commit/push/ref doğrulandı. R11 test/build doğrulandı;
+  dilim 8 commit/push/ref doğrulaması sırada.
+- Sıradaki işler: R12–R49 açık maddeler. R01 production güvenlik garantisi değildir.
 - R07 kalan: görünür tarayıcı fullscreen/resizing ve ham video bağlamları.
 - Eski 30 maddelik listedeki 12/27/30 engelleri yeni kimliklerle R16/R44/R48:
   Linux izolasyonu veya sanitize production request/stack kanıtı olmadan kapatma.

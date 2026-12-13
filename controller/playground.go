@@ -92,6 +92,31 @@ func PlaygroundImages(c *gin.Context) {
 	if acknowledgeStudioGeneration(c, bodyBytes, "image", PlaygroundImages) {
 		return
 	}
+	mediaReq := &relaycommon.TaskSubmitReq{}
+	if err := common.Unmarshal(bodyBytes, mediaReq); err != nil {
+		denyStudioRequest(c, "Invalid image request.")
+		return
+	}
+	if err := normalizeStudioRequestMedia(c, mediaReq, "image"); err != nil {
+		denyStudioRequest(c, "%s", err.Error())
+		return
+	}
+	md = mediaReq.Metadata
+	if !enforceStudioImageRules(c, modelName, size, quality, ratio, prompt, md) {
+		return
+	}
+	imageReq["metadata"] = md
+	for key, value := range map[string]interface{}{"image": mediaReq.Image, "images": mediaReq.Images, "input_reference": mediaReq.InputReference, "image_url": mediaReq.InputReference} {
+		if _, exists := imageReq[key]; exists {
+			imageReq[key] = value
+		}
+	}
+	for _, key := range []string{"reference_images", "start_frame", "end_frame"} {
+		if _, exists := imageReq[key]; exists {
+			imageReq[key] = md[key]
+		}
+	}
+	bodyBytes, _ = common.Marshal(imageReq)
 
 	userId := c.GetInt("id")
 	optimized := (*StudioOptimizeResult)(nil)
@@ -149,6 +174,14 @@ func PlaygroundImages(c *gin.Context) {
 		}
 		if !enforceStudioImageRules(c, modelName, size, quality, ratio, imageReq["prompt"].(string), md) {
 			return
+		}
+		mediaReq.Metadata = md
+		if err := normalizeStudioRequestMedia(c, mediaReq, "image"); err != nil {
+			denyStudioRequest(c, "%s", err.Error())
+			return
+		}
+		if optimized != nil && optimized.References != nil {
+			optimized.References = metadataReferenceImages(md)
 		}
 		bodyBytes, _ = common.Marshal(imageReq)
 	}
@@ -234,6 +267,15 @@ func PlaygroundVideo(c *gin.Context) {
 	if acknowledgeStudioGeneration(c, bodyBytes, "video", PlaygroundVideo) {
 		return
 	}
+	if req == nil {
+		denyStudioRequest(c, "Invalid video request.")
+		return
+	}
+	if err := normalizeStudioRequestMedia(c, req, "video"); err != nil {
+		denyStudioRequest(c, "%s", err.Error())
+		return
+	}
+	bodyBytes, _ = common.Marshal(req)
 
 	if studioOptimize && req != nil {
 		userId := c.GetInt("id")
@@ -288,6 +330,13 @@ func PlaygroundVideo(c *gin.Context) {
 		}
 		if !enforceStudioVideoRules(c, req) {
 			return
+		}
+		if err := normalizeStudioRequestMedia(c, req, "video"); err != nil {
+			denyStudioRequest(c, "%s", err.Error())
+			return
+		}
+		if optimized != nil && optimized.References != nil {
+			optimized.References = metadataReferenceImages(req.Metadata)
 		}
 		bodyBytes, _ = common.Marshal(req)
 	}

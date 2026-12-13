@@ -53,14 +53,15 @@ type MediaModelConstraint struct {
 // specific combinations (e.g. "15s: no 1080p", "10s: no reference images",
 // "1080p: at most 2 references").
 type MediaModel struct {
-	Model          string   `json:"model"`
-	DisplayName    string   `json:"display_name,omitempty"`
-	Tag            string   `json:"tag,omitempty"`
-	Sizes          []string `json:"sizes,omitempty"`
-	Qualities      []string `json:"qualities,omitempty"`
-	Ratios         []string `json:"ratios,omitempty"`
-	Durations      []int    `json:"durations,omitempty"`
-	ReferenceImage bool     `json:"reference_image,omitempty"`
+	ReferenceFileLimits ReferenceFileLimits `json:"reference_file_limits,omitempty"`
+	Model               string              `json:"model"`
+	DisplayName         string              `json:"display_name,omitempty"`
+	Tag                 string              `json:"tag,omitempty"`
+	Sizes               []string            `json:"sizes,omitempty"`
+	Qualities           []string            `json:"qualities,omitempty"`
+	Ratios              []string            `json:"ratios,omitempty"`
+	Durations           []int               `json:"durations,omitempty"`
+	ReferenceImage      bool                `json:"reference_image,omitempty"`
 	// MaxReferenceImages caps reference images for this model (uploads and
 	// web-search-discovered references combined). 0 = unset (clients treat it
 	// as 5). Ignored when ReferenceImage is false.
@@ -91,6 +92,15 @@ type MediaModel struct {
 	DefaultQuality     string `json:"default_quality,omitempty"`
 	DefaultRatio       string `json:"default_ratio,omitempty"`
 	DefaultDuration    int    `json:"default_duration,omitempty"`
+}
+
+// Zero means the bounded legacy default, never unlimited. Format overrides
+// use lowercase extensions without a dot and take precedence over kind limits.
+type ReferenceFileLimits struct {
+	ImageMaxMiB  int            `json:"image_max_mib,omitempty"`
+	AudioMaxMiB  int            `json:"audio_max_mib,omitempty"`
+	VideoMaxMiB  int            `json:"video_max_mib,omitempty"`
+	FormatMaxMiB map[string]int `json:"format_max_mib,omitempty"`
 }
 
 // PlaygroundSetting is the administrator configuration of the playground and

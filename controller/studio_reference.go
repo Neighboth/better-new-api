@@ -1,44 +1,145 @@
 package controller
 
 import (
-	"bytes"
+	"bufio"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 )
 
-const maxStudioReferenceBytes = 8 << 20
-
 var studioReferenceRoot = filepath.Join("uploads", "videos")
+var fetchStudioReference = service.FetchStudioReference
 
-var studioReferenceTypes = map[string]struct {
-	mime string
-	kind string
-}{
-	".png":  {mime: "image/png", kind: "image"},
-	".jpg":  {mime: "image/jpeg", kind: "image"},
-	".jpeg": {mime: "image/jpeg", kind: "image"},
-	".webp": {mime: "image/webp", kind: "image"},
-	".gif":  {mime: "image/gif", kind: "image"},
-	".mp4":  {mime: "video/mp4", kind: "video"},
-	".webm": {mime: "video/webm", kind: "video"},
-	".mov":  {mime: "video/quicktime", kind: "video"},
-	".mp3":  {mime: "audio/mpeg", kind: "audio"},
-	".wav":  {mime: "audio/wav", kind: "audio"},
-	".ogg":  {mime: "audio/ogg", kind: "audio"},
-	".m4a":  {mime: "audio/mp4", kind: "audio"},
+func normalizeStudioRequestMedia(c *gin.Context, req *relaycommon.TaskSubmitReq, mode string) error {
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 60*time.Second)
+	defer cancel()
+	request := c.Request
+	c.Request = request.WithContext(ctx)
+	defer func() { c.Request = request }()
+	flat := metadataReferenceImages(req.Metadata)
+	images, audio, video := referenceCounts(req.Metadata, flat)
+	if images < 0 || audio < 0 || video < 0 || images > len(flat) || audio > len(flat)-images || video != len(flat)-images-audio {
+		return fmt.Errorf("reference counts do not match the submitted media")
+	}
+	if raw, exists := req.Metadata["reference_images"]; exists && raw != nil {
+		length := -1
+		switch list := raw.(type) {
+		case []string:
+			length = len(list)
+		case []interface{}:
+			length = len(list)
+		}
+		if length != len(flat) {
+			return fmt.Errorf("invalid Studio reference list")
+		}
+	}
+	// Hard bounds also protect unconfigured models and URL fetch fan-out.
+	if len(flat) > 50 || len(req.Images) > 50 {
+		return fmt.Errorf("too many Studio references")
+	}
+	cache := map[string]string{}
+	normalize := func(raw, kind string) (string, error) {
+		if raw == "" {
+			return "", nil
+		}
+		key := kind + "\x00" + raw
+		if saved, ok := cache[key]; ok {
+			return saved, nil
+		}
+		saved, err := normalizeStudioReference(c, req.Model, mode, raw, kind)
+		if err == nil {
+			cache[key] = saved
+		}
+		return saved, err
+	}
+	for i, raw := range flat {
+		kind := "image"
+		if i >= images {
+			kind = "audio"
+		}
+		if i >= images+audio {
+			kind = "video"
+		}
+		saved, err := normalize(raw, kind)
+		if err != nil {
+			return err
+		}
+		flat[i] = saved
+	}
+	if req.Metadata == nil {
+		req.Metadata = map[string]interface{}{}
+	}
+	if len(flat) > 0 {
+		req.Metadata["reference_images"] = flat
+	}
+	for alias, key := range map[string]string{"startFrame": "start_frame", "endFrame": "end_frame"} {
+		if raw, exists := req.Metadata[alias]; exists {
+			value, valid := raw.(string)
+			if !valid {
+				return fmt.Errorf("invalid Studio frame URL")
+			}
+			if canonical, exists := req.Metadata[key]; exists {
+				text, valid := canonical.(string)
+				if !valid || text != value {
+					return fmt.Errorf("conflicting Studio frame fields")
+				}
+			}
+			req.Metadata[key] = raw
+			delete(req.Metadata, alias)
+		}
+	}
+	sourceKind := "image"
+	if mode == "video" && strings.EqualFold(metadataStringValue(req.Metadata, "operation"), "edit") {
+		sourceKind = "video"
+	}
+	for key, kind := range map[string]string{"start_frame": "image", "end_frame": "image", "image_url": sourceKind, "source": sourceKind, "input_video": "video", "video_url": "video"} {
+		if raw, exists := req.Metadata[key]; exists {
+			value, ok := raw.(string)
+			if !ok {
+				return fmt.Errorf("invalid Studio media URL")
+			}
+			saved, err := normalize(value, kind)
+			if err != nil {
+				return err
+			}
+			req.Metadata[key] = saved
+		}
+	}
+	var err error
+	req.InputReference, err = normalize(req.InputReference, sourceKind)
+	if err != nil {
+		return err
+	}
+	req.Image, err = normalize(req.Image, "image")
+	if err != nil {
+		return err
+	}
+	for i, raw := range req.Images {
+		req.Images[i], err = normalize(raw, "image")
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
-// UploadStudioReference stores one small Studio reference file and returns a
+// UploadStudioReference stores one bounded Studio reference file and returns a
 // public same-site URL, so generation requests carry a URL instead of base64.
 func UploadStudioReference(c *gin.Context) {
 	userID := c.GetInt("id")
@@ -46,25 +147,65 @@ func UploadStudioReference(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"success": false, "message": "authentication required"})
 		return
 	}
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxStudioReferenceBytes+(64<<10))
-	fileHeader, err := c.FormFile("file")
-	if err != nil || fileHeader == nil {
-		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "file is required"})
+	mode, modelName := c.Query("mode"), c.Query("model")
+	if mode != "" && mode != "image" && mode != "video" {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "invalid Studio mode"})
 		return
 	}
-	if fileHeader.Size <= 0 || fileHeader.Size > maxStudioReferenceBytes {
-		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"success": false, "message": "reference file exceeds 8 MB"})
+	limits := operation_setting.ReferenceFileLimits{}
+	if modelName != "" {
+		if mode == "" {
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Studio mode is required with a model"})
+			return
+		}
+		configured := service.FindMediaModel(mode, modelName)
+		if configured == nil {
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "unknown Studio model"})
+			return
+		}
+		limits = configured.ReferenceFileLimits
+	}
+	var bodyLimit int64
+	for format := range service.StudioReferenceFormats {
+		limit, err := service.StudioReferenceLimitBytes(limits, format)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": err.Error()})
+			return
+		}
+		if limit > bodyLimit {
+			bodyLimit = limit
+		}
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, bodyLimit+(64<<10))
+	defer func() {
+		if c.Request.MultipartForm != nil {
+			_ = c.Request.MultipartForm.RemoveAll()
+		}
+	}()
+	fileHeader, err := c.FormFile("file")
+	if err != nil || fileHeader == nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"success": false, "message": "reference upload exceeds the selected model's MiB limit"})
+			return
+		}
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "reference upload is missing or exceeds the server limit"})
 		return
 	}
 
-	ext := strings.ToLower(filepath.Ext(fileHeader.Filename))
-	fileType, supported := studioReferenceTypes[ext]
+	format := strings.TrimPrefix(strings.ToLower(filepath.Ext(fileHeader.Filename)), ".")
+	fileType, supported := service.StudioReferenceFormats[format]
 	if !supported {
 		c.JSON(http.StatusUnsupportedMediaType, gin.H{"success": false, "message": "unsupported Studio reference file type"})
 		return
 	}
+	limit, err := service.StudioReferenceLimitBytes(limits, format)
+	if err != nil || fileHeader.Size <= 0 || fileHeader.Size > limit {
+		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"success": false, "message": "reference file exceeds the selected model's MiB limit"})
+		return
+	}
 	declaredType, _, _ := mime.ParseMediaType(fileHeader.Header.Get("Content-Type"))
-	if declaredType != "" && declaredType != "application/octet-stream" && declaredType != fileType.mime && !(ext == ".wav" && (declaredType == "audio/wave" || declaredType == "audio/x-wav")) {
+	if declaredType != "" && declaredType != "application/octet-stream" && declaredType != fileType.MIME && !(format == "wav" && (declaredType == "audio/wave" || declaredType == "audio/x-wav")) {
 		c.JSON(http.StatusUnsupportedMediaType, gin.H{"success": false, "message": "reference file type does not match its extension"})
 		return
 	}
@@ -74,51 +215,125 @@ func UploadStudioReference(c *gin.Context) {
 		return
 	}
 	defer source.Close()
-	data, err := io.ReadAll(io.LimitReader(source, maxStudioReferenceBytes+1))
+	path, err := storeStudioReference(userID, source, format, limit)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "could not read reference file"})
+		c.JSON(http.StatusUnsupportedMediaType, gin.H{"success": false, "message": err.Error()})
 		return
 	}
-	if len(data) == 0 || len(data) > maxStudioReferenceBytes {
-		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"success": false, "message": "reference file exceeds 8 MB"})
-		return
-	}
-	if !studioReferenceContentMatches(ext, data) {
-		c.JSON(http.StatusUnsupportedMediaType, gin.H{"success": false, "message": "reference file content is not supported"})
-		return
-	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{"url": siteBaseURL(c) + path, "kind": fileType.Kind}})
+}
 
+// Streams to a new immutable file, retaining at most a sniff buffer in memory.
+// The full byte cap applies even when a length header is absent or dishonest.
+func storeStudioReference(userID int, source io.Reader, format string, limit int64) (string, error) {
+	reader := bufio.NewReader(source)
+	header, _ := reader.Peek(512)
+	if !service.StudioReferenceContentMatches(format, header) {
+		return "", fmt.Errorf("reference file content is not supported")
+	}
 	var randomID [16]byte
 	if _, err := rand.Read(randomID[:]); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "could not store reference file"})
-		return
+		return "", fmt.Errorf("could not store reference file")
 	}
 	userDir := filepath.Join(studioReferenceRoot, strconv.Itoa(userID))
 	if err := os.MkdirAll(userDir, 0o755); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "could not store reference file"})
-		return
+		return "", fmt.Errorf("could not store reference file")
 	}
-	name := "studio-ref-" + hex.EncodeToString(randomID[:]) + ext
+	name := "studio-ref-" + hex.EncodeToString(randomID[:]) + "." + format
 	path := filepath.Join(userDir, name)
-	if err := os.WriteFile(path, data, 0o644); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "could not store reference file"})
-		return
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if err != nil {
+		return "", fmt.Errorf("could not store reference file")
 	}
-	url := fmt.Sprintf("%s/uploads/videos/%d/%s", siteBaseURL(c), userID, name)
-	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{"url": url, "kind": fileType.kind}})
+	written, copyErr := io.Copy(file, io.LimitReader(reader, limit+1))
+	closeErr := file.Close()
+	if copyErr != nil || closeErr != nil || written > limit || written == 0 {
+		_ = os.Remove(path)
+		return "", fmt.Errorf("reference file could not be read or exceeds the selected model's MiB limit")
+	}
+	return fmt.Sprintf("/uploads/videos/%d/%s", userID, name), nil
 }
 
-func studioReferenceContentMatches(ext string, data []byte) bool {
-	switch ext {
-	case ".mp4", ".mov", ".m4a":
-		// ISO media brands are not all recognized by net/http (notably M4A and
-		// QuickTime). Require their container header, never arbitrary octet-stream.
-		return len(data) >= 12 && bytes.Equal(data[4:8], []byte("ftyp"))
-	case ".wav":
-		return len(data) >= 12 && bytes.Equal(data[:4], []byte("RIFF")) && bytes.Equal(data[8:12], []byte("WAVE"))
-	case ".ogg":
-		return len(data) >= 5 && bytes.Equal(data[:5], []byte("OggS\x00"))
-	default:
-		return http.DetectContentType(data) == studioReferenceTypes[ext].mime
+// Remote media is snapshotted, not just HEAD-checked and then re-fetched by a
+// provider. This prevents a URL changing size/content after validation.
+func normalizeStudioReference(c *gin.Context, modelName, mode, raw, kind string) (string, error) {
+	limits := operation_setting.ReferenceFileLimits{}
+	if configured := service.FindMediaModel(mode, modelName); configured != nil {
+		limits = configured.ReferenceFileLimits
 	}
+	u, err := url.Parse(raw)
+	if c.GetInt("id") <= 0 || err != nil || len(raw) > 8192 || u.User != nil || u.Opaque != "" || (u.Scheme != "" && u.Scheme != "http" && u.Scheme != "https") {
+		return "", fmt.Errorf("invalid Studio reference URL")
+	}
+	base, _ := url.Parse(siteBaseURL(c))
+	local := u.Host == "" || (base != nil && strings.EqualFold(u.Host, base.Host) && u.Scheme == base.Scheme)
+	format := strings.TrimPrefix(strings.ToLower(filepath.Ext(u.Path)), ".")
+	if local {
+		prefix := fmt.Sprintf("/uploads/videos/%d/", c.GetInt("id"))
+		name := strings.TrimPrefix(u.Path, prefix)
+		if !strings.HasPrefix(u.Path, prefix) || name == "" || name != filepath.Base(name) || strings.ContainsAny(name, `/\`) || u.RawQuery != "" || u.Fragment != "" {
+			return "", fmt.Errorf("Studio reference is not an owned upload")
+		}
+		info, ok := service.StudioReferenceFormats[format]
+		if !ok || info.Kind != kind {
+			return "", fmt.Errorf("Studio reference type does not match its declared kind")
+		}
+		limit, err := service.StudioReferenceLimitBytes(limits, format)
+		if err != nil {
+			return "", err
+		}
+		path := filepath.Join(studioReferenceRoot, strconv.Itoa(c.GetInt("id")), name)
+		stat, err := os.Lstat(path)
+		if err != nil || !stat.Mode().IsRegular() || stat.Size() <= 0 || stat.Size() > limit {
+			return "", fmt.Errorf("Studio reference is missing or exceeds the selected model's MiB limit")
+		}
+		file, err := os.Open(path)
+		if err != nil {
+			return "", fmt.Errorf("could not read Studio reference")
+		}
+		defer file.Close()
+		header := make([]byte, 512)
+		n, _ := file.Read(header)
+		if !service.StudioReferenceContentMatches(format, header[:n]) {
+			return "", fmt.Errorf("Studio reference content is not supported")
+		}
+		return siteBaseURL(c) + u.EscapedPath(), nil
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
+	defer cancel()
+	response, err := fetchStudioReference(ctx, raw)
+	if err != nil {
+		return "", fmt.Errorf("Studio reference URL could not be fetched safely")
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("Studio reference server returned HTTP %d; no retry was attempted", response.StatusCode)
+	}
+	if _, ok := service.StudioReferenceFormats[format]; !ok {
+		contentType, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type"))
+		// Stable ordering for aliases such as jpg/jpeg.
+		for _, candidate := range []string{"png", "jpg", "webp", "gif", "mp4", "webm", "mov", "mp3", "wav", "ogg", "m4a"} {
+			info := service.StudioReferenceFormats[candidate]
+			if info.Kind == kind && info.MIME == contentType {
+				format = candidate
+				break
+			}
+		}
+	}
+	info, ok := service.StudioReferenceFormats[format]
+	if !ok || info.Kind != kind {
+		return "", fmt.Errorf("Studio reference type does not match its declared kind")
+	}
+	limit, err := service.StudioReferenceLimitBytes(limits, format)
+	if err != nil {
+		return "", err
+	}
+	if response.ContentLength > limit {
+		return "", fmt.Errorf("Studio reference exceeds the selected model's MiB limit")
+	}
+	path, err := storeStudioReference(c.GetInt("id"), response.Body, format, limit)
+	if err != nil {
+		return "", err
+	}
+	return siteBaseURL(c) + path, nil
 }

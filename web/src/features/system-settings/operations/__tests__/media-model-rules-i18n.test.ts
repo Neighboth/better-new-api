@@ -32,6 +32,13 @@ it.each(Object.entries({ en, fr, ja, ru, tr, vi, zh, 'zh-TW': zhTW }))(
       '0 = any reference count',
       'Shared reference budget',
       'The combined limit is measured in reference cost units.',
+      'Reference file limits',
+      'Image file limit (MiB)',
+      'Audio file limit (MiB)',
+      'Video file limit (MiB)',
+      'Applies to uploads, source media, frames and fetched URLs. Default: 8 MiB; maximum: 256 MiB. Format values override the media limit.',
+      'Reference file exceeds the model limit ({{limit}} MiB).',
+      'Reference files exceed the model format limits ({{count}} skipped).',
     ]) {
       expect(translations[key], key).toBeTruthy()
       if (language !== 'en') expect(translations[key], key).not.toBe(key)

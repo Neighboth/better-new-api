@@ -115,10 +115,16 @@ export async function generateVideo(
   return { task_id: item.taskId }
 }
 
-export async function uploadStudioReference(file: File): Promise<string> {
+export type StudioReferenceTarget = { model: string; mode: 'image' | 'video' }
+
+export async function uploadStudioReference(
+  file: File,
+  target?: StudioReferenceTarget
+): Promise<string> {
   const formData = new FormData()
   formData.append('file', file)
-  const response = await api.post('/api/studio/references', formData, {
+  const query = target ? `?${new URLSearchParams(target)}` : ''
+  const response = await api.post(`/api/studio/references${query}`, formData, {
     skipErrorHandler: true,
   } as Record<string, unknown>)
   const url = response.data?.data?.url
@@ -130,7 +136,8 @@ export async function uploadStudioReference(file: File): Promise<string> {
 
 export async function ensureDurableStudioMedia(
   url: string,
-  kind: 'image' | 'video' | 'audio'
+  kind: 'image' | 'video' | 'audio',
+  target?: StudioReferenceTarget
 ): Promise<string> {
   if (!url.startsWith('blob:') && !url.startsWith('data:')) return url
   const response = await fetch(url)
@@ -161,5 +168,5 @@ export async function ensureDurableStudioMedia(
   const file = new File([blob], `studio-reuse.${extension}`, {
     type: mediaType,
   })
-  return uploadStudioReference(file)
+  return uploadStudioReference(file, target)
 }

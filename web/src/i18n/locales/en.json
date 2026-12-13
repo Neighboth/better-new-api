@@ -1,5 +1,12 @@
 {
   "translation": {
+    "Reference file limits": "Reference file limits",
+    "Image file limit (MiB)": "Image file limit (MiB)",
+    "Audio file limit (MiB)": "Audio file limit (MiB)",
+    "Video file limit (MiB)": "Video file limit (MiB)",
+    "Applies to uploads, source media, frames and fetched URLs. Default: 8 MiB; maximum: 256 MiB. Format values override the media limit.": "Applies to uploads, source media, frames and fetched URLs. Default: 8 MiB; maximum: 256 MiB. Format values override the media limit.",
+    "Reference file exceeds the model limit ({{limit}} MiB).": "Reference file exceeds the model limit ({{limit}} MiB).",
+    "Reference files exceed the model format limits ({{count}} skipped).": "Reference files exceed the model format limits ({{count}} skipped).",
     "Image reference cost": "Image reference cost",
     "Audio reference cost": "Audio reference cost",
     "Video reference cost": "Video reference cost",

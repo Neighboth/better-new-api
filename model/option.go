@@ -1,6 +1,7 @@
 package model
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -360,6 +361,30 @@ func SyncOptions(frequency int) {
 
 func validateOptionValue(key string, value string) error {
 	switch key {
+	case "playground_setting.image_models", "playground_setting.video_models":
+		var models []operation_setting.MediaModel
+		if err := common.UnmarshalJsonStr(value, &models); err != nil {
+			return fmt.Errorf("invalid Studio model settings")
+		}
+		for _, model := range models {
+			limits := model.ReferenceFileLimits
+			for _, value := range []int{limits.ImageMaxMiB, limits.AudioMaxMiB, limits.VideoMaxMiB} {
+				if value < 0 || value > 256 {
+					return fmt.Errorf("Studio reference limits must be between 1 and 256 MiB, or 0 for the default")
+				}
+			}
+			for format, value := range limits.FormatMaxMiB {
+				switch format {
+				case "png", "jpg", "jpeg", "webp", "gif", "mp4", "webm", "mov", "mp3", "wav", "ogg", "m4a":
+				default:
+					return fmt.Errorf("invalid Studio reference format")
+				}
+				if value < 0 || value > 256 {
+					return fmt.Errorf("invalid Studio reference format or MiB limit")
+				}
+			}
+		}
+		return nil
 	case "video_storage_setting.watermark_config":
 		return operation_setting.ValidateVideoWatermarkConfig(value)
 	case "NoticeTranslations":

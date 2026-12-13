@@ -1,5 +1,12 @@
 {
   "translation": {
+    "Reference file limits": "参照ファイルの上限",
+    "Image file limit (MiB)": "画像ファイルの上限 (MiB)",
+    "Audio file limit (MiB)": "音声ファイルの上限 (MiB)",
+    "Video file limit (MiB)": "動画ファイルの上限 (MiB)",
+    "Applies to uploads, source media, frames and fetched URLs. Default: 8 MiB; maximum: 256 MiB. Format values override the media limit.": "アップロード、元のメディア、フレーム、取得するURLに適用されます。既定値は8 MiB、最大256 MiBです。形式別の値がメディア種別の上限より優先されます。",
+    "Reference file exceeds the model limit ({{limit}} MiB).": "参照ファイルがモデルの上限 ({{limit}} MiB) を超えています。",
+    "Reference files exceed the model format limits ({{count}} skipped).": "参照ファイルがモデルの形式別上限を超えています（{{count}}件をスキップ）。",
     "Image reference cost": "参照画像のコスト",
     "Audio reference cost": "参照音声のコスト",
     "Video reference cost": "参照動画のコスト",

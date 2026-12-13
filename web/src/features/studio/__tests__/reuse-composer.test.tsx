@@ -200,7 +200,7 @@ it('frame uploads use durable multipart URLs rather than data URI inputs', async
   )
   await waitFor(() =>
     expect(post).toHaveBeenCalledWith(
-      '/api/studio/references',
+      '/api/studio/references?model=first-model&mode=video',
       expect.any(FormData),
       expect.anything()
     )
