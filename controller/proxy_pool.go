@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"net/textproto"
 	"strconv"
@@ -141,7 +142,19 @@ func proxyPoolURL(raw string) (string, error) {
 	if err != nil || u == nil || len(raw) > 4096 {
 		return "", errors.New("invalid proxy URL")
 	}
-	u.Host = strings.ToLower(u.Host)
+	port := u.Port()
+	if port == "" {
+		if u.Scheme == "https" {
+			port = "443"
+		} else {
+			port = "80"
+		}
+	}
+	number, err := strconv.Atoi(port)
+	if err != nil || number < 1 || number > 65535 {
+		return "", errors.New("invalid proxy port")
+	}
+	u.Host = net.JoinHostPort(strings.ToLower(u.Hostname()), strconv.Itoa(number))
 	return u.String(), nil
 }
 

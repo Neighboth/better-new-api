@@ -107,7 +107,7 @@ func TestProxyHealthBatchDeduplicatesAndKeepsManualDisable(t *testing.T) {
 	db := proxyTestDB(t)
 	for i := 0; i < 2; i++ {
 		c, _ := gin.CreateTestContext(httptest.NewRecorder())
-		c.Request = httptest.NewRequest(http.MethodPost, "/import", strings.NewReader(`{"enabled":false,"proxies":[{"url":"http://one.invalid:3210"},{"url":"http://one.invalid:3210"}]}`))
+		c.Request = httptest.NewRequest(http.MethodPost, "/import", strings.NewReader(`{"enabled":false,"proxies":[{"url":"http://ONE.invalid:80/"},{"url":"http://one.invalid"},{"url":"http://one.invalid:080"}]}`))
 		BatchCreateProxyPoolProxies(c)
 	}
 	var rows []model.ProxyPoolProxy

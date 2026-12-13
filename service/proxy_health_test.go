@@ -1,12 +1,19 @@
 package service
 
 import (
+	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/glebarez/sqlite"
@@ -14,6 +21,100 @@ import (
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
+
+func TestProxyHealthScheduledInventoryOnlyChecksDueRowsAndSharesManualSlot(t *testing.T) {
+	db := healthTestDB(t)
+	common.OptionMapRWMutex.Lock()
+	previous := common.OptionMap
+	common.OptionMap = map[string]string{"ProxyPoolEnabled": "true", "ProxyAutoDisableUnhealthy": "true"}
+	common.OptionMapRWMutex.Unlock()
+	t.Cleanup(func() {
+		common.OptionMapRWMutex.Lock()
+		common.OptionMap = previous
+		common.OptionMapRWMutex.Unlock()
+	})
+	var calls atomic.Int32
+	entered, resume := make(chan struct{}), make(chan struct{})
+	worker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			close(entered)
+			<-resume
+		}
+		_, _ = w.Write([]byte(`{"ip":"192.0.2.33"}`))
+	}))
+	defer worker.Close()
+	unblock := sync.OnceFunc(func() { close(resume) })
+	defer unblock()
+	now := time.Now()
+	rows := []model.ProxyPoolProxy{
+		{URL: worker.URL, ProxyType: "cloudflare_worker", AutoDisabled: true, LastTestedAt: now.Add(-time.Hour).Unix()},
+		{URL: worker.URL + "/recent", ProxyType: "cloudflare_worker", Enabled: true, LastTestedAt: now.Add(-59 * time.Minute).Unix()},
+		{URL: worker.URL + "/disabled", ProxyType: "cloudflare_worker"},
+	}
+	require.NoError(t, db.Create(&rows).Error)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- checkDueProxies(ctx, now) }()
+	select {
+	case <-entered:
+		assert.ErrorIs(t, CheckProxyHealth(ctx, &rows[1], false), ErrProxyBusy)
+		unblock()
+	case err := <-done:
+		t.Fatalf("sweep ended before due check: %v", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	require.NoError(t, <-done)
+	require.NoError(t, checkDueProxies(ctx, now))
+	assert.EqualValues(t, 1, calls.Load())
+	saved, err := model.GetProxyPoolProxy(rows[0].Id)
+	require.NoError(t, err)
+	assert.True(t, saved.Enabled)
+	assert.False(t, saved.AutoDisabled)
+	assert.Equal(t, "192.0.2.33", saved.EgressIP)
+}
+
+func TestProxyHealthAssignmentPrefersMeasuredTransferAtEqualLoadAndLatency(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var rows []model.ProxyPoolProxy
+		for i, endpoint := range []string{"http://a.invalid", "http://b.invalid"} {
+			rows = append(rows, model.ProxyPoolProxy{Id: i + 1, Enabled: true, URL: endpoint, LastTestedAt: time.Now().Unix(), LastTestStatus: "ok", EgressIP: "192.0.2.7", LatencyMs: 25})
+			route, err := AcquireRelayProxy(0, -1, false, endpoint)
+			require.NoError(t, err)
+			defer func() {
+				proxyUsage.Lock()
+				delete(proxyUsage.transfers, endpoint)
+				proxyUsage.Unlock()
+			}()
+			body := route.LeaseBody(io.NopCloser(strings.NewReader(strings.Repeat("x", (i+1)*65536))), true, route.Release)
+			time.Sleep(time.Second) // synctest virtual transfer duration
+			_, err = io.Copy(io.Discard, body)
+			require.NoError(t, err)
+			require.NoError(t, body.Close())
+		}
+		ready := ReadyProxyAssignments(rows)
+		require.Len(t, ready, 2)
+		assert.Equal(t, 2, ready[0].Id)
+		busy, err := AcquireRelayProxy(0, -1, false, rows[1].URL)
+		require.NoError(t, err)
+		defer busy.Release()
+		assert.Equal(t, 1, ReadyProxyAssignments(rows)[0].Id)
+	})
+}
+
+func TestProxyHealthFullCooldownTablePreservesDeadlinesAndBlocksNewRoutes(t *testing.T) {
+	now := time.Now()
+	limits := proxyCooldownTable{capacity: 1}
+	limits.Store("first", now.Add(3*time.Hour))
+	limits.Store("second", now.Add(time.Hour))
+	limits.Store("first", now.Add(time.Minute))
+	assert.Equal(t, now.Add(3*time.Hour), limits.deadline("first", now))
+	assert.Equal(t, now.Add(time.Hour), limits.deadline("second", now))
+	assert.Equal(t, now.Add(time.Hour), limits.deadline("new", now))
+	assert.True(t, limits.deadline("second", now.Add(2*time.Hour)).IsZero())
+	assert.Equal(t, now.Add(3*time.Hour), limits.deadline("first", now.Add(2*time.Hour)))
+}
 
 func healthTestDB(t *testing.T) *gorm.DB {
 	t.Helper()

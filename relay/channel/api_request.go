@@ -736,7 +736,7 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 		_ = c.Request.Body.Close()
 	}
 	if route.Release != nil || tunnelRelease != nil {
-		resp.Body = service.LeaseProxyBody(resp.Body, release)
+		resp.Body = route.LeaseBody(resp.Body, resp.StatusCode >= 200 && resp.StatusCode < 300, release)
 		leased = true
 	}
 	return resp, nil

@@ -53,8 +53,8 @@
 | R27 | VERIFIED_LOCAL | Discord OAuth kapalıysa UI ve backend botu etkinleştirmez. OAuth kapatılınca bot bayrağı aynı işlemde kapanır ve yerel bot durur. |
 | R28 | VERIFIED_LOCAL | Discord /link özel yanıtı, beş dakikalık tek kullanımlık kod ve bağlantı, profil kod girişi ve OAuth doğrulaması. Yanlış hesap, oturum, tekrar ve ikinci sahip reddi yerelde doğrulandı. Canlı Discord denenmedi. |
 | R29 | NOT_SUPPORTED | Tor/WARP/ProxyLists/WireGuard araştırması Dilim 21'de. Dış altyapısız 24 bağımsız IP sağlanamaz. Yeni ağ istemcisi, otomatik liste veya tünel eklenmedi. |
-| R30 | OPEN | Yetkili proxy kaynaklarında saatlik yenileme/check/dedup, bounded concurrency/memory, gecikme/hız/kapasiteye göre seçim; yüzlerce güvensiz açık proxy taraması ve 429 bypass uygulanmayacak. |
-| R31 | IN_PROGRESS | Proxy atama health check + cooldown; ortak relay 429 ve Retry-After yerel test edildi (Dilim 22). Atama, kontrol ve kullanıcıya açık sebep bekliyor; sıfır hata vaadi yok. |
+| R30 | BLOCKED | Yönetici envanterinde saatlik kontrol, dedup, sınırlı eşzamanlılık ve gecikme/hız/kapasite sıralaması Dilim 24. Yetkili harici kaynak/sözleşme yok; dış yenileme ve tüm envanterin sabit bellekle atanması açık. |
+| R31 | VERIFIED_LOCAL | Proxy atama, ortak HTTP relay sağlık kontrolü, 429 beklemesi ve kullanıcıya açık sebep Dilim 22–23'te yerel doğrulandı. Sıfır hata veya dağıtık cooldown garantisi yok. |
 | R32 | OPEN | Psiphon detay tablosu gerçekten gözlenen tünel/IP'ler; VPNGate dış badge gerçek active/target; hedef sayıyı aktif/ayrı IP diye uydurma. |
 | R33 | VERIFIED_LOCAL | Altı relay fallback alanında aramalı site modeli seçimi; görünen ad/ID, sıralama ve katalogdan kaldırılmış ID'ler korunuyor. |
 | R34 | OPEN | Custom nav ikonu ilk boyamada boş kalmasın; lazy icon pack/fallback davranışı. |
@@ -664,6 +664,14 @@
   `bun run build` (64203.3 kB), `go build ./...`, `git diff --check` PASS.
   İlk PowerShell glob hatasından sonra açık dosya listesiyle oxlint 0 hata,
   registry'de bir mevcut any uyarısı.
+
+### Dilim 24 — R30 yönetici envanteri
+
+- R31 `40c2df8b027e8d573edaa8b6ce1c0b2841868ce7` uzak main ile eşit.
+- `go test ./service ./controller -run 'TestProxyHealth(Scheduled|Assignment|Batch)' -count=1 -timeout=30s`: ilk turda varsayılan HTTP portunun üç yazımı üç satır oluşturdu ve eşit gecikmede daha hızlı gözlem seçilmedi (FAIL). Host/port normalizasyonu ve başarılı en az 64 KiB yanıtların pasif uygulama hızı eklendi. Hız salt hat kapasitesi değildir; yük ve gecikme eşitse yakın ölçüm kullanılır. Sıralama atamada yapılır, 429 sonrasında yeniden seçim yapılmaz.
+- SQLite ve yerel HTTP: varsayılan 60 dakika, 59 dakikalık ölçüm ve elle kapatılan kayıt atlandı, otomatik kapatılan sağlıklı kayıt açıldı, eşzamanlı manuel test reddedildi. Dakikada en çok 64 aday, tek kontrol, tur başına 55 s; yoğunlukta her kayıt için saat garantisi yok. 4096 hız örneği ve 4096 proxy beklemesi; dolunca yeni 429 için en uzun taşma süresince toplu bekleme. Dolu tablo testi önce eksik tipte derlenemedi.
+- `go test ./service ./controller ./relay/channel ./model -run 'Test.*Proxy|TestAnonymous|TestRelay429|TestVPNGate|TestBatchProvider' -count=2 -timeout=90s`, `go build ./...`, `git diff --check` PASS.
+- Harici liste yetkisi/formatı verilmedi. Yeni açık proxy taraması yok. Geçmiş kayıtları birleştiren migration, çok instance atomik dedup ve `ListProxyPoolProxies` kullanan tüm-yeniden-atama için sabit bellek kanıtı yok.
 
 ## Devam kaydı
 

@@ -16,13 +16,70 @@ import (
 	"github.com/QuantumNous/new-api/model"
 )
 
-var proxy429Cooldown sync.Map // proxy URL -> time.Time
+// When the table fills, retain the longest overflow deadline for all proxies.
+// Do not evict a live cooldown to make space for a newly observed endpoint.
+type proxyCooldownTable struct {
+	sync.Mutex
+	capacity int
+	entries  map[string]time.Time
+	overflow time.Time
+}
+
+var proxy429Cooldown = proxyCooldownTable{capacity: 4096}
+
+func (c *proxyCooldownTable) Store(key string, until time.Time) time.Time {
+	c.Lock()
+	defer c.Unlock()
+	if c.entries == nil {
+		c.entries = make(map[string]time.Time)
+	}
+	if previous, ok := c.entries[key]; ok {
+		if previous.After(until) {
+			return previous
+		}
+	} else if len(c.entries) >= c.capacity {
+		now := time.Now()
+		for raw, expiry := range c.entries {
+			if !expiry.After(now) {
+				delete(c.entries, raw)
+			}
+		}
+		if len(c.entries) >= c.capacity {
+			if until.After(c.overflow) {
+				c.overflow = until
+			}
+			return c.overflow
+		}
+	}
+	c.entries[key] = until
+	return until
+}
+
+func (c *proxyCooldownTable) Delete(key string) {
+	c.Lock()
+	defer c.Unlock()
+	delete(c.entries, key)
+}
+
+func (c *proxyCooldownTable) deadline(key string, now time.Time) time.Time {
+	c.Lock()
+	defer c.Unlock()
+	until := c.entries[key]
+	if !until.After(now) {
+		delete(c.entries, key)
+		until = time.Time{}
+	}
+	if c.overflow.After(now) && c.overflow.After(until) {
+		return c.overflow
+	}
+	return until
+}
 
 func recordProxyDeadline(raw string, channelID int, deadline time.Time) {
 	if raw = strings.TrimSpace(raw); raw == "" {
 		return
 	}
-	until := extendCooldown(&proxy429Cooldown, raw, deadline)
+	until := proxy429Cooldown.Store(raw, deadline)
 	message := "Proxy on 429 cooldown until " + until.UTC().Format(time.RFC3339)
 	model.RecordProxyPoolEvent(channelID, -1, 0, "", "cooldown_429", message)
 }
@@ -37,19 +94,14 @@ func IsProxyRateLimited(raw string) bool { return ProxyCooldownSeconds(raw) > 0 
 
 func ProxyCooldownSeconds(raw string) int64 {
 	key := strings.TrimSpace(raw)
-	for {
-		value, ok := proxy429Cooldown.Load(key)
-		if !ok {
-			return 0
-		}
-		now := time.Now()
-		if until := value.(time.Time); until.After(now) {
-			return webRateLimit(until, now).Seconds
-		}
-		if proxy429Cooldown.CompareAndDelete(key, value) {
-			return 0
-		}
+	if key == "" {
+		return 0
 	}
+	now := time.Now()
+	if until := proxy429Cooldown.deadline(key, now); until.After(now) {
+		return webRateLimit(until, now).Seconds
+	}
+	return 0
 }
 
 func ProxyCooldownSnapshot(urls []string) map[string]int64 {
@@ -74,10 +126,16 @@ func proxyPoolSettings() (bool, time.Duration, bool) {
 
 const maxProxyInflight = 4
 
+type proxyTransfer struct {
+	bytesPerSecond float64
+	observed       time.Time
+}
+
 var proxyUsage = struct {
 	sync.Mutex
-	active map[string]int
-}{active: make(map[string]int)}
+	active    map[string]int
+	transfers map[string]proxyTransfer
+}{active: make(map[string]int), transfers: make(map[string]proxyTransfer)}
 
 // A successful observation expires after two check periods. Never treat a
 // configured address, an old result or a worker's HTML page as evidence.
@@ -94,6 +152,7 @@ func ReadyProxyAssignments(proxies []model.ProxyPoolProxy) []model.ProxyPoolProx
 	now := time.Now()
 	ready := make([]model.ProxyPoolProxy, 0, len(proxies))
 	load := make(map[string]int, len(proxies))
+	speed := make(map[string]float64, len(proxies))
 	for _, p := range proxies {
 		if !proxyHealthy(p, now, interval) {
 			continue
@@ -103,11 +162,15 @@ func ReadyProxyAssignments(proxies []model.ProxyPoolProxy) []model.ProxyPoolProx
 		}
 		proxyUsage.Lock()
 		active := proxyUsage.active[p.URL]
+		sample := proxyUsage.transfers[p.URL]
 		proxyUsage.Unlock()
 		if active >= maxProxyInflight {
 			continue
 		}
 		load[p.URL] = active
+		if age := now.Sub(sample.observed); age >= 0 && age <= interval {
+			speed[p.URL] = sample.bytesPerSecond
+		}
 		ready = append(ready, p)
 	}
 	sort.SliceStable(ready, func(i, j int) bool {
@@ -118,7 +181,10 @@ func ReadyProxyAssignments(proxies []model.ProxyPoolProxy) []model.ProxyPoolProx
 		if (a.LatencyMs > 0) != (b.LatencyMs > 0) {
 			return a.LatencyMs > 0
 		}
-		return a.LatencyMs < b.LatencyMs
+		if a.LatencyMs != b.LatencyMs {
+			return a.LatencyMs < b.LatencyMs
+		}
+		return speed[a.URL] > speed[b.URL]
 	})
 	return ready
 }
@@ -188,7 +254,10 @@ func AcquireRelayProxy(channelID, keyIndex int, anonymous bool, configured strin
 
 type leasedProxyBody struct {
 	io.ReadCloser
-	release func()
+	release  func()
+	endpoint string
+	start    time.Time
+	bytes    int64
 }
 
 func (b *leasedProxyBody) Close() error {
@@ -198,13 +267,44 @@ func (b *leasedProxyBody) Close() error {
 
 func (b *leasedProxyBody) Read(p []byte) (int, error) {
 	n, err := b.ReadCloser.Read(p)
+	b.bytes += int64(n)
+	if err == io.EOF && b.endpoint != "" && b.bytes >= 64*1024 {
+		b.recordTransfer(time.Now())
+		b.endpoint = ""
+	}
 	if err != nil {
 		b.release()
 	}
 	return n, err
 }
 
+// Completed application throughput includes consumer delays. Never generate
+// synthetic download traffic or treat a small response as a speed test.
+func (b *leasedProxyBody) recordTransfer(now time.Time) {
+	elapsed := now.Sub(b.start)
+	if elapsed < time.Millisecond {
+		return
+	}
+	proxyUsage.Lock()
+	defer proxyUsage.Unlock()
+	if _, exists := proxyUsage.transfers[b.endpoint]; !exists && len(proxyUsage.transfers) >= 4096 {
+		for key, sample := range proxyUsage.transfers {
+			if now.Sub(sample.observed) > 24*time.Hour {
+				delete(proxyUsage.transfers, key)
+			}
+		}
+		if len(proxyUsage.transfers) >= 4096 {
+			return
+		}
+	}
+	proxyUsage.transfers[b.endpoint] = proxyTransfer{bytesPerSecond: float64(b.bytes) / elapsed.Seconds(), observed: now}
+}
+
 // Include streaming time, not just the wait for response headers.
-func LeaseProxyBody(body io.ReadCloser, release func()) io.ReadCloser {
-	return &leasedProxyBody{ReadCloser: body, release: sync.OnceFunc(release)}
+func (route RelayProxy) LeaseBody(body io.ReadCloser, success bool, release func()) io.ReadCloser {
+	b := &leasedProxyBody{ReadCloser: body, release: sync.OnceFunc(release)}
+	if success {
+		b.endpoint, b.start = route.URL, time.Now()
+	}
+	return b
 }
