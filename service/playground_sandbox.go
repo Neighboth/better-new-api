@@ -117,13 +117,14 @@ func detectDockerRuntime() string {
 
 func detectBwrapBinary() string {
 	sandboxBwrapCheckOnce.Do(func() {
-		if runtime.GOOS != "linux" {
+		if runtime.GOOS != "linux" || os.Geteuid() == 0 || os.Getegid() == 0 {
 			return
 		}
 		if bin, err := exec.LookPath("bwrap"); err == nil {
 			// Verify kernel allows unprivileged user/mount namespaces inside this container
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			cmd := exec.CommandContext(ctx, bin, "--ro-bind", "/usr", "/usr", "--ro-bind", "/bin", "/bin", "--ro-bind-try", "/lib", "/lib", "--ro-bind-try", "/lib64", "/lib64", "--unshare-pid", "--", "/bin/true")
+			args := append(sandboxNamespaceArgs(), "--ro-bind", "/usr", "/usr", "--ro-bind", "/bin", "/bin", "--ro-bind-try", "/lib", "/lib", "--ro-bind-try", "/lib64", "/lib64", "--", "/bin/true")
+			cmd := exec.CommandContext(ctx, bin, args...)
 			err = cmd.Run()
 			cancel()
 			if err == nil {
@@ -1004,8 +1005,9 @@ func runIsolatedOrVirtualShell(ctx context.Context, script, workspaceDir string,
 		return out, errOut, rc, "docker"
 	}
 
-	// Tier 2: Real bash inside Linux bwrap namespace (host filesystem is completely hidden!)
-	if detectBwrapBinary() != "" {
+	// The worker already runs inside the namespace. Probing for another
+	// bwrap here fails by design because nested namespaces are disabled.
+	if len(os.Args) == 2 && os.Args[1] == sandboxWorkerFlag && os.Getenv("PLAYGROUND_ISOLATED_WORKER") == "1" {
 		absWS, _ := filepath.Abs(workspaceDir)
 		pyLibs := filepath.Join(absWS, ".pylibs")
 		_ = os.MkdirAll(pyLibs, 0o755)

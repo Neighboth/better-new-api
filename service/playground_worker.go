@@ -473,6 +473,13 @@ func copySandboxWorkspace(source, destination string, maxBytes int64) error {
 	return walk(".")
 }
 
+// Guest UID 0 is only a namespace mapping of the non-root API account. Require
+// user namespaces explicitly: --unshare-all alone makes them best effort.
+func sandboxNamespaceArgs() []string {
+	return []string{"--unshare-all", "--unshare-user", "--uid", "0", "--gid", "0",
+		"--disable-userns", "--assert-userns-disabled", "--new-session", "--die-with-parent", "--cap-drop", "ALL"}
+}
+
 func runSandboxWorker(ctx context.Context, req SandboxExecRequest, workspace string, maxBytes int64, setting *operation_setting.PlaygroundSetting) (string, string, int, error) {
 	ctx = withSandboxBandwidthLimits(ctx, setting)
 	bwrap := detectBwrapBinary()
@@ -494,7 +501,16 @@ func runSandboxWorker(ctx context.Context, req SandboxExecRequest, workspace str
 		return "", "", 1, fmt.Errorf("%w: %w", ErrSandboxWorkspaceUnavailable, err)
 	}
 	req.WorkspaceDir = "/workspace"
-	payload, err := common.Marshal(sandboxWorkerRequest{Request: req, Setting: *setting})
+	// The worker only needs code, explicit user inputs and execution limits.
+	// Do not serialize the dashboard configuration or account/chat identity.
+	req.UserID, req.ChatUUID = 0, ""
+	payload, err := common.Marshal(sandboxWorkerRequest{Request: req, Setting: operation_setting.PlaygroundSetting{
+		CodeExecPerContainerRAMMB:      setting.CodeExecPerContainerRAMMB,
+		CodeExecPerContainerStorageMB:  setting.CodeExecPerContainerStorageMB,
+		CodeExecPerContainerCPUPercent: setting.CodeExecPerContainerCPUPercent,
+		CodeExecTimeoutValue:           setting.CodeExecTimeoutValue,
+		CodeExecTimeoutUnit:            setting.CodeExecTimeoutUnit,
+	}})
 	if err != nil {
 		return "", "", 1, err
 	}
@@ -519,15 +535,15 @@ func runSandboxWorker(ctx context.Context, req SandboxExecRequest, workspace str
 		_ = egressListener.Close()
 		<-tunnelDone
 	}
-	args := []string{"--unshare-all", "--new-session", "--die-with-parent", "--cap-drop", "ALL",
+	args := append(sandboxNamespaceArgs(),
 		"--ro-bind", "/usr", "/usr", "--ro-bind", "/bin", "/bin",
 		"--ro-bind-try", "/lib", "/lib", "--ro-bind-try", "/lib64", "/lib64",
 		"--ro-bind-try", "/etc/ssl", "/etc/ssl", "--ro-bind-try", "/etc/ca-certificates", "/etc/ca-certificates",
-		"--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--dir", "/run", "--bind", brokerDir, sandboxHTTPBrokerDir,
+		"--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--dir", "/run", "--ro-bind", brokerDir, sandboxHTTPBrokerDir,
 		"--bind", isolated, "/workspace", "--ro-bind", executable, "/sandbox-worker",
 		"--chdir", "/workspace", "--clearenv",
 		"--setenv", "HOME", "/workspace", "--setenv", "PATH", "/usr/local/bin:/usr/bin:/bin",
-		"--setenv", "PLAYGROUND_ISOLATED_WORKER", "1", "--", "/sandbox-worker", sandboxWorkerFlag}
+		"--setenv", "PLAYGROUND_ISOLATED_WORKER", "1", "--", "/sandbox-worker", sandboxWorkerFlag)
 	cmd := exec.CommandContext(ctx, bwrap, args...)
 	cmd.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin"}
 	cmd.Stdin = bytes.NewReader(payload)

@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -23,6 +24,51 @@ func TestIsolatedWorker(t *testing.T) {
 	setting := *operation_setting.GetPlaygroundSetting()
 	setting.CodeExecPerContainerRAMMB = 256
 	t.Setenv("PLAYGROUND_TEST_SECRET", "application-secret-must-not-reach-worker")
+
+	t.Run("guest zero is the unprivileged caller in a fresh namespace", func(t *testing.T) {
+		require.NotZero(t, os.Geteuid(), "use an unprivileged test account")
+		require.NotZero(t, os.Getegid())
+		// --disable-userns creates a nested namespace. uid_map shows only
+		// its immediate parent (0 -> 0), not the original host UID. Verify
+		// ownership of a regular file copied by the unprivileged API as well.
+		code := `import os
+assert os.geteuid() == 0 and os.getegid() == 0
+assert os.stat('input.txt').st_uid == 0
+assert os.stat('input.txt').st_gid == 0
+status = dict(line.split(':', 1) for line in open('/proc/self/status'))
+assert int(status['NoNewPrivs']) == 1
+for key in ['CapEff', 'CapPrm', 'CapBnd', 'CapAmb']:
+    assert int(status[key], 16) == 0, key
+assert not os.path.exists('/var/run/docker.sock')
+assert not os.path.exists('/run/docker.sock')
+assert not os.path.exists('/workspace/other-chat.txt')
+print(*open('/proc/self/uid_map').read().split())
+print(*open('/proc/self/gid_map').read().split())
+for ns in ['user', 'pid', 'mnt', 'net', 'ipc']:
+    print(os.readlink('/proc/self/ns/' + ns))
+open('other-chat.txt', 'w').write('ok')`
+		for range 2 {
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			ws := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(ws, "input.txt"), []byte("demo"), 0o600))
+			out, stderr, exit, err := runSandboxWorker(ctx, SandboxExecRequest{Language: "python", Code: code}, ws, 1024*1024, &setting)
+			cancel()
+			require.NoError(t, err)
+			require.Zero(t, exit, stderr)
+			lines := strings.Split(strings.TrimSpace(out), "\n")
+			require.Len(t, lines, 7)
+			assert.Equal(t, "0 0 1", lines[0])
+			assert.Equal(t, "0 0 1", lines[1])
+			for idx, ns := range []string{"user", "pid", "mnt", "net", "ipc"} {
+				host, err := os.Readlink("/proc/self/ns/" + ns)
+				require.NoError(t, err)
+				assert.NotEqual(t, host, lines[idx+2], ns)
+			}
+			data, err := os.ReadFile(filepath.Join(ws, "other-chat.txt"))
+			require.NoError(t, err)
+			assert.Equal(t, "ok", string(data))
+		}
+	})
 
 	t.Run("embedded runtimes execute behind the namespace boundary", func(t *testing.T) {
 		for _, tc := range []struct{ language, code, want string }{

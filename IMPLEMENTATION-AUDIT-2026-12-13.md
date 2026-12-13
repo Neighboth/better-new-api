@@ -68,7 +68,7 @@
 | R42 | VERIFIED_LOCAL | Sağdaki iki seçicide dokuz bit/byte birimi; dönüşüm, taşma, SQLite kaydı ve çalıştırma başına iki yönün ortak bağlantı bütçesi doğrulandı. HTTP/CONNECT bağlam aktarımı kodda izlendi, gerçek internet hızı ölçülmedi. Dilim 36. |
 | R43 | BLOCKED | Kalıcı video saklama işi, indirme/kota/disk/DB hataları, restart ve yayınlama sınırı yerelde doğrulandı (Dilim 37). Geç hatanın production nedeni için olay ve canlı sağlayıcı kanıtı eksik. |
 | R44 | VERIFIED_LOCAL | Geçerli tool gövdesiyle üç ayrı 400 yeniden üretildi. HTTP sınıflandırması, çevrilebilir hata ve Linux worker sonucu Dilim 38. Bildirilen production isteğinin hangi dala düştüğü bilinmiyor. |
-| R45 | OPEN | Sandbox içinde root + internet ama host/sibling/site Docker'dan izolasyon; güçlü Linux microVM/userns tasarımını araştır/test et; Docker socket veya privileged verme. |
+| R45 | BLOCKED | Linux userns içinde yetkisiz UID/GID 0 ve broker üzerinden HTTPS çalıştı. Host/sibling/site Docker üretim ayrımı, toplam kaynak ve dış ağ politikası kanıtı eksik. MicroVM tasarımı ve yerel testler Dilim 39. |
 | R46 | OPEN | Model suffix açıklaması current/en/original/başka dolu locale fallback. |
 | R47 | OPEN | FAQ/API info/duyuru/bildirim/timeline sekiz dil editör+render+fallback; read identity değişmesin. |
 | R48 | OPEN | Restart ile düzelen sistem takılması: kilit/DB/network/pool/resource kanıtları; verilen periyodik logları root cause sanma; güvenli incident capture ve doğrulanan repair. |
@@ -778,10 +778,16 @@
 - `go test ./router ./controller ./service -run 'TestPlaygroundExecuteRoute|TestExecutePlaygroundCode|TestSandboxRejects|TestWorkspaceCopy' -count=1 -timeout=60s`, `go build ./...`, `git diff --check` PASS. PowerShell 5.1 `Start-Process -Environment` desteklemedi; Python subprocess ortamıyla `GOOS=linux CGO_ENABLED=0 go test -c -o dec13-r44-fixed.test ./router`, WSL2 router dizininde `REQUIRE_SANDBOX_WORKER=1 dec13-r44-fixed.test -test.run=^TestPlaygroundExecuteRoute$ -test.timeout=40s -test.v` PASS.
 - `bun run test tool-stream-order use-stream-request video-submission --maxWorkers=2 --testTimeout=20000` 3 dosya/19 PASS; curly lint düzeltmesi sonrası `bun run test tool-stream-order --maxWorkers=1 --testTimeout=20000` 8 PASS. `bun run typecheck`, dört dosyada oxlint --no-ignore ve oxfmt --check, sekiz JSON'da beşer yeni anahtar, `bun run build` (64227.2 kB) PASS. Canlı model/üretim isteği yok; olay eşlemesi için yalnız sürüm, zaman, HTTP durum ve hata kodu gerekir.
 
+### Dilim 39 — R45 Linux işçi sınırı
+
+- R44 `c5fa905455a0611f707a51598f4ca6e1880bf0bb` uzak main ile eşit. WSL2, UID/GID 1000, bubblewrap 0.12.0. İlk `TestIsolatedWorker/guest` FAIL: misafir UID sıfır değildi. Yeni zorunlu userns, root olmayan servis hesabını misafirde 0'a eşler. İç içe userns nedeniyle anlık üst eşleme `0 0 1`; test ayrıca servis hesabının kopyaladığı dosya sahipliğini ve ayrı namespace'leri kontrol eder. Yeni sınırda shell `2` yerine `$((1 + 1))` yazdı: içeride ikinci bwrap kontrolü başarısız olunca sanal yorumlayıcıya geçiyordu. Worker artık mevcut izole ortamda shell çalıştırır. Dışarıda izolasyon yoksa 503.
+- `GOOS=linux CGO_ENABLED=0 go test -c -o r45-final.test ./service` ve aynı şekilde `r45-final-router.test ./router`. WSL2 `PLAYGROUND_SANDBOX_INTEGRATION=1 r45-final.test -test.run='^Test(IsolatedWorker|SandboxExecutesBasicCodeInsideIsolation|SandboxRejectsEveryRuntimeWithoutOSIsolation|SandboxPublicHTTPFetchUsesCheckedBroker|SandboxPythonPublicHTTPSUsesCheckedProxy)$' -test.timeout=80s -test.v` ve router dizininde `REQUIRE_SANDBOX_WORKER=1 r45-final-router.test -test.run=^TestPlaygroundExecuteRoute$ -test.timeout=40s -test.v`: PASS, SKIP yok. JS ve Python `https://example.com` 200. İki ayrı geçici workspace, capability yokluğu, özel ağ reddi, süreç ortamı, çıktı sınırı ve dokuz dil için izolasyonsuz ret doğrulandı.
+- Windows Go 1.27.0 `go test ./router ./service ./controller -run 'TestPlaygroundExecuteRoute|TestExecutePlaygroundCode|TestSandboxRejects|TestWorkspaceCopy|TestSandboxBandwidth' -count=1 -timeout=60s`, `go build ./...`, `gofmt -l` (boş), `git diff --check` PASS. Worker'a yalnız açık girdiler ve sınırlar aktarılır. Broker dizini salt okunur. `docs/playground-isolation.md`: paylaşılan çekirdek ve kaynak sınırları, ayrı Firecracker tasarımı. Bu hesapta KVM yazma izni ve firecracker/jailer yok. MicroVM kurulmadı; production Docker, eşzamanlı tenant ayrımı, site public IP engeli ve alt süreçlerin toplam kaynakları doğrulanmadı.
+
 ## Devam kaydı
 
 - R01/R02, R08–R15 commit/push/ref doğrulandı. R16 Linux doğrulaması engelli.
-- R17–R28, R31–R42 ve R44 yerel doğrulandı. R43 production kanıtı bekliyor. Sıradaki işler: R45–R49. R01 production güvenlik garantisi değildir.
+- R17–R28, R31–R42 ve R44 yerel doğrulandı. R43 ve R45 production kanıtı bekliyor. Sıradaki işler: R46–R49. R01 production güvenlik garantisi değildir.
 - R07 kalan: görünür tarayıcı fullscreen/resizing ve ham video bağlamları.
 - Eski 30 maddelik listedeki 12/27/30 engelleri yeni kimliklerle R16/R44/R48:
   Linux izolasyonu veya sanitize production request/stack kanıtı olmadan kapatma.
