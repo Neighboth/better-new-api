@@ -24,7 +24,7 @@ vi.mock('@/components/layout', () => {
 
 const clients: QueryClient[] = []
 
-function renderPool(tunnelCount?: number) {
+function renderPool(tunnelCount?: number, target: number | null = 4) {
   vi.mocked(api.get).mockImplementation(async (url) => {
     if (url === '/api/proxy-pool/channels') {
       return {
@@ -40,11 +40,12 @@ function renderPool(tunnelCount?: number) {
               multi_key_size: 1,
               assigned_keys: 0,
               psiphon_enabled: true,
-              psiphon_status: 'connected',
+              psiphon_status:
+                (tunnelCount ?? 0) > 0 ? 'connected' : 'reconnecting',
               psiphon_tunnel_count: tunnelCount,
               psiphon_target_tunnels: 24,
               vpngate_active_slots: 2,
-              vpngate_target_slots: 4,
+              vpngate_target_slots: target ?? undefined,
             },
           ],
         },
@@ -72,13 +73,14 @@ function renderPool(tunnelCount?: number) {
             global_events: [],
             psiphon: {
               enabled: true,
-              status: 'connected',
+              status: (tunnelCount ?? 0) > 0 ? 'connected' : 'reconnecting',
               tunnel_count: tunnelCount,
+              egress_ip: '192.0.2.7',
               target_tunnels: 24,
             },
             vpngate: {
               active_slots: 2,
-              target_slots: 4,
+              target_slots: target ?? undefined,
               warming_slots: 0,
               slots: [],
             },
@@ -119,7 +121,27 @@ describe('Observed tunnel counts', () => {
     )
     const dialog = await screen.findByRole('dialog')
     expect(await within(dialog).findByText('3 tunnels')).toBeVisible()
+    const table = within(dialog).getByRole('table', {
+      name: 'Psiphon Primary Tunnel Pool',
+    })
+    expect(within(table).getByText('192.0.2.7')).toBeVisible()
+    expect(within(table).getByText('3 tunnels')).toBeVisible()
     expect(dialog).not.toHaveTextContent('3 / 24')
+  })
+
+  it('does not invent a VPNGate target or show a stale IP when there are no observations', async () => {
+    renderPool(0, null)
+    const row = await screen.findByRole('row', {
+      name: /Authorized tunnel channel/,
+    })
+    expect(row).toHaveTextContent('VPNGate 2/—')
+    await userEvent
+      .setup()
+      .click(within(row).getByRole('button', { name: 'Channel detail' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(await within(dialog).findByText('0 tunnels')).toBeVisible()
+    expect(dialog).not.toHaveTextContent('192.0.2.7')
+    expect(dialog).not.toHaveTextContent('2 / 24')
   })
 
   it('does not infer Psiphon connections from a configured target when no count is observed', async () => {

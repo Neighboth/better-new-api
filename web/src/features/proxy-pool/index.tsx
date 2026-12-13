@@ -489,18 +489,24 @@ export function ProxyPool() {
     : 1
   let psiphonBadgeClass = 'text-amber-600'
   let psiphonStatusLabel = t('Connecting...')
-  if (channelDetailData?.psiphon?.status === 'connected') {
+  const psiphonCount =
+    channelDetailData?.psiphon?.status === 'connected'
+      ? (channelDetailData.psiphon.tunnel_count ?? 0)
+      : 0
+  if (psiphonCount > 0) {
     psiphonBadgeClass = 'border-emerald-500/40 text-emerald-600'
     psiphonStatusLabel = t('Connected')
   } else if (channelDetailData?.psiphon?.status === 'vpngate_only') {
     psiphonBadgeClass = 'text-muted-foreground'
-    psiphonStatusLabel = t('Standby (VPNGate Active)')
+    psiphonStatusLabel = t('Standby')
   } else if (channelDetailData?.psiphon?.status === 'reconnecting') {
     psiphonBadgeClass = 'text-amber-600'
     psiphonStatusLabel = t('Reconnecting...')
   } else if (channelDetailData?.psiphon?.status === 'error') {
     psiphonBadgeClass = 'border-destructive/40 text-destructive'
     psiphonStatusLabel = t('Unavailable')
+  } else if (channelDetailData?.psiphon?.status === 'connected') {
+    psiphonStatusLabel = t('Reconnecting...')
   }
 
   const invalidateAll = () => {
@@ -1341,17 +1347,21 @@ export function ProxyPool() {
                                     const vgActive =
                                       channel.vpngate_active_slots ?? 0
                                     const vgTarget =
-                                      channel.vpngate_target_slots || 24
+                                      channel.vpngate_target_slots ?? '—'
                                     const psCount =
-                                      channel.psiphon_tunnel_count ?? 0
-                                    const psConnected =
                                       channel.psiphon_status === 'connected'
+                                        ? (channel.psiphon_tunnel_count ?? 0)
+                                        : 0
+                                    const psConnected = psCount > 0
                                     const psError =
                                       channel.psiphon_status === 'error'
                                     const hasAnyHealthy =
                                       vgActive > 0 || psConnected
                                     let psShortLabel = t('Connecting...')
-                                    if (channel.psiphon_egress_ip) {
+                                    if (
+                                      psConnected &&
+                                      channel.psiphon_egress_ip
+                                    ) {
                                       psShortLabel = channel.psiphon_egress_ip
                                     } else if (psConnected) {
                                       psShortLabel = t('Connected')
@@ -2534,7 +2544,7 @@ export function ProxyPool() {
                               )}
                             >
                               {channelDetailData.vpngate?.active_slots ?? 0} /{' '}
-                              {channelDetailData.vpngate?.target_slots ?? 24}{' '}
+                              {channelDetailData.vpngate?.target_slots ?? '—'}{' '}
                               {t('Active')}
                             </Badge>
                             {(channelDetailData.vpngate?.warming_slots ?? 0) >
@@ -2723,10 +2733,6 @@ export function ProxyPool() {
                             >
                               {psiphonStatusLabel}
                             </Badge>
-                            <Badge variant='secondary' className='text-[10px]'>
-                              {channelDetailData.psiphon.tunnel_count ?? 0}{' '}
-                              {t('tunnels')}
-                            </Badge>
                           </div>
                           <Button
                             size='sm'
@@ -2746,24 +2752,30 @@ export function ProxyPool() {
                             {t('Rotate Exit IP')}
                           </Button>
                         </div>
-                        <div className='text-muted-foreground flex flex-wrap gap-x-4 gap-y-1 text-xs'>
-                          {channelDetailData.psiphon.egress_ip && (
-                            <span>
-                              {t('Psiphon Egress IP')}:{' '}
-                              <span className='text-foreground font-mono'>
-                                {channelDetailData.psiphon.egress_ip}
-                              </span>
-                            </span>
-                          )}
-                          {channelDetailData.psiphon.region && (
-                            <span>
-                              {t('Region')}:{' '}
-                              <span className='text-foreground font-mono'>
-                                {channelDetailData.psiphon.region}
-                              </span>
-                            </span>
-                          )}
-                        </div>
+                        <Table aria-label={t('Psiphon Primary Tunnel Pool')}>
+                          <TableHeader>
+                            <TableRow>
+                              <TableHead>{t('tunnels')}</TableHead>
+                              <TableHead>{t('Psiphon Egress IP')}</TableHead>
+                              <TableHead>{t('Region')}</TableHead>
+                            </TableRow>
+                          </TableHeader>
+                          <TableBody>
+                            <TableRow>
+                              <TableCell>
+                                {psiphonCount} {t('tunnels')}
+                              </TableCell>
+                              <TableCell className='font-mono'>
+                                {(psiphonCount > 0 &&
+                                  channelDetailData.psiphon.egress_ip) ||
+                                  '—'}
+                              </TableCell>
+                              <TableCell>
+                                {channelDetailData.psiphon.region || '—'}
+                              </TableCell>
+                            </TableRow>
+                          </TableBody>
+                        </Table>
                         {channelDetailData.psiphon.last_error && (
                           <p className='text-muted-foreground text-xs'>
                             {channelDetailData.psiphon.last_error}

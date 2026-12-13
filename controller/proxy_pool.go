@@ -304,7 +304,7 @@ func ListProxyPoolChannels(c *gin.Context) {
 		PsiphonTunnelCount     int    `json:"psiphon_tunnel_count,omitempty"`
 		PsiphonTargetTunnels   int    `json:"psiphon_target_tunnels,omitempty"`
 		VPNGateActiveSlots     int    `json:"vpngate_active_slots,omitempty"`
-		VPNGateTargetSlots     int    `json:"vpngate_target_slots,omitempty"`
+		VPNGateTargetSlots     int    `json:"vpngate_target_slots"`
 		VPNGateTotalCandidates int    `json:"vpngate_total_candidates,omitempty"`
 	}
 	vgPool := service.GetVPNGatePoolStatus()

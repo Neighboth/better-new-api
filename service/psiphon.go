@@ -372,11 +372,14 @@ func startPsiphonInstanceLocked(channelID int, regionIdx int) (*psiphonTunnelIns
 					psiphonMu.Unlock()
 				}
 			case "Tunnels":
-				if cnt, ok := notice.Data["count"].(float64); ok {
+				if cnt, ok := notice.Data["count"].(float64); ok && cnt >= 0 && cnt <= psiphonTunnelPoolSize && cnt == float64(int(cnt)) {
 					psiphonMu.Lock()
+					if psiphonInstances[channelID] != inst {
+						psiphonMu.Unlock()
+						return
+					}
 					inst.tunnelCount = int(cnt)
 					curRegion := inst.region
-					curEgress := inst.egressIP
 					if int(cnt) >= 1 {
 						inst.status = "connected"
 						inst.lastError = ""
@@ -391,12 +394,13 @@ func startPsiphonInstanceLocked(channelID int, regionIdx int) (*psiphonTunnelIns
 					// re-establishes the pool by itself, and requests should
 					// fall through to VPNGate while that happens.
 					inst.status = "reconnecting"
+					inst.egressIP = ""
 					if inst.lastError == "" {
 						inst.lastError = "psiphon tunnel pool is empty; reconnecting"
 					}
 					errStr := inst.lastError
 					psiphonMu.Unlock()
-					_ = model.SetChannelPsiphon(channelID, true, curRegion, "reconnecting", curEgress, errStr)
+					_ = model.SetChannelPsiphon(channelID, true, curRegion, "reconnecting", "", errStr)
 				}
 			case "ClientRegion":
 				if reg, ok := notice.Data["region"].(string); ok && reg != "" {
@@ -527,11 +531,20 @@ func probePsiphonEgressIPSync(channelID int, inst *psiphonTunnelInstance, proxyU
 	if err != nil {
 		return ""
 	}
-	resp, err := client.Do(req)
+	if IsProxyRateLimited(proxyURL) {
+		return ""
+	}
+	resp, err := DoProviderRequest(client, req)
 	if err != nil {
+		if limit, ok := err.(*WebRateLimitError); ok && !limit.observedDeadline.IsZero() {
+			recordProxyDeadline(proxyURL, channelID, limit.observedDeadline)
+		}
 		return ""
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return ""
+	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1024))
 	if err != nil {
 		return ""
@@ -539,9 +552,9 @@ func probePsiphonEgressIPSync(channelID int, inst *psiphonTunnelInstance, proxyU
 	var parsed struct {
 		IP string `json:"ip"`
 	}
-	if common.Unmarshal(body, &parsed) == nil && parsed.IP != "" {
+	if common.Unmarshal(body, &parsed) == nil && net.ParseIP(parsed.IP) != nil {
 		psiphonMu.Lock()
-		if psiphonInstances[channelID] == inst {
+		if psiphonInstances[channelID] == inst && inst.status == "connected" && inst.tunnelCount > 0 {
 			inst.egressIP = parsed.IP
 			reg := inst.region
 			st := inst.status
@@ -584,16 +597,7 @@ func StartPsiphonForChannel(channelID int) (PsiphonRuntimeStatus, error) {
 	psiphonMu.Lock()
 	existing := psiphonInstances[channelID]
 	if existing != nil && (existing.status == "connected" || existing.status == "starting") {
-		st := PsiphonRuntimeStatus{
-			Enabled:       true,
-			Status:        existing.status,
-			ProxyURL:      fmt.Sprintf("socks5://127.0.0.1:%d", existing.socksPort),
-			EgressIP:      existing.egressIP,
-			Region:        existing.region,
-			LastError:     existing.lastError,
-			TunnelCount:   existing.tunnelCount,
-			TargetTunnels: 0,
-		}
+		st := existing.runtimeStatusLocked()
 		psiphonMu.Unlock()
 		return st, nil
 	}
@@ -724,21 +728,27 @@ func GetPsiphonProxyURL(channelID int) (string, bool) {
 	return st.ProxyURL, true
 }
 
+// A pool-wide probe provides at most one observed egress, not one per tunnel.
+func (inst *psiphonTunnelInstance) runtimeStatusLocked() PsiphonRuntimeStatus {
+	st := PsiphonRuntimeStatus{
+		Enabled: true, Status: inst.status, Region: inst.region, LastError: inst.lastError,
+		ProxyURL: fmt.Sprintf("socks5://127.0.0.1:%d", inst.socksPort),
+	}
+	if inst.status == "connected" && inst.tunnelCount > 0 {
+		st.TunnelCount = inst.tunnelCount
+		if net.ParseIP(inst.egressIP) != nil {
+			st.EgressIP = inst.egressIP
+		}
+	}
+	return st
+}
+
 // GetPsiphonStatus returns live runtime status merged with persisted DB state.
 func GetPsiphonStatus(channelID int) PsiphonRuntimeStatus {
 	psiphonMu.Lock()
 	inst := psiphonInstances[channelID]
 	if inst != nil {
-		st := PsiphonRuntimeStatus{
-			Enabled:       true,
-			Status:        inst.status,
-			ProxyURL:      fmt.Sprintf("socks5://127.0.0.1:%d", inst.socksPort),
-			EgressIP:      inst.egressIP,
-			Region:        inst.region,
-			LastError:     inst.lastError,
-			TunnelCount:   inst.tunnelCount,
-			TargetTunnels: 0,
-		}
+		st := inst.runtimeStatusLocked()
 		psiphonMu.Unlock()
 		return st
 	}
@@ -774,10 +784,12 @@ func GetPsiphonStatus(channelID int) PsiphonRuntimeStatus {
 		}(channelID)
 	}
 
+	if rec.Status == "connected" {
+		rec.Status = "reconnecting"
+	}
 	return PsiphonRuntimeStatus{
 		Enabled:       rec.Enabled,
 		Status:        rec.Status,
-		EgressIP:      rec.EgressIP,
 		Region:        rec.Region,
 		LastError:     rec.LastError,
 		TargetTunnels: 0,

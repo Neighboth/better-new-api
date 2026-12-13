@@ -130,6 +130,18 @@ func healthTestDB(t *testing.T) *gorm.DB {
 	return db
 }
 
+func TestProxyCooldownEventOnlyStoresOrigin(t *testing.T) {
+	healthTestDB(t)
+	const raw = "https://user:fixture@proxy.invalid:8443/private/path?key=fixture#fragment"
+	t.Cleanup(func() { proxy429Cooldown.Delete(raw) })
+	RecordProxyResponseLimit(raw, 56, &http.Response{StatusCode: http.StatusTooManyRequests})
+	events, err := model.ListProxyPoolEvents(56, 2)
+	require.NoError(t, err)
+	require.Len(t, events, 1)
+	assert.Equal(t, "https://proxy.invalid:8443", events[0].ProxyURL)
+	assert.NotContains(t, events[0].Message, "fixture")
+}
+
 func TestProxyHealthProviderCooldownStopsChecksAcrossWorkers(t *testing.T) {
 	db := healthTestDB(t)
 	prior := providerLimits

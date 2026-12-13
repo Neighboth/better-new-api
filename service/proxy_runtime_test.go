@@ -26,6 +26,30 @@ func TestVPNGateReadinessRequiresTrafficProbeAndRespectsCooldown(t *testing.T) {
 	sel.Release()
 }
 
+func TestPsiphonStatusOnlyReportsLiveObservations(t *testing.T) {
+	const id = 98201
+	inst := &psiphonTunnelInstance{status: "connected", tunnelCount: 3, egressIP: "192.0.2.7"}
+	psiphonMu.Lock()
+	psiphonInstances[id] = inst
+	psiphonMu.Unlock()
+	t.Cleanup(func() {
+		psiphonMu.Lock()
+		delete(psiphonInstances, id)
+		psiphonMu.Unlock()
+	})
+	st := GetPsiphonStatus(id)
+	assert.Equal(t, 3, st.TunnelCount)
+	assert.Equal(t, "192.0.2.7", st.EgressIP)
+	for _, status := range []string{"error", "reconnecting", "starting"} {
+		psiphonMu.Lock()
+		inst.status = status
+		psiphonMu.Unlock()
+		st = GetPsiphonStatus(id)
+		assert.Zero(t, st.TunnelCount)
+		assert.Empty(t, st.EgressIP)
+	}
+}
+
 func TestVPNGateSlotsUseMeasuredLatencyOrderWithUnknownLast(t *testing.T) {
 	m := NewVPNGateManager()
 	m.slots = map[int]*vpngateTunnelSlot{

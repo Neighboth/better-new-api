@@ -55,7 +55,7 @@
 | R29 | NOT_SUPPORTED | Tor/WARP/ProxyLists/WireGuard araştırması Dilim 21'de. Dış altyapısız 24 bağımsız IP sağlanamaz. Yeni ağ istemcisi, otomatik liste veya tünel eklenmedi. |
 | R30 | BLOCKED | Yönetici envanterinde saatlik kontrol, dedup, sınırlı eşzamanlılık ve gecikme/hız/kapasite sıralaması Dilim 24. Yetkili harici kaynak/sözleşme yok; dış yenileme ve tüm envanterin sabit bellekle atanması açık. |
 | R31 | VERIFIED_LOCAL | Proxy atama, ortak HTTP relay sağlık kontrolü, 429 beklemesi ve kullanıcıya açık sebep Dilim 22–23'te yerel doğrulandı. Sıfır hata veya dağıtık cooldown garantisi yok. |
-| R32 | OPEN | Psiphon detay tablosu gerçekten gözlenen tünel/IP'ler; VPNGate dış badge gerçek active/target; hedef sayıyı aktif/ayrı IP diye uydurma. |
+| R32 | VERIFIED_LOCAL | Psiphon detay tablosunda bağlı havuzun gözlenen sayısı ve en çok bir ölçülmüş IP; VPNGate rozetinde aktif/hedef, bilinmeyen hedef —. Canlı ağ ve tünel başına ayrı IP kanıtı yok. |
 | R33 | VERIFIED_LOCAL | Altı relay fallback alanında aramalı site modeli seçimi; görünen ad/ID, sıralama ve katalogdan kaldırılmış ID'ler korunuyor. |
 | R34 | OPEN | Custom nav ikonu ilk boyamada boş kalmasın; lazy icon pack/fallback davranışı. |
 | R35 | OPEN | Destek/admin ve reklam selector tetikleyicisi çevrilmiş label; mobil closed gerçekten kaydetsin; portal/z-index/focus/click çakışması testleri. |
@@ -672,6 +672,13 @@
 - SQLite ve yerel HTTP: varsayılan 60 dakika, 59 dakikalık ölçüm ve elle kapatılan kayıt atlandı, otomatik kapatılan sağlıklı kayıt açıldı, eşzamanlı manuel test reddedildi. Dakikada en çok 64 aday, tek kontrol, tur başına 55 s; yoğunlukta her kayıt için saat garantisi yok. 4096 hız örneği ve 4096 proxy beklemesi; dolunca yeni 429 için en uzun taşma süresince toplu bekleme. Dolu tablo testi önce eksik tipte derlenemedi.
 - `go test ./service ./controller ./relay/channel ./model -run 'Test.*Proxy|TestAnonymous|TestRelay429|TestVPNGate|TestBatchProvider' -count=2 -timeout=90s`, `go build ./...`, `git diff --check` PASS.
 - Harici liste yetkisi/formatı verilmedi. Yeni açık proxy taraması yok. Geçmiş kayıtları birleştiren migration, çok instance atomik dedup ve `ListProxyPoolProxies` kullanan tüm-yeniden-atama için sabit bellek kanıtı yok.
+
+### Dilim 25 — R32 gözlenen durum
+
+- R30 `95b24570ed2ef1c9d39394f6de2e7bf42001c819` uzak main ile eşit.
+- Bağlı olmayan süreçten ve önceki DB kaydından aktif tünel/IP gösterilmez. Tünel sayısı core bildiriminden, IP ise havuzun başarılı ölçümünden gelir. Yeniden bağlanırken sayı sıfırdır. VPNGate hedefi eksikse 24 varsayımı kaldırıldı, 0 korunur. Ölçümde de sağlayıcı ve proxy beklemesi uygulanır.
+- `go test ./service -run '^TestProxyCooldownEventOnlyStoresOrigin$' -count=1` ilk çalıştırmada FAIL: kullanıcı bilgisi çıkarılsa da yol/sorgu/fragment olayda kalıyordu. Şimdi yalnız şema ve host:port kaydedilir.
+- `go test ./service ./controller -run 'Test.*Proxy|TestPsiphon|TestVPNGate|TestRetryAfterCooldown' -count=2 -timeout=90s`, `go build ./...` PASS. `bun run test src/features/proxy-pool proxy-settings.test.tsx --maxWorkers=2 --testTimeout=20000` 3 dosya/6 PASS, `bun run typecheck`, oxlint ve biçimlendirme sonrası oxfmt check PASS. Windows, SQLite ve React; canlı tünel kurulmadı.
 
 ## Devam kaydı
 

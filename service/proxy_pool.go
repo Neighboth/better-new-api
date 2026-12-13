@@ -81,7 +81,11 @@ func recordProxyDeadline(raw string, channelID int, deadline time.Time) {
 	}
 	until := proxy429Cooldown.Store(raw, deadline)
 	message := "Proxy on 429 cooldown until " + until.UTC().Format(time.RFC3339)
-	model.RecordProxyPoolEvent(channelID, -1, 0, "", "cooldown_429", message)
+	safeURL := ""
+	if parsed, err := url.Parse(raw); err == nil && parsed.Scheme != "" && parsed.Host != "" {
+		safeURL = (&url.URL{Scheme: parsed.Scheme, Host: parsed.Host}).String()
+	}
+	model.RecordProxyPoolEvent(channelID, -1, 0, safeURL, "cooldown_429", message)
 }
 
 func RecordProxyResponseLimit(raw string, channelID int, resp *http.Response) {
