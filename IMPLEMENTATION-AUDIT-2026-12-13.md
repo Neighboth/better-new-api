@@ -46,8 +46,8 @@
 | R20 | VERIFIED_LOCAL | Edit popup'ında düzenleme talimatı textarea + uygun edit model seçimi; önce orijinal model, değilse uyumlu ilk model; model adı/ID fallback; uyumsuzluk açıklaması; onay işi başlatsın. |
 | R21 | VERIFIED_LOCAL | Studio geçmişinde kaynak, kareler ve türe ayrılmış referanslar kalıcı. Paylaşılan dosyalar son kayıt silinene kadar korunur. SQLite ve geçici dosyalarda doğrulandı. |
 | R22 | VERIFIED_LOCAL | Composer ve ayrıntılar ortak büyük önizlemeyi açar. Video ortak player, ses kontrolleri, görüntü contain; klavye, odak dönüşü ve kapatma React testlerinde doğrulandı. |
-| R23 | OPEN | Moderasyon modelleri kurulumun gerçek katalogu/display name veya ID; statik default liste yok; bütün model selector çağıranlarını kontrol et. |
-| R24 | OPEN | Moderasyon ve filigran muafiyet selector'ları normal yükseklik/açıklama; filigran model listesi de site kataloğu; sekiz locale eksiksiz. |
+| R23 | VERIFIED_LOCAL | Moderasyon, otomatik yönlendirme, medya, asistan ve kullanıcı engellerinde gerçek site kataloğu ve görünen ad/ID. Kanal düzenleme sağlayıcı kataloğunu korur. |
+| R24 | VERIFIED_LOCAL | Moderasyon ve filigran muafiyetlerinde kompakt, açıklamalı seçimler; filigran modelleri site kataloğundan. Sekiz dil kontrol edildi. |
 | R25 | OPEN | Discord video modeli/toggle, ayrı sohbet/görüntü/video kanalları, attachment referansları ve komutla start frame; gerçek relay kontratı. |
 | R26 | OPEN | Görüntü/video kanalında yönerge pinned embed'i; yeni mesajda eski yönerge silinip altta yeniden gönderilsin/pinlensin; reconnect çoğaltmasın, flood/izin hatası güvenli ele alınsın. |
 | R27 | OPEN | Discord OAuth kapalıysa bot etkinleştirilemesin; etkin botta OAuth kapatılınca bot dursun; UI ve backend zorunlu. |
@@ -56,7 +56,7 @@
 | R30 | OPEN | Yetkili proxy kaynaklarında saatlik yenileme/check/dedup, bounded concurrency/memory, gecikme/hız/kapasiteye göre seçim; yüzlerce güvensiz açık proxy taraması ve 429 bypass uygulanmayacak. |
 | R31 | OPEN | Proxy atama health check + cooldown; 429'da Retry-After'a uy, başka IP ile aynı limiti aşma; sıfır hata vaadi yok; kullanıcıya açık sebep. |
 | R32 | OPEN | Psiphon detay tablosu gerçekten gözlenen tünel/IP'ler; VPNGate dış badge gerçek active/target; hedef sayıyı aktif/ayrı IP diye uydurma. |
-| R33 | OPEN | Relay fallback tüm alanlar aramalı site-model selector; display name/ID, sıra ve kayıtlı kayıp ID koruma. |
+| R33 | VERIFIED_LOCAL | Altı relay fallback alanında aramalı site modeli seçimi; görünen ad/ID, sıralama ve katalogdan kaldırılmış ID'ler korunuyor. |
 | R34 | OPEN | Custom nav ikonu ilk boyamada boş kalmasın; lazy icon pack/fallback davranışı. |
 | R35 | OPEN | Destek/admin ve reklam selector tetikleyicisi çevrilmiş label; mobil closed gerçekten kaydetsin; portal/z-index/focus/click çakışması testleri. |
 | R36 | OPEN | Destek oluşturma için SADECE misafir günlük limit, hesap günlük limit ve ortak bekleme; ayrı genel create throttle/aktif ticket limiti olmasın. |
@@ -497,10 +497,29 @@
   Studio index'te altı mevcut uyarı. Gerçek codec/fullscreen, eşzamanlı çoklu
   instance dosya silme/yazma ve hiç gönderilmeyen taslakların GC'si doğrulanmadı.
 
+### Dilim 16 — R23/R24/R33 katalog, muafiyet ve fallback
+
+- R21/R22 `bcaecaf01d4def27af15cb9451977356a7905441` uzak main ile eşit.
+- İlk üç dosyada 10 FAIL: filigran ve eski genel fallback combobox'ı ile 8 dilde
+  açıklama eksikti. Diğer üç seçici de önce FAIL. Moderasyon zaten `scope=site`
+  kullanıyordu. Aynı sorgu ve görünen ad/ID dönüşümü altı ekran için paylaşıldı.
+  `getAllModels` taramasında kalan dört tüketici kanal/etiket düzenleyicisidir;
+  oran ve kupon ekranları `getEnabledModels` ile kurulu ID'leri kullanır.
+- Arayıp seçtikten sonra liste zaten kapalıysa Esc tüm ID'leri silip boş dize
+  kaydediyordu. Regresyon önce FAIL; artık aramayı kapatmak seçimleri silmez.
+  Engelli modeller okunamazken boş liste yazabilen form da önce FAIL: kullanıcı
+  ve listesi yüklenene kadar kayıt kapalı, geç yanıtlar dikkate alınmaz.
+  Filigran test fixture'ı geçerli render manifest'i döndürecek şekilde düzeltildi.
+- `go test ./controller ./service -run '^TestChannelListSiteModelsUsesConfiguredCatalogAndDisplayNames$|^TestShouldApplyVideoWatermark' -count=1 -timeout=90s -v` PASS.
+- `bun run test auto-model-options.test.tsx blocked-models.test.tsx media-model-rules.test.tsx watermark-save.test.tsx moderation-i18n.test.tsx sensitive-words-section.test.tsx relay-fallback-section.test.tsx settings-user-select.test.tsx sandbox-bandwidth.test.tsx --maxWorkers=2 --testTimeout=20000` 9 dosya/39 PASS.
+- `bun run typecheck`, oxfmt check, `bun run build` (64.192 MB), `git diff --check`
+  PASS; 14 TS/TSX dosyasında oxlint 0 hata, 4 mevcut uyarı. React testleri ağ
+  sınırında taklit yanıt kullanır; backend katalog testi SQLite üzerinde çalıştı.
+
 ## Devam kaydı
 
 - R01/R02, R08–R15 commit/push/ref doğrulandı. R16 Linux doğrulaması engelli.
-- R17 ve R21/R22 yerel doğrulandı. Sıradaki işler: R23–R49 açık maddeler. R01 production güvenlik garantisi değildir.
+- R17–R24 ve R33 yerel doğrulandı. Sıradaki işler: R25–R32 ve R34–R49 açık maddeler. R01 production güvenlik garantisi değildir.
 - R07 kalan: görünür tarayıcı fullscreen/resizing ve ham video bağlamları.
 - Eski 30 maddelik listedeki 12/27/30 engelleri yeni kimliklerle R16/R44/R48:
   Linux izolasyonu veya sanitize production request/stack kanıtı olmadan kapatma.

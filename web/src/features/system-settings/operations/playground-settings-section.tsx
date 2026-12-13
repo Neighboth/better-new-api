@@ -1,4 +1,3 @@
-import { useQuery } from '@tanstack/react-query'
 import {
   AlertTriangle,
   Bot,
@@ -39,7 +38,7 @@ import { Separator } from '@/components/ui/separator'
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
-import { getAllModels } from '@/features/channels/api'
+import { useSiteModelOptions } from '@/features/channels/hooks/use-site-model-options'
 import { useStatus } from '@/hooks/use-status'
 
 import {
@@ -996,7 +995,7 @@ type ModelCardProps = {
   index: number
   mode: 'image' | 'video'
   value: MediaModelConfig
-  modelOptions: string[]
+  modelOptions: { value: string; label: string }[]
   onChange: (value: MediaModelConfig) => void
   onRemove: () => void
 }
@@ -1117,14 +1116,19 @@ function ModelCard(props: ModelCardProps) {
             <div className='flex-1 space-y-1.5'>
               <Label className='text-sm font-medium'>{t('Model')}</Label>
               <Input
-                list={`playground-media-models-${mode}`}
+                aria-label={t('Model')}
+                list={`playground-media-models-${value._rowId}`}
                 onChange={(event) => update({ model: event.target.value })}
                 placeholder={mode === 'image' ? 'dall-e-3' : 'kling-v1'}
                 value={value.model}
               />
-              <datalist id={`playground-media-models-${mode}`}>
+              <datalist id={`playground-media-models-${value._rowId}`}>
                 {props.modelOptions.map((model) => (
-                  <option key={model} value={model} />
+                  <option
+                    key={model.value}
+                    value={model.value}
+                    label={model.label}
+                  />
                 ))}
               </datalist>
             </div>
@@ -1624,18 +1628,7 @@ export function PlaygroundSettingsSection({
     }
   }
 
-  const { data: modelsData } = useQuery({
-    queryKey: ['all-models-for-media'],
-    queryFn: getAllModels,
-    staleTime: 5 * 60_000,
-  })
-  const modelOptions = useMemo(() => {
-    const raw = modelsData?.data ?? []
-    return raw
-      .map((entry) => (typeof entry === 'string' ? entry : (entry?.id ?? '')))
-      .filter(Boolean)
-      .sort((a, b) => a.localeCompare(b))
-  }, [modelsData])
+  const { modelOptions, modelEmptyText } = useSiteModelOptions()
 
   const save = async () => {
     if (bandwidthFields.some((field) => field.invalid)) {
@@ -2123,7 +2116,9 @@ export function PlaygroundSettingsSection({
                         *
                       </span>
                     </Label>
-                    <TagField
+                    <MultiSelect
+                      aria-label={t('Assistant Model')}
+                      emptyText={modelEmptyText}
                       onChange={(values) => {
                         setPromptOptimizerModel(
                           [
@@ -2134,8 +2129,8 @@ export function PlaygroundSettingsSection({
                         )
                       }}
                       options={modelOptions}
-                      placeholder='gpt-4o-mini, gemini-2.5-flash'
-                      values={promptOptimizerModel
+                      placeholder={t('Search models...')}
+                      selected={promptOptimizerModel
                         .split(',')
                         .map((v) => v.trim())
                         .filter(Boolean)}

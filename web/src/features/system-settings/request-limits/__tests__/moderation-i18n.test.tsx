@@ -43,6 +43,16 @@ const keys = [
   'No matching items',
   'Failed to load models',
   'Failed to load users',
+  'Watermark Exemptions',
+  'Skip watermarking for specific models, user groups, or users.',
+  'Watermark-Free Models',
+  'Watermark-Free User Groups',
+  'Watermark-Free Users',
+  'Select models exempt from watermarking...',
+  'Select user groups exempt from watermarking...',
+  'Users in these groups will receive clean videos without any watermark.',
+  'Videos generated with these models will not include a watermark.',
+  'These users will receive videos without a watermark.',
 ] as const
 
 afterEach(() => {
@@ -51,7 +61,7 @@ afterEach(() => {
 })
 
 it.each(Object.entries(locales))(
-  'ships translated moderation labels and guidance for %s without English fallback',
+  'ships translated moderation and watermark exemption guidance for %s without English fallback',
   (language, resource) => {
     const translations: Record<string, unknown> = resource.translation
     for (const key of keys) {

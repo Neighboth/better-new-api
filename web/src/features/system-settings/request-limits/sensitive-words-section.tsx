@@ -35,7 +35,7 @@ import {
 } from '@/components/ui/form'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
-import { getSiteModels } from '@/features/channels/api'
+import { useSiteModelOptions } from '@/features/channels/hooks/use-site-model-options'
 import { api } from '@/lib/api'
 
 import {
@@ -70,11 +70,7 @@ export function SensitiveWordsSection({
 }: SensitiveWordsSectionProps) {
   const { t } = useTranslation()
   const updateOption = useUpdateOption()
-  const models = useQuery({
-    queryKey: ['site-models', 'moderation'],
-    queryFn: getSiteModels,
-    staleTime: 60_000,
-  })
+  const { modelOptions, modelEmptyText } = useSiteModelOptions()
   const groups = useQuery({
     queryKey: ['admin-group-list'],
     queryFn: async () => {
@@ -83,14 +79,6 @@ export function SensitiveWordsSection({
     },
     staleTime: 60_000,
   })
-  const modelOptions = (models.data?.data ?? []).map((model) => {
-    const displayName =
-      typeof model.display_name === 'string' ? model.display_name.trim() : ''
-    return { value: model.id, label: displayName || model.id }
-  })
-  let modelEmptyText = t('No matching items')
-  if (models.isPending) modelEmptyText = t('Loading...')
-  if (models.isError) modelEmptyText = t('Failed to load models')
   const form = useForm<SensitiveFormValues>({
     resolver: zodResolver(sensitiveSchema),
     defaultValues,

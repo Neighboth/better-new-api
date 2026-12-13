@@ -23,7 +23,15 @@ afterEach(() => {
 })
 
 function renderSettings() {
-  vi.spyOn(api, 'get').mockResolvedValue({ data: { success: true, data: [] } })
+  vi.spyOn(api, 'get').mockImplementation(async (_, config) => ({
+    data: {
+      success: true,
+      data:
+        config?.params?.scope === 'site'
+          ? [{ id: 'site-img', display_name: 'Site Image' }]
+          : [],
+    },
+  }))
   vi.spyOn(api, 'put').mockResolvedValue({ data: { success: true } })
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -64,6 +72,30 @@ function renderSettings() {
   )
   view.container.append(actions)
 }
+
+it('offers configured models by display name for the assistant and media rules', async () => {
+  renderSettings()
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('tab', { name: 'Studio & Assistant' }))
+  await user.click(screen.getByRole('combobox', { name: 'Assistant Model' }))
+  await user.click(await screen.findByRole('option', { name: 'Site Image' }))
+  await user.keyboard('{Escape}')
+  await user.click(screen.getByRole('tab', { name: /Image Models/ }))
+  await user.click(screen.getByRole('button', { name: /image-rule/ }))
+  const input = screen.getByRole<HTMLInputElement>('combobox', {
+    name: 'Model',
+  })
+  expect(input.list?.options[0].label).toBe('Site Image')
+  expect(input.list?.options[0].value).toBe('site-img')
+  await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await waitFor(() => expect(api.put).toHaveBeenCalled())
+  const payload = vi.mocked(api.put).mock.calls[0][1] as {
+    options: Record<string, string>
+  }
+  expect(payload.options['playground_setting.prompt_optimizer_model']).toBe(
+    'optimizer, site-img'
+  )
+})
 
 it('image model rules offer aspect ratios without video duration fields and save prompt and ratio settings', async () => {
   renderSettings()

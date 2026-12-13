@@ -31,6 +31,7 @@ import {
   sideDrawerFormClassName,
   sideDrawerHeaderClassName,
 } from '@/components/drawer-layout'
+import { MultiSelect } from '@/components/multi-select'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
@@ -62,8 +63,8 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import { Textarea } from '@/components/ui/textarea'
-import { MultiSelect } from '@/components/multi-select'
-import { getAllModels, getAllChannels } from '@/features/channels/api'
+import { getAllChannels } from '@/features/channels/api'
+import { useSiteModelOptions } from '@/features/channels/hooks/use-site-model-options'
 import {
   ADMIN_PERMISSION_ACTIONS,
   ADMIN_PERMISSION_RESOURCES,
@@ -72,7 +73,12 @@ import {
   normalizeAdminPermissions,
 } from '@/lib/admin-permissions'
 import { getCurrencyDisplay, getCurrencyLabel } from '@/lib/currency'
-import { formatQuota, parseQuotaFromDollars, quotaUnitsToDollars } from '@/lib/format'
+import {
+  formatQuota,
+  parseQuotaFromDollars,
+  quotaUnitsToDollars,
+} from '@/lib/format'
+import { handleServerError } from '@/lib/handle-server-error'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -94,7 +100,7 @@ import {
   transformFormDataToPayload,
   transformUserToFormDefaults,
 } from '../lib'
-import { type User } from '../types'
+import type { User } from '../types'
 import { UserQuotaDialog } from './user-quota-dialog'
 import { useUsers } from './users-provider'
 
@@ -111,6 +117,7 @@ export function UsersMutateDrawer({
 }: UsersMutateDrawerProps) {
   const { t } = useTranslation()
   const isUpdate = !!currentRow
+  const userId = currentRow?.id
   const { triggerRefresh } = useUsers()
   const currentUser = useAuthStore((s) => s.auth.user)
   const [isSubmitting, setIsSubmitting] = useState(false)
@@ -119,6 +126,8 @@ export function UsersMutateDrawer({
   // and models one account may not use; the user cannot lift it.
   const [blockedChannels, setBlockedChannels] = useState<number[]>([])
   const [blockedModels, setBlockedModels] = useState<string[]>([])
+  const [loadedUser, setLoadedUser] = useState<number | 'error' | null>(null)
+  const waitingForUser = isUpdate && loadedUser !== currentRow.id
   // The referral reward balance of the user: the real balance and the
   // displayed balance, as the plain wallet and the wallet screen see them.
   // Edited here to absolute values; the plain wallet is not affected.
@@ -143,22 +152,12 @@ export function UsersMutateDrawer({
     enabled: open && isUpdate,
     staleTime: 5 * 60 * 1000,
   })
-  const { data: blocklistModels } = useQuery({
-    queryKey: ['models-for-blocklist'],
-    queryFn: getAllModels,
-    enabled: open && isUpdate,
-    staleTime: 5 * 60 * 1000,
-  })
+  const { modelOptions, modelEmptyText } = useSiteModelOptions(open && isUpdate)
   const channelList = blocklistChannels?.data?.items ?? []
   const channelOptions = channelList.map((channel) => ({
     value: String(channel.id),
     label: `#${channel.id} · ${channel.name}`,
   }))
-  const modelBlocklistOptions = (blocklistModels?.data ?? [])
-    .map((model) => (typeof model === 'string' ? model : model?.id ?? ''))
-    .filter(Boolean)
-    .sort((a, b) => a.localeCompare(b))
-    .map((model) => ({ value: model, label: model }))
 
   // Permission catalog is owned by the backend; fetched once and reused.
   const { data: permissionCatalog = EMPTY_PERMISSION_CATALOG } = useQuery({
@@ -174,24 +173,31 @@ export function UsersMutateDrawer({
 
   // Load existing data when updating
   useEffect(() => {
-    if (open && isUpdate && currentRow) {
-      // For update, fetch fresh data
-      getUser(currentRow.id).then((result) => {
-        if (result.success && result.data) {
+    let cancelled = false
+    setLoadedUser(null)
+    if (open && userId !== undefined) {
+      setBlockedChannels([])
+      setBlockedModels([])
+      Promise.all([getUser(userId), getUserBlocklist(userId)])
+        .then(([result, list]) => {
+          if (cancelled) return
+          if (!result.success || !result.data || !list.success || !list.data) {
+            setLoadedUser('error')
+            return
+          }
           form.reset(transformUserToFormDefaults(result.data))
           setReferralReal(quotaUnitsToDollars(result.data.referral_quota ?? 0))
           setReferralDisplay(
             quotaUnitsToDollars(result.data.referral_display ?? 0)
           )
-        }
-      })
-      getUserBlocklist(currentRow.id).then((result) => {
-        if (result.success && result.data) {
-          setBlockedChannels(result.data.blocked_channels ?? [])
-          setBlockedModels(result.data.blocked_models ?? [])
-        }
-      })
-    } else if (open && !isUpdate) {
+          setBlockedChannels(list.data.blocked_channels ?? [])
+          setBlockedModels(list.data.blocked_models ?? [])
+          setLoadedUser(userId)
+        })
+        .catch(() => {
+          if (!cancelled) setLoadedUser('error')
+        })
+    } else if (open) {
       // For create, reset to defaults
       form.reset(USER_FORM_DEFAULT_VALUES)
       setBlockedChannels([])
@@ -199,7 +205,10 @@ export function UsersMutateDrawer({
       setReferralReal(0)
       setReferralDisplay(0)
     }
-  }, [open, isUpdate, currentRow, form])
+    return () => {
+      cancelled = true
+    }
+  }, [open, userId, form])
 
   const { meta: currencyMeta } = getCurrencyDisplay()
   const currencyLabel = getCurrencyLabel()
@@ -223,16 +232,18 @@ export function UsersMutateDrawer({
       if (result.success) {
         toast.success(t('Referral balance updated'))
         triggerRefresh()
-        getUser(currentRow.id).then((fresh) => {
-          if (fresh.success && fresh.data) {
-            setReferralReal(
-              quotaUnitsToDollars(fresh.data.referral_quota ?? 0)
-            )
-            setReferralDisplay(
-              quotaUnitsToDollars(fresh.data.referral_display ?? 0)
-            )
-          }
-        })
+        getUser(currentRow.id)
+          .then((fresh) => {
+            if (fresh.success && fresh.data) {
+              setReferralReal(
+                quotaUnitsToDollars(fresh.data.referral_quota ?? 0)
+              )
+              setReferralDisplay(
+                quotaUnitsToDollars(fresh.data.referral_display ?? 0)
+              )
+            }
+          })
+          .catch(handleServerError)
       } else {
         toast.error(result.message || t('Failed to update referral balance'))
       }
@@ -244,6 +255,7 @@ export function UsersMutateDrawer({
   }
 
   const onSubmit = async (data: UserFormValues) => {
+    if (waitingForUser) return
     if (!isUpdate) {
       const passwordLength = data.password?.length || 0
       if (passwordLength < 8 || passwordLength > 20) {
@@ -275,6 +287,7 @@ export function UsersMutateDrawer({
           toast.error(
             blocklist.message || t('Failed to save the blocklist of the user')
           )
+          return
         }
       }
 
@@ -294,7 +307,7 @@ export function UsersMutateDrawer({
               : t(ERROR_MESSAGES.CREATE_FAILED))
         )
       }
-    } catch (_error) {
+    } catch {
       toast.error(t(ERROR_MESSAGES.UNEXPECTED))
     } finally {
       setIsSubmitting(false)
@@ -373,9 +386,14 @@ export function UsersMutateDrawer({
                     const roleOptions = [
                       { value: '1', label: t('Common User') },
                       { value: '5', label: t('Reseller') },
-                      ...(isCallerRoot ? [{ value: '10', label: t('Admin') }] : []),
+                      ...(isCallerRoot
+                        ? [{ value: '10', label: t('Admin') }]
+                        : []),
                     ]
-                    if (field.value === 10 && !roleOptions.some((o) => o.value === '10')) {
+                    if (
+                      field.value === 10 &&
+                      !roleOptions.some((o) => o.value === '10')
+                    ) {
                       roleOptions.push({ value: '10', label: t('Admin') })
                     }
 
@@ -469,12 +487,10 @@ export function UsersMutateDrawer({
                       <FormItem>
                         <FormLabel>{t('Group')}</FormLabel>
                         <Select
-                          items={[
-                            ...groups.map((group) => ({
-                              value: group,
-                              label: group,
-                            })),
-                          ]}
+                          items={groups.map((group) => ({
+                            value: group,
+                            label: group,
+                          }))}
                           onValueChange={field.onChange}
                           value={field.value}
                         >
@@ -562,7 +578,9 @@ export function UsersMutateDrawer({
               {/* Referral reward balance (Update only) */}
               {isUpdate && (
                 <SideDrawerSection>
-                  <h3 className='text-sm font-medium'>{t('Referral Balance')}</h3>
+                  <h3 className='text-sm font-medium'>
+                    {t('Referral Balance')}
+                  </h3>
                   <p className='text-muted-foreground text-xs'>
                     {t(
                       'The referral reward balance of the user. It is spent before the plain wallet and it is shown in the wallet at the display amount. Editing writes absolute values; the plain wallet is not affected. Only what was earned through referrals is reserved this way; top-ups and coupons behave like always.'
@@ -570,26 +588,38 @@ export function UsersMutateDrawer({
                   </p>
                   <div className='grid gap-3 sm:grid-cols-2'>
                     <div className='space-y-1'>
-                      <Label className='text-xs'>{t('Real balance ({{currency}})', { currency: currencyLabel })}</Label>
+                      <Label className='text-xs'>
+                        {t('Real balance ({{currency}})', {
+                          currency: currencyLabel,
+                        })}
+                      </Label>
                       <Input
                         type='number'
                         min={0}
                         step='any'
                         value={referralReal}
-                        onChange={(event) => setReferralReal(Number(event.target.value) || 0)}
+                        onChange={(event) =>
+                          setReferralReal(Number(event.target.value) || 0)
+                        }
                       />
                       <p className='text-muted-foreground text-[11px]'>
                         {formatQuota(parseQuotaFromDollars(referralReal))}
                       </p>
                     </div>
                     <div className='space-y-1'>
-                      <Label className='text-xs'>{t('Display balance ({{currency}})', { currency: currencyLabel })}</Label>
+                      <Label className='text-xs'>
+                        {t('Display balance ({{currency}})', {
+                          currency: currencyLabel,
+                        })}
+                      </Label>
                       <Input
                         type='number'
                         min={0}
                         step='any'
                         value={referralDisplay}
-                        onChange={(event) => setReferralDisplay(Number(event.target.value) || 0)}
+                        onChange={(event) =>
+                          setReferralDisplay(Number(event.target.value) || 0)
+                        }
                       />
                       <p className='text-muted-foreground text-[11px]'>
                         {formatQuota(parseQuotaFromDollars(referralDisplay))}
@@ -601,10 +631,12 @@ export function UsersMutateDrawer({
                       type='button'
                       variant='outline'
                       size='sm'
-                      disabled={referralSaving}
+                      disabled={referralSaving || waitingForUser}
                       onClick={() => void saveReferralBalance()}
                     >
-                      {referralSaving && <Loader2 className='mr-1 h-4 w-4 animate-spin' />}
+                      {referralSaving && (
+                        <Loader2 className='mr-1 h-4 w-4 animate-spin' />
+                      )}
                       {t('Save referral balance')}
                     </Button>
                   </div>
@@ -614,6 +646,11 @@ export function UsersMutateDrawer({
               {isUpdate && (
                 <SideDrawerSection>
                   <h3 className='text-sm font-medium'>{t('Blocklist')}</h3>
+                  {loadedUser === 'error' && (
+                    <p role='alert' className='text-destructive'>
+                      {t('Failed to load')}
+                    </p>
+                  )}
                   <p className='text-muted-foreground text-xs'>
                     {t(
                       'Channels and models this user may not use. The relay never routes a request of the user through them, not even by the fallback chain, and the user cannot lift the block.'
@@ -623,12 +660,15 @@ export function UsersMutateDrawer({
                   <div className='space-y-1'>
                     <Label className='text-xs'>{t('Blocked channels')}</Label>
                     <MultiSelect
+                      disabled={waitingForUser}
                       emptyText={t('No channel matches the search')}
                       onChange={(values) =>
                         setBlockedChannels(
                           values
                             .map((value) => Number(value))
-                            .filter((value) => Number.isFinite(value) && value > 0)
+                            .filter(
+                              (value) => Number.isFinite(value) && value > 0
+                            )
                         )
                       }
                       options={channelOptions}
@@ -640,9 +680,11 @@ export function UsersMutateDrawer({
                   <div className='space-y-1'>
                     <Label className='text-xs'>{t('Blocked models')}</Label>
                     <MultiSelect
-                      emptyText={t('No model matches the search')}
+                      aria-label={t('Blocked models')}
+                      disabled={waitingForUser}
+                      emptyText={modelEmptyText}
                       onChange={setBlockedModels}
-                      options={modelBlocklistOptions}
+                      options={modelOptions}
                       placeholder={t('Search models...')}
                       selected={blockedModels}
                     />
@@ -777,7 +819,11 @@ export function UsersMutateDrawer({
             <SheetClose render={<Button variant='outline' />}>
               {t('Close')}
             </SheetClose>
-            <Button form='user-form' type='submit' disabled={isSubmitting}>
+            <Button
+              form='user-form'
+              type='submit'
+              disabled={isSubmitting || waitingForUser}
+            >
               {isSubmitting ? t('Saving...') : t('Save changes')}
             </Button>
           </SheetFooter>

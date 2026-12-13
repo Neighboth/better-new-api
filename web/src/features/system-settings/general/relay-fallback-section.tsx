@@ -1,5 +1,4 @@
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useQuery } from '@tanstack/react-query'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import * as z from 'zod'
@@ -13,10 +12,9 @@ import {
   FormItem,
   FormLabel,
 } from '@/components/ui/form'
-import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
-import { getSiteModels } from '@/features/channels/api'
+import { useSiteModelOptions } from '@/features/channels/hooks/use-site-model-options'
 
 import {
   SettingsForm,
@@ -51,19 +49,7 @@ export function RelayFallbackSection({
 }: RelayFallbackSectionProps) {
   const { t } = useTranslation()
   const updateOption = useUpdateOption()
-  const models = useQuery({
-    queryKey: ['site-models', 'relay-fallback'],
-    queryFn: getSiteModels,
-    staleTime: 60_000,
-  })
-  const modelOptions = (models.data?.data ?? []).map((model) => {
-    const displayName =
-      typeof model.display_name === 'string' ? model.display_name.trim() : ''
-    return { value: model.id, label: displayName || model.id }
-  })
-  let modelEmptyText = t('No matching items')
-  if (models.isPending) modelEmptyText = t('Loading...')
-  if (models.isError) modelEmptyText = t('Failed to load models')
+  const { modelOptions, modelEmptyText } = useSiteModelOptions()
 
   const form = useForm({
     resolver: zodResolver(fallbackSchema),
@@ -254,9 +240,14 @@ export function RelayFallbackSection({
               <FormItem>
                 <FormLabel>{t('General Fallback Models (Legacy)')}</FormLabel>
                 <FormControl>
-                  <Input
-                    {...field}
-                    placeholder='gpt-4o-mini, gemini-2.0-flash'
+                  <MultiSelect
+                    aria-label={t('General Fallback Models (Legacy)')}
+                    allowCreate
+                    emptyText={modelEmptyText}
+                    options={modelOptions}
+                    selected={parseSettingList(field.value)}
+                    onChange={(values) => field.onChange(values.join(','))}
+                    placeholder={t('Select items...')}
                   />
                 </FormControl>
                 <FormDescription>

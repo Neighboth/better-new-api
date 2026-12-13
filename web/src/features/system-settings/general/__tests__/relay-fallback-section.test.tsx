@@ -14,7 +14,7 @@ vi.mock('@/lib/api', () => ({ api: { get: vi.fn(), put: vi.fn() } }))
 
 const clients: QueryClient[] = []
 
-function renderFallback(chatModels = '') {
+function renderFallback(chatModels = '', legacyModels = '') {
   const client = new QueryClient({
     defaultOptions: {
       queries: { retry: false },
@@ -30,7 +30,7 @@ function renderFallback(chatModels = '') {
         <RelayFallbackSection
           defaultValues={{
             enable_fallback: true,
-            fallback_models: '',
+            fallback_models: legacyModels,
             fallback_chat_models: chatModels,
             fallback_image_models: '',
             fallback_tts_models: '',
@@ -63,6 +63,28 @@ afterEach(() => {
 })
 
 describe('Relay fallback model selectors', () => {
+  it('searches the legacy fallback by label and retains its original IDs in order on save', async () => {
+    mockModels()
+    renderFallback('', 'retired,site-beta')
+    const user = userEvent.setup()
+    const input = screen.getByRole('combobox', {
+      name: 'General Fallback Models (Legacy)',
+    })
+    expect(screen.getByText('retired')).toBeVisible()
+    await user.type(input, 'Alpha')
+    await user.click(await screen.findByRole('option', { name: 'Alpha Model' }))
+    const chips = input.closest('[data-slot="combobox-chips"]')
+    expect(chips).toHaveTextContent('retiredsite-betaAlpha Model')
+    await user.keyboard('{Escape}')
+    expect(chips).toHaveTextContent('retiredsite-betaAlpha Model')
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await waitFor(() =>
+      expect(api.put).toHaveBeenCalledWith('/api/option/', {
+        key: 'relay_fallback_setting.fallback_models',
+        value: 'retired,site-beta,site-alpha',
+      })
+    )
+  })
   it('shows site display names and saves selected model IDs in priority order', async () => {
     mockModels()
     renderFallback('site-beta')

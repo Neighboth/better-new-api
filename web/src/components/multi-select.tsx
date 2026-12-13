@@ -257,7 +257,11 @@ export function MultiSelect(props: MultiSelectProps) {
       items={items}
       itemToStringLabel={(value) => labelMap.get(value) ?? value}
       value={props.selected}
-      onValueChange={handleValueChange}
+      onValueChange={(next, details) => {
+        // A filtered selection can close the list before Escape is pressed.
+        // Dismiss the search without letting Base UI clear all saved chips.
+        if (details.reason !== 'escape-key') handleValueChange(next)
+      }}
       inputValue={inputValue}
       onInputValueChange={handleInputValueChange}
       open={open}

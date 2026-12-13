@@ -42,7 +42,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
-import { getAllModels } from '@/features/channels/api'
+import { useSiteModelOptions } from '@/features/channels/hooks/use-site-model-options'
 import { api } from '@/lib/api'
 
 import { SettingsSection } from '../components/settings-section'
@@ -352,33 +352,22 @@ export function VideoWatermarkDesigner({
     }
   }, [cfg.logo_url, localLogoDataUrl])
 
-  const modelsQuery = useQuery({
-    queryKey: ['all-models-watermark-exempt'],
-    queryFn: getAllModels,
-    staleTime: 60_000,
-  })
+  const { modelOptions, modelEmptyText } = useSiteModelOptions()
   const groupsQuery = useQuery({
     queryKey: ['admin-group-list'],
     queryFn: async () => {
       const res = await api.get<{ success: boolean; data?: string[] }>(
         '/api/group/'
       )
+      if (!res.data.success) throw new Error(t('Failed to load'))
       return Array.isArray(res.data?.data) ? res.data.data : []
     },
     staleTime: 60_000,
   })
 
-  const modelOptions = useMemo(() => {
-    const rawItems = modelsQuery.data?.data ?? []
-    const set = new Set<string>()
-    for (const item of rawItems) {
-      if (item && typeof item.id === 'string' && item.id.trim()) {
-        set.add(item.id.trim())
-      }
-    }
-    cfg.exempt_models.forEach((m) => set.add(m))
-    return [...set].sort().map((m) => ({ value: m, label: m }))
-  }, [modelsQuery.data, cfg.exempt_models])
+  let groupEmptyText = t('No matching items')
+  if (groupsQuery.isPending) groupEmptyText = t('Loading...')
+  if (groupsQuery.isError) groupEmptyText = t('Failed to load')
 
   const groupOptions = useMemo(() => {
     const raw = groupsQuery.data ?? []
@@ -1277,34 +1266,52 @@ export function VideoWatermarkDesigner({
                 </div>
                 <div className='grid gap-4 sm:grid-cols-1'>
                   <div className='space-y-1.5'>
-                    <Label>{t('Watermark-Free Models')}</Label>
+                    <Label htmlFor='watermark-exempt-models'>
+                      {t('Watermark-Free Models')}
+                    </Label>
                     <MultiSelect
+                      id='watermark-exempt-models'
+                      aria-label={t('Watermark-Free Models')}
+                      aria-describedby='watermark-exempt-models-help'
+                      className='min-h-10 py-1.5'
+                      emptyText={modelEmptyText}
                       options={modelOptions}
                       selected={cfg.exempt_models}
                       onChange={(exempt_models) => update({ exempt_models })}
                       placeholder={t(
                         'Select models exempt from watermarking...'
                       )}
-                      allowCreate
                     />
-                    <p className='text-muted-foreground text-xs'>
+                    <p
+                      id='watermark-exempt-models-help'
+                      className='text-muted-foreground text-xs'
+                    >
                       {t(
                         'Videos generated with these models will not include a watermark.'
                       )}
                     </p>
                   </div>
                   <div className='space-y-1.5'>
-                    <Label>{t('Watermark-Free User Groups')}</Label>
+                    <Label htmlFor='watermark-exempt-groups'>
+                      {t('Watermark-Free User Groups')}
+                    </Label>
                     <MultiSelect
+                      id='watermark-exempt-groups'
+                      aria-label={t('Watermark-Free User Groups')}
+                      aria-describedby='watermark-exempt-groups-help'
+                      className='min-h-10 py-1.5'
+                      emptyText={groupEmptyText}
                       options={groupOptions}
                       selected={cfg.exempt_groups}
                       onChange={(exempt_groups) => update({ exempt_groups })}
                       placeholder={t(
                         'Select user groups exempt from watermarking...'
                       )}
-                      allowCreate
                     />
-                    <p className='text-muted-foreground text-xs'>
+                    <p
+                      id='watermark-exempt-groups-help'
+                      className='text-muted-foreground text-xs'
+                    >
                       {t(
                         'Users in these groups will receive clean videos without any watermark.'
                       )}
@@ -1316,9 +1323,20 @@ export function VideoWatermarkDesigner({
                     </Label>
                     <SettingsUserSelect
                       id='watermark-exempt-users'
+                      aria-label={t('Watermark-Free Users')}
+                      aria-describedby='watermark-exempt-users-help'
+                      className='min-h-10 py-1.5'
                       selected={cfg.exempt_users}
                       onChange={(exempt_users) => update({ exempt_users })}
                     />
+                    <p
+                      id='watermark-exempt-users-help'
+                      className='text-muted-foreground text-xs'
+                    >
+                      {t(
+                        'These users will receive videos without a watermark.'
+                      )}
+                    </p>
                   </div>
                 </div>
               </div>

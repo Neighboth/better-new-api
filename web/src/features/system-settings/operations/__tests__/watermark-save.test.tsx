@@ -7,6 +7,7 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { api } from '@/lib/api'
@@ -41,7 +42,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-function renderDesigner() {
+function renderDesigner(config = '{"text":"Site label"}') {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
@@ -51,7 +52,7 @@ function renderDesigner() {
       <SettingsPageProvider actionsContainer={null}>
         <VideoWatermarkDesigner
           defaultEnabled
-          defaultConfigRaw='{"text":"Site label"}'
+          defaultConfigRaw={config}
           onRegisterSave={(callback) => {
             save = callback
           }}
@@ -67,6 +68,65 @@ function renderDesigner() {
     client,
   }
 }
+
+it('uses compact, described exemption controls and saves only site IDs alongside retired selections', async () => {
+  const user = userEvent.setup()
+  vi.mocked(api.get).mockImplementation(async (url, config) => ({
+    data: {
+      success: true,
+      data:
+        url === '/api/channel/models' && config?.params?.scope === 'site'
+          ? [
+              { id: 'site-video', display_name: ' Studio Video ' },
+              { id: 'unnamed', display_name: '  ' },
+            ]
+          : [],
+    },
+  }))
+  vi.spyOn(api, 'post').mockResolvedValue({
+    data: {
+      success: true,
+      data: { text_file: 'stamp_text_0123456789abcdef0123456789abcdef.png' },
+    },
+  })
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  const view = renderDesigner(
+    '{"text":"Site label","exempt_models":["retired"]}'
+  )
+  await user.click(screen.getByRole('button', { name: 'Watermark Exemptions' }))
+  for (const name of [
+    'Watermark-Free Models',
+    'Watermark-Free User Groups',
+    'Watermark-Free Users',
+  ]) {
+    const input = screen.getByRole('combobox', { name })
+    expect(input).toHaveAccessibleDescription()
+    expect(input.closest('[data-slot="combobox-chips"]')).toHaveClass(
+      'min-h-10',
+      'flex-wrap',
+      'w-full'
+    )
+  }
+  expect(screen.getByText('retired')).toBeVisible()
+  await user.click(
+    screen.getByRole('combobox', { name: 'Watermark-Free Models' })
+  )
+  expect(await screen.findByRole('option', { name: 'unnamed' })).toBeVisible()
+  await user.click(await screen.findByRole('option', { name: 'Studio Video' }))
+  await user.keyboard('{Escape}')
+  await act(async () => {
+    await view.save()
+  })
+  expect(put).toHaveBeenCalledOnce()
+  const payload = put.mock.calls[0][1] as { options: Record<string, string> }
+  expect(
+    JSON.parse(payload.options['video_storage_setting.watermark_config'])
+      .exempt_models
+  ).toEqual(['retired', 'site-video'])
+  view.client.clear()
+})
 
 it('a rejected render never commits new settings or reports a successful save', async () => {
   const post = vi.spyOn(api, 'post').mockResolvedValue({

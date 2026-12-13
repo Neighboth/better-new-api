@@ -28,7 +28,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
-import { getAllModels } from '@/features/channels/api'
+import { useSiteModelOptions } from '@/features/channels/hooks/use-site-model-options'
 import { api } from '@/lib/api'
 
 import {
@@ -111,7 +111,9 @@ export function AutoModelSettingsSection({
   const updateOptions = useUpdateOptionsBulk()
 
   const [enabled, setEnabled] = useState(defaultValues.enabled ?? false)
-  const [routingModel, setRoutingModel] = useState(defaultValues.routingModel ?? '')
+  const [routingModel, setRoutingModel] = useState(
+    defaultValues.routingModel ?? ''
+  )
   const [rankings, setRankings] = useState<Rankings>(
     defaultValues.rankings ?? {}
   )
@@ -119,7 +121,9 @@ export function AutoModelSettingsSection({
   const [promptTouched, setPromptTouched] = useState(
     Boolean(defaultValues.systemPrompt)
   )
-  const [budget, setBudget] = useState(String(defaultValues.defaultBudgetTokens ?? 0))
+  const [budget, setBudget] = useState(
+    String(defaultValues.defaultBudgetTokens ?? 0)
+  )
 
   // The default prompt and the dimensions live on the server: the card shows
   // the default when the administrator never edited the prompt, and the reset
@@ -135,20 +139,11 @@ export function AutoModelSettingsSection({
     staleTime: 10 * 60_000,
   })
 
-  const { data: modelsData } = useQuery({
-    queryKey: ['all-models-for-auto'],
-    queryFn: getAllModels,
-    staleTime: 5 * 60_000,
-  })
-
-  const modelOptions = useMemo(() => {
-    const raw = modelsData?.data ?? []
-    return raw
-      .map((entry) => (typeof entry === 'string' ? entry : (entry?.id ?? '')))
-      .filter((name) => name && name !== 'auto')
-      .sort((a, b) => a.localeCompare(b))
-      .map((name) => ({ value: name, label: name }))
-  }, [modelsData])
+  const { modelOptions: siteModels, modelEmptyText } = useSiteModelOptions()
+  const modelOptions = useMemo(
+    () => siteModels.filter((model) => model.value !== 'auto'),
+    [siteModels]
+  )
 
   const dimensions = meta?.dimensions ?? Object.keys(DIMENSION_LABELS)
   const defaultPrompt = meta?.default_prompt ?? ''
@@ -167,8 +162,7 @@ export function AutoModelSettingsSection({
       const list = (rankings[dimension] ?? []).filter(Boolean)
       if (list.length > 0) cleanRankings[dimension] = list
     }
-    const effectivePrompt =
-      prompt.trim() === defaultPrompt.trim() ? '' : prompt
+    const effectivePrompt = prompt.trim() === defaultPrompt.trim() ? '' : prompt
 
     try {
       await updateOptions.mutateAsync({
@@ -230,8 +224,9 @@ export function AutoModelSettingsSection({
                   )}
                 </SettingsDescription>
                 <MultiSelect
-                  emptyText={t('No model matches the search')}
-                  onChange={(values) => setRoutingModel(values[values.length - 1] ?? '')}
+                  aria-label={t('Routing model')}
+                  emptyText={modelEmptyText}
+                  onChange={(values) => setRoutingModel(values.at(-1) ?? '')}
                   options={modelOptions}
                   placeholder={t('Search models...')}
                   selected={routingModel ? [routingModel] : []}
@@ -277,7 +272,8 @@ export function AutoModelSettingsSection({
                       {t(DIMENSION_LABELS[dimension] ?? dimension)}
                     </Label>
                     <MultiSelect
-                      emptyText={t('No model matches the search')}
+                      aria-label={t(DIMENSION_LABELS[dimension] ?? dimension)}
+                      emptyText={modelEmptyText}
                       onChange={(values) =>
                         setRankings((current) => ({
                           ...current,
@@ -303,7 +299,12 @@ export function AutoModelSettingsSection({
                     )}
                   </SettingsDescription>
                 </div>
-                <Button onClick={resetPrompt} size='sm' type='button' variant='outline'>
+                <Button
+                  onClick={resetPrompt}
+                  size='sm'
+                  type='button'
+                  variant='outline'
+                >
                   <RotateCcw className='mr-1 size-3.5' />
                   {t('Reset to the default prompt')}
                 </Button>
