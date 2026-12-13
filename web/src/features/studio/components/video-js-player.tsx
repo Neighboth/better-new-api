@@ -32,7 +32,10 @@ import { toast } from 'sonner'
 
 import { cn } from '@/lib/utils'
 
-import { getVideoFrameAspectRatio } from '../lib/video-layout-utils'
+import {
+  fitVideoFrame,
+  getVideoFrameAspectRatio,
+} from '../lib/video-layout-utils'
 import {
   VideoContextMenu,
   type QualityItem,
@@ -119,6 +122,7 @@ export function VideoJsPlayer({
   const { t } = useTranslation()
   const containerRef = useRef<HTMLDivElement>(null)
   const videoRef = useRef<HTMLVideoElement>(null)
+  const [availableSize, setAvailableSize] = useState({ width: 0, height: 0 })
 
   // Player state
   const [currentSrc, setCurrentSrc] = useState(src)
@@ -143,6 +147,26 @@ export function VideoJsPlayer({
     undefined
   )
   const [nativeFps, setNativeFps] = useState<number | undefined>(undefined)
+
+  useEffect(() => {
+    const container = containerRef.current
+    if (!container) return
+    const initial = container.getBoundingClientRect()
+    setAvailableSize({ width: initial.width, height: initial.height })
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries.find((entry) => entry.target === container)
+      if (!entry) return
+      const { width, height } = entry.contentRect
+      setAvailableSize((previous) =>
+        previous.width === width && previous.height === height
+          ? previous
+          : { width, height }
+      )
+    })
+    observer.observe(container)
+    return () => observer.disconnect()
+  }, [nativeWidth, nativeHeight])
+
   const [selectedQuality, setSelectedQuality] = useState<number | null>(null)
   const [selectedFps, setSelectedFps] = useState<number | null>(null)
   const qualityRef = useRef<number | null>(null)
@@ -175,8 +199,12 @@ export function VideoJsPlayer({
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (!isMounted || !data) return
-        if (data.width) setNativeWidth(data.width)
-        if (data.height) setNativeHeight(data.height)
+        if (Number.isFinite(data.width) && data.width > 0) {
+          setNativeWidth(data.width)
+        }
+        if (Number.isFinite(data.height) && data.height > 0) {
+          setNativeHeight(data.height)
+        }
         if (data.fps) setNativeFps(Math.round(data.fps))
       })
       .catch(() => {})
@@ -526,20 +554,35 @@ export function VideoJsPlayer({
     onError?.()
   }
 
+  const fittedFrame = fitVideoFrame(
+    availableSize.width,
+    availableSize.height,
+    nativeWidth,
+    nativeHeight
+  )
+  const mediaAspect =
+    nativeWidth && nativeHeight ? nativeWidth / nativeHeight : 16 / 9
+
   return (
     <div
       ref={containerRef}
       className={cn(
-        'relative w-full min-h-0 select-none overflow-hidden rounded-inherit group/studio-player',
+        'studio-video-frame relative mx-auto flex w-full min-h-0 min-w-0 items-center justify-center select-none overflow-hidden rounded-inherit group/studio-player',
         className
       )}
       style={{
         aspectRatio: getVideoFrameAspectRatio(nativeWidth, nativeHeight),
+        maxWidth: isFullscreen
+          ? '100%'
+          : `min(100%, calc(70dvh * ${mediaAspect}))`,
       }}
       onContextMenu={handleContextMenu}
     >
       <VideoPlayer>
         <VideoSkin
+          style={
+            fittedFrame.width > 0 && !isFullscreen ? fittedFrame : undefined
+          }
           className={cn(
             'studio-video-skin',
             isEnded && !isLooping && 'has-replay-overlay'
@@ -547,6 +590,7 @@ export function VideoJsPlayer({
         >
           <Video
             ref={videoRef}
+            className='h-full w-full object-contain'
             src={currentSrc}
             autoPlay={autoPlay}
             loop={isLooping}

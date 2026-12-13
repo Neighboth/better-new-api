@@ -30,7 +30,7 @@
 | R04 | VERIFIED_LOCAL | Ekran görüntüsündeki düşünce → araç → düşünce, arada görünür yanıt metni yoksa TEK açılır düşünce bloğu; araç kartları gerçek yerinde içeride; canlı ve kayıt yeniden açma aynı. |
 | R05 | OPEN | Filigran upload `permission denied`: image/volume kullanıcısı, dizin izinleri ve gerçek yazma sınırını araştır; güvenli deployment onarımı ve yol sızdırmayan hata; 0777/host-root workaround yok. |
 | R06 | OPEN | Filigran kaldırma/değiştirmede yüklenmiş logo ve rendered damgalar sunucudan kalksın; başarısız save'de kullanılan dosyayı silme; paylaşılan/ilgisiz dosya korunsun. |
-| R07 | OPEN | Bütün video bağlamlarında portre/yatay/aşırı oran, küçük alan ve viewport'a bütünüyle sığsın; önce player oranını değiştir, gerekirse contain/letterbox, asla crop; fullscreen/kaynak değişimi dahil. |
+| R07 | IN_PROGRESS | Bütün video bağlamlarında portre/yatay/aşırı oran, küçük alan ve viewport'a bütünüyle sığsın; önce player oranını değiştir, gerekirse contain/letterbox, asla crop; fullscreen/kaynak değişimi dahil. |
 | R08 | OPEN | Studio ayarlarında görüntü/video modeline göre prompt karakter limiti görünür/düzenlenebilir; composer, request validator ve optimizer aynı limite uysun. |
 | R09 | OPEN | Görüntü modelinde oran seçenekleri ve oran koşulları olsun; görüntü kuralında video süresi alanı olmasın. |
 | R10 | OPEN | Desteklenen referans türleri, tür başına üst sınır, ortak havuz ve bir türün diğer tür bütçesini tükettiği koşullu/kombine kotalar; UI/backend/optimizer aynı motor. |
@@ -110,10 +110,31 @@
   değişmeyen dosyalarda çok sayıda mevcut error nedeniyle genel lint FAIL.
   Bu genel başarısızlık gizlenmedi ve ilgisiz dosyalara otomatik fix uygulanmadı.
 
+### Dilim 2 — R07 ortak oynatıcı (kısmi)
+
+- Dilim 1 `9b7ecd8` ile commit/push edildi; uzak `main` ref'i
+  `9b7ecd88c2e7861094ac867a5e20d8b370bac2d3` olarak doğrulandı.
+- Önce yeni oran/gerçek player testi FAIL; oran hesaplama, ResizeObserver,
+  ölçüm güncelleme, explicit contain ve fullscreen ölçü serbest bırakma eklendi.
+- Gerçek Chromium fixture'ında 720×1280 medya: 476.8×266.8 alanda skin
+  150.075×266.8; 136.8×96.8 alanda 54.45×96.8; serbest yükseklikte
+  275.625×490. Her üçünde video `object-fit: contain`, kırpma yok.
+- Küçük alanda kütüphanenin intrinsic boyutu kökü büyütmesin diye skin absolute;
+  boyut değişiminde ilk ölçüm de yenileniyor. Fixture dosyaları yalnız temp altında.
+- `bun run test ...video-layout.test.ts ...video-player-layout.test.tsx
+  ...live-support-widget.test.tsx ...render-items.test.ts ...reasoning-flow.test.tsx
+  ...download-action.test.tsx --maxWorkers=1`: 6 dosya / 38 test PASS.
+- `bun run typecheck`, `bun run build`, değişen dosyalarda oxfmt check PASS;
+  oxlint sıfır error, önceden var olan 2 prefer-const warning.
+- Fullscreen giriş/çıkış ve source reset gerçek component ile jsdom'da PASS.
+  Browser penceresi görünür olmadığından screenshot/gerçek fullscreen testi
+  yapılamadı. Diğer ham video/reference preview çağıranları da henüz denetlenmedi;
+  R07 bu nedenle tamamlandı sayılmadı.
+
 ## Devam kaydı
 
-- Aktif sonraki iş: R07 — video kökünün oranı değişse de VideoSkin/video
-  yüksekliği ve contain kontratı tanımlı değil. Gerçek kütüphane CSS'ini incele,
-  portre/küçük alan testini üret; ardından R05/R06 ve R19/R20.
+- Sonraki iş R19/R20 gerçek onay → generation yolu; ardından R05/R06.
 - R01/R02 araştırması yalnız başladı; güvenlik tamamlanmış sayılmadı.
-- Bu dilim için commit/push sıradaki işlem; önceki HEAD `ee74f9d`.
+- R07 kalan: görünür tarayıcı fullscreen/resizing ve ham video bağlamları.
+- Eski 30 maddelik listedeki 12/27/30 engelleri yeni kimliklerle R16/R44/R48:
+  Linux izolasyonu veya sanitize production request/stack kanıtı olmadan kapatma.
