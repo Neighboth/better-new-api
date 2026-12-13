@@ -60,7 +60,7 @@
 | R34 | VERIFIED_LOCAL | Custom nav sidebar ve ayar önizlemesi aynı lazy icon wrapper'ını kullanır; paket yüklenene/isim geçersiz olana kadar Link2 fallback'i ilk boyamada görünür. |
 | R35 | VERIFIED_LOCAL | Destek/admin ve reklam seçicileri, dokunarak closed PUT ve ayrı SQLite okuması, portal/z-index/odak ve kart tıklaması Dilim 27. Fiziksel telefon denenmedi. |
 | R36 | VERIFIED_LOCAL | Yalnız misafir IP/gün, hesap/gün ve ortak IP beklemesi; genel throttle ve aktif kayıt sınırı yok. Tek süreçte doğrulandı. |
-| R37 | OPEN | Moderasyon beklerken gerçek stream aksın; olumsuz sonuçta upstream iptal ve yeni byte engeli; nonstream gate korunsun; gönderilmiş byte geri alınamaz. |
+| R37 | VERIFIED_LOCAL | Relay üzerinden ilk SSE parçası karardan önce okundu; ret sağlayıcı isteğini iptal etti, bekleyen parça ve son işaret çıkmadı. Nonstream kapısı ayrıca sınandı. |
 | R38 | OPEN | Grup başına model-selector/regex ile çoklu request kotası (farklı zaman pencereleri); ücretsiz örneği herhangi model kuralı olarak ayarlanabilsin; doğru Retry-After/açıklama. |
 | R39 | OPEN | Aynı kuralda isteğe bağlı input/output/toplam token kotaları ve VEYA eşikleri; doğru reserve/settle/refund/concurrency; model detayında providers altında efektif kotalar. |
 | R40 | OPEN | Normal modeller için sistem ayarında selector/regex tabanlı koşullar (Discord üyeliği vb.); API/Playground açıklayıcı hata ve modal; Studio API'de de atlanamasın. |
@@ -706,6 +706,17 @@
   controller UTC gününü ve iki tür için ortak IP beklemesini denetliyor.
 - `go test ./controller -run 'Test(GuestTicket|TicketCreateCooldown|AuthenticatedTicket)' -count=2 -cpu=1 -timeout=30s` önce panic: kapalı asistanın goroutine'i fixture kapandıktan sonra ayarı okuyup DB'ye gitti. Dört çağrı noktasında karar artık çağrı anında; açık iş ayarın kopyasını kullanıyor.
 - `go test ./controller ./service ./middleware -run 'Test(GuestTicket|TicketCreateCooldown|AuthenticatedTicket|GlobalAPIRateLimiterDefersTicket|LiveSupport|AdminUpdateTicket)' -count=2 -cpu=1 -timeout=60s` üç paket PASS; `bun run test ticket-settings-section.test.tsx --maxWorkers=1` 1 PASS. SQLite/miniredis. Önceki karma koşumda geçici loopback port hatası ve R38'de ayrı sabit kullanıcı fixture sorunu görüldü. Çoklu süreç atomikliği kanıtlanmadı.
+
+### Dilim 29 — R37 eşzamanlı moderasyon
+
+- R36 `e7f91f3b48f20dcfbc8223af5a3d337548160c3d` uzak main ile eşit.
+- Yeni testin ilk halinde başlangıçta verilen StreamingTimeout eksik olduğu için
+  NewTicker panic ve istemci timeout oldu. Fixture 30 saniyeyi ve eksik tabloları
+  hazırlayınca mevcut uygulama geçti; üretim kodu değişmedi. İki HTTP sunucusu,
+  SQLite, Distribute → Playground → Relay ve alt sınıflandırıcı çağrısı kullanıldı.
+  İstemci ilk parçayı okuyana kadar karar verilmedi. Ret sonrasında sağlayıcı
+  iptali gözlendi; bekleyen ikinci parça, DONE ve gövdeye ek JSON hata yoktu.
+- `go test ./controller -run 'TestStreamingModeration|TestModerationGate|TestParseModeration' -count=2 -timeout=35s` PASS. Gönderilen ilk parça geri alınamaz. Tüm sınıflandırıcıların hata vermesinde mevcut izin politikası geçerli. Ücretli sağlayıcı ve diğer protokoller sınanmadı.
 
 ## Devam kaydı
 
