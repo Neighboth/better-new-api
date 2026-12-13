@@ -1,10 +1,13 @@
 package controller
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
@@ -16,6 +19,133 @@ import (
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
+
+func TestStatusReleasesExhaustedPoolWaiters(t *testing.T) {
+	for _, endpoint := range []struct {
+		path   string
+		serve  gin.HandlerFunc
+		status int
+	}{
+		{"/api/status", GetStatus, http.StatusOK},
+		{"/api/status/test", TestStatus, http.StatusServiceUnavailable},
+	} {
+		t.Run(endpoint.path, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+				require.NoError(t, err)
+				pool, err := db.DB()
+				require.NoError(t, err)
+				defer pool.Close()
+				pool.SetMaxOpenConns(1)
+				require.NoError(t, db.AutoMigrate(&model.SubscriptionPlan{}, &model.ByogSetting{}))
+				require.NoError(t, db.Create(&model.ByogSetting{Id: 1, Enabled: true}).Error)
+				old := model.DB
+				model.DB = db
+				defer func() { model.DB = old }()
+				general := operation_setting.GetGeneralSetting()
+				currencies := general.DisplayCurrencies
+				general.DisplayCurrencies = nil
+				defer func() { general.DisplayCurrencies = currencies }()
+				conn, err := pool.Conn(t.Context())
+				require.NoError(t, err)
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				r := gin.New()
+				r.GET(endpoint.path, endpoint.serve)
+				w := httptest.NewRecorder()
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					r.ServeHTTP(w, httptest.NewRequestWithContext(ctx, http.MethodGet, endpoint.path, nil))
+				}()
+				synctest.Wait()
+				assert.Equal(t, int64(1), pool.Stats().WaitCount)
+				cancel()
+				synctest.Wait()
+				select {
+				case <-done:
+				default:
+					t.Error("disconnected status request still waits for a pooled connection")
+				}
+				require.NoError(t, conn.Close())
+				<-done
+				assert.Equal(t, endpoint.status, w.Code)
+				if endpoint.path == "/api/status" {
+					assert.Contains(t, w.Body.String(), `"byog_enabled":false`)
+				}
+			})
+		})
+	}
+}
+
+func TestStatusBoundsDatabaseAndRateRequests(t *testing.T) {
+	setupConsoleContent(t, common.DatabaseTypeSQLite)
+	general := operation_setting.GetGeneralSetting()
+	general.DisplayCurrencies = []operation_setting.DisplayCurrencyOption{{Code: "EUR", AutoRate: true, ExchangeRate: 0.9}}
+	oldTransport := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = oldTransport })
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var requests, queries int
+	http.DefaultTransport = statusProbeTransport(func(r *http.Request) (*http.Response, error) {
+		requests++
+		cancel()
+		assert.ErrorIs(t, r.Context().Err(), context.Canceled)
+		return nil, context.Canceled
+	})
+	require.NoError(t, model.DB.Callback().Query().Before("gorm:query").Register("test:status_deadlines", func(db *gorm.DB) {
+		queries++
+		deadline, ok := db.Statement.Context.Deadline()
+		assert.True(t, ok && time.Until(deadline) <= 2*time.Second, "unbounded database query")
+		assert.ErrorIs(t, db.Statement.Context.Err(), context.Canceled)
+	}))
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/status", nil)
+	GetStatus(c)
+	assert.Equal(t, 1, requests, "cancellation must stop provider fallback")
+	assert.Positive(t, queries)
+	assert.Contains(t, w.Body.String(), `"exchange_rate":0.9`)
+}
+
+func TestStatusAfterRateTimeoutUsesIndependentDatabaseBudget(t *testing.T) {
+	for _, kind := range []common.DatabaseType{common.DatabaseTypeSQLite, common.DatabaseTypeMySQL, common.DatabaseTypePostgreSQL} {
+		t.Run(string(kind), func(t *testing.T) {
+			setupConsoleContent(t, kind)
+			require.NoError(t, model.DB.Create(&model.SubscriptionPlan{Title: "Enabled", Enabled: true}).Error)
+			general := operation_setting.GetGeneralSetting()
+			general.DisplayCurrencies = []operation_setting.DisplayCurrencyOption{{Code: "EUR", AutoRate: true, ExchangeRate: 0.9}}
+			original := http.DefaultTransport
+			t.Cleanup(func() { http.DefaultTransport = original })
+			var calls int
+			http.DefaultTransport = statusProbeTransport(func(r *http.Request) (*http.Response, error) {
+				calls++
+				deadline, ok := r.Context().Deadline()
+				assert.True(t, ok && time.Until(deadline) <= 2*time.Second)
+				// Simulate a provider timeout without touching the database or network.
+				return nil, context.DeadlineExceeded
+			})
+			w := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(w)
+			c.Request = httptest.NewRequest(http.MethodGet, "/api/status", nil)
+			GetStatus(c)
+			assert.Positive(t, calls)
+			require.Equal(t, http.StatusOK, w.Code)
+			var response struct {
+				Data struct {
+					Subscriptions bool                                      `json:"subscriptions_enabled"`
+					Byog          bool                                      `json:"byog_enabled"`
+					Currencies    []operation_setting.DisplayCurrencyOption `json:"display_currencies"`
+				} `json:"data"`
+			}
+			require.NoError(t, common.Unmarshal(w.Body.Bytes(), &response))
+			assert.True(t, response.Data.Subscriptions)
+			assert.True(t, response.Data.Byog)
+			require.Len(t, response.Data.Currencies, 1)
+			assert.Equal(t, 0.9, response.Data.Currencies[0].ExchangeRate)
+		})
+	}
+}
 
 type statusProbeTransport func(*http.Request) (*http.Response, error)
 

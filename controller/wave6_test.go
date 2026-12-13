@@ -114,7 +114,7 @@ func TestWave6PublicSubscriptionPlansAndStatusFlag(t *testing.T) {
 	db := setupWave6TestDB(t)
 	gin.SetMode(gin.TestMode)
 
-	assert.False(t, hasEnabledSubscriptionPlans())
+	assert.False(t, hasEnabledSubscriptionPlans(t.Context()))
 
 	disabledPlan := &model.SubscriptionPlan{
 		Title:        "Disabled Tier",
@@ -126,7 +126,7 @@ func TestWave6PublicSubscriptionPlansAndStatusFlag(t *testing.T) {
 	}
 	require.NoError(t, db.Create(disabledPlan).Error)
 	require.NoError(t, db.Model(disabledPlan).Update("enabled", false).Error)
-	assert.False(t, hasEnabledSubscriptionPlans())
+	assert.False(t, hasEnabledSubscriptionPlans(t.Context()))
 
 	require.NoError(t, db.Create(&model.SubscriptionPlan{
 		Title:        "Pro Plan",
@@ -137,7 +137,7 @@ func TestWave6PublicSubscriptionPlansAndStatusFlag(t *testing.T) {
 		Enabled:      true,
 		DurationUnit: "month",
 	}).Error)
-	assert.True(t, hasEnabledSubscriptionPlans())
+	assert.True(t, hasEnabledSubscriptionPlans(t.Context()))
 
 	prevCfg := console_setting.GetConsoleSetting().PricingPageConfig
 	console_setting.GetConsoleSetting().PricingPageConfig = `{"headline":"Simple Pricing"}`

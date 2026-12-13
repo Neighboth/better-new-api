@@ -1,8 +1,9 @@
 package model
 
 import (
+	"context"
+	"database/sql"
 	"fmt"
-	"log"
 	"net/url"
 	"os"
 	"strings"
@@ -930,32 +931,48 @@ func checkMySQLChineseSupport(db *gorm.DB) error {
 	return nil
 }
 
-var (
-	lastPingTime time.Time
-	pingMutex    sync.Mutex
-)
+var healthProbe struct {
+	sync.Mutex
+	pool        *sql.DB
+	lastSuccess time.Time
+	pending     chan struct{}
+}
 
-func PingDB() error {
-	pingMutex.Lock()
-	defer pingMutex.Unlock()
-
-	if time.Since(lastPingTime) < time.Second*10 {
-		return nil
-	}
-
+func PingDB(ctx context.Context) error {
 	sqlDB, err := DB.DB()
 	if err != nil {
-		log.Printf("Error getting sql.DB from GORM: %v", err)
 		return err
 	}
-
-	err = sqlDB.Ping()
-	if err != nil {
-		log.Printf("Error pinging DB: %v", err)
-		return err
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		healthProbe.Lock()
+		if sqlDB == healthProbe.pool && time.Since(healthProbe.lastSuccess) < 10*time.Second {
+			healthProbe.Unlock()
+			return nil
+		}
+		pending := healthProbe.pending
+		if pending == nil {
+			healthProbe.pending = make(chan struct{})
+			healthProbe.Unlock()
+			break
+		}
+		healthProbe.Unlock()
+		select {
+		case <-pending:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
 
-	lastPingTime = time.Now()
-	common.SysLog("Database pinged successfully")
-	return nil
+	err = sqlDB.PingContext(ctx)
+	healthProbe.Lock()
+	if err == nil {
+		healthProbe.pool, healthProbe.lastSuccess = sqlDB, time.Now()
+	}
+	close(healthProbe.pending)
+	healthProbe.pending = nil
+	healthProbe.Unlock()
+	return err
 }

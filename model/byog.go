@@ -1,6 +1,7 @@
 package model
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -327,6 +328,10 @@ type ByogP2PTracker struct {
 // Helpers & CRUD operations for BYOG
 
 func GetByogSetting() (*ByogSetting, error) {
+	return getByogSetting(context.Background())
+}
+
+func getByogSetting(ctx context.Context) (*ByogSetting, error) {
 	if DB == nil {
 		return &ByogSetting{
 			Enabled:              true,
@@ -345,7 +350,7 @@ func GetByogSetting() (*ByogSetting, error) {
 		}, nil
 	}
 	var setting ByogSetting
-	err := DB.First(&setting).Error
+	err := DB.WithContext(ctx).First(&setting).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			// Initialize default
@@ -364,7 +369,7 @@ func GetByogSetting() (*ByogSetting, error) {
 				CreatedAt:            time.Now().Unix(),
 				UpdatedAt:            time.Now().Unix(),
 			}
-			err = DB.Create(&setting).Error
+			err = DB.WithContext(ctx).Create(&setting).Error
 			return &setting, err
 		}
 		return nil, err
@@ -381,7 +386,11 @@ func UpdateByogSetting(s *ByogSetting) error {
 }
 
 func IsByogGloballyEnabled() bool {
-	setting, err := GetByogSetting()
+	return IsByogGloballyEnabledContext(context.Background())
+}
+
+func IsByogGloballyEnabledContext(ctx context.Context) bool {
+	setting, err := getByogSetting(ctx)
 	if err != nil {
 		return false
 	}

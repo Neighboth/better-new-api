@@ -29,6 +29,32 @@ production incident. Periodic “syncing options/channels” logs do not identif
 blocked goroutine, database wait, proxy failure, resource exhaustion or frontend
 failure. A request's starting log is not proof that its job completed.
 
+## Status dependencies and limits
+
+Two other waits were reproduced locally. With the only connection in a SQLite
+pool checked out, disconnecting a client left both status handlers queued until
+the connection was returned. With a slow exchange-rate transport, simultaneous
+status reads started independent refreshes. A failed primary could start a second
+full timeout, including after client cancellation or an upstream 429.
+
+- `/api/status` snapshots currency configuration with the other options. The
+  optional rate lookup has a two-second budget, followed by a separate two seconds
+  shared by subscription and BYOG queries. All derive from the request context.
+  A rate failure uses previous or configured values. An unavailable database can
+  leave both flags false in a **200** response. This route is not a DB health check.
+- The admin-only `/api/status/test` handler uses a two-second `PingContext`.
+  One caller probes the pool; other callers can leave independently. Only a
+  success on the same pool is cached, for ten seconds. Failure returns 503.
+- `/api/currency/rates` shares one eight-second budget across both providers.
+  A concurrent status read can reuse the last good rates without queueing. A
+  provider 429 stops fallback and sets a process-local cooldown even for forced
+  refreshes. The dedicated rates route returns 429 with `Retry-After` or 503
+  for capacity. Responses above 256 KiB are discarded.
+
+These are handler dependency budgets. They do not cover middleware, response
+delivery, every driver operation, or unrelated routes. They cannot establish
+which dependency stalled a production process.
+
 ## Evidence to collect during the next incident
 
 Collect before restarting when operationally safe. Record UTC time, exact deployed

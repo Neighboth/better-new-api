@@ -1,11 +1,13 @@
 package controller
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -24,7 +26,9 @@ import (
 )
 
 func TestStatus(c *gin.Context) {
-	err := model.PingDB()
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
+	defer cancel()
+	err := model.PingDB(ctx)
 	if err != nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{
 			"success": false,
@@ -78,6 +82,9 @@ func GetStatus(c *gin.Context) {
 	// own read lock above: recursive RLock can deadlock when a writer is queued.
 	common.OptionMapRWMutex.RLock()
 	cs := *console_setting.GetConsoleSetting()
+	general := operation_setting.GetGeneralSetting()
+	currencies := append([]operation_setting.DisplayCurrencyOption(nil), general.DisplayCurrencies...)
+	autoRates := general.AutoExchangeRates
 	passkeySetting := system_setting.GetPasskeySettings()
 	legalSetting := system_setting.GetLegalSettings()
 	if sysName == "" {
@@ -138,7 +145,7 @@ func GetStatus(c *gin.Context) {
 		"quota_display_type":            operation_setting.GetQuotaDisplayType(),
 		"custom_currency_symbol":        operation_setting.GetGeneralSetting().CustomCurrencySymbol,
 		"custom_currency_exchange_rate": operation_setting.GetGeneralSetting().CustomCurrencyExchangeRate,
-		"auto_exchange_rates":           operation_setting.GetGeneralSetting().AutoExchangeRates,
+		"auto_exchange_rates":           autoRates,
 		"enable_batch_update":           common.BatchUpdateEnabled,
 		"enable_drawing":                common.DrawingEnabled,
 		"enable_task":                   common.TaskEnabled,
@@ -195,9 +202,15 @@ func GetStatus(c *gin.Context) {
 	}
 	common.OptionMapRWMutex.RUnlock()
 
-	data["display_currencies"] = service.ResolveDisplayCurrencies()
-	data["subscriptions_enabled"] = hasEnabledSubscriptionPlans()
-	data["byog_enabled"] = model.IsByogGloballyEnabled()
+	// Optional dependencies have separate budgets. A slow rate provider must
+	// not consume the SQL budget, and disconnects cancel both waits.
+	rateCtx, cancelRates := context.WithTimeout(c.Request.Context(), 2*time.Second)
+	data["display_currencies"] = service.ResolveDisplayCurrencies(rateCtx, currencies, autoRates)
+	cancelRates()
+	dbCtx, cancelDB := context.WithTimeout(c.Request.Context(), 2*time.Second)
+	data["subscriptions_enabled"] = hasEnabledSubscriptionPlans(dbCtx)
+	data["byog_enabled"] = model.IsByogGloballyEnabledContext(dbCtx)
+	cancelDB()
 
 	// 根据启用状态注入可选内容
 	// Parse the captured strings, not the mutable global configuration.
@@ -257,12 +270,12 @@ func GetStatus(c *gin.Context) {
 	return
 }
 
-func hasEnabledSubscriptionPlans() bool {
+func hasEnabledSubscriptionPlans(ctx context.Context) bool {
 	if model.DB == nil {
 		return false
 	}
 	var count int64
-	if err := model.DB.Model(&model.SubscriptionPlan{}).Where("enabled = ?", true).Count(&count).Error; err != nil {
+	if err := model.DB.WithContext(ctx).Model(&model.SubscriptionPlan{}).Where("enabled = ?", true).Count(&count).Error; err != nil {
 		return false
 	}
 	return count > 0
@@ -614,7 +627,10 @@ func ResetPassword(c *gin.Context) {
 
 func GetExchangeRates(c *gin.Context) {
 	force := c.Query("refresh") == "true"
-	rates, err := service.GetExchangeRates(force)
+	rates, err := service.GetExchangeRates(c.Request.Context(), force)
+	if webRequestLimited(c, err) {
+		return
+	}
 	if err != nil && len(rates) <= 1 {
 		c.JSON(http.StatusOK, gin.H{
 			"success": false,
