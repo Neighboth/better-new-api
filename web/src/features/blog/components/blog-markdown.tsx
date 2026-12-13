@@ -294,7 +294,6 @@ export function BlogMarkdown({ content, className }: BlogMarkdownProps) {
             >
               <VideoJsPlayer
                 src={block.src}
-                className='aspect-video w-full'
                 controls
                 playsInline
                 preload='metadata'

@@ -1,24 +1,3 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useTranslation } from 'react-i18next'
-import { toast } from 'sonner'
 import jsQR from 'jsqr'
 import {
   Activity,
@@ -43,8 +22,28 @@ import {
   Upload,
   Zap,
 } from 'lucide-react'
+/*
+Copyright (C) 2023-2026 QuantumNous
 
-import { getFreshAuthHeaders } from '@/lib/api'
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
+
 import { LanguageSwitcher } from '@/components/language-switcher'
 import { ThemeSwitch } from '@/components/theme-switch'
 import {
@@ -59,7 +58,13 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card'
 import {
   Dialog,
   DialogContent,
@@ -84,13 +89,15 @@ import {
   SidebarTrigger,
 } from '@/components/ui/sidebar'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { VideoJsPlayer } from '@/features/studio/components/video-js-player'
 import { useSystemConfig } from '@/hooks/use-system-config'
+import { getFreshAuthHeaders } from '@/lib/api'
 import { cn } from '@/lib/utils'
 
+import type { ByogNode } from '../types'
+import { MobileSettingsCard } from './mobile-settings-card'
 import { ResourceSliders } from './resource-sliders'
 import { ScheduleMatrix } from './schedule-matrix'
-import { MobileSettingsCard } from './mobile-settings-card'
-import type { ByogNode } from '../types'
 
 interface DiskInfo {
   drive: string
@@ -153,7 +160,7 @@ interface WorkerState {
 //
 // The parts that are zero are not shown, the time of a download is the time of
 // a transfer and not a number of minutes that the user has to divide.
-export function formatRemainingTime(seconds: number): string {
+function formatRemainingTime(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds <= 0) return '-'
   const total = Math.round(seconds)
   const hours = Math.floor(total / 3600)
@@ -167,7 +174,7 @@ export function formatRemainingTime(seconds: number): string {
 }
 
 // formatTransferSpeed formats a rate in bytes per second.
-export function formatTransferSpeed(bytesPerSecond: number): string {
+function formatTransferSpeed(bytesPerSecond: number): string {
   if (!Number.isFinite(bytesPerSecond) || bytesPerSecond <= 0) return ''
   const units = ['B/s', 'KB/s', 'MB/s', 'GB/s']
   let value = bytesPerSecond
@@ -187,7 +194,7 @@ export function formatTransferSpeed(bytesPerSecond: number): string {
 // the bar of a running download down. The identity of the download decides:
 // a report of another model starts a fresh bar, a report of the same model
 // only moves the bar forward.
-export function mergeWorkerState(
+function mergeWorkerState(
   prev: WorkerState | null | undefined,
   incoming: Partial<WorkerState>
 ): WorkerState {
@@ -210,8 +217,14 @@ export function mergeWorkerState(
       prev.download_progress ?? 0,
       incoming.download_progress ?? 0
     )
-    if (incoming.downloaded_mb !== undefined || prev.downloaded_mb !== undefined) {
-      merged.downloaded_mb = Math.max(prev.downloaded_mb ?? 0, incoming.downloaded_mb ?? 0)
+    if (
+      incoming.downloaded_mb !== undefined ||
+      prev.downloaded_mb !== undefined
+    ) {
+      merged.downloaded_mb = Math.max(
+        prev.downloaded_mb ?? 0,
+        incoming.downloaded_mb ?? 0
+      )
     }
   }
 
@@ -227,7 +240,7 @@ export function mergeWorkerState(
 }
 
 // formatMegabytes formats a size of a model.
-export function formatMegabytes(megabytes: number | undefined): string {
+function formatMegabytes(megabytes: number | undefined): string {
   if (!megabytes || megabytes <= 0) return '0 MB'
   if (megabytes >= 1024) return `${(megabytes / 1024).toFixed(1)} GB`
   return `${Math.round(megabytes)} MB`
@@ -259,11 +272,11 @@ function mergeDiskReports(
 }
 
 function formatPairingCode(val: string): string {
-  const cleaned = val.toUpperCase().replace(/[^A-Z0-9]/g, '')
+  const cleaned = val.toUpperCase().replaceAll(/[^A-Z0-9]/g, '')
   if (cleaned.length === 16) {
     return cleaned.match(/.{1,4}/g)?.join('-') ?? cleaned
   }
-  return val.toUpperCase().replace(/[^A-Z0-9-]/g, '')
+  return val.toUpperCase().replaceAll(/[^A-Z0-9-]/g, '')
 }
 
 function extractPairingCode(text: string): string {
@@ -272,7 +285,9 @@ function extractPairingCode(text: string): string {
   if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
     try {
       const parsed = JSON.parse(trimmed) as Record<string, unknown>
-      const rawCode = String(parsed.pairing_code ?? parsed.pairingCode ?? parsed.code ?? '')
+      const rawCode = String(
+        parsed.pairing_code ?? parsed.pairingCode ?? parsed.code ?? ''
+      )
       if (rawCode) {
         return formatPairingCode(rawCode)
       }
@@ -324,9 +339,24 @@ function getBridge(): AndroidBridge | null {
 }
 
 const PAGES = [
-  { key: 'status', labelKey: 'byog.client_status', fallback: 'Durum', icon: Activity },
-  { key: 'resources', labelKey: 'byog.resources_tab', fallback: 'Kaynaklar & Donanım', icon: Sliders },
-  { key: 'test', labelKey: 'byog.client_test', fallback: 'Test', icon: Terminal },
+  {
+    key: 'status',
+    labelKey: 'byog.client_status',
+    fallback: 'Durum',
+    icon: Activity,
+  },
+  {
+    key: 'resources',
+    labelKey: 'byog.resources_tab',
+    fallback: 'Kaynaklar & Donanım',
+    icon: Sliders,
+  },
+  {
+    key: 'test',
+    labelKey: 'byog.client_test',
+    fallback: 'Test',
+    icon: Terminal,
+  },
 ] as const
 
 type PageKey = (typeof PAGES)[number]['key']
@@ -341,17 +371,21 @@ function QrScanModal({
   onScan: (code: string) => void
 }) {
   const { t } = useTranslation()
-  const [activeTab, setActiveTab] = useState<'camera' | 'screen' | 'file'>('camera')
+  const [activeTab, setActiveTab] = useState<'camera' | 'screen' | 'file'>(
+    'camera'
+  )
   const [errorMsg, setErrorMsg] = useState('')
   const [cameraActive, setCameraActive] = useState(false)
   const videoRef = useRef<HTMLVideoElement | null>(null)
+  const captureId = useRef(0)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
   const animFrameRef = useRef<number | null>(null)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
 
   const stopStream = useCallback(() => {
-    if (animFrameRef.current) {
+    captureId.current++
+    if (animFrameRef.current !== null) {
       cancelAnimationFrame(animFrameRef.current)
       animFrameRef.current = null
     }
@@ -366,10 +400,8 @@ function QrScanModal({
   }, [])
 
   useEffect(() => {
-    if (!open) {
-      stopStream()
-      setErrorMsg('')
-    }
+    if (open) return stopStream
+    setErrorMsg('')
   }, [open, stopStream])
 
   const scanFrame = useCallback(() => {
@@ -395,7 +427,9 @@ function QrScanModal({
     if (ctx) {
       ctx.drawImage(video, 0, 0, w, h)
       const imageData = ctx.getImageData(0, 0, w, h)
-      const qrCode = jsQR(imageData.data, w, h, { inversionAttempts: 'attemptBoth' })
+      const qrCode = jsQR(imageData.data, w, h, {
+        inversionAttempts: 'attemptBoth',
+      })
       if (qrCode && qrCode.data) {
         onScan(qrCode.data)
         stopStream()
@@ -406,42 +440,43 @@ function QrScanModal({
     animFrameRef.current = requestAnimationFrame(scanFrame)
   }, [onScan, onOpenChange, stopStream])
 
-  const startCamera = async () => {
+  const startCapture = async (source: 'camera' | 'screen') => {
     stopStream()
     setErrorMsg('')
+    const video = videoRef.current
+    if (!video) return
+    const request = captureId.current
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'environment' },
-      })
-      streamRef.current = stream
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream
-        videoRef.current.setAttribute('playsinline', 'true')
-        await videoRef.current.play()
-        setCameraActive(true)
-        animFrameRef.current = requestAnimationFrame(scanFrame)
+      const stream =
+        source === 'camera'
+          ? await navigator.mediaDevices.getUserMedia({
+              video: { facingMode: 'environment' },
+            })
+          : await navigator.mediaDevices.getDisplayMedia({ video: true })
+      if (request !== captureId.current || video !== videoRef.current) {
+        stream.getTracks().forEach((track) => track.stop())
+        return
       }
-    } catch {
-      setErrorMsg(t('byog.camera_permission_denied', 'Kamera açılamadı veya izin verilmedi.'))
-    }
-  }
-
-  const startScreenCapture = async () => {
-    stopStream()
-    setErrorMsg('')
-    try {
-      const stream = await navigator.mediaDevices.getDisplayMedia({
-        video: true,
-      })
       streamRef.current = stream
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream
-        await videoRef.current.play()
-        setCameraActive(true)
-        animFrameRef.current = requestAnimationFrame(scanFrame)
-      }
+      video.srcObject = stream
+      await video.play()
+      if (request !== captureId.current) return
+      setCameraActive(true)
+      animFrameRef.current = requestAnimationFrame(scanFrame)
     } catch {
-      setErrorMsg(t('byog.screen_capture_denied', 'Ekran paylaşımı başlatılamadı veya iptal edildi.'))
+      if (request !== captureId.current) return
+      stopStream()
+      setErrorMsg(
+        source === 'camera'
+          ? t(
+              'byog.camera_permission_denied',
+              'Kamera açılamadı veya izin verilmedi.'
+            )
+          : t(
+              'byog.screen_capture_denied',
+              'Ekran paylaşımı başlatılamadı veya iptal edildi.'
+            )
+      )
     }
   }
 
@@ -467,12 +502,19 @@ function QrScanModal({
         if (!ctx) return
         ctx.drawImage(img, 0, 0, w, h)
         const imgData = ctx.getImageData(0, 0, w, h)
-        const code = jsQR(imgData.data, w, h, { inversionAttempts: 'attemptBoth' })
+        const code = jsQR(imgData.data, w, h, {
+          inversionAttempts: 'attemptBoth',
+        })
         if (code && code.data) {
           onScan(code.data)
           onOpenChange(false)
         } else {
-          setErrorMsg(t('byog.qr_not_found_in_image', 'Yüklenen görselde geçerli bir QR kod bulunamadı.'))
+          setErrorMsg(
+            t(
+              'byog.qr_not_found_in_image',
+              'Yüklenen görselde geçerli bir QR kod bulunamadı.'
+            )
+          )
         }
       }
       img.src = e.target?.result as string
@@ -482,14 +524,17 @@ function QrScanModal({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className='max-w-md p-6'>
+      <DialogContent className='flex max-w-md flex-col overflow-y-auto p-4 sm:p-6'>
         <DialogHeader>
           <DialogTitle className='flex items-center gap-2 text-lg font-bold'>
-            <QrCode className='size-5 text-primary' />
+            <QrCode className='text-primary size-5' />
             {t('byog.qr_scan_title', 'QR Kod Okut')}
           </DialogTitle>
           <DialogDescription>
-            {t('byog.qr_scan_desc', 'Eşleştirme kodunu kamera, ekran yakalama veya QR resim dosyası yükleyerek okutun.')}
+            {t(
+              'byog.qr_scan_desc',
+              'Eşleştirme kodunu kamera, ekran yakalama veya QR resim dosyası yükleyerek okutun.'
+            )}
           </DialogDescription>
         </DialogHeader>
 
@@ -500,61 +545,84 @@ function QrScanModal({
             setErrorMsg('')
             setActiveTab(val as 'camera' | 'screen' | 'file')
           }}
-          className='w-full'
+          className='min-h-0 w-full'
         >
-          <TabsList className='grid grid-cols-3 w-full mb-4'>
-            <TabsTrigger value='camera' className='flex items-center gap-1.5 text-xs sm:text-sm'>
+          <TabsList className='grid w-full shrink-0 grid-cols-3'>
+            <TabsTrigger
+              value='camera'
+              className='flex items-center gap-1.5 text-xs sm:text-sm'
+            >
               <Camera className='size-4' />
               {t('byog.tab_camera', 'Kamera')}
             </TabsTrigger>
-            <TabsTrigger value='screen' className='flex items-center gap-1.5 text-xs sm:text-sm'>
+            <TabsTrigger
+              value='screen'
+              className='flex items-center gap-1.5 text-xs sm:text-sm'
+            >
               <Monitor className='size-4' />
               {t('byog.tab_screen', 'Ekran')}
             </TabsTrigger>
-            <TabsTrigger value='file' className='flex items-center gap-1.5 text-xs sm:text-sm'>
+            <TabsTrigger
+              value='file'
+              className='flex items-center gap-1.5 text-xs sm:text-sm'
+            >
               <Upload className='size-4' />
               {t('byog.tab_file', 'Dosya')}
             </TabsTrigger>
           </TabsList>
 
-          <TabsContent value='camera' className='space-y-3'>
-            <div className='relative aspect-video w-full overflow-hidden rounded-xl bg-muted/60 border border-border flex items-center justify-center'>
-              <video ref={videoRef} className={cn('h-full w-full object-cover', !cameraActive && 'hidden')} />
-              {!cameraActive && (
-                <div className='text-center p-4'>
-                  <Camera className='size-10 mx-auto text-muted-foreground/60 mb-2' />
-                  <Button onClick={startCamera} size='sm'>
-                    {t('byog.start_camera', 'Kamerayı Başlat')}
-                  </Button>
-                </div>
-              )}
-            </div>
-          </TabsContent>
-
-          <TabsContent value='screen' className='space-y-3'>
-            <div className='relative aspect-video w-full overflow-hidden rounded-xl bg-muted/60 border border-border flex items-center justify-center'>
-              <video ref={videoRef} className={cn('h-full w-full object-cover', !cameraActive && 'hidden')} />
-              {!cameraActive && (
-                <div className='text-center p-4'>
-                  <Monitor className='size-10 mx-auto text-muted-foreground/60 mb-2' />
-                  <Button onClick={startScreenCapture} size='sm'>
-                    {t('byog.start_screen_capture', 'Ekranı Paylaş & Tara')}
-                  </Button>
-                </div>
-              )}
-            </div>
-          </TabsContent>
+          {(['camera', 'screen'] as const).map((source) => {
+            const Icon = source === 'camera' ? Camera : Monitor
+            return (
+              <TabsContent
+                key={source}
+                value={source}
+                className='flex min-h-0 flex-col'
+              >
+                {activeTab === source && (
+                  <div className='bg-muted/60 border-border flex min-h-16 w-full flex-col items-center justify-center rounded-xl border'>
+                    <VideoJsPlayer
+                      ref={videoRef}
+                      controls={false}
+                      className={cn(
+                        'max-h-[50dvh] min-h-0',
+                        !cameraActive && 'hidden'
+                      )}
+                    />
+                    {!cameraActive && (
+                      <div className='p-4 text-center'>
+                        <Icon className='text-muted-foreground/60 mx-auto mb-2 size-10' />
+                        <Button
+                          onClick={() => void startCapture(source)}
+                          size='sm'
+                        >
+                          {source === 'camera'
+                            ? t('byog.start_camera', 'Kamerayı Başlat')
+                            : t(
+                                'byog.start_screen_capture',
+                                'Ekranı Paylaş & Tara'
+                              )}
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </TabsContent>
+            )
+          })}
 
           <TabsContent value='file' className='space-y-3'>
             <div
               onClick={() => fileInputRef.current?.click()}
-              className='aspect-video w-full rounded-xl border-2 border-dashed border-border hover:border-primary/50 flex flex-col items-center justify-center cursor-pointer p-4 transition-colors'
+              className='border-border hover:border-primary/50 flex aspect-video w-full cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed p-4 transition-colors'
             >
-              <Upload className='size-10 text-muted-foreground/60 mb-2' />
-              <span className='text-sm font-medium text-foreground'>
+              <Upload className='text-muted-foreground/60 mb-2 size-10' />
+              <span className='text-foreground text-sm font-medium'>
                 {t('byog.upload_qr_image', 'QR Kod Görseli Seç')}
               </span>
-              <span className='text-xs text-muted-foreground mt-1'>PNG, JPG, WEBP</span>
+              <span className='text-muted-foreground mt-1 text-xs'>
+                PNG, JPG, WEBP
+              </span>
               <input
                 ref={fileInputRef}
                 type='file'
@@ -567,7 +635,7 @@ function QrScanModal({
         </Tabs>
 
         {errorMsg && (
-          <div className='rounded-lg bg-destructive/10 border border-destructive/20 p-2.5 text-xs text-destructive font-medium'>
+          <div className='bg-destructive/10 border-destructive/20 text-destructive rounded-lg border p-2.5 text-xs font-medium'>
             {errorMsg}
           </div>
         )}
@@ -579,16 +647,28 @@ function QrScanModal({
 const cleanModel = (val: unknown): string => {
   if (!val) return ''
   if (Array.isArray(val)) {
-    const valid = val.map((v) => String(v).trim()).filter((v) => v && v !== 'null' && v !== 'undefined')
+    const valid = val
+      .map((v) => String(v).trim())
+      .filter((v) => v && v !== 'null' && v !== 'undefined')
     return valid.join(', ')
   }
   const s = String(val).trim()
-  if (s === 'null' || s === 'undefined' || s === '[]' || s === '[""]' || s === '["null"]') return ''
+  if (
+    s === 'null' ||
+    s === 'undefined' ||
+    s === '[]' ||
+    s === '[""]' ||
+    s === '["null"]'
+  ) {
+    return ''
+  }
   if (s.startsWith('[') && s.endsWith(']')) {
     try {
       const parsed = JSON.parse(s)
       if (Array.isArray(parsed)) {
-        const valid = parsed.map((v) => String(v).trim()).filter((v) => v && v !== 'null' && v !== 'undefined')
+        const valid = parsed
+          .map((v) => String(v).trim())
+          .filter((v) => v && v !== 'null' && v !== 'undefined')
         return valid.join(', ')
       }
     } catch {}
@@ -596,11 +676,19 @@ const cleanModel = (val: unknown): string => {
   return s
 }
 
-function ClientLogo({ src, alt, className }: { src: string; alt?: string; className?: string }) {
+function ClientLogo({
+  src,
+  alt,
+  className,
+}: {
+  src: string
+  alt?: string
+  className?: string
+}) {
   const [error, setError] = useState(false)
   if (error || !src) {
     return (
-      <div className='flex h-7 w-7 items-center justify-center rounded-lg bg-primary/10 text-primary border border-primary/20 shrink-0 shadow-xs'>
+      <div className='bg-primary/10 text-primary border-primary/20 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border shadow-xs'>
         <Cpu className='h-4 w-4' />
       </div>
     )
@@ -609,7 +697,7 @@ function ClientLogo({ src, alt, className }: { src: string; alt?: string; classN
     <img
       src={src}
       alt={alt || 'Logo'}
-      className={className || 'h-7 w-7 rounded-lg object-contain shrink-0'}
+      className={className || 'h-7 w-7 shrink-0 rounded-lg object-contain'}
       onError={() => setError(true)}
     />
   )
@@ -617,7 +705,11 @@ function ClientLogo({ src, alt, className }: { src: string; alt?: string; classN
 
 export function ClientPage() {
   const { t, i18n } = useTranslation()
-  const { logo: systemLogo, favicon: systemFavicon, systemName } = useSystemConfig()
+  const {
+    logo: systemLogo,
+    favicon: systemFavicon,
+    systemName,
+  } = useSystemConfig()
   const [page, setPage] = useState<PageKey>(() => {
     if (typeof window !== 'undefined') {
       const tab = new URLSearchParams(window.location.search).get('tab')
@@ -628,7 +720,11 @@ export function ClientPage() {
   const [nodeId, setNodeId] = useState<string>(() => {
     if (typeof window !== 'undefined') {
       const search = new URLSearchParams(window.location.search)
-      return search.get('node_id') || localStorage.getItem('byog_client_node_id') || ''
+      return (
+        search.get('node_id') ||
+        localStorage.getItem('byog_client_node_id') ||
+        ''
+      )
     }
     return ''
   })
@@ -644,7 +740,9 @@ export function ClientPage() {
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [onboardingDone, setOnboardingDone] = useState(() => {
     if (typeof window !== 'undefined') {
-      if (new URLSearchParams(window.location.search).get('onboarding') === '1') {
+      if (
+        new URLSearchParams(window.location.search).get('onboarding') === '1'
+      ) {
         return false
       }
       return localStorage.getItem('byog_onboarding_done') === '1'
@@ -654,7 +752,10 @@ export function ClientPage() {
   const [onboardingStep, setOnboardingStep] = useState(0)
   const [updateVersion, setUpdateVersion] = useState('')
   const [disconnectDialogOpen, setDisconnectDialogOpen] = useState(() => {
-    if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('disconnect') === '1') {
+    if (
+      typeof window !== 'undefined' &&
+      new URLSearchParams(window.location.search).get('disconnect') === '1'
+    ) {
       return true
     }
     return false
@@ -665,7 +766,9 @@ export function ClientPage() {
   const [ramGB, setRamGB] = useState(0)
   const [cores, setCores] = useState(0)
   const [diskGB, setDiskGB] = useState(0)
-  const [diskAllocations, setDiskAllocations] = useState<Record<string, number>>({})
+  const [diskAllocations, setDiskAllocations] = useState<
+    Record<string, number>
+  >({})
   const [hotStart, setHotStart] = useState(false)
   const [wifiOnly, setWifiOnly] = useState(false)
   const [dataLimitMB, setDataLimitMB] = useState(0)
@@ -674,8 +777,12 @@ export function ClientPage() {
   const [batteryCutoffPercent, setBatteryCutoffPercent] = useState(20)
   const [maxBatteryTemp, setMaxBatteryTemp] = useState(50)
   const [autoPauseOnGame, setAutoPauseOnGame] = useState(true)
-  const [operatingMode, setOperatingMode] = useState<'mode_a' | 'mode_b'>('mode_b')
-  const [powerProfile, setPowerProfile] = useState<'full_power' | 'half_power' | 'active_hours' | 'dual_schedule'>('half_power')
+  const [operatingMode, setOperatingMode] = useState<'mode_a' | 'mode_b'>(
+    'mode_b'
+  )
+  const [powerProfile, setPowerProfile] = useState<
+    'full_power' | 'half_power' | 'active_hours' | 'dual_schedule'
+  >('half_power')
   const [scheduleConfig, setScheduleConfig] = useState<string>('')
   const [qrModalOpen, setQrModalOpen] = useState(false)
   const [savingResources, setSavingResources] = useState(false)
@@ -703,42 +810,62 @@ export function ClientPage() {
     const isActivelyEditing = Date.now() - lastUserEditTimeRef.current < 3000
     if (isActivelyEditing) return
 
-    const effectiveRam = state.allocated_ram_gb !== undefined && state.allocated_ram_gb !== null
-      ? state.allocated_ram_gb
-      : Math.round(((state.physical_ram_mb || 8192) / 2048) * 10) / 10
+    const effectiveRam =
+      state.allocated_ram_gb !== undefined && state.allocated_ram_gb !== null
+        ? state.allocated_ram_gb
+        : Math.round(((state.physical_ram_mb || 8192) / 2048) * 10) / 10
     if (effectiveRam !== ramGB) {
       setRamGB(effectiveRam)
     }
 
-    const effectiveCores = state.allocated_cores !== undefined && state.allocated_cores !== null
-      ? state.allocated_cores
-      : Math.max(1, Math.floor((state.cpu_cores || 4) * 0.5))
+    const effectiveCores =
+      state.allocated_cores !== undefined && state.allocated_cores !== null
+        ? state.allocated_cores
+        : Math.max(1, Math.floor((state.cpu_cores || 4) * 0.5))
     if (effectiveCores !== cores) {
       setCores(effectiveCores)
     }
 
-    const maxDedicatedVram = (state.vram_mb && state.vram_mb >= 1024) ? Math.floor(state.vram_mb / 1024) : 0
-    const effectiveVram = maxDedicatedVram > 0
-      ? (state.allocated_vram_gb !== undefined && state.allocated_vram_gb !== null ? state.allocated_vram_gb : Math.floor(maxDedicatedVram * 0.5))
-      : 0
+    const maxDedicatedVram =
+      state.vram_mb && state.vram_mb >= 1024
+        ? Math.floor(state.vram_mb / 1024)
+        : 0
+    const effectiveVram =
+      maxDedicatedVram > 0
+        ? (state.allocated_vram_gb ?? Math.floor(maxDedicatedVram * 0.5))
+        : 0
     if (effectiveVram !== vramGB) {
       setVramGB(effectiveVram)
     }
 
-    if (state.hot_start_enabled !== undefined && state.hot_start_enabled !== hotStart) {
+    if (
+      state.hot_start_enabled !== undefined &&
+      state.hot_start_enabled !== hotStart
+    ) {
       setHotStart(state.hot_start_enabled)
     }
 
-    if (state.operating_mode && (state.operating_mode === 'mode_a' || state.operating_mode === 'mode_b') && state.operating_mode !== operatingMode) {
+    if (
+      state.operating_mode &&
+      (state.operating_mode === 'mode_a' ||
+        state.operating_mode === 'mode_b') &&
+      state.operating_mode !== operatingMode
+    ) {
       setOperatingMode(state.operating_mode)
     }
     if (state.power_profile && state.power_profile !== powerProfile) {
       setPowerProfile(state.power_profile as any)
     }
-    if (state.schedule_config !== undefined && state.schedule_config !== scheduleConfig) {
+    if (
+      state.schedule_config !== undefined &&
+      state.schedule_config !== scheduleConfig
+    ) {
       setScheduleConfig(state.schedule_config)
     }
-    if (state.auto_pause_on_game !== undefined && state.auto_pause_on_game !== autoPauseOnGame) {
+    if (
+      state.auto_pause_on_game !== undefined &&
+      state.auto_pause_on_game !== autoPauseOnGame
+    ) {
       setAutoPauseOnGame(state.auto_pause_on_game)
     }
 
@@ -759,14 +886,32 @@ export function ClientPage() {
       setDiskAllocations(allocations)
       const sum = Object.values(allocations).reduce((a, b) => a + b, 0)
       setDiskGB(sum)
-    } else if (state.allocated_disk_gb !== undefined && state.allocated_disk_gb !== diskGB) {
+    } else if (
+      state.allocated_disk_gb !== undefined &&
+      state.allocated_disk_gb !== diskGB
+    ) {
       setDiskGB(state.allocated_disk_gb)
     }
 
-    if (!allocatedInitialized && (state.allocated_ram_gb !== undefined || state.physical_ram_mb)) {
+    if (
+      !allocatedInitialized &&
+      (state.allocated_ram_gb !== undefined || state.physical_ram_mb)
+    ) {
       setAllocatedInitialized(true)
     }
-  }, [allocatedInitialized, state, ramGB, vramGB, cores, diskGB, hotStart, operatingMode, powerProfile, scheduleConfig, autoPauseOnGame])
+  }, [
+    allocatedInitialized,
+    state,
+    ramGB,
+    vramGB,
+    cores,
+    diskGB,
+    hotStart,
+    operatingMode,
+    powerProfile,
+    scheduleConfig,
+    autoPauseOnGame,
+  ])
 
   // Load client state from Android bridge, local agent, or coordinator
   const loadState = useCallback(async () => {
@@ -795,7 +940,9 @@ export function ClientPage() {
             download_status: String(initial.model_status ?? ''),
             download_progress: Number(initial.download_progress ?? 0),
             current_tps: Number(initial.current_tps ?? 0),
-            last_ttft_ms: Number(initial.current_ttft_ms ?? initial.last_ttft_ms ?? 0),
+            last_ttft_ms: Number(
+              initial.current_ttft_ms ?? initial.last_ttft_ms ?? 0
+            ),
             models: String(initial.assigned_model ?? ''),
             assigned_model: String(initial.assigned_model ?? ''),
             disks: initial.disks as WorkerState['disks'],
@@ -864,13 +1011,17 @@ export function ClientPage() {
           download_status: String(payload.model_status ?? ''),
           download_progress: (() => {
             const incoming = Number(payload.download_progress ?? 0)
-            const sameModel = prev?.download_model_id && payload.download_model_id === prev.download_model_id
-            return (sameModel && incoming > 0 && prev?.download_progress)
+            const sameModel =
+              prev?.download_model_id &&
+              payload.download_model_id === prev.download_model_id
+            return sameModel && incoming > 0 && prev?.download_progress
               ? Math.max(prev.download_progress, incoming)
               : incoming
           })(),
           current_tps: Number(payload.current_tps ?? 0),
-          last_ttft_ms: Number(payload.current_ttft_ms ?? payload.last_ttft_ms ?? 0),
+          last_ttft_ms: Number(
+            payload.current_ttft_ms ?? payload.last_ttft_ms ?? 0
+          ),
           models: String(payload.model_name ?? ''),
           disks: payload.disks as WorkerState['disks'],
           physical_ram_mb: payload.physical_ram_mb as number,
@@ -886,8 +1037,10 @@ export function ClientPage() {
           download_model_id: payload.download_model_id as string,
           downloaded_mb: (() => {
             const incoming = Number(payload.downloaded_mb ?? 0)
-            const sameModel = prev?.download_model_id && payload.download_model_id === prev.download_model_id
-            return (sameModel && incoming > 0 && prev?.downloaded_mb)
+            const sameModel =
+              prev?.download_model_id &&
+              payload.download_model_id === prev.download_model_id
+            return sameModel && incoming > 0 && prev?.downloaded_mb
               ? Math.max(prev.downloaded_mb, incoming)
               : incoming
           })(),
@@ -920,7 +1073,11 @@ export function ClientPage() {
       return
     }
     try {
-      let payload: { success: boolean; data?: Record<string, unknown>; code?: string }
+      let payload: {
+        success: boolean
+        data?: Record<string, unknown>
+        code?: string
+      }
       if (bridge?.workerRequest) {
         payload = JSON.parse(bridge.workerRequest('status', '{}'))
       } else {
@@ -951,7 +1108,9 @@ export function ClientPage() {
                 ? prev.downloaded_mb
                 : Number(remote.downloaded_mb ?? 0),
             total_mb:
-              (localApi || bridge) && prev?.total_mb !== undefined && prev.total_mb > 0
+              (localApi || bridge) &&
+              prev?.total_mb !== undefined &&
+              prev.total_mb > 0
                 ? prev.total_mb
                 : Number(remote.total_mb ?? 0),
             download_progress:
@@ -966,13 +1125,27 @@ export function ClientPage() {
           if (prev && (localApi || bridge)) {
             // The client of the computer is the source of the live values, the
             // record of the node is the source of the allocation above.
-            if (prev.download_status) merged.download_status = prev.download_status
-            if (prev.download_progress !== undefined) merged.download_progress = prev.download_progress
-            if (prev.downloaded_mb !== undefined) merged.downloaded_mb = prev.downloaded_mb
-            if (prev.total_mb !== undefined && prev.total_mb > 0) merged.total_mb = prev.total_mb
-            if (prev.download_model_id) merged.download_model_id = prev.download_model_id
-            if (prev.download_speed_bps !== undefined) merged.download_speed_bps = prev.download_speed_bps
-            if (prev.eta_seconds !== undefined) merged.eta_seconds = prev.eta_seconds
+            if (prev.download_status) {
+              merged.download_status = prev.download_status
+            }
+            if (prev.download_progress !== undefined) {
+              merged.download_progress = prev.download_progress
+            }
+            if (prev.downloaded_mb !== undefined) {
+              merged.downloaded_mb = prev.downloaded_mb
+            }
+            if (prev.total_mb !== undefined && prev.total_mb > 0) {
+              merged.total_mb = prev.total_mb
+            }
+            if (prev.download_model_id) {
+              merged.download_model_id = prev.download_model_id
+            }
+            if (prev.download_speed_bps !== undefined) {
+              merged.download_speed_bps = prev.download_speed_bps
+            }
+            if (prev.eta_seconds !== undefined) {
+              merged.eta_seconds = prev.eta_seconds
+            }
             if (prev.current_tps !== undefined && prev.current_tps > 0) {
               merged.current_tps = prev.current_tps
             }
@@ -981,13 +1154,28 @@ export function ClientPage() {
             }
             if (prev.last_ttft_ms !== undefined && prev.last_ttft_ms > 0) {
               merged.last_ttft_ms = prev.last_ttft_ms
-            } else if (Number((remote as Record<string, unknown>).current_ttft_ms ?? 0) > 0) {
-              merged.last_ttft_ms = Number((remote as Record<string, unknown>).current_ttft_ms)
+            } else if (
+              Number((remote as Record<string, unknown>).current_ttft_ms ?? 0) >
+              0
+            ) {
+              merged.last_ttft_ms = Number(
+                (remote as Record<string, unknown>).current_ttft_ms
+              )
             }
-            if ((merged.bandwidth_down_mbps === undefined || merged.bandwidth_down_mbps === 0) && prev.bandwidth_down_mbps !== undefined && prev.bandwidth_down_mbps > 0) {
+            if (
+              (merged.bandwidth_down_mbps === undefined ||
+                merged.bandwidth_down_mbps === 0) &&
+              prev.bandwidth_down_mbps !== undefined &&
+              prev.bandwidth_down_mbps > 0
+            ) {
               merged.bandwidth_down_mbps = prev.bandwidth_down_mbps
             }
-            if ((merged.bandwidth_up_mbps === undefined || merged.bandwidth_up_mbps === 0) && prev.bandwidth_up_mbps !== undefined && prev.bandwidth_up_mbps > 0) {
+            if (
+              (merged.bandwidth_up_mbps === undefined ||
+                merged.bandwidth_up_mbps === 0) &&
+              prev.bandwidth_up_mbps !== undefined &&
+              prev.bandwidth_up_mbps > 0
+            ) {
               merged.bandwidth_up_mbps = prev.bandwidth_up_mbps
             }
             if (prev.download_queue) merged.download_queue = prev.download_queue
@@ -995,7 +1183,9 @@ export function ClientPage() {
               merged.model_status = prev.model_status
             }
             if (prev.vram_mb !== undefined) merged.vram_mb = prev.vram_mb
-            if (prev.shared_vram_mb !== undefined) merged.shared_vram_mb = prev.shared_vram_mb
+            if (prev.shared_vram_mb !== undefined) {
+              merged.shared_vram_mb = prev.shared_vram_mb
+            }
             if (prev.gpu_model) merged.gpu_model = prev.gpu_model
             if (prev.cpu_model) merged.cpu_model = prev.cpu_model
           }
@@ -1005,7 +1195,11 @@ export function ClientPage() {
         // Node does not exist on server (database reset or unpaired)
         window.localStorage.removeItem('byog_node_id')
         setNodeId('')
-        setState((prev) => (prev ? { ...prev, paired: false, node_id: '', status: 'offline' } : null))
+        setState((prev) =>
+          prev
+            ? { ...prev, paired: false, node_id: '', status: 'offline' }
+            : null
+        )
       }
     } catch {
       // ignore
@@ -1017,10 +1211,12 @@ export function ClientPage() {
     setSavingResources(true)
     setSaveSuccessMsg('')
     try {
-      const diskList = Object.entries(diskAllocations).map(([drive, allocated]) => ({
-        drive,
-        allocated_gb: allocated,
-      }))
+      const diskList = Object.entries(diskAllocations).map(
+        ([drive, allocated]) => ({
+          drive,
+          allocated_gb: allocated,
+        })
+      )
       const localSavePromise = localApi
         ? fetch(`${localApi}/settings?token=${localToken}`, {
             method: 'POST',
@@ -1073,7 +1269,9 @@ export function ClientPage() {
       })()
 
       await Promise.allSettled([localSavePromise, remoteSavePromise])
-      setSaveSuccessMsg(t('byog.resources_saved', 'Kaynak ayarları başarıyla kaydedildi'))
+      setSaveSuccessMsg(
+        t('byog.resources_saved', 'Kaynak ayarları başarıyla kaydedildi')
+      )
       setTimeout(() => setSaveSuccessMsg(''), 4000)
       void loadState()
     } catch (e) {
@@ -1081,7 +1279,25 @@ export function ClientPage() {
     } finally {
       setSavingResources(false)
     }
-  }, [bridge, cores, diskAllocations, diskGB, hotStart, loadState, localApi, localToken, nodeId, ramGB, state?.node_id, t, vramGB, operatingMode, powerProfile, scheduleConfig, autoPauseOnGame])
+  }, [
+    bridge,
+    cores,
+    diskAllocations,
+    diskGB,
+    hotStart,
+    loadState,
+    localApi,
+    localToken,
+    nodeId,
+    ramGB,
+    state?.node_id,
+    t,
+    vramGB,
+    operatingMode,
+    powerProfile,
+    scheduleConfig,
+    autoPauseOnGame,
+  ])
 
   const handleVramChange = (val: number) => {
     lastUserEditTimeRef.current = Date.now()
@@ -1134,20 +1350,23 @@ export function ClientPage() {
     }
   }, [state?.language, i18n])
 
-
-
   useEffect(() => {
     const target = window as unknown as Record<string, unknown>
     target.showUpdatePrompt = (version: string) => setUpdateVersion(version)
     target.updateState = (stateObj: unknown) => {
       if (!stateObj) return
       try {
-        const parsed = typeof stateObj === 'string' ? JSON.parse(stateObj) : (stateObj as Record<string, unknown>)
+        const parsed =
+          typeof stateObj === 'string'
+            ? JSON.parse(stateObj)
+            : (stateObj as Record<string, unknown>)
         if (parsed && typeof parsed === 'object') {
           // The merge of the broadcast follows the identity of the download,
           // a report of an older moment never pulls the bar of the running
           // transfer down.
-          setState((prev) => mergeWorkerState(prev, parsed as Partial<WorkerState>))
+          setState((prev) =>
+            mergeWorkerState(prev, parsed as Partial<WorkerState>)
+          )
           if (parsed.node_id && typeof parsed.node_id === 'string') {
             setNodeId(parsed.node_id)
             window.localStorage.setItem('byog_node_id', parsed.node_id)
@@ -1190,7 +1409,9 @@ export function ClientPage() {
     }
     target.onPairError = (errMsg?: string) => {
       setBusy(false)
-      setMessage(errMsg || t('byog.client_pair_failed', 'Eşleştirme başarısız oldu'))
+      setMessage(
+        errMsg || t('byog.client_pair_failed', 'Eşleştirme başarısız oldu')
+      )
     }
     target.onSafeMode = () => {
       setSafeMode(true)
@@ -1210,7 +1431,7 @@ export function ClientPage() {
       delete target.onSafeMode
       delete target.onSafeModeCleared
     }
-  }, [t, loadState])
+  }, [t, loadState, bridge])
 
   useEffect(() => {
     const search = new URLSearchParams(window.location.search)
@@ -1265,7 +1486,10 @@ export function ClientPage() {
           setMessage(t('byog.client_paired', 'Cihaz başarıyla eşleştirildi'))
           void loadState()
         } else {
-          setMessage(payload.message ?? t('byog.client_pair_failed', 'Eşleştirme başarısız oldu'))
+          setMessage(
+            payload.message ??
+              t('byog.client_pair_failed', 'Eşleştirme başarısız oldu')
+          )
         }
         return
       }
@@ -1284,7 +1508,10 @@ export function ClientPage() {
         setMessage(t('byog.client_paired', 'Cihaz başarıyla eşleştirildi'))
         void loadState()
       } else {
-        setMessage(payload.message ?? t('byog.client_pair_failed', 'Eşleştirme başarısız oldu'))
+        setMessage(
+          payload.message ??
+            t('byog.client_pair_failed', 'Eşleştirme başarısız oldu')
+        )
       }
     } catch {
       setMessage(t('byog.client_pair_failed', 'Eşleştirme başarısız oldu'))
@@ -1346,7 +1573,10 @@ export function ClientPage() {
       } else {
         response = await fetch('/api/byog/user/client/test-inference', {
           method: 'POST',
-          headers: { ...(await getFreshAuthHeaders()), 'Content-Type': 'application/json' },
+          headers: {
+            ...(await getFreshAuthHeaders()),
+            'Content-Type': 'application/json',
+          },
           body: JSON.stringify({
             node_id: nodeId,
             prompt,
@@ -1356,9 +1586,15 @@ export function ClientPage() {
       }
       const payload = await response.json()
       if (payload.success) {
-        setAnswer(payload.data?.reply ?? payload.data?.content ?? JSON.stringify(payload.data))
+        setAnswer(
+          payload.data?.reply ??
+            payload.data?.content ??
+            JSON.stringify(payload.data)
+        )
       } else {
-        setMessage(payload.message ?? t('byog.client_test_failed', 'Test başarısız oldu'))
+        setMessage(
+          payload.message ?? t('byog.client_test_failed', 'Test başarısız oldu')
+        )
       }
     } catch {
       setMessage(t('byog.client_test_failed', 'Test başarısız oldu'))
@@ -1370,7 +1606,9 @@ export function ClientPage() {
   const statusLabel = () => {
     if (!state) return t('byog.client_offline', 'Çevrimdışı')
     if (state.status === 'online') return t('byog.client_online', 'Çevrimiçi')
-    if (state.download_progress > 0 && state.download_progress < 100) return t('byog.client_downloading', 'İndiriliyor')
+    if (state.download_progress > 0 && state.download_progress < 100) {
+      return t('byog.client_downloading', 'İndiriliyor')
+    }
     return state.status
   }
 
@@ -1425,9 +1663,10 @@ export function ClientPage() {
     power_profile: powerProfile,
     schedule_config: '',
     allocated_disk_gb: diskGB,
-    total_disk_gb: (state?.disks && state.disks.length > 0)
-      ? state.disks.reduce((s, d) => s + (d.total_gb || 0), 0)
-      : (state?.total_disk_gb || 0),
+    total_disk_gb:
+      state?.disks && state.disks.length > 0
+        ? state.disks.reduce((s, d) => s + (d.total_gb || 0), 0)
+        : state?.total_disk_gb || 0,
     free_disk_gb: totalFreeDiskGB,
     disks: state?.disks,
     allocated_vram_gb: vramGB,
@@ -1448,8 +1687,11 @@ export function ClientPage() {
   } as unknown as ByogNode
 
   // Determine paired status (Device is paired only when authenticated or confirmed by backend/bridge)
-  const isPaired = Boolean(state?.paired || (state?.user_id && state.user_id > 0))
-  const isModelReady = state?.model_status === 'ready' || (state && state.download_progress >= 100)
+  const isPaired = Boolean(
+    state?.paired || (state?.user_id && state.user_id > 0)
+  )
+  const isModelReady =
+    state?.model_status === 'ready' || (state && state.download_progress >= 100)
 
   // Header Brand Logo: prioritize custom site logo/favicon or favicon_base64
   const brandLogo = useMemo(() => {
@@ -1458,10 +1700,18 @@ export function ClientPage() {
         ? state.favicon_base64
         : `data:image/png;base64,${state.favicon_base64}`
     }
-    if (state?.favicon && state.favicon !== '/logo.png' && state.favicon !== 'logo.png') {
+    if (
+      state?.favicon &&
+      state.favicon !== '/logo.png' &&
+      state.favicon !== 'logo.png'
+    ) {
       return state.favicon
     }
-    if (systemFavicon && systemFavicon !== '/favicon.ico' && systemFavicon !== 'favicon.ico') {
+    if (
+      systemFavicon &&
+      systemFavicon !== '/favicon.ico' &&
+      systemFavicon !== 'favicon.ico'
+    ) {
       return systemFavicon
     }
     if (systemLogo && systemLogo !== '/logo.png' && systemLogo !== 'logo.png') {
@@ -1474,11 +1724,9 @@ export function ClientPage() {
   }, [state?.favicon, state?.favicon_base64, systemFavicon, systemLogo])
 
   const effectiveSystemName = useMemo(() => {
-    const raw = (systemName && systemName !== 'BYOG Worker')
-      ? systemName
-      : (state?.system_name && state.system_name !== 'BYOG Worker'
-          ? state.system_name
-          : (state?.app_name && state.app_name !== 'BYOG Worker' ? state.app_name : ''))
+    const raw = [systemName, state?.system_name, state?.app_name].find(
+      (name) => name && name !== 'BYOG Worker'
+    )
 
     let base = raw ? raw.trim() : 'New API'
     base = base.replace(/\s+(byog\s+)?worker$/i, '').trim()
@@ -1489,9 +1737,13 @@ export function ClientPage() {
   }, [systemName, state?.system_name, state?.app_name])
 
   // --- VIEW 1: Onboarding / Permissions (Mobile only, shown sequentially before pairing) ---
-  const isTestingOnboarding = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('onboarding') === '1'
+  const isTestingOnboarding =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('onboarding') === '1'
   const needsMandatoryPermissions = Boolean(
-    bridge && permissions && (!permissions.notifications || !permissions.battery)
+    bridge &&
+    permissions &&
+    (!permissions.notifications || !permissions.battery)
   )
 
   useEffect(() => {
@@ -1504,7 +1756,10 @@ export function ClientPage() {
     }
   }, [bridge, permissions, onboardingStep])
 
-  if ((bridge && (!onboardingDone || needsMandatoryPermissions)) || (isTestingOnboarding && !onboardingDone)) {
+  if (
+    (bridge && (!onboardingDone || needsMandatoryPermissions)) ||
+    (isTestingOnboarding && !onboardingDone)
+  ) {
     const handleNextStep = () => {
       let curPerms = permissions
       if (bridge && typeof bridge.getPermissionStatus === 'function') {
@@ -1551,27 +1806,27 @@ export function ClientPage() {
     }
 
     return (
-      <div className='flex h-screen w-full flex-col bg-background text-foreground antialiased'>
-        <header className='flex h-14 shrink-0 items-center justify-between border-b border-border bg-card px-4'>
-          <div className='flex items-center gap-2 min-w-0'>
+      <div className='bg-background text-foreground flex h-screen w-full flex-col antialiased'>
+        <header className='border-border bg-card flex h-14 shrink-0 items-center justify-between border-b px-4'>
+          <div className='flex min-w-0 items-center gap-2'>
             <ClientLogo src={brandLogo} alt='Logo' />
-            <span className='text-sm font-semibold tracking-tight truncate max-w-[160px] sm:max-w-none'>
+            <span className='max-w-[160px] truncate text-sm font-semibold tracking-tight sm:max-w-none'>
               {effectiveSystemName}
             </span>
           </div>
-          <div className='flex items-center gap-1.5 shrink-0'>
+          <div className='flex shrink-0 items-center gap-1.5'>
             <LanguageSwitcher />
             <ThemeSwitch />
           </div>
         </header>
 
         <div className='flex flex-1 items-center justify-center p-4 sm:p-6'>
-          <Card className='w-full max-w-lg border-border/80 shadow-lg'>
-            <CardHeader className='text-center pb-4'>
-              <div className='mx-auto mb-3 flex size-12 items-center justify-center rounded-2xl bg-primary/10 text-primary'>
+          <Card className='border-border/80 w-full max-w-lg shadow-lg'>
+            <CardHeader className='pb-4 text-center'>
+              <div className='bg-primary/10 text-primary mx-auto mb-3 flex size-12 items-center justify-center rounded-2xl'>
                 <Zap className='size-6' />
               </div>
-              <CardTitle className='text-xl sm:text-2xl font-bold'>
+              <CardTitle className='text-xl font-bold sm:text-2xl'>
                 {t('byog.permissions_setup_title', 'Cihaz İzinleri')}
               </CardTitle>
               <CardDescription className='text-sm sm:text-base'>
@@ -1585,16 +1840,16 @@ export function ClientPage() {
             <CardContent className='space-y-6'>
               {/* Step 0: Notifications */}
               {onboardingStep === 0 && (
-                <div className='space-y-4 rounded-xl border border-border/60 bg-muted/40 p-5'>
+                <div className='border-border/60 bg-muted/40 space-y-4 rounded-xl border p-5'>
                   <div className='flex items-center gap-3'>
-                    <div className='flex size-10 items-center justify-center rounded-xl bg-primary/15 text-primary'>
+                    <div className='bg-primary/15 text-primary flex size-10 items-center justify-center rounded-xl'>
                       <Bell className='size-5' />
                     </div>
                     <div>
-                      <h4 className='font-semibold text-foreground'>
+                      <h4 className='text-foreground font-semibold'>
                         {t('byog.perm_notif_title', '1. Bildirim İzni')}
                       </h4>
-                      <p className='text-xs text-muted-foreground'>
+                      <p className='text-muted-foreground text-xs'>
                         {t(
                           'byog.perm_notif_desc',
                           'Arka plan servisinin işletim sistemi tarafından sonlandırılmasını önlemek ve model indirme ilerlemesini bildirmek için gereklidir.'
@@ -1603,10 +1858,14 @@ export function ClientPage() {
                     </div>
                   </div>
 
-                  <div className='pt-2 flex flex-wrap items-center justify-between gap-2'>
+                  <div className='flex flex-wrap items-center justify-between gap-2 pt-2'>
                     {permissions?.notifications ? (
-                      <Badge variant='outline' className='text-emerald-500 border-emerald-500/30 gap-1.5 py-1 px-3'>
-                        <CheckCircle2 className='size-4' /> {t('byog.granted', 'İzin Verildi')}
+                      <Badge
+                        variant='outline'
+                        className='gap-1.5 border-emerald-500/30 px-3 py-1 text-emerald-500'
+                      >
+                        <CheckCircle2 className='size-4' />{' '}
+                        {t('byog.granted', 'İzin Verildi')}
                       </Badge>
                     ) : (
                       <Button
@@ -1622,10 +1881,17 @@ export function ClientPage() {
 
                     <Button
                       onClick={handleNextStep}
-                      disabled={!permissions?.notifications && !isTestingOnboarding}
-                      className={!permissions?.notifications && !isTestingOnboarding ? 'opacity-50 cursor-not-allowed' : ''}
+                      disabled={
+                        !permissions?.notifications && !isTestingOnboarding
+                      }
+                      className={
+                        !permissions?.notifications && !isTestingOnboarding
+                          ? 'cursor-not-allowed opacity-50'
+                          : ''
+                      }
                     >
-                      {t('byog.continue', 'Devam Et')} <ChevronRight className='size-4 ml-1' />
+                      {t('byog.continue', 'Devam Et')}{' '}
+                      <ChevronRight className='ml-1 size-4' />
                     </Button>
                   </div>
                 </div>
@@ -1633,16 +1899,19 @@ export function ClientPage() {
 
               {/* Step 1: Battery Optimization */}
               {onboardingStep === 1 && (
-                <div className='space-y-4 rounded-xl border border-border/60 bg-muted/40 p-5'>
+                <div className='border-border/60 bg-muted/40 space-y-4 rounded-xl border p-5'>
                   <div className='flex items-center gap-3'>
                     <div className='flex size-10 items-center justify-center rounded-xl bg-amber-500/15 text-amber-500'>
                       <Battery className='size-5' />
                     </div>
                     <div>
-                      <h4 className='font-semibold text-foreground'>
-                        {t('byog.perm_battery_title', '2. Pil Optimizasyonu Muafiyeti')}
+                      <h4 className='text-foreground font-semibold'>
+                        {t(
+                          'byog.perm_battery_title',
+                          '2. Pil Optimizasyonu Muafiyeti'
+                        )}
                       </h4>
-                      <p className='text-xs text-muted-foreground'>
+                      <p className='text-muted-foreground text-xs'>
                         {t(
                           'byog.perm_battery_desc',
                           'Cihaz ekranı kapalıyken çıkarım işlemlerinin kesilmemesi için pil tasarrufu kısıtlamasından muaf tutulması zorunludur.'
@@ -1651,10 +1920,14 @@ export function ClientPage() {
                     </div>
                   </div>
 
-                  <div className='pt-2 flex flex-wrap items-center justify-between gap-2'>
+                  <div className='flex flex-wrap items-center justify-between gap-2 pt-2'>
                     {permissions?.battery ? (
-                      <Badge variant='outline' className='text-emerald-500 border-emerald-500/30 gap-1.5 py-1 px-3'>
-                        <CheckCircle2 className='size-4' /> {t('byog.granted', 'İzin Verildi')}
+                      <Badge
+                        variant='outline'
+                        className='gap-1.5 border-emerald-500/30 px-3 py-1 text-emerald-500'
+                      >
+                        <CheckCircle2 className='size-4' />{' '}
+                        {t('byog.granted', 'İzin Verildi')}
                       </Badge>
                     ) : (
                       <Button
@@ -1671,9 +1944,14 @@ export function ClientPage() {
                     <Button
                       onClick={handleNextStep}
                       disabled={!permissions?.battery && !isTestingOnboarding}
-                      className={!permissions?.battery && !isTestingOnboarding ? 'opacity-50 cursor-not-allowed' : ''}
+                      className={
+                        !permissions?.battery && !isTestingOnboarding
+                          ? 'cursor-not-allowed opacity-50'
+                          : ''
+                      }
                     >
-                      {t('byog.continue', 'Devam Et')} <ChevronRight className='size-4 ml-1' />
+                      {t('byog.continue', 'Devam Et')}{' '}
+                      <ChevronRight className='ml-1 size-4' />
                     </Button>
                   </div>
                 </div>
@@ -1681,16 +1959,19 @@ export function ClientPage() {
 
               {/* Step 2: Autostart (Xiaomi / HyperOS, Huawei, Honor, Samsung, Oppo, Vivo, Transsion, etc.) */}
               {onboardingStep === 2 && (
-                <div className='space-y-4 rounded-xl border border-border/60 bg-muted/40 p-5'>
+                <div className='border-border/60 bg-muted/40 space-y-4 rounded-xl border p-5'>
                   <div className='flex items-center gap-3'>
                     <div className='flex size-10 items-center justify-center rounded-xl bg-indigo-500/15 text-indigo-500'>
                       <Zap className='size-5' />
                     </div>
                     <div>
-                      <h4 className='font-semibold text-foreground'>
-                        {t('byog.perm_autostart_title', '3. Otomatik Başlatma & Arka Plan')}
+                      <h4 className='text-foreground font-semibold'>
+                        {t(
+                          'byog.perm_autostart_title',
+                          '3. Otomatik Başlatma & Arka Plan'
+                        )}
                       </h4>
-                      <p className='text-xs text-muted-foreground'>
+                      <p className='text-muted-foreground text-xs'>
                         {t(
                           'byog.perm_autostart_desc',
                           'Cihaz yeniden başlatıldığında veya ekran kapandığında düğümün arka planda kesintisiz çalışabilmesi için üreticinizin sistem yöneticisinden Otomatik Başlatma veya Kısıtlanmamış Pil kullanımını açın.'
@@ -1699,7 +1980,7 @@ export function ClientPage() {
                     </div>
                   </div>
 
-                  <div className='pt-2 flex flex-wrap items-center justify-between gap-2'>
+                  <div className='flex flex-wrap items-center justify-between gap-2 pt-2'>
                     <Button
                       size='sm'
                       variant='outline'
@@ -1712,12 +1993,12 @@ export function ClientPage() {
                     </Button>
 
                     <Button onClick={handleNextStep}>
-                      {t('byog.complete_setup', 'Kurulumu Tamamla')} <ChevronRight className='size-4 ml-1' />
+                      {t('byog.complete_setup', 'Kurulumu Tamamla')}{' '}
+                      <ChevronRight className='ml-1 size-4' />
                     </Button>
                   </div>
                 </div>
               )}
-
             </CardContent>
           </Card>
         </div>
@@ -1728,27 +2009,27 @@ export function ClientPage() {
   // --- VIEW 2: Unpaired Screen (Centered pairing view without sidebar) ---
   if (!isPaired) {
     return (
-      <div className='flex h-screen w-full flex-col bg-background text-foreground antialiased'>
-      <header className='flex h-14 shrink-0 items-center justify-between border-b border-border bg-card px-4'>
-        <div className='flex items-center gap-2 min-w-0'>
-          <ClientLogo src={brandLogo} alt='Logo' />
-          <span className='text-sm font-semibold tracking-tight truncate max-w-[160px] sm:max-w-none'>
-            {effectiveSystemName}
-          </span>
-        </div>
-        <div className='flex items-center gap-1.5 shrink-0'>
-          <LanguageSwitcher />
-          <ThemeSwitch />
-        </div>
-      </header>
+      <div className='bg-background text-foreground flex h-screen w-full flex-col antialiased'>
+        <header className='border-border bg-card flex h-14 shrink-0 items-center justify-between border-b px-4'>
+          <div className='flex min-w-0 items-center gap-2'>
+            <ClientLogo src={brandLogo} alt='Logo' />
+            <span className='max-w-[160px] truncate text-sm font-semibold tracking-tight sm:max-w-none'>
+              {effectiveSystemName}
+            </span>
+          </div>
+          <div className='flex shrink-0 items-center gap-1.5'>
+            <LanguageSwitcher />
+            <ThemeSwitch />
+          </div>
+        </header>
 
         <div className='flex flex-1 items-center justify-center p-4 sm:p-6'>
-          <Card className='w-full max-w-md border-border/80 shadow-xl'>
-            <CardHeader className='text-center pb-4'>
-              <div className='mx-auto mb-3 flex size-12 items-center justify-center rounded-2xl bg-primary/10 text-primary'>
+          <Card className='border-border/80 w-full max-w-md shadow-xl'>
+            <CardHeader className='pb-4 text-center'>
+              <div className='bg-primary/10 text-primary mx-auto mb-3 flex size-12 items-center justify-center rounded-2xl'>
                 <Link2 className='size-6' />
               </div>
-              <CardTitle className='text-xl sm:text-2xl font-bold'>
+              <CardTitle className='text-xl font-bold sm:text-2xl'>
                 {t('byog.client_pairing', 'Cihaz Eşleştirme')}
               </CardTitle>
               <CardDescription className='text-sm sm:text-base'>
@@ -1773,7 +2054,7 @@ export function ClientPage() {
                     }
                   }}
                   title={t('byog.scan_qr', 'QR Kod Tara')}
-                  className='shrink-0 h-11 w-11 rounded-lg border-primary/30 text-primary hover:bg-primary/10'
+                  className='border-primary/30 text-primary hover:bg-primary/10 h-11 w-11 shrink-0 rounded-lg'
                 >
                   <QrCode className='size-5' />
                 </Button>
@@ -1788,19 +2069,27 @@ export function ClientPage() {
                   data-lpignore='true'
                   onChange={(event) => {
                     const rawInput = event.target.value
-                    if (rawInput.trim().startsWith('{') && rawInput.includes('pairing_code')) {
+                    if (
+                      rawInput.trim().startsWith('{') &&
+                      rawInput.includes('pairing_code')
+                    ) {
                       setCode(extractPairingCode(rawInput))
                       return
                     }
-                    let val = rawInput.toUpperCase().replaceAll(/[^A-Z0-9-]/g, '')
+                    let val = rawInput
+                      .toUpperCase()
+                      .replaceAll(/[^A-Z0-9-]/g, '')
                     const raw = val.replaceAll('-', '')
                     if (raw.length === 16 && !val.includes('-')) {
                       val = raw.match(/.{1,4}/g)?.join('-') ?? val
                     }
                     setCode(val)
                   }}
-                  placeholder={t('byog.enter_pairing_code_label', 'EŞLEŞTİRME KODU (XXXX-XXXX-XXXX-XXXX)')}
-                  className='h-11 font-mono uppercase tracking-widest text-center text-sm sm:text-base font-bold min-w-0 flex-1'
+                  placeholder={t(
+                    'byog.enter_pairing_code_label',
+                    'EŞLEŞTİRME KODU (XXXX-XXXX-XXXX-XXXX)'
+                  )}
+                  className='h-11 min-w-0 flex-1 text-center font-mono text-sm font-bold tracking-widest uppercase sm:text-base'
                   maxLength={32}
                   disabled={busy}
                 />
@@ -1808,15 +2097,21 @@ export function ClientPage() {
                 <Button
                   onClick={pair}
                   disabled={busy || !code.trim()}
-                  className='shrink-0 h-11 px-5 font-semibold'
+                  className='h-11 shrink-0 px-5 font-semibold'
                 >
-                  {busy ? <RefreshCw className='size-4 animate-spin' /> : t('byog.client_connect', 'Eşleştir')}
+                  {busy ? (
+                    <RefreshCw className='size-4 animate-spin' />
+                  ) : (
+                    t('byog.client_connect', 'Eşleştir')
+                  )}
                 </Button>
               </div>
 
               {safeMode && (
                 <div className='rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-left text-sm text-amber-700 dark:text-amber-400'>
-                  <p className='font-semibold'>{t('Worker crash protection is active')}</p>
+                  <p className='font-semibold'>
+                    {t('Worker crash protection is active')}
+                  </p>
                   <p className='mt-1 text-xs'>
                     {t(
                       'The worker closed the app repeatedly, so it is not started automatically. Start it again after freeing memory or updating the app.'
@@ -1847,7 +2142,6 @@ export function ClientPage() {
                   {message}
                 </div>
               )}
-
             </CardContent>
           </Card>
         </div>
@@ -1863,26 +2157,32 @@ export function ClientPage() {
 
   // --- VIEW 3: Main Application Screen (Paired) ---
   return (
-    <SidebarProvider defaultOpen={true} className='flex-col h-screen w-full bg-background text-foreground antialiased selection:bg-primary/20'>
+    <SidebarProvider
+      defaultOpen={true}
+      className='bg-background text-foreground selection:bg-primary/20 h-screen w-full flex-col antialiased'
+    >
       {/* Top Header */}
-      <header className='flex h-14 shrink-0 items-center justify-between border-b border-border bg-card px-4'>
-        <div className='flex items-center gap-2 min-w-0'>
-          <SidebarTrigger variant='ghost' className='size-8 md:hidden shrink-0' />
-          <div className='flex items-center gap-2 font-bold text-foreground min-w-0'>
+      <header className='border-border bg-card flex h-14 shrink-0 items-center justify-between border-b px-4'>
+        <div className='flex min-w-0 items-center gap-2'>
+          <SidebarTrigger
+            variant='ghost'
+            className='size-8 shrink-0 md:hidden'
+          />
+          <div className='text-foreground flex min-w-0 items-center gap-2 font-bold'>
             <ClientLogo src={brandLogo} alt='Logo' />
-            <span className='text-sm font-semibold tracking-tight truncate max-w-[120px] sm:max-w-none'>
+            <span className='max-w-[120px] truncate text-sm font-semibold tracking-tight sm:max-w-none'>
               {effectiveSystemName}
             </span>
           </div>
           <Badge
             variant={state?.status === 'online' ? 'default' : 'secondary'}
-            className='text-[10px] font-semibold hidden sm:inline-flex shrink-0'
+            className='hidden shrink-0 text-[10px] font-semibold sm:inline-flex'
           >
             {statusLabel()}
           </Badge>
         </div>
 
-        <div className='flex items-center gap-1.5 shrink-0'>
+        <div className='flex shrink-0 items-center gap-1.5'>
           <LanguageSwitcher />
           <ThemeSwitch />
         </div>
@@ -1890,10 +2190,13 @@ export function ClientPage() {
 
       {/* Main Container: Left Sidebar + Content */}
       <div className='flex min-h-0 w-full flex-1 overflow-hidden'>
-        <Sidebar collapsible='icon' className='top-14 h-[calc(100vh-3.5rem)] border-r border-border'>
+        <Sidebar
+          collapsible='icon'
+          className='border-border top-14 h-[calc(100vh-3.5rem)] border-r'
+        >
           <SidebarContent className='py-2'>
             <SidebarGroup>
-              <SidebarGroupLabel className='px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground'>
+              <SidebarGroupLabel className='text-muted-foreground px-3 py-1.5 text-[11px] font-semibold tracking-wider uppercase'>
                 {t('byog.client_navigation', 'Menü')}
               </SidebarGroupLabel>
               <SidebarGroupContent>
@@ -1914,7 +2217,12 @@ export function ClientPage() {
                               : 'text-sidebar-foreground/70 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground'
                           )}
                         >
-                          <Icon className={cn('h-4 w-4', active ? 'text-primary' : 'text-muted-foreground')} />
+                          <Icon
+                            className={cn(
+                              'h-4 w-4',
+                              active ? 'text-primary' : 'text-muted-foreground'
+                            )}
+                          />
                           <span>{t(item.labelKey, item.fallback)}</span>
                         </SidebarMenuButton>
                       </SidebarMenuItem>
@@ -1925,30 +2233,39 @@ export function ClientPage() {
             </SidebarGroup>
           </SidebarContent>
 
-          <SidebarFooter className='p-3 border-t border-border/50'>
+          <SidebarFooter className='border-border/50 border-t p-3'>
             <button
               type='button'
               onClick={() => setDisconnectDialogOpen(true)}
-              className='flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium text-destructive hover:bg-destructive/10 transition-colors text-left cursor-pointer'
+              className='text-destructive hover:bg-destructive/10 flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors'
             >
               <LogOut className='size-4' />
               <span>{t('byog.disconnect_device', 'Bağlantıyı Kes')}</span>
             </button>
 
-            <div className='px-3 pt-2 text-xs text-muted-foreground border-t border-border/30'>
-              <div className='font-mono font-medium truncate'>{effectiveSystemName}</div>
-              <div className='text-[10px] opacity-70 font-mono truncate'>Node: {nodeId || state?.node_id || '-'}</div>
+            <div className='text-muted-foreground border-border/30 border-t px-3 pt-2 text-xs'>
+              <div className='truncate font-mono font-medium'>
+                {effectiveSystemName}
+              </div>
+              <div className='truncate font-mono text-[10px] opacity-70'>
+                Node: {nodeId || state?.node_id || '-'}
+              </div>
             </div>
           </SidebarFooter>
           <SidebarRail />
         </Sidebar>
 
         {/* Content Area */}
-        <SidebarInset className='flex-1 overflow-y-auto bg-background p-4 sm:p-6'>
+        <SidebarInset className='bg-background flex-1 overflow-y-auto p-4 sm:p-6'>
           {updateVersion && (
-            <div className='mb-4 flex items-center justify-between gap-3 rounded-xl border border-primary/20 bg-primary/10 px-4 py-2.5 text-sm'>
-              <span>{t('byog.client_update_available', { version: updateVersion })}</span>
-              <Button size='sm' onClick={() => bridge?.installDownloadedUpdate()}>
+            <div className='border-primary/20 bg-primary/10 mb-4 flex items-center justify-between gap-3 rounded-xl border px-4 py-2.5 text-sm'>
+              <span>
+                {t('byog.client_update_available', { version: updateVersion })}
+              </span>
+              <Button
+                size='sm'
+                onClick={() => bridge?.installDownloadedUpdate()}
+              >
                 {t('byog.client_update_install', 'Güncelle')}
               </Button>
             </div>
@@ -1956,7 +2273,7 @@ export function ClientPage() {
 
           {/* TAB 1: Durum (Status) - Single neat card without duplicate sliders */}
           {page === 'status' && (
-            <div className='space-y-4 max-w-3xl'>
+            <div className='max-w-3xl space-y-4'>
               <Card>
                 <CardHeader>
                   <CardTitle className='flex items-center justify-between text-base sm:text-lg'>
@@ -1968,131 +2285,190 @@ export function ClientPage() {
                       disabled={isRefreshing}
                       title={t('byog.refresh', 'Yenile')}
                     >
-                      <RefreshCw className={cn('h-4 w-4', isRefreshing && 'animate-spin')} />
+                      <RefreshCw
+                        className={cn(
+                          'h-4 w-4',
+                          isRefreshing && 'animate-spin'
+                        )}
+                      />
                     </Button>
                   </CardTitle>
                   <CardDescription>
-                    {t('byog.client_status_desc', 'Cihazınızın ağ bağlantısı ve model yükleme bilgileri.')}
+                    {t(
+                      'byog.client_status_desc',
+                      'Cihazınızın ağ bağlantısı ve model yükleme bilgileri.'
+                    )}
                   </CardDescription>
                 </CardHeader>
 
-                <CardContent className='grid gap-4 text-sm overflow-hidden'>
-                  <div className='flex items-center gap-3 min-w-0'>
+                <CardContent className='grid gap-4 overflow-hidden text-sm'>
+                  <div className='flex min-w-0 items-center gap-3'>
                     <Server className='text-muted-foreground h-4 w-4 shrink-0' />
-                    <span className='text-muted-foreground w-24 sm:w-36 shrink-0'>{t('byog.client_node_name', 'Node Adı')}:</span>
-                    <span className='font-mono font-semibold truncate min-w-0 flex-1'>
+                    <span className='text-muted-foreground w-24 shrink-0 sm:w-36'>
+                      {t('byog.client_node_name', 'Node Adı')}:
+                    </span>
+                    <span className='min-w-0 flex-1 truncate font-mono font-semibold'>
                       {state?.device_name || nodeId || 'BYOG Worker'}
                     </span>
                   </div>
 
-                  <div className='flex items-center gap-3 min-w-0'>
+                  <div className='flex min-w-0 items-center gap-3'>
                     <Link2 className='text-muted-foreground h-4 w-4 shrink-0' />
-                    <span className='text-muted-foreground w-24 sm:w-36 shrink-0'>{t('byog.client_server', 'URL')}:</span>
-                    <span className='font-mono truncate min-w-0 flex-1'>{serverUrl || window.location.origin}</span>
-                  </div>
-
-                  <div className='flex items-center gap-3 min-w-0'>
-                    <Cpu className='text-muted-foreground h-4 w-4 shrink-0' />
-                    <span className='text-muted-foreground w-24 sm:w-36 shrink-0'>{t('byog.installed_models', 'Modeller')}:</span>
-                    <span className='font-mono truncate font-medium min-w-0 flex-1'>
-                      {cleanModel(state?.models) ||
-                       cleanModel((state as unknown as Record<string, unknown>)?.installed_models) ||
-                       cleanModel(state?.assigned_model) ||
-                       (state?.download_model_id ? `${state.download_model_id} (${t('byog.client_downloading', 'İndiriliyor')})` : '-')}
+                    <span className='text-muted-foreground w-24 shrink-0 sm:w-36'>
+                      {t('byog.client_server', 'URL')}:
+                    </span>
+                    <span className='min-w-0 flex-1 truncate font-mono'>
+                      {serverUrl || window.location.origin}
                     </span>
                   </div>
 
-                  <div className='flex items-center gap-3 min-w-0'>
+                  <div className='flex min-w-0 items-center gap-3'>
+                    <Cpu className='text-muted-foreground h-4 w-4 shrink-0' />
+                    <span className='text-muted-foreground w-24 shrink-0 sm:w-36'>
+                      {t('byog.installed_models', 'Modeller')}:
+                    </span>
+                    <span className='min-w-0 flex-1 truncate font-mono font-medium'>
+                      {cleanModel(state?.models) ||
+                        cleanModel(
+                          (state as unknown as Record<string, unknown>)
+                            ?.installed_models
+                        ) ||
+                        cleanModel(state?.assigned_model) ||
+                        (state?.download_model_id
+                          ? `${state.download_model_id} (${t('byog.client_downloading', 'İndiriliyor')})`
+                          : '-')}
+                    </span>
+                  </div>
+
+                  <div className='flex min-w-0 items-center gap-3'>
                     <Gauge className='text-muted-foreground h-4 w-4 shrink-0' />
-                    <span className='text-muted-foreground w-24 sm:w-36 shrink-0'>{t('byog.client_speed', 'TPS')}:</span>
-                    <span className='font-mono font-bold text-primary truncate min-w-0 flex-1'>
+                    <span className='text-muted-foreground w-24 shrink-0 sm:w-36'>
+                      {t('byog.client_speed', 'TPS')}:
+                    </span>
+                    <span className='text-primary min-w-0 flex-1 truncate font-mono font-bold'>
                       {(state?.current_tps ?? 0).toFixed(1)} tps
                     </span>
                   </div>
 
-                  <div className='flex items-center gap-3 min-w-0'>
+                  <div className='flex min-w-0 items-center gap-3'>
                     <Activity className='text-muted-foreground h-4 w-4 shrink-0' />
-                    <span className='text-muted-foreground w-24 sm:w-36 shrink-0'>{t('byog.client_ttft', 'TTFT')}:</span>
-                    <span className='font-mono font-semibold truncate min-w-0 flex-1'>
+                    <span className='text-muted-foreground w-24 shrink-0 sm:w-36'>
+                      {t('byog.client_ttft', 'TTFT')}:
+                    </span>
+                    <span className='min-w-0 flex-1 truncate font-mono font-semibold'>
                       {state?.last_ttft_ms ? `${state.last_ttft_ms} ms` : '-'}
                     </span>
                   </div>
 
-                  <div className='flex items-center gap-3 min-w-0'>
+                  <div className='flex min-w-0 items-center gap-3'>
                     <Activity className='text-muted-foreground h-4 w-4 shrink-0' />
-                    <span className='text-muted-foreground w-24 sm:w-36 shrink-0'>{t('byog.client_ping', 'Gecikme (Ping)')}:</span>
-                    <span className='font-mono font-semibold truncate min-w-0 flex-1'>
+                    <span className='text-muted-foreground w-24 shrink-0 sm:w-36'>
+                      {t('byog.client_ping', 'Gecikme (Ping)')}:
+                    </span>
+                    <span className='min-w-0 flex-1 truncate font-mono font-semibold'>
                       {state?.ping_ms ? `${Math.round(state.ping_ms)} ms` : '-'}
                     </span>
                   </div>
 
-                  <div className='flex items-center gap-3 min-w-0'>
+                  <div className='flex min-w-0 items-center gap-3'>
                     <Gauge className='text-muted-foreground h-4 w-4 shrink-0' />
-                    <span className='text-muted-foreground w-24 sm:w-36 shrink-0'>{t('byog.client_bandwidth', 'Hız (İndir/Yükle)')}:</span>
-                    <span className='font-mono font-semibold truncate min-w-0 flex-1'>
-                      ↓ {state?.bandwidth_down_mbps ? state.bandwidth_down_mbps.toFixed(1) : '-'} Mbps / ↑ {state?.bandwidth_up_mbps ? state.bandwidth_up_mbps.toFixed(1) : '-'} Mbps
+                    <span className='text-muted-foreground w-24 shrink-0 sm:w-36'>
+                      {t('byog.client_bandwidth', 'Hız (İndir/Yükle)')}:
+                    </span>
+                    <span className='min-w-0 flex-1 truncate font-mono font-semibold'>
+                      ↓{' '}
+                      {state?.bandwidth_down_mbps
+                        ? state.bandwidth_down_mbps.toFixed(1)
+                        : '-'}{' '}
+                      Mbps / ↑{' '}
+                      {state?.bandwidth_up_mbps
+                        ? state.bandwidth_up_mbps.toFixed(1)
+                        : '-'}{' '}
+                      Mbps
                     </span>
                   </div>
 
                   {/* Download progress bar if downloading */}
-                  {state && state.download_progress > 0 && state.download_progress < 100 && (
-                    <div className='space-y-1.5 pt-3 border-t border-border/50'>
-                      <div className='flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground'>
-                        <span className='min-w-0 truncate'>
-                          {state.download_model_id
-                            ? t('byog.downloading_model_named', {
-                                defaultValue: '{{model}} indiriliyor...',
-                                model: state.download_model_id,
-                              })
-                            : t('byog.downloading_model', 'Model İndiriliyor...')}
-                        </span>
-                        <span className='flex items-center gap-2 font-mono'>
-                          {state.download_speed_bps ? (
-                            <span className='text-muted-foreground'>
-                              {formatTransferSpeed(state.download_speed_bps)}
-                            </span>
-                          ) : null}
-                          <span className='text-primary font-bold'>
-                            {state.download_progress}%
+                  {state &&
+                    state.download_progress > 0 &&
+                    state.download_progress < 100 && (
+                      <div className='border-border/50 space-y-1.5 border-t pt-3'>
+                        <div className='text-muted-foreground flex flex-wrap items-center justify-between gap-2 text-xs'>
+                          <span className='min-w-0 truncate'>
+                            {state.download_model_id
+                              ? t('byog.downloading_model_named', {
+                                  defaultValue: '{{model}} indiriliyor...',
+                                  model: state.download_model_id,
+                                })
+                              : t(
+                                  'byog.downloading_model',
+                                  'Model İndiriliyor...'
+                                )}
                           </span>
-                        </span>
-                      </div>
-                      <div className='bg-muted h-2.5 w-full overflow-hidden rounded-full'>
-                        <div
-                          className='h-full rounded-full bg-primary transition-all duration-300'
-                          style={{ width: `${state.download_progress}%` }}
-                        />
-                      </div>
-                      <div className='flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground'>
-                        <span className='font-mono'>
-                          {(() => {
-                            const dl = state.downloaded_mb || 0
-                            let total = state.total_mb || 0
-                            if (total <= 0 && state.download_progress > 0 && dl > 0) {
-                              total = Math.round(dl / (state.download_progress / 100))
-                            }
-                            if (dl <= 0 && total <= 0) {
-                              return `${state.download_progress}%`
-                            }
-                            return `${formatMegabytes(dl)} / ${total > 0 ? formatMegabytes(total) : '-'}`
-                          })()}
-                        </span>
-                        {(() => {
-                          let eta = state.eta_seconds
-                          if ((!eta || eta <= 0) && (state.download_speed_bps && state.download_speed_bps > 0) && (state.total_mb && state.total_mb > (state.downloaded_mb || 0))) {
-                            const remainingBytes = (state.total_mb - (state.downloaded_mb || 0)) * 1024 * 1024
-                            eta = Math.round(remainingBytes / (state.download_speed_bps / 8))
-                          }
-                          return eta && eta > 0 ? (
-                            <span className='font-mono'>
-                              {t('byog.download_remaining', 'Kalan süre')}:{' '}
-                              {formatRemainingTime(eta)}
+                          <span className='flex items-center gap-2 font-mono'>
+                            {state.download_speed_bps ? (
+                              <span className='text-muted-foreground'>
+                                {formatTransferSpeed(state.download_speed_bps)}
+                              </span>
+                            ) : null}
+                            <span className='text-primary font-bold'>
+                              {state.download_progress}%
                             </span>
-                          ) : null
-                        })()}
+                          </span>
+                        </div>
+                        <div className='bg-muted h-2.5 w-full overflow-hidden rounded-full'>
+                          <div
+                            className='bg-primary h-full rounded-full transition-all duration-300'
+                            style={{ width: `${state.download_progress}%` }}
+                          />
+                        </div>
+                        <div className='text-muted-foreground flex flex-wrap items-center justify-between gap-2 text-[11px]'>
+                          <span className='font-mono'>
+                            {(() => {
+                              const dl = state.downloaded_mb || 0
+                              let total = state.total_mb || 0
+                              if (
+                                total <= 0 &&
+                                state.download_progress > 0 &&
+                                dl > 0
+                              ) {
+                                total = Math.round(
+                                  dl / (state.download_progress / 100)
+                                )
+                              }
+                              if (dl <= 0 && total <= 0) {
+                                return `${state.download_progress}%`
+                              }
+                              return `${formatMegabytes(dl)} / ${total > 0 ? formatMegabytes(total) : '-'}`
+                            })()}
+                          </span>
+                          {(() => {
+                            let eta = state.eta_seconds
+                            if (
+                              (!eta || eta <= 0) &&
+                              state.download_speed_bps &&
+                              state.download_speed_bps > 0 &&
+                              state.total_mb &&
+                              state.total_mb > (state.downloaded_mb || 0)
+                            ) {
+                              const remainingBytes =
+                                (state.total_mb - (state.downloaded_mb || 0)) *
+                                1024 *
+                                1024
+                              eta = Math.round(
+                                remainingBytes / (state.download_speed_bps / 8)
+                              )
+                            }
+                            return eta && eta > 0 ? (
+                              <span className='font-mono'>
+                                {t('byog.download_remaining', 'Kalan süre')}:{' '}
+                                {formatRemainingTime(eta)}
+                              </span>
+                            ) : null
+                          })()}
+                        </div>
                       </div>
-                    </div>
-                  )}
+                    )}
                 </CardContent>
               </Card>
             </div>
@@ -2157,10 +2533,12 @@ export function ClientPage() {
 
               <div className='flex items-center justify-between pt-2'>
                 {saveSuccessMsg ? (
-                  <span className='text-sm text-emerald-500 font-medium flex items-center gap-1.5'>
+                  <span className='flex items-center gap-1.5 text-sm font-medium text-emerald-500'>
                     <CheckCircle2 className='size-4' /> {saveSuccessMsg}
                   </span>
-                ) : <div />}
+                ) : (
+                  <div />
+                )}
 
                 <Button
                   onClick={saveResourceAllocations}
@@ -2168,9 +2546,9 @@ export function ClientPage() {
                   className='ml-auto font-semibold'
                 >
                   {savingResources ? (
-                    <RefreshCw className='size-4 mr-2 animate-spin' />
+                    <RefreshCw className='mr-2 size-4 animate-spin' />
                   ) : (
-                    <Save className='size-4 mr-2' />
+                    <Save className='mr-2 size-4' />
                   )}
                   {t('common.save', 'Kaydet')}
                 </Button>
@@ -2182,9 +2560,14 @@ export function ClientPage() {
           {page === 'test' && (
             <Card className='max-w-2xl'>
               <CardHeader>
-                <CardTitle className='text-base sm:text-lg'>{t('byog.client_test', 'Model Testi')}</CardTitle>
+                <CardTitle className='text-base sm:text-lg'>
+                  {t('byog.client_test', 'Model Testi')}
+                </CardTitle>
                 <CardDescription>
-                  {t('byog.client_test_desc', 'Yerel modelinize doğrudan soru sorarak yanıt hızını ve çıktıyı test edin.')}
+                  {t(
+                    'byog.client_test_desc',
+                    'Yerel modelinize doğrudan soru sorarak yanıt hızını ve çıktıyı test edin.'
+                  )}
                 </CardDescription>
               </CardHeader>
 
@@ -2210,27 +2593,41 @@ export function ClientPage() {
                   data-form-type='other'
                   data-lpignore='true'
                   onChange={(event) => setPrompt(event.target.value)}
-                  placeholder={t('byog.client_test_prompt', 'Test için bir mesaj yazın...')}
+                  placeholder={t(
+                    'byog.client_test_prompt',
+                    'Test için bir mesaj yazın...'
+                  )}
                   disabled={!isModelReady || busy}
                 />
 
-                <Button onClick={runTest} disabled={!isModelReady || busy || !prompt.trim()}>
-                  {busy ? <RefreshCw className='mr-2 h-4 w-4 animate-spin' /> : <Play className='mr-2 h-4 w-4' />}
+                <Button
+                  onClick={runTest}
+                  disabled={!isModelReady || busy || !prompt.trim()}
+                >
+                  {busy ? (
+                    <RefreshCw className='mr-2 h-4 w-4 animate-spin' />
+                  ) : (
+                    <Play className='mr-2 h-4 w-4' />
+                  )}
                   {t('byog.client_run_test', 'Çalıştır')}
                 </Button>
 
                 {answer && (
                   <div className='space-y-1.5'>
-                    <span className='text-xs font-semibold text-muted-foreground'>
+                    <span className='text-muted-foreground text-xs font-semibold'>
                       {t('byog.model_output', 'Model Yanıtı:')}
                     </span>
-                    <pre className='bg-muted max-h-72 overflow-auto rounded-xl p-3.5 text-sm font-mono whitespace-pre-wrap border border-border/60'>
+                    <pre className='bg-muted border-border/60 max-h-72 overflow-auto rounded-xl border p-3.5 font-mono text-sm whitespace-pre-wrap'>
                       {answer}
                     </pre>
                   </div>
                 )}
 
-                {message && <p className='text-sm text-destructive font-medium'>{message}</p>}
+                {message && (
+                  <p className='text-destructive text-sm font-medium'>
+                    {message}
+                  </p>
+                )}
               </CardContent>
             </Card>
           )}
@@ -2238,7 +2635,10 @@ export function ClientPage() {
       </div>
 
       {/* Disconnect Confirmation Dialog */}
-      <AlertDialog open={disconnectDialogOpen} onOpenChange={setDisconnectDialogOpen}>
+      <AlertDialog
+        open={disconnectDialogOpen}
+        onOpenChange={setDisconnectDialogOpen}
+      >
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle className='text-destructive flex items-center gap-2'>
@@ -2253,13 +2653,19 @@ export function ClientPage() {
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={busy}>{t('common.cancel', 'Vazgeç')}</AlertDialogCancel>
+            <AlertDialogCancel disabled={busy}>
+              {t('common.cancel', 'Vazgeç')}
+            </AlertDialogCancel>
             <AlertDialogAction
               onClick={disconnectDevice}
               disabled={busy}
               className='bg-destructive text-destructive-foreground hover:bg-destructive/90'
             >
-              {busy ? <RefreshCw className='size-4 animate-spin' /> : t('byog.disconnect_device', 'Bağlantıyı Kes')}
+              {busy ? (
+                <RefreshCw className='size-4 animate-spin' />
+              ) : (
+                t('byog.disconnect_device', 'Bağlantıyı Kes')
+              )}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

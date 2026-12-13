@@ -60,6 +60,8 @@ import {
 import {
   classifyLocalFile,
   TICKET_MAX_MESSAGE_BYTES,
+} from '../lib/attachment-files'
+import {
   TicketAttachmentPreviewBar,
   TicketMessageAttachments,
   type PendingTicketFile,

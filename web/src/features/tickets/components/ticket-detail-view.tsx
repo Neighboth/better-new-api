@@ -52,10 +52,12 @@ import {
   rateTicket,
   uploadTicketMedia,
 } from '../api'
-import type { Ticket, TicketMessage } from '../types'
 import {
   classifyLocalFile,
   TICKET_MAX_MESSAGE_BYTES,
+} from '../lib/attachment-files'
+import type { Ticket, TicketMessage } from '../types'
+import {
   TicketAttachmentPreviewBar,
   TicketMessageAttachments,
   type PendingTicketFile,
@@ -423,23 +425,23 @@ export function TicketDetailView({
           {!ticket.is_live_support &&
             typeof ticket.rating === 'number' &&
             ticket.rating > 0 && (
-            <div
-              className='inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 text-xs font-semibold text-amber-600 dark:text-amber-400'
-              title={t('Customer rating')}
-            >
-              {[1, 2, 3, 4, 5].map((star) => (
-                <Star
-                  key={star}
-                  className={
-                    star <= (ticket.rating ?? 0)
-                      ? 'h-3.5 w-3.5 fill-amber-500 text-amber-500'
-                      : 'text-muted-foreground/40 h-3.5 w-3.5'
-                  }
-                />
-              ))}
-              <span className='ms-1'>{ticket.rating}/5</span>
-            </div>
-          )}
+              <div
+                className='inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 text-xs font-semibold text-amber-600 dark:text-amber-400'
+                title={t('Customer rating')}
+              >
+                {[1, 2, 3, 4, 5].map((star) => (
+                  <Star
+                    key={star}
+                    className={
+                      star <= (ticket.rating ?? 0)
+                        ? 'h-3.5 w-3.5 fill-amber-500 text-amber-500'
+                        : 'text-muted-foreground/40 h-3.5 w-3.5'
+                    }
+                  />
+                ))}
+                <span className='ms-1'>{ticket.rating}/5</span>
+              </div>
+            )}
         </div>
 
         <div className='flex flex-wrap items-center gap-2'>
@@ -594,48 +596,48 @@ export function TicketDetailView({
             ticket.id > 0 &&
             ticket.is_claimed &&
             !ticket.human_connected && (
-            <div className='text-foreground flex items-center justify-between gap-3 rounded-none border border-amber-500/40 bg-amber-500/10 p-3 text-xs'>
-              <div>
-                <span className='font-bold text-amber-800 dark:text-amber-300'>
-                  {t('Support representative is ready!')}
-                </span>
-                <p className='text-muted-foreground text-[11px]'>
-                  {t(
-                    'Connect to human support to speak with a representative, or continue with AI.'
-                  )}
-                </p>
-              </div>
-              <Button
-                size='sm'
-                className='shrink-0 rounded-none bg-emerald-600 font-medium text-white hover:bg-emerald-700'
-                onClick={async () => {
-                  if (!Number.isFinite(ticket.id) || ticket.id <= 0) {
-                    toast.error(t('Ticket not found'))
-                    return
-                  }
-                  try {
-                    const res = await connectHumanSupport(ticket.id, {
-                      silent: false,
-                    })
-                    if (res.success) {
-                      toast.success(t('Connected to human support'))
-                      setTicket((prev) =>
-                        prev ? { ...prev, human_connected: true } : prev
-                      )
-                    } else {
-                      toast.error(
-                        res.message || t('Failed to connect to human support')
-                      )
+              <div className='text-foreground flex items-center justify-between gap-3 rounded-none border border-amber-500/40 bg-amber-500/10 p-3 text-xs'>
+                <div>
+                  <span className='font-bold text-amber-800 dark:text-amber-300'>
+                    {t('Support representative is ready!')}
+                  </span>
+                  <p className='text-muted-foreground text-[11px]'>
+                    {t(
+                      'Connect to human support to speak with a representative, or continue with AI.'
+                    )}
+                  </p>
+                </div>
+                <Button
+                  size='sm'
+                  className='shrink-0 rounded-none bg-emerald-600 font-medium text-white hover:bg-emerald-700'
+                  onClick={async () => {
+                    if (!Number.isFinite(ticket.id) || ticket.id <= 0) {
+                      toast.error(t('Ticket not found'))
+                      return
                     }
-                  } catch {
-                    toast.error(t('Failed to connect to human support'))
-                  }
-                }}
-              >
-                {t('Connect to Human Support')}
-              </Button>
-            </div>
-          )}
+                    try {
+                      const res = await connectHumanSupport(ticket.id, {
+                        silent: false,
+                      })
+                      if (res.success) {
+                        toast.success(t('Connected to human support'))
+                        setTicket((prev) =>
+                          prev ? { ...prev, human_connected: true } : prev
+                        )
+                      } else {
+                        toast.error(
+                          res.message || t('Failed to connect to human support')
+                        )
+                      }
+                    } catch {
+                      toast.error(t('Failed to connect to human support'))
+                    }
+                  }}
+                >
+                  {t('Connect to Human Support')}
+                </Button>
+              </div>
+            )}
 
           {messages.map((msg, idx) => {
             const isStaff = msg.is_admin
@@ -770,8 +772,7 @@ export function TicketDetailView({
                       >
                         <Star
                           className={
-                            s <=
-                            (csatHover || (ticket.rating ?? 0))
+                            s <= (csatHover || (ticket.rating ?? 0))
                               ? 'h-5 w-5 fill-amber-500 text-amber-500'
                               : 'text-muted-foreground/40 h-5 w-5'
                           }

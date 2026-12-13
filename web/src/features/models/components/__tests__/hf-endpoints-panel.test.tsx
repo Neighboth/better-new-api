@@ -15,6 +15,8 @@ import {
 } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
+import { mockMediaTracks } from '@/features/studio/components/__tests__/media-tracks'
+
 import { HfEndpointsPanel } from '../hf-endpoints-panel'
 
 const { I18nextProvider, initReactI18next } = await import('react-i18next')
@@ -29,11 +31,11 @@ vi.mock('../../api', () => ({
   listHfEndpoints: vi.fn(),
   createHfEndpoint: vi.fn(),
   deleteHfEndpoint: vi.fn(),
+  testHfEndpoint: vi.fn(),
 }))
 
-const { createHfEndpoint, deleteHfEndpoint, listHfEndpoints } = await import(
-  '../../api'
-)
+const { createHfEndpoint, deleteHfEndpoint, listHfEndpoints, testHfEndpoint } =
+  await import('../../api')
 
 async function renderPanel() {
   const client = new QueryClient({
@@ -63,6 +65,7 @@ async function renderPanel() {
   )
 }
 
+beforeEach(mockMediaTracks)
 beforeEach(() => {
   vi.mocked(listHfEndpoints).mockResolvedValue({
     success: true,
@@ -88,6 +91,29 @@ afterEach(() => {
 })
 
 describe('HfEndpointsPanel', () => {
+  test('keeps the test video and its link reachable on small screens', async () => {
+    vi.mocked(testHfEndpoint).mockResolvedValueOnce({
+      success: true,
+      data: { type: 'video', media_url: '/clip.webm', latency_ms: 20 },
+    })
+    await renderPanel()
+    const row = await screen.findByRole('row', { name: /acme\/my-llm/ })
+    fireEvent.click(within(row).getByRole('button', { name: 'Test' }))
+    const modal = await screen.findByRole('dialog')
+    fireEvent.click(within(modal).getByRole('button', { name: 'Test' }))
+    expect(
+      await within(modal).findByRole('link', { name: '/clip.webm' })
+    ).toHaveAttribute('href', '/clip.webm')
+    expect(modal).toHaveClass('overflow-y-auto')
+    const video = modal.querySelector('video')
+    expect(video).toHaveAttribute('src', '/clip.webm')
+    expect(modal.querySelector('.studio-video-frame')).toHaveClass(
+      'max-h-[min(18rem,45dvh)]'
+    )
+    expect(video).toHaveAttribute('playsinline')
+    expect(video).toHaveClass('object-contain')
+  })
+
   test('lists endpoints in the table', async () => {
     renderPanel()
     expect(await screen.findByText('acme/my-llm')).toBeInTheDocument()

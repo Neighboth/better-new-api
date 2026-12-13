@@ -148,7 +148,9 @@ export function AdminVideosTable() {
         rows.forEach((row) => next.delete(row.key))
         return next
       })
-      void queryClient.invalidateQueries({ queryKey: ['admin-generated-videos'] })
+      void queryClient.invalidateQueries({
+        queryKey: ['admin-generated-videos'],
+      })
     },
     onError: () => {
       toast.error(t('Failed to delete video'))
@@ -156,10 +158,16 @@ export function AdminVideosTable() {
   })
 
   const warnMutation = useMutation({
-    mutationFn: async ({ rows, reason }: { rows: AdminVideoRow[]; reason: string }) => {
-      const userIds = Array.from(
-        new Set(rows.map((row) => row.user_id).filter((id) => id > 0))
-      )
+    mutationFn: async ({
+      rows,
+      reason,
+    }: {
+      rows: AdminVideoRow[]
+      reason: string
+    }) => {
+      const userIds = [
+        ...new Set(rows.map((row) => row.user_id).filter((id) => id > 0)),
+      ]
       for (const userId of userIds) {
         const res = await api.post(`/api/user/${userId}/warn`, { reason })
         if (!res.data?.success) {
@@ -170,7 +178,8 @@ export function AdminVideosTable() {
     onSuccess: (_data, vars) => {
       toast.success(
         t('Warning issued to {{count}} user(s)', {
-          count: new Set(vars.rows.map((r) => r.user_id).filter((id) => id > 0)).size,
+          count: new Set(vars.rows.map((r) => r.user_id).filter((id) => id > 0))
+            .size,
         })
       )
       setWarnTargets([])
@@ -227,7 +236,9 @@ export function AdminVideosTable() {
           >
             <RefreshCw
               className={
-                listQuery.isFetching ? 'mr-1.5 size-3.5 animate-spin' : 'mr-1.5 size-3.5'
+                listQuery.isFetching
+                  ? 'mr-1.5 size-3.5 animate-spin'
+                  : 'mr-1.5 size-3.5'
               }
             />
             {t('Refresh')}
@@ -315,11 +326,13 @@ export function AdminVideosTable() {
                   <TableHead className='w-40'>{t('Model')}</TableHead>
                   <TableHead className='w-40'>{t('Date')}</TableHead>
                   <TableHead className='w-28'>{t('Video')}</TableHead>
-                  <TableHead className='w-28 text-right'>{t('Actions')}</TableHead>
+                  <TableHead className='w-28 text-right'>
+                    {t('Actions')}
+                  </TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {listQuery.isLoading ? (
+                {listQuery.isLoading && (
                   <TableRow>
                     <TableCell
                       colSpan={7}
@@ -328,7 +341,8 @@ export function AdminVideosTable() {
                       <Loader2 className='mx-auto size-5 animate-spin' />
                     </TableCell>
                   </TableRow>
-                ) : items.length === 0 ? (
+                )}
+                {!listQuery.isLoading && items.length === 0 && (
                   <TableRow>
                     <TableCell
                       colSpan={7}
@@ -337,7 +351,8 @@ export function AdminVideosTable() {
                       {t('No generated videos found')}
                     </TableCell>
                   </TableRow>
-                ) : (
+                )}
+                {!listQuery.isLoading &&
                   items.map((row) => (
                     <TableRow key={row.key}>
                       <TableCell>
@@ -350,7 +365,7 @@ export function AdminVideosTable() {
                         />
                       </TableCell>
                       <TableCell className='font-mono text-xs font-medium'>
-                        <div className='truncate max-w-32' title={row.username}>
+                        <div className='max-w-32 truncate' title={row.username}>
                           {row.username || `#${row.user_id}`}
                         </div>
                       </TableCell>
@@ -363,12 +378,17 @@ export function AdminVideosTable() {
                         </p>
                       </TableCell>
                       <TableCell>
-                        <Badge variant='outline' className='max-w-36 truncate font-mono text-[11px]'>
+                        <Badge
+                          variant='outline'
+                          className='max-w-36 truncate font-mono text-[11px]'
+                        >
                           {row.model || '-'}
                         </Badge>
                       </TableCell>
                       <TableCell className='text-muted-foreground text-xs whitespace-nowrap'>
-                        {row.created_at > 0 ? formatTimestamp(row.created_at) : '-'}
+                        {row.created_at > 0
+                          ? formatTimestamp(row.created_at)
+                          : '-'}
                       </TableCell>
                       <TableCell>
                         <Button
@@ -411,8 +431,7 @@ export function AdminVideosTable() {
                         </div>
                       </TableCell>
                     </TableRow>
-                  ))
-                )}
+                  ))}
               </TableBody>
             </Table>
           </div>
@@ -475,31 +494,34 @@ export function AdminVideosTable() {
           if (!open) setPreviewVideo(null)
         }}
       >
-        <DialogContent className='sm:max-w-3xl'>
-          <DialogHeader>
-            <DialogTitle className='flex flex-wrap items-center gap-2 text-base'>
-              <span>{previewVideo?.username || `#${previewVideo?.user_id}`}</span>
+        <DialogContent className='flex flex-col overflow-y-auto sm:max-w-3xl'>
+          <DialogHeader className='max-h-[min(10rem,30dvh)] min-h-6 overflow-y-auto pr-6'>
+            <DialogTitle className='flex shrink-0 flex-wrap items-center gap-2 text-base wrap-anywhere'>
+              <span>
+                {previewVideo?.username || `#${previewVideo?.user_id}`}
+              </span>
               {previewVideo?.model && (
-                <Badge variant='secondary' className='font-mono text-xs'>
+                <Badge
+                  variant='secondary'
+                  className='h-auto max-w-full rounded-lg font-mono text-xs whitespace-normal'
+                >
                   {previewVideo.model}
                 </Badge>
               )}
             </DialogTitle>
             {previewVideo?.prompt && (
-              <DialogDescription className='max-h-24 overflow-y-auto whitespace-pre-wrap text-xs'>
+              <DialogDescription className='shrink-0 text-xs wrap-anywhere whitespace-pre-wrap'>
                 {previewVideo.prompt}
               </DialogDescription>
             )}
           </DialogHeader>
           {previewVideo && (
-            <div className='overflow-hidden rounded-xl bg-black'>
-              <VideoJsPlayer
-                src={previewVideo.video_url}
-                autoPlay
-                controls
-                className='max-h-[65vh] w-full'
-              />
-            </div>
+            <VideoJsPlayer
+              src={previewVideo.video_url}
+              autoPlay
+              controls
+              className='max-h-[65dvh] min-h-[var(--video-control-height)] rounded-xl bg-black'
+            />
           )}
         </DialogContent>
       </Dialog>

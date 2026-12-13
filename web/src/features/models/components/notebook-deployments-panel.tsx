@@ -1,8 +1,12 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  skipToken,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query'
 import {
   Check,
   Copy,
-  ExternalLink,
   Gauge,
   Loader2,
   Pencil,
@@ -110,6 +114,7 @@ import {
   PROVIDER_LABELS,
   type DeploymentProviderId,
 } from '../lib/hardware-catalog'
+import { ModelTestOutput } from './model-test-output'
 
 const TASK_TYPES = [
   { id: 'text', label: 'Text Generation (LLM)' },
@@ -159,8 +164,8 @@ function sanitizeDeploymentName(repoId: string): string {
   const base = repoId.split('/').pop() ?? 'model'
   return base
     .toLowerCase()
-    .replace(/[^a-z0-9-]+/g, '-')
-    .replace(/^-+|-+$/g, '')
+    .replaceAll(/[^a-z0-9-]+/g, '-')
+    .replaceAll(/^-+|-+$/g, '')
     .slice(0, 40)
 }
 
@@ -200,7 +205,7 @@ function DeploymentStatusCell({ item }: { item: NotebookDeploymentItem }) {
       />
       {item.status_message ? (
         <span
-          className='text-[11px] text-muted-foreground max-w-[200px] truncate'
+          className='text-muted-foreground max-w-[200px] truncate text-[11px]'
           title={item.status_message}
         >
           {item.status_message}
@@ -246,7 +251,10 @@ export function UnifiedDeploymentsPanel({
   const [modelId, setModelId] = useState('')
   const [modelRepo, setModelRepo] = useState('')
   const [modelFile, setModelFile] = useState('')
-  const [modelFiles, setModelFiles] = useState<ModelFileSpec[]>([])
+  const nextFileId = useRef(0)
+  const [modelFiles, setModelFiles] = useState<
+    (ModelFileSpec & { rowId: number })[]
+  >([])
   const [repoFileSuggestions, setRepoFileSuggestions] = useState<string[]>([])
   const [loadingRepoFiles, setLoadingRepoFiles] = useState(false)
   const [taskType, setTaskType] = useState<string>('text')
@@ -291,15 +299,10 @@ export function UnifiedDeploymentsPanel({
   const [accelerator, setAccelerator] = useState<string>(
     hardwareOptions[0]?.id ?? 'CPU'
   )
-  const [fallbackAccelerators, setFallbackAccelerators] = useState<string[]>(
-    []
-  )
+  const [fallbackAccelerators, setFallbackAccelerators] = useState<string[]>([])
 
   useEffect(() => {
-    if (
-      enabledProviders.length > 0 &&
-      !enabledProviders.includes(provider)
-    ) {
+    if (enabledProviders.length > 0 && !enabledProviders.includes(provider)) {
       setProvider(enabledProviders[0])
     }
   }, [enabledProviders, provider])
@@ -324,8 +327,7 @@ export function UnifiedDeploymentsPanel({
   const handleProviderChange = (next: DeploymentProviderId) => {
     setProvider(next)
     const nextAccs = providerAccounts[next] ?? []
-    const def =
-      nextAccs.find((a) => a.enabled && a.configured) ?? nextAccs[0]
+    const def = nextAccs.find((a) => a.enabled && a.configured) ?? nextAccs[0]
     setAccountId(def?.id ?? '')
     const nextHw = getHardwareForTier(next, def?.tier, def?.eligible_gpus)
     setAccelerator(nextHw[0]?.id ?? 'CPU')
@@ -347,13 +349,15 @@ export function UnifiedDeploymentsPanel({
   })
   const groupOptions: Option[] = useMemo(() => {
     const raw = (groupsQuery.data as any)?.data
-    const list: string[] = Array.isArray(raw) && raw.length > 0 ? raw : ['default']
+    const list: string[] =
+      Array.isArray(raw) && raw.length > 0 ? raw : ['default']
     return list.map((g) => ({ label: g, value: g }))
   }, [groupsQuery.data])
 
   // Details & Live Console Drawer
-  const [detailsItem, setDetailsItem] =
-    useState<NotebookDeploymentItem | null>(null)
+  const [detailsItem, setDetailsItem] = useState<NotebookDeploymentItem | null>(
+    null
+  )
   const [detailsTab, setDetailsTab] = useState<'overview' | 'logs'>('overview')
   const [editGroups, setEditGroups] = useState<string[]>(['default'])
   const [editPriority, setEditPriority] = useState(0)
@@ -380,7 +384,9 @@ export function UnifiedDeploymentsPanel({
 
   const logsQuery = useQuery({
     queryKey: ['notebook-deployment-logs', detailsItem?.id],
-    queryFn: () => getNotebookDeploymentLogs(detailsItem!.id),
+    queryFn: detailsItem
+      ? () => getNotebookDeploymentLogs(detailsItem.id)
+      : skipToken,
     enabled: Boolean(detailsItem) && detailsTab === 'logs',
     refetchOnWindowFocus: false,
     refetchInterval:
@@ -397,8 +403,9 @@ export function UnifiedDeploymentsPanel({
     }
   }, [logsQuery.data?.data?.logs, detailsTab])
 
-  const [testTarget, setTestTarget] =
-    useState<NotebookDeploymentItem | null>(null)
+  const [testTarget, setTestTarget] = useState<NotebookDeploymentItem | null>(
+    null
+  )
   const [testPrompt, setTestPrompt] = useState(
     'Hello! Describe yourself briefly.'
   )
@@ -432,8 +439,7 @@ export function UnifiedDeploymentsPanel({
       const rows = query.state.data?.data ?? []
       return rows.some(
         (r) =>
-          r.enabled !== 2 &&
-          ACTIVE_STATUSES.has((r.status || '').toLowerCase())
+          r.enabled !== 2 && ACTIVE_STATUSES.has((r.status || '').toLowerCase())
       )
         ? 3000
         : false
@@ -443,7 +449,8 @@ export function UnifiedDeploymentsPanel({
   const items = listQuery.data?.data ?? []
 
   const selectedTaskLabel =
-    TASK_TYPES.find((tk) => tk.id === taskType)?.label ?? 'Text Generation (LLM)'
+    TASK_TYPES.find((tk) => tk.id === taskType)?.label ??
+    'Text Generation (LLM)'
   const selectedHwLabel =
     hardwareOptions.find((hw) => hw.id === accelerator)?.label ?? accelerator
   const formatAccountLabel = (acc: DeploymentAccountSummary) => {
@@ -461,7 +468,9 @@ export function UnifiedDeploymentsPanel({
         model_id: modelId.trim() || undefined,
         model_repo: modelRepo.trim(),
         model_file: modelFile.trim() || undefined,
-        model_files: modelFiles.filter((mf) => mf.file.trim() !== ''),
+        model_files: modelFiles
+          .filter((mf) => mf.file.trim() !== '')
+          .map(({ repo, file, role }) => ({ repo, file, role })),
         task_type: taskType,
         accelerator,
         fallback_accelerators: fallbackAccelerators,
@@ -549,7 +558,14 @@ export function UnifiedDeploymentsPanel({
     setModelFile(picked.filename ?? '')
     setTaskType(picked.taskType)
     if (picked.filename) {
-      setModelFiles([{ repo: picked.repoId, file: picked.filename, role: 'main' }])
+      setModelFiles([
+        {
+          rowId: nextFileId.current++,
+          repo: picked.repoId,
+          file: picked.filename,
+          role: 'main',
+        },
+      ])
     }
     if (!name.trim()) {
       setName(sanitizeDeploymentName(picked.repoId))
@@ -702,10 +718,7 @@ export function UnifiedDeploymentsPanel({
         if (testPollCancelledRef.current) break
         let pollRes
         try {
-          pollRes = await getNotebookDeploymentTestStatus(
-            testTarget.id,
-            jobId
-          )
+          pollRes = await getNotebookDeploymentTestStatus(testTarget.id, jobId)
           consecutivePollErrors = 0
         } catch (pollErr) {
           consecutivePollErrors += 1
@@ -769,7 +782,7 @@ export function UnifiedDeploymentsPanel({
   return (
     <TooltipProvider delay={200}>
       <div className='flex h-full min-h-0 flex-col gap-4'>
-        <div className='rounded-lg border overflow-auto'>
+        <div className='overflow-auto rounded-lg border'>
           <Table>
             <TableHeader>
               <TableRow>
@@ -785,22 +798,24 @@ export function UnifiedDeploymentsPanel({
               </TableRow>
             </TableHeader>
             <TableBody>
-              {listQuery.isLoading ? (
+              {listQuery.isLoading && (
                 <TableRow>
-                  <TableCell colSpan={9} className='text-center py-8'>
-                    <Loader2 className='h-5 w-5 animate-spin mx-auto text-muted-foreground' />
+                  <TableCell colSpan={9} className='py-8 text-center'>
+                    <Loader2 className='text-muted-foreground mx-auto h-5 w-5 animate-spin' />
                   </TableCell>
                 </TableRow>
-              ) : items.length === 0 ? (
+              )}
+              {!listQuery.isLoading && items.length === 0 && (
                 <TableRow>
                   <TableCell
                     colSpan={9}
-                    className='text-center py-10 text-muted-foreground text-sm'
+                    className='text-muted-foreground py-10 text-center text-sm'
                   >
                     {t('No deployments available. Create one to get started.')}
                   </TableCell>
                 </TableRow>
-              ) : (
+              )}
+              {!listQuery.isLoading &&
                 items.map((item) => {
                   const extraFiles = parseModelFiles(item.model_files)
                   const groups = parseGroups(item.group)
@@ -809,7 +824,7 @@ export function UnifiedDeploymentsPanel({
                     PROVIDER_LABELS[item.provider as DeploymentProviderId] ??
                     item.provider
                   const showAccLabel =
-                    Boolean(item.account_label) &&
+                    item.account_label &&
                     ((providerAccounts[item.provider]?.length ?? 0) > 1 ||
                       item.account_label !== '#1')
 
@@ -819,7 +834,7 @@ export function UnifiedDeploymentsPanel({
                       className={isDisabled ? DISABLED_ROW_DESKTOP : undefined}
                     >
                       <TableCell>
-                        <div className='flex flex-col gap-0.5 max-w-[240px] min-w-0'>
+                        <div className='flex max-w-[240px] min-w-0 flex-col gap-0.5'>
                           <TruncatedText
                             text={item.name}
                             className={cn(
@@ -829,8 +844,10 @@ export function UnifiedDeploymentsPanel({
                             )}
                             maxWidth='max-w-full'
                           />
-                          <div className='flex items-center gap-1.5 text-xs text-muted-foreground font-mono truncate'>
-                            <span className='truncate'>{item.model_id || item.model_repo}</span>
+                          <div className='text-muted-foreground flex items-center gap-1.5 truncate font-mono text-xs'>
+                            <span className='truncate'>
+                              {item.model_id || item.model_repo}
+                            </span>
                             {extraFiles.length > 0 && (
                               <span className='shrink-0'>
                                 (+{extraFiles.length})
@@ -849,7 +866,7 @@ export function UnifiedDeploymentsPanel({
                           />
                           {showAccLabel ? (
                             <StatusBadge
-                              label={item.account_label!}
+                              label={item.account_label}
                               variant='neutral'
                               size='sm'
                               copyable={false}
@@ -872,7 +889,9 @@ export function UnifiedDeploymentsPanel({
                           value={item.priority ?? 0}
                           min={-999}
                           onChange={(val) =>
-                            void handleInlineFieldUpdate(item, { priority: val })
+                            void handleInlineFieldUpdate(item, {
+                              priority: val,
+                            })
                           }
                         />
                       </TableCell>
@@ -894,7 +913,7 @@ export function UnifiedDeploymentsPanel({
                           className='font-mono'
                         />
                       </TableCell>
-                      <TableCell className='font-mono text-xs text-muted-foreground whitespace-nowrap'>
+                      <TableCell className='text-muted-foreground font-mono text-xs whitespace-nowrap'>
                         {formatTimestampToDate(item.created_time)}
                       </TableCell>
                       <TableCell>
@@ -1005,8 +1024,7 @@ export function UnifiedDeploymentsPanel({
                       </TableCell>
                     </TableRow>
                   )
-                })
-              )}
+                })}
             </TableBody>
           </Table>
         </div>
@@ -1103,7 +1121,10 @@ export function UnifiedDeploymentsPanel({
                               : t('Select account')}
                           </SelectValue>
                         </SelectTrigger>
-                        <SelectContent alignItemWithTrigger={false} align='start'>
+                        <SelectContent
+                          alignItemWithTrigger={false}
+                          align='start'
+                        >
                           {accountsForProvider.map((acc) => (
                             <SelectItem key={acc.id} value={acc.id}>
                               {formatAccountLabel(acc)}
@@ -1141,7 +1162,10 @@ export function UnifiedDeploymentsPanel({
                         <SelectTrigger className='w-full'>
                           <SelectValue>{t(selectedTaskLabel)}</SelectValue>
                         </SelectTrigger>
-                        <SelectContent alignItemWithTrigger={false} align='start'>
+                        <SelectContent
+                          alignItemWithTrigger={false}
+                          align='start'
+                        >
                           {TASK_TYPES.map((tk) => (
                             <SelectItem key={tk.id} value={tk.id}>
                               {t(tk.label)}
@@ -1161,7 +1185,7 @@ export function UnifiedDeploymentsPanel({
                         placeholder='Qwen/Qwen2.5-7B-Instruct'
                         value={modelRepo}
                         onChange={(e) => setModelRepo(e.target.value)}
-                        className='flex-1 min-w-0'
+                        className='min-w-0 flex-1'
                       />
                       <Button
                         type='button'
@@ -1174,7 +1198,7 @@ export function UnifiedDeploymentsPanel({
                       </Button>
                     </div>
                     {modelFile ? (
-                      <p className='text-xs text-muted-foreground font-mono'>
+                      <p className='text-muted-foreground font-mono text-xs'>
                         {t('Selected file')}: {modelFile}
                       </p>
                     ) : null}
@@ -1183,14 +1207,16 @@ export function UnifiedDeploymentsPanel({
                         {t('Model ID (Optional)')}
                       </label>
                       <Input
-                        placeholder={t('custom-model-id (defaults to repo name)')}
+                        placeholder={t(
+                          'custom-model-id (defaults to repo name)'
+                        )}
                         value={modelId}
                         onChange={(e) => setModelId(e.target.value)}
                       />
                     </div>
                   </div>
 
-                  <div className='space-y-2 rounded-lg border p-3 bg-muted/15'>
+                  <div className='bg-muted/15 space-y-2 rounded-lg border p-3'>
                     <div className='flex flex-wrap items-center justify-between gap-2'>
                       <span className='text-xs font-medium'>
                         {t('Multi-File Components (Optional)')}
@@ -1205,7 +1231,7 @@ export function UnifiedDeploymentsPanel({
                           onClick={handleFetchRepoFiles}
                         >
                           {loadingRepoFiles && (
-                            <Loader2 className='h-3 w-3 mr-1 animate-spin' />
+                            <Loader2 className='mr-1 h-3 w-3 animate-spin' />
                           )}
                           {t('List Repo Files')}
                         </Button>
@@ -1214,16 +1240,18 @@ export function UnifiedDeploymentsPanel({
                           variant='outline'
                           size='sm'
                           className='h-7 text-xs'
-                          onClick={() =>
+                          onClick={() => {
+                            const rowId = nextFileId.current++
                             setModelFiles((prev) => [
                               ...prev,
                               {
+                                rowId,
                                 repo: modelRepo.trim(),
                                 file: '',
                                 role: 'extra',
                               },
                             ])
-                          }
+                          }}
                         >
                           {t('Add File')}
                         </Button>
@@ -1238,25 +1266,25 @@ export function UnifiedDeploymentsPanel({
                             type='button'
                             variant='secondary'
                             size='sm'
-                            className='h-6 text-[11px] font-mono px-2'
-                            onClick={() =>
+                            className='h-6 px-2 font-mono text-[11px]'
+                            onClick={() => {
+                              const rowId = nextFileId.current++
+                              let role: ModelFileSpec['role'] = 'main'
+                              if (/vae/i.test(fn)) role = 'vae'
+                              else if (/lora/i.test(fn)) role = 'lora'
+                              else if (/encoder|t5|clip/i.test(fn)) {
+                                role = 'text_encoder'
+                              }
                               setModelFiles((prev) => [
                                 ...prev,
                                 {
+                                  rowId,
                                   repo: modelRepo.trim(),
                                   file: fn,
-                                  role: fn.toLowerCase().includes('vae')
-                                    ? 'vae'
-                                    : fn.toLowerCase().includes('lora')
-                                      ? 'lora'
-                                      : fn.toLowerCase().includes('encoder') ||
-                                          fn.toLowerCase().includes('t5') ||
-                                          fn.toLowerCase().includes('clip')
-                                        ? 'text_encoder'
-                                        : 'main',
+                                  role,
                                 },
                               ])
-                            }
+                            }}
                           >
                             + {fn}
                           </Button>
@@ -1270,7 +1298,7 @@ export function UnifiedDeploymentsPanel({
                           ?.label ?? 'Extra / Shard'
                       return (
                         <div
-                          key={idx}
+                          key={mf.rowId}
                           className='grid grid-cols-[130px_1fr_1fr_auto] items-center gap-1.5'
                         >
                           <Select
@@ -1292,7 +1320,10 @@ export function UnifiedDeploymentsPanel({
                             <SelectTrigger className='h-8 w-full text-xs'>
                               <SelectValue>{t(roleLabel)}</SelectValue>
                             </SelectTrigger>
-                            <SelectContent alignItemWithTrigger={false} align='start'>
+                            <SelectContent
+                              alignItemWithTrigger={false}
+                              align='start'
+                            >
                               {FILE_ROLES.map((r) => (
                                 <SelectItem key={r.id} value={r.id}>
                                   {t(r.label)}
@@ -1310,7 +1341,7 @@ export function UnifiedDeploymentsPanel({
                                 )
                               )
                             }
-                            className='h-8 text-xs font-mono'
+                            className='h-8 font-mono text-xs'
                           />
                           <Input
                             placeholder='model.safetensors'
@@ -1322,7 +1353,7 @@ export function UnifiedDeploymentsPanel({
                                 )
                               )
                             }
-                            className='h-8 text-xs font-mono'
+                            className='h-8 font-mono text-xs'
                           />
                           <Button
                             type='button'
@@ -1370,7 +1401,7 @@ export function UnifiedDeploymentsPanel({
                       }
                       value={bulkPasteText}
                       onChange={(e) => setBulkPasteText(e.target.value)}
-                      className='text-xs font-mono'
+                      className='font-mono text-xs'
                     />
                     <div className='flex justify-end'>
                       <Button
@@ -1385,7 +1416,7 @@ export function UnifiedDeploymentsPanel({
                   </div>
 
                   {bulkQueue.length > 0 && (
-                    <div className='space-y-1.5 max-h-48 overflow-y-auto rounded-lg border p-2'>
+                    <div className='max-h-48 space-y-1.5 overflow-y-auto rounded-lg border p-2'>
                       {bulkQueue.map((entry, idx) => (
                         <div
                           key={entry.key}
@@ -1402,7 +1433,7 @@ export function UnifiedDeploymentsPanel({
                             }
                             className='h-7 w-32 font-mono text-xs'
                           />
-                          <span className='font-mono truncate flex-1'>
+                          <span className='flex-1 truncate font-mono'>
                             {entry.modelRepo}
                             {entry.modelFile ? ` (${entry.modelFile})` : ''}
                           </span>
@@ -1464,7 +1495,7 @@ export function UnifiedDeploymentsPanel({
                     <label className='text-xs font-medium'>
                       {t('Alternative / Fallback Hardware (if primary fails)')}
                     </label>
-                    <div className='flex flex-wrap gap-1.5 rounded-lg border p-2.5 bg-muted/20'>
+                    <div className='bg-muted/20 flex flex-wrap gap-1.5 rounded-lg border p-2.5'>
                       {hardwareOptions
                         .filter((hw) => hw.id !== accelerator)
                         .map((hw) => {
@@ -1475,7 +1506,7 @@ export function UnifiedDeploymentsPanel({
                               type='button'
                               size='sm'
                               variant={selected ? 'default' : 'outline'}
-                              className='h-7 text-xs gap-1'
+                              className='h-7 gap-1 text-xs'
                               onClick={() => toggleFallback(hw.id)}
                             >
                               {selected && <Check className='h-3 w-3' />}
@@ -1528,7 +1559,10 @@ export function UnifiedDeploymentsPanel({
                               : t('Default')}
                           </SelectValue>
                         </SelectTrigger>
-                        <SelectContent alignItemWithTrigger={false} align='start'>
+                        <SelectContent
+                          alignItemWithTrigger={false}
+                          align='start'
+                        >
                           <SelectItem value='0'>{t('Default')}</SelectItem>
                           {[1, 2, 4, 8, 16, 32].map((c) => (
                             <SelectItem key={c} value={String(c)}>
@@ -1551,7 +1585,10 @@ export function UnifiedDeploymentsPanel({
                             {memoryGb > 0 ? `${memoryGb} GB` : t('Default')}
                           </SelectValue>
                         </SelectTrigger>
-                        <SelectContent alignItemWithTrigger={false} align='start'>
+                        <SelectContent
+                          alignItemWithTrigger={false}
+                          align='start'
+                        >
                           <SelectItem value='0'>{t('Default')}</SelectItem>
                           {[2, 4, 8, 16, 32, 64, 128].map((g) => (
                             <SelectItem key={g} value={String(g)}>
@@ -1590,9 +1627,7 @@ export function UnifiedDeploymentsPanel({
                   </div>
 
                   <div className='space-y-1.5'>
-                    <label className='text-xs font-medium'>
-                      {t('Weight')}
-                    </label>
+                    <label className='text-xs font-medium'>{t('Weight')}</label>
                     <Input
                       type='number'
                       min={1}
@@ -1621,9 +1656,7 @@ export function UnifiedDeploymentsPanel({
             </form>
 
             <SheetFooter className={sideDrawerFooterClassName()}>
-              <SheetClose
-                render={<Button variant='outline' type='button' />}
-              >
+              <SheetClose render={<Button variant='outline' type='button' />}>
                 {t('Cancel')}
               </SheetClose>
               {createMode === 'bulk' ? (
@@ -1635,7 +1668,7 @@ export function UnifiedDeploymentsPanel({
                   }
                 >
                   {batchCreateMutation.isPending && (
-                    <Loader2 className='h-4 w-4 mr-1.5 animate-spin' />
+                    <Loader2 className='mr-1.5 h-4 w-4 animate-spin' />
                   )}
                   {t('Create All ({{count}})', { count: bulkQueue.length })}
                 </Button>
@@ -1650,7 +1683,7 @@ export function UnifiedDeploymentsPanel({
                   }
                 >
                   {createMutation.isPending && (
-                    <Loader2 className='h-4 w-4 mr-1.5 animate-spin' />
+                    <Loader2 className='mr-1.5 h-4 w-4 animate-spin' />
                   )}
                   {t('Create deployment')}
                 </Button>
@@ -1703,7 +1736,7 @@ export function UnifiedDeploymentsPanel({
                     </TabsTrigger>
                   </TabsList>
 
-                  <TabsContent value='overview' className='space-y-4 mt-4'>
+                  <TabsContent value='overview' className='mt-4 space-y-4'>
                     <SideDrawerSection>
                       <div className='grid gap-3 text-xs sm:grid-cols-2'>
                         <div>
@@ -1735,7 +1768,7 @@ export function UnifiedDeploymentsPanel({
                             {detailsItem.model_repo}
                           </div>
                           {detailsItem.model_file ? (
-                            <div className='font-mono text-muted-foreground mt-0.5 break-all'>
+                            <div className='text-muted-foreground mt-0.5 font-mono break-all'>
                               {detailsItem.model_file}
                             </div>
                           ) : null}
@@ -1745,8 +1778,8 @@ export function UnifiedDeploymentsPanel({
                             {t('Endpoint URL')}
                           </div>
                           {detailsItem.endpoint_url ? (
-                            <div className='flex items-center gap-2 rounded-md border bg-muted/30 px-2.5 py-1.5'>
-                              <span className='font-mono text-xs break-all flex-1'>
+                            <div className='bg-muted/30 flex items-center gap-2 rounded-md border px-2.5 py-1.5'>
+                              <span className='flex-1 font-mono text-xs break-all'>
                                 {detailsItem.endpoint_url}
                               </span>
                               <Button
@@ -1770,14 +1803,14 @@ export function UnifiedDeploymentsPanel({
                           )}
                         </div>
                         {detailsItem.error_message ? (
-                          <div className='sm:col-span-2 rounded-md border border-destructive/40 bg-destructive/10 p-2.5 text-destructive break-words'>
+                          <div className='border-destructive/40 bg-destructive/10 text-destructive rounded-md border p-2.5 break-words sm:col-span-2'>
                             {detailsItem.error_message}
                           </div>
                         ) : null}
                         {(detailsItem.high_ram ||
                           (detailsItem.cpu_cores ?? 0) > 0 ||
                           (detailsItem.memory_gb ?? 0) > 0) && (
-                          <div className='sm:col-span-2 flex flex-wrap gap-2'>
+                          <div className='flex flex-wrap gap-2 sm:col-span-2'>
                             {detailsItem.high_ram && (
                               <StatusBadge
                                 label={t('High-RAM')}
@@ -1870,16 +1903,16 @@ export function UnifiedDeploymentsPanel({
                         onClick={handleSaveDetails}
                       >
                         {savingDetails && (
-                          <Loader2 className='h-3.5 w-3.5 mr-1.5 animate-spin' />
+                          <Loader2 className='mr-1.5 h-3.5 w-3.5 animate-spin' />
                         )}
                         {t('Save Routing')}
                       </Button>
                     </SideDrawerSection>
                   </TabsContent>
 
-                  <TabsContent value='logs' className='space-y-3 mt-4'>
+                  <TabsContent value='logs' className='mt-4 space-y-3'>
                     <div className='flex items-center justify-between gap-2'>
-                      <span className='text-xs text-muted-foreground'>
+                      <span className='text-muted-foreground text-xs'>
                         {logsQuery.data?.data?.status_message ||
                           detailsItem.status_message ||
                           t('Streaming live deployment logs...')}
@@ -1899,7 +1932,7 @@ export function UnifiedDeploymentsPanel({
                             toast.success(t('Copied'))
                           }}
                         >
-                          <Copy className='h-3 w-3 mr-1' />
+                          <Copy className='mr-1 h-3 w-3' />
                           {t('Copy')}
                         </Button>
                       </div>
@@ -1912,7 +1945,7 @@ export function UnifiedDeploymentsPanel({
                         stickToBottomRef.current =
                           el.scrollHeight - el.scrollTop - el.clientHeight <= 40
                       }}
-                      className='h-[380px] overflow-auto rounded-lg border bg-zinc-950 p-3 font-mono text-xs text-zinc-100 whitespace-pre-wrap break-words'
+                      className='h-[380px] overflow-auto rounded-lg border bg-zinc-950 p-3 font-mono text-xs break-words whitespace-pre-wrap text-zinc-100'
                     >
                       {logsQuery.data?.data?.logs ||
                         detailsItem.logs ||
@@ -1924,9 +1957,7 @@ export function UnifiedDeploymentsPanel({
             ) : null}
 
             <SheetFooter className={sideDrawerFooterClassName()}>
-              <SheetClose
-                render={<Button variant='outline' type='button' />}
-              >
+              <SheetClose render={<Button variant='outline' type='button' />}>
                 {t('Close')}
               </SheetClose>
             </SheetFooter>
@@ -1940,7 +1971,7 @@ export function UnifiedDeploymentsPanel({
             if (!open) setTestTarget(null)
           }}
         >
-          <DialogContent className='max-w-xl'>
+          <DialogContent className='flex max-w-xl flex-col overflow-y-auto wrap-anywhere'>
             <DialogHeader>
               <DialogTitle>
                 {t('Test Model')}: {testTarget?.model_repo}
@@ -1955,30 +1986,30 @@ export function UnifiedDeploymentsPanel({
                 />
                 <Button disabled={testing} onClick={handleRunTest}>
                   {testing ? (
-                    <Loader2 className='h-4 w-4 mr-1.5 animate-spin' />
+                    <Loader2 className='mr-1.5 h-4 w-4 animate-spin' />
                   ) : (
-                    <Play className='h-4 w-4 mr-1.5' />
+                    <Play className='mr-1.5 h-4 w-4' />
                   )}
                   {t('Test')}
                 </Button>
               </div>
 
               {testing && (
-                <div className='space-y-2 rounded-lg border p-3 bg-muted/20'>
+                <div className='bg-muted/20 space-y-2 rounded-lg border p-3'>
                   <div className='flex items-center justify-between text-xs'>
-                    <span className='font-medium truncate pr-2'>
+                    <span className='truncate pr-2 font-medium'>
                       {testStage || t('Starting test...')}
                     </span>
-                    <span className='font-mono shrink-0'>
+                    <span className='shrink-0 font-mono'>
                       <span className='font-semibold'>{testProgress}%</span>
                       <span className='text-muted-foreground ml-2'>
                         {testElapsedSec}s
                       </span>
                     </span>
                   </div>
-                  <div className='h-2 w-full overflow-hidden rounded-full bg-muted'>
+                  <div className='bg-muted h-2 w-full overflow-hidden rounded-full'>
                     <div
-                      className='h-full bg-primary transition-all duration-300'
+                      className='bg-primary h-full transition-all duration-300'
                       style={{ width: `${Math.max(2, testProgress)}%` }}
                     />
                   </div>
@@ -1986,76 +2017,21 @@ export function UnifiedDeploymentsPanel({
               )}
 
               {testError ? (
-                <div className='rounded-md border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive'>
+                <div className='border-destructive/40 bg-destructive/10 text-destructive rounded-md border p-3 text-xs'>
                   {testError}
                 </div>
               ) : null}
 
               {testResult ? (
-                <div className='space-y-3 rounded-lg border p-3 bg-muted/20'>
-                  <div className='flex items-center justify-between text-xs text-muted-foreground'>
-                    <span className='capitalize font-medium'>
+                <div className='bg-muted/20 space-y-3 rounded-lg border p-3'>
+                  <div className='text-muted-foreground flex items-center justify-between text-xs'>
+                    <span className='font-medium capitalize'>
                       {t('Response')} ({testResult.type})
                     </span>
                     <span>{testResult.latency_ms} ms</span>
                   </div>
 
-                  {testResult.type === 'video' && testResult.media_url ? (
-                    <div className='space-y-2'>
-                      <video
-                        src={testResult.media_url}
-                        controls
-                        className='w-full rounded-md max-h-72 bg-black'
-                      />
-                      <a
-                        href={testResult.media_url}
-                        target='_blank'
-                        rel='noreferrer'
-                        className='text-xs text-primary underline inline-flex items-center gap-1 break-all'
-                      >
-                        {testResult.media_url}
-                        <ExternalLink className='h-3 w-3 shrink-0' />
-                      </a>
-                    </div>
-                  ) : testResult.type === 'image' && testResult.media_url ? (
-                    <div className='space-y-2'>
-                      <img
-                        src={testResult.media_url}
-                        alt='Generated output'
-                        className='w-full rounded-md max-h-72 object-contain'
-                      />
-                      <a
-                        href={testResult.media_url}
-                        target='_blank'
-                        rel='noreferrer'
-                        className='text-xs text-primary underline inline-flex items-center gap-1 break-all'
-                      >
-                        {testResult.media_url}
-                        <ExternalLink className='h-3 w-3 shrink-0' />
-                      </a>
-                    </div>
-                  ) : testResult.type === 'audio' && testResult.media_url ? (
-                    <div className='space-y-2'>
-                      <audio
-                        src={testResult.media_url}
-                        controls
-                        className='w-full'
-                      />
-                      <a
-                        href={testResult.media_url}
-                        target='_blank'
-                        rel='noreferrer'
-                        className='text-xs text-primary underline inline-flex items-center gap-1 break-all'
-                      >
-                        {testResult.media_url}
-                        <ExternalLink className='h-3 w-3 shrink-0' />
-                      </a>
-                    </div>
-                  ) : (
-                    <pre className='max-h-64 overflow-auto whitespace-pre-wrap rounded-md bg-background p-3 text-xs border'>
-                      {testResult.text || testResult.raw}
-                    </pre>
-                  )}
+                  <ModelTestOutput result={testResult} />
                 </div>
               ) : null}
             </div>

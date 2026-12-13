@@ -1,12 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi } from '@tanstack/react-router'
-import { AlertCircle, ExternalLink, Loader2, Play, Plus, Search } from 'lucide-react'
+import { AlertCircle, Loader2, Play, Plus, Search } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { DataTablePage, useDataTable } from '@/components/data-table'
 import { HfModelPickerDialog } from '@/components/hf-model-picker-dialog'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -17,7 +18,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -27,8 +27,6 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
-import { useMediaQuery } from '@/hooks'
-import { useTableUrlState } from '@/hooks/use-table-url-state'
 import {
   Select,
   SelectContent,
@@ -37,6 +35,8 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
+import { useMediaQuery } from '@/hooks'
+import { useTableUrlState } from '@/hooks/use-table-url-state'
 
 import {
   createHfEndpoint,
@@ -50,6 +50,7 @@ import {
   useHfEndpointsColumns,
   type HfEndpointRow,
 } from './hf-endpoints-columns'
+import { ModelTestOutput } from './model-test-output'
 
 const route = getRouteApi('/_authenticated/models/$section')
 
@@ -111,8 +112,9 @@ export function HfEndpointsPanel() {
   const [testing, setTesting] = useState(false)
 
   const [detailsOpen, setDetailsOpen] = useState(false)
-  const [detailsEndpoint, setDetailsEndpoint] =
-    useState<HfEndpointRow | null>(null)
+  const [detailsEndpoint, setDetailsEndpoint] = useState<HfEndpointRow | null>(
+    null
+  )
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<HfEndpointRow | null>(null)
   const [isDeleting, setIsDeleting] = useState(false)
@@ -131,7 +133,10 @@ export function HfEndpointsPanel() {
   const filtered = useMemo(() => {
     const kw = keyword.trim().toLowerCase()
     return allEndpoints.filter((ep) => {
-      if (activeStatus && normalizeHfStatus(ep.status?.state) !== activeStatus) {
+      if (
+        activeStatus &&
+        normalizeHfStatus(ep.status?.state) !== activeStatus
+      ) {
         return false
       }
       if (!kw) return true
@@ -394,10 +399,7 @@ export function HfEndpointsPanel() {
               <label className='text-sm font-medium'>
                 {t('Private endpoint (token required)')}
               </label>
-              <Switch
-                checked={isProtected}
-                onCheckedChange={setIsProtected}
-              />
+              <Switch checked={isProtected} onCheckedChange={setIsProtected} />
             </div>
           </div>
           <DialogFooter>
@@ -425,7 +427,7 @@ export function HfEndpointsPanel() {
           <DialogHeader>
             <DialogTitle>{t('Endpoint details')}</DialogTitle>
           </DialogHeader>
-          <pre className='max-h-96 overflow-auto rounded-md bg-muted p-3 font-mono text-xs'>
+          <pre className='bg-muted max-h-96 overflow-auto rounded-md p-3 font-mono text-xs'>
             {JSON.stringify(detailsEndpoint, null, 2)}
           </pre>
         </DialogContent>
@@ -460,7 +462,12 @@ export function HfEndpointsPanel() {
           }
           if (!name.trim()) {
             const base = picked.repoId.split('/').pop() ?? 'hf-model'
-            setName(base.toLowerCase().replace(/[^a-z0-9-]+/g, '-').slice(0, 32))
+            setName(
+              base
+                .toLowerCase()
+                .replaceAll(/[^a-z0-9-]+/g, '-')
+                .slice(0, 32)
+            )
           }
         }}
       />
@@ -471,7 +478,7 @@ export function HfEndpointsPanel() {
           if (!open) setTestTarget(null)
         }}
       >
-        <DialogContent className='max-w-xl'>
+        <DialogContent className='flex max-w-xl flex-col overflow-y-auto wrap-anywhere'>
           <DialogHeader>
             <DialogTitle>
               {t('Test Model')}: {testTarget?.name}
@@ -486,78 +493,27 @@ export function HfEndpointsPanel() {
               />
               <Button disabled={testing} onClick={handleRunTest}>
                 {testing ? (
-                  <Loader2 className='h-4 w-4 mr-1.5 animate-spin' />
+                  <Loader2 className='mr-1.5 h-4 w-4 animate-spin' />
                 ) : (
-                  <Play className='h-4 w-4 mr-1.5' />
+                  <Play className='mr-1.5 h-4 w-4' />
                 )}
                 {t('Test')}
               </Button>
             </div>
             {testError ? (
-              <div className='rounded-md border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive'>
+              <div className='border-destructive/40 bg-destructive/10 text-destructive rounded-md border p-3 text-xs'>
                 {testError}
               </div>
             ) : null}
             {testResult ? (
-              <div className='space-y-3 rounded-lg border p-3 bg-muted/20'>
-                <div className='flex items-center justify-between text-xs text-muted-foreground'>
-                  <span className='capitalize font-medium'>
+              <div className='bg-muted/20 space-y-3 rounded-lg border p-3'>
+                <div className='text-muted-foreground flex items-center justify-between text-xs'>
+                  <span className='font-medium capitalize'>
                     {t('Response')} ({testResult.type})
                   </span>
                   <span>{testResult.latency_ms} ms</span>
                 </div>
-                {testResult.type === 'video' && testResult.media_url ? (
-                  <div className='space-y-2'>
-                    <video
-                      src={testResult.media_url}
-                      controls
-                      className='w-full rounded-md max-h-72 bg-black'
-                    />
-                    <a
-                      href={testResult.media_url}
-                      target='_blank'
-                      rel='noreferrer'
-                      className='text-xs text-primary underline inline-flex items-center gap-1 break-all'
-                    >
-                      {testResult.media_url}
-                      <ExternalLink className='h-3 w-3 shrink-0' />
-                    </a>
-                  </div>
-                ) : testResult.type === 'image' && testResult.media_url ? (
-                  <div className='space-y-2'>
-                    <img
-                      src={testResult.media_url}
-                      alt='Generated output'
-                      className='w-full rounded-md max-h-72 object-contain'
-                    />
-                    <a
-                      href={testResult.media_url}
-                      target='_blank'
-                      rel='noreferrer'
-                      className='text-xs text-primary underline inline-flex items-center gap-1 break-all'
-                    >
-                      {testResult.media_url}
-                      <ExternalLink className='h-3 w-3 shrink-0' />
-                    </a>
-                  </div>
-                ) : testResult.type === 'audio' && testResult.media_url ? (
-                  <div className='space-y-2'>
-                    <audio src={testResult.media_url} controls className='w-full' />
-                    <a
-                      href={testResult.media_url}
-                      target='_blank'
-                      rel='noreferrer'
-                      className='text-xs text-primary underline inline-flex items-center gap-1 break-all'
-                    >
-                      {testResult.media_url}
-                      <ExternalLink className='h-3 w-3 shrink-0' />
-                    </a>
-                  </div>
-                ) : (
-                  <pre className='max-h-64 overflow-auto whitespace-pre-wrap rounded-md bg-background p-3 text-xs border'>
-                    {testResult.text || testResult.raw}
-                  </pre>
-                )}
+                <ModelTestOutput result={testResult} />
               </div>
             ) : null}
           </div>

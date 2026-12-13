@@ -4,6 +4,15 @@
   .studio-video-frame {
     max-height: 70dvh;
   }
+
+  /* Give auto-height players room for controls even with panoramic media.
+     The frame itself can still shrink inside a fixed card or a flex dialog. */
+  .studio-video-frame::before {
+    content: '';
+    width: 100%;
+    aspect-ratio: var(--video-aspect);
+    min-height: min(var(--video-control-height), 35dvh);
+  }
 }
 
 .studio-video-frame:fullscreen,
@@ -44,7 +53,7 @@
 }
 
 /* 3. Hide default video settings menu so our custom settings menu (Quality, FPS, Loop) takes its place */
-.studio-video-skin .video-controls-settings-button {
+.studio-video-skin:not(.direct-playback) .video-controls-settings-button {
   display: none !important;
 }
 

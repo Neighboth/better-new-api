@@ -25,7 +25,15 @@ For commercial licensing, please contact support@quantumnous.com
 import '@videojs/react/video/skin.css'
 import './video-js-player.css'
 import { VideoPlayer, VideoSkin, Video } from '@videojs/react/video'
-import { useState, useRef, useEffect, useMemo, useCallback } from 'react'
+import {
+  useState,
+  useRef,
+  useEffect,
+  useMemo,
+  useCallback,
+  type CSSProperties,
+  type Ref,
+} from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -45,19 +53,32 @@ import { VideoReplayOverlay } from './video-replay-overlay'
 import { VideoSettingsPopover } from './video-settings-popover'
 import { VideoStatsDialog } from './video-stats-dialog'
 
-export interface VideoJsPlayerProps {
+interface PlaybackProps {
   src: string
+  /** Preview the original URL without asking the server to probe or transcode it. */
+  direct?: boolean
   type?: string
   className?: string
   autoPlay?: boolean
   loop?: boolean
   muted?: boolean
-  controls?: boolean
+  controls?: true
   playsInline?: boolean
   preload?: 'auto' | 'metadata' | 'none'
   qualityLabel?: string
   onError?: () => void
 }
+
+export type VideoJsPlayerProps =
+  | PlaybackProps
+  | {
+      controls: false
+      ref?: Ref<HTMLVideoElement>
+      src?: string
+      className?: string
+      autoPlay?: boolean
+      preload?: PlaybackProps['preload']
+    }
 
 const STANDARD_HEIGHTS = [
   { height: 2160, label: '4K' },
@@ -109,8 +130,30 @@ function buildTranscodedUrl(
   return url
 }
 
-export function VideoJsPlayer({
+export function VideoJsPlayer(props: VideoJsPlayerProps) {
+  // A live capture or thumbnail inside a button needs only the Video.js media
+  // element. Let its intrinsic dimensions follow the stream, without a second
+  // set of interactive controls or a network probe.
+  if (props.controls === false) {
+    return (
+      <Video
+        {...props}
+        fallback={null}
+        muted
+        playsInline
+        className={cn('max-w-full object-contain', props.className)}
+      />
+    )
+  }
+  return <VideoPlayback {...props} />
+}
+
+const MIN_CONTROL_WIDTH = 128
+const MIN_CONTROL_HEIGHT = 72
+
+function VideoPlayback({
   src,
+  direct,
   autoPlay = false,
   loop: initialLoop = false,
   muted = false,
@@ -118,8 +161,9 @@ export function VideoJsPlayer({
   preload = 'auto',
   className,
   onError,
-}: VideoJsPlayerProps) {
+}: PlaybackProps) {
   const { t } = useTranslation()
+  const directPlayback = direct || /^(?:blob|data):/i.test(src)
   const containerRef = useRef<HTMLDivElement>(null)
   const videoRef = useRef<HTMLVideoElement>(null)
   const [availableSize, setAvailableSize] = useState({ width: 0, height: 0 })
@@ -147,6 +191,14 @@ export function VideoJsPlayer({
     undefined
   )
   const [nativeFps, setNativeFps] = useState<number | undefined>(undefined)
+  // The probe describes the encoded source, not necessarily its rotation,
+  // pixel aspect ratio or the dimensions of the currently decoded stream.
+  const [displaySize, setDisplaySize] = useState<{
+    width: number
+    height: number
+  }>()
+  const displayWidth = displaySize?.width ?? nativeWidth
+  const displayHeight = displaySize?.height ?? nativeHeight
 
   useEffect(() => {
     const container = containerRef.current
@@ -165,7 +217,7 @@ export function VideoJsPlayer({
     })
     observer.observe(container)
     return () => observer.disconnect()
-  }, [nativeWidth, nativeHeight])
+  }, [])
 
   const [selectedQuality, setSelectedQuality] = useState<number | null>(null)
   const [selectedFps, setSelectedFps] = useState<number | null>(null)
@@ -184,6 +236,7 @@ export function VideoJsPlayer({
     setSelectedQuality(null)
     setSelectedFps(null)
     setIsEnded(false)
+    setDisplaySize(undefined)
     setNativeWidth(undefined)
     setNativeHeight(undefined)
     setNativeFps(undefined)
@@ -191,6 +244,7 @@ export function VideoJsPlayer({
 
   // Probe media metadata on mount/src change
   useEffect(() => {
+    if (directPlayback) return
     const rawUrl = getRawUrl(src)
     if (!rawUrl) return
 
@@ -199,10 +253,13 @@ export function VideoJsPlayer({
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (!isMounted || !data) return
-        if (Number.isFinite(data.width) && data.width > 0) {
+        if (
+          Number.isFinite(data.width) &&
+          data.width > 0 &&
+          Number.isFinite(data.height) &&
+          data.height > 0
+        ) {
           setNativeWidth(data.width)
-        }
-        if (Number.isFinite(data.height) && data.height > 0) {
           setNativeHeight(data.height)
         }
         if (data.fps) setNativeFps(Math.round(data.fps))
@@ -212,7 +269,7 @@ export function VideoJsPlayer({
     return () => {
       isMounted = false
     }
-  }, [src])
+  }, [src, directPlayback])
 
   // Fullscreen change listener
   useEffect(() => {
@@ -248,6 +305,7 @@ export function VideoJsPlayer({
 
   // Locate .video-controls-primary for portal injection of settings button
   useEffect(() => {
+    if (directPlayback) return
     const locateControls = () => {
       if (containerRef.current) {
         const el = containerRef.current.querySelector(
@@ -266,12 +324,12 @@ export function VideoJsPlayer({
       clearTimeout(timer1)
       clearTimeout(timer2)
     }
-  }, [controlsPrimaryEl])
+  }, [controlsPrimaryEl, directPlayback])
 
   // Compute available qualities without parentheses
   const availableQualities: QualityItem[] = useMemo(() => {
     const origH = nativeHeight || 720
-    let list = STANDARD_HEIGHTS.filter((item) => item.height <= origH)
+    const list = STANDARD_HEIGHTS.filter((item) => item.height <= origH)
 
     // If native height is non-standard (e.g. 768p, 512p, 1024p), add it
     if (!STANDARD_HEIGHTS.some((item) => item.height === origH)) {
@@ -289,7 +347,7 @@ export function VideoJsPlayer({
   // Compute available FPS without parentheses
   const availableFps: FpsItem[] = useMemo(() => {
     const origFps = nativeFps || 30
-    let list = STANDARD_FPS.filter((fps) => fps <= origFps)
+    const list = STANDARD_FPS.filter((fps) => fps <= origFps)
 
     if (!STANDARD_FPS.includes(origFps)) {
       list.push(origFps)
@@ -383,8 +441,25 @@ export function VideoJsPlayer({
     }
   }, [])
 
-  // Video event listeners
+  const updateDisplaySize = useCallback(() => {
+    const video = videoRef.current
+    if (!video?.videoWidth || !video.videoHeight) return
+    const { videoWidth: width, videoHeight: height } = video
+    setDisplaySize((previous) =>
+      previous?.width === width && previous.height === height
+        ? previous
+        : { width, height }
+    )
+  }, [])
+
+  useEffect(() => {
+    const video = videoRef.current
+    video?.addEventListener('resize', updateDisplaySize)
+    return () => video?.removeEventListener('resize', updateDisplaySize)
+  }, [updateDisplaySize])
+
   const handleLoadedMetadata = () => {
+    updateDisplaySize()
     if (videoRef.current) {
       const h = videoRef.current.videoHeight
       const w = videoRef.current.videoWidth
@@ -557,11 +632,23 @@ export function VideoJsPlayer({
   const fittedFrame = fitVideoFrame(
     availableSize.width,
     availableSize.height,
-    nativeWidth,
-    nativeHeight
+    displayWidth,
+    displayHeight
   )
   const mediaAspect =
-    nativeWidth && nativeHeight ? nativeWidth / nativeHeight : 16 / 9
+    displayWidth && displayHeight ? displayWidth / displayHeight : 16 / 9
+  // Only enlarge the controls surface when exact fitting would clip it.
+  // The video stays centered at the original ratio inside the larger skin.
+  const skinSize = {
+    width: Math.min(
+      availableSize.width,
+      Math.max(MIN_CONTROL_WIDTH, fittedFrame.width)
+    ),
+    height: Math.min(
+      availableSize.height,
+      Math.max(MIN_CONTROL_HEIGHT, fittedFrame.height)
+    ),
+  }
 
   return (
     <div
@@ -570,21 +657,26 @@ export function VideoJsPlayer({
         'studio-video-frame relative mx-auto flex w-full min-h-0 min-w-0 items-center justify-center select-none overflow-hidden rounded-inherit group/studio-player',
         className
       )}
-      style={{
-        aspectRatio: getVideoFrameAspectRatio(nativeWidth, nativeHeight),
-        maxWidth: isFullscreen
-          ? '100%'
-          : `min(100%, calc(70dvh * ${mediaAspect}))`,
-      }}
-      onContextMenu={handleContextMenu}
+      style={
+        {
+          '--video-aspect': getVideoFrameAspectRatio(
+            displayWidth,
+            displayHeight
+          ),
+          '--video-control-height': `${MIN_CONTROL_HEIGHT}px`,
+          maxWidth: isFullscreen
+            ? '100%'
+            : `min(100%, max(${MIN_CONTROL_WIDTH}px, 70dvh * ${mediaAspect}))`,
+        } as CSSProperties
+      }
+      onContextMenu={directPlayback ? undefined : handleContextMenu}
     >
       <VideoPlayer>
         <VideoSkin
-          style={
-            fittedFrame.width > 0 && !isFullscreen ? fittedFrame : undefined
-          }
+          style={fittedFrame.width > 0 && !isFullscreen ? skinSize : undefined}
           className={cn(
             'studio-video-skin',
+            directPlayback && 'direct-playback',
             isEnded && !isLooping && 'has-replay-overlay'
           )}
         >
@@ -633,7 +725,7 @@ export function VideoJsPlayer({
           )}
 
           {/* 3. Custom Right-Click Context Menu (Inside VideoSkin so it works in fullscreen) */}
-          {contextMenu && (
+          {!directPlayback && contextMenu && (
             <VideoContextMenu
               x={contextMenu.x}
               y={contextMenu.y}
@@ -665,7 +757,8 @@ export function VideoJsPlayer({
       </VideoPlayer>
 
       {/* 4. Bottom Bar Custom Settings Popover via Portal */}
-      {controlsPrimaryEl &&
+      {!directPlayback &&
+        controlsPrimaryEl &&
         createPortal(
           <VideoSettingsPopover
             isLooping={isLooping}

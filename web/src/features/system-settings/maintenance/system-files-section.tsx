@@ -31,15 +31,20 @@ import {
   Save,
   Download,
 } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { ScopedApiDialog } from '@/components/scoped-api-dialog'
-
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
+} from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
@@ -52,6 +57,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { Textarea } from '@/components/ui/textarea'
+import { VideoJsPlayer } from '@/features/studio/components/video-js-player'
 import { api } from '@/lib/api'
 
 import { SettingsSection } from '../components/settings-section'
@@ -79,14 +85,63 @@ export type ManagedFileItem = {
 }
 
 const TEXT_EXTENSIONS = new Set([
-  'txt', 'md', 'markdown', 'json', 'yml', 'yaml', 'xml', 'csv', 'tsv',
-  'html', 'htm', 'css', 'js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx', 'py',
-  'go', 'rb', 'sh', 'bash', 'zsh', 'ini', 'cfg', 'conf', 'env', 'log',
-  'sql', 'php', 'c', 'h', 'cpp', 'hpp', 'java', 'rs', 'swift', 'kt',
-  'toml', 'lock', 'svg', 'gitignore', 'properties', 'gradle',
+  'txt',
+  'md',
+  'markdown',
+  'json',
+  'yml',
+  'yaml',
+  'xml',
+  'csv',
+  'tsv',
+  'html',
+  'htm',
+  'css',
+  'js',
+  'mjs',
+  'cjs',
+  'ts',
+  'tsx',
+  'jsx',
+  'py',
+  'go',
+  'rb',
+  'sh',
+  'bash',
+  'zsh',
+  'ini',
+  'cfg',
+  'conf',
+  'env',
+  'log',
+  'sql',
+  'php',
+  'c',
+  'h',
+  'cpp',
+  'hpp',
+  'java',
+  'rs',
+  'swift',
+  'kt',
+  'toml',
+  'lock',
+  'svg',
+  'gitignore',
+  'properties',
+  'gradle',
 ])
 
-const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'ico', 'bmp', 'avif'])
+const IMAGE_EXTENSIONS = new Set([
+  'png',
+  'jpg',
+  'jpeg',
+  'gif',
+  'webp',
+  'ico',
+  'bmp',
+  'avif',
+])
 const VIDEO_EXTENSIONS = new Set(['mp4', 'webm', 'mov', 'mkv', 'avi'])
 const AUDIO_EXTENSIONS = new Set(['mp3', 'wav', 'ogg', 'flac', 'm4a', 'aac'])
 const PDF_EXTENSIONS = new Set(['pdf'])
@@ -117,7 +172,8 @@ export function SystemFilesSection() {
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   const [currentFolder, setCurrentFolder] = useState('')
-  const isCurrentFolderReadOnly = currentFolder === 'uploads' || currentFolder.startsWith('uploads/')
+  const isCurrentFolderReadOnly =
+    currentFolder === 'uploads' || currentFolder.startsWith('uploads/')
   const [newFolderOpen, setNewFolderOpen] = useState(false)
   const [newFolderName, setNewFolderName] = useState('')
   const [apiDialogOpen, setApiDialogOpen] = useState(false)
@@ -149,7 +205,9 @@ export function SystemFilesSection() {
   const [unlockCaptchaImg, setUnlockCaptchaImg] = useState('')
   const [unlockCaptchaAns, setUnlockCaptchaAns] = useState('')
   const [unlockLoading, setUnlockLoading] = useState(false)
-  const [unlockCallback, setUnlockCallback] = useState<(() => void) | null>(null)
+  const [unlockCallback, setUnlockCallback] = useState<(() => void) | null>(
+    null
+  )
 
   const [downloadUrlOpen, setDownloadUrlOpen] = useState(false)
   const [downloadUrl, setDownloadUrl] = useState('')
@@ -173,7 +231,8 @@ export function SystemFilesSection() {
     },
   })
 
-  const invalidate = () => queryClient.invalidateQueries({ queryKey: ['admin-managed-files'] })
+  const invalidate = () =>
+    queryClient.invalidateQueries({ queryKey: ['admin-managed-files'] })
 
   const handleCreateFolder = async () => {
     const trimmed = newFolderName.trim()
@@ -218,7 +277,12 @@ export function SystemFilesSection() {
     }
   }
 
-  const promptUnlock = (path: string, hasPassword: boolean, enableCaptcha: boolean, onUnlocked: () => void) => {
+  const promptUnlock = (
+    path: string,
+    hasPassword: boolean,
+    enableCaptcha: boolean,
+    onUnlocked: () => void
+  ) => {
     setUnlockPath(path)
     setUnlockPassword('')
     setUnlockHasPassword(hasPassword)
@@ -263,7 +327,9 @@ export function SystemFilesSection() {
       toast.error(t('Uploads directory is read-only'))
       return
     }
-    const targetPath = currentFolder ? `${currentFolder}/${file.name}` : file.name
+    const targetPath = currentFolder
+      ? `${currentFolder}/${file.name}`
+      : file.name
     const formData = new FormData()
     formData.append('file', file)
     formData.append('path', targetPath)
@@ -311,25 +377,28 @@ export function SystemFilesSection() {
     }
   }
 
-  const openUploadConfirm = (file: File) => {
-    if (isCurrentFolderReadOnly) {
-      toast.error(t('Uploads directory is read-only'))
-      return
-    }
-    if (pendingUploadPreviewUrl) {
-      URL.revokeObjectURL(pendingUploadPreviewUrl)
-    }
-    const previewUrl =
-      file.type.startsWith('image/') ||
-      file.type.startsWith('video/') ||
-      file.type.startsWith('audio/')
-        ? URL.createObjectURL(file)
-        : ''
-    setPendingUploadFile(file)
-    setPendingUploadName(file.name)
-    setPendingUploadPreviewUrl(previewUrl)
-    setUploadConfirmOpen(true)
-  }
+  const openUploadConfirm = useCallback(
+    (file: File) => {
+      if (isCurrentFolderReadOnly) {
+        toast.error(t('Uploads directory is read-only'))
+        return
+      }
+      if (pendingUploadPreviewUrl) {
+        URL.revokeObjectURL(pendingUploadPreviewUrl)
+      }
+      const previewUrl =
+        file.type.startsWith('image/') ||
+        file.type.startsWith('video/') ||
+        file.type.startsWith('audio/')
+          ? URL.createObjectURL(file)
+          : ''
+      setPendingUploadFile(file)
+      setPendingUploadName(file.name)
+      setPendingUploadPreviewUrl(previewUrl)
+      setUploadConfirmOpen(true)
+    },
+    [isCurrentFolderReadOnly, pendingUploadPreviewUrl, t]
+  )
 
   const closeUploadConfirm = () => {
     if (pendingUploadPreviewUrl) {
@@ -348,7 +417,9 @@ export function SystemFilesSection() {
     const fileToUpload =
       trimmedName === pendingUploadFile.name
         ? pendingUploadFile
-        : new File([pendingUploadFile], trimmedName, { type: pendingUploadFile.type })
+        : new File([pendingUploadFile], trimmedName, {
+            type: pendingUploadFile.type,
+          })
     setPendingUploading(true)
     try {
       await uploadFile(fileToUpload)
@@ -361,7 +432,12 @@ export function SystemFilesSection() {
   useEffect(() => {
     const handlePaste = (e: ClipboardEvent) => {
       const target = e.target as HTMLElement
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable)
+      ) {
         if (!e.clipboardData?.files || e.clipboardData.files.length === 0) {
           return
         }
@@ -374,7 +450,7 @@ export function SystemFilesSection() {
     }
     window.addEventListener('paste', handlePaste)
     return () => window.removeEventListener('paste', handlePaste)
-  }, [currentFolder, isCurrentFolderReadOnly, pendingUploadPreviewUrl])
+  }, [openUploadConfirm])
 
   const proceedOpenEdit = async (path: string, item?: ManagedFileItem) => {
     const kind = previewKindOf(path)
@@ -388,23 +464,35 @@ export function SystemFilesSection() {
     }
     setLoadingContent(true)
     try {
-      const res = await api.get(`/api/files/content?path=${encodeURIComponent(path)}`)
+      const res = await api.get(
+        `/api/files/content?path=${encodeURIComponent(path)}`
+      )
       if (res.data?.success) {
         setEditorContent(res.data.data)
       } else if (res.data?.auth_required) {
         setEditorOpen(false)
-        promptUnlock(path, Boolean(res.data.has_password), Boolean(res.data.enable_captcha), () => {
-          proceedOpenEdit(path, item)
-        })
+        promptUnlock(
+          path,
+          Boolean(res.data.has_password),
+          Boolean(res.data.enable_captcha),
+          () => {
+            proceedOpenEdit(path, item)
+          }
+        )
       } else {
         toast.error(res.data?.message || t('Failed to load file content'))
       }
     } catch (err: any) {
       if (err?.response?.data?.auth_required) {
         setEditorOpen(false)
-        promptUnlock(path, Boolean(err.response.data.has_password), Boolean(err.response.data.enable_captcha), () => {
-          proceedOpenEdit(path, item)
-        })
+        promptUnlock(
+          path,
+          Boolean(err.response.data.has_password),
+          Boolean(err.response.data.enable_captcha),
+          () => {
+            proceedOpenEdit(path, item)
+          }
+        )
       } else {
         toast.error(t('Failed to load file content'))
       }
@@ -415,9 +503,14 @@ export function SystemFilesSection() {
 
   const handleOpenEdit = async (path: string, item?: ManagedFileItem) => {
     if (item?.has_password || item?.enable_captcha) {
-      promptUnlock(path, Boolean(item.has_password), Boolean(item.enable_captcha), () => {
-        proceedOpenEdit(path, item)
-      })
+      promptUnlock(
+        path,
+        Boolean(item.has_password),
+        Boolean(item.enable_captcha),
+        () => {
+          proceedOpenEdit(path, item)
+        }
+      )
       return
     }
     proceedOpenEdit(path, item)
@@ -425,9 +518,14 @@ export function SystemFilesSection() {
 
   const handleFolderClick = (item: ManagedFileItem) => {
     if (item.has_password || item.enable_captcha) {
-      promptUnlock(item.path, Boolean(item.has_password), Boolean(item.enable_captcha), () => {
-        setCurrentFolder(item.path)
-      })
+      promptUnlock(
+        item.path,
+        Boolean(item.has_password),
+        Boolean(item.enable_captcha),
+        () => {
+          setCurrentFolder(item.path)
+        }
+      )
       return
     }
     setCurrentFolder(item.path)
@@ -483,7 +581,9 @@ export function SystemFilesSection() {
   const handleDelete = async (path: string) => {
     if (!window.confirm(t('Delete this file/folder?'))) return
     try {
-      const res = await api.delete(`/api/files/?path=${encodeURIComponent(path)}`)
+      const res = await api.delete(
+        `/api/files/?path=${encodeURIComponent(path)}`
+      )
       if (res.data?.success) {
         toast.success(t('Deleted'))
         invalidate()
@@ -504,8 +604,12 @@ export function SystemFilesSection() {
       toast.error(t('File names cannot contain slashes'))
       return
     }
-    const dir = renameOldPath.includes('/') ? renameOldPath.substring(0, renameOldPath.lastIndexOf('/')) : ''
-    const newPath = dir ? `${dir}/${renameNewName.trim()}` : renameNewName.trim()
+    const dir = renameOldPath.includes('/')
+      ? renameOldPath.substring(0, renameOldPath.lastIndexOf('/'))
+      : ''
+    const newPath = dir
+      ? `${dir}/${renameNewName.trim()}`
+      : renameNewName.trim()
 
     try {
       const res = await api.post('/api/files/rename', {
@@ -549,22 +653,25 @@ export function SystemFilesSection() {
             >
               /
             </Button>
-            {currentFolder.split('/').filter(Boolean).map((part, idx, arr) => {
-              const subPath = arr.slice(0, idx + 1).join('/')
-              return (
-                <div key={subPath} className='flex items-center gap-1'>
-                  <span>/</span>
-                  <Button
-                    type='button'
-                    variant='ghost'
-                    size='sm'
-                    onClick={() => setCurrentFolder(subPath)}
-                  >
-                    {part}
-                  </Button>
-                </div>
-              )
-            })}
+            {currentFolder
+              .split('/')
+              .filter(Boolean)
+              .map((part, idx, arr) => {
+                const subPath = arr.slice(0, idx + 1).join('/')
+                return (
+                  <div key={subPath} className='flex items-center gap-1'>
+                    <span>/</span>
+                    <Button
+                      type='button'
+                      variant='ghost'
+                      size='sm'
+                      onClick={() => setCurrentFolder(subPath)}
+                    >
+                      {part}
+                    </Button>
+                  </div>
+                )
+              })}
             {isCurrentFolderReadOnly && (
               <span className='ml-2 rounded bg-amber-500/10 px-2 py-0.5 text-xs text-amber-600 dark:text-amber-400'>
                 {t('Read-Only')}
@@ -629,7 +736,10 @@ export function SystemFilesSection() {
               <TableBody>
                 {currentItems.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={5} className='text-muted-foreground text-center py-6'>
+                    <TableCell
+                      colSpan={5}
+                      className='text-muted-foreground py-6 text-center'
+                    >
                       {t('Folder is empty.')}
                     </TableCell>
                   </TableRow>
@@ -646,7 +756,7 @@ export function SystemFilesSection() {
                         {item.is_dir ? (
                           <button
                             type='button'
-                            className='hover:underline font-semibold text-left'
+                            className='text-left font-semibold hover:underline'
                             onClick={() => handleFolderClick(item)}
                           >
                             {item.name}
@@ -654,7 +764,7 @@ export function SystemFilesSection() {
                         ) : (
                           <button
                             type='button'
-                            className='hover:underline text-left font-medium'
+                            className='text-left font-medium hover:underline'
                             onClick={() => void handleOpenEdit(item.path, item)}
                           >
                             {item.name}
@@ -690,7 +800,9 @@ export function SystemFilesSection() {
                           </span>
                         )}
                         {!item.has_password && !item.enable_captcha && (
-                          <span className='text-muted-foreground'>{t('Public')}</span>
+                          <span className='text-muted-foreground'>
+                            {t('Public')}
+                          </span>
                         )}
                       </div>
                     </TableCell>
@@ -702,7 +814,11 @@ export function SystemFilesSection() {
                             variant='ghost'
                             size='icon'
                             onClick={() => void handleOpenEdit(item.path, item)}
-                            title={item.path.startsWith('uploads') ? t('View Content') : t('Edit / Preview Content')}
+                            title={
+                              item.path.startsWith('uploads')
+                                ? t('View Content')
+                                : t('Edit / Preview Content')
+                            }
                           >
                             <Eye className='h-4 w-4' />
                           </Button>
@@ -790,34 +906,43 @@ export function SystemFilesSection() {
 
       {/* Editor & Preview Dialog */}
       <Dialog open={editorOpen} onOpenChange={setEditorOpen}>
-        <DialogContent className='max-w-4xl max-h-[90vh] flex flex-col overflow-hidden'>
+        <DialogContent className='flex max-w-4xl flex-col overflow-y-auto'>
           <DialogHeader className='shrink-0'>
             <div className='flex items-center justify-between pr-6'>
               <DialogTitle className='truncate'>
-                {editorKind === 'text' ? t('Edit File') : t('File')} - /{editorPath}
+                {editorKind === 'text' ? t('Edit File') : t('File')} - /
+                {editorPath}
               </DialogTitle>
               {editorSize > 0 ? (
-                <span className='text-[11px] font-mono text-muted-foreground'>
+                <span className='text-muted-foreground font-mono text-[11px]'>
                   {formatBytes(editorSize)}
                 </span>
               ) : null}
             </div>
           </DialogHeader>
-          <div className='flex-1 min-h-0 flex flex-col py-2'>
-            {editorKind === 'text' ? (
-              loadingContent ? (
-                <div className='flex items-center justify-center h-48'>
-                  <p className='text-muted-foreground text-sm'>{t('Loading...')}</p>
-                </div>
-              ) : (
-                <Textarea
-                  value={editorContent}
-                  onChange={(e) => setEditorContent(e.target.value)}
-                  className='flex-1 min-h-[350px] max-h-[60vh] font-mono text-xs resize-none overflow-y-auto leading-relaxed'
-                  spellCheck={false}
-                />
-              )
-            ) : editorKind === 'image' ? (
+          <div
+            className={
+              editorKind === 'video'
+                ? 'contents'
+                : 'flex min-h-0 flex-1 flex-col overflow-y-auto py-2'
+            }
+          >
+            {editorKind === 'text' && loadingContent && (
+              <div className='flex h-48 items-center justify-center'>
+                <p className='text-muted-foreground text-sm'>
+                  {t('Loading...')}
+                </p>
+              </div>
+            )}
+            {editorKind === 'text' && !loadingContent && (
+              <Textarea
+                value={editorContent}
+                onChange={(e) => setEditorContent(e.target.value)}
+                className='max-h-[60vh] min-h-[350px] flex-1 resize-none overflow-y-auto font-mono text-xs leading-relaxed'
+                spellCheck={false}
+              />
+            )}
+            {editorKind === 'image' && (
               <div className='flex flex-1 items-center justify-center overflow-auto py-2'>
                 <img
                   src={`/${editorPath}`}
@@ -825,41 +950,53 @@ export function SystemFilesSection() {
                   className='max-h-[60vh] max-w-full rounded-md border object-contain'
                 />
               </div>
-            ) : editorKind === 'video' ? (
-              <div className='flex flex-1 items-center justify-center py-2'>
-                <video
-                  controls
-                  src={`/${editorPath}`}
-                  className='max-h-[60vh] w-full rounded-md bg-black'
-                />
-              </div>
-            ) : editorKind === 'audio' ? (
+            )}
+            {editorKind === 'video' && (
+              <VideoJsPlayer
+                direct
+                preload='metadata'
+                src={`/${editorPath}`}
+                className='max-h-[60dvh] min-h-[var(--video-control-height)] rounded-md bg-black'
+              />
+            )}
+            {editorKind === 'audio' && (
               <div className='flex flex-1 items-center justify-center py-6'>
                 <audio controls src={`/${editorPath}`} className='w-full' />
               </div>
-            ) : editorKind === 'pdf' ? (
+            )}
+            {editorKind === 'pdf' && (
+              // Browser PDF viewers cannot load in a sandboxed iframe.
+              // eslint-disable-next-line react/iframe-missing-sandbox
               <iframe
                 title={editorPath}
                 src={`/${editorPath}`}
                 className='min-h-[50vh] w-full flex-1 rounded-md border'
               />
-            ) : (
+            )}
+            {editorKind === 'binary' && (
               <div className='flex flex-1 flex-col items-center justify-center gap-4 py-10 text-center'>
-                <FileText className='h-12 w-12 text-muted-foreground' />
+                <FileText className='text-muted-foreground h-12 w-12' />
                 <div>
-                  <p className='font-semibold'>{t('This file type cannot be previewed here.')}</p>
-                  <p className='text-muted-foreground text-xs mt-1'>
-                    {t('Binary and compiled files are not editable as text. Open it in a new tab instead.')}
+                  <p className='font-semibold'>
+                    {t('This file type cannot be previewed here.')}
+                  </p>
+                  <p className='text-muted-foreground mt-1 text-xs'>
+                    {t(
+                      'Binary and compiled files are not editable as text. Open it in a new tab instead.'
+                    )}
                   </p>
                 </div>
-                <Button variant='outline' onClick={() => window.open(`/${editorPath}`, '_blank')}>
+                <Button
+                  variant='outline'
+                  onClick={() => window.open(`/${editorPath}`, '_blank')}
+                >
                   <Eye className='me-1 h-4 w-4' />
                   {t('Open in new tab')}
                 </Button>
               </div>
             )}
           </div>
-          <DialogFooter className='shrink-0 pt-2 border-t flex w-full flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between'>
+          <DialogFooter className='flex w-full shrink-0 flex-col-reverse gap-2 border-t pt-2 sm:flex-row sm:items-center sm:justify-between'>
             <Button
               type='button'
               variant='outline'
@@ -870,11 +1007,18 @@ export function SystemFilesSection() {
               {t('Preview in new tab')}
             </Button>
             <div className='flex w-full items-center justify-end gap-2 sm:w-auto'>
-              <Button variant='outline' className='flex-1 sm:flex-none' onClick={() => setEditorOpen(false)}>
+              <Button
+                variant='outline'
+                className='flex-1 sm:flex-none'
+                onClick={() => setEditorOpen(false)}
+              >
                 {t('Cancel')}
               </Button>
               {editorKind === 'text' && (
-                <Button className='flex-1 sm:flex-none' onClick={() => void handleSaveContent()}>
+                <Button
+                  className='flex-1 sm:flex-none'
+                  onClick={() => void handleSaveContent()}
+                >
                   <Save className='me-1 h-4 w-4' />
                   {t('Save File')}
                 </Button>
@@ -888,7 +1032,9 @@ export function SystemFilesSection() {
       <Dialog open={protOpen} onOpenChange={setProtOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{t('Protection & Password')} - /{protPath}</DialogTitle>
+            <DialogTitle>
+              {t('Protection & Password')} - /{protPath}
+            </DialogTitle>
           </DialogHeader>
           <div className='space-y-4 py-2'>
             <div className='space-y-2'>
@@ -908,7 +1054,7 @@ export function SystemFilesSection() {
                 <label className='text-muted-foreground flex cursor-pointer items-center gap-2 pt-1 text-xs'>
                   <input
                     type='checkbox'
-                    className='h-4 w-4 rounded border-input accent-primary'
+                    className='border-input accent-primary h-4 w-4 rounded'
                     checked={protRemovePassword}
                     onChange={(e) => setProtRemovePassword(e.target.checked)}
                   />
@@ -920,13 +1066,12 @@ export function SystemFilesSection() {
               <div>
                 <Label>{t('Enable Captcha Challenge')}</Label>
                 <p className='text-muted-foreground text-xs'>
-                  {t('Require captcha verification before serving this file or folder.')}
+                  {t(
+                    'Require captcha verification before serving this file or folder.'
+                  )}
                 </p>
               </div>
-              <Switch
-                checked={protCaptcha}
-                onCheckedChange={setProtCaptcha}
-              />
+              <Switch checked={protCaptcha} onCheckedChange={setProtCaptcha} />
             </div>
           </div>
           <DialogFooter>
@@ -944,7 +1089,9 @@ export function SystemFilesSection() {
       <Dialog open={renameOpen} onOpenChange={setRenameOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{t('Rename')} - {renameOldPath}</DialogTitle>
+            <DialogTitle>
+              {t('Rename')} - {renameOldPath}
+            </DialogTitle>
           </DialogHeader>
           <div className='space-y-3 py-2'>
             <Label>{t('New Name')}</Label>
@@ -957,45 +1104,57 @@ export function SystemFilesSection() {
             <Button variant='outline' onClick={() => setRenameOpen(false)}>
               {t('Cancel')}
             </Button>
-            <Button onClick={() => void handleRename()}>
-              {t('Rename')}
-            </Button>
+            <Button onClick={() => void handleRename()}>{t('Rename')}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
       {/* Upload Confirmation & Preview Dialog */}
-      <Dialog open={uploadConfirmOpen} onOpenChange={(open) => { if (!open) closeUploadConfirm() }}>
-        <DialogContent>
+      <Dialog
+        open={uploadConfirmOpen}
+        onOpenChange={(open) => {
+          if (!open) closeUploadConfirm()
+        }}
+      >
+        <DialogContent className='flex flex-col overflow-y-auto'>
           <DialogHeader>
             <DialogTitle>{t('Confirm File Upload')}</DialogTitle>
           </DialogHeader>
-          <form onSubmit={handleConfirmUpload} className='space-y-4 py-2'>
+          <form
+            onSubmit={handleConfirmUpload}
+            className='flex min-h-0 flex-col gap-4 py-2 wrap-anywhere'
+          >
             {pendingUploadFile && (
               <>
-                {pendingUploadPreviewUrl && pendingUploadFile.type.startsWith('image/') && (
-                  <div className='flex justify-center rounded-md border bg-muted/30 p-3'>
-                    <img
+                {pendingUploadPreviewUrl &&
+                  pendingUploadFile.type.startsWith('image/') && (
+                    <div className='bg-muted/30 flex justify-center rounded-md border p-3'>
+                      <img
+                        src={pendingUploadPreviewUrl}
+                        alt={pendingUploadName}
+                        className='max-h-56 max-w-full rounded object-contain'
+                      />
+                    </div>
+                  )}
+                {pendingUploadPreviewUrl &&
+                  pendingUploadFile.type.startsWith('video/') && (
+                    <VideoJsPlayer
+                      direct
+                      preload='metadata'
                       src={pendingUploadPreviewUrl}
-                      alt={pendingUploadName}
-                      className='max-h-56 max-w-full rounded object-contain'
+                      className='max-h-[min(14rem,50dvh)] shrink-0 rounded bg-black'
                     />
-                  </div>
-                )}
-                {pendingUploadPreviewUrl && pendingUploadFile.type.startsWith('video/') && (
-                  <div className='flex justify-center rounded-md border bg-black p-2'>
-                    <video
-                      controls
-                      src={pendingUploadPreviewUrl}
-                      className='max-h-56 w-full rounded'
-                    />
-                  </div>
-                )}
-                {pendingUploadPreviewUrl && pendingUploadFile.type.startsWith('audio/') && (
-                  <div className='rounded-md border bg-muted/30 p-3'>
-                    <audio controls src={pendingUploadPreviewUrl} className='w-full' />
-                  </div>
-                )}
+                  )}
+                {pendingUploadPreviewUrl &&
+                  pendingUploadFile.type.startsWith('audio/') && (
+                    <div className='bg-muted/30 rounded-md border p-3'>
+                      <audio
+                        controls
+                        src={pendingUploadPreviewUrl}
+                        className='w-full'
+                      />
+                    </div>
+                  )}
                 <div className='space-y-2'>
                   <Label>{t('File Name')}</Label>
                   <Input
@@ -1006,13 +1165,19 @@ export function SystemFilesSection() {
                     required
                   />
                   <p className='text-muted-foreground text-xs'>
-                    {t('Target')}: /{currentFolder ? `${currentFolder}/` : ''}{pendingUploadName.trim() || pendingUploadFile.name} ({formatBytes(pendingUploadFile.size)})
+                    {t('Target')}: /{currentFolder ? `${currentFolder}/` : ''}
+                    {pendingUploadName.trim() || pendingUploadFile.name} (
+                    {formatBytes(pendingUploadFile.size)})
                   </p>
                 </div>
               </>
             )}
             <DialogFooter>
-              <Button type='button' variant='outline' onClick={closeUploadConfirm}>
+              <Button
+                type='button'
+                variant='outline'
+                onClick={closeUploadConfirm}
+              >
                 {t('Cancel')}
               </Button>
               <Button type='submit' disabled={pendingUploading}>
@@ -1025,11 +1190,14 @@ export function SystemFilesSection() {
 
       {/* Download from URL Dialog */}
       <Dialog open={downloadUrlOpen} onOpenChange={setDownloadUrlOpen}>
-        <DialogContent>
+        <DialogContent className='flex flex-col overflow-y-auto'>
           <DialogHeader>
             <DialogTitle>{t("URL'den Dosya İndir")}</DialogTitle>
           </DialogHeader>
-          <form onSubmit={handleDownloadFromUrl} className='space-y-4 py-2'>
+          <form
+            onSubmit={handleDownloadFromUrl}
+            className='flex min-h-0 flex-col gap-4 py-2'
+          >
             <div className='space-y-2'>
               <Label>{t('Dosya URL')}</Label>
               <Input
@@ -1049,26 +1217,31 @@ export function SystemFilesSection() {
                 onChange={(e) => setDownloadName(e.target.value)}
               />
             </div>
-            {downloadUrl.trim() && previewKindOf(downloadUrl.trim()) === 'image' && (
-              <div className='flex justify-center rounded-md border bg-muted/30 p-2'>
-                <img
+            {downloadUrl.trim() &&
+              previewKindOf(downloadUrl.trim()) === 'image' && (
+                <div className='bg-muted/30 flex justify-center rounded-md border p-2'>
+                  <img
+                    src={downloadUrl.trim()}
+                    alt='URL Preview'
+                    className='max-h-48 max-w-full rounded object-contain'
+                  />
+                </div>
+              )}
+            {downloadUrl.trim() &&
+              previewKindOf(downloadUrl.trim()) === 'video' && (
+                <VideoJsPlayer
+                  direct
+                  preload='metadata'
                   src={downloadUrl.trim()}
-                  alt='URL Preview'
-                  className='max-h-48 max-w-full rounded object-contain'
+                  className='max-h-[min(12rem,50dvh)] shrink-0 rounded bg-black'
                 />
-              </div>
-            )}
-            {downloadUrl.trim() && previewKindOf(downloadUrl.trim()) === 'video' && (
-              <div className='flex justify-center rounded-md border bg-black p-2'>
-                <video
-                  controls
-                  src={downloadUrl.trim()}
-                  className='max-h-48 w-full rounded'
-                />
-              </div>
-            )}
+              )}
             <DialogFooter>
-              <Button type='button' variant='outline' onClick={() => setDownloadUrlOpen(false)}>
+              <Button
+                type='button'
+                variant='outline'
+                onClick={() => setDownloadUrlOpen(false)}
+              >
                 {t('Cancel')}
               </Button>
               <Button type='submit' disabled={downloading}>
@@ -1083,11 +1256,15 @@ export function SystemFilesSection() {
       <Dialog open={unlockOpen} onOpenChange={setUnlockOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{t('Protected Item')} - /{unlockPath}</DialogTitle>
+            <DialogTitle>
+              {t('Protected Item')} - /{unlockPath}
+            </DialogTitle>
           </DialogHeader>
           <form onSubmit={handleUnlockSubmit} className='space-y-4 py-2'>
-            <p className='text-sm text-muted-foreground'>
-              {t('This item is password or captcha protected. Please provide credentials to proceed.')}
+            <p className='text-muted-foreground text-sm'>
+              {t(
+                'This item is password or captcha protected. Please provide credentials to proceed.'
+              )}
             </p>
             {unlockHasPassword && (
               <div className='space-y-2'>
@@ -1109,16 +1286,21 @@ export function SystemFilesSection() {
                     <img
                       src={unlockCaptchaImg}
                       alt='Captcha'
-                      className='h-10 rounded border cursor-pointer'
+                      className='h-10 cursor-pointer rounded border'
                       onClick={() => void refreshUnlockCaptcha()}
                       title={t('Click to refresh')}
                     />
                   ) : (
-                    <div className='h-10 w-24 rounded border flex items-center justify-center text-xs text-muted-foreground'>
+                    <div className='text-muted-foreground flex h-10 w-24 items-center justify-center rounded border text-xs'>
                       {t('Loading...')}
                     </div>
                   )}
-                  <Button type='button' variant='outline' size='sm' onClick={() => void refreshUnlockCaptcha()}>
+                  <Button
+                    type='button'
+                    variant='outline'
+                    size='sm'
+                    onClick={() => void refreshUnlockCaptcha()}
+                  >
                     {t('Refresh')}
                   </Button>
                 </div>
@@ -1130,7 +1312,11 @@ export function SystemFilesSection() {
               </div>
             )}
             <DialogFooter>
-              <Button type='button' variant='outline' onClick={() => setUnlockOpen(false)}>
+              <Button
+                type='button'
+                variant='outline'
+                onClick={() => setUnlockOpen(false)}
+              >
                 {t('Cancel')}
               </Button>
               <Button type='submit' disabled={unlockLoading}>

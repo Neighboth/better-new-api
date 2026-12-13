@@ -39,6 +39,7 @@ import {
 import type { StudioItem, StudioItemDetails } from '../types'
 import { StudioAudioReference } from './studio-audio-reference'
 import { StudioReferencePreview } from './studio-reference-preview'
+import { VideoJsPlayer } from './video-js-player'
 
 function Section({
   label,
@@ -129,12 +130,11 @@ function ReferenceMediaStrip(props: {
               type='video'
               label={props.label ?? t('Video {{index}}', { index: index + 1 })}
             >
-              <video
-                muted
-                playsInline
+              <VideoJsPlayer
+                controls={false}
                 preload='metadata'
                 src={url}
-                className='border-border/60 pointer-events-none max-h-36 max-w-full rounded-md border bg-black object-contain'
+                className='border-border/60 pointer-events-none max-h-[min(9rem,50dvh)] rounded-md border bg-black'
               />
             </StudioReferencePreview>
           )}

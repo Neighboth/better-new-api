@@ -498,6 +498,7 @@ export function Studio() {
       return next
     })
 
+  const canvasRef = useRef<HTMLDivElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   const [imageModel, setImageModel] = useState('')
@@ -979,6 +980,8 @@ export function Studio() {
 
   // Only the active stage item being pending or an active generation blocks the send button
   const hasActivePending = isGenerating || activeItem?.status === 'pending'
+  const showingVideo =
+    activeItem?.mode === 'video' && activeItem.status === 'ready'
 
   const singleVideoUrl = (() => {
     if (activeItem?.localOnly) {
@@ -1481,10 +1484,11 @@ export function Studio() {
 
   return (
     <div
+      ref={canvasRef}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
-      className='bg-background text-foreground relative flex h-full min-h-0 w-full flex-col overflow-y-auto overscroll-contain'
+      className='bg-background text-foreground relative flex h-full min-h-0 w-full flex-col overflow-y-auto overscroll-contain [overflow-anchor:none]'
     >
       {/* File Drop Overlay */}
       {isDragging && (
@@ -1496,13 +1500,25 @@ export function Studio() {
       {/* Main Canvas Area */}
       <div className='mx-auto flex w-full max-w-4xl flex-1 flex-col justify-between p-4 md:p-8'>
         {/* Stage Area */}
-        <div className='flex flex-1 flex-col justify-start py-4 pb-28 sm:justify-center sm:pb-36'>
+        <div
+          className={cn(
+            'flex flex-1 flex-col justify-start py-4 sm:justify-center',
+            !showingVideo && 'pb-28 sm:pb-36'
+          )}
+        >
           {activeItem ? (
             <div className='space-y-6'>
               {/* Active / Latest Generation Display Card */}
               <div className='border-border/80 bg-card relative isolate z-0 mx-auto w-full max-w-2xl overflow-hidden rounded-2xl border shadow-sm'>
                 {/* Top action buttons: Previous Generations & Dismiss/Clear */}
-                <div className='absolute end-3 top-3 z-10 flex items-center gap-1.5'>
+                <div
+                  className={cn(
+                    'flex items-center gap-1.5',
+                    showingVideo
+                      ? 'justify-end px-3 pt-2'
+                      : 'absolute end-3 top-3 z-10'
+                  )}
+                >
                   <Button
                     size='sm'
                     variant='ghost'
@@ -1546,7 +1562,12 @@ export function Studio() {
                   </Button>
                 </div>
 
-                <div className='bg-muted/20 relative flex max-h-[380px] min-h-[220px] items-center justify-center overflow-hidden'>
+                <div
+                  className={cn(
+                    'bg-muted/20 relative flex max-h-[380px] items-center justify-center overflow-hidden',
+                    !showingVideo && 'min-h-[220px]'
+                  )}
+                >
                   {activeItem.status === 'pending' && (
                     <div className='flex flex-col items-center justify-center gap-3 p-6 text-center'>
                       <Loader2Icon className='text-muted-foreground size-7 animate-spin' />
@@ -1655,7 +1676,7 @@ export function Studio() {
                               key={singleVideoUrl}
                               autoPlay
                               loop={false}
-                              className='max-h-[380px] w-full rounded-lg bg-black object-contain'
+                              className='max-h-[min(364px,55dvh)] rounded-lg bg-black'
                               src={
                                 getPlayableItemUrl(activeItem, localOnlyUrls) ||
                                 singleVideoUrl
@@ -1767,7 +1788,9 @@ export function Studio() {
         </div>
 
         {/* Google Flow Floating Bottom Input Capsule */}
-        <div className='sticky bottom-6 z-30 w-full pt-4'>
+        <div
+          className={cn('w-full pt-4', !showingVideo && 'sticky bottom-6 z-30')}
+        >
           {/* Attached media & references strip, above the capsule */}
           {(referenceImages.length > 0 ||
             audioReferences.length > 0 ||
@@ -2528,7 +2551,7 @@ export function Studio() {
 
       {/* Previous Generations Dialog (Item 11) */}
       <Dialog open={historyOpen} onOpenChange={setHistoryOpen}>
-        <DialogContent className='flex h-[90vh] max-h-[92vh] w-[96vw] flex-col overflow-hidden rounded-2xl p-0 sm:h-[85vh] sm:w-[95vw] md:max-w-6xl lg:max-w-7xl'>
+        <DialogContent className='flex h-[90dvh] w-[96vw] flex-col overflow-hidden rounded-2xl p-0 sm:h-[85dvh] sm:w-[95vw] md:max-w-6xl lg:max-w-7xl [@media(max-height:36rem)]:block [@media(max-height:36rem)]:overflow-y-auto'>
           <DialogHeader className='flex flex-row items-center justify-between space-y-0 border-b p-3 sm:p-4'>
             <div>
               <DialogTitle className='text-sm font-semibold sm:text-base'>
@@ -2659,7 +2682,7 @@ export function Studio() {
                                   ? String(item.settings.quality)
                                   : undefined
                               }
-                              className='max-h-48 w-full rounded bg-black object-contain'
+                              className='max-h-[min(12rem,60dvh)] rounded bg-black'
                             />
                           )
                         }
@@ -2693,7 +2716,7 @@ export function Studio() {
                                   ? String(item.settings.quality)
                                   : undefined
                               }
-                              className='max-h-48 w-full rounded bg-black object-contain'
+                              className='max-h-[min(12rem,60dvh)] rounded bg-black'
                             />
                           ) : (
                             <img
@@ -2723,6 +2746,9 @@ export function Studio() {
                           onClick={() => {
                             setActiveSessionItemId(item.id)
                             setHistoryOpen(false)
+                            if (canvasRef.current) {
+                              canvasRef.current.scrollTop = 0
+                            }
                           }}
                           className='h-7 gap-1 px-2 text-[11px]'
                         >

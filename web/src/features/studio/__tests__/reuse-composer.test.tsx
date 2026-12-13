@@ -16,6 +16,7 @@ import {
 import { api } from '@/lib/api'
 
 import { Studio } from '..'
+import { mockMediaTracks } from '../components/__tests__/media-tracks'
 import type { StudioItem } from '../types'
 
 afterEach(() => {
@@ -67,6 +68,54 @@ function renderStudio(item?: StudioItem) {
   )
   return client
 }
+
+it('brings a video selected from history into view above the composer on short screens', async () => {
+  const user = userEvent.setup()
+  const restore = mockMediaTracks()
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false }))
+  try {
+    renderStudio({
+      id: 'saved-video',
+      mode: 'video',
+      prompt: 'portrait',
+      status: 'ready',
+      createdAt: 1,
+      urls: ['/portrait.webm'],
+      settings: { model: 'saved-model' },
+    })
+    const history = await screen.findByRole('button', {
+      name: /Previous Generations/,
+    })
+    const canvas = history.closest<HTMLElement>('.overflow-y-auto')
+    if (!canvas) throw new Error('Missing scrollable Studio canvas')
+    canvas.scrollTop = 230
+    await user.click(history)
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Previous Generations',
+    })
+    expect(dialog.querySelector('video')).toHaveAttribute(
+      'src',
+      '/portrait.webm'
+    )
+    expect(dialog).toHaveClass('[@media(max-height:36rem)]:overflow-y-auto')
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Show on Stage' })
+    )
+    await waitFor(() => expect(dialog).not.toBeInTheDocument())
+    expect(canvas.scrollTop).toBe(0)
+    expect(canvas.querySelector('video')).toHaveAttribute(
+      'src',
+      '/portrait.webm'
+    )
+    expect(canvas.querySelector('.studio-video-frame')).toHaveClass(
+      'max-h-[min(364px,55dvh)]'
+    )
+    expect(canvas.querySelector('textarea')?.closest('.sticky')).toBeNull()
+  } finally {
+    restore()
+    vi.unstubAllGlobals()
+  }
+})
 
 it('recreation confirmation immediately submits the original inputs once without using the composer', async () => {
   const user = userEvent.setup()

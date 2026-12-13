@@ -122,7 +122,7 @@ export function PlaygroundMessageAttachments(
 
   const studioHintFooter =
     props.showStudioHint !== false ? (
-      <div className='border-border/60 bg-muted/20 flex flex-wrap items-center gap-1.5 border-t px-3 py-2 text-xs text-muted-foreground'>
+      <div className='border-border/60 bg-muted/20 text-muted-foreground flex flex-wrap items-center gap-1.5 border-t px-3 py-2 text-xs'>
         <SparklesIcon className='size-3.5 shrink-0' />
         <span>
           {t('Want more control over the result?')}{' '}
@@ -157,7 +157,7 @@ export function PlaygroundMessageAttachments(
                     key={playableSrc}
                     autoPlay={false}
                     loop={false}
-                    className='max-h-[380px] w-full bg-black object-contain'
+                    className='max-h-[min(380px,60dvh)] bg-black'
                     src={playableSrc}
                     onError={() => markVideoBroken(attachment.url)}
                   />

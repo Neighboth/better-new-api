@@ -36,6 +36,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { VideoJsPlayer } from '@/features/studio/components/video-js-player'
 
 import { captureStreamFrame, stopMediaStream } from '../../lib'
 
@@ -164,8 +165,8 @@ export function PlaygroundCameraDialog(props: PlaygroundCameraDialogProps) {
 
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
-      <DialogContent className='sm:max-w-lg'>
-        <DialogHeader>
+      <DialogContent className='flex flex-col overflow-y-auto sm:max-w-lg'>
+        <DialogHeader className='shrink-0'>
           <DialogTitle>{t('Take photo')}</DialogTitle>
           <DialogDescription>
             {t('Capture a photo with your camera and attach it to the message')}
@@ -207,13 +208,11 @@ export function PlaygroundCameraDialog(props: PlaygroundCameraDialogProps) {
         {error ? (
           <p className='text-destructive text-sm'>{error}</p>
         ) : (
-          <div className='bg-muted relative overflow-hidden rounded-lg'>
-            {/* eslint-disable-next-line jsx-a11y/media-has-caption */}
-            <video
+          <div className='bg-muted relative flex min-h-16 flex-col items-center overflow-hidden rounded-lg'>
+            <VideoJsPlayer
               autoPlay
-              className='max-h-[50vh] w-full object-contain'
-              muted
-              playsInline
+              className='max-h-[50dvh] min-h-0'
+              controls={false}
               ref={videoRef}
             />
             {!ready && (
@@ -224,7 +223,7 @@ export function PlaygroundCameraDialog(props: PlaygroundCameraDialogProps) {
           </div>
         )}
 
-        <DialogFooter>
+        <DialogFooter className='shrink-0'>
           <Button
             onClick={() => props.onOpenChange(false)}
             type='button'
