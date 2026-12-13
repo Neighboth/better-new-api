@@ -169,8 +169,14 @@ func RunTaskPollingOnce(ctx context.Context, report func(processed, total int)) 
 				nullTaskIds = append(nullTaskIds, task.ID)
 				continue
 			}
-			taskM[upstreamID] = task
-			taskChannelM[task.ChannelId] = append(taskChannelM[task.ChannelId], upstreamID)
+			// Video adapters fetch by GetUpstreamTaskID, but providers on two
+			// channels can assign the same ID. Dispatch by our own row instead.
+			key := upstreamID
+			if platform != constant.TaskPlatformSuno && platform != constant.TaskPlatformMidjourney {
+				key = fmt.Sprint(task.ID)
+			}
+			taskM[key] = task
+			taskChannelM[task.ChannelId] = append(taskChannelM[task.ChannelId], key)
 		}
 		if len(nullTaskIds) > 0 {
 			summary.NullTasksFailed += len(nullTaskIds)
@@ -239,7 +245,7 @@ func updateSunoTasks(ctx context.Context, channelId int, taskIds []string, taskM
 	ch, err := model.CacheGetChannel(channelId)
 	if err != nil {
 		common.SysLog(fmt.Sprintf("CacheGetChannel: %v", err))
-		// Collect DB primary key IDs for bulk update (taskIds are upstream IDs, not task_id column values)
+		// Collect DB primary keys for the failed generation polls.
 		var failedIDs []int64
 		for _, upstreamID := range taskIds {
 			if t, ok := taskM[upstreamID]; ok {
@@ -432,12 +438,21 @@ func updateVideoTasks(ctx context.Context, platform constant.TaskPlatform, chann
 	}
 	cacheGetChannel, err := model.CacheGetChannel(channelId)
 	if err != nil {
-		// Collect DB primary key IDs for bulk update (taskIds are upstream IDs, not task_id column values)
+		// A leased storage job needs its own retry/refund transition. A missing
+		// channel must never turn a proxied download into a direct one.
 		var failedIDs []int64
-		for _, upstreamID := range taskIds {
-			if t, ok := taskM[upstreamID]; ok {
-				failedIDs = append(failedIDs, t.ID)
+		for _, key := range taskIds {
+			t := taskM[key]
+			if t == nil {
+				continue
 			}
+			if t.VideoStorageDue != 0 {
+				if jobErr := runVideoStorageJob(ctx, nil, nil, t, nil); jobErr != nil {
+					logger.LogError(ctx, fmt.Sprintf("cannot defer video storage task_row=%d", t.ID))
+				}
+				continue
+			}
+			failedIDs = append(failedIDs, t.ID)
 		}
 		errUpdate := model.TaskBulkUpdateByID(failedIDs, map[string]any{
 			"fail_reason": fmt.Sprintf("Failed to get channel info, channel ID: %d", channelId),
@@ -496,6 +511,12 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 		logger.LogError(ctx, fmt.Sprintf("Task %s not found in taskM", taskId))
 		return fmt.Errorf("task %s not found", taskId)
 	}
+	if task.Status == model.TaskStatusFailure || task.Status == model.TaskStatusSuccess || task.VideoStorageDue > time.Now().Unix() {
+		return nil
+	}
+	if task.VideoStorageDue != 0 {
+		return runVideoStorageJob(ctx, adaptor, ch, task, nil)
+	}
 	key := ch.Key
 
 	privateData := task.PrivateData
@@ -515,29 +536,29 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 		return fmt.Errorf("readAll failed for task %s: %w", taskId, err)
 	}
 
-	logger.LogDebug(ctx, "updateVideoSingleTask response: %s", responseBody)
-
 	snap := task.Snapshot()
 
 	taskResult := &relaycommon.TaskInfo{}
 	// try parse as New API response format
 	var responseItems taskdto.TaskResponse[model.Task]
 	if err = common.Unmarshal(responseBody, &responseItems); err == nil && responseItems.IsSuccess() {
-		logger.LogDebug(ctx, "updateVideoSingleTask parsed as new api response format: %+v", responseItems)
 		t := responseItems.Data
 		taskResult.TaskID = t.TaskID
 		taskResult.Status = string(t.Status)
 		taskResult.Url = t.GetResultURL()
 		taskResult.Progress = t.Progress
 		taskResult.Reason = t.FailReason
-		task.Data = t.Data
 	} else if taskResult, err = adaptor.ParseTaskResult(responseBody); err != nil {
 		return fmt.Errorf("parseTaskResult failed for task %s: %w", taskId, err)
 	}
-
+	if taskResult == nil {
+		return errors.New("missing video task result")
+	}
+	if taskResult.Status == model.TaskStatusSuccess && taskResult.Url != "" && !strings.HasPrefix(taskResult.Url, "data:") {
+		task.Data = responseBody
+		return runVideoStorageJob(ctx, adaptor, ch, task, taskResult)
+	}
 	task.Data = redactVideoResponseBody(responseBody)
-
-	logger.LogDebug(ctx, "updateVideoSingleTask taskResult: %+v", taskResult)
 
 	now := time.Now().Unix()
 	if taskResult.Status == "" {
@@ -555,8 +576,7 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 				// 其他错误认为是任务失败，记录错误信息并更新任务状态
 				taskResult = relaycommon.FailTaskInfo("upstream returned error")
 			} else {
-				// unknown error format, log original response
-				logger.LogError(ctx, fmt.Sprintf("Task %s returned empty status with unrecognized error format, response: %s", taskId, string(responseBody)))
+				logger.LogError(ctx, fmt.Sprintf("Task %s returned empty status with unrecognized error format", task.TaskID))
 				taskResult = relaycommon.FailTaskInfo("upstream returned unrecognized message")
 			}
 		}
@@ -579,73 +599,13 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 		}
 	case model.TaskStatusSuccess:
 		task.Progress = taskcommon.ProgressComplete
-		// Only the Doubao adaptor reports actual token counters. In particular,
-		// Kling's final unit deduction is a monetary quantity.
-		task.WindowUsage = nil
-		if ch.Type == constant.ChannelTypeDoubaoVideo || ch.Type == constant.ChannelTypeVolcEngine {
-			output, total := taskResult.CompletionTokens, taskResult.TotalTokens
-			if output > 0 || total > 0 {
-				task.WindowUsage = &model.WindowUsage{Output: int64(output), Total: int64(total)}
-				if output > 0 && total > output {
-					task.WindowUsage.Input = int64(total - output)
-				}
-			}
-		}
+		task.WindowUsage = videoWindowUsage(ch.Type, taskResult)
 		if task.FinishTime == 0 {
 			task.FinishTime = now
 		}
-		if strings.HasPrefix(taskResult.Url, "data:") {
-			// data: URI (e.g. Vertex base64 encoded video) - keep in Data, not in ResultURL
-			task.PrivateData.ResultURL = taskcommon.BuildProxyURL(task.TaskID)
-		} else if taskResult.Url != "" {
-			// Store the file server-side so the upstream expiry never reaches the client.
-			storeCtx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-			videoModelName := strings.TrimSpace(task.Properties.OriginModelName)
-			if videoModelName == "" {
-				videoModelName = strings.TrimSpace(task.Properties.UpstreamModelName)
-			}
-			storageProxy := proxy
-			releaseStorageTunnel := func() {}
-			if storageProxy == "" && IsUnifiedTunnelEnabledForChannel(ch.Id) {
-				if sel, ok := AcquireUnifiedAnonTunnel(ch.Id, nil); ok && sel != nil {
-					storageProxy = sel.ProxyURL
-					releaseStorageTunnel = sel.Release
-				}
-			}
-			storageStarted := time.Now()
-			storedURL, storeErr := StoreVideoFromURLForModelWithProxy(storeCtx, task.UserId, task.GetUpstreamTaskID(), taskResult.Url, "video", videoModelName, storageProxy)
-			releaseStorageTunnel()
-			cancel()
-			if storeErr != nil {
-				// A successful upstream task is not publishable until its media is
-				// owned by this server. Never expose the expiring provider URL as a
-				// successful result: it bypasses local FPS/quality/watermark rules.
-				if errors.Is(storeErr, ErrVideoStorageQuotaExceeded) {
-					task.FailReason = "Video storage quota is full; free space in Storage before generating another video."
-				} else {
-					task.FailReason = storeErr.Error()
-				}
-				stage, statusCode := "quota", 0
-				var storageErr *VideoStorageError
-				if errors.As(storeErr, &storageErr) {
-					stage, statusCode = storageErr.Stage, storageErr.StatusCode
-				}
-				common.SysError(fmt.Sprintf("task %s: video storage failed stage=%s upstream_status=%d elapsed_ms=%d: %s", task.TaskID, stage, statusCode, time.Since(storageStarted).Milliseconds(), task.FailReason))
-				task.PrivateData.ResultURL = ""
-				task.Status = model.TaskStatusFailure
-				task.Progress = taskcommon.ProgressComplete
-				task.FinishTime = now
-				shouldRefund = quota != 0
-				shouldSettle = false
-				markHeldTaskRefundPending(task)
-			} else {
-				task.PrivateData.ResultURL = storedURL
-			}
-		} else {
-			// No URL from adaptor - construct proxy URL using public task ID
-			task.PrivateData.ResultURL = taskcommon.BuildProxyURL(task.TaskID)
-		}
-		shouldSettle = task.Status == model.TaskStatusSuccess
+		// Providers that serve content by ID or inline use the existing proxy.
+		task.PrivateData.ResultURL = taskcommon.BuildProxyURL(task.TaskID)
+		shouldSettle = true
 	case model.TaskStatusFailure:
 		logger.LogJson(ctx, fmt.Sprintf("Task %s failed", taskId), task)
 		task.Status = model.TaskStatusFailure
@@ -708,6 +668,22 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 	}
 
 	return nil
+}
+
+// Only Doubao reports token counters; Kling's deduction is monetary.
+func videoWindowUsage(channelType int, result *relaycommon.TaskInfo) *model.WindowUsage {
+	if channelType != constant.ChannelTypeDoubaoVideo && channelType != constant.ChannelTypeVolcEngine {
+		return nil
+	}
+	output, total := result.CompletionTokens, result.TotalTokens
+	if output <= 0 && total <= 0 {
+		return nil
+	}
+	usage := &model.WindowUsage{Output: int64(output), Total: int64(total)}
+	if output > 0 && total > output {
+		usage.Input = int64(total - output)
+	}
+	return usage
 }
 
 func redactVideoResponseBody(body []byte) []byte {

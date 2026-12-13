@@ -217,6 +217,12 @@ func TestConvertToOpenAIVideo(t *testing.T) {
 	assert.Equal(t, "completed", video.Status)
 	assert.Equal(t, "https://videoapi.aerobox.eu.cc/files/out-123.mp4", video.Metadata["url"])
 	assert.Equal(t, "5", video.Seconds)
+	originTask.Status = model.TaskStatusFailure
+	originTask.FailReason = "Video storage quota is full"
+	failed, err := adaptor.ConvertToOpenAIVideo(originTask)
+	require.NoError(t, err)
+	assert.NotContains(t, string(failed), "out-123.mp4")
+	assert.Contains(t, string(failed), originTask.FailReason)
 }
 
 func jsonUnmarshal(data []byte, v any) error {

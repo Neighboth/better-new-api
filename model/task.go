@@ -63,16 +63,19 @@ type Task struct {
 	Quota     int                   `json:"quota"`
 	// RefundPending is durable evidence that a held wallet task reached a
 	// refundable terminal state but its accounting has not finished yet.
-	RefundPending bool       `json:"-" gorm:"not null;default:false;index"`
-	Action        string     `json:"action" gorm:"type:varchar(40);index"` // 任务类型, song, lyrics, description-mode
-	Status        TaskStatus `json:"status" gorm:"type:varchar(20);index"` // 任务状态
-	FailReason    string     `json:"fail_reason"`
-	SubmitTime    int64      `json:"submit_time" gorm:"index"`
-	StartTime     int64      `json:"start_time" gorm:"index"`
-	FinishTime    int64      `json:"finish_time" gorm:"index"`
-	Progress      string     `json:"progress" gorm:"type:varchar(20);index"`
-	Properties    Properties `json:"properties" gorm:"type:json"`
-	Username      string     `json:"username,omitempty" gorm:"-"`
+	RefundPending bool `json:"-" gorm:"not null;default:false;index"`
+	// Zero during generation and after completion. Otherwise the earliest
+	// retry time, or the expiry of the current storage worker's lease.
+	VideoStorageDue int64      `json:"-" gorm:"not null;default:0;index"`
+	Action          string     `json:"action" gorm:"type:varchar(40);index"` // 任务类型, song, lyrics, description-mode
+	Status          TaskStatus `json:"status" gorm:"type:varchar(20);index"` // 任务状态
+	FailReason      string     `json:"fail_reason"`
+	SubmitTime      int64      `json:"submit_time" gorm:"index"`
+	StartTime       int64      `json:"start_time" gorm:"index"`
+	FinishTime      int64      `json:"finish_time" gorm:"index"`
+	Progress        string     `json:"progress" gorm:"type:varchar(20);index"`
+	Properties      Properties `json:"properties" gorm:"type:json"`
+	Username        string     `json:"username,omitempty" gorm:"-"`
 	// 禁止返回给用户，内部可能包含key等隐私信息
 	PrivateData TaskPrivateData `json:"-" gorm:"column:private_data;type:json"`
 	WindowUsage *WindowUsage    `json:"-" gorm:"-"` // provider counters for a terminal CAS only
@@ -111,13 +114,14 @@ func (m Properties) Value() (driver.Value, error) {
 }
 
 type TaskPrivateData struct {
-	ModelWindows          []ModelWindow `json:"model_windows,omitempty"`
-	WindowGroup           string        `json:"window_group,omitempty"`
-	Key                   string        `json:"key,omitempty"`
-	WalletHoldID          string        `json:"wallet_hold_id,omitempty"`
-	WalletHoldNeedsReview bool          `json:"wallet_hold_needs_review,omitempty"`
-	UpstreamTaskID        string        `json:"upstream_task_id,omitempty"` // 上游真实 task ID
-	ResultURL             string        `json:"result_url,omitempty"`       // 任务成功后的结果 URL（视频地址等）
+	VideoStorage          *VideoStorageJob `json:"video_storage,omitempty"`
+	ModelWindows          []ModelWindow    `json:"model_windows,omitempty"`
+	WindowGroup           string           `json:"window_group,omitempty"`
+	Key                   string           `json:"key,omitempty"`
+	WalletHoldID          string           `json:"wallet_hold_id,omitempty"`
+	WalletHoldNeedsReview bool             `json:"wallet_hold_needs_review,omitempty"`
+	UpstreamTaskID        string           `json:"upstream_task_id,omitempty"` // 上游真实 task ID
+	ResultURL             string           `json:"result_url,omitempty"`       // 任务成功后的结果 URL（视频地址等）
 	// Queued submissions: the submitted HTTP request body is parked here while the
 	// task waits for a free Aepi slot; the admitter replays it to the adapter.
 	EnqueuedRequest     json.RawMessage `json:"enqueued_request,omitempty"`
@@ -159,10 +163,13 @@ func (t *Task) GetUpstreamTaskID() string {
 // 只有任务成功时 FailReason 才可能保存结果地址；失败任务里的
 // FailReason 往往是上游错误文本（例如 PipelineStatus::...），不能当成视频。
 func (t *Task) GetResultURL() string {
+	if t.Status != TaskStatusSuccess {
+		return ""
+	}
 	if t.PrivateData.ResultURL != "" {
 		return t.PrivateData.ResultURL
 	}
-	if t.Status != TaskStatusSuccess {
+	if t.PrivateData.VideoStorage != nil {
 		return ""
 	}
 	return t.FailReason
@@ -183,7 +190,7 @@ func (p *TaskPrivateData) Scan(val interface{}) error {
 }
 
 func (p TaskPrivateData) Value() (driver.Value, error) {
-	if len(p.ModelWindows) == 0 && p.WindowGroup == "" && p.Key == "" && p.WalletHoldID == "" && !p.WalletHoldNeedsReview &&
+	if p.VideoStorage == nil && len(p.ModelWindows) == 0 && p.WindowGroup == "" && p.Key == "" && p.WalletHoldID == "" && !p.WalletHoldNeedsReview &&
 		p.UpstreamTaskID == "" && p.ResultURL == "" && p.BillingSource == "" &&
 		p.SubscriptionId == 0 && p.ReferralQuota == 0 && p.TokenId == 0 && p.NodeName == "" && p.BillingContext == nil &&
 		len(p.EnqueuedRequest) == 0 && p.EnqueuedContentType == "" &&
@@ -336,12 +343,14 @@ func TaskGetAllTasks(startIdx int, num int, queryParams SyncTaskQueryParams) []*
 // Aepi capacity placeholders have no channel until admission commits. Even
 // while claimed, only the dispatcher may expire or transition them.
 func pollableTasks(db *gorm.DB) *gorm.DB {
-	return db.Where("NOT (platform = ? AND channel_id = 0 AND status IN ?)", strconv.Itoa(constant.ChannelTypeAepi), []TaskStatus{TaskStatusQueued, TaskStatusInProgress})
+	return db.Where("video_storage_due <= ?", time.Now().Unix()).
+		Where("NOT (platform = ? AND channel_id = 0 AND status IN ?)", strconv.Itoa(constant.ChannelTypeAepi), []TaskStatus{TaskStatusQueued, TaskStatusInProgress})
 }
 
 func GetTimedOutUnfinishedTasks(cutoffUnix int64, limit int) []*Task {
 	var tasks []*Task
 	err := pollableTasks(DB).Where("progress != ?", "100%").
+		Where("video_storage_due = ?", 0).
 		Where("status NOT IN ?", []string{TaskStatusFailure, TaskStatusSuccess}).
 		Where("submit_time < ?", cutoffUnix).
 		Order("submit_time").
@@ -504,20 +513,20 @@ func (t *Task) UpdateQuota() error {
 // falls back to INSERT ON CONFLICT when the WHERE-guarded UPDATE matches
 // zero rows, which silently bypasses the CAS guard.
 func (t *Task) UpdateWithStatus(fromStatus TaskStatus) (bool, error) {
-	return t.updateWithStatus(fromStatus, false)
+	return t.updateWithStatus(fromStatus, false, videoCommit{})
 }
 
 // UpdateLegacyTimeoutWithStatus retains the existing policy of clearing the
 // quota for old timed-out tasks that must not receive an automatic refund.
 func (t *Task) UpdateLegacyTimeoutWithStatus(fromStatus TaskStatus) (bool, error) {
-	return t.updateWithStatus(fromStatus, true)
+	return t.updateWithStatus(fromStatus, true, videoCommit{})
 }
 
-func (t *Task) updateWithStatus(fromStatus TaskStatus, updateQuota bool) (bool, error) {
+func (t *Task) updateWithStatus(fromStatus TaskStatus, updateQuota bool, video videoCommit) (bool, error) {
 	setRefundIntent := fromStatus != TaskStatusFailure && t.Status == TaskStatusFailure && t.RefundPending
 	settleWindows := len(t.PrivateData.ModelWindows) > 0 && fromStatus != TaskStatusSuccess && fromStatus != TaskStatusFailure && (t.Status == TaskStatusSuccess || t.Status == TaskStatusFailure)
-	if !setRefundIntent && !settleWindows {
-		return t.updateWithStatusDB(DB, fromStatus, updateQuota)
+	if !setRefundIntent && !settleWindows && video.asset == nil {
+		return t.updateWithStatusDB(DB, fromStatus, updateQuota, video.lease)
 	}
 	// A root reconciliation and this transition must serialize on the same
 	// user/hold locks: a refund intent cannot be created after its hold closes.
@@ -526,6 +535,11 @@ func (t *Task) updateWithStatus(fromStatus TaskStatus, updateQuota bool) (bool, 
 	}
 	var won bool
 	err := DB.Transaction(func(tx *gorm.DB) error {
+		if video.asset != nil {
+			if err := video.asset.checkQuota(tx, video.limit); err != nil {
+				return err
+			}
+		}
 		if setRefundIntent {
 			var user User
 			if err := lockForUpdate(tx).Select("id").First(&user, t.UserId).Error; err != nil {
@@ -547,9 +561,17 @@ func (t *Task) updateWithStatus(fromStatus TaskStatus, updateQuota bool) (bool, 
 			}
 		}
 		var err error
-		won, err = t.updateWithStatusDB(tx, fromStatus, updateQuota)
-		if err != nil || !won || !settleWindows {
+		won, err = t.updateWithStatusDB(tx, fromStatus, updateQuota, video.lease)
+		if err != nil || !won {
 			return err
+		}
+		if video.asset != nil {
+			if err := tx.Create(video.asset).Error; err != nil {
+				return err
+			}
+		}
+		if !settleWindows {
+			return nil
 		}
 		// Replayed tasks may add fallback selectors after the original ones.
 		entries := slices.Clone(t.PrivateData.ModelWindows)
@@ -566,8 +588,8 @@ func (t *Task) updateWithStatus(fromStatus TaskStatus, updateQuota bool) (bool, 
 	return won && err == nil, err
 }
 
-func (t *Task) updateWithStatusDB(db *gorm.DB, fromStatus TaskStatus, updateQuota bool) (bool, error) {
-	query := db.Model(t).Where("status = ?", fromStatus).Select("*")
+func (t *Task) updateWithStatusDB(db *gorm.DB, fromStatus TaskStatus, updateQuota bool, lease int64) (bool, error) {
+	query := db.Model(t).Where("status = ? AND video_storage_due = ?", fromStatus, lease).Select("*")
 	omits := make([]string, 0, 2)
 	if !updateQuota {
 		omits = append(omits, "quota")
@@ -595,6 +617,7 @@ func TaskBulkUpdateByID(ids []int64, params map[string]any) error {
 		return nil
 	}
 	return DB.Model(&Task{}).
+		Where("video_storage_due = ?", 0).
 		Where("id in (?) AND status NOT IN ?", ids, []TaskStatus{TaskStatusSuccess, TaskStatusFailure}).
 		Updates(params).Error
 }
@@ -671,7 +694,22 @@ func (t *Task) ToOpenAIVideo() *dto.OpenAIVideo {
 	openAIVideo.Model = t.Properties.OriginModelName
 	openAIVideo.SetProgressStr(t.Progress)
 	openAIVideo.CreatedAt = t.CreatedAt
-	openAIVideo.CompletedAt = t.UpdatedAt
-	openAIVideo.SetMetadata("url", t.GetResultURL())
+	if t.PrivateData.VideoStorage != nil {
+		var result VideoStorageResult
+		if common.Unmarshal(t.Data, &result) == nil && result.Duration > 0 {
+			openAIVideo.Seconds = strconv.Itoa(result.Duration)
+		}
+	}
+	if t.Status == TaskStatusSuccess || t.Status == TaskStatusFailure {
+		openAIVideo.CompletedAt = t.FinishTime
+		if openAIVideo.CompletedAt == 0 {
+			openAIVideo.CompletedAt = t.UpdatedAt
+		}
+	}
+	if t.Status == TaskStatusFailure {
+		openAIVideo.Error = &dto.OpenAIVideoError{Message: t.FailReason, Code: "task_failed"}
+	} else if url := t.GetResultURL(); url != "" {
+		openAIVideo.SetMetadata("url", url)
+	}
 	return openAIVideo
 }

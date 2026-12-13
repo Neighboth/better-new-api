@@ -217,18 +217,18 @@ func getBatchHTTPClient(ch *model.Channel) (*http.Client, error) {
 	if base == nil {
 		base = http.DefaultTransport
 	}
-	cp.Transport = batchProviderTransport{base: base, proxy: settings.Proxy, channelID: ch.Id}
+	cp.Transport = providerProxyTransport{base: base, proxy: settings.Proxy, channelID: ch.Id}
 	cp.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return &cp, nil
 }
 
-type batchProviderTransport struct {
+type providerProxyTransport struct {
 	base      http.RoundTripper
 	proxy     string
 	channelID int
 }
 
-func (t batchProviderTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+func (t providerProxyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if delay := ProxyCooldownSeconds(t.proxy); delay > 0 {
 		if req.Body != nil {
 			_ = req.Body.Close()

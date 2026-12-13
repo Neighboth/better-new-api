@@ -390,13 +390,14 @@ func (a *TaskAdaptor) ConvertToOpenAIVideo(originTask *model.Task) ([]byte, erro
 		openAIVideo.CompletedAt = originTask.FinishTime
 	}
 
-	resultUrl := originTask.GetResultURL()
-	if resultUrl == "" && job.Output != nil && job.Output.Url != "" {
-		resultUrl = a.absoluteOutputURL(job.Output.Url)
-	}
-
-	if resultUrl != "" {
-		openAIVideo.SetMetadata("url", resultUrl)
+	if originTask.Status == model.TaskStatusSuccess {
+		resultURL := originTask.GetResultURL()
+		if resultURL == "" && originTask.PrivateData.VideoStorage == nil && job.Output != nil {
+			resultURL = a.absoluteOutputURL(job.Output.Url)
+		}
+		if resultURL != "" {
+			openAIVideo.SetMetadata("url", resultURL)
+		}
 	}
 
 	if job.Duration > 0 {

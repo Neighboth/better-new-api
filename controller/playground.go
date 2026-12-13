@@ -13,6 +13,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/relay/channel/task/aepi"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
@@ -273,6 +274,14 @@ func PlaygroundVideo(c *gin.Context) {
 		denyStudioRequest(c, "Invalid video request.")
 		return
 	}
+	// Check after the durable acknowledgement so duplicate submissions can
+	// still recover an existing item, but before spending optimizer tokens.
+	if aepi.IsVideoModel(req.Model) {
+		if quotaErr := service.CheckVideoStorageQuota(c.GetInt("id")); quotaErr != nil {
+			c.JSON(quotaErr.StatusCode, gin.H{"error": quotaErr.ToOpenAIError()})
+			return
+		}
+	}
 	if err := normalizeStudioRequestMedia(c, req, "video"); err != nil {
 		denyStudioRequest(c, "%s", err.Error())
 		return
@@ -357,10 +366,6 @@ func PlaygroundVideo(c *gin.Context) {
 		return
 	}
 
-	// Storage is never a gate for generation. When the user's server-side
-	// video storage is full the store path skips saving to the server and the
-	// studio keeps the new video in the browser's IndexedDB instead; the
-	// quota bar in the Studio shows the warning.
 	userId := c.GetInt("id")
 
 	userCache, err := model.GetUserCache(userId)

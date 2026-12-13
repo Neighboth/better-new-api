@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -29,13 +30,14 @@ const (
 // ErrVideoStorageQuotaExceeded is returned by StoreVideoFromURL when the user
 // is over their per-user video storage cap. The task poller fails the task
 // rather than exposing an expiring upstream URL as a successful result.
-var ErrVideoStorageQuotaExceeded = errors.New("video storage quota exceeded")
+var ErrVideoStorageQuotaExceeded = model.ErrVideoStorageQuotaExceeded
 
 // VideoStorageError identifies the failing boundary without exposing signed
 // provider URLs, proxy credentials, filesystem paths or database internals.
 type VideoStorageError struct {
 	Stage      string
 	StatusCode int
+	RetryAt    int64
 	Cause      error
 }
 
@@ -43,6 +45,8 @@ func (e *VideoStorageError) Unwrap() error { return e.Cause }
 
 func (e *VideoStorageError) Error() string {
 	switch e.Stage {
+	case "quota":
+		return "Video storage quota is full; free space in Storage before generating another video."
 	case "size":
 		return "The generated video exceeds the server asset size limit; ask an administrator to check the video storage settings."
 	case "disk":
@@ -100,14 +104,14 @@ func CheckVideoStorageQuota(userID int) *types.NewAPIError {
 		return nil
 	}
 	return types.NewErrorWithStatusCode(
-		fmt.Errorf("Video storage quota exhausted (%.1f GB of %.1f GB used). New videos will be kept in this browser instead of the server.", float64(used)/float64(1<<30), float64(limit)/float64(1<<30)),
+		&VideoStorageError{Stage: "quota", Cause: ErrVideoStorageQuotaExceeded},
 		types.ErrorCodeInsufficientUserQuota,
 		http.StatusForbidden,
 	)
 }
 
 // IsVideoStorageQuotaExhausted reports whether the user's server-side video
-// storage is at or over the cap (admins are exempt). Called by the store path.
+// storage is at or over the cap (admins are exempt).
 func IsVideoStorageQuotaExhausted(userID int) bool {
 	if model.IsAdmin(userID) {
 		return false
@@ -139,24 +143,56 @@ func StoreVideoFromURLForModel(ctx context.Context, userID int, taskID string, u
 // StoreVideoFromURLForModelWithProxy is the same as StoreVideoFromURLForModel
 // but downloads through the channel proxy when one is configured. Providers
 // such as Aepi serve outputs from hosts that can be unreachable (or blocked)
-// from the gateway's own network, and a direct fetch would then fail and leave
-// the short-lived upstream URL as the task result.
+// from the gateway's own network. A failed proxied download must not go direct.
 func StoreVideoFromURLForModelWithProxy(ctx context.Context, userID int, taskID string, upstreamURL string, kind string, modelName string, proxyURL string) (string, error) {
+	asset := newVideoAsset(userID, taskID, kind, upstreamURL)
+	if err := downloadVideoAsset(ctx, asset, upstreamURL, modelName, proxyURL, 0); err != nil {
+		return "", err
+	}
+	path, publicURL := storedAssetLocation(userID, *asset)
+	if err := asset.Record(VideoMaxQuotaBytes()); err != nil {
+		_ = os.Remove(path)
+		if errors.Is(err, ErrVideoStorageQuotaExceeded) {
+			return "", err
+		}
+		return "", &VideoStorageError{Stage: "database", Cause: err}
+	}
+	return publicURL, nil
+}
+
+func newVideoAsset(userID int, taskID, kind, upstreamURL string) *model.VideoAsset {
+	if kind == "" {
+		kind = "video"
+	}
+	name := fmt.Sprintf("%d_%d_%s.%s", userID, time.Now().UnixNano(), common.GetRandomString(16), videoAssetExtFromURL(upstreamURL))
+	now := time.Now().Unix()
+	return &model.VideoAsset{UserId: userID, TaskId: taskID, FileName: name, Kind: kind, CreatedAt: now, ExpiresAt: now + int64(operation_setting.VideoRetentionDays())*86400}
+}
+
+// Only a fully written, closed and processed file receives the durable job's
+// basename. Recovery can then reuse it after a crash before the DB commit.
+func downloadVideoAsset(ctx context.Context, asset *model.VideoAsset, upstreamURL, modelName, proxyURL string, channelID int) error {
+	userID := asset.UserId
 	if userID <= 0 || upstreamURL == "" {
-		return "", &VideoStorageError{Stage: "url"}
+		return &VideoStorageError{Stage: "url"}
 	}
-	if IsVideoStorageQuotaExhausted(userID) {
-		return "", ErrVideoStorageQuotaExceeded
+	if !model.IsAdmin(userID) {
+		used, err := model.ActiveVideoStorageBytes(userID)
+		if err != nil {
+			return &VideoStorageError{Stage: "database", Cause: err}
+		}
+		if used >= VideoMaxQuotaBytes() {
+			return ErrVideoStorageQuotaExceeded
+		}
 	}
-	ext := videoAssetExtFromURL(upstreamURL)
 
 	if !IsHTTPOrHTTPS(upstreamURL) {
-		return "", &VideoStorageError{Stage: "url"}
+		return &VideoStorageError{Stage: "url"}
 	}
 	if err := ValidateSSRFProtectedFetchURL(upstreamURL); err != nil {
-		return "", &VideoStorageError{Stage: "url", Cause: err}
+		return &VideoStorageError{Stage: "url", Cause: err}
 	}
-	maxBytes := operation_setting.VideoAssetMaxBytes()
+	maxBytes := min(operation_setting.VideoAssetMaxBytes(), int64(math.MaxInt64-1))
 	// The GET supplies Content-Length and is still byte-capped while streaming.
 	// A separate direct HEAD could consume the entire deadline before the actual
 	// proxied download even began (and is unsupported by some signed endpoints).
@@ -164,88 +200,96 @@ func StoreVideoFromURLForModelWithProxy(ctx context.Context, userID int, taskID 
 	if strings.TrimSpace(proxyURL) != "" {
 		proxied, proxyErr := GetHttpClientWithProxy(proxyURL)
 		if proxyErr != nil {
-			return "", &VideoStorageError{Stage: "proxy", Cause: proxyErr}
+			return &VideoStorageError{Stage: "proxy", Cause: proxyErr}
 		}
 		client = proxied
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, upstreamURL, nil)
 	if err != nil {
-		return "", &VideoStorageError{Stage: "url", Cause: err}
+		return &VideoStorageError{Stage: "url", Cause: err}
 	}
 	req.Header.Set("User-Agent", "curl/8.4.0")
-	resp, err := client.Do(req)
+	if client == nil || client.Transport == nil {
+		return &VideoStorageError{Stage: "proxy"}
+	}
+	guarded := *client
+	guarded.Transport = providerProxyTransport{base: client.Transport, proxy: proxyURL, channelID: channelID}
+	resp, err := guarded.Do(req)
 	if err != nil {
-		return "", &VideoStorageError{Stage: "download", Cause: err}
+		var limited *WebRateLimitError
+		if errors.As(err, &limited) {
+			return &VideoStorageError{Stage: "download", StatusCode: http.StatusTooManyRequests, RetryAt: time.Now().Unix() + limited.Seconds + 1}
+		}
+		return &VideoStorageError{Stage: "download", Cause: err}
 	}
 	defer resp.Body.Close()
 	// Never switch identity/network paths after a rate limit or other failure.
 	// There is no retry here, so Retry-After cannot be bypassed by direct fallback.
 	if resp.StatusCode != http.StatusOK {
-		return "", &VideoStorageError{Stage: "download", StatusCode: resp.StatusCode}
+		failure := &VideoStorageError{Stage: "download", StatusCode: resp.StatusCode}
+		if retry := resp.Header.Get("Retry-After"); retry != "" {
+			failure.RetryAt = FetchRetryDeadline(retry, time.Now()).Unix() + 1
+		}
+		return failure
 	}
 	if resp.ContentLength > maxBytes {
-		return "", &VideoStorageError{Stage: "size"}
+		return &VideoStorageError{Stage: "size"}
 	}
 
-	if kind == "" {
-		kind = "video"
-	}
-	fileName := fmt.Sprintf("%d_%d_%s.%s", userID, time.Now().UnixNano(), common.GetRandomString(8), ext)
-	dir := filepath.Join("uploads", "videos", fmt.Sprint(userID))
+	dstPath, _ := storedAssetLocation(userID, *asset)
+	dir := filepath.Dir(dstPath)
 	if err := os.MkdirAll(dir, videoAssetDirPerm); err != nil {
-		return "", &VideoStorageError{Stage: "disk", Cause: err}
+		return &VideoStorageError{Stage: "disk", Cause: err}
 	}
-	dstPath := filepath.Join(dir, fileName)
-	out, err := os.Create(dstPath)
+	partial := dstPath + ".part"
+	out, err := os.OpenFile(partial, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
-		return "", &VideoStorageError{Stage: "disk", Cause: err}
+		return &VideoStorageError{Stage: "disk", Cause: err}
 	}
+	defer os.Remove(partial)
 	limited := io.LimitReader(resp.Body, maxBytes+1)
 	written, copyErr := io.Copy(out, limited)
+	if copyErr == nil && written > 0 && written <= maxBytes {
+		copyErr = out.Sync()
+	}
 	closeErr := out.Close()
-	if copyErr != nil || closeErr != nil || written == 0 || written > maxBytes {
-		_ = os.Remove(dstPath)
-		if copyErr != nil {
-			stage := "download"
-			var diskErr *os.PathError
-			if errors.As(copyErr, &diskErr) {
-				stage = "disk"
-			}
-			return "", &VideoStorageError{Stage: stage, Cause: copyErr}
+	if copyErr != nil {
+		stage := "download"
+		var diskErr *os.PathError
+		if errors.As(copyErr, &diskErr) {
+			stage = "disk"
 		}
-		if closeErr != nil {
-			return "", &VideoStorageError{Stage: "disk", Cause: closeErr}
-		}
-		if written > maxBytes {
-			return "", &VideoStorageError{Stage: "size"}
-		}
-		return "", &VideoStorageError{Stage: "download"}
+		return &VideoStorageError{Stage: stage, Cause: copyErr}
 	}
-	if kind == "video" {
-		if wmErr := ApplyVideoWatermarkToFile(ctx, dstPath, userID, modelName); wmErr == nil {
-			if fi, statErr := os.Stat(dstPath); statErr == nil && fi.Size() > 0 {
-				written = fi.Size()
-			}
+	if closeErr != nil {
+		return &VideoStorageError{Stage: "disk", Cause: closeErr}
+	}
+	if written > maxBytes {
+		return &VideoStorageError{Stage: "size"}
+	}
+	if written == 0 || resp.ContentLength > 0 && written != resp.ContentLength {
+		return &VideoStorageError{Stage: "download", Cause: io.ErrUnexpectedEOF}
+	}
+	if asset.Kind == "video" {
+		if err := ApplyVideoWatermarkToFile(ctx, partial, userID, modelName); err != nil {
+			return &VideoStorageError{Stage: "disk", Cause: err}
 		}
 	}
-	now := time.Now().Unix()
-	ret := operation_setting.VideoRetentionDays()
-	expiresAt := now + int64(ret)*86400
-
-	asset := &model.VideoAsset{
-		UserId:    userID,
-		TaskId:    taskID,
-		FileName:  fileName,
-		Size:      written,
-		Kind:      kind,
-		CreatedAt: now,
-		ExpiresAt: expiresAt,
+	info, err := os.Stat(partial)
+	if err != nil || info.Size() == 0 {
+		return &VideoStorageError{Stage: "disk", Cause: err}
 	}
-	if err := model.DB.Create(asset).Error; err != nil {
-		_ = os.Remove(dstPath)
-		return "", &VideoStorageError{Stage: "database", Cause: err}
+	if info.Size() > maxBytes {
+		return &VideoStorageError{Stage: "size"}
 	}
-	return "/" + filepath.ToSlash(dstPath), nil
+	if err := ctx.Err(); err != nil {
+		return &VideoStorageError{Stage: "download", Cause: err}
+	}
+	if err := os.Rename(partial, dstPath); err != nil {
+		return &VideoStorageError{Stage: "disk", Cause: err}
+	}
+	asset.Size = info.Size()
+	return nil
 }
 
 // WouldDeleteAllError is returned when freeing minBytes would delete the
@@ -339,9 +383,9 @@ func OpenTaskVideo(task *model.Task) (*os.File, error) {
 		return nil, os.ErrNotExist
 	}
 	var asset model.VideoAsset
-	err := model.DB.Where("user_id = ? AND task_id = ? AND file_name = ? AND kind = ? AND deleted = ? AND expires_at > ?",
-		task.UserId, task.GetUpstreamTaskID(), name, "video", false, time.Now().Unix()).First(&asset).Error
-	if err != nil || asset.FileName != name || asset.TaskId != task.GetUpstreamTaskID() {
+	err := model.DB.Where("user_id = ? AND task_id IN ? AND file_name = ? AND kind = ? AND deleted = ? AND expires_at > ?",
+		task.UserId, []string{task.TaskID, task.GetUpstreamTaskID()}, name, "video", false, time.Now().Unix()).First(&asset).Error
+	if err != nil || asset.FileName != name || asset.TaskId != task.TaskID && asset.TaskId != task.GetUpstreamTaskID() {
 		return nil, os.ErrNotExist
 	}
 	path, expected := storedAssetLocation(task.UserId, asset)

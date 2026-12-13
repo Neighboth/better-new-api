@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -26,6 +27,9 @@ func configureVideoDownloadTest(t *testing.T) {
 	savedFetch := *fetchSetting
 	fetchSetting.EnableSSRFProtection = false // network is replaced below, never dialed
 	savedClient := httpClient
+	previousLimits := providerLimits
+	providerLimits = &webRequestLimits{hosts: make(map[string]*webHostState)}
+	t.Cleanup(func() { providerLimits = previousLimits })
 	t.Cleanup(func() { *fetchSetting = savedFetch; httpClient = savedClient })
 }
 
@@ -51,12 +55,17 @@ func TestVideoStorageUsesSingleGETAndPersistsCompleteBody(t *testing.T) {
 
 func TestVideoStorageProxyRateLimitDoesNotRetryDirect(t *testing.T) {
 	configureVideoDownloadTest(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.ProxyPoolEvent{}))
+	t.Cleanup(func() {
+		model.DB.Where("channel_id = ? AND kind = ?", 0, "cooldown_429").Delete(&model.ProxyPoolEvent{})
+	})
 	var directCalls, proxyCalls int
 	httpClient = &http.Client{Transport: webpageRenderTransport(func(req *http.Request) (*http.Response, error) {
 		directCalls++
 		return nil, errors.New("direct path must not be attempted")
 	})}
 	const proxyURL = "http://storage-test-proxy.example:8080"
+	t.Cleanup(func() { proxy429Cooldown.Delete(proxyURL) })
 	proxied, err := GetHttpClientWithProxy(proxyURL)
 	require.NoError(t, err)
 	savedTransport := proxied.Transport
@@ -77,6 +86,47 @@ func TestVideoStorageProxyRateLimitDoesNotRetryDirect(t *testing.T) {
 	assert.Equal(t, http.StatusTooManyRequests, storageErr.StatusCode)
 	assert.Contains(t, err.Error(), "rate limits")
 	assert.NotContains(t, err.Error(), "secret")
+	_, err = StoreVideoFromURL(context.Background(), 50, "another-task", "https://media.example/another.mp4", "test")
+	require.ErrorAs(t, err, &storageErr)
+	assert.Equal(t, http.StatusTooManyRequests, storageErr.StatusCode)
+	assert.Zero(t, directCalls, "the next download must observe the shared cooldown")
+}
+
+func TestVideoStorageRejectsPartialOrOverQuotaResult(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		length int64
+		used   int64
+		stage  string
+	}{
+		{"truncated", 10, 0, "download"},
+		{"unknown length crosses remaining quota", -1, VideoMaxQuotaBytes() - 4, "quota"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			configureVideoDownloadTest(t)
+			httpClient = &http.Client{Transport: webpageRenderTransport(func(req *http.Request) (*http.Response, error) {
+				if tc.used != 0 {
+					seedBigVideoAsset(t, 50, "other", "other.mp4", tc.used)
+				}
+				return &http.Response{StatusCode: http.StatusOK, ContentLength: tc.length, Body: io.NopCloser(strings.NewReader("video"))}, nil
+			})}
+			url, err := StoreVideoFromURL(t.Context(), 50, "new", "https://media.example/result.mp4", "test")
+			assert.Empty(t, url)
+			if tc.stage == "quota" {
+				assert.ErrorIs(t, err, ErrVideoStorageQuotaExceeded)
+			} else {
+				var storageErr *VideoStorageError
+				require.ErrorAs(t, err, &storageErr)
+				assert.Equal(t, tc.stage, storageErr.Stage)
+			}
+			used, err := model.ActiveVideoStorageBytes(50)
+			require.NoError(t, err)
+			assert.Equal(t, tc.used, used)
+			files, err := filepath.Glob("uploads/videos/50/*")
+			require.NoError(t, err)
+			assert.Empty(t, files)
+		})
+	}
 }
 
 func TestVideoStorageRejectsOversizedGETBeforeWritingAsset(t *testing.T) {

@@ -427,6 +427,15 @@ func videoFetchByIDRespBodyBuilder(c *gin.Context) (respBody []byte, taskResp *d
 	}
 
 	isOpenAIVideoAPI := strings.HasPrefix(c.Request.RequestURI, "/v1/videos/")
+	// The storage worker owns these results. Provider converters expect their
+	// native response and may otherwise return a stale signed URL on failure.
+	if isOpenAIVideoAPI && (originTask.PrivateData.VideoStorage != nil || originTask.Status == model.TaskStatusFailure) {
+		respBody, err = common.Marshal(originTask.ToOpenAIVideo())
+		if err != nil {
+			taskResp = service.TaskErrorWrapper(err, "marshal_response_failed", http.StatusInternalServerError)
+		}
+		return
+	}
 
 	// Gemini/Vertex 支持实时查询：用户 fetch 时直接从上游拉取最新状态
 	if realtimeResp := tryRealtimeFetch(originTask, isOpenAIVideoAPI); len(realtimeResp) > 0 {
@@ -456,6 +465,13 @@ func videoFetchByIDRespBodyBuilder(c *gin.Context) (respBody []byte, taskResp *d
 
 	// Aepi 原生 /jobs/:task_id 格式：直接返回上游最新任务数据
 	if strings.Contains(c.Request.RequestURI, "/jobs/") && originTask.Platform == constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeAepi)) {
+		if originTask.Status == model.TaskStatusFailure {
+			respBody, err = common.Marshal(model.VideoStorageResult{ID: originTask.TaskID, Status: "error", Progress: 100, Error: originTask.FailReason})
+			if err != nil {
+				taskResp = service.TaskErrorWrapper(err, "marshal_response_failed", http.StatusInternalServerError)
+			}
+			return
+		}
 		if len(originTask.Data) > 0 {
 			respBody = originTask.Data
 			return
@@ -477,6 +493,9 @@ func videoFetchByIDRespBodyBuilder(c *gin.Context) (respBody []byte, taskResp *d
 // 仅当渠道类型为 Gemini 或 Vertex 时触发；其他渠道或出错时返回 nil。
 // 当非 OpenAI Video API 时，还会构建自定义格式的响应体。
 func tryRealtimeFetch(task *model.Task, isOpenAIVideoAPI bool) []byte {
+	if task.PrivateData.VideoStorage != nil || task.Status == model.TaskStatusFailure || task.Status == model.TaskStatusSuccess {
+		return nil
+	}
 	channelModel, err := model.GetChannelById(task.ChannelId, true)
 	if err != nil {
 		return nil
@@ -509,7 +528,8 @@ func tryRealtimeFetch(task *model.Task, isOpenAIVideoAPI bool) []byte {
 	}
 
 	ti, err := adaptor.ParseTaskResult(body)
-	if err != nil || ti == nil {
+	if err != nil || ti == nil || (ti.Url != "" && !strings.HasPrefix(ti.Url, "data:")) {
+		// Only the poller can turn a download URL into a committed result.
 		return nil
 	}
 
@@ -522,11 +542,7 @@ func tryRealtimeFetch(task *model.Task, isOpenAIVideoAPI bool) []byte {
 	if ti.Progress != "" {
 		task.Progress = ti.Progress
 	}
-	if strings.HasPrefix(ti.Url, "data:") {
-		// data: URI - kept in Data, not ResultURL
-	} else if ti.Url != "" {
-		task.PrivateData.ResultURL = ti.Url
-	} else if task.Status == model.TaskStatusSuccess {
+	if ti.Url == "" && task.Status == model.TaskStatusSuccess {
 		// No URL from adaptor - construct proxy URL using public task ID
 		task.PrivateData.ResultURL = taskcommon.BuildProxyURL(task.TaskID)
 	}
@@ -597,6 +613,10 @@ func mapTaskStatusToSimple(status model.TaskStatus) string {
 }
 
 func TaskModel2Dto(task *model.Task) *dto.TaskDto {
+	data := task.Data
+	if task.Status == model.TaskStatusFailure && task.Platform != constant.TaskPlatformSuno && task.Platform != constant.TaskPlatformMidjourney {
+		data = nil // legacy video failures may retain a provider success payload
+	}
 	return &dto.TaskDto{
 		ID:         task.ID,
 		CreatedAt:  task.CreatedAt,
@@ -617,6 +637,6 @@ func TaskModel2Dto(task *model.Task) *dto.TaskDto {
 		Progress:   task.Progress,
 		Properties: task.Properties,
 		Username:   task.Username,
-		Data:       task.Data,
+		Data:       data,
 	}
 }

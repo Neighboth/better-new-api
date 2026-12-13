@@ -91,6 +91,7 @@ func AepiInflightCount() int64 {
 	var count int64
 	model.DB.Model(&model.Task{}).
 		Where("platform = ?", strconv.Itoa(constant.ChannelTypeAepi)).
+		Where("video_storage_due = ?", 0).
 		Where("status NOT IN ?", []model.TaskStatus{
 			model.TaskStatusSuccess,
 			model.TaskStatusFailure,

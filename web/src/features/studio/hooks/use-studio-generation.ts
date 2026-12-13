@@ -31,7 +31,7 @@ import {
   pollStudioGeneration,
   resolveSubmittedTaskIdWithLookup,
 } from '../api'
-import { putStudioVideo, deleteStudioVideo } from '../lib/studio-indexeddb'
+import { deleteStudioVideo } from '../lib/studio-indexeddb'
 import {
   mergeStudioItems,
   isStudioItem,
@@ -39,67 +39,6 @@ import {
   STUDIO_ITEMS_PURGED_EVENT,
 } from '../lib/studio-sync'
 import type { StudioItem, StudioItemDetails } from '../types'
-
-/** Streams a remote or same-origin media URL into this browser's IndexedDB. */
-async function importVideoToIndexedDB(
-  itemId: string,
-  url: string
-): Promise<boolean> {
-  try {
-    if (!url) return false
-    let target = url
-    if (!url.startsWith('/') && url.startsWith('http')) {
-      target = `/api/media/cache?nostore=1&url=${encodeURIComponent(url)}`
-    }
-    const response = await fetch(target)
-    if (!response.ok) return false
-    const blob = await response.blob()
-    if (blob.size === 0) return false
-    await putStudioVideo(itemId, blob)
-    // Free the server-side copy so the user's quota is not consumed.
-    if (url.startsWith('/uploads/')) {
-      try {
-        await api.delete('/api/media/file', { params: { url } })
-      } catch {
-        // best effort - the file remains on the server but playback still works from IndexedDB
-      }
-    }
-    return true
-  } catch {
-    return false
-  }
-}
-
-/** Downloads a video into IndexedDB when the user's server-side storage is
- * full (or the server copy is gone), so new generations survive even though
- * they will not be stored on the server. */
-async function storageStatsFull(): Promise<boolean> {
-  try {
-    const res = await api.get('/api/media/storage', {
-      skipErrorHandler: true,
-    } as Record<string, unknown>)
-    const used = Number(res?.data?.data?.used_bytes ?? 0)
-    const limit = Number(res?.data?.data?.limit_bytes ?? 0)
-    return limit > 0 && used >= limit
-  } catch {
-    return false
-  }
-}
-
-/** When the user is over the storage cap, import the finished video into this
- * browser's IndexedDB and drop the server-side reference. Returns true when
- * the item now lives in IndexedDB. */
-async function maybePersistLocalOnly(
-  itemId: string,
-  urls: string[]
-): Promise<string[] | null> {
-  if (urls.length === 0) return null
-  if (!(await storageStatsFull())) return null
-  const target = urls[0]
-  if (typeof target !== 'string' || !target) return null
-  const ok = await importVideoToIndexedDB(itemId, target)
-  return ok ? [] : null
-}
 
 type ImageParams = {
   prompt: string
@@ -630,6 +569,7 @@ export function useStudioGeneration() {
             ].includes((finished.status || '').toLowerCase())
             patchItem(item.id, {
               status: 'error',
+              urls: [],
               error:
                 finished.fail_reason ||
                 (isStillRunning
@@ -887,11 +827,9 @@ export function useStudioGeneration() {
           allReferences
         )
 
-        const localOnlyUrls = await maybePersistLocalOnly(id, [result.url])
         patchItem(id, {
           status: 'ready',
-          urls: localOnlyUrls ?? [result.url],
-          localOnly: localOnlyUrls !== null,
+          urls: [result.url],
           progress: '100%',
         })
         return id

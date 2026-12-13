@@ -20,6 +20,7 @@ import (
 	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
 	"github.com/QuantumNous/new-api/relay"
 	channelapi "github.com/QuantumNous/new-api/relay/channel"
+	"github.com/QuantumNous/new-api/relay/channel/task/aepi"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relay/helper"
@@ -1078,6 +1079,17 @@ func RelayTask(c *gin.Context) {
 	windowRules := relayWindows(c, relayInfo)
 	var queuedWindows []model.ModelWindow
 	queued, _ := common.GetContextKeyType[*model.Task](c, queuedAdmissionKey)
+	// Aepi videos require a local copy. Providers serving content by ID do
+	// not. Recheck before dispatch, including a previously queued submission.
+	if (queued != nil || common.GetContextKeyInt(c, constant.ContextKeyChannelType) == constant.ChannelTypeAepi) && aepi.IsVideoModel(relayInfo.OriginModelName) {
+		if quotaErr := service.CheckVideoStorageQuota(relayInfo.UserId); quotaErr != nil {
+			if queued != nil {
+				failQueuedAepiTask(queued.ID, quotaErr.Error())
+			}
+			respondTaskError(c, service.TaskErrorWrapperLocal(quotaErr, "video_storage_quota", quotaErr.StatusCode))
+			return
+		}
+	}
 	if queued != nil {
 		// No distributor ran on the internal replay. Force getChannel to select
 		// a configured channel instead of using an empty first-attempt context.

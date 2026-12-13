@@ -52,7 +52,13 @@ function wait(ms: number, signal?: AbortSignal): Promise<void> {
   })
 }
 
-const TASK_ID_KEYS = ['task_id', 'taskId', 'id', 'request_id', 'requestId'] as const
+const TASK_ID_KEYS = [
+  'task_id',
+  'taskId',
+  'id',
+  'request_id',
+  'requestId',
+] as const
 
 /**
  * Reads the id of a freshly submitted video task.
@@ -206,7 +212,10 @@ export async function pollVideoTask(
           anchorCreatedAt = createdAt
         }
       }
-      onTaskStatus?.(last.status || '', Number(last.queue_position) || undefined)
+      onTaskStatus?.(
+        last.status || '',
+        Number(last.queue_position) || undefined
+      )
       if (onProgress && (last.status || '').toLowerCase() !== 'queued') {
         const percent = Number.parseFloat(String(last.progress ?? ''))
         if (Number.isFinite(percent)) {
@@ -221,11 +230,8 @@ export async function pollVideoTask(
         }
       }
       const status = (last.status || '').toLowerCase()
-      if (last.result_url && !TERMINAL_FAILURE_STATUSES.has(status)) {
-        return last
-      }
       if (TERMINAL_FAILURE_STATUSES.has(status)) {
-        return last
+        return { ...last, result_url: undefined }
       }
       if (SUCCESS_STATUSES.has(status) && last.result_url) {
         return last
@@ -235,8 +241,5 @@ export async function pollVideoTask(
     await wait(POLL_INTERVAL_MS, signal)
   }
 
-  if (last && (last.result_url || TERMINAL_FAILURE_STATUSES.has((last.status || '').toLowerCase()))) {
-    return last
-  }
   throw new Error(last?.fail_reason || ERROR_MESSAGES.VIDEO_TASK_TIMEOUT)
 }

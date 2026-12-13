@@ -193,10 +193,11 @@ func reconcilePendingStudioItems(userId int, items []model.StudioItem) {
 		}
 
 		var resolvedURL string
-		if asset != nil && strings.TrimSpace(asset.FileName) != "" {
-			resolvedURL = "/uploads/videos/" + strconv.Itoa(userId) + "/" + filepath.Base(asset.FileName)
-		} else if task != nil && task.Status == model.TaskStatusSuccess {
+		if task != nil && task.Status == model.TaskStatusSuccess {
 			resolvedURL = strings.TrimSpace(task.GetResultURL())
+		}
+		if resolvedURL == "" && (task == nil || task.Status == model.TaskStatusSuccess) && asset != nil && strings.TrimSpace(asset.FileName) != "" {
+			resolvedURL = "/uploads/videos/" + strconv.Itoa(userId) + "/" + filepath.Base(asset.FileName)
 		}
 
 		if resolvedURL != "" {
@@ -209,6 +210,7 @@ func reconcilePendingStudioItems(userId int, items []model.StudioItem) {
 			persist = true
 		} else if task != nil && task.Status == model.TaskStatusFailure {
 			entry.payload["status"] = "error"
+			entry.payload["urls"] = []string{}
 			entry.payload["progress"] = "100%"
 			reason := strings.TrimSpace(task.FailReason)
 			if reason == "" {

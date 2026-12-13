@@ -66,7 +66,7 @@
 | R40 | VERIFIED_LOCAL | Site modeli veya RE2 eşleşmesi için Discord üyeliği: API, Playground ve Studio reddi, üyelik doğrulaması ve modal yerelde doğrulandı. Bir sunucu ve tek üyelik koşulu desteklenir. Dilim 31. |
 | R41 | VERIFIED_LOCAL | Playground'da kullanıcı balonu dönüşümlü düzende sağda, sol düzende solda. Paragraf ve Markdown listesi iki düzende de sola hizalı. Dilim 32. |
 | R42 | VERIFIED_LOCAL | Sağdaki iki seçicide dokuz bit/byte birimi; dönüşüm, taşma, SQLite kaydı ve çalıştırma başına iki yönün ortak bağlantı bütçesi doğrulandı. HTTP/CONNECT bağlam aktarımı kodda izlendi, gerçek internet hızı ölçülmedi. Dilim 36. |
-| R43 | OPEN | Üretimde geç video storage hatasının gerçek nedenini kanıtla; kalıcı job/recovery, indirme/kota/disk/DB açıklaması; yalnız hata cümlesini değiştirmek tamamlanma değil. |
+| R43 | BLOCKED | Kalıcı video saklama işi, indirme/kota/disk/DB hataları, restart ve yayınlama sınırı yerelde doğrulandı (Dilim 37). Geç hatanın production nedeni için olay ve canlı sağlayıcı kanıtı eksik. |
 | R44 | OPEN | Sandbox tool 400: tool schema → request → handler → runtime gerçek yolunu yeniden üret; anlaşılır hata; isolation yoksa host fallback yok. |
 | R45 | OPEN | Sandbox içinde root + internet ama host/sibling/site Docker'dan izolasyon; güçlü Linux microVM/userns tasarımını araştır/test et; Docker socket veya privileged verme. |
 | R46 | OPEN | Model suffix açıklaması current/en/original/başka dolu locale fallback. |
@@ -763,10 +763,18 @@
 - `go test ./setting/operation_setting ./controller ./service -run 'TestSandbox(Bandwidth|Download|Upload|Rejects)' -count=1 -timeout=45s` PASS. `GOOS=linux CGO_ENABLED=0 go test -c -o r42-current.test ./service` ve WSL2 `r42-current.test -test.run='^TestSandbox(Bandwidth|Upload|Download|ExecutesBasicCodeInsideIsolation)' -test.v -test.timeout=30s`: dört bütçe testi ve bubblewrap içinde JS, Python ve shell PASS. `gofmt -l` boş, `git diff --check` PASS.
 - `bun run test sandbox-bandwidth --maxWorkers=1 --testTimeout=20000` doğrudan çalıştırmada 2 dosya/11 PASS (önceki PowerShell stderr pipeline çıkışı 1). `bun run typecheck`, üç dosyada `oxlint --no-ignore -c .oxlintrc.json`, `bun run build` (64220.6 kB) PASS. Standart birim simgeleri ve mevcut sekiz dilde etiketler kullanıldı.
 
+### Dilim 37 — R43 video sonucunu kalıcı saklama
+
+- R42 `21ea684f4d795bd5d6ee88483b448b9bd9da95fa` uzak main ile eşit. İlk testlerde tam kota ile `/v1/videos` 403 yerine 200 ve bir sağlayıcı çağrısı üretti. Studio optimizer'a kadar ilerledi (fixture grup düzeltmesi sonrası 400). Saklama beklemesi üretim slotunu tutuyordu. Bu üç regresyon düzeltildi. Aepi video ön kontrolü danışma amaçlıdır; kesin sınır, yönetici istisnası ve son dosya boyutu üzerinden kullanıcı kilidiyle kayıt anında uygulanır.
+- Sağlayıcı sonucu ile indirme arasına görev satırında şifreli kaynak ve dört dakikalık süreli sahiplik eklendi. En çok üç deneme; 429 Retry-After göreve yazılır. Aynı üretim yeniden gönderilmez. `.part` yayınlanmaz; rename sonrası DB geri alırsa tam dosya tekrar indirilmeksizin kaydedilebilir. Görev başarısı, asset ve model penceresi aynı transaction'da. Saklama hatasında yayın yok; görev kimliği ve anlaşılır hata kalır. Eksik kanal doğrudan indirmeye düşmez. Studio, OpenAI ve Aepi yolları, eski hata yanıtları ve iade sınandı.
+- `go test ./controller ./relay ./model ./service ./router ./relay/channel/task/aepi -run 'TestVideoStorage|TestStudio|TestPlaygroundVideo|TestGetStudioItems|TestStoreVideo|Test.*VideoTask|Test.*TaskPoll|Test.*VideoPoll|Test.*Aepi|TestDiscordMedia|TestModelWindow|Test.*TaskRefund|Test.*BatchProvider|TestConvertToOpenAIVideo' -count=2 -timeout=120s`: altı paket PASS; `go build ./...`, `git diff --check` PASS. Windows Go 1.27.0, SQLite ve yerel HTTP. `GOOS=linux CGO_ENABLED=0 go test -c -o dec13-r43-service.test ./service`, WSL2 `dec13-r43-service.test -test.run=^TestVideoStorage -test.timeout=60s` doğrudan PASS (14 test; ilk PowerShell parametre ve filtre sorunlarından sonra). Yeni süreç, eski worker, yarım dosya, DB rollback, son anda kota ve tek iade dahil.
+- `bun run test storage-quota.test.tsx generation-recovery.test.tsx video-task-utils.test.ts --maxWorkers=2 --testTimeout=20000`: 3 dosya/18 PASS. `bun run typecheck`, `bun run build`, beş dosyada oxfmt check PASS; oxlint 0 hata, Studio index'te mevcut altı uyarı. Sekiz dildeki kota uyarısı kullanılıyor.
+- Restart için aynı `CRYPTO_SECRET` (veya sabit `SESSION_SECRET`), DB ve video dizini gerekir. Üretimden URL veya anahtar olmadan görev satır numarası, zaman, `attempt/stage/upstream_status/bytes/elapsed_ms`, disk/mount ve DB hata sınıfı eşleştirilmeli. Canlı olay, ücretli sağlayıcı, makineler arası dosya paylaşımı, güç kesintisi ve bu dilimin MySQL/PostgreSQL çalışması doğrulanmadı.
+
 ## Devam kaydı
 
 - R01/R02, R08–R15 commit/push/ref doğrulandı. R16 Linux doğrulaması engelli.
-- R17–R28, R31–R42 yerel doğrulandı. Sıradaki işler: R43–R49. R01 production güvenlik garantisi değildir.
+- R17–R28, R31–R42 yerel doğrulandı. R43 production kanıtı bekliyor. Sıradaki işler: R44–R49. R01 production güvenlik garantisi değildir.
 - R07 kalan: görünür tarayıcı fullscreen/resizing ve ham video bağlamları.
 - Eski 30 maddelik listedeki 12/27/30 engelleri yeni kimliklerle R16/R44/R48:
   Linux izolasyonu veya sanitize production request/stack kanıtı olmadan kapatma.

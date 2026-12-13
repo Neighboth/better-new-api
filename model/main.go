@@ -448,6 +448,7 @@ func migrateDBFast() error {
 		{&QuotaData{}, "QuotaData"},
 		{&ModelWindow{}, "ModelWindow"},
 		{&Task{}, "Task"},
+		{&VideoAsset{}, "VideoAsset"},
 		{&Model{}, "Model"},
 		{&Vendor{}, "Vendor"},
 		{&PrefillGroup{}, "PrefillGroup"},

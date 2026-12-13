@@ -20,6 +20,7 @@ import (
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
+	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -152,6 +153,125 @@ func discordMediaRoutes(t *testing.T, handler http.HandlerFunc) func(string, str
 		engine.ServeHTTP(rec, req)
 		return rec
 	}
+}
+
+func TestVideoStorageStatusUsesCommittedResultAcrossAdaptors(t *testing.T) {
+	call := discordMediaRoutes(t, func(w http.ResponseWriter, r *http.Request) {
+		t.Error("reading a stored task should not poll the provider")
+		w.WriteHeader(500)
+	})
+	const local = "/uploads/videos/91/committed.mp4"
+	task := model.Task{TaskID: "task_storage", UserId: 91, ChannelId: 91, Platform: constant.TaskPlatform(fmt.Sprint(constant.ChannelTypeKling)), Status: model.TaskStatusSuccess, Progress: "100%"}
+	task.PrivateData.VideoStorage = &model.VideoStorageJob{Attempts: 2}
+	task.PrivateData.ResultURL = local
+	task.SetData(model.VideoStorageResult{Status: "done", Duration: 5, Output: map[string]string{"url": local}})
+	require.NoError(t, model.DB.Create(&task).Error)
+	endpoint := "/v1/videos/" + task.TaskID
+	response := call(endpoint, "")
+	require.Equal(t, 200, response.Code, response.Body.String())
+	assert.Contains(t, response.Body.String(), local)
+	assert.Contains(t, response.Body.String(), `"seconds":"5"`)
+	// Legacy storage failures retained the provider response, including signed URLs.
+	task.Status, task.FailReason = model.TaskStatusFailure, "video storage failed"
+	task.PrivateData = model.TaskPrivateData{}
+	task.Data = []byte(`{"id":"job","status":"done","output":{"url":"/output?signature=private"},"data":{"task_result":{"videos":[{"url":"/output?signature=private"}]}}}`)
+	task.PrivateData.ResultURL = "https://media.example/expired?signature=private"
+	publicTask, err := common.Marshal(relay.TaskModel2Dto(&task))
+	require.NoError(t, err)
+	assert.NotContains(t, string(publicTask), "signature")
+	require.NoError(t, task.Update())
+	assert.NotContains(t, call(endpoint, "").Body.String(), "signature")
+	task.Platform = constant.TaskPlatform(fmt.Sprint(constant.ChannelTypeAepi))
+	require.NoError(t, task.Update())
+	response = call("/v1/jobs/"+task.TaskID, "")
+	require.Equal(t, 200, response.Code, response.Body.String())
+	assert.NotContains(t, response.Body.String(), "signature")
+	assert.Contains(t, response.Body.String(), task.FailReason)
+}
+
+func TestVideoStorageFullBeforeAepiSubmissionSkipsProvider(t *testing.T) {
+	var calls atomic.Int32
+	call := discordMediaRoutes(t, func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = io.WriteString(w, `{"id":"unexpected","status":"queued"}`)
+	})
+	require.NoError(t, model.DB.Create(&model.VideoAsset{UserId: 91, TaskId: "old", FileName: "old.mp4", Size: service.VideoMaxQuotaBytes(), ExpiresAt: time.Now().Unix() + 3600}).Error)
+	w := call("/v1/videos", `{"model":"seedance-2.0-fast","prompt":"blue"}`)
+	assert.Equal(t, http.StatusForbidden, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), "Video storage quota is full")
+	assert.Zero(t, calls.Load())
+	assert.Empty(t, model.GetAllUnFinishSyncTasks(1))
+}
+
+func TestVideoStorageAepiRoutesResumeWithoutResubmitting(t *testing.T) {
+	t.Chdir(t.TempDir())
+	var submits, polls, downloads atomic.Int32
+	const blob = "\x00\x00\x00\x18ftypisom"
+	call := discordMediaRoutes(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/jobs":
+			submits.Add(1)
+			w.WriteHeader(202)
+			_, _ = io.WriteString(w, `{"id":"job_storage","status":"queued"}`)
+		case "/v1/jobs/job_storage":
+			polls.Add(1)
+			_, _ = io.WriteString(w, `{"id":"job_storage","status":"done","duration":5,"output":{"url":"/result.mp4?signature=fixture"}}`)
+		case "/result.mp4":
+			assert.Equal(t, "fixture", r.URL.Query().Get("signature"))
+			assert.Empty(t, r.Header.Get("Authorization"))
+			if downloads.Add(1) == 1 {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			w.Header().Set("Content-Type", "video/mp4")
+			_, _ = io.WriteString(w, blob)
+		default:
+			t.Errorf("unexpected provider path %s", r.URL.Path)
+			w.WriteHeader(400)
+		}
+	})
+	require.NoError(t, model.DB.AutoMigrate(&model.ProxyPoolChannelPsiphon{}))
+	fetch := system_setting.GetFetchSetting()
+	saved, factory, limit := *fetch, service.GetTaskAdaptorFunc, constant.TaskQueryLimit
+	t.Cleanup(func() { *fetch, service.GetTaskAdaptorFunc, constant.TaskQueryLimit = saved, factory, limit })
+	fetch.EnableSSRFProtection = false // fixture is a loopback HTTP server
+	constant.TaskQueryLimit = 10
+	service.GetTaskAdaptorFunc = func(p constant.TaskPlatform) service.TaskPollingAdaptor { return relay.GetTaskAdaptor(p) }
+	response := call("/v1/videos", `{"model":"seedance-2.0-fast","prompt":"blue"}`)
+	require.Equal(t, 200, response.Code, response.Body.String())
+	service.RunTaskPollingOnce(t.Context(), nil)
+	var pending model.Task
+	require.NoError(t, model.DB.First(&pending).Error)
+	endpoint := "/v1/videos/" + pending.TaskID
+	native := "/v1/jobs/" + pending.TaskID
+	for _, path := range []string{endpoint, native} {
+		response = call(path, "")
+		require.Equal(t, 200, response.Code, response.Body.String())
+		assert.NotContains(t, response.Body.String(), "signature")
+		assert.Contains(t, response.Body.String(), `"progress":99`)
+	}
+	require.EqualValues(t, model.TaskStatusInProgress, pending.Status)
+	assert.Zero(t, relay.AepiInflightCount(), "local storage backoff must not hold a generation slot")
+	require.NoError(t, model.DB.Model(&pending).Update("video_storage_due", time.Now().Unix()-1).Error)
+	service.RunTaskPollingOnce(t.Context(), nil)
+	var completed model.Task
+	require.NoError(t, model.DB.First(&completed, pending.ID).Error)
+	require.EqualValues(t, model.TaskStatusSuccess, completed.Status)
+	require.True(t, strings.HasPrefix(completed.GetResultURL(), "/uploads/videos/91/"))
+	for _, path := range []string{endpoint, native} {
+		response = call(path, "")
+		require.Equal(t, 200, response.Code, response.Body.String())
+		assert.NotContains(t, response.Body.String(), "signature")
+		assert.Contains(t, response.Body.String(), completed.GetResultURL())
+	}
+	assert.Contains(t, call(endpoint, "").Body.String(), `"seconds":"5"`)
+	assert.Equal(t, blob, call(endpoint+"/content", "").Body.String())
+	assert.EqualValues(t, 1, submits.Load())
+	assert.EqualValues(t, 1, polls.Load())
+	assert.EqualValues(t, 2, downloads.Load())
 }
 
 func TestDiscordMediaRoutesPassFrameAndReferencesToProvider(t *testing.T) {

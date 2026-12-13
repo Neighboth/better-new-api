@@ -10,7 +10,56 @@ afterEach(() => {
   cleanup()
   localStorage.clear()
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
 })
+
+it.each(['SUCCESS', 'FAILURE'])(
+  'keeps only the committed server result when storage is full and the task reports %s',
+  async (status) => {
+    const url = '/uploads/videos/50/stored.mp4'
+    const reason =
+      'Video storage quota is full; free space in Storage before generating another video.'
+    const task = {
+      task_id: 'task_video',
+      status,
+      result_url: status === 'SUCCESS' ? url : 'https://media.example/expired',
+      fail_reason: status === 'FAILURE' ? reason : '',
+    }
+    vi.spyOn(api, 'get').mockImplementation(async (path, config) => {
+      if (path === '/api/media/storage') {
+        return { data: { data: { limit_bytes: 100, used_bytes: 100 } } }
+      }
+      if (path === '/api/studio/items' && config?.params?.item_id) {
+        const items = [
+          { item_id: config.params.item_id, payload: { taskId: task.task_id } },
+        ]
+        return { data: { success: true, data: { items } } }
+      }
+      const items = path === '/api/task/self' ? [task] : []
+      return { data: { success: true, data: { items } } }
+    })
+    vi.spyOn(api, 'post').mockResolvedValue({ data: { task_id: task.task_id } })
+    vi.spyOn(api, 'put').mockResolvedValue({ data: { success: true } })
+    const remove = vi.spyOn(api, 'delete').mockResolvedValue({ data: {} })
+    const download = vi.fn().mockResolvedValue({ ok: false })
+    vi.stubGlobal('fetch', download)
+    const hook = renderHook(() => useStudioGeneration())
+    await act(async () => {
+      await hook.result.current.generateVideo({
+        prompt: 'lake',
+        model: 'video',
+      })
+    })
+    const item = hook.result.current.items[0]
+    if (status === 'SUCCESS') {
+      expect(item).toMatchObject({ status: 'ready', urls: [url] })
+    } else {
+      expect(item).toMatchObject({ status: 'error', urls: [], error: reason })
+    }
+    expect(download).not.toHaveBeenCalled()
+    expect(remove).not.toHaveBeenCalled()
+  }
+)
 
 it('recovers an acknowledged image after remount without generating or billing again', async () => {
   const pending: StudioItem = {

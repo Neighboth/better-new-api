@@ -308,7 +308,7 @@ interface VideoStorageQuotaProps {
 }
 
 /** Shows the per-user video storage quota and offers to free space by deleting the oldest videos. Compact single-row design. */
-function VideoStorageQuota({
+export function VideoStorageQuota({
   onConfirmOldest,
   deleting,
 }: VideoStorageQuotaProps) {
@@ -366,7 +366,7 @@ function VideoStorageQuota({
         {over && (
           <p className='mt-0.5 text-[9px] leading-tight text-amber-600 dark:text-amber-400'>
             {t(
-              'Server storage is full - new videos will be kept only in this browser (IndexedDB). Existing videos are not affected.'
+              'Video storage quota is full; free space in Storage before generating another video.'
             )}
           </p>
         )}
