@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { ConfigDrawer } from '@/components/config-drawer'
@@ -82,6 +82,8 @@ export function PublicHeader(props: PublicHeaderProps) {
   const navigate = useNavigate()
   const [scrolled, setScrolled] = useState(false)
   const [mobileOpen, setMobileOpen] = useState(false)
+  const mobileMenuId = useId()
+  const mobileMenuButton = useRef<HTMLButtonElement>(null)
   const [authPromptTarget, setAuthPromptTarget] =
     useState<AuthPromptTarget | null>(null)
   const [authPromptSecondsLeft, setAuthPromptSecondsLeft] =
@@ -113,9 +115,24 @@ export function PublicHeader(props: PublicHeaderProps) {
   }, [])
 
   useEffect(() => {
-    document.body.style.overflow = mobileOpen ? 'hidden' : ''
+    if (!mobileOpen) return
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    const desktop = window.matchMedia('(min-width: 48rem)')
+    const closeOnDesktop = (event: MediaQueryListEvent) => {
+      if (event.matches) setMobileOpen(false)
+    }
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      setMobileOpen(false)
+      mobileMenuButton.current?.focus()
+    }
+    window.addEventListener('keydown', closeOnEscape)
+    desktop.addEventListener('change', closeOnDesktop)
     return () => {
-      document.body.style.overflow = ''
+      document.body.style.overflow = previousOverflow
+      window.removeEventListener('keydown', closeOnEscape)
+      desktop.removeEventListener('change', closeOnDesktop)
     }
   }, [mobileOpen])
 
@@ -185,12 +202,12 @@ export function PublicHeader(props: PublicHeaderProps) {
       src={systemLogo}
       loading={loading}
       logoLoaded={logoLoaded}
-      className='w-auto max-w-[125px] object-contain sm:max-w-[155px] md:max-w-[180px]'
+      className='max-h-7 w-auto max-w-full object-contain md:max-h-none md:max-w-[180px]'
       style={{ height: `${headerLogoHeight}px` }}
     />
   )
   if (loading) {
-    logoContent = <Skeleton className='size-full rounded-lg' />
+    logoContent = <Skeleton className='aspect-square h-full rounded-lg' />
   }
   let authContent = (
     <Button
@@ -213,33 +230,64 @@ export function PublicHeader(props: PublicHeaderProps) {
         <div
           className={cn(
             'pointer-events-auto mx-auto w-full transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)]',
-            scrolled ? 'max-w-[70rem] px-3 pt-3' : 'max-w-7xl px-4 pt-0 md:px-6'
+            scrolled ? 'max-w-[70rem] md:px-3 md:pt-3' : 'max-w-7xl md:px-6'
           )}
         >
           <nav
             className={cn(
-              'flex items-center justify-between gap-2 transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)]',
+              'flex h-[var(--app-header-height,3rem)] items-center gap-1.5 px-2 transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)] md:justify-between md:gap-2',
               scrolled
-                ? 'bg-background/60 ring-border/50 h-[var(--app-header-height,3rem)] rounded-2xl pr-2 pl-3.5 shadow-[0_2px_16px_-6px_rgba(0,0,0,0.08),0_0_0_0.5px_rgba(0,0,0,0.02)] ring-[0.5px] backdrop-blur-2xl dark:shadow-[0_2px_16px_-6px_rgba(0,0,0,0.4)]'
-                : 'h-[var(--app-header-height,3rem)] px-2 sm:h-16'
+                ? 'bg-background/60 ring-border/50 shadow-[0_2px_16px_-6px_rgba(0,0,0,0.08),0_0_0_0.5px_rgba(0,0,0,0.02)] ring-[0.5px] backdrop-blur-2xl md:rounded-2xl md:pl-3.5 dark:shadow-[0_2px_16px_-6px_rgba(0,0,0,0.4)]'
+                : 'md:h-16'
             )}
           >
+            <Button
+              ref={mobileMenuButton}
+              type='button'
+              variant='ghost'
+              size='icon'
+              className='size-8 md:hidden'
+              onClick={() => setMobileOpen((v) => !v)}
+              aria-label={t('Toggle navigation menu')}
+              aria-expanded={mobileOpen}
+              aria-controls={mobileMenuId}
+            >
+              <div className='relative size-4' aria-hidden='true'>
+                <span
+                  className={cn(
+                    'absolute inset-x-0 block h-[1.5px] origin-center rounded-full bg-current transition-all duration-300',
+                    mobileOpen ? 'top-[7px] rotate-45' : 'top-[3px]'
+                  )}
+                />
+                <span
+                  className={cn(
+                    'absolute inset-x-0 top-[7px] block h-[1.5px] rounded-full bg-current transition-all duration-300',
+                    mobileOpen ? 'scale-x-0 opacity-0' : 'opacity-100'
+                  )}
+                />
+                <span
+                  className={cn(
+                    'absolute inset-x-0 block h-[1.5px] origin-center rounded-full bg-current transition-all duration-300',
+                    mobileOpen ? 'top-[7px] -rotate-45' : 'top-[11px]'
+                  )}
+                />
+              </div>
+            </Button>
             {/* Logo */}
             <Link
               to={homeUrl}
-              className='group flex min-w-0 shrink-0 items-center gap-2'
+              className='group flex min-w-0 items-center gap-2 px-1.5 md:shrink-0 md:px-0'
             >
               <div
-                className='flex shrink-0 items-center justify-center transition-all duration-300 group-hover:scale-105'
+                className='flex min-w-0 shrink items-center justify-center overflow-hidden transition-all duration-300 group-hover:scale-105 md:shrink-0'
                 style={{
                   height: `${headerLogoHeight}px`,
-                  minWidth: `${headerLogoHeight}px`,
                 }}
               >
                 {logoContent}
               </div>
               {!hideHeaderSiteName && (
-                <span className='max-w-[120px] truncate text-sm font-semibold tracking-tight whitespace-nowrap sm:max-w-[160px]'>
+                <span className='max-w-[5.5rem] truncate text-sm font-semibold tracking-tight whitespace-nowrap md:max-w-[160px]'>
                   {loading ? (
                     <Skeleton className='h-4 w-16' />
                   ) : (
@@ -250,7 +298,7 @@ export function PublicHeader(props: PublicHeaderProps) {
             </Link>
 
             {/* Desktop nav */}
-            <div className='hidden min-w-0 shrink-0 items-center gap-0.5 sm:flex'>
+            <div className='hidden min-w-0 shrink-0 items-center gap-0.5 md:flex'>
               {links.map((link) => {
                 const isActive = pathname === link.href
                 if (link.external) {
@@ -324,8 +372,8 @@ export function PublicHeader(props: PublicHeaderProps) {
               )}
             </div>
 
-            {/* Mobile: compact actions + hamburger */}
-            <HeaderActions className='sm:hidden'>
+            {/* Mobile actions share the console spacing; navigation stays left. */}
+            <HeaderActions className='ms-auto shrink-0 md:hidden'>
               {showNotifications && (
                 <NotificationPopover
                   open={notifications.popoverOpen}
@@ -343,35 +391,6 @@ export function PublicHeader(props: PublicHeaderProps) {
               {showAuthButtons && !loading && isAuthenticated && (
                 <ProfileDropdown />
               )}
-              <Button
-                type='button'
-                variant='ghost'
-                size='icon'
-                className='size-9'
-                onClick={() => setMobileOpen((v) => !v)}
-                aria-label={t('Toggle navigation menu')}
-              >
-                <div className='relative size-4'>
-                  <span
-                    className={cn(
-                      'absolute inset-x-0 block h-[1.5px] origin-center rounded-full bg-current transition-all duration-300',
-                      mobileOpen ? 'top-[7px] rotate-45' : 'top-[3px]'
-                    )}
-                  />
-                  <span
-                    className={cn(
-                      'absolute inset-x-0 top-[7px] block h-[1.5px] rounded-full bg-current transition-all duration-300',
-                      mobileOpen ? 'scale-x-0 opacity-0' : 'opacity-100'
-                    )}
-                  />
-                  <span
-                    className={cn(
-                      'absolute inset-x-0 block h-[1.5px] origin-center rounded-full bg-current transition-all duration-300',
-                      mobileOpen ? 'top-[7px] -rotate-45' : 'top-[11px]'
-                    )}
-                  />
-                </div>
-              </Button>
             </HeaderActions>
           </nav>
         </div>
@@ -379,8 +398,11 @@ export function PublicHeader(props: PublicHeaderProps) {
 
       {/* Mobile full-screen overlay */}
       <div
+        id={mobileMenuId}
+        inert={!mobileOpen}
+        aria-hidden={!mobileOpen}
         className={cn(
-          'bg-background/98 fixed inset-0 z-40 backdrop-blur-2xl transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] sm:pointer-events-none sm:hidden',
+          'bg-background/98 fixed inset-0 z-40 backdrop-blur-2xl transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] md:pointer-events-none md:hidden',
           mobileOpen
             ? 'pointer-events-auto opacity-100'
             : 'pointer-events-none opacity-0'

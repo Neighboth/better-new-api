@@ -37,7 +37,7 @@
 | R11 | VERIFIED_LOCAL | Model/tür/format MiB ayarı; upload, kaynak/frame ve URL snapshot aynı byte sınırını uygular. Varsayılan 8 MiB, üst sınır 256 MiB; format override önceliklidir. SSRF/DNS-pin, içerik sniff, owned-upload, gerçek byte okuma ve 429 cooldown yerel testlerle doğrulandı; production/provider erişilebilirliği ve tam codec doğrulaması iddia edilmez. |
 | R12 | VERIFIED_LOCAL | Ana dizin/source gerçek listelendi; Go metadata ve TestSandbox sembolleriyle kanıtlanan tek disposable `sandbox-regression.test` (94.071.520 byte) silindi. Worker dağıtımları, uploads, loglar, bağımlılıklar ve belirsiz kullanıcı dosyaları korundu. Envanter: `docs/workspace-cleanup-2026-12-13.md`. |
 | R13 | VERIFIED_LOCAL | Kalıcı claim sonrası 202, optimizer/provider öncesi kabul, disconnect/remount ve kayıp 202'yi exact item ID ile recovery yerel doğrulandı. Stale browser sync generation/optimizer gerçeklerini değiştirmez; inline data/blob medya alias'ları reddedilir. Process restart sonrası image işi otomatik replay edilmez; production crash/disk/provider sürekliliği R43 kapsamında açık. |
-| R14 | OPEN | Mobil ana sayfa/konsol header yüksekliği ve hamburger yerleşimi tutarlı olsun; yalnız ortak CSS değişkeni ile yetinmeden gerçek iki layout'u doğrula. |
+| R14 | VERIFIED_LOCAL | Gerçek ana sayfa/konsol başlıklarında 320, 390 ve 700 px genişlikte aynı 48 px yükseklik ve solda 32×32 menü düğmesi doğrulandı. Kaydırma, Esc, odak ve masaüstüne geçiş de kontrol edildi. |
 | R15 | OPEN | Blogda opt-in script/iframe/form ve dış ağ erişimli API tester; kullanıcı açıkça kendi key'ini girebilir ama site cookie/storage/key'lerine erişemez; CORS bypass yok; Blog API popup dokümanı. |
 | R16 | OPEN | JS ağırlıklı webpage fetch renderer; gerçek Linux izolasyon/CPU/RAM/PID/deadline/egress/cleanup doğrulaması; tehlikeli fallback yok. |
 | R17 | OPEN | Sistem ayarlarında ortak web arama motoru seçimi ve farklı motorlar; :online, Playground, Studio, canlı destek, Discord AI tüm çağıranlar aynı ayarı kullansın. |
@@ -401,11 +401,24 @@
   Bu dilim Linux/production job recovery, CDN dayanıklılığı, disk/DB crash atomicity
   veya storage-full IndexedDB senaryosunun R43 kabulünü kapatmaz.
 
+### Dilim 11 — R14 mobil başlıklar
+
+- R13 `e0c3a855edd1d0c776e7fcebf9d8f1a07c8b9efa` uzak main ile eşit.
+- Mobil navigasyon ve konsol 768 px altındaki tüm genişliklerde aynı sol boşluğu
+  ve menü konumunu kullanır. Önce Chromium ve yeni Vitest regresyonu açık menüyle
+  masaüstüne geçişte kaydırma kilidinin kalkmadığını gösterdi. Breakpoint değişince
+  menü artık kapanıyor ve önceki overflow geri yükleniyor.
+- `python %TEMP%\opencode\mobile-header-r14-check.py` (geçici Playwright fixture,
+  Chromium): 320/390/700 px × 640 px, her iki başlık 48 px, düğmeler (8,8) 32×32,
+  yatay taşma yok. Kaydırma, Esc, odağın iadesi, 700→1000 px kilit kontrolü PASS.
+- `bun run test src/components/layout --maxWorkers=1`: 2 dosya/4 test PASS;
+  `bun run typecheck`, değişen beş dosyada oxlint ve oxfmt check, `bun run build`
+  (64.169 MB tüm chunk'lar) ve `git diff --check` PASS.
+
 ## Devam kaydı
 
-- R01/R02, R08/R09, R10–R12 commit/push/ref doğrulandı. R13 yerel doğrulandı;
-  dilim 10 commit/push/ref doğrulaması sırada.
-- Sıradaki işler: R14–R49 açık maddeler. R01 production güvenlik garantisi değildir.
+- R01/R02, R08–R13 commit/push/ref doğrulandı. R14 yerel doğrulandı.
+- Sıradaki işler: R15–R49 açık maddeler. R01 production güvenlik garantisi değildir.
 - R07 kalan: görünür tarayıcı fullscreen/resizing ve ham video bağlamları.
 - Eski 30 maddelik listedeki 12/27/30 engelleri yeni kimliklerle R16/R44/R48:
   Linux izolasyonu veya sanitize production request/stack kanıtı olmadan kapatma.

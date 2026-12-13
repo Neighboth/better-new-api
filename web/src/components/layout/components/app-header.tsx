@@ -17,8 +17,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { ConfigDrawer } from '@/components/config-drawer'
-import { LanguageSwitcher } from '@/components/language-switcher'
 import { CurrencySwitcher } from '@/components/currency-switcher'
+import { LanguageSwitcher } from '@/components/language-switcher'
 import { NotificationPopover } from '@/components/notification-popover'
 import { ProfileDropdown } from '@/components/profile-dropdown'
 import { Search } from '@/components/search'
@@ -122,7 +122,7 @@ export function AppHeader({
       ) : null}
 
       {rightContent ?? (
-        <HeaderActions className='ms-auto min-w-0 shrink-0 sm:gap-1.5'>
+        <HeaderActions className='ms-auto min-w-0 shrink-0 md:gap-1.5'>
           {showTopNav && (
             <div className='me-1 hidden lg:block'>
               <TopNav links={links} />
@@ -148,7 +148,7 @@ export function AppHeader({
           {/* Keep the console top bar action set identical to the public
                 header on mobile: notifications, theme, config, profile. */}
           <ThemeSwitch />
-          <div className='hidden items-center sm:inline-flex sm:gap-2'>
+          <div className='hidden items-center md:inline-flex md:gap-2'>
             <CurrencySwitcher />
             <LanguageSwitcher />
           </div>

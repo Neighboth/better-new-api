@@ -62,24 +62,26 @@ export function SystemBrand(props: SystemBrandProps) {
         to='/'
         aria-label={t('Go to home')}
         className={cn(
-          'text-foreground inline-flex shrink-0 items-center gap-2 rounded-md px-1.5 text-sm font-medium transition-colors outline-none select-none',
+          'text-foreground inline-flex min-w-0 items-center gap-2 rounded-md px-1.5 text-sm font-medium transition-colors outline-none select-none md:shrink-0',
           'hover:bg-accent focus-visible:ring-ring/40 focus-visible:ring-2'
         )}
         style={{ height: `${containerHeight}px` }}
       >
         <div
-          className='flex shrink-0 items-center justify-center'
+          className='flex min-w-0 items-center justify-center overflow-hidden md:shrink-0'
           style={{ height: `${headerLogoHeight}px` }}
         >
           <img
             src={logo}
             alt={t('Logo')}
-            className='max-h-7 w-auto max-w-[140px] object-contain sm:max-h-none sm:max-w-[200px]'
+            className='max-h-7 w-auto max-w-full object-contain md:max-h-none md:max-w-[200px]'
             style={{ height: `${headerLogoHeight}px` }}
           />
         </div>
         {!hideHeaderSiteName && (
-          <span className='max-w-[5.5rem] truncate sm:max-w-[12rem]'>{name}</span>
+          <span className='max-w-[5.5rem] truncate md:max-w-[12rem]'>
+            {name}
+          </span>
         )}
       </Link>
     )
