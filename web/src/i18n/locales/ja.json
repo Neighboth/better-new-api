@@ -1,5 +1,10 @@
 {
   "translation": {
+    "Code execution is disabled by the administrator.": "管理者がコードの実行を無効にしています。",
+    "Sandbox storage is full. Free space or start a new chat.": "サンドボックスの空き容量がありません。空き容量を確保するか、新しいチャットを開始してください。",
+    "The sandbox workspace is unavailable. Ask an administrator to check storage and permissions.": "サンドボックスの作業領域を利用できません。管理者にストレージと権限の確認を依頼してください。",
+    "The sandbox is busy. Try again later.": "サンドボックスが混み合っています。後でもう一度お試しください。",
+    "OS isolation is required. Ask an administrator to check the sandbox worker.": "OS レベルの分離が必要です。管理者にサンドボックスワーカーの確認を依頼してください。",
     "Model quotas": "モデルの利用上限",
     "Each rule is active independently. Models matching the list or regex share a fixed window per account. Any positive limit can block a request. Zero disables that limit.": "各ルールは独立して適用されます。リストまたは正規表現に一致するモデルは、アカウントごとに固定期間の上限を共有します。正の上限のいずれかに達するとリクエストを拒否します。0 はその上限を無効にします。",
     "Health check interval (minutes)": "ヘルスチェックの間隔（分）",

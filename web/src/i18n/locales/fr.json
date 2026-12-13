@@ -1,5 +1,10 @@
 {
   "translation": {
+    "Code execution is disabled by the administrator.": "L’administrateur a désactivé l’exécution de code.",
+    "Sandbox storage is full. Free space or start a new chat.": "Le stockage du bac à sable est plein. Libérez de l’espace ou démarrez une nouvelle discussion.",
+    "The sandbox workspace is unavailable. Ask an administrator to check storage and permissions.": "L’espace de travail du bac à sable est indisponible. Demandez à un administrateur de vérifier le stockage et les autorisations.",
+    "The sandbox is busy. Try again later.": "Le bac à sable est occupé. Réessayez plus tard.",
+    "OS isolation is required. Ask an administrator to check the sandbox worker.": "Une isolation au niveau du système d’exploitation est nécessaire. Demandez à un administrateur de vérifier le processus du bac à sable.",
     "Model quotas": "Quotas des modèles",
     "Each rule is active independently. Models matching the list or regex share a fixed window per account. Any positive limit can block a request. Zero disables that limit.": "Chaque règle est indépendante. Les modèles de la liste ou correspondant à l’expression régulière partagent une période fixe par compte. Toute limite positive peut bloquer une requête. Zéro désactive la limite concernée.",
     "Health check interval (minutes)": "Intervalle de vérification (minutes)",

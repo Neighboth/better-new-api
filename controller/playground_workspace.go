@@ -310,14 +310,21 @@ type executePlaygroundCodeRequest struct {
 	Env        map[string]string `json:"env"`
 }
 
+// Keep the dashboard envelope for older clients. Never forward an OS path,
+// worker stderr or broker error into the tool transcript.
+func playgroundExecutionError(c *gin.Context, status int, code, message string) {
+	c.JSON(status, gin.H{
+		"success": false,
+		"message": message,
+		"error":   gin.H{"code": code, "message": message},
+	})
+}
+
 func ExecutePlaygroundCode(c *gin.Context) {
 	userId := c.GetInt("id")
 	var req executePlaygroundCodeRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"success": false,
-			"message": "invalid code execution request",
-		})
+		playgroundExecutionError(c, http.StatusBadRequest, "sandbox_invalid_request", "invalid code execution request")
 		return
 	}
 	chatUUID := sanitizePlaygroundID(req.ChatUUID)
@@ -335,14 +342,18 @@ func ExecutePlaygroundCode(c *gin.Context) {
 		Env:          req.Env,
 	})
 	if err != nil {
-		status := http.StatusBadRequest
-		if errors.Is(err, service.ErrSandboxUnavailable) {
-			status = http.StatusServiceUnavailable
+		switch {
+		case errors.Is(err, service.ErrSandboxDisabled):
+			playgroundExecutionError(c, http.StatusForbidden, "sandbox_disabled", "Code execution is disabled by the administrator.")
+		case errors.Is(err, service.ErrSandboxBusy):
+			playgroundExecutionError(c, http.StatusServiceUnavailable, "sandbox_busy", "The sandbox is busy. Try again later.")
+		case errors.Is(err, service.ErrSandboxWorkspaceFull):
+			playgroundExecutionError(c, http.StatusRequestEntityTooLarge, "sandbox_workspace_full", "Sandbox storage is full. Free space or start a new chat.")
+		case errors.Is(err, service.ErrSandboxWorkspaceUnavailable):
+			playgroundExecutionError(c, http.StatusServiceUnavailable, "sandbox_workspace_unavailable", "The sandbox workspace is unavailable. Ask an administrator to check storage and permissions.")
+		default:
+			playgroundExecutionError(c, http.StatusServiceUnavailable, "sandbox_unavailable", "OS isolation is required. Ask an administrator to check the sandbox worker.")
 		}
-		c.JSON(status, gin.H{
-			"success": false,
-			"message": err.Error(),
-		})
 		return
 	}
 	common.ApiSuccess(c, res)

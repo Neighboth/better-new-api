@@ -134,6 +134,13 @@ func detectBwrapBinary() string {
 	return sandboxBwrapBin
 }
 
+var (
+	ErrSandboxDisabled             = errors.New("code execution is disabled by the administrator")
+	ErrSandboxBusy                 = errors.New("sandbox capacity reached")
+	ErrSandboxWorkspaceFull        = errors.New("sandbox workspace storage quota exceeded")
+	ErrSandboxWorkspaceUnavailable = errors.New("sandbox workspace unavailable")
+)
+
 func acquireSandboxSlot(setting *operation_setting.PlaygroundSetting) (release func(), err error) {
 	perRAM := setting.CodeExecPerContainerRAMMB
 	if perRAM <= 0 {
@@ -162,10 +169,10 @@ func acquireSandboxSlot(setting *operation_setting.PlaygroundSetting) (release f
 	defer sandboxGovernor.mu.Unlock()
 
 	if sandboxGovernor.activeRAMMB+perRAM > maxRAM && sandboxGovernor.activeRAMMB > 0 {
-		return nil, fmt.Errorf("code execution server RAM capacity reached (%d/%d MB in use); please retry in a moment", sandboxGovernor.activeRAMMB, maxRAM)
+		return nil, ErrSandboxBusy
 	}
 	if sandboxGovernor.activeCPUPercent+perCPU > maxCPU && sandboxGovernor.activeCPUPercent > 0 {
-		return nil, fmt.Errorf("code execution server CPU capacity reached (%d%%/%d%% in use); please retry in a moment", sandboxGovernor.activeCPUPercent, maxCPU)
+		return nil, ErrSandboxBusy
 	}
 	sandboxGovernor.activeRAMMB += perRAM
 	sandboxGovernor.activeCPUPercent += perCPU
@@ -315,7 +322,7 @@ func sandboxSafeHTTPFetch(ctx context.Context, method, rawURL string, headers ma
 func ExecutePlaygroundCode(ctx context.Context, req SandboxExecRequest) (*SandboxExecResult, error) {
 	setting := operation_setting.GetPlaygroundSetting()
 	if !setting.CodeExecutionEnabled {
-		return nil, errors.New("code execution is disabled by the administrator")
+		return nil, ErrSandboxDisabled
 	}
 
 	release, err := acquireSandboxSlot(setting)
@@ -326,10 +333,10 @@ func ExecutePlaygroundCode(ctx context.Context, req SandboxExecRequest) (*Sandbo
 
 	workspaceDir := strings.TrimSpace(req.WorkspaceDir)
 	if workspaceDir == "" {
-		return nil, errors.New("workspace directory is required")
+		return nil, ErrSandboxWorkspaceUnavailable
 	}
 	if err := os.MkdirAll(workspaceDir, 0o755); err != nil {
-		return nil, fmt.Errorf("failed to prepare workspace: %w", err)
+		return nil, fmt.Errorf("%w: %w", ErrSandboxWorkspaceUnavailable, err)
 	}
 
 	maxContainerBytes := int64(setting.CodeExecPerContainerStorageMB) * 1024 * 1024
@@ -337,7 +344,7 @@ func ExecutePlaygroundCode(ctx context.Context, req SandboxExecRequest) (*Sandbo
 		maxContainerBytes = 128 * 1024 * 1024
 	}
 	if curBytes := computeDirSizeBytes(workspaceDir); curBytes > maxContainerBytes {
-		return nil, fmt.Errorf("workspace storage quota exceeded (%d MB limit)", setting.CodeExecPerContainerStorageMB)
+		return nil, ErrSandboxWorkspaceFull
 	}
 
 	beforeFiles := snapshotWorkspaceFiles(workspaceDir)

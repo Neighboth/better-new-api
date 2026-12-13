@@ -1,5 +1,10 @@
 {
   "translation": {
+    "Code execution is disabled by the administrator.": "Администратор отключил выполнение кода.",
+    "Sandbox storage is full. Free space or start a new chat.": "Хранилище песочницы заполнено. Освободите место или начните новый чат.",
+    "The sandbox workspace is unavailable. Ask an administrator to check storage and permissions.": "Рабочая область песочницы недоступна. Попросите администратора проверить хранилище и права доступа.",
+    "The sandbox is busy. Try again later.": "Песочница занята. Повторите попытку позже.",
+    "OS isolation is required. Ask an administrator to check the sandbox worker.": "Требуется изоляция на уровне ОС. Попросите администратора проверить рабочий процесс песочницы.",
     "Model quotas": "Квоты моделей",
     "Each rule is active independently. Models matching the list or regex share a fixed window per account. Any positive limit can block a request. Zero disables that limit.": "Правила действуют независимо. Модели из списка или по регулярному выражению делят квоту аккаунта за фиксированный период. Любой положительный лимит может заблокировать запрос. Ноль отключает этот лимит.",
     "Health check interval (minutes)": "Интервал проверки (минуты)",

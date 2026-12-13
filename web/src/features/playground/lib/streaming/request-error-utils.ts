@@ -40,6 +40,32 @@ export type RequestErrorDetails = {
   restrictedModel?: string
 }
 
+// Tool errors are persisted and can be sent back to the model. Keep only
+// known translation keys, never a proxy response or worker diagnostic.
+export function sandboxErrorKey(details: RequestErrorDetails): string {
+  if (details.status === 429) {
+    return 'Too many requests, please try again later.'
+  }
+  switch (details.errorCode) {
+    case 'sandbox_invalid_request':
+      return ERROR_MESSAGES.TOOL_ARGS_INVALID
+    case 'sandbox_disabled':
+      return 'Code execution is disabled by the administrator.'
+    case 'sandbox_workspace_full':
+      return 'Sandbox storage is full. Free space or start a new chat.'
+    case 'sandbox_workspace_unavailable':
+      return 'The sandbox workspace is unavailable. Ask an administrator to check storage and permissions.'
+    case 'sandbox_busy':
+      return 'The sandbox is busy. Try again later.'
+    case 'sandbox_unavailable':
+      return 'OS isolation is required. Ask an administrator to check the sandbox worker.'
+    default:
+      return details.errorMessage === ERROR_MESSAGES.TOOL_ARGS_INVALID
+        ? ERROR_MESSAGES.TOOL_ARGS_INVALID
+        : ERROR_MESSAGES.TOOL_CALL_FAILED
+  }
+}
+
 export function stopsModelRetry(status?: number, code?: string): boolean {
   return (
     status === 403 ||

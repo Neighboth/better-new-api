@@ -1,5 +1,10 @@
 {
   "translation": {
+    "Code execution is disabled by the administrator.": "Code execution is disabled by the administrator.",
+    "Sandbox storage is full. Free space or start a new chat.": "Sandbox storage is full. Free space or start a new chat.",
+    "The sandbox workspace is unavailable. Ask an administrator to check storage and permissions.": "The sandbox workspace is unavailable. Ask an administrator to check storage and permissions.",
+    "The sandbox is busy. Try again later.": "The sandbox is busy. Try again later.",
+    "OS isolation is required. Ask an administrator to check the sandbox worker.": "OS isolation is required. Ask an administrator to check the sandbox worker.",
     "Model quotas": "Model quotas",
     "Each rule is active independently. Models matching the list or regex share a fixed window per account. Any positive limit can block a request. Zero disables that limit.": "Each rule is active independently. Models matching the list or regex share a fixed window per account. Any positive limit can block a request. Zero disables that limit.",
     "Health check interval (minutes)": "Health check interval (minutes)",

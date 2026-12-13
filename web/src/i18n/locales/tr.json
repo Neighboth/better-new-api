@@ -1,5 +1,10 @@
 {
   "translation": {
+    "Code execution is disabled by the administrator.": "Yönetici kod çalıştırmayı devre dışı bıraktı.",
+    "Sandbox storage is full. Free space or start a new chat.": "Korumalı alanın depolama kotası doldu. Yer açın veya yeni bir sohbet başlatın.",
+    "The sandbox workspace is unavailable. Ask an administrator to check storage and permissions.": "Korumalı çalışma alanına erişilemiyor. Yöneticiden depolama alanını ve izinleri kontrol etmesini isteyin.",
+    "The sandbox is busy. Try again later.": "Korumalı alan meşgul. Daha sonra tekrar deneyin.",
+    "OS isolation is required. Ask an administrator to check the sandbox worker.": "İşletim sistemi düzeyinde yalıtım gerekiyor. Yöneticiden korumalı alan hizmetini kontrol etmesini isteyin.",
     "Model quotas": "Model kotaları",
     "Each rule is active independently. Models matching the list or regex share a fixed window per account. Any positive limit can block a request. Zero disables that limit.": "Her kural bağımsız olarak etkindir. Listeye veya düzenli ifadeye uyan modeller hesap başına sabit bir zaman aralığını paylaşır. Pozitif sınırlardan herhangi biri isteği engelleyebilir. Sıfır, ilgili sınırı kapatır.",
     "Health check interval (minutes)": "Sağlık kontrolü aralığı (dakika)",

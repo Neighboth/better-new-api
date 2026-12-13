@@ -444,7 +444,7 @@ func copySandboxWorkspace(source, destination string, maxBytes int64) error {
 			}
 			total += info.Size()
 			if total > maxBytes {
-				return errors.New("sandbox workspace storage quota exceeded")
+				return ErrSandboxWorkspaceFull
 			}
 			in, err := src.Open(rel)
 			if err != nil {
@@ -487,11 +487,11 @@ func runSandboxWorker(ctx context.Context, req SandboxExecRequest, workspace str
 	// from exposing the application's /data tree to the worker.
 	isolated, err := os.MkdirTemp("", "playground-isolated-")
 	if err != nil {
-		return "", "", 1, err
+		return "", "", 1, fmt.Errorf("%w: %w", ErrSandboxWorkspaceUnavailable, err)
 	}
 	defer os.RemoveAll(isolated)
 	if err := copySandboxWorkspace(workspace, isolated, maxBytes); err != nil {
-		return "", "", 1, err
+		return "", "", 1, fmt.Errorf("%w: %w", ErrSandboxWorkspaceUnavailable, err)
 	}
 	req.WorkspaceDir = "/workspace"
 	payload, err := common.Marshal(sandboxWorkerRequest{Request: req, Setting: *setting})
@@ -583,7 +583,7 @@ func runSandboxWorker(ctx context.Context, req SandboxExecRequest, workspace str
 		return "", "", 1, errors.New("invalid isolated worker response")
 	}
 	if err := copySandboxWorkspace(isolated, workspace, maxBytes); err != nil {
-		return "", "", 1, err
+		return "", "", 1, fmt.Errorf("%w: %w", ErrSandboxWorkspaceUnavailable, err)
 	}
 	return result.Stdout, result.Stderr, result.ExitCode, nil
 }

@@ -1,5 +1,10 @@
 {
   "translation": {
+    "Code execution is disabled by the administrator.": "Quản trị viên đã tắt tính năng chạy mã.",
+    "Sandbox storage is full. Free space or start a new chat.": "Bộ nhớ của môi trường cách ly đã đầy. Hãy giải phóng dung lượng hoặc bắt đầu cuộc trò chuyện mới.",
+    "The sandbox workspace is unavailable. Ask an administrator to check storage and permissions.": "Không thể truy cập vùng làm việc cách ly. Hãy nhờ quản trị viên kiểm tra bộ nhớ và quyền truy cập.",
+    "The sandbox is busy. Try again later.": "Môi trường cách ly đang bận. Vui lòng thử lại sau.",
+    "OS isolation is required. Ask an administrator to check the sandbox worker.": "Cần cách ly ở cấp hệ điều hành. Hãy nhờ quản trị viên kiểm tra tiến trình chạy mã cách ly.",
     "Model quotas": "Hạn mức mô hình",
     "Each rule is active independently. Models matching the list or regex share a fixed window per account. Any positive limit can block a request. Zero disables that limit.": "Mỗi quy tắc hoạt động độc lập. Các mô hình trong danh sách hoặc khớp biểu thức chính quy dùng chung một khoảng thời gian cố định cho mỗi tài khoản. Bất kỳ giới hạn dương nào cũng có thể chặn yêu cầu. Đặt 0 để tắt giới hạn đó.",
     "Health check interval (minutes)": "Chu kỳ kiểm tra tình trạng (phút)",

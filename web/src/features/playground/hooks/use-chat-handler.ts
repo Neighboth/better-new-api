@@ -60,6 +60,7 @@ import {
   isAssistantMessagePending,
   type ArtifactToolActions,
 } from '../lib'
+import { sandboxErrorKey } from '../lib/streaming/request-error-utils'
 import type {
   ChatCompletionMessage,
   ChatCompletionTool,
@@ -520,10 +521,15 @@ export function useChatHandler({
           })
         } catch (error) {
           if (!isCurrent()) return
-          const { status, errorCode, errorMessage, restrictedModel } =
-            parseRequestErrorDetails(error)
-          if (stopsModelRetry(status, errorCode)) {
-            let message = errorMessage
+          const details = parseRequestErrorDetails(error)
+          const { status, errorCode, errorMessage, restrictedModel } = details
+          const sandboxError =
+            toolName === 'execute_code' ? sandboxErrorKey(details) : undefined
+          if (
+            stopsModelRetry(status, errorCode) ||
+            (sandboxError && sandboxError !== ERROR_MESSAGES.TOOL_ARGS_INVALID)
+          ) {
+            let message = sandboxError ?? errorMessage
             if (errorCode === 'STUDIO_DISCORD_GATE_REQUIRED') {
               void checkAccess(restrictedModel || config.model)
               message = t(
@@ -543,11 +549,11 @@ export function useChatHandler({
             )
             return
           }
-          finishWithError(
+          const fallback =
             error instanceof Error
               ? error.message
               : t(ERROR_MESSAGES.TOOL_CALL_FAILED)
-          )
+          finishWithError(sandboxError ?? fallback)
         }
       }
 

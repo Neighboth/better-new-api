@@ -19,6 +19,11 @@ For commercial licensing, please contact support@quantumnous.com
 // Static translation keys that don't get picked up by the t('...') regex.
 // These cover dynamic labels (e.g. constants, configs) that are passed into t at runtime.
 export const STATIC_I18N_KEYS = [
+  'Code execution is disabled by the administrator.',
+  'Sandbox storage is full. Free space or start a new chat.',
+  'The sandbox workspace is unavailable. Ask an administrator to check storage and permissions.',
+  'The sandbox is busy. Try again later.',
+  'OS isolation is required. Ask an administrator to check the sandbox worker.',
   // Persisted Studio error keys are translated when history is displayed.
   'Video chunk failed',
   'The generation was interrupted before the video task was created',

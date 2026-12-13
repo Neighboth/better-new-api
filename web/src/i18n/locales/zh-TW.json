@@ -1,5 +1,10 @@
 {
   "translation": {
+    "Code execution is disabled by the administrator.": "管理員已停用程式碼執行功能。",
+    "Sandbox storage is full. Free space or start a new chat.": "沙箱儲存空間已滿。請釋出空間或開始新對話。",
+    "The sandbox workspace is unavailable. Ask an administrator to check storage and permissions.": "沙箱工作區無法使用。請聯絡管理員檢查儲存空間和權限。",
+    "The sandbox is busy. Try again later.": "沙箱忙碌中，請稍後再試。",
+    "OS isolation is required. Ask an administrator to check the sandbox worker.": "需要作業系統層級的隔離。請聯絡管理員檢查沙箱工作程序。",
     "Model quotas": "模型配額",
     "Each rule is active independently. Models matching the list or regex share a fixed window per account. Any positive limit can block a request. Zero disables that limit.": "每條規則獨立生效。符合清單或正規表示式的模型依帳戶共用固定時間範圍。任何正數限制都可能阻擋請求，設為零可關閉該限制。",
     "Health check interval (minutes)": "健康檢查間隔（分鐘）",

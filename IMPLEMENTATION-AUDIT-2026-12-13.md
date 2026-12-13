@@ -67,7 +67,7 @@
 | R41 | VERIFIED_LOCAL | Playground'da kullanıcı balonu dönüşümlü düzende sağda, sol düzende solda. Paragraf ve Markdown listesi iki düzende de sola hizalı. Dilim 32. |
 | R42 | VERIFIED_LOCAL | Sağdaki iki seçicide dokuz bit/byte birimi; dönüşüm, taşma, SQLite kaydı ve çalıştırma başına iki yönün ortak bağlantı bütçesi doğrulandı. HTTP/CONNECT bağlam aktarımı kodda izlendi, gerçek internet hızı ölçülmedi. Dilim 36. |
 | R43 | BLOCKED | Kalıcı video saklama işi, indirme/kota/disk/DB hataları, restart ve yayınlama sınırı yerelde doğrulandı (Dilim 37). Geç hatanın production nedeni için olay ve canlı sağlayıcı kanıtı eksik. |
-| R44 | OPEN | Sandbox tool 400: tool schema → request → handler → runtime gerçek yolunu yeniden üret; anlaşılır hata; isolation yoksa host fallback yok. |
+| R44 | VERIFIED_LOCAL | Geçerli tool gövdesiyle üç ayrı 400 yeniden üretildi. HTTP sınıflandırması, çevrilebilir hata ve Linux worker sonucu Dilim 38. Bildirilen production isteğinin hangi dala düştüğü bilinmiyor. |
 | R45 | OPEN | Sandbox içinde root + internet ama host/sibling/site Docker'dan izolasyon; güçlü Linux microVM/userns tasarımını araştır/test et; Docker socket veya privileged verme. |
 | R46 | OPEN | Model suffix açıklaması current/en/original/başka dolu locale fallback. |
 | R47 | OPEN | FAQ/API info/duyuru/bildirim/timeline sekiz dil editör+render+fallback; read identity değişmesin. |
@@ -771,10 +771,17 @@
 - `bun run test storage-quota.test.tsx generation-recovery.test.tsx video-task-utils.test.ts --maxWorkers=2 --testTimeout=20000`: 3 dosya/18 PASS. `bun run typecheck`, `bun run build`, beş dosyada oxfmt check PASS; oxlint 0 hata, Studio index'te mevcut altı uyarı. Sekiz dildeki kota uyarısı kullanılıyor.
 - Restart için aynı `CRYPTO_SECRET` (veya sabit `SESSION_SECRET`), DB ve video dizini gerekir. Üretimden URL veya anahtar olmadan görev satır numarası, zaman, `attempt/stage/upstream_status/bytes/elapsed_ms`, disk/mount ve DB hata sınıfı eşleştirilmeli. Canlı olay, ücretli sağlayıcı, makineler arası dosya paylaşımı, güç kesintisi ve bu dilimin MySQL/PostgreSQL çalışması doğrulanmadı.
 
+### Dilim 38 — R44 Playground execute_code
+
+- R43 `3b9fba3b39376ceedc0cf96fdac8bc6815c75586` uzak main ile eşit. 13–14 Aralık: Windows ve WSL2'de geçerli `router/testdata/playground_execute.json` ile yönetici kapatması, yazılamayan çalışma alanı ve dolu kota aynı 400'ü verdi. Gerçek `SetApiRouter` + kullanıcı oturumu + SQLite + `/api/playground/execute`. Ayrı React testinde SSE ve HTTP taşıması taklit, şema → araç çağrısı → gerçek API fonksiyonunun gövdesi aynı JSON ile karşılaştırıldı. İlk mock auth başlıklarını bozdu; yalnız POST taklidiyle 400/413 Axios metni ve filtrelenmemiş hata yeniden üretildi.
+- Artık hatalı JSON 400, kapalı 403, kota 413, altyapı/kapasite 503. `error.code` ile birlikte eski `success/message` var. Worker stderr/dizin ayrıntıları gönderilmez. Araç kartı sekiz dilde sabit anahtar kullanır. Hatalı argüman modele dönebilir; diğer sandbox engellerinde (429 dahil) yeni otomatik tur başlamaz. Windows'ta izolasyon yokken 503; zorunlu Linux modunda 200, `bwrap`, exit 0 ve `42` doğrulandı.
+- `go test ./router ./controller ./service -run 'TestPlaygroundExecuteRoute|TestExecutePlaygroundCode|TestSandboxRejects|TestWorkspaceCopy' -count=1 -timeout=60s`, `go build ./...`, `git diff --check` PASS. PowerShell 5.1 `Start-Process -Environment` desteklemedi; Python subprocess ortamıyla `GOOS=linux CGO_ENABLED=0 go test -c -o dec13-r44-fixed.test ./router`, WSL2 router dizininde `REQUIRE_SANDBOX_WORKER=1 dec13-r44-fixed.test -test.run=^TestPlaygroundExecuteRoute$ -test.timeout=40s -test.v` PASS.
+- `bun run test tool-stream-order use-stream-request video-submission --maxWorkers=2 --testTimeout=20000` 3 dosya/19 PASS; curly lint düzeltmesi sonrası `bun run test tool-stream-order --maxWorkers=1 --testTimeout=20000` 8 PASS. `bun run typecheck`, dört dosyada oxlint --no-ignore ve oxfmt --check, sekiz JSON'da beşer yeni anahtar, `bun run build` (64227.2 kB) PASS. Canlı model/üretim isteği yok; olay eşlemesi için yalnız sürüm, zaman, HTTP durum ve hata kodu gerekir.
+
 ## Devam kaydı
 
 - R01/R02, R08–R15 commit/push/ref doğrulandı. R16 Linux doğrulaması engelli.
-- R17–R28, R31–R42 yerel doğrulandı. R43 production kanıtı bekliyor. Sıradaki işler: R44–R49. R01 production güvenlik garantisi değildir.
+- R17–R28, R31–R42 ve R44 yerel doğrulandı. R43 production kanıtı bekliyor. Sıradaki işler: R45–R49. R01 production güvenlik garantisi değildir.
 - R07 kalan: görünür tarayıcı fullscreen/resizing ve ham video bağlamları.
 - Eski 30 maddelik listedeki 12/27/30 engelleri yeni kimliklerle R16/R44/R48:
   Linux izolasyonu veya sanitize production request/stack kanıtı olmadan kapatma.
