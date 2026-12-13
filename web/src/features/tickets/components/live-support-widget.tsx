@@ -1282,20 +1282,13 @@ export function LiveSupportWidget() {
                     <div
                       role='group'
                       aria-label={t('Human verification')}
-                      className='bg-muted/35 border-border/70 w-full min-w-0 rounded-lg border px-2.5 py-2'
+                      className='w-full min-w-0'
                     >
-                      <p className='text-muted-foreground mb-2 text-center text-xs font-medium'>
-                        {t(
-                          'Please complete the verification below to continue.'
-                        )}
-                      </p>
-                      <div className='w-full min-w-0'>
-                        <InlineCaptchaChallenge
-                          providers={captchaProviders}
-                          resetCounter={supportCaptchaReset}
-                          onChange={handleSupportCaptchaChange}
-                        />
-                      </div>
+                      <InlineCaptchaChallenge
+                        providers={captchaProviders}
+                        resetCounter={supportCaptchaReset}
+                        onChange={handleSupportCaptchaChange}
+                      />
                     </div>
                   )}
                 <form

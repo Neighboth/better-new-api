@@ -29,9 +29,10 @@ it('keeps an unavailable local download out of the tab order until its URL loads
   expect(link).toHaveAttribute('aria-disabled', 'false')
 })
 
-it('uses the shared outlined button treatment for the labeled stage download', () => {
+it('uses the same borderless ghost treatment for the labeled stage download', () => {
   render(<StudioDownloadAction url='/uploads/videos/42/image.png' />)
   const link = screen.getByRole('link', { name: 'Download' })
   expect(link).toHaveTextContent('Download')
-  expect(link).toHaveClass('h-7', 'border-border', 'bg-background')
+  expect(link).toHaveClass('h-7', 'border-transparent', 'hover:bg-muted')
+  expect(link).not.toHaveClass('border-border', 'bg-background')
 })

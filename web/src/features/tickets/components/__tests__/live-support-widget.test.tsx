@@ -303,6 +303,10 @@ describe('LiveSupportWidget', () => {
     const verification = await screen.findByRole('group', {
       name: 'Human verification',
     })
+    expect(verification).not.toHaveClass('border', 'rounded-lg', 'bg-muted/35')
+    expect(
+      screen.queryByText('Please complete the verification below to continue.')
+    ).not.toBeInTheDocument()
     const input = await screen.findByPlaceholderText(
       'Type a message to support...'
     )
@@ -319,6 +323,32 @@ describe('LiveSupportWidget', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Verify challenge' }))
     expect(submit).toBeEnabled()
+  })
+
+  test('a guest also sees the bare challenge without a verification panel or instruction', async () => {
+    vi.mocked(authStore.useAuthStore).mockReturnValue({
+      auth: { user: null },
+    } as never)
+    vi.mocked(captchaHook.useCaptcha).mockReturnValue({
+      captchaType: 'turnstile',
+      siteKey: 'test-site-key',
+      isCaptchaEnabled: true,
+      providers: [{ type: 'turnstile', siteKey: 'test-site-key' }],
+    })
+    await renderWidget()
+    fireEvent.click(await screen.findByRole('button', { name: 'Live Support' }))
+    const challenge = await screen.findByRole('button', {
+      name: 'Verify challenge',
+    })
+    expect(challenge).toBeVisible()
+    expect(
+      screen.queryByText('Please complete the verification below to continue.')
+    ).not.toBeInTheDocument()
+    let ancestor = challenge.parentElement
+    while (ancestor && ancestor.tagName !== 'FORM') {
+      expect(ancestor).not.toHaveClass('border')
+      ancestor = ancestor.parentElement
+    }
   })
 
   test('a failed support reply displays an inline error and preserves the message without a toast', async () => {

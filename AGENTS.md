@@ -2,6 +2,16 @@
 
 DO NOT send optional commentary
 
+## Active request continuity
+
+For the ongoing December 13 implementation request, read
+`IMPLEMENTATION-AUDIT-2026-12-13.md` in full at the start of work and after every
+context compaction. It is the acceptance checklist and resume log. Update each
+requirement with observed behavior, exact verification and remaining blockers.
+The older December 8 tracker is historical evidence, not proof that the revised
+request is complete. Do not replace requested behavior with a smaller feature
+and report it as completed.
+
 ## Overview
 
 This is an AI API gateway/proxy built with Go. It aggregates 40+ upstream AI providers (OpenAI, Claude, Gemini, Azure, AWS Bedrock, etc.) behind a unified API, with user management, billing, rate limiting, and an admin dashboard.

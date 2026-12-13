@@ -86,6 +86,65 @@ function itemShape(item: { kind: string; text?: string }) {
 }
 
 describe('buildMessageRenderItems', () => {
+  it('does not split thought/tool/thought when streamed content contains only a newline gap', () => {
+    const message = assistantMessage('\n\n')
+    message.thoughts = [
+      {
+        id: 'before',
+        content: 'Before searching',
+        anchor: 0,
+        timelineOrder: 0,
+      },
+      { id: 'after', content: 'After searching', anchor: 2, timelineOrder: 2 },
+    ]
+    message.toolEvents = [
+      {
+        id: 'search',
+        name: 'web_search',
+        status: 'done',
+        anchor: 0,
+        timelineOrder: 1,
+      },
+    ]
+    expect(buildMessageRenderItems(message)).toMatchObject([
+      {
+        kind: 'reasoning-group',
+        items: [
+          { kind: 'thought', thought: { id: 'before' } },
+          { kind: 'tool-group', events: [{ id: 'search' }] },
+          { kind: 'thought', thought: { id: 'after' } },
+        ],
+      },
+    ])
+    expect(buildMessageRenderItems(message)).toHaveLength(1)
+  })
+
+  it('retains visible assistant prose as a real boundary between reasoning groups', () => {
+    const message = assistantMessage('I found a result.')
+    message.thoughts = [
+      {
+        id: 'before',
+        content: 'Before searching',
+        anchor: 0,
+        timelineOrder: 0,
+      },
+      { id: 'after', content: 'Next step', anchor: 17, timelineOrder: 2 },
+    ]
+    message.toolEvents = [
+      {
+        id: 'search',
+        name: 'web_search',
+        status: 'done',
+        anchor: 0,
+        timelineOrder: 1,
+      },
+    ]
+    expect(buildMessageRenderItems(message).map((item) => item.kind)).toEqual([
+      'reasoning-group',
+      'text',
+      'thought',
+    ])
+  })
   it('interleaves thought blocks at their content position', () => {
     const message = assistantMessage('Let me check. Done!')
     message.thoughts = [thought('reasoning', 14)]

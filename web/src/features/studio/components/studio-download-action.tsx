@@ -22,11 +22,11 @@ export function StudioDownloadAction(props: {
       tabIndex={props.url ? undefined : -1}
       className={cn(
         buttonVariants({
-          variant: props.iconOnly ? 'ghost' : 'outline',
+          variant: 'ghost',
           size: props.iconOnly ? 'icon-sm' : 'sm',
         }),
         'aria-disabled:pointer-events-none aria-disabled:opacity-50',
-        props.iconOnly && 'text-muted-foreground hover:text-foreground'
+        'text-muted-foreground hover:text-foreground'
       )}
     >
       <DownloadIcon aria-hidden='true' className='size-3.5' />

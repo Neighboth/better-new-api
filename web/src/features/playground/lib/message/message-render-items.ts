@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import type { Message, ThoughtBlock, ToolEvent } from '../../types'
+import { parseThinkTags } from './message-reasoning-utils'
 
 export type MessageRenderItem =
   | { kind: 'text'; key: string; text: string }
@@ -61,8 +62,8 @@ function toolTime(event: ToolEvent): number {
 
 /**
  * Merge thoughts that are only separated by whitespace. A tool call between
- * two thinking passes always keeps them apart: the second pass happened after
- * the tool ran and must render as its own block, not be appended to the first.
+ * two thinking passes keeps their internal spans apart so the tool stays between
+ * them. The outer reasoning disclosure groups those spans later.
  */
 export function mergeAdjacentThoughts(
   content: string,
@@ -215,7 +216,11 @@ export function buildMessageRenderItems(message: Message): MessageRenderItem[] {
   for (let index = 0; index < positioned.length; index += 1) {
     const entry = positioned[index]
     const text = content.slice(cursor, entry.anchor)
-    if (text) {
+    if (
+      text.trim() &&
+      (message.from !== 'assistant' ||
+        parseThinkTags(text).visibleContent.trim())
+    ) {
       items.push({ kind: 'text', key: `text-${cursor}`, text })
     }
     if (entry.item.kind === 'tool-finished') {
@@ -244,7 +249,10 @@ export function buildMessageRenderItems(message: Message): MessageRenderItem[] {
   }
 
   const rest = content.slice(cursor)
-  if (rest) {
+  if (
+    rest.trim() &&
+    (message.from !== 'assistant' || parseThinkTags(rest).visibleContent.trim())
+  ) {
     items.push({ kind: 'text', key: `text-${cursor}`, text: rest })
   }
 
@@ -279,7 +287,7 @@ export function buildMessageRenderItems(message: Message): MessageRenderItem[] {
 
     groupedItems.push({
       kind: 'reasoning-group',
-      key: `reasoning-group-${run.map((item) => item.key).join('-')}`,
+      key: `reasoning-group-${run[0].key}`,
       items: run.map((item) => {
         if (item.kind === 'thought') {
           return {
@@ -294,7 +302,9 @@ export function buildMessageRenderItems(message: Message): MessageRenderItem[] {
         return { kind: 'tool-running' as const, event: item.event }
       }),
       isStreaming: run.some(
-        (item) => item.kind === 'thought' && item.isStreaming
+        (item) =>
+          item.kind === 'tool-running' ||
+          (item.kind === 'thought' && item.isStreaming)
       ),
     })
   }

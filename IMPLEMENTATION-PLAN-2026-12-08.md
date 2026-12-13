@@ -1,5 +1,9 @@
 # Implementation tracker — 2026-12-08
 
+> HISTORICAL / SUPERSEDED for the renewed December 13 request. See
+> `IMPLEMENTATION-AUDIT-2026-12-13.md`. These older DONE labels do not establish
+> acceptance of the user's complete or revised requirements.
+
 This tracker is the durable checklist for the user request in this session.
 Update each item's status and evidence before moving on; do not infer completion
 from previous commits. `DONE` means code plus relevant tests pass; `BLOCKED`

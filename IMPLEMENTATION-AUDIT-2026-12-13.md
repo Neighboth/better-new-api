@@ -1,0 +1,119 @@
+# 13 Aralık 2026 — kullanıcı isteği, yeniden denetim ve devam kaydı
+
+## Bağlam kaybına karşı çalışma sözleşmesi
+
+- Bu dosya 13 Aralık'ta yeniden gönderilen isteğin kalıcı kabul listesidir.
+  Önceki 30 maddelik rapordaki DONE etiketleri bu isteğin karşılandığına kanıt değildir.
+- Her bağlam yenilenmesinde/compact sonrasında önce bu dosyanın tamamını, sonra
+  `git status` ve son diff'i oku. Bir sonraki işi aşağıdaki devam kaydından seç.
+- Aynı maddenin UI, backend, gerçek çağıranı ve testini ayrı ayrı izle. Kodda bir
+  yardımcı fonksiyon bulunması veya mock testinin geçmesi özelliğin tamamlandığı
+  anlamına gelmez. İstenen davranışı daha dar bir davranışla değiştirip DONE deme.
+- Durumlar: OPEN, IN_PROGRESS, VERIFIED_LOCAL, BLOCKED, NOT_SUPPORTED. Gerçek
+  Linux/production kanıtı olmayan iddialar VERIFIED_LOCAL ile bile kapatılamaz.
+- Her değişiklikte önce sorunu yeniden üreten testi çalıştır, sonra çözüm ve test
+  komutunu/sonucunu bu dosyaya yaz. Çalıştırılmamış testi geçmiş gibi gösterme.
+- Her tamamlanan bağımsız dilimi test et, commit et, GitHub'a pushla ve uzak ref'i
+  doğrula. Son raporda bütün kimlikleri ve açık/engelli maddeleri tek tek listele.
+- Üçüncü taraf 429 yanıtını IP/kimlik değiştirerek aşma. Retry-After/cooldown'a uy.
+  Sıfır hata, Gmail kutusu kesin varlık kontrolü, sınırsız kaynak garantisi verme.
+- İzolasyon hatasında host execution, --privileged veya ana site origin'inde blog
+  scripti çalıştırma. Gerçek veritabanı/yükleme/dağıtım binary'lerini silme.
+
+## Kabul listesi (yeniden gönderilen isteğin tekrarları birleştirildi)
+
+| ID | Durum | Tam kabul ölçütü / kullanıcı beklentisi |
+| --- | --- | --- |
+| R01 | OPEN | Turnstile açıkken bot kayıt/mail spam'ini gerçek send/register yollarında engelle; sunucu doğrulama, replay, global/IP/alıcı bütçeleri, eşzamanlılık ve fail-closed davranışı test et. |
+| R02 | OPEN | Gmail adresinin varlığını mail göndermeden kontrol etme isteğinin teknik olarak desteklenip desteklenmediğini resmi kaynaklarla araştır; sahte SMTP/hesap enumerasyonu yazma; sınırı açıkça raporla. |
+| R03 | VERIFIED_LOCAL | Canlı desteğin HER durumunda yalnız çıplak CAPTCHA: ek border/panel/başlık ve 'Please complete the verification below to continue.' yazısı olmayacak; doğrulama zorunluluğu korunacak. |
+| R04 | VERIFIED_LOCAL | Ekran görüntüsündeki düşünce → araç → düşünce, arada görünür yanıt metni yoksa TEK açılır düşünce bloğu; araç kartları gerçek yerinde içeride; canlı ve kayıt yeniden açma aynı. |
+| R05 | OPEN | Filigran upload `permission denied`: image/volume kullanıcısı, dizin izinleri ve gerçek yazma sınırını araştır; güvenli deployment onarımı ve yol sızdırmayan hata; 0777/host-root workaround yok. |
+| R06 | OPEN | Filigran kaldırma/değiştirmede yüklenmiş logo ve rendered damgalar sunucudan kalksın; başarısız save'de kullanılan dosyayı silme; paylaşılan/ilgisiz dosya korunsun. |
+| R07 | OPEN | Bütün video bağlamlarında portre/yatay/aşırı oran, küçük alan ve viewport'a bütünüyle sığsın; önce player oranını değiştir, gerekirse contain/letterbox, asla crop; fullscreen/kaynak değişimi dahil. |
+| R08 | OPEN | Studio ayarlarında görüntü/video modeline göre prompt karakter limiti görünür/düzenlenebilir; composer, request validator ve optimizer aynı limite uysun. |
+| R09 | OPEN | Görüntü modelinde oran seçenekleri ve oran koşulları olsun; görüntü kuralında video süresi alanı olmasın. |
+| R10 | OPEN | Desteklenen referans türleri, tür başına üst sınır, ortak havuz ve bir türün diğer tür bütçesini tükettiği koşullu/kombine kotalar; UI/backend/optimizer aynı motor. |
+| R11 | OPEN | Model + referans türü + dosya formatına göre maksimum MiB; 8 MiB gömülü sınır yerine ayar; upload ve URL/reference validation aynı güvenli sınıra tabi. |
+| R12 | OPEN | Proje ANA dizinini ve source'u gerçek listele; yalnız kanıtlanmış disposable exe/db/log/test output'u sil; worker dağıtımları ve canlı veri korunsun. |
+| R13 | OPEN | Studio generation isteği provider/optimizer'dan önce kalıcı kabul/202 dönsün; gezinme/disconnect/remount sonucu kaybetmesin; stale sync server state'i ezmesin; base64 generation payload'ı olmasın. |
+| R14 | OPEN | Mobil ana sayfa/konsol header yüksekliği ve hamburger yerleşimi tutarlı olsun; yalnız ortak CSS değişkeni ile yetinmeden gerçek iki layout'u doğrula. |
+| R15 | OPEN | Blogda opt-in script/iframe/form ve dış ağ erişimli API tester; kullanıcı açıkça kendi key'ini girebilir ama site cookie/storage/key'lerine erişemez; CORS bypass yok; Blog API popup dokümanı. |
+| R16 | OPEN | JS ağırlıklı webpage fetch renderer; gerçek Linux izolasyon/CPU/RAM/PID/deadline/egress/cleanup doğrulaması; tehlikeli fallback yok. |
+| R17 | OPEN | Sistem ayarlarında ortak web arama motoru seçimi ve farklı motorlar; :online, Playground, Studio, canlı destek, Discord AI tüm çağıranlar aynı ayarı kullansın. |
+| R18 | VERIFIED_LOCAL | Studio indirme aksiyonu HER yerde komşu aksiyonla aynı renk/border/varyant; stage dahil outlined istisnası ekleme. |
+| R19 | OPEN | Recreate onayı SONRASI aynı orijinal referans/frame/model/ayar ile hemen yeni iş başlasın; eski sonuç silinsin; yalnız composer'a yüklemek yeterli değil; failure veri kaybı önlensin. |
+| R20 | OPEN | Edit popup'ında düzenleme talimatı textarea + uygun edit model seçimi; önce orijinal model, değilse uyumlu ilk model; model adı/ID fallback; uyumsuzluk açıklaması; onay işi başlatsın. |
+| R21 | OPEN | Kalıcı 'i' ayrıntılarında görüntü/video/ses/frame referansları; ses için iyi görünümlü player; dosya lifecycle paylaşım/son referans temizliği. |
+| R22 | OPEN | Composer ve ayrıntılardaki referansa tıklayınca büyük modal önizleme; video ortak player, ses uygun player, görüntü contain; klavye/focus/kapatma çalışsın. |
+| R23 | OPEN | Moderasyon modelleri kurulumun gerçek katalogu/display name veya ID; statik default liste yok; bütün model selector çağıranlarını kontrol et. |
+| R24 | OPEN | Moderasyon ve filigran muafiyet selector'ları normal yükseklik/açıklama; filigran model listesi de site kataloğu; sekiz locale eksiksiz. |
+| R25 | OPEN | Discord video modeli/toggle, ayrı sohbet/görüntü/video kanalları, attachment referansları ve komutla start frame; gerçek relay kontratı. |
+| R26 | OPEN | Görüntü/video kanalında yönerge pinned embed'i; yeni mesajda eski yönerge silinip altta yeniden gönderilsin/pinlensin; reconnect çoğaltmasın, flood/izin hatası güvenli ele alınsın. |
+| R27 | OPEN | Discord OAuth kapalıysa bot etkinleştirilemesin; etkin botta OAuth kapatılınca bot dursun; UI ve backend zorunlu. |
+| R28 | OPEN | Discord /link tek kullanımlık süreli kod ve link; profil bağlamaları kod girişi/OAuth butonu/link ile bağlasın; login redirect güvenli; hesap çalma/replay önlensin. |
+| R29 | OPEN | Tor/WARP/ProxyLists/WireGuard seçeneklerini gerçek protokol ve lisans/bağımlılık koşullarıyla araştır; dış yazılımsız/24 bağımsız IP beklentisini doğru sınırla; eklenmeyeni DONE deme. |
+| R30 | OPEN | Yetkili proxy kaynaklarında saatlik yenileme/check/dedup, bounded concurrency/memory, gecikme/hız/kapasiteye göre seçim; yüzlerce güvensiz açık proxy taraması ve 429 bypass uygulanmayacak. |
+| R31 | OPEN | Proxy atama health check + cooldown; 429'da Retry-After'a uy, başka IP ile aynı limiti aşma; sıfır hata vaadi yok; kullanıcıya açık sebep. |
+| R32 | OPEN | Psiphon detay tablosu gerçekten gözlenen tünel/IP'ler; VPNGate dış badge gerçek active/target; hedef sayıyı aktif/ayrı IP diye uydurma. |
+| R33 | OPEN | Relay fallback tüm alanlar aramalı site-model selector; display name/ID, sıra ve kayıtlı kayıp ID koruma. |
+| R34 | OPEN | Custom nav ikonu ilk boyamada boş kalmasın; lazy icon pack/fallback davranışı. |
+| R35 | OPEN | Destek/admin ve reklam selector tetikleyicisi çevrilmiş label; mobil closed gerçekten kaydetsin; portal/z-index/focus/click çakışması testleri. |
+| R36 | OPEN | Destek oluşturma için SADECE misafir günlük limit, hesap günlük limit ve ortak bekleme; ayrı genel create throttle/aktif ticket limiti olmasın. |
+| R37 | OPEN | Moderasyon beklerken gerçek stream aksın; olumsuz sonuçta upstream iptal ve yeni byte engeli; nonstream gate korunsun; gönderilmiş byte geri alınamaz. |
+| R38 | OPEN | Grup başına model-selector/regex ile çoklu request kotası (farklı zaman pencereleri); ücretsiz örneği herhangi model kuralı olarak ayarlanabilsin; doğru Retry-After/açıklama. |
+| R39 | OPEN | Aynı kuralda isteğe bağlı input/output/toplam token kotaları ve VEYA eşikleri; doğru reserve/settle/refund/concurrency; model detayında providers altında efektif kotalar. |
+| R40 | OPEN | Normal modeller için sistem ayarında selector/regex tabanlı koşullar (Discord üyeliği vb.); API/Playground açıklayıcı hata ve modal; Studio API'de de atlanamasın. |
+| R41 | OPEN | Playground kullanıcı balonu sağda kalabilir ama metin/markdown iç hizası solda; görünüm seçimiyle karışmasın. |
+| R42 | OPEN | Sandbox gerçek ayrı upload/download limitleri; sağda bit/s ve byte/s birimleri (Mbps/Gbps vb.); conversion/overflow, bütün HTTP/CONNECT ortak bütçe, sınırsız fallback yok. |
+| R43 | OPEN | Üretimde geç video storage hatasının gerçek nedenini kanıtla; kalıcı job/recovery, indirme/kota/disk/DB açıklaması; yalnız hata cümlesini değiştirmek tamamlanma değil. |
+| R44 | OPEN | Sandbox tool 400: tool schema → request → handler → runtime gerçek yolunu yeniden üret; anlaşılır hata; isolation yoksa host fallback yok. |
+| R45 | OPEN | Sandbox içinde root + internet ama host/sibling/site Docker'dan izolasyon; güçlü Linux microVM/userns tasarımını araştır/test et; Docker socket veya privileged verme. |
+| R46 | OPEN | Model suffix açıklaması current/en/original/başka dolu locale fallback. |
+| R47 | OPEN | FAQ/API info/duyuru/bildirim/timeline sekiz dil editör+render+fallback; read identity değişmesin. |
+| R48 | OPEN | Restart ile düzelen sistem takılması: kilit/DB/network/pool/resource kanıtları; verilen periyodik logları root cause sanma; güvenli incident capture ve doğrulanan repair. |
+| R49 | IN_PROGRESS | Bu tam kabul listesini compact'tan bağımsız koru; eski eksik DONE raporunu düzelt; test/commit/uzak push kanıtı ve tüm maddeler için dürüst ayrıntılı Türkçe sonuç raporu. |
+
+## Başlangıç bulguları — 2026-12-13
+
+- Çalışma ağacı temiz; başlangıç HEAD `ee74f9d` (önceki push).
+- R03: widget'ta border/panel ve yasaklanan yardım cümlesi hâlâ var.
+- R04: grouping yalnız `kind !== text` ile çalışıyor; salt whitespace veya sonradan
+  görünmez yapılan think-tag metni de grup sınırı sayılabiliyor. UI render testine ihtiyaç var.
+- R05: upload handler raw os.WriteFile hatasını dönüyor. Docker USER 10001, fakat
+  eski volume içeriği/dizinleri için startup ownership/permission preflight yok.
+- R19/R20: mevcut dialog açıkça 'Load into composer' diyor, orijinali koruyor;
+  yeniden gönderilen istekteki immediate recreate/edit davranışı uygulanmamış.
+- R15: mevcut blog CSP connect/form/frame tamamen kapalı; dış ağ API tester isteği
+  karşılanmamış. Eski rapordaki DONE bu kapsam için geçersiz.
+- Diğer maddeler yeniden denetlenmeden tamamlanmış sayılmadı.
+
+## Doğrulama kaydı
+
+### Dilim 1 — R03, R04, R18
+
+- Önce 3 test dosyası çalıştırıldı: yeni 4 regresyon FAIL (oturumlu ve misafir
+  CAPTCHA, whitespace düşünce aralığı, stage download stili). Sonra düzeltildi.
+- CAPTCHA paneli ve yardım cümlesi kaldırıldı; token gerekliliği değişmedi.
+- Görünür olmayan metin grup sınırı değil; araç çalışırken düşünme açık kalır;
+  yeni düşünce eklenmesi aynı disclosure'ı remount etmez. Gerçek message UI testi
+  araç konumunu, tek tetikleyiciyi, kapat/aç ve running → done geçişini doğrular.
+- Download her iki biçimde ghost ve muted-foreground kullanır.
+- `bun run test ...live-support-widget.test.tsx ...render-items.test.ts
+  ...reasoning-flow.test.tsx ...download-action.test.tsx --maxWorkers=1`:
+  4 dosya / 29 test PASS (2026-12-13).
+- `bun run typecheck`: PASS. `bun run build`: PASS (64.1 MB tüm lazy chunk'lar;
+  var olan büyük index/vendor paketleri performans garantisi değildir).
+- Değişen dosyalara doğrudan `bunx --no-install oxlint -c .oxlintrc.json ...`:
+  sıfır error; live-support-widget'ta önceden var olan 5 `any` warning.
+- `bun run lint ...` script'i içinde `.` bulunduğundan tüm projeyi de taradı:
+  değişmeyen dosyalarda çok sayıda mevcut error nedeniyle genel lint FAIL.
+  Bu genel başarısızlık gizlenmedi ve ilgisiz dosyalara otomatik fix uygulanmadı.
+
+## Devam kaydı
+
+- Aktif sonraki iş: R07 — video kökünün oranı değişse de VideoSkin/video
+  yüksekliği ve contain kontratı tanımlı değil. Gerçek kütüphane CSS'ini incele,
+  portre/küçük alan testini üret; ardından R05/R06 ve R19/R20.
+- R01/R02 araştırması yalnız başladı; güvenlik tamamlanmış sayılmadı.
+- Bu dilim için commit/push sıradaki işlem; önceki HEAD `ee74f9d`.
