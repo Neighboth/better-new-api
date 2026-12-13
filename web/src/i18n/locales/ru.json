@@ -1,5 +1,7 @@
 {
   "translation": {
+    "Prompt character limit": "Ограничение длины запроса",
+    "{{count}} / {{max}} characters": "{{count}} / {{max}} символов",
     "Video chunk failed": "Не удалось создать фрагмент видео",
     "The generation was interrupted before the video task was created": "Генерация прервана до создания видеозадачи",
     "The video task could not be found": "Видеозадача не найдена",

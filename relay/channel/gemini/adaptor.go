@@ -116,6 +116,16 @@ func (a *Adaptor) ConvertImageRequest(c *gin.Context, info *relaycommon.RelayInf
 		}
 	}
 
+	if len(request.AspectRatio) > 0 {
+		var explicitRatio string
+		if err := common.Unmarshal(request.AspectRatio, &explicitRatio); err != nil {
+			return nil, fmt.Errorf("aspect_ratio must be a string: %w", err)
+		}
+		if strings.TrimSpace(explicitRatio) != "" {
+			aspectRatio = strings.TrimSpace(explicitRatio)
+		}
+	}
+
 	// build gemini imagen request
 	geminiRequest := dto.GeminiImageRequest{
 		Instances: []dto.GeminiImageInstance{

@@ -1,5 +1,7 @@
 {
   "translation": {
+    "Prompt character limit": "提示詞字元數上限",
+    "{{count}} / {{max}} characters": "{{count}} / {{max}} 個字元",
     "Video chunk failed": "影片片段產生失敗",
     "The generation was interrupted before the video task was created": "影片任務建立前產生作業已中斷",
     "The video task could not be found": "找不到影片任務",

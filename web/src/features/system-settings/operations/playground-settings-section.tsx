@@ -260,6 +260,7 @@ function TagField(props: TagFieldProps) {
         <Label className='text-sm font-medium'>{props.label}</Label>
       ) : null}
       <MultiSelect
+        aria-label={props.label}
         allowCreate={props.allowCreate ?? true}
         options={allOptions}
         selected={props.values}
@@ -385,6 +386,7 @@ function ReferenceImageBlock(props: MediaModelBlockProps) {
 }
 
 type RuleRowProps = {
+  mode: 'image' | 'video'
   rule: MediaModelConstraintConfig
   index: number
   model: MediaModelConfig
@@ -421,14 +423,16 @@ function RuleEditorRow(props: RuleRowProps) {
         </Button>
       </div>
       <div className='grid grid-cols-1 gap-3 sm:grid-cols-3'>
-        <TagField
-          description={t('Empty = any')}
-          label={t('When duration is')}
-          onChange={(raw) => onChange({ durations: toNumbers(raw) })}
-          options={modelDurations}
-          placeholder='15, 30'
-          values={(rule.durations ?? []).map(String)}
-        />
+        {props.mode === 'video' && (
+          <TagField
+            description={t('Empty = any')}
+            label={t('When duration is')}
+            onChange={(raw) => onChange({ durations: toNumbers(raw) })}
+            options={modelDurations}
+            placeholder='15, 30'
+            values={(rule.durations ?? []).map(String)}
+          />
+        )}
         <TagField
           description={t('Empty = any')}
           label={t('When quality is')}
@@ -447,15 +451,17 @@ function RuleEditorRow(props: RuleRowProps) {
         />
       </div>
       <div className='grid grid-cols-1 gap-3 sm:grid-cols-4'>
-        <TagField
-          allowCreate={false}
-          description={t('Empty = keep all')}
-          label={t('Offer only durations')}
-          onChange={(raw) => onChange({ durations_only: toNumbers(raw) })}
-          options={modelDurations}
-          placeholder='10'
-          values={(rule.durations_only ?? []).map(String)}
-        />
+        {props.mode === 'video' && (
+          <TagField
+            allowCreate={false}
+            description={t('Empty = keep all')}
+            label={t('Offer only durations')}
+            onChange={(raw) => onChange({ durations_only: toNumbers(raw) })}
+            options={modelDurations}
+            placeholder='10'
+            values={(rule.durations_only ?? []).map(String)}
+          />
+        )}
         <TagField
           allowCreate={false}
           description={t('Empty = keep all')}
@@ -594,7 +600,9 @@ function RuleEditorRow(props: RuleRowProps) {
 }
 
 /** Conditional option rules editor ("15s: no 1080p", "at 1080p: max 2 references"). */
-function OptionRulesBlock(props: MediaModelBlockProps) {
+function OptionRulesBlock(
+  props: MediaModelBlockProps & { mode: 'image' | 'video' }
+) {
   const { t } = useTranslation()
   const { value, onChange } = props
   const rules = value.constraints ?? []
@@ -630,6 +638,7 @@ function OptionRulesBlock(props: MediaModelBlockProps) {
               index={index}
               key={rule._rowId ?? JSON.stringify(rule)}
               model={value}
+              mode={props.mode}
               onChange={(patch) =>
                 setRules(
                   rules.map((item, i) =>
@@ -946,7 +955,35 @@ function ModelCard(props: ModelCardProps) {
                   placeholder='standard, hd'
                   values={value.qualities ?? []}
                 />
+                <TagField
+                  label={t('Aspect ratios')}
+                  onChange={(ratios) => update({ ratios })}
+                  placeholder='1:1, 16:9, 9:16'
+                  values={value.ratios ?? []}
+                />
               </SettingsFormGrid>
+              <div className='space-y-1.5'>
+                <Label className='text-sm font-medium'>
+                  {t('Default ratio')}
+                </Label>
+                <Select
+                  onValueChange={(next) =>
+                    update({ default_ratio: String(next) })
+                  }
+                  value={value.default_ratio || ratioOptions[0] || ''}
+                >
+                  <SelectTrigger aria-label={t('Default ratio')}>
+                    <SelectValue placeholder={t('First ratio')} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {ratioOptions.map((ratio) => (
+                      <SelectItem key={ratio} value={ratio}>
+                        {ratio}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
               <SettingsFormGrid>
                 <div className='space-y-1.5'>
                   <Label className='text-sm font-medium'>
@@ -1109,7 +1146,7 @@ function ModelCard(props: ModelCardProps) {
           <Separator />
           <ReferenceImageBlock onChange={update} value={value} />
           <Separator />
-          <OptionRulesBlock onChange={update} value={value} />
+          <OptionRulesBlock mode={mode} onChange={update} value={value} />
           {mode === 'video' && (
             <>
               <Separator />

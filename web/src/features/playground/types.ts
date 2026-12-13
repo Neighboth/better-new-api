@@ -265,6 +265,7 @@ export interface ImageGenerationRequest {
   n?: number
   size?: string
   quality?: string
+  aspect_ratio?: string
   metadata?: Record<string, unknown>
 }
 

@@ -37,7 +37,7 @@ func setupStudioGenerationDB(t *testing.T) {
 func TestStudioGenerationAcknowledgesBeforeWorkAndSurvivesDisconnect(t *testing.T) {
 	setupStudioGenerationDB(t)
 
-	requestBody := []byte(`{"model":"image-model","prompt":"sunset","n":1,"metadata":{"studio_item_id":"image-a","studio_async":true}}`)
+	requestBody := []byte(`{"model":"image-model","prompt":"sunset","n":1,"aspect_ratio":"9:16","metadata":{"studio_item_id":"image-a","studio_async":true}}`)
 	requestContext, disconnect := context.WithCancel(context.Background())
 	response := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(response)
@@ -59,6 +59,15 @@ func TestStudioGenerationAcknowledgesBeforeWorkAndSurvivesDisconnect(t *testing.
 	item, err := model.GetStudioItem(42, "image-a")
 	require.NoError(t, err)
 	assert.Contains(t, item.Payload, `"status":"pending"`)
+	var accepted struct {
+		Settings map[string]interface{} `json:"settings"`
+		Inputs   struct {
+			Settings map[string]interface{} `json:"settings"`
+		} `json:"inputs"`
+	}
+	require.NoError(t, common.UnmarshalJsonStr(item.Payload, &accepted))
+	assert.Equal(t, "9:16", accepted.Settings["ratio"])
+	assert.Equal(t, "9:16", accepted.Inputs.Settings["ratio"])
 	close(continueWork)
 	<-finished
 	// Wait for the durable completion, not a wall-clock delay.

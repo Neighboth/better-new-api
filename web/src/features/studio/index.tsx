@@ -504,6 +504,7 @@ export function Studio() {
   const [imageModel, setImageModel] = useState('')
   const [imageSize, setImageSize] = useState('')
   const [imageQuality, setImageQuality] = useState('')
+  const [imageRatio, setImageRatio] = useState('')
 
   const [videoModel, setVideoModel] = useState('')
   const [videoDuration, setVideoDuration] = useState('')
@@ -675,6 +676,11 @@ export function Studio() {
     imageQuality ||
     selectedImageModel?.default_quality ||
     runtime.image.default_quality
+  const imageRatioValue =
+    imageRatio ||
+    selectedImageModel?.default_ratio ||
+    selectedImageModel?.ratios?.[0] ||
+    ''
 
   const videoDurations = selectedVideoModel?.durations?.length
     ? selectedVideoModel.durations
@@ -724,9 +730,14 @@ export function Studio() {
           selectedImageModel?.default_quality ||
           runtime.image.default_quality ||
           undefined,
-        undefined
+        imageRatioValue || undefined
       ),
-    [selectedImageModel, imageQuality, runtime.image.default_quality]
+    [
+      selectedImageModel,
+      imageQuality,
+      runtime.image.default_quality,
+      imageRatioValue,
+    ]
   )
   const activeEffective =
     mode === 'video' ? effectiveVideoOptions : effectiveImageOptions
@@ -785,6 +796,23 @@ export function Studio() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [effectiveVideoOptions.ratios])
+
+  useEffect(() => {
+    if (
+      effectiveImageOptions.ratios.length > 0 &&
+      !effectiveImageOptions.ratios.includes(imageRatioValue)
+    ) {
+      setImageRatio(effectiveImageOptions.ratios[0])
+    }
+  }, [effectiveImageOptions.ratios, imageRatioValue])
+  useEffect(() => {
+    if (
+      effectiveImageOptions.qualities.length > 0 &&
+      !effectiveImageOptions.qualities.includes(quality)
+    ) {
+      setImageQuality(effectiveImageOptions.qualities[0])
+    }
+  }, [effectiveImageOptions.qualities, quality])
 
   // Trim reference images when the rules shrink the cap (e.g. switching to a
   // duration at which references are disabled).
@@ -1092,6 +1120,7 @@ export function Studio() {
           group: user?.group,
           size,
           quality,
+          ratio: imageRatioValue || undefined,
           count: 1,
           referenceImages: imageRefs,
           referenceCap,
@@ -1223,6 +1252,7 @@ export function Studio() {
               inputs.settings.quality === undefined
                 ? undefined
                 : String(inputs.settings.quality),
+            ratio: String(inputs.settings.ratio ?? '') || undefined,
             count: Number(inputs.settings.count ?? inputs.settings.n ?? 1),
             referenceImages: details.referenceImages,
             referenceCap: options.maxReferenceImages,
@@ -2028,7 +2058,12 @@ export function Studio() {
                             if (target?.default_duration) {
                               setVideoDuration(String(target.default_duration))
                             }
-                          } else if (mode === 'image') setImageModel(v)
+                          } else if (mode === 'image') {
+                            setImageModel(v)
+                            setImageSize('')
+                            setImageQuality('')
+                            setImageRatio('')
+                          }
                           checkModelDiscordGateOnUserPick(v)
                         }}
                         value={currentModelName}
@@ -2313,6 +2348,33 @@ export function Studio() {
                     {/* Image parameters */}
                     {mode === 'image' && (
                       <div className='grid grid-cols-2 gap-2 pt-0.5'>
+                        {selectedImageModel?.ratios?.length ? (
+                          <div className='space-y-1'>
+                            <Label className='text-muted-foreground text-xs font-medium'>
+                              {t('Aspect ratio')}
+                            </Label>
+                            <Select
+                              onValueChange={(value) =>
+                                setImageRatio(value ?? '')
+                              }
+                              value={imageRatioValue}
+                            >
+                              <SelectTrigger
+                                aria-label={t('Aspect ratio')}
+                                className='border-border/60 bg-background h-8 w-full rounded-xl border px-2.5 text-xs font-medium'
+                              >
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                {effectiveImageOptions.ratios.map((value) => (
+                                  <SelectItem key={value} value={value}>
+                                    {value}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          </div>
+                        ) : null}
                         <div className='space-y-1'>
                           <Label className='text-muted-foreground text-xs font-medium'>
                             {t('Size')}

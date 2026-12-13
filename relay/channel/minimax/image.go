@@ -69,6 +69,12 @@ func oaiImage2MiniMaxImageRequest(request dto.ImageRequest) MiniMaxImageRequest 
 }
 
 func aspectRatioFromImageRequest(request dto.ImageRequest) string {
+	if len(request.AspectRatio) > 0 {
+		var aspectRatio string
+		if err := common.Unmarshal(request.AspectRatio, &aspectRatio); err == nil && strings.TrimSpace(aspectRatio) != "" {
+			return strings.TrimSpace(aspectRatio)
+		}
+	}
 	if raw, ok := request.Extra["aspect_ratio"]; ok {
 		var aspectRatio string
 		if err := common.Unmarshal(raw, &aspectRatio); err == nil && aspectRatio != "" {

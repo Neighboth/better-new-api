@@ -66,7 +66,7 @@ func TestStudioConfiguredModelEnforcesPromptAndSharedReferenceLimits(t *testing.
 			context, _ := gin.CreateTestContext(response)
 			var allowed bool
 			if test.kind == "image" {
-				allowed = enforceStudioImageRules(context, configured.Model, "", test.quality, test.prompt, test.media)
+				allowed = enforceStudioImageRules(context, configured.Model, "", test.quality, "", test.prompt, test.media)
 			} else {
 				allowed = enforceStudioVideoRules(context, &relaycommon.TaskSubmitReq{
 					Model: configured.Model, Prompt: test.prompt, Quality: test.quality, Metadata: test.media,

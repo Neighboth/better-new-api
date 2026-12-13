@@ -44,6 +44,9 @@ export type ModelConstraint = {
 }
 
 export type ModelRuleInput = {
+  default_duration?: number
+  default_quality?: string
+  default_ratio?: string
   reference_image?: boolean
   max_reference_images?: number
   max_total_references?: number
@@ -146,6 +149,9 @@ export function resolveEffectiveModelOptions(
   quality?: string,
   ratio?: string
 ): EffectiveModelOptions {
+  duration ??= model.default_duration
+  quality ||= model.default_quality
+  ratio ||= model.default_ratio
   let durations = [...(model.durations ?? [])]
   let qualities = [...(model.qualities ?? [])]
   let ratios = [...(model.ratios ?? [])]

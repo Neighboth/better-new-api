@@ -121,6 +121,15 @@ func ruleMatches(rule operation_setting.MediaModelConstraint, duration int, dura
 // effect field in a rule means "no effect"; max_reference_images uses
 // 0 = no override, -1 = references disabled, >=1 = cap override.
 func ResolveEffectiveStudioModel(model operation_setting.MediaModel, duration int, durationSet bool, quality string, ratio string) EffectiveStudioModel {
+	if !durationSet && model.DefaultDuration > 0 {
+		duration, durationSet = model.DefaultDuration, true
+	}
+	if strings.TrimSpace(quality) == "" {
+		quality = model.DefaultQuality
+	}
+	if strings.TrimSpace(ratio) == "" {
+		ratio = model.DefaultRatio
+	}
 	durations := append([]int(nil), model.Durations...)
 	qualities := append([]string(nil), model.Qualities...)
 	ratios := append([]string(nil), model.Ratios...)

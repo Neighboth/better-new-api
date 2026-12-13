@@ -83,6 +83,11 @@ func acknowledgeStudioGeneration(c *gin.Context, body []byte, mode string, run g
 			settings[key] = value
 		}
 	}
+	if mode == "image" {
+		if value, ok := raw["aspect_ratio"]; ok {
+			settings["ratio"] = value
+		}
+	}
 	if value, ok := raw["n"]; ok {
 		settings["count"] = value
 	}

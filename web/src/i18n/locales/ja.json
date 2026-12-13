@@ -1,5 +1,7 @@
 {
   "translation": {
+    "Prompt character limit": "プロンプトの文字数制限",
+    "{{count}} / {{max}} characters": "{{count}} / {{max}} 文字",
     "Video chunk failed": "動画セグメントの生成に失敗しました",
     "The generation was interrupted before the video task was created": "動画タスクの作成前に生成が中断されました",
     "The video task could not be found": "動画タスクが見つかりませんでした",

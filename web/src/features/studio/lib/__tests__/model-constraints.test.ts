@@ -28,6 +28,24 @@ import {
 } from '../model-constraints'
 
 describe('resolveEffectiveModelOptions', () => {
+  it('omitted selections still apply the configured default prompt limit', () => {
+    expect(
+      resolveEffectiveModelOptions({
+        default_duration: 5,
+        default_quality: 'high',
+        default_ratio: '9:16',
+        max_prompt_length: 100,
+        constraints: [
+          {
+            durations: [5],
+            qualities: ['high'],
+            ratios: ['9:16'],
+            max_prompt_length: 3,
+          },
+        ],
+      }).maxPromptLength
+    ).toBe(3)
+  })
   it('returns the configured lists untouched when no rules match', () => {
     const out = resolveEffectiveModelOptions(
       {

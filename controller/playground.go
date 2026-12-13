@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -14,6 +15,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/types"
+	"github.com/QuantumNous/new-api/service"
 
 	"github.com/gin-gonic/gin"
 )
@@ -45,6 +47,35 @@ func PlaygroundImages(c *gin.Context) {
 	modelName, _ := imageReq["model"].(string)
 	size, _ := imageReq["size"].(string)
 	quality, _ := imageReq["quality"].(string)
+	for _, key := range []string{"aspect_ratio", "ratio"} {
+		if value, exists := imageReq[key]; exists {
+			if _, valid := value.(string); !valid {
+				denyStudioRequest(c, "Image aspect ratio must be a string.")
+				return
+			}
+		}
+	}
+	ratio, _ := imageReq["aspect_ratio"].(string)
+	legacyRatio, _ := imageReq["ratio"].(string)
+	ratio, legacyRatio = strings.TrimSpace(ratio), strings.TrimSpace(legacyRatio)
+	if ratio != "" && legacyRatio != "" && ratio != legacyRatio {
+		denyStudioRequest(c, "Conflicting image aspect ratio fields.")
+		return
+	}
+	if ratio == "" {
+		ratio = legacyRatio
+	}
+	if configured := service.FindMediaModel("image", modelName); configured != nil && ratio == "" {
+		ratio = configured.DefaultRatio
+		if ratio == "" && len(configured.Ratios) > 0 {
+			ratio = configured.Ratios[0]
+		}
+	}
+	if ratio != "" {
+		imageReq["aspect_ratio"] = ratio
+		delete(imageReq, "ratio")
+		bodyBytes, _ = common.Marshal(imageReq)
+	}
 	prompt, _ := imageReq["prompt"].(string)
 	md, mdOk := imageReq["metadata"].(map[string]interface{})
 	if !mdOk {
@@ -55,7 +86,7 @@ func PlaygroundImages(c *gin.Context) {
 	if !enforceStudioDiscordGate(c, modelName) {
 		return
 	}
-	if !enforceStudioImageRules(c, modelName, size, quality, prompt, md) {
+	if !enforceStudioImageRules(c, modelName, size, quality, ratio, prompt, md) {
 		return
 	}
 	if acknowledgeStudioGeneration(c, bodyBytes, "image", PlaygroundImages) {
@@ -79,6 +110,7 @@ func PlaygroundImages(c *gin.Context) {
 			Prompt:   originalPrompt,
 			Model:    modelName,
 			Quality:  quality,
+			Ratio:    ratio,
 			Metadata: md,
 		}
 		var optimizeErr error

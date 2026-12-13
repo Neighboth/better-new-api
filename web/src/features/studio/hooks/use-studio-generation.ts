@@ -108,6 +108,7 @@ type ImageParams = {
   group?: string
   size?: string
   quality?: string
+  ratio?: string
   count?: number
   /** Reference images attached by the user - they anchor the prompt rewrite. */
   referenceImages?: string[]
@@ -672,6 +673,7 @@ export function useStudioGeneration() {
           model: params.model,
           size: params.size,
           quality: params.quality,
+          ratio: params.ratio,
           count: params.count,
         },
         details: {
@@ -711,6 +713,7 @@ export function useStudioGeneration() {
             n: params.count && params.count > 0 ? params.count : 1,
             size: params.size,
             quality: params.quality,
+            aspect_ratio: params.ratio,
             metadata: {
               ...params.metadata,
               studio_optimize: true,

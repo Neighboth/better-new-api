@@ -31,8 +31,8 @@
 | R05 | BLOCKED | Filigran upload `permission denied`: yerel preflight ve yol sızdırmayan hata düzeltildi; gerçek production mount/UID/ACL kanıtı ve host onarımı bekleniyor. 0777/host-root workaround yok. |
 | R06 | VERIFIED_LOCAL | Filigran kaldırma/değiştirmede eski logo ve rendered damgalar yalnız başarılı save sonrası temizlenir; failed save ve yeni manifestte paylaşılan/ilgisiz dosyalar korunur. Çok instance ve terk edilmiş draft GC kapsamı doğrulanmadı. |
 | R07 | IN_PROGRESS | Bütün video bağlamlarında portre/yatay/aşırı oran, küçük alan ve viewport'a bütünüyle sığsın; önce player oranını değiştir, gerekirse contain/letterbox, asla crop; fullscreen/kaynak değişimi dahil. |
-| R08 | OPEN | Studio ayarlarında görüntü/video modeline göre prompt karakter limiti görünür/düzenlenebilir; composer, request validator ve optimizer aynı limite uysun. |
-| R09 | OPEN | Görüntü modelinde oran seçenekleri ve oran koşulları olsun; görüntü kuralında video süresi alanı olmasın. |
+| R08 | VERIFIED_LOCAL | Model/koşul prompt limiti ayar UI'sinde kaydedilir; composer UTF-16 sınırında surrogate bölmez, validator reddeder, optimizer giriş/çıkışı aynı kuralla sınırlar. Varsayılan seçim koşulları da uygulanır. Gerçek relay + loopback provider doğrulandı; ücretli production çağrısı yapılmadı. |
+| R09 | VERIFIED_LOCAL | Görüntü oran seçenekleri/varsayılanı ve oran koşulları UI/backend'de uygulanır; görüntü kurallarında süre alanları gizlidir. Seçim kalıcı girdilerde saklanır, recreate'e aktarılır; Imagen/MiniMax explicit oranı korur. Diğer provider'ların bütün oran desteği iddia edilmez. |
 | R10 | OPEN | Desteklenen referans türleri, tür başına üst sınır, ortak havuz ve bir türün diğer tür bütçesini tükettiği koşullu/kombine kotalar; UI/backend/optimizer aynı motor. |
 | R11 | OPEN | Model + referans türü + dosya formatına göre maksimum MiB; 8 MiB gömülü sınır yerine ayar; upload ve URL/reference validation aynı güvenli sınıra tabi. |
 | R12 | OPEN | Proje ANA dizinini ve source'u gerçek listele; yalnız kanıtlanmış disposable exe/db/log/test output'u sil; worker dağıtımları ve canlı veri korunsun. |
@@ -267,12 +267,34 @@
   çok instance production yükü ayrıca ölçülmelidir. Lease 120 saniyedir; sonsuz DB
   beklemesini onarmaz. Hafıza store çok instance ortak kotası değildir.
 
+### Dilim 6 — R08/R09 prompt ve görüntü oranları
+
+- R01/R02 dilimi `f7351c0` ile commit/push edildi; önceki dilimde uzak ref doğrulandı.
+- Önce yeni testler görüntü kuralında süre alanları, eksik oran seçici/iletim,
+  explicit oran yerine size kullanan Imagen/MiniMax ve sekiz locale'de eksik prompt
+  metinleri nedeniyle FAIL oldu. Oran alias çakışması/non-string girdi de reddedilir.
+- Gerçek optimizer → relay → loopback HTTP testi boş upstream base URL ile FAIL
+  oldu: internal relay normal route'un `Distribute` middleware'ini hiç çalıştırmıyordu.
+  Şimdi user/group/token bağlamı ve cleanup ile gerçek middleware zincirinden geçer;
+  parent'ın medya kanalını miras almaz. Hem image hem video prompt rewrite PASS.
+- Omitted seçimde default quality/ratio/duration koşullarını atlama iki resolver'ın
+  doğrudan regresyonunda FAIL oldu; backend/frontend aynı default semantiğine geçirildi.
+- Güncel doğrulama (2026-12-13; Windows / Go 1.27.0 / SQLite / loopback provider):
+  - `go test ./controller ./service ./relay/channel/gemini ./relay/channel/minimax -run 'TestStudio|TestGetStudioItems|TestResolve|TestImagen|TestMiniMax|TestConvertImageRequest' -count=1 -timeout=90s`: PASS.
+  - `bun run test src/features/studio src/features/system-settings/operations/__tests__/media-model-rules.test.tsx src/features/system-settings/operations/__tests__/media-model-rules-i18n.test.ts --maxWorkers=1`: 19 dosya / 91 test PASS.
+  - `bun run typecheck`, dokuz TS/TSX dosyasında oxfmt check: PASS.
+  - Aynı dosyalarda oxlint: sıfır error, Studio index'te altı mevcut warning.
+  - `bun run build`: PASS (64.15 MB bütün lazy chunk'lar).
+  - `go build ./...`; `relaykit/` içinde `GOWORK=off go build ./...`: PASS.
+- R10/R11 bu commit'in tamamlanma iddiası değildir: koşullu kota motoru/kombine
+  havuz mevcut olsa da tür koşulları, URL içerik sınırı ve format bazlı MiB henüz açık.
+
 ## Devam kaydı
 
-- R05/R06 commit/push/ref doğrulandı. R01 yerel test/build doğrulaması tamamlandı;
-  R02 araştırma sonucu NOT_SUPPORTED. Dilim 5 commit/push/ref kaydı sıradaki dilime yazılacak.
-- Sıradaki işler: R08–R11 Studio model koşulları/UI/backend/optimizer birlikte
-  denetlenecek; R01 production güvenlik garantisi olarak raporlanmayacak.
+- R01/R02 commit/push/ref doğrulandı. R08/R09 test/build doğrulaması tamamlandı;
+  dilim 6 commit/push/ref doğrulaması sırada.
+- Sıradaki işler: R10/R11 Studio referans koşulları ve format/MiB sınırları;
+  ardından R12–R49 açık maddeler. R01 production güvenlik garantisi değildir.
 - R07 kalan: görünür tarayıcı fullscreen/resizing ve ham video bağlamları.
 - Eski 30 maddelik listedeki 12/27/30 engelleri yeni kimliklerle R16/R44/R48:
   Linux izolasyonu veya sanitize production request/stack kanıtı olmadan kapatma.

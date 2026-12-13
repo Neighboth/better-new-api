@@ -1,0 +1,128 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, expect, it, vi } from 'vitest'
+
+import { api } from '@/lib/api'
+
+import { SettingsPageProvider } from '../../components/settings-page-context'
+import { PlaygroundSettingsSection } from '../playground-settings-section'
+
+const clients: QueryClient[] = []
+
+afterEach(() => {
+  cleanup()
+  for (const client of clients.splice(0)) client.clear()
+  vi.restoreAllMocks()
+})
+
+function renderSettings() {
+  vi.spyOn(api, 'get').mockResolvedValue({ data: { success: true, data: [] } })
+  vi.spyOn(api, 'put').mockResolvedValue({ data: { success: true } })
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  })
+  clients.push(client)
+  const actions = document.createElement('div')
+  const view = render(
+    <QueryClientProvider client={client}>
+      <SettingsPageProvider actionsContainer={actions}>
+        <PlaygroundSettingsSection
+          defaultValues={{
+            promptOptimizerModel: 'optimizer',
+            videoEnabled: true,
+            imageModels: [
+              {
+                model: 'image-rule',
+                max_prompt_length: 300,
+                ratios: ['1:1', '9:16'],
+                default_ratio: '1:1',
+                constraints: [{}],
+              },
+            ],
+            videoModels: [
+              {
+                model: 'video-rule',
+                max_prompt_length: 600,
+                durations: [5],
+                constraints: [{}],
+              },
+            ],
+          }}
+        />
+      </SettingsPageProvider>
+    </QueryClientProvider>
+  )
+  view.container.append(actions)
+}
+
+it('image model rules offer aspect ratios without video duration fields and save prompt and ratio settings', async () => {
+  renderSettings()
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('tab', { name: /Image Models/ }))
+  await user.click(screen.getByRole('button', { name: /image-rule/ }))
+  expect(screen.queryByText('When duration is')).not.toBeInTheDocument()
+  expect(screen.queryByText('Offer only durations')).not.toBeInTheDocument()
+  expect(
+    screen.getByRole('combobox', { name: 'Aspect ratios' })
+  ).toBeInTheDocument()
+  expect(
+    screen.getByRole('combobox', { name: 'When ratio is' })
+  ).toBeInTheDocument()
+  fireEvent.change(
+    screen.getAllByRole('spinbutton', { name: 'Prompt character limit' })[0],
+    { target: { value: '350' } }
+  )
+  fireEvent.change(
+    screen.getAllByRole('spinbutton', { name: 'Prompt character limit' })[1],
+    { target: { value: '120' } }
+  )
+  await user.click(screen.getByRole('combobox', { name: 'Default ratio' }))
+  await user.click(await screen.findByRole('option', { name: '9:16' }))
+  await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await waitFor(() => expect(api.put).toHaveBeenCalled())
+  const payload = vi.mocked(api.put).mock.calls[0][1] as {
+    options: Record<string, string>
+  }
+  expect(
+    JSON.parse(payload.options['playground_setting.image_models'])
+  ).toEqual([
+    expect.objectContaining({
+      model: 'image-rule',
+      max_prompt_length: 350,
+      ratios: ['1:1', '9:16'],
+      default_ratio: '9:16',
+      constraints: [expect.objectContaining({ max_prompt_length: 120 })],
+    }),
+  ])
+})
+
+it('video model rules retain duration fields and save their independent prompt limit', async () => {
+  renderSettings()
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('tab', { name: /Video Models/ }))
+  await user.click(screen.getByRole('button', { name: /video-rule/ }))
+  expect(screen.getByText('When duration is')).toBeInTheDocument()
+  expect(screen.getByText('Offer only durations')).toBeInTheDocument()
+  fireEvent.change(
+    screen.getAllByRole('spinbutton', { name: 'Prompt character limit' })[0],
+    { target: { value: '450' } }
+  )
+  await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await waitFor(() => expect(api.put).toHaveBeenCalled())
+  const payload = vi.mocked(api.put).mock.calls[0][1] as {
+    options: Record<string, string>
+  }
+  expect(
+    JSON.parse(payload.options['playground_setting.video_models'])
+  ).toEqual([expect.objectContaining({ max_prompt_length: 450 })])
+  expect(
+    JSON.parse(payload.options['playground_setting.image_models'])
+  ).toEqual([expect.objectContaining({ max_prompt_length: 300 })])
+})

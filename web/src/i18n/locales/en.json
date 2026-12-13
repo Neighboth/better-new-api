@@ -1,5 +1,7 @@
 {
   "translation": {
+    "Prompt character limit": "Prompt character limit",
+    "{{count}} / {{max}} characters": "{{count}} / {{max}} characters",
     "Video chunk failed": "Video chunk failed",
     "The generation was interrupted before the video task was created": "The generation was interrupted before the video task was created",
     "The video task could not be found": "The video task could not be found",

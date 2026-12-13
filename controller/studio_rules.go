@@ -227,11 +227,11 @@ func enforceStudioVideoRules(c *gin.Context, req *relaycommon.TaskSubmitReq) boo
 // enforceStudioImageRules validates an image submission against the configured
 // model's option rules (sizes, qualities, reference caps). Unconfigured models
 // pass through.
-func enforceStudioImageRules(c *gin.Context, modelName string, size string, quality string, prompt string, metadata map[string]interface{}) bool {
+func enforceStudioImageRules(c *gin.Context, modelName string, size string, quality string, ratio string, prompt string, metadata map[string]interface{}) bool {
 	m := service.FindMediaModel("image", modelName)
 	maxLength := service.DefaultStudioPromptMaxLength
 	if m != nil {
-		effective := service.ResolveEffectiveStudioModel(*m, 0, false, quality, "")
+		effective := service.ResolveEffectiveStudioModel(*m, 0, false, quality, ratio)
 		maxLength = effective.MaxPromptLength
 	}
 	if studioPromptLength(prompt) > maxLength {
@@ -240,12 +240,15 @@ func enforceStudioImageRules(c *gin.Context, modelName string, size string, qual
 	if m == nil {
 		return true
 	}
-	effective := service.ResolveEffectiveStudioModel(*m, 0, false, quality, "")
+	effective := service.ResolveEffectiveStudioModel(*m, 0, false, quality, ratio)
 	if s := strings.TrimSpace(size); s != "" && len(m.Sizes) > 0 && !containsStringFold(m.Sizes, s) {
 		return denyStudioRequest(c, "Model %s does not support size %q.", m.Model, s)
 	}
 	if q := strings.TrimSpace(quality); q != "" && len(effective.Qualities) > 0 && !containsStringFold(effective.Qualities, q) {
 		return denyStudioRequest(c, "Model %s does not support quality %q at these settings.", m.Model, q)
+	}
+	if ratio != "" && len(m.Ratios) > 0 && !containsStringFold(effective.Ratios, ratio) {
+		return denyStudioRequest(c, "Model %s does not support aspect ratio %q at these settings.", m.Model, ratio)
 	}
 	flat := metadataReferenceImages(metadata)
 	images, _, _ := referenceCounts(metadata, flat)

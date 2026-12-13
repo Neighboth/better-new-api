@@ -7,6 +7,15 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
+func TestResolveStudioPromptLimitUsesConfiguredDefaultsWhenSelectionIsOmitted(t *testing.T) {
+	model := operation_setting.MediaModel{
+		DefaultDuration: 5, DefaultQuality: "high", DefaultRatio: "9:16", MaxPromptLength: 100,
+		Constraints: []operation_setting.MediaModelConstraint{{Durations: []int{5}, Qualities: []string{"high"}, Ratios: []string{"9:16"}, MaxPromptLength: 3}},
+	}
+	assert.Equal(t, 3, ResolveEffectiveStudioModel(model, 0, false, "", "").MaxPromptLength)
+	assert.Equal(t, 100, ResolveEffectiveStudioModel(model, 10, true, "standard", "1:1").MaxPromptLength)
+}
+
 func TestResolveEffectiveStudioModelAppliesCombinedAndConditionalQuotas(t *testing.T) {
 	audioEnabled := operation_setting.MediaModel{
 		Model:              "video-model",

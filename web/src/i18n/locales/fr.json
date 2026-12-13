@@ -1,5 +1,7 @@
 {
   "translation": {
+    "Prompt character limit": "Limite de caractères du prompt",
+    "{{count}} / {{max}} characters": "{{count}} / {{max}} caractères",
     "Video chunk failed": "Échec de la génération du segment vidéo",
     "The generation was interrupted before the video task was created": "La génération a été interrompue avant la création de la tâche vidéo",
     "The video task could not be found": "La tâche vidéo est introuvable",

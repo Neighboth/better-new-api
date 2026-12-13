@@ -1,5 +1,7 @@
 {
   "translation": {
+    "Prompt character limit": "Giới hạn ký tự lời nhắc",
+    "{{count}} / {{max}} characters": "{{count}} / {{max}} ký tự",
     "Video chunk failed": "Không tạo được đoạn video",
     "The generation was interrupted before the video task was created": "Quá trình tạo bị gián đoạn trước khi tác vụ video được tạo",
     "The video task could not be found": "Không tìm thấy tác vụ video",

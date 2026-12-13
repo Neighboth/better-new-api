@@ -1,5 +1,7 @@
 {
   "translation": {
+    "Prompt character limit": "İstem karakter sınırı",
+    "{{count}} / {{max}} characters": "{{count}} / {{max}} karakter",
     "Video chunk failed": "Video parçası oluşturulamadı",
     "The generation was interrupted before the video task was created": "Video görevi oluşturulmadan önce işlem kesildi",
     "The video task could not be found": "Video görevi bulunamadı",

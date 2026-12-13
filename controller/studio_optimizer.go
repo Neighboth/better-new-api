@@ -39,8 +39,6 @@ import (
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
-
-	types "github.com/QuantumNous/new-api/relaykit/types"
 )
 
 // Studio optimization pipeline for the Studio's single-shot generations.
@@ -258,7 +256,6 @@ func internalChatCompletion(parent *gin.Context, userID int, group string, model
 // callers can parse their own response shape.
 func runInternalChatCompletion(parent *gin.Context, userID int, group string, body []byte, timeout time.Duration) ([]byte, int, error) {
 	recorder := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(recorder)
 	detached := context.WithoutCancel(parent.Request.Context())
 	if parent.GetBool("internal_relay_cancel_with_parent") {
 		detached = parent.Request.Context()
@@ -273,19 +270,10 @@ func runInternalChatCompletion(parent *gin.Context, userID int, group string, bo
 	req.ContentLength = int64(len(body))
 	req.Header = parent.Request.Header.Clone()
 	req.Header.Set("Content-Type", "application/json")
-	c.Request = req
-	c.Set("id", userID)
-	c.Set("group", group)
-	common.SetContextKey(c, constant.ContextKeyFreeInternalRequest, true)
-
-	// Mirror the playground relay wiring for channel selection & fallback,
-	// while ContextKeyFreeInternalRequest keeps internal platform calls
-	// completely free of user balance charges and rate-limit consumption.
 	userCache, err := model.GetUserCache(userID)
 	if err != nil {
 		return nil, 0, err
 	}
-	userCache.WriteContext(c)
 	targetGroup := strings.TrimSpace(group)
 	if targetGroup == "" {
 		targetGroup = userCache.Group
@@ -299,9 +287,18 @@ func runInternalChatCompletion(parent *gin.Context, userID int, group string, bo
 		Group:           targetGroup,
 		CrossGroupRetry: false,
 	}
-	_ = middleware.SetupContextForToken(c, tempToken)
-
-	playgroundRelay(c, types.RelayFormatOpenAI)
+	// Use the real middleware chain: Relay's first attempt expects a channel
+	// already selected by Distribute, not an empty context or the parent's media
+	// channel. Internal calls remain free and use the requesting user's group.
+	engine := gin.New()
+	engine.POST(studioChatCompletionPath, middleware.BodyStorageCleanup(), func(c *gin.Context) {
+		c.Set("id", userID)
+		c.Set("group", targetGroup)
+		common.SetContextKey(c, constant.ContextKeyFreeInternalRequest, true)
+		userCache.WriteContext(c)
+		_ = middleware.SetupContextForToken(c, tempToken)
+	}, middleware.Distribute(), Playground)
+	engine.ServeHTTP(recorder, req)
 	return recorder.Body.Bytes(), recorder.Code, nil
 }
 
