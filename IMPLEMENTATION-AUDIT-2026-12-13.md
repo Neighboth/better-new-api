@@ -59,7 +59,7 @@
 | R33 | VERIFIED_LOCAL | Altı relay fallback alanında aramalı site modeli seçimi; görünen ad/ID, sıralama ve katalogdan kaldırılmış ID'ler korunuyor. |
 | R34 | VERIFIED_LOCAL | Custom nav sidebar ve ayar önizlemesi aynı lazy icon wrapper'ını kullanır; paket yüklenene/isim geçersiz olana kadar Link2 fallback'i ilk boyamada görünür. |
 | R35 | VERIFIED_LOCAL | Destek/admin ve reklam seçicileri, dokunarak closed PUT ve ayrı SQLite okuması, portal/z-index/odak ve kart tıklaması Dilim 27. Fiziksel telefon denenmedi. |
-| R36 | OPEN | Destek oluşturma için SADECE misafir günlük limit, hesap günlük limit ve ortak bekleme; ayrı genel create throttle/aktif ticket limiti olmasın. |
+| R36 | VERIFIED_LOCAL | Yalnız misafir IP/gün, hesap/gün ve ortak IP beklemesi; genel throttle ve aktif kayıt sınırı yok. Tek süreçte doğrulandı. |
 | R37 | OPEN | Moderasyon beklerken gerçek stream aksın; olumsuz sonuçta upstream iptal ve yeni byte engeli; nonstream gate korunsun; gönderilmiş byte geri alınamaz. |
 | R38 | OPEN | Grup başına model-selector/regex ile çoklu request kotası (farklı zaman pencereleri); ücretsiz örneği herhangi model kuralı olarak ayarlanabilsin; doğru Retry-After/açıklama. |
 | R39 | OPEN | Aynı kuralda isteğe bağlı input/output/toplam token kotaları ve VEYA eşikleri; doğru reserve/settle/refund/concurrency; model detayında providers altında efektif kotalar. |
@@ -698,6 +698,14 @@
   öncesinde de geçti. Filtre ile satırdaki durum güncellemesi ayrı ayrı sınandı.
 - `bun run test select-mobile.test.tsx admin-tickets/__tests__/selectors.test.tsx ads-selectors.test.tsx settings-user-select.test.tsx create-ticket-dialog.test.tsx --maxWorkers=2 --testTimeout=20000` doğrudan koşum 5 dosya/9 PASS. `bun run typecheck`, üç dosyada oxlint --no-ignore ve oxfmt --check PASS. jsdom'da portal, z-50 sınıfı, Esc, odak ve tek PUT; gerçek ekran katman sırası ölçülmedi.
 - `go test ./controller -run '^TestAdminUpdateTicketPersistsClosedSelection$' -count=2 -timeout=45s` PASS: aynı PUT içeriği Gin handler üzerinden SQLite'a yazıldı ve yeniden okundu.
+
+### Dilim 28 — R36 destek oluşturma
+
+- R35 `3c9830eef5d56105aea27918a2964c5cd30dcfbd` uzak main ile eşit. Router'da
+  iki create yolu CAPTCHA'yı koruyor. GlobalAPIRateLimit bu POST'ları ayırıyor;
+  controller UTC gününü ve iki tür için ortak IP beklemesini denetliyor.
+- `go test ./controller -run 'Test(GuestTicket|TicketCreateCooldown|AuthenticatedTicket)' -count=2 -cpu=1 -timeout=30s` önce panic: kapalı asistanın goroutine'i fixture kapandıktan sonra ayarı okuyup DB'ye gitti. Dört çağrı noktasında karar artık çağrı anında; açık iş ayarın kopyasını kullanıyor.
+- `go test ./controller ./service ./middleware -run 'Test(GuestTicket|TicketCreateCooldown|AuthenticatedTicket|GlobalAPIRateLimiterDefersTicket|LiveSupport|AdminUpdateTicket)' -count=2 -cpu=1 -timeout=60s` üç paket PASS; `bun run test ticket-settings-section.test.tsx --maxWorkers=1` 1 PASS. SQLite/miniredis. Önceki karma koşumda geçici loopback port hatası ve R38'de ayrı sabit kullanıcı fixture sorunu görüldü. Çoklu süreç atomikliği kanıtlanmadı.
 
 ## Devam kaydı
 

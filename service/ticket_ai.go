@@ -180,12 +180,17 @@ func stripThinkTags(content string) string {
 	return strings.TrimSpace(thinkTagRe.ReplaceAllString(content, ""))
 }
 
-func InvokeAiAssistant(ticketId int) {
-	setting := operation_setting.GetTicketSetting()
+// StartTicketAssistant makes the decision at message acceptance, before a later
+// settings change could enable the assistant for a previously disabled ticket.
+func StartTicketAssistant(ticketId int) {
+	setting := *operation_setting.GetTicketSetting()
 	if !setting.AiAssistantEnabled || setting.AiAssistantModel == "" {
 		return
 	}
+	go invokeTicketAssistant(ticketId, setting)
+}
 
+func invokeTicketAssistant(ticketId int, setting operation_setting.TicketSetting) {
 	GlobalTicketHub.SetTicketTyping(ticketId, true)
 	defer GlobalTicketHub.SetTicketTyping(ticketId, false)
 

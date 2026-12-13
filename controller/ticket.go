@@ -381,7 +381,7 @@ func CreateTicket(c *gin.Context) {
 	if ticket.IsLiveSupport && !req.DeferAI {
 		// AI assists first unless human mode was connected
 		if !ticket.HumanConnected {
-			go service.InvokeAiAssistant(ticket.Id)
+			service.StartTicketAssistant(ticket.Id)
 		}
 	}
 
@@ -557,7 +557,7 @@ func AddTicketMessage(c *gin.Context) {
 		if ticket.IsLiveSupport {
 			// AI assists first unless human mode was connected
 			if !ticket.HumanConnected {
-				go service.InvokeAiAssistant(ticketId)
+				service.StartTicketAssistant(ticketId)
 			}
 		}
 	}
@@ -954,7 +954,7 @@ func CreateGuestTicket(c *gin.Context) {
 	service.GlobalTicketHub.BroadcastToAdmins("new_ticket", ticket)
 	service.NotifyAdminNewTicketEmail(ticket, req.Content)
 	if !ticket.HumanConnected {
-		go service.InvokeAiAssistant(ticket.Id)
+		service.StartTicketAssistant(ticket.Id)
 	}
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
@@ -1030,7 +1030,7 @@ func AddGuestTicketMessage(c *gin.Context) {
 	captureTicketClientTimezone(c, msg.TicketId)
 	service.GlobalTicketHub.BroadcastToTicket(msg.TicketId, "new_message", msg)
 	if ticket, tErr := model.GetTicketById(msg.TicketId); tErr == nil && ticket != nil && !ticket.HumanConnected {
-		go service.InvokeAiAssistant(ticket.Id)
+		service.StartTicketAssistant(ticket.Id)
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": msg})
 }
