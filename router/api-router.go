@@ -55,8 +55,8 @@ func SetApiRouter(router *gin.Engine) {
 			perfMetricsRoute.DELETE("", middleware.RootAuth(), controller.ResetPerfMetrics)
 		}
 		apiRouter.GET("/rankings", middleware.HeaderNavModuleAuth("rankings"), controller.GetRankings)
-		apiRouter.GET("/verification", middleware.EmailVerificationRateLimit(), middleware.TurnstileCheck(), controller.SendEmailVerification)
-		apiRouter.GET("/reset_password", middleware.CriticalRateLimit(), middleware.TurnstileCheck(), controller.SendPasswordResetEmail)
+		apiRouter.GET("/verification", middleware.PublicAuthRateLimit("mail"), middleware.EmailVerificationRateLimit(), middleware.TurnstileCheck(), middleware.PublicMailRecipientRateLimit(), controller.SendEmailVerification)
+		apiRouter.GET("/reset_password", middleware.PublicAuthRateLimit("mail"), middleware.CriticalRateLimit(), middleware.TurnstileCheck(), middleware.PublicMailRecipientRateLimit(), controller.SendPasswordResetEmail)
 		apiRouter.GET("/captcha/image", middleware.CriticalRateLimit(), middleware.DisableCache(), middleware.TryUserAuth(), controller.GetImageCaptcha)
 		apiRouter.GET("/captcha/altcha", middleware.CriticalRateLimit(), middleware.DisableCache(), controller.GetAltchaChallenge)
 		apiRouter.GET("/legal", controller.GetLegalContent)
@@ -134,7 +134,7 @@ func SetApiRouter(router *gin.Engine) {
 		{
 			userRoute.POST("/auth/refresh", middleware.SessionCookieOriginGuard(), middleware.CriticalRateLimit(), middleware.DisableCache(), controller.RefreshAuth)
 			userRoute.POST("/auth/logout", middleware.SessionCookieOriginGuard(), middleware.CriticalRateLimit(), middleware.DisableCache(), controller.AuthLogout)
-			userRoute.POST("/register", middleware.CriticalRateLimit(), anonymousRequestBodyLimit, middleware.TurnstileCheck(), controller.Register)
+			userRoute.POST("/register", middleware.PublicAuthRateLimit("register"), middleware.CriticalRateLimit(), anonymousRequestBodyLimit, middleware.TurnstileCheck(), controller.Register)
 			userRoute.POST("/login", middleware.CriticalRateLimit(), middleware.DisableCache(), anonymousRequestBodyLimit, middleware.TurnstileCheck(), controller.Login)
 			userRoute.POST("/login/2fa", middleware.CriticalRateLimit(), middleware.DisableCache(), anonymousRequestBodyLimit, controller.Verify2FALogin)
 			userRoute.POST("/passkey/login/begin", middleware.CriticalRateLimit(), middleware.DisableCache(), anonymousRequestBodyLimit, controller.PasskeyLoginBegin)

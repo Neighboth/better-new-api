@@ -141,7 +141,9 @@ api.interceptors.response.use(
 
         if (outcome.kind === 'anonymous' || outcome.kind === 'out_of_sync') {
           const hadSession = Boolean(useAuthStore.getState().auth.user)
-          if (!skipErrorHandler && hadSession) toast.error(t('Session expired!'))
+          if (!skipErrorHandler && hadSession) {
+            toast.error(t('Session expired!'))
+          }
           if (hadSession) redirectToSignIn()
         }
       } else if (config?.authRetry) {
@@ -183,10 +185,15 @@ api.interceptors.response.use(
           const parts: string[] = []
           if (hours > 0) parts.push(`${hours} ${t('hours')}`)
           if (minutes > 0) parts.push(`${minutes} ${t('minutes')}`)
-          if (secs > 0 || parts.length === 0) parts.push(`${secs} ${t('seconds')}`)
-          message = t('Rate limit exceeded. Please try again in {{duration}}.', {
-            duration: parts.join(' '),
-          })
+          if (secs > 0 || parts.length === 0) {
+            parts.push(`${secs} ${t('seconds')}`)
+          }
+          message = t(
+            'Rate limit exceeded. Please try again in {{duration}}.',
+            {
+              duration: parts.join(' '),
+            }
+          )
         } else {
           message =
             getLocalizedServerErrorMessage(error, t) ||
@@ -214,7 +221,17 @@ api.interceptors.response.use(
       if (isMaintenance && !isAuthPage && typeof window !== 'undefined') {
         window.location.replace('/')
       }
-      // Never trigger generic toast notifications for 503 maintenance mode
+      if (
+        !isMaintenance &&
+        !skipErrorHandler &&
+        error?.response?.data?.code === 'PUBLIC_AUTH_UNAVAILABLE'
+      ) {
+        toastErrorOnce(
+          getLocalizedServerErrorMessage(error, t) ||
+            t('Service temporarily unavailable. Please try again later.')
+        )
+      }
+      // Maintenance navigation still avoids generic failure toasts.
     } else if (!skipErrorHandler) {
       const localized = getLocalizedServerErrorMessage(error, t)
       const message =

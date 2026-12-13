@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -105,7 +106,7 @@ func verifyCaptchaToken(verifyURL string, secret string, response string, remote
 		return false, errors.New("captcha verification service returned an unsuccessful status")
 	}
 	var res captchaVerifyResponse
-	if err := common.DecodeJson(rawRes.Body, &res); err != nil {
+	if err := common.DecodeJson(io.LimitReader(rawRes.Body, 16<<10), &res); err != nil {
 		return false, err
 	}
 	return res.Success, nil
@@ -150,7 +151,10 @@ func verifyMTCaptcha(privateKey, token, remoteIP string) (bool, error) {
 	defer resp.Body.Close()
 
 	var parsed mtCaptchaVerifyResponse
-	if err := common.DecodeJson(resp.Body, &parsed); err != nil {
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		return false, errors.New("captcha verification service returned an unsuccessful status")
+	}
+	if err := common.DecodeJson(io.LimitReader(resp.Body, 16<<10), &parsed); err != nil {
 		return false, err
 	}
 	if parsed.Success || strings.EqualFold(parsed.Status, "OK") {
@@ -217,6 +221,10 @@ func TurnstileCheck() gin.HandlerFunc {
 
 		if len(token) > captchaTokenMaxLength {
 			abortWithCaptchaError(c, i18n.T(c, i18n.MsgCaptchaVerifyFailed))
+			return
+		}
+		if !common.IsCaptchaProviderConfigured(provider) {
+			abortWithCaptchaError(c, i18n.T(c, i18n.MsgCaptchaProviderMismatch))
 			return
 		}
 

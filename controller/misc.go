@@ -1,7 +1,6 @@
 package controller
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -471,7 +470,10 @@ func SendEmailVerification(c *gin.Context) {
 		return
 	}
 	code := common.GenerateVerificationCode(6)
-	common.RegisterVerificationCodeWithKey(email, code, common.EmailVerificationPurpose)
+	if err := common.RegisterVerificationCodeWithKey(email, code, common.EmailVerificationPurpose); err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"success": false, "code": "PUBLIC_AUTH_UNAVAILABLE", "message": i18n.T(c, i18n.MsgRetryLater)})
+		return
+	}
 	lang := resolveEmailLanguage(c)
 	verifyLink := fmt.Sprintf("%s/verify-code?code=%s", strings.TrimRight(system_setting.ServerAddress, "/"), code)
 	subject, content := service.RenderEmail("verification", lang, map[string]string{
@@ -516,7 +518,10 @@ func SendPasswordResetEmail(c *gin.Context) {
 	}
 	if _, err := model.GetUniqueUserByEmail(email); err == nil {
 		code := common.GenerateVerificationCode(0)
-		common.RegisterVerificationCodeWithKey(email, code, common.PasswordResetPurpose)
+		if err := common.RegisterVerificationCodeWithKey(email, code, common.PasswordResetPurpose); err != nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"success": false, "code": "PUBLIC_AUTH_UNAVAILABLE", "message": i18n.T(c, i18n.MsgRetryLater)})
+			return
+		}
 		link := fmt.Sprintf("%s/user/reset?email=%s&token=%s", system_setting.ServerAddress, email, code)
 		lang := resolveEmailLanguage(c)
 		subject, content := service.RenderEmail("password_reset", lang, map[string]string{
@@ -572,7 +577,7 @@ type PasswordResetRequest struct {
 
 func ResetPassword(c *gin.Context) {
 	var req PasswordResetRequest
-	err := json.NewDecoder(c.Request.Body).Decode(&req)
+	err := common.DecodeJson(c.Request.Body, &req)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -596,7 +601,6 @@ func ResetPassword(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	common.DeleteKey(req.Email, common.PasswordResetPurpose)
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"message": "",

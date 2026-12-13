@@ -24,8 +24,8 @@
 
 | ID | Durum | Tam kabul ölçütü / kullanıcı beklentisi |
 | --- | --- | --- |
-| R01 | OPEN | Turnstile açıkken bot kayıt/mail spam'ini gerçek send/register yollarında engelle; sunucu doğrulama, replay, global/IP/alıcı bütçeleri, eşzamanlılık ve fail-closed davranışı test et. |
-| R02 | OPEN | Gmail adresinin varlığını mail göndermeden kontrol etme isteğinin teknik olarak desteklenip desteklenmediğini resmi kaynaklarla araştır; sahte SMTP/hesap enumerasyonu yazma; sınırı açıkça raporla. |
+| R01 | VERIFIED_LOCAL | Gerçek send/reset/register yollarında daima açık atomik global/IP ve ortak alıcı bütçeleri, bounded concurrency, CAPTCHA config/store fail-closed, replay ve tek kullanımlık mail kodu doğrulandı. Canlı Cloudflare/proxy/Redis deployment ve production yük kanıtı yok; botları tamamen durdurma garantisi değil. |
+| R02 | NOT_SUPPORTED | Keyfi Gmail adresinin varlığını mail göndermeden kesin doğrulayan destekli public API bulunmuyor. Yetkili kullanıcı Google ID token doğrulaması alternatif; SMTP/login/recovery enumerasyonu uygulanmayacak. Resmi kaynaklar Dilim 5'te. |
 | R03 | VERIFIED_LOCAL | Canlı desteğin HER durumunda yalnız çıplak CAPTCHA: ek border/panel/başlık ve 'Please complete the verification below to continue.' yazısı olmayacak; doğrulama zorunluluğu korunacak. |
 | R04 | VERIFIED_LOCAL | Ekran görüntüsündeki düşünce → araç → düşünce, arada görünür yanıt metni yoksa TEK açılır düşünce bloğu; araç kartları gerçek yerinde içeride; canlı ve kayıt yeniden açma aynı. |
 | R05 | BLOCKED | Filigran upload `permission denied`: yerel preflight ve yol sızdırmayan hata düzeltildi; gerçek production mount/UID/ACL kanıtı ve host onarımı bekleniyor. 0777/host-root workaround yok. |
@@ -207,11 +207,72 @@
   VERIFIED_LOCAL. MySQL/PostgreSQL, eşzamanlı çok instance save, FFmpeg/Linux
   runtime ve terk edilmiş hiç commit edilmemiş draft GC doğrulanmadı.
 
+### Dilim 5 — R01/R02 inceleme
+
+- Dilim 4 `ddce4d2` ile commit/push edildi; local HEAD ve uzak `main`
+  `ddce4d20d837cffbe657e9865cdc8919c64f6fe1` eşitliği doğrulandı.
+- Gerçek `/api/verification` ve `/api/user/register` CAPTCHA middleware kullanır;
+  ancak legacy açık toggle + eksik site key CAPTCHA'yı off'a düşürebiliyor.
+- Mail limiti yalnız IP bazlı; Redis hatasında per-process hafızaya düşüyor.
+  Global/alıcı bütçesi veya eşzamanlı SMTP sınırı yok. Registration günlük IP
+  kontrolü asenkron IP loglarını sayar ve DB hatasını 0 sayar; atomik limit değil.
+  SMTP dial/read için açık deadline yok; verification code tüketilmiyor.
+- R02 resmi kaynak araştırması (2026-12-13):
+  - https://developers.google.com/gmail/api/reference/rest/v1/users/getProfile
+    yalnız mevcut kullanıcının Gmail profili + OAuth scope ister; keyfi kutu
+    sorgulama API'si değildir.
+  - https://developers.google.com/identity/gsi/web/guides/verify-google-id-token
+    imza/aud/iss/exp doğrulanan, kullanıcının giriş yaptığı Google ID token'ı ile
+    Gmail sahipliğini kanıtlamak mümkündür. Bu keyfi adresin sessiz varlık sorgusu
+    değildir; yeni OAuth entegrasyonu bu araştırma diliminde eklenmedi.
+  - DNS/MX yalnız domain mail routing bilgisidir, kutu/sahiplik kanıtı değildir.
+    SMTP RCPT/login/password-reset enumerasyonu ve üçüncü taraf “kesin var”
+    iddiaları güvenilir ürün kontratı olarak kullanılmadı.
+- Cloudflare resmi Siteverify dokümanı 300 saniye/2048 karakter ve replay
+  kontrolünün eventual consistency sınırını açıklar; yerel/Redis tek-kullanım
+  bariyeri gereklidir:
+  https://developers.cloudflare.com/turnstile/get-started/server-side-validation/
+- Önce yeni regresyonlarda eksik CAPTCHA config'inin handler'a ulaşması,
+  aşırı Siteverify yanıtının kabul edilmesi, tekrar kullanılan mail kodu ve sınırsız
+  SMTP greeting/TLS beklemesi FAIL ile yeniden üretildi. IPv6 /64 adres değişimi
+  yeni IP bütçesi alabiliyordu; ayrı regresyon FAIL oldu ve normalize edildi.
+- Global mail/register, günlük IP, mail/reset ortak alıcı cooldown/günlük bütçe
+  eklendi. Redis Lua atomik; Redis açıkken hata hafızaya düşmez ve 503 döner.
+  Redis kapalıysa 20.000 kayıt sınırında fail-closed per-process map kullanılır.
+  Sekiz yerel slot ve sekiz Redis inflight lease bekleme kuyruğu oluşturmadan sınırlar.
+  Günlük IP sınırı artık asenkron registration log'una bağımlı değildir.
+- CAPTCHA legacy toggle + eksik site key artık off değildir; eksik provider config
+  network öncesi reddedilir. Siteverify JSON okuması 16 KiB ile sınırlıdır.
+  SMTP dial/greeting/TLS/auth ve mesaj başına 30 saniye, QUIT iki saniye deadline'ı
+  ile abandon edilen soketler kapanır. Mail otomatik retry eklenmedi.
+- Mail kodları SHA-256 digest, on dakika TTL, beş yanlış tahmin ve atomik tek
+  kullanımla saklanır. Store hatasında send handler 503 döner; tüketim sonrası DB
+  hatası kodu yeniden kullanılabilir yapmaz. Detaylar `docs/public-auth-abuse-controls.md`.
+- Frontend PUBLIC_AUTH_UNAVAILABLE/LIMIT mesajları mevcut sekiz locale üzerinden
+  çevrilir; 429 kalan Retry-After süresini gösterir. Auth dışı maintenance 503
+  yönlendirme/toast davranışı korunur.
+- Güncel doğrulama (2026-12-13; Windows / Go 1.27.0 / SQLite + miniredis):
+  - `go test ./common ./middleware ./router -count=1`: PASS.
+  - `go test ./controller -run 'TestRegistrationConsumes|TestUnauthenticatedEmailBind|TestAuth|TestWatermark|TestUpdateOption|TestStudio|TestGetStudioItems' -count=1 -timeout=90s`: PASS.
+  - `bun run test src/lib/__tests__/public-auth-errors.test.ts src/lib/__tests__/public-auth-http.test.ts src/lib/server-error-message.test.ts --maxWorkers=1`: 3 dosya / 7 test PASS.
+  - `bun run typecheck`, değişen dört TS dosyasında oxlint: PASS / sıfır error.
+  - `bun run build`: PASS (64.15 MB bütün lazy chunk'lar).
+  - `go build ./...`: önce eşzamanlı web build'in dist temizliği sırasında embed
+    index bulunamadığından FAIL; web build bittikten sonra aynı komut PASS.
+  - Tam `go test ./controller -count=1 -timeout=90s`: mevcut
+    `TestManual300DetailedScenarios` websocket beklemesinde timeout; tüm controller
+    paketinin geçtiği iddia edilmez. Bu dilimde o bağımsız fixture değiştirilmedi.
+- R01 yalnız yerel route/controller + sentetik loopback SMTP sınırında doğrulandı.
+  Cloudflare gerçek credentials/hostname, proxy güven zinciri, Redis eviction/failover,
+  çok instance production yükü ayrıca ölçülmelidir. Lease 120 saniyedir; sonsuz DB
+  beklemesini onarmaz. Hafıza store çok instance ortak kotası değildir.
+
 ## Devam kaydı
 
-- R05/R06 yerel test/build tamamlandı. Bu dilimi commit/push edip uzak ref'i
-  doğrula; ardından R01/R02 gerçek kayıt/mail güvenlik yolları ve resmi araştırma.
-- R01/R02 araştırması yalnız başladı; güvenlik tamamlanmış sayılmadı.
+- R05/R06 commit/push/ref doğrulandı. R01 yerel test/build doğrulaması tamamlandı;
+  R02 araştırma sonucu NOT_SUPPORTED. Dilim 5 commit/push/ref kaydı sıradaki dilime yazılacak.
+- Sıradaki işler: R08–R11 Studio model koşulları/UI/backend/optimizer birlikte
+  denetlenecek; R01 production güvenlik garantisi olarak raporlanmayacak.
 - R07 kalan: görünür tarayıcı fullscreen/resizing ve ham video bağlamları.
 - Eski 30 maddelik listedeki 12/27/30 engelleri yeni kimliklerle R16/R44/R48:
   Linux izolasyonu veya sanitize production request/stack kanıtı olmadan kapatma.

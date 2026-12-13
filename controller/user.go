@@ -1792,10 +1792,6 @@ func EmailBind(c *gin.Context) {
 	email := req.Email
 	email = model.NormalizeEmail(email)
 	code := req.Code
-	if !common.VerifyCodeWithKey(email, code, common.EmailVerificationPurpose) {
-		common.ApiErrorI18n(c, i18n.MsgUserVerificationCodeError)
-		return
-	}
 	user := model.User{
 		Id: c.GetInt("id"),
 	}
@@ -1806,6 +1802,10 @@ func EmailBind(c *gin.Context) {
 	err := user.FillUserById()
 	if err != nil {
 		common.ApiError(c, err)
+		return
+	}
+	if !common.VerifyCodeWithKey(email, code, common.EmailVerificationPurpose) {
+		common.ApiErrorI18n(c, i18n.MsgUserVerificationCodeError)
 		return
 	}
 	if err := model.BindEmailToUser(&user, email); err != nil {

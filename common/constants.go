@@ -131,9 +131,11 @@ var RecaptchaSiteKey = ""
 var RecaptchaSecretKey = ""
 var HCaptchaSiteKey = ""
 var HCaptchaSecretKey = ""
+
 // ALTCHA is self-hosted: the installation signs the proof-of-work challenge
 // with its own HMAC key, so no third party account is needed.
 var AltchaHMACKey = ""
+
 // MTCaptcha keeps the private key on the server and the site key in the page.
 var MTCaptchaSiteKey = ""
 var MTCaptchaPrivateKey = ""
@@ -170,7 +172,7 @@ func GetEffectiveCaptchaType() string {
 	case CaptchaTypeOff:
 		return CaptchaTypeOff
 	}
-	if TurnstileCheckEnabled && TurnstileSiteKey != "" {
+	if TurnstileCheckEnabled {
 		return CaptchaTypeTurnstile
 	}
 	return CaptchaTypeOff

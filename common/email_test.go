@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/pem"
 	"fmt"
+	"io"
 	"math/big"
 	"net"
 	"net/smtp"
@@ -18,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -316,6 +318,47 @@ func TestSendEmailUsesExplicitStartTLSWithInsecureCertificate(t *testing.T) {
 		require.Contains(t, mailTextBody(t, message), "<p>123456</p>")
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for SMTP DATA")
+	}
+}
+
+func TestSMTPStalledGreetingAndTLSHandshakeReturnTimeoutAndCloseConnection(t *testing.T) {
+	for _, implicitTLS := range []bool{false, true} {
+		t.Run(fmt.Sprintf("implicit_tls_%t", implicitTLS), func(t *testing.T) {
+			withSMTPSettings(t)
+			oldTimeout := smtpOperationTimeout
+			smtpOperationTimeout = 5 * time.Millisecond
+			t.Cleanup(func() { smtpOperationTimeout = oldTimeout })
+			listener, err := net.Listen("tcp", "127.0.0.1:0")
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = listener.Close() })
+			closed := make(chan error, 1)
+			go func() {
+				conn, err := listener.Accept()
+				if err != nil {
+					closed <- err
+					return
+				}
+				defer conn.Close()
+				// A safety deadline bounds the fixture even when production lacks one.
+				_ = conn.SetDeadline(time.Now().Add(time.Second))
+				_, err = io.Copy(io.Discard, conn)
+				closed <- err
+			}()
+			SMTPServer, SMTPPort, SMTPSSLEnabled, SMTPStartTLSEnabled = "127.0.0.1", 0, implicitTLS, false
+			client, err := newSMTPClient(listener.Addr().String())
+			if client != nil {
+				_ = client.Close()
+			}
+			var timeout net.Error
+			require.ErrorAs(t, err, &timeout)
+			assert.True(t, timeout.Timeout())
+			select {
+			case err := <-closed:
+				require.NoError(t, err, "client must close the abandoned socket")
+			case <-time.After(2 * time.Second):
+				t.Fatal("SMTP fixture did not terminate")
+			}
+		})
 	}
 }
 

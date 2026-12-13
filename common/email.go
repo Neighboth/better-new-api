@@ -3,11 +3,14 @@ package common
 import (
 	"crypto/tls"
 	"fmt"
+	"net"
 	"net/smtp"
 	"slices"
 	"strings"
 	"time"
 )
+
+var smtpOperationTimeout = 30 * time.Second
 
 func generateMessageID() (string, error) {
 	split := strings.Split(SMTPFrom, "@")
@@ -41,37 +44,42 @@ func smtpTLSConfig() *tls.Config {
 }
 
 func newSMTPClient(addr string) (*smtp.Client, error) {
-	if SMTPSSLEnabled || (SMTPPort == 465 && !SMTPStartTLSEnabled) {
-		conn, err := tls.Dial("tcp", addr, smtpTLSConfig())
-		if err != nil {
-			return nil, err
-		}
-		client, err := smtp.NewClient(conn, SMTPServer)
-		if err != nil {
-			_ = conn.Close()
-			return nil, err
-		}
-		return client, nil
-	}
+	client, _, err := openSMTPConnection(addr)
+	return client, err
+}
 
-	client, err := smtp.Dial(addr)
+func openSMTPConnection(addr string) (*smtp.Client, net.Conn, error) {
+	conn, err := (&net.Dialer{Timeout: smtpOperationTimeout}).Dial("tcp", addr)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	if err := conn.SetDeadline(time.Now().Add(smtpOperationTimeout)); err != nil {
+		_ = conn.Close()
+		return nil, nil, err
+	}
+	implicitTLS := SMTPSSLEnabled || (SMTPPort == 465 && !SMTPStartTLSEnabled)
+	if implicitTLS {
+		conn = tls.Client(conn, smtpTLSConfig())
+	}
+	client, err := smtp.NewClient(conn, SMTPServer)
+	if err != nil {
+		_ = conn.Close()
+		return nil, nil, err
 	}
 
-	if SMTPStartTLSEnabled {
+	if SMTPStartTLSEnabled && !implicitTLS {
 		startTLSSupported, _ := client.Extension("STARTTLS")
 		if !startTLSSupported {
 			_ = client.Close()
-			return nil, fmt.Errorf("SMTP server does not support STARTTLS")
+			return nil, nil, fmt.Errorf("SMTP server does not support STARTTLS")
 		}
 		if err := client.StartTLS(smtpTLSConfig()); err != nil {
 			_ = client.Close()
-			return nil, err
+			return nil, nil, err
 		}
 	}
 
-	return client, nil
+	return client, conn, nil
 }
 
 // MailSender is a connection to the SMTP server of the installation.
@@ -81,6 +89,7 @@ func newSMTPClient(addr string) (*smtp.Client, error) {
 // a reason for the provider to slow the sender down.
 type MailSender struct {
 	client     *smtp.Client
+	conn       net.Conn
 	sent       int
 	maxPerConn int
 }
@@ -93,8 +102,8 @@ func NewMailSender() (*MailSender, error) {
 	if SMTPServer == "" && SMTPAccount == "" {
 		return nil, fmt.Errorf("SMTP 服务器未配置")
 	}
-	addr := fmt.Sprintf("%s:%d", SMTPServer, SMTPPort)
-	client, err := newSMTPClient(addr)
+	addr := net.JoinHostPort(SMTPServer, fmt.Sprint(SMTPPort))
+	client, conn, err := openSMTPConnection(addr)
 	if err != nil {
 		return nil, err
 	}
@@ -104,7 +113,7 @@ func NewMailSender() (*MailSender, error) {
 			return nil, err
 		}
 	}
-	return &MailSender{client: client, maxPerConn: 40}, nil
+	return &MailSender{client: client, conn: conn, maxPerConn: 40}, nil
 }
 
 // Send writes one message.
@@ -115,6 +124,11 @@ func (s *MailSender) Send(message MailMessage) error {
 	}
 	if s.client == nil {
 		return fmt.Errorf("the connection to the mail server is closed")
+	}
+	if s.conn != nil {
+		if err := s.conn.SetDeadline(time.Now().Add(smtpOperationTimeout)); err != nil {
+			return err
+		}
 	}
 	from := SMTPFrom
 	if from == "" {
@@ -152,6 +166,9 @@ func (s *MailSender) Exhausted() bool {
 func (s *MailSender) Close() {
 	if s.client == nil {
 		return
+	}
+	if s.conn != nil {
+		_ = s.conn.SetDeadline(time.Now().Add(2 * time.Second))
 	}
 	_ = s.client.Quit()
 	_ = s.client.Close()

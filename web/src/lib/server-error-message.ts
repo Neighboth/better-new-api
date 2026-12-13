@@ -21,6 +21,8 @@ const serverErrorMessageKeys = {
     'Too many active login sessions. On a device where you are already signed in, open Login sessions and use “Sign out other sessions” to revoke them. If you cannot access a signed-in device, reset your password to sign out all sessions.',
   AUTH_SESSION_ISSUANCE_LIMIT:
     'Too many login sessions were created recently. Please wait for the rolling window to pass, then try again.',
+  PUBLIC_AUTH_UNAVAILABLE:
+    'Service temporarily unavailable. Please try again later.',
   TELEGRAM_BIND_DISABLED: 'Telegram binding is disabled.',
   TELEGRAM_BIND_INVALID_REQUEST:
     'The Telegram authorization request is invalid or expired.',
@@ -33,7 +35,8 @@ const serverErrorMessageKeys = {
   TELEGRAM_BIND_USER_DISABLED: 'This user account is disabled.',
   TELEGRAM_BIND_INTERNAL_ERROR: 'Telegram binding failed. Please try again.',
   FT_DISABLED: 'Fine-tuning is disabled in System Settings',
-  FT_INSUFFICIENT_BALANCE: 'Insufficient balance for estimated fine-tuning cost',
+  FT_INSUFFICIENT_BALANCE:
+    'Insufficient balance for estimated fine-tuning cost',
   FT_JOB_NOT_FOUND: 'Fine-tuning job not found',
   FT_MODEL_NOT_READY:
     'Model is not ready for download yet; training must complete first',
@@ -41,7 +44,8 @@ const serverErrorMessageKeys = {
   FT_MODEL_MISSING: 'Model archive file not found on disk',
   FT_GGUF_UNSUPPORTED:
     'GGUF files are inference-only and cannot be fine-tuned. Please select a .safetensors, .pt, or .bin file.',
-  FT_SERVING_DISABLED: 'Fine-tuned model hosting is disabled in System Settings',
+  FT_SERVING_DISABLED:
+    'Fine-tuned model hosting is disabled in System Settings',
   FT_SERVING_INSUFFICIENT_BALANCE:
     'Insufficient balance to activate this model',
   FT_SERVING_NO_PROVIDER:
@@ -72,8 +76,7 @@ const serverErrorMessageKeys = {
     'Only image and video files are allowed in live support',
   LIVE_SUPPORT_CONTACT_REQUIRED:
     'Please enter your contact information and message',
-  INVALID_CONTACT_FORMAT:
-    'Please enter a valid email address or phone number',
+  INVALID_CONTACT_FORMAT: 'Please enter a valid email address or phone number',
   TICKET_ATTACHMENT_ACTIVE_CONTENT:
     'Active web or script content is not permitted in support attachments',
   EMAIL_VERIFICATION_DAILY_LIMIT:
@@ -87,7 +90,8 @@ const serverErrorMessageKeys = {
     'Rate limit exceeded: at most {{limit}} requests per {{minutes}} minutes.',
   MODEL_TOTAL_RATE_LIMIT_EXCEEDED:
     'Total request rate limit exceeded: at most {{limit}} requests (including failed requests) per {{minutes}} minutes.',
-  rate_limit_check_failed: 'Failed to verify request rate limit. Please try again later.',
+  rate_limit_check_failed:
+    'Failed to verify request rate limit. Please try again later.',
 } as const
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -108,17 +112,18 @@ export function getServerErrorMessageKey(value: unknown): string | null {
   const payload = serverErrorPayload(value)
   if (!payload) return null
 
-  const directCode =
-    typeof payload.code === 'string'
-      ? payload.code
-      : isRecord(payload.error) && typeof payload.error.code === 'string'
-        ? payload.error.code
-        : null
+  let directCode: string | null = null
+  if (typeof payload.code === 'string') {
+    directCode = payload.code
+  } else if (
+    isRecord(payload.error) &&
+    typeof payload.error.code === 'string'
+  ) {
+    directCode = payload.error.code
+  }
   if (directCode) {
     const found =
-      serverErrorMessageKeys[
-        directCode as keyof typeof serverErrorMessageKeys
-      ]
+      serverErrorMessageKeys[directCode as keyof typeof serverErrorMessageKeys]
     if (found) return found
   }
 
@@ -131,25 +136,33 @@ export function getLocalizedServerErrorMessage(
 ): string | null {
   const payload = serverErrorPayload(value)
   const status =
-    isRecord(value) && isRecord(value.response) && typeof value.response.status === 'number'
+    isRecord(value) &&
+    isRecord(value.response) &&
+    typeof value.response.status === 'number'
       ? value.response.status
       : undefined
 
   if (payload) {
     const errObj = isRecord(payload.error) ? payload.error : null
-    const code =
-      typeof payload.code === 'string'
-        ? payload.code
-        : errObj && typeof errObj.code === 'string'
-          ? errObj.code
-          : ''
+    let code = ''
+    if (typeof payload.code === 'string') {
+      code = payload.code
+    } else if (errObj && typeof errObj.code === 'string') {
+      code = errObj.code
+    }
+
+    if (code === 'PUBLIC_AUTH_LIMIT' && status !== 429) {
+      return translate(serverErrorMessageKeys.RATE_LIMIT_EXCEEDED)
+    }
 
     if (
       code === 'MODEL_RATE_LIMIT_EXCEEDED' ||
       code === 'MODEL_TOTAL_RATE_LIMIT_EXCEEDED'
     ) {
       const limit = Number(errObj?.limit ?? payload.limit ?? 0)
-      const minutes = Number(errObj?.window_minutes ?? payload.window_minutes ?? 0)
+      const minutes = Number(
+        errObj?.window_minutes ?? payload.window_minutes ?? 0
+      )
       if (limit > 0 && minutes > 0) {
         return translate(serverErrorMessageKeys[code], { limit, minutes })
       }
@@ -161,19 +174,24 @@ export function getLocalizedServerErrorMessage(
       return translate(key)
     }
 
-    const rawMsg =
-      typeof payload.message === 'string'
-        ? payload.message
-        : errObj && typeof errObj.message === 'string'
-          ? errObj.message
-          : ''
+    let rawMsg = ''
+    if (typeof payload.message === 'string') {
+      rawMsg = payload.message
+    } else if (errObj && typeof errObj.message === 'string') {
+      rawMsg = errObj.message
+    }
     if (rawMsg) {
-      const zhTotal = rawMsg.match(/(\d+)\s*分钟内最多请求\s*(\d+)\s*次.*包括失败/)
+      const zhTotal = rawMsg.match(
+        /(\d+)\s*分钟内最多请求\s*(\d+)\s*次.*包括失败/
+      )
       if (zhTotal) {
-        return translate(serverErrorMessageKeys.MODEL_TOTAL_RATE_LIMIT_EXCEEDED, {
-          minutes: Number(zhTotal[1]),
-          limit: Number(zhTotal[2]),
-        })
+        return translate(
+          serverErrorMessageKeys.MODEL_TOTAL_RATE_LIMIT_EXCEEDED,
+          {
+            minutes: Number(zhTotal[1]),
+            limit: Number(zhTotal[2]),
+          }
+        )
       }
       const zhSucc = rawMsg.match(/(\d+)\s*分钟内最多请求\s*(\d+)\s*次/)
       if (zhSucc) {
@@ -186,10 +204,13 @@ export function getLocalizedServerErrorMessage(
         /Total request rate limit exceeded: at most (\d+) requests .* per (\d+) minutes/i
       )
       if (enTotal) {
-        return translate(serverErrorMessageKeys.MODEL_TOTAL_RATE_LIMIT_EXCEEDED, {
-          limit: Number(enTotal[1]),
-          minutes: Number(enTotal[2]),
-        })
+        return translate(
+          serverErrorMessageKeys.MODEL_TOTAL_RATE_LIMIT_EXCEEDED,
+          {
+            limit: Number(enTotal[1]),
+            minutes: Number(enTotal[2]),
+          }
+        )
       }
       const enSucc = rawMsg.match(
         /Rate limit exceeded: at most (\d+) requests per (\d+) minutes/i
@@ -211,8 +232,8 @@ export function getLocalizedServerErrorMessage(
       isRecord(value) &&
       isRecord(value.response) &&
       isRecord(value.response.headers)
-        ? value.response.headers['retry-after'] ??
-          value.response.headers['Retry-After']
+        ? (value.response.headers['retry-after'] ??
+          value.response.headers['Retry-After'])
         : undefined
     const retryAfter = Number.parseInt(String(retryHeader ?? ''), 10)
     if (Number.isFinite(retryAfter) && retryAfter > 0) {
@@ -267,7 +288,9 @@ export function getLocalizedServerErrorMessage(
     return translate('Server error occurred. Please try again later.')
   }
   if (/Network Error|timeout of \d+ms exceeded/i.test(errMessage)) {
-    return translate('Network error. Please check your connection and try again.')
+    return translate(
+      'Network error. Please check your connection and try again.'
+    )
   }
 
   return null

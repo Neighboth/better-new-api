@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -115,4 +116,38 @@ func TestConsumeCaptchaTokenRejectsOversizedTokens(t *testing.T) {
 	accepted, err := consumeCaptchaToken(string(make([]byte, captchaTokenMaxLength+1)))
 	require.Error(t, err)
 	assert.False(t, accepted)
+}
+
+func TestTurnstileCheckRejectsIncompleteConfigurationBeforeNetwork(t *testing.T) {
+	require.NoError(t, i18n.Init())
+	oldType, oldSite, oldSecret, oldURL := common.CaptchaType, common.TurnstileSiteKey, common.TurnstileSecretKey, turnstileSiteVerifyURL
+	common.CaptchaType, common.TurnstileSiteKey, common.TurnstileSecretKey = common.CaptchaTypeTurnstile, "", "secret"
+	t.Cleanup(func() {
+		common.CaptchaType, common.TurnstileSiteKey, common.TurnstileSecretKey, turnstileSiteVerifyURL = oldType, oldSite, oldSecret, oldURL
+	})
+	useRateLimitMiniRedis(t)
+	var networkCalls, handlerCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		networkCalls.Add(1)
+		_, _ = fmt.Fprint(w, `{"success":true}`)
+	}))
+	t.Cleanup(server.Close)
+	turnstileSiteVerifyURL = server.URL
+	engine := gin.New()
+	engine.POST("/protected", TurnstileCheck(), func(c *gin.Context) { handlerCalls.Add(1); c.Status(http.StatusNoContent) })
+	response := httptest.NewRecorder()
+	engine.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/protected?turnstile=incomplete-config", nil))
+	assert.Contains(t, response.Body.String(), `"success":false`)
+	assert.Zero(t, networkCalls.Load())
+	assert.Zero(t, handlerCalls.Load())
+}
+
+func TestCaptchaSiteverifyRejectsOversizedJSONResponse(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprint(w, strings.Repeat(" ", 64<<10)+`{"success":true}`)
+	}))
+	t.Cleanup(server.Close)
+	verified, err := verifyCaptchaToken(server.URL, "secret", "token", "192.0.2.1")
+	require.Error(t, err)
+	assert.False(t, verified)
 }
