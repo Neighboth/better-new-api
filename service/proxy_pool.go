@@ -166,14 +166,22 @@ func RecordProxyRateLimitedWithChannel(proxyURL string, channelID int, duration 
 	if len(duration) > 0 && duration[0] > 0 {
 		cd = duration[0]
 	}
-	proxy429Cooldown.Store(trimmed, time.Now().Add(cd))
+	recordProxyDeadline(trimmed, channelID, time.Now().Add(cd))
+}
 
-	// Cooldowns never last longer than the relay state we hold; recording is
-	// best-effort and never blocks a request. The proxy row id is resolved
-	// from the cached pool data where available instead of querying the DB
-	// on every cooldown (the url column is not indexed).
-	message := fmt.Sprintf("Proxy placed on 429 cooldown for %s", cd)
-	model.RecordProxyPoolEvent(channelID, -1, 0, trimmed, "cooldown_429", message)
+func recordProxyDeadline(raw string, channelID int, deadline time.Time) {
+	if raw = strings.TrimSpace(raw); raw == "" {
+		return
+	}
+	until := extendCooldown(&proxy429Cooldown, raw, deadline)
+	message := "Proxy on 429 cooldown until " + until.UTC().Format(time.RFC3339)
+	model.RecordProxyPoolEvent(channelID, -1, 0, "", "cooldown_429", message)
+}
+
+func RecordProxyResponseLimit(raw string, channelID int, resp *http.Response) {
+	if resp != nil && resp.StatusCode == http.StatusTooManyRequests {
+		recordProxyDeadline(raw, channelID, FetchRetryDeadline(resp.Header.Get("Retry-After"), time.Now()))
+	}
 }
 
 // IsProxyRateLimited checks whether a proxy is currently within its 429 cooldown period.
@@ -194,20 +202,19 @@ func IsProxyRateLimited(proxyURL string) bool {
 		return true
 	}
 	// Lazily evict expired entries.
-	proxy429Cooldown.Delete(trimmed)
-	return false
+	return !proxy429Cooldown.CompareAndDelete(trimmed, val) && ProxyCooldownSeconds(trimmed) > 0
 }
 
-func proxy429CooldownRemaining(proxyURL string) int64 {
+func ProxyCooldownSeconds(proxyURL string) int64 {
 	trimmed := strings.TrimSpace(proxyURL)
 	if trimmed == "" {
 		return 0
 	}
 	if val, ok := proxy429Cooldown.Load(trimmed); ok {
 		if until, ok := val.(time.Time); ok {
-			seconds := time.Until(until).Seconds()
-			if seconds > 0 {
-				return int64(seconds)
+			now := time.Now()
+			if until.After(now) {
+				return webRateLimit(until, now).Seconds
 			}
 		}
 	}
@@ -219,7 +226,7 @@ func proxy429CooldownRemaining(proxyURL string) int64 {
 func ProxyCooldownSnapshot(urls []string) map[string]int64 {
 	out := map[string]int64{}
 	for _, url := range urls {
-		if seconds := proxy429CooldownRemaining(url); seconds > 0 {
+		if seconds := ProxyCooldownSeconds(url); seconds > 0 {
 			out[url] = seconds
 		}
 	}

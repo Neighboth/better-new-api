@@ -26,10 +26,10 @@ func TestRetryAfterCooldownParsesProtocolAndBounds(t *testing.T) {
 		{now.Add(5 * time.Minute).Format(http.TimeFormat), 5 * time.Minute},
 		{"", time.Minute}, {"invalid", time.Minute}, {"-1", time.Minute},
 		{"0", time.Second}, {now.Add(-time.Minute).Format(http.TimeFormat), time.Second},
-		{"999999999999999999999999999999", 24 * time.Hour},
-		{"8640000", 24 * time.Hour},
+		{"999999999999999999999999999999", 9223372036 * time.Second},
+		{"8640000", 100 * 24 * time.Hour},
 	} {
-		t.Run(tc.value, func(t *testing.T) { assert.Equal(t, tc.want, retryAfterCooldown(tc.value, now)) })
+		t.Run(tc.value, func(t *testing.T) { assert.Equal(t, tc.want, FetchRetryDeadline(tc.value, now).Sub(now)) })
 	}
 }
 
@@ -68,4 +68,23 @@ func TestAnonymousCooldownPreserves429AndBlocksNewExitSelection(t *testing.T) {
 	assert.Nil(t, AnonymousChannelCooldownResponse(next, channelID+1))
 	anonymousRateLimits.Store(channelID, time.Now().Add(-time.Second))
 	assert.Nil(t, AnonymousChannelCooldownResponse(next, channelID))
+}
+
+func TestAnonymousCooldownNeverShortensLongRetryAfter(t *testing.T) {
+	previous := model.DB
+	model.DB = nil
+	t.Cleanup(func() { model.DB = previous })
+	const id = 902411
+	const proxy = "https://gateway.example:8080"
+	t.Cleanup(func() { anonymousRateLimits.Delete(id); proxy429Cooldown.Delete(proxy) })
+	for _, value := range []string{"90001", "1"} {
+		ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+		RecordAnonymousChannelRateLimit(ctx, id, proxy, &http.Response{StatusCode: 429, Header: http.Header{"Retry-After": {value}}})
+		assert.Equal(t, "90001", ctx.Writer.Header().Get("Retry-After"))
+	}
+	assert.EqualValues(t, 90001, ProxyCooldownSnapshot([]string{proxy})[proxy])
+	resp := AnonymousChannelCooldownResponse(nil, id)
+	require.NotNil(t, resp)
+	defer resp.Body.Close()
+	assert.Equal(t, "90001", resp.Header.Get("Retry-After"))
 }

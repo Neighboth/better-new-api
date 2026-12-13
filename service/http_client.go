@@ -92,6 +92,17 @@ func newRelayHTTPTransport() *http.Transport {
 	transport.MaxIdleConnsPerHost = common.RelayMaxIdleConnsPerHost
 	transport.IdleConnTimeout = time.Duration(common.RelayIdleConnTimeout) * time.Second
 	transport.ForceAttemptHTTP2 = true
+	// The relay may use an explicit proxy or ProxyFromEnvironment.
+	previous := transport.OnProxyConnectResponse
+	transport.OnProxyConnectResponse = func(ctx context.Context, u *url.URL, req *http.Request, resp *http.Response) error {
+		if resp.StatusCode == http.StatusTooManyRequests {
+			return &proxyConnectLimit{retryAfter: resp.Header.Get("Retry-After")}
+		}
+		if previous != nil {
+			return previous(ctx, u, req, resp)
+		}
+		return nil
+	}
 	if common.TLSInsecureSkipVerify {
 		transport.TLSClientConfig = common.InsecureTLSConfig
 	}

@@ -538,8 +538,18 @@ func enforceChannelRequestInterval(channelId int, intervalSec int) {
 }
 
 func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http.Response, error) {
-	if info != nil && (info.ChannelType == rootconstant.ChannelTypeOpenCode || info.ChannelType == rootconstant.ChannelTypeKiloCodeAnon || info.ChannelType == rootconstant.ChannelTypeOHVCloudAnon) {
+	providerURL := req.URL
+	isAnonChannel := info.ChannelType == rootconstant.ChannelTypeOpenCode || info.ChannelType == rootconstant.ChannelTypeKiloCodeAnon || info.ChannelType == rootconstant.ChannelTypeOHVCloudAnon
+	if limit := service.ProviderCooldown(providerURL); limit != nil {
+		c.Set(ProviderRateLimited, true)
+		if isAnonChannel {
+			c.Set(service.AnonymousRateLimitContextKey, true)
+		}
+		return service.RateLimitResponse(c, limit.Seconds), nil
+	}
+	if isAnonChannel {
 		if resp := service.AnonymousChannelCooldownResponse(c, info.ChannelId); resp != nil {
+			c.Set(ProviderRateLimited, true)
 			return resp, nil
 		}
 	}
@@ -556,11 +566,9 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 		keyIndex = info.ChannelMultiKeyIndex
 	}
 	rawProxyURL = service.EffectiveRelayProxyURL(info.ChannelId, keyIndex, info.ApiKey, rawProxyURL)
-	isAnonChannel := info != nil && (info.ChannelType == rootconstant.ChannelTypeOpenCode || info.ChannelType == rootconstant.ChannelTypeKiloCodeAnon || info.ChannelType == rootconstant.ChannelTypeOHVCloudAnon)
 	isLocalhost := info != nil && (strings.Contains(info.ChannelBaseUrl, "localhost") || strings.Contains(info.ChannelBaseUrl, "127.0.0.1"))
 	usingUnifiedTunnel := false
 	var activeTunnelSel *service.UnifiedTunnelSelection
-	triedTunnelProxies := map[string]bool{}
 	releaseActiveTunnel := func() {
 		if activeTunnelSel != nil && activeTunnelSel.Release != nil {
 			activeTunnelSel.Release()
@@ -574,13 +582,16 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 			activeTunnelSel = sel
 			rawProxyURL = sel.ProxyURL
 			usingUnifiedTunnel = true
-			triedTunnelProxies[rawProxyURL] = true
 		}
 	}
 	if !usingUnifiedTunnel && isAnonChannel && !isLocalhost && common2.OptionMap["ProxyPoolEnabled"] == "true" {
 		rawProxyURL = service.GetNextProxyForAnonChannel(info.ChannelId, rawProxyURL)
 	}
 	cooldownProxyURL := rawProxyURL
+	if seconds := service.ProxyCooldownSeconds(rawProxyURL); seconds > 0 {
+		c.Set(ProviderRateLimited, true)
+		return service.RateLimitResponse(c, seconds), nil
+	}
 	if service.IsCloudflareWorkerProxy(rawProxyURL) {
 		if req != nil && req.URL != nil {
 			originalURL := req.URL.String()
@@ -589,10 +600,12 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 			if !strings.HasPrefix(workerURL, "http://") && !strings.HasPrefix(workerURL, "https://") {
 				workerURL = "https://" + workerURL
 			}
-			if wURL, err := url.Parse(workerURL); err == nil {
-				req.URL = wURL
-				req.Host = wURL.Host
+			wURL, err := url.Parse(workerURL)
+			if err != nil || wURL.Hostname() == "" {
+				return nil, errors.New("invalid worker proxy URL")
 			}
+			req.URL = wURL
+			req.Host = wURL.Host
 		}
 		rawProxyURL = ""
 	}
@@ -637,41 +650,22 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 		}
 	}
 
-	guarded := info.ChannelType == rootconstant.ChannelTypeAepi || DiscordRelay(c)
-	var resp *http.Response
-	if guarded {
-		resp, err = DoMediaRequest(c, &relayClient, req.WithContext(c.Request.Context()))
-	} else {
-		resp, err = relayClient.Do(req)
-	}
-	if !guarded && err != nil && usingUnifiedTunnel && req.GetBody != nil {
-		// Dead/broken tunnel transport failure: report for isolated single-port replacement & failover across up to 3 fresh tunnels!
-		for failoverAttempt := 0; failoverAttempt < 3 && err != nil; failoverAttempt++ {
-			if activeTunnelSel != nil && activeTunnelSel.Provider == "vpngate" {
-				service.ReportVPNGateTunnelFailure(rawProxyURL, err.Error())
-			}
-			releaseActiveTunnel()
-			nextSel, rotErr := service.RotateUnifiedAnonTunnel(info.ChannelId, triedTunnelProxies, rawProxyURL)
-			if rotErr != nil || nextSel == nil || nextSel.ProxyURL == "" {
-				break
-			}
-			activeTunnelSel = nextSel
-			rawProxyURL = nextSel.ProxyURL
-			cooldownProxyURL = rawProxyURL
-			triedTunnelProxies[rawProxyURL] = true
-			newBody, gErr := req.GetBody()
-			if gErr != nil {
-				break
-			}
-			req.Body = newBody
-			rClientBase, cErr := service.GetHttpClientWithProxySettings(rawProxyURL, info.ChannelSetting)
-			if cErr != nil {
-				continue
-			}
-			rc := *rClientBase
-			rc.CheckRedirect = keepUpstreamRedirectResponse
-			resp, err = rc.Do(req)
+	if info.ChannelType == rootconstant.ChannelTypeAepi || DiscordRelay(c) {
+		if relayClient.Timeout == 0 || relayClient.Timeout > 120*time.Second {
+			relayClient.Timeout = 120 * time.Second
 		}
+	}
+	resp, err := service.DoRelayRequest(&relayClient, req.WithContext(c.Request.Context()), providerURL)
+	var limited *service.WebRateLimitError
+	if errors.As(err, &limited) {
+		c.Set(ProviderRateLimited, true)
+		resp = service.RateLimitResponse(c, limited.Seconds)
+		if isAnonChannel {
+			service.RecordAnonymousChannelRateLimit(c, info.ChannelId, cooldownProxyURL, resp)
+		} else if cooldownProxyURL != "" {
+			service.RecordProxyResponseLimit(cooldownProxyURL, info.ChannelId, resp)
+		}
+		return resp, nil
 	}
 	if err != nil {
 		logger.LogError(c, "do request failed: "+err.Error())
@@ -688,8 +682,16 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 		return nil, errors.New("resp is nil")
 	}
 
-	if isAnonChannel && resp.StatusCode == http.StatusTooManyRequests {
-		service.RecordAnonymousChannelRateLimit(c, info.ChannelId, cooldownProxyURL, resp)
+	if resp.StatusCode == http.StatusTooManyRequests {
+		c.Set(ProviderRateLimited, true)
+		if isAnonChannel {
+			service.RecordAnonymousChannelRateLimit(c, info.ChannelId, cooldownProxyURL, resp)
+		} else {
+			service.RecordProxyResponseLimit(cooldownProxyURL, info.ChannelId, resp)
+		}
+		if limit := service.ProviderCooldown(providerURL); limit != nil {
+			c.Header("Retry-After", fmt.Sprint(limit.Seconds))
+		}
 	}
 	if common2.DebugEnabled {
 		policy := service.NormalizeHTTPTransportPolicy(info.ChannelSetting)
@@ -707,8 +709,9 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 		c.Set(common2.UpstreamRequestIdKey, upID)
 	}
 
-	_ = req.Body.Close()
-	_ = c.Request.Body.Close()
+	if c.Request.Body != nil {
+		_ = c.Request.Body.Close()
+	}
 	return resp, nil
 }
 

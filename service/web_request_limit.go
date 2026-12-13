@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,10 +23,13 @@ func FetchRetryDeadline(header string, now time.Time) time.Time {
 		}
 		return now.Add(time.Duration(max(seconds, 1)) * time.Second)
 	}
-	if parsed, err := http.ParseTime(value); err == nil && parsed.After(now) {
-		return parsed
+	if parsed, err := http.ParseTime(value); err == nil {
+		if parsed.After(now) {
+			return parsed
+		}
+		return now.Add(time.Second)
 	}
-	return now.Add(retryAfterCooldown(value, now))
+	return now.Add(time.Minute)
 }
 
 type WebRateLimitError struct{ Seconds int64 }
@@ -57,9 +61,35 @@ var webpageLimits = &webRequestLimits{hosts: make(map[string]*webHostState)}
 var ErrWebRequestCapacity = errors.New("web request capacity is busy")
 
 type webLimitTransport struct {
-	base     http.RoundTripper
-	limits   *webRequestLimits
-	provider string
+	base         http.RoundTripper
+	limits       *webRequestLimits
+	provider     string
+	keepResponse bool
+}
+
+// net/http otherwise discards the CONNECT status and headers, making a 429
+// indistinguishable from a broken connection to a caller considering a retry.
+type proxyConnectLimit struct{ retryAfter string }
+
+func (e *proxyConnectLimit) Error() string { return "proxy CONNECT rate limited" }
+
+func providerKey(target *url.URL) string {
+	host := strings.TrimSuffix(strings.ToLower(target.Hostname()), ".")
+	if port := target.Port(); port != "" && port != "443" && port != "80" {
+		host += ":" + port
+	}
+	return host
+}
+
+// Check before route selection as well as at the actual transport boundary.
+func ProviderCooldown(target *url.URL) *WebRateLimitError {
+	providerLimits.Lock()
+	defer providerLimits.Unlock()
+	now := time.Now()
+	if state := providerLimits.hosts[providerKey(target)]; state != nil && state.deadline.After(now) {
+		return webRateLimit(state.deadline, now)
+	}
+	return nil
 }
 
 // Reserve a record before dialing, including on redirects, so concurrent 429s
@@ -103,21 +133,31 @@ func (t webLimitTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 	limits.Unlock()
 
 	res, err := t.base.RoundTrip(req)
-	limited := err == nil && res.StatusCode == http.StatusTooManyRequests
+	limited := err == nil && res != nil && res.StatusCode == http.StatusTooManyRequests
+	var connect *proxyConnectLimit
+	connectLimited := errors.As(err, &connect)
 	limits.Lock()
 	now = time.Now()
 	state.active--
-	if limited {
-		if deadline := FetchRetryDeadline(res.Header.Get("Retry-After"), now); deadline.After(state.deadline) {
+	if limited || connectLimited {
+		var retryAfter string
+		if connectLimited {
+			retryAfter = connect.retryAfter
+		} else {
+			retryAfter = res.Header.Get("Retry-After")
+		}
+		if deadline := FetchRetryDeadline(retryAfter, now); deadline.After(state.deadline) {
 			state.deadline = deadline
 		}
-		err = webRateLimit(state.deadline, now)
+		if connectLimited || !t.keepResponse {
+			err = webRateLimit(state.deadline, now)
+		}
 	}
 	if state.active == 0 && !state.deadline.After(now) {
 		delete(limits.hosts, host)
 	}
 	limits.Unlock()
-	if limited {
+	if limited && !t.keepResponse {
 		_ = res.Body.Close()
 		return nil, err
 	}
@@ -146,19 +186,25 @@ func FetchWebpageText(req *http.Request) (*http.Response, error) {
 // account, key, model, proxy or route. Keep it separate from public web fetches.
 var providerLimits = &webRequestLimits{hosts: make(map[string]*webHostState)}
 
+// DoRelayRequest keys the cooldown by the original destination, even when a
+// worker handles transport. Preserve upstream bodies and streaming timeouts.
+func DoRelayRequest(client *http.Client, req *http.Request, target *url.URL) (*http.Response, error) {
+	return doProviderRequest(client, req, providerKey(target), true)
+}
+
 func DoProviderRequest(client *http.Client, req *http.Request) (*http.Response, error) {
+	return doProviderRequest(client, req, providerKey(req.URL), false)
+}
+
+func doProviderRequest(client *http.Client, req *http.Request, host string, keepResponse bool) (*http.Response, error) {
 	guarded := *client
 	base := guarded.Transport
 	if base == nil {
 		base = http.DefaultTransport
 	}
-	host := strings.TrimSuffix(strings.ToLower(req.URL.Hostname()), ".")
-	if port := req.URL.Port(); port != "" && port != "443" && port != "80" {
-		host += ":" + port
-	}
-	guarded.Transport = webLimitTransport{base: base, limits: providerLimits, provider: host}
+	guarded.Transport = webLimitTransport{base: base, limits: providerLimits, provider: host, keepResponse: keepResponse}
 	guarded.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	if guarded.Timeout == 0 || guarded.Timeout > 120*time.Second {
+	if !keepResponse && (guarded.Timeout == 0 || guarded.Timeout > 120*time.Second) {
 		guarded.Timeout = 120 * time.Second
 	}
 	res, err := guarded.Do(req)

@@ -1,15 +1,47 @@
 package opencode
 
 import (
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
+	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/relay/channel"
+	"github.com/QuantumNous/new-api/service"
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 )
+
+func TestOpenCodeCooldownIsSharedAcrossChannels(t *testing.T) {
+	service.InitHttpClient()
+	var calls atomic.Int32
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Retry-After", "90001")
+		w.WriteHeader(429)
+	}))
+	defer s.Close()
+	idBase := s.Listener.Addr().(*net.TCPAddr).Port
+	for _, id := range []int{idBase, idBase + 65536} {
+		ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+		ctx.Request = httptest.NewRequest(http.MethodPost, "/relay", strings.NewReader("{}"))
+		info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{ChannelType: constant.ChannelTypeOpenCode, ChannelBaseUrl: s.URL, ChannelId: id}}
+		r, err := (&Adaptor{}).DoRequest(ctx, info, strings.NewReader("{}"))
+		require.NoError(t, err)
+		resp := r.(*http.Response)
+		assert.Equal(t, 429, resp.StatusCode)
+		assert.NoError(t, resp.Body.Close())
+		assert.Equal(t, "90001", ctx.Writer.Header().Get("Retry-After"))
+		assert.True(t, ctx.GetBool(channel.ProviderRateLimited))
+	}
+	assert.EqualValues(t, 1, calls.Load())
+}
 
 func TestGetRequestURLNormalizesLegacyPaths(t *testing.T) {
 	a := &Adaptor{}

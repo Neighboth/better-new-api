@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relay/channel"
 	"github.com/QuantumNous/new-api/relay/channel/gemini"
@@ -429,45 +430,19 @@ func (a *Adaptor) DoRequest(c *gin.Context, info *relaycommon.RelayInfo, request
 		requestBody = bytes.NewReader(bodyBytes)
 	}
 	resp, err := channel.DoApiRequest(a, c, info, requestBody)
-	if resp != nil && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusTooManyRequests) {
+	if resp != nil && resp.StatusCode == http.StatusUnauthorized {
 		var ak AntigravityKey
-		keyParsed := json.Unmarshal([]byte(info.ApiKey), &ak) == nil
-		if keyParsed && ak.RefreshToken != "" && resp.StatusCode == http.StatusUnauthorized {
+		keyParsed := common.UnmarshalJsonStr(info.ApiKey, &ak) == nil
+		if keyParsed && ak.RefreshToken != "" {
 			if newTok, errR := refreshAntigravityKey(&ak); errR == nil && newTok != "" {
 				_ = resp.Body.Close()
-				if updatedBytes, errM := json.Marshal(ak); errM == nil {
+				if updatedBytes, errM := common.Marshal(ak); errM == nil {
 					newKeyStr := string(updatedBytes)
 					info.ApiKey = newKeyStr
 					if info.ChannelId > 0 {
 						_ = model.DB.Model(&model.Channel{}).Where("id = ?", info.ChannelId).Update("key", newKeyStr).Error
 					}
 				}
-				var retryBody io.Reader
-				if bodyBytes != nil {
-					retryBody = bytes.NewReader(bodyBytes)
-				}
-				return channel.DoApiRequest(a, c, info, retryBody)
-			}
-		}
-		// If 429 RESOURCE_EXHAUSTED and the request was headed to one of the
-		// Cloud Code endpoints, retry once against the other environment.
-		// Accounts are frequently provisioned on exactly one of them, so the
-		// configured (or default) endpoint wins and the other is the fallback.
-		if resp.StatusCode == http.StatusTooManyRequests {
-			currentBase := strings.TrimSpace(info.ChannelBaseUrl)
-			if currentBase == "" {
-				currentBase = "https://cloudcode-pa.googleapis.com"
-			}
-			var fallbackBase string
-			switch {
-			case strings.Contains(currentBase, "daily-cloudcode-pa.googleapis.com"):
-				fallbackBase = "https://cloudcode-pa.googleapis.com"
-			case strings.Contains(currentBase, "cloudcode-pa.googleapis.com"):
-				fallbackBase = "https://daily-cloudcode-pa.googleapis.com"
-			}
-			if fallbackBase != "" {
-				_ = resp.Body.Close()
-				info.ChannelBaseUrl = fallbackBase
 				var retryBody io.Reader
 				if bodyBytes != nil {
 					retryBody = bytes.NewReader(bodyBytes)

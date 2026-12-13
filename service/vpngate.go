@@ -1212,7 +1212,7 @@ func (m *VPNGateManager) Status() VPNGatePoolStatus {
 			LatencyMs:   latency,
 			Inflight:    s.inflight,
 			Status:      s.status,
-			CooldownSec: proxy429CooldownRemaining(s.proxyURL),
+			CooldownSec: ProxyCooldownSeconds(s.proxyURL),
 			LastError:   s.lastError,
 		})
 	}

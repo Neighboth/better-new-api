@@ -54,7 +54,7 @@
 | R28 | VERIFIED_LOCAL | Discord /link özel yanıtı, beş dakikalık tek kullanımlık kod ve bağlantı, profil kod girişi ve OAuth doğrulaması. Yanlış hesap, oturum, tekrar ve ikinci sahip reddi yerelde doğrulandı. Canlı Discord denenmedi. |
 | R29 | NOT_SUPPORTED | Tor/WARP/ProxyLists/WireGuard araştırması Dilim 21'de. Dış altyapısız 24 bağımsız IP sağlanamaz. Yeni ağ istemcisi, otomatik liste veya tünel eklenmedi. |
 | R30 | OPEN | Yetkili proxy kaynaklarında saatlik yenileme/check/dedup, bounded concurrency/memory, gecikme/hız/kapasiteye göre seçim; yüzlerce güvensiz açık proxy taraması ve 429 bypass uygulanmayacak. |
-| R31 | OPEN | Proxy atama health check + cooldown; 429'da Retry-After'a uy, başka IP ile aynı limiti aşma; sıfır hata vaadi yok; kullanıcıya açık sebep. |
+| R31 | IN_PROGRESS | Proxy atama health check + cooldown; ortak relay 429 ve Retry-After yerel test edildi (Dilim 22). Atama, kontrol ve kullanıcıya açık sebep bekliyor; sıfır hata vaadi yok. |
 | R32 | OPEN | Psiphon detay tablosu gerçekten gözlenen tünel/IP'ler; VPNGate dış badge gerçek active/target; hedef sayıyı aktif/ayrı IP diye uydurma. |
 | R33 | VERIFIED_LOCAL | Altı relay fallback alanında aramalı site modeli seçimi; görünen ad/ID, sıralama ve katalogdan kaldırılmış ID'ler korunuyor. |
 | R34 | OPEN | Custom nav ikonu ilk boyamada boş kalmasın; lazy icon pack/fallback davranışı. |
@@ -626,6 +626,22 @@
   taraması yok; yönetici tarafından yetkilendirilmiş envanter esas alınır.
   [429](https://www.rfc-editor.org/rfc/rfc6585#section-4) ve [Retry-After](https://www.rfc-editor.org/rfc/rfc9110#section-10.2.3)
   çıkış değiştirerek aşılmaz. Belge erişimleri webfetch/fetch ile doğrulandı.
+
+### Dilim 22 — R31 relay ve sağlayıcı bekleme süresi
+
+- R29 `0ec71b7c653a71a70e5ea02b805d42fb5f353064` uzak main ile eşit.
+- Önce 90001 saniyenin 86400'e, sonra 1'e inmesi, CONNECT 429'un bağlantı
+  hatası sanılması, ikinci kanaldan tekrar ve Antigravity ortam değişimi FAIL.
+  Açık proxy ayarı dışındaki varsayılan transport testi de önce FAIL. Tekrar
+  koşumda fixture'ların sabit kanal/host durumunu paylaşması ayrıca düzeltildi.
+- Ortak HTTP relay hedef hostu worker yönlendirmesinden önce belirler. 429 gövdesi
+  korunur, cooldown süresi yukarı yuvarlanır. Ortam değişimi ve tünel üzerinden
+  tekrar kaldırıldı. OpenCode ortak HTTP transportuna geçti. Canlı servis uyumu
+  denenmedi. 1024 host sınırı process içi; yeniden başlatma, dağıtık instance ve
+  ortak HTTP relay dışındaki tüm özel istemciler için garanti değildir.
+- `go test ./service ./relay/channel ./relay/channel/opencode ./relay/channel/antigravity -run 'TestAnonymous|TestOpenCodeCooldown|TestQuotaResponseDoesNot|TestRelay429|TestRelayProxyConnect|TestRetryAfterCooldown|TestDoRequest' -count=2 -timeout=45s` PASS.
+- `go test ./relay/channel ./relay/channel/antigravity ./relay/channel/opencode ./relay/channel/task/aepi ./router -count=1 -timeout=110s` PASS.
+- `go test ./service ./controller -run 'TestAnonymous|TestRelayProxyConnect|TestRetryAfterCooldown|TestDiscordMedia|TestWebpageRenderRespects|TestAepi|TestStudioReference|TestSearchOnlineStops|TestVPNGate|Test.*HTTPClient' -count=1 -timeout=90s` PASS. `go build ./...`, `git diff --check` PASS.
 
 ## Devam kaydı
 

@@ -23,7 +23,6 @@ import (
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
-	"github.com/QuantumNous/new-api/service"
 )
 
 const (
@@ -32,11 +31,7 @@ const (
 	opencodeBase62Alphabet   = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 )
 
-// Adaptor serves the OpenCode (Anon) channel. The upstream free tier only
-// accepts requests that match the official OpenCode v2 CLI: valid /v1 endpoint,
-// Bun BoringSSL TLS fingerprint + HTTP/1.1 header order, authentic ses_ session
-// headers + fresh 40-hex x-opencode-project, official system prompt, renamed
-// client tools, official agent toolset, and streaming upstream transport.
+// Adaptor serves the OpenCode channel over the shared, rate-limited relay.
 type Adaptor struct {
 	openai.Adaptor
 }
@@ -195,88 +190,7 @@ func (a *Adaptor) ConvertOpenAIRequest(c *gin.Context, info *relaycommon.RelayIn
 }
 
 func (a *Adaptor) DoRequest(c *gin.Context, info *relaycommon.RelayInfo, requestBody io.Reader) (any, error) {
-	if resp := service.AnonymousChannelCooldownResponse(c, info.ChannelId); resp != nil {
-		return resp, nil
-	}
-	fullRequestURL, err := a.GetRequestURL(info)
-	if err != nil {
-		return nil, fmt.Errorf("get request url failed: %w", err)
-	}
-	var bodyBytes []byte
-	if requestBody != nil {
-		bodyBytes, err = io.ReadAll(requestBody)
-		if err != nil {
-			return nil, fmt.Errorf("read request body failed: %w", err)
-		}
-	}
-
-	rawProxyURL := info.ChannelSetting.Proxy
-	keyIndex := -1
-	if info.ChannelIsMultiKey {
-		keyIndex = info.ChannelMultiKeyIndex
-	}
-	rawProxyURL = service.EffectiveRelayProxyURL(info.ChannelId, keyIndex, info.ApiKey, rawProxyURL)
-	isLocalhost := strings.Contains(fullRequestURL, "localhost") || strings.Contains(fullRequestURL, "127.0.0.1")
-	usingPsiphon := false
-	if !isLocalhost {
-		if psiphonURL, ok := service.GetPsiphonProxyURL(info.ChannelId); ok && psiphonURL != "" {
-			rawProxyURL = psiphonURL
-			usingPsiphon = true
-		}
-	}
-	if !usingPsiphon && !isLocalhost && common.OptionMap["ProxyPoolEnabled"] == "true" {
-		rawProxyURL = service.GetNextProxyForAnonChannel(info.ChannelId, rawProxyURL)
-	}
-	if service.IsCloudflareWorkerProxy(rawProxyURL) {
-		return channel.DoApiRequest(a, c, info, bytes.NewReader(bodyBytes))
-	}
-
-	method := http.MethodPost
-	if c != nil && c.Request != nil && c.Request.Method != "" {
-		method = c.Request.Method
-	}
-	req, err := http.NewRequest(method, fullRequestURL, bytes.NewReader(bodyBytes))
-	if err != nil {
-		return nil, fmt.Errorf("new request failed: %w", err)
-	}
-	headers := req.Header
-	if err := a.SetupRequestHeader(c, &headers, info); err != nil {
-		return nil, fmt.Errorf("setup request header failed: %w", err)
-	}
-	headerOverride, err := channel.ResolveHeaderOverride(info, c)
-	if err != nil {
-		return nil, err
-	}
-	for k, v := range headerOverride {
-		req.Header.Set(k, v)
-		if strings.EqualFold(k, "Host") {
-			req.Host = v
-		}
-	}
-
-	var reqCtx = req.Context()
-	if c != nil && c.Request != nil {
-		reqCtx = c.Request.Context()
-	}
-
-	resp, err := doBunHTTPRequest(reqCtx, req, bodyBytes, rawProxyURL)
-	if err != nil {
-		return nil, types.NewError(err, types.ErrorCodeDoRequestFailed, types.ErrOptionWithHideErrMsg("upstream error: do request failed"))
-	}
-
-	if resp.StatusCode == http.StatusTooManyRequests {
-		service.RecordAnonymousChannelRateLimit(c, info.ChannelId, rawProxyURL, resp)
-	}
-
-	if c != nil {
-		if upID := resp.Header.Get(common.RequestIdKey); upID != "" {
-			c.Set(common.UpstreamRequestIdKey, upID)
-		}
-		if c.Request != nil && c.Request.Body != nil {
-			_ = c.Request.Body.Close()
-		}
-	}
-	return resp, nil
+	return channel.DoApiRequest(a, c, info, requestBody)
 }
 
 // DoResponse wraps the OpenAI response handlers, collapsing forced upstream
