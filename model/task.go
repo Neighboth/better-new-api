@@ -5,6 +5,9 @@ import (
 	"database/sql/driver"
 	"encoding/json"
 	"errors"
+	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -72,6 +75,7 @@ type Task struct {
 	Username      string     `json:"username,omitempty" gorm:"-"`
 	// 禁止返回给用户，内部可能包含key等隐私信息
 	PrivateData TaskPrivateData `json:"-" gorm:"column:private_data;type:json"`
+	WindowUsage *WindowUsage    `json:"-" gorm:"-"` // provider counters for a terminal CAS only
 	Data        json.RawMessage `json:"data" gorm:"type:json"`
 }
 
@@ -107,11 +111,13 @@ func (m Properties) Value() (driver.Value, error) {
 }
 
 type TaskPrivateData struct {
-	Key                   string `json:"key,omitempty"`
-	WalletHoldID          string `json:"wallet_hold_id,omitempty"`
-	WalletHoldNeedsReview bool   `json:"wallet_hold_needs_review,omitempty"`
-	UpstreamTaskID        string `json:"upstream_task_id,omitempty"` // 上游真实 task ID
-	ResultURL             string `json:"result_url,omitempty"`       // 任务成功后的结果 URL（视频地址等）
+	ModelWindows          []ModelWindow `json:"model_windows,omitempty"`
+	WindowGroup           string        `json:"window_group,omitempty"`
+	Key                   string        `json:"key,omitempty"`
+	WalletHoldID          string        `json:"wallet_hold_id,omitempty"`
+	WalletHoldNeedsReview bool          `json:"wallet_hold_needs_review,omitempty"`
+	UpstreamTaskID        string        `json:"upstream_task_id,omitempty"` // 上游真实 task ID
+	ResultURL             string        `json:"result_url,omitempty"`       // 任务成功后的结果 URL（视频地址等）
 	// Queued submissions: the submitted HTTP request body is parked here while the
 	// task waits for a free Aepi slot; the admitter replays it to the adapter.
 	EnqueuedRequest     json.RawMessage `json:"enqueued_request,omitempty"`
@@ -177,7 +183,7 @@ func (p *TaskPrivateData) Scan(val interface{}) error {
 }
 
 func (p TaskPrivateData) Value() (driver.Value, error) {
-	if p.Key == "" && p.WalletHoldID == "" && !p.WalletHoldNeedsReview &&
+	if len(p.ModelWindows) == 0 && p.WindowGroup == "" && p.Key == "" && p.WalletHoldID == "" && !p.WalletHoldNeedsReview &&
 		p.UpstreamTaskID == "" && p.ResultURL == "" && p.BillingSource == "" &&
 		p.SubscriptionId == 0 && p.ReferralQuota == 0 && p.TokenId == 0 && p.NodeName == "" && p.BillingContext == nil &&
 		len(p.EnqueuedRequest) == 0 && p.EnqueuedContentType == "" &&
@@ -327,9 +333,15 @@ func TaskGetAllTasks(startIdx int, num int, queryParams SyncTaskQueryParams) []*
 	return tasks
 }
 
+// Aepi capacity placeholders have no channel until admission commits. Even
+// while claimed, only the dispatcher may expire or transition them.
+func pollableTasks(db *gorm.DB) *gorm.DB {
+	return db.Where("NOT (platform = ? AND channel_id = 0 AND status IN ?)", strconv.Itoa(constant.ChannelTypeAepi), []TaskStatus{TaskStatusQueued, TaskStatusInProgress})
+}
+
 func GetTimedOutUnfinishedTasks(cutoffUnix int64, limit int) []*Task {
 	var tasks []*Task
-	err := DB.Where("progress != ?", "100%").
+	err := pollableTasks(DB).Where("progress != ?", "100%").
 		Where("status NOT IN ?", []string{TaskStatusFailure, TaskStatusSuccess}).
 		Where("submit_time < ?", cutoffUnix).
 		Order("submit_time").
@@ -344,14 +356,9 @@ func GetTimedOutUnfinishedTasks(cutoffUnix int64, limit int) []*Task {
 func GetAllUnFinishSyncTasks(limit int) []*Task {
 	var tasks []*Task
 	var err error
-	// get all tasks progress is not 100%, excluding QUEUED placeholders - those
-	// are parked by the Aepi admission dispatcher and have no upstream id yet;
-	// polling them would mark them FAILURE ("Failed to get channel info,
-	// channel ID: 0") before the dispatcher can admit them.
-	err = DB.Where("progress != ?", "100%").
+	err = pollableTasks(DB).Where("progress != ?", "100%").
 		Where("status != ?", TaskStatusFailure).
 		Where("status != ?", TaskStatusSuccess).
-		Where("status != ?", TaskStatusQueued).
 		Limit(limit).Order("id").Find(&tasks).Error
 	if err != nil {
 		return nil
@@ -365,7 +372,7 @@ func GetAllUnFinishSyncTasks(limit int) []*Task {
 // the scheduler skips creating a row entirely.
 func HasUnfinishedSyncTasks() bool {
 	var id int64
-	err := DB.Model(&Task{}).
+	err := pollableTasks(DB.Model(&Task{})).
 		Where("progress != ?", "100%").
 		Where("status != ?", TaskStatusFailure).
 		Where("status != ?", TaskStatusSuccess).
@@ -407,6 +414,23 @@ func (Task *Task) Insert() error {
 	var err error
 	err = DB.Create(Task).Error
 	return err
+}
+
+// AdmitTask transfers the upstream result and reservation together. Never
+// leave two pollable rows able to reconcile the same submission.
+func (queued *Task) AdmitTask(job *Task) error {
+	if queued.ID <= 0 || queued.UserId != job.UserId || queued.TaskID != job.TaskID || job.ChannelId <= 0 || job.PrivateData.UpstreamTaskID == "" {
+		return gorm.ErrInvalidData
+	}
+	result := DB.Model(&Task{}).Where("id = ? AND user_id = ? AND task_id = ? AND channel_id = 0 AND status = ?", queued.ID, job.UserId, job.TaskID, TaskStatusInProgress).
+		Select("*").Omit("id", "created_at").Updates(job)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
 }
 
 type taskSnapshot struct {
@@ -491,39 +515,55 @@ func (t *Task) UpdateLegacyTimeoutWithStatus(fromStatus TaskStatus) (bool, error
 
 func (t *Task) updateWithStatus(fromStatus TaskStatus, updateQuota bool) (bool, error) {
 	setRefundIntent := fromStatus != TaskStatusFailure && t.Status == TaskStatusFailure && t.RefundPending
-	if !setRefundIntent {
+	settleWindows := len(t.PrivateData.ModelWindows) > 0 && fromStatus != TaskStatusSuccess && fromStatus != TaskStatusFailure && (t.Status == TaskStatusSuccess || t.Status == TaskStatusFailure)
+	if !setRefundIntent && !settleWindows {
 		return t.updateWithStatusDB(DB, fromStatus, updateQuota)
 	}
 	// A root reconciliation and this transition must serialize on the same
 	// user/hold locks: a refund intent cannot be created after its hold closes.
-	if t.PrivateData.WalletHoldID == "" {
+	if setRefundIntent && t.PrivateData.WalletHoldID == "" {
 		return false, errors.New("task refund intent requires a wallet hold")
 	}
 	var won bool
 	err := DB.Transaction(func(tx *gorm.DB) error {
-		var user User
-		if err := lockForUpdate(tx).Select("id").First(&user, t.UserId).Error; err != nil {
-			return err
-		}
-		var hold WalletTransferHold
-		if err := lockForUpdate(tx).Where("id = ? AND user_id = ?", t.PrivateData.WalletHoldID, t.UserId).First(&hold).Error; err != nil {
-			return err
-		}
-		if hold.State != "open" {
-			var current Task
-			if err := tx.Select("id", "status").First(&current, t.ID).Error; err != nil {
+		if setRefundIntent {
+			var user User
+			if err := lockForUpdate(tx).Select("id").First(&user, t.UserId).Error; err != nil {
 				return err
 			}
-			if current.Status != fromStatus {
-				return nil // a different poller already won the status CAS
+			var hold WalletTransferHold
+			if err := lockForUpdate(tx).Where("id = ? AND user_id = ?", t.PrivateData.WalletHoldID, t.UserId).First(&hold).Error; err != nil {
+				return err
 			}
-			return errors.New("task refund intent requires an open wallet hold")
+			if hold.State != "open" {
+				var current Task
+				if err := tx.Select("id", "status").First(&current, t.ID).Error; err != nil {
+					return err
+				}
+				if current.Status != fromStatus {
+					return nil // a different poller already won the status CAS
+				}
+				return errors.New("task refund intent requires an open wallet hold")
+			}
 		}
 		var err error
 		won, err = t.updateWithStatusDB(tx, fromStatus, updateQuota)
-		return err
+		if err != nil || !won || !settleWindows {
+			return err
+		}
+		// Replayed tasks may add fallback selectors after the original ones.
+		entries := slices.Clone(t.PrivateData.ModelWindows)
+		slices.SortFunc(entries, func(a, b ModelWindow) int { return strings.Compare(a.RuleID, b.RuleID) })
+		for i, entry := range entries {
+			if entry.UserID != t.UserId || entry.RuleID == "" || entry.ResetAt <= 0 || entry.Requests != 1 || min(entry.Input, entry.Output, entry.Total) < 0 || (i > 0 && entry.RuleID == entries[i-1].RuleID) {
+				return errors.New("invalid task quota reservation")
+			}
+			// An accepted job always costs one request, even on failure.
+			entries[i].Requests = 0
+		}
+		return settleModelWindows(tx, entries, t.Status == TaskStatusSuccess, t.WindowUsage)
 	})
-	return won, err
+	return won && err == nil, err
 }
 
 func (t *Task) updateWithStatusDB(db *gorm.DB, fromStatus TaskStatus, updateQuota bool) (bool, error) {

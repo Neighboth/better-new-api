@@ -1076,6 +1076,17 @@ func RelayTask(c *gin.Context) {
 		return
 	}
 	windowRules := relayWindows(c, relayInfo)
+	var queuedWindows []model.ModelWindow
+	queued, _ := common.GetContextKeyType[*model.Task](c, queuedAdmissionKey)
+	if queued != nil {
+		// No distributor ran on the internal replay. Force getChannel to select
+		// a configured channel instead of using an empty first-attempt context.
+		relayInfo.InitChannelMeta(c)
+		// Admission already consumed the public submission's request. Preserve
+		// its original UTC window even when the queue crossed a reset.
+		queuedWindows = queued.PrivateData.ModelWindows
+		windowRules = nil
+	}
 	hold, limitErr := reserveRelayWindows(c, relayInfo, windowRules, nil, 0)
 	if limitErr != nil {
 		c.JSON(limitErr.StatusCode, gin.H{"error": limitErr.ToOpenAIError()})
@@ -1087,7 +1098,7 @@ func RelayTask(c *gin.Context) {
 	// Aepi's ten-concurrent-job ceiling: park the submission as a QUEUED task
 	// and return the same public id the client will poll; a dispatcher admits
 	// it FIFO when a slot frees.
-	if enqueued, taskErr := relay.EnqueueAepiRelay(c, relayInfo); enqueued != nil {
+	if enqueued, taskErr := relay.EnqueueAepiRelay(c, relayInfo, hold.Snapshot()); enqueued != nil {
 		accepted = true
 		logger.LogInfo(c, fmt.Sprintf("aepi queue: parked task %s for model %s (slots exhausted)", enqueued.TaskID, relayInfo.OriginModelName))
 		c.JSON(http.StatusAccepted, enqueued)
@@ -1229,7 +1240,11 @@ func RelayTask(c *gin.Context) {
 		// The current model cannot serve; walk the configured fallback
 		// models in order before surfacing the error.
 		if advanceTaskVideoFallback(c, relayInfo, retryParam, fbState, channelUnavailable, previousTaskErr, taskErr) {
-			next, limitErr := reserveRelayWindows(c, relayInfo, fallbackWindows(c, relayInfo, windowRules), hold, 0)
+			rules := fallbackWindows(c, relayInfo, windowRules)
+			rules = slices.DeleteFunc(rules, func(rule setting.ModelWindowRule) bool {
+				return slices.ContainsFunc(queuedWindows, func(held model.ModelWindow) bool { return held.RuleID == rule.ID })
+			})
+			next, limitErr := reserveRelayWindows(c, relayInfo, rules, hold, 0)
 			if limitErr != nil {
 				c.JSON(limitErr.StatusCode, gin.H{"error": limitErr.ToOpenAIError()})
 				return
@@ -1260,6 +1275,7 @@ func RelayTask(c *gin.Context) {
 		service.LogTaskConsumption(c, relayInfo)
 
 		task := model.InitTask(result.Platform, relayInfo)
+		task.PrivateData.ModelWindows = append(slices.Clone(queuedWindows), hold.Snapshot()...)
 		task.PrivateData.WalletHoldID = c.GetString(common.WalletTransferHoldContextKey)
 		task.PrivateData.WalletHoldNeedsReview = settlementNeedsReview
 		task.PrivateData.UpstreamTaskID = result.UpstreamTaskID
@@ -1285,7 +1301,11 @@ func RelayTask(c *gin.Context) {
 		task.Quota = result.Quota
 		task.Data = result.TaskData
 		task.Action = relayInfo.Action
-		if insertErr := task.Insert(); insertErr != nil {
+		if queued != nil {
+			if err := queued.AdmitTask(task); err != nil {
+				common.SysError(fmt.Sprintf("record admitted task %d: %v", queued.ID, err))
+			}
+		} else if insertErr := task.Insert(); insertErr != nil {
 			common.SysError("insert task error: " + insertErr.Error())
 		}
 	}
@@ -1294,7 +1314,7 @@ func RelayTask(c *gin.Context) {
 		// Aepi storm: upstream keeps answering 5xx after every inline
 		// retry is exhausted. Park the submission in the queue and keep
 		// trying for fifteen minutes instead of failing the user.
-		if parked := relay.TryParkAepiUpstreamFailure(c, relayInfo, taskErr); parked != nil {
+		if parked := relay.TryParkAepiUpstreamFailure(c, relayInfo, taskErr, append(slices.Clone(queuedWindows), hold.Snapshot()...)); parked != nil {
 			accepted = true
 			c.JSON(http.StatusAccepted, parked)
 			return

@@ -154,6 +154,7 @@ func buildQueuedTask(publicTaskID string, relayInfo *relaycommon.RelayInfo, body
 	queued.Properties.OriginModelName = requestedModelName
 	queued.Properties.UpstreamModelName = relayInfo.OriginModelName
 	queued.PrivateData.EnqueuedRequest = json.RawMessage(bodyData)
+	queued.PrivateData.WindowGroup = relayInfo.UserGroup
 	queued.PrivateData.EnqueuedContentType = contentType
 	queued.PrivateData.EnqueuedAt = now
 	queued.PrivateData.AttemptCount = attempt
@@ -177,7 +178,7 @@ func queuedVideoResponse(publicTaskID string, now int64, modelName string) *rela
 // return. It returns (nil, nil) when a slot is free, the model is not
 // Aepi-limited, or the body cannot be replayed - the caller proceeds inline as
 // usual. On failure it returns a task error the caller should surface.
-func EnqueueAepiRelay(c *gin.Context, relayInfo *relaycommon.RelayInfo) (*relaydto.OpenAIVideo, *dto.TaskError) {
+func EnqueueAepiRelay(c *gin.Context, relayInfo *relaycommon.RelayInfo, windows []model.ModelWindow) (*relaydto.OpenAIVideo, *dto.TaskError) {
 	if !IsAepiConcurrentLimitedModel(relayInfo.OriginModelName) {
 		return nil, nil
 	}
@@ -202,6 +203,7 @@ func EnqueueAepiRelay(c *gin.Context, relayInfo *relaycommon.RelayInfo) (*relayd
 	publicTaskID := model.GenerateTaskID()
 	now := time.Now().Unix()
 	queued := buildQueuedTask(publicTaskID, relayInfo, bodyData, contentType, now, 0, 0)
+	queued.PrivateData.ModelWindows = windows
 
 	if err := queued.Insert(); err != nil {
 		common.SysError(fmt.Sprintf("aepi queue: failed to park task: %s", err.Error()))
@@ -229,7 +231,7 @@ func EnqueueAepiRelay(c *gin.Context, relayInfo *relaycommon.RelayInfo) (*relayd
 // (aepi_queued_task_force_public is set): the claimed placeholder is re-queued
 // with an attempts counter and a backoff; when the fifteen-minute window from the
 // original park is exhausted the placeholder is marked FAILURE instead.
-func TryParkAepiUpstreamFailure(c *gin.Context, relayInfo *relaycommon.RelayInfo, taskErr *dto.TaskError) *relaydto.OpenAIVideo {
+func TryParkAepiUpstreamFailure(c *gin.Context, relayInfo *relaycommon.RelayInfo, taskErr *dto.TaskError, windows []model.ModelWindow) *relaydto.OpenAIVideo {
 	if taskErr == nil || taskErr.LocalError || taskErr.StatusCode == http.StatusTooManyRequests || channel.DiscordRelay(c) || c.GetBool(channel.ProviderRateLimited) || c.GetString(channel.ProxyUnavailable) != "" {
 		return nil
 	}
@@ -258,18 +260,12 @@ func TryParkAepiUpstreamFailure(c *gin.Context, relayInfo *relaycommon.RelayInfo
 		attempts := row.PrivateData.AttemptCount + 1
 		if now >= enqueuedAt+AepiUpstreamRetryWindowSeconds {
 			reason := "Aepi submission retry window expired after 15 minutes; the task was cancelled"
-			_ = model.DB.Model(&model.Task{}).
-				Where("id = ?", row.ID).
-				Updates(map[string]interface{}{
-					"status":      model.TaskStatusFailure,
-					"progress":    taskcommon.ProgressComplete,
-					"fail_reason": reason,
-					"finish_time": now,
-				}).Error
+			FailAepiAdmission(&row, reason, now)
 			common.SysError(fmt.Sprintf("aepi queue: task %s abandoned after %d attempts and %d seconds", forced, attempts, now-enqueuedAt))
 			return nil
 		}
 		privateData := row.PrivateData
+		privateData.ModelWindows = windows
 		privateData.AttemptCount = attempts
 		privateData.NextAttemptAt = now + upstreamRetryDelay(attempts)
 		res := model.DB.Model(&model.Task{}).
@@ -298,6 +294,7 @@ func TryParkAepiUpstreamFailure(c *gin.Context, relayInfo *relaycommon.RelayInfo
 	}
 	publicTaskID := model.GenerateTaskID()
 	queued := buildQueuedTask(publicTaskID, relayInfo, bodyData, contentType, now, 1, 0)
+	queued.PrivateData.ModelWindows = windows
 	if err := queued.Insert(); err != nil {
 		common.SysError(fmt.Sprintf("aepi queue: failed to park retryable failure: %s", err.Error()))
 		return nil
@@ -312,6 +309,23 @@ func TryParkAepiUpstreamFailure(c *gin.Context, relayInfo *relaycommon.RelayInfo
 	return queuedVideoResponse(publicTaskID, now, relayInfo.OriginModelName)
 }
 
+// FailAepiAdmission closes only the claimed placeholder, never an admitted job.
+func FailAepiAdmission(row *model.Task, reason string, now int64) bool {
+	if row.ChannelId != 0 || row.PrivateData.UpstreamTaskID != "" || (row.Status != model.TaskStatusQueued && row.Status != model.TaskStatusInProgress) {
+		return false
+	}
+	from := row.Status
+	row.Status = model.TaskStatusFailure
+	row.Progress = taskcommon.ProgressComplete
+	row.FailReason = reason
+	row.FinishTime = now
+	won, err := row.UpdateWithStatus(from)
+	if err != nil {
+		common.SysError(fmt.Sprintf("aepi queue: failed to close placeholder %d: %v", row.ID, err))
+	}
+	return won
+}
+
 // failExpiredQueuedAepiTasks marks QUEUED rows whose retry window has closed as
 // FAILURE, and Aepi rows stuck IN_PROGRESS for two hours (a node died mid-admission
 // - or the dispatcher crashed before recording the outcome) as FAILURE too, so a
@@ -322,7 +336,7 @@ func failExpiredQueuedAepiTasks(now int64) int {
 	}
 	var rows []model.Task
 	if err := model.DB.Model(&model.Task{}).
-		Where("status = ? AND platform = ?", model.TaskStatusQueued, strconv.Itoa(constant.ChannelTypeAepi)).
+		Where("status = ? AND platform = ? AND channel_id = 0", model.TaskStatusQueued, strconv.Itoa(constant.ChannelTypeAepi)).
 		Order("id ASC").
 		Limit(25).
 		Find(&rows).Error; err != nil {
@@ -339,15 +353,7 @@ func failExpiredQueuedAepiTasks(now int64) int {
 			continue
 		}
 		reason := "Aepi submission retry window expired after 15 minutes; the task was cancelled"
-		res := model.DB.Model(&model.Task{}).
-			Where("id = ? AND status = ?", row.ID, model.TaskStatusQueued).
-			Updates(map[string]interface{}{
-				"status":      model.TaskStatusFailure,
-				"progress":    taskcommon.ProgressComplete,
-				"fail_reason": reason,
-				"finish_time": now,
-			})
-		if res.RowsAffected == 1 {
+		if FailAepiAdmission(row, reason, now) {
 			common.SysError(fmt.Sprintf("aepi queue: task %s abandoned after 15 minute retry window", row.TaskID))
 			failed++
 		}
@@ -355,7 +361,7 @@ func failExpiredQueuedAepiTasks(now int64) int {
 
 	var stale []model.Task
 	if err := model.DB.Model(&model.Task{}).
-		Where("status = ? AND platform = ?", model.TaskStatusInProgress, strconv.Itoa(constant.ChannelTypeAepi)).
+		Where("status = ? AND platform = ? AND channel_id = 0", model.TaskStatusInProgress, strconv.Itoa(constant.ChannelTypeAepi)).
 		Where("submit_time > 0 AND submit_time < ?", now-aepiStaleClaimSeconds).
 		Order("id ASC").
 		Limit(10).
@@ -370,15 +376,7 @@ func failExpiredQueuedAepiTasks(now int64) int {
 		if row.PrivateData.UpstreamTaskID != "" {
 			continue
 		}
-		res := model.DB.Model(&model.Task{}).
-			Where("id = ? AND status = ?", row.ID, model.TaskStatusInProgress).
-			Updates(map[string]interface{}{
-				"status":      model.TaskStatusFailure,
-				"progress":    taskcommon.ProgressComplete,
-				"fail_reason": "Aepi admission did not complete (orphaned claim); the task was marked failed",
-				"finish_time": now,
-			})
-		if res.RowsAffected == 1 {
+		if FailAepiAdmission(row, "Aepi admission did not complete (orphaned claim); the task was marked failed", now) {
 			common.SysError(fmt.Sprintf("aepi queue: orphaned IN_PROGRESS claim %s reaped", row.TaskID))
 			failed++
 		}
@@ -394,7 +392,7 @@ func FindClaimableQueuedAepiTask() *model.Task {
 
 	var rows []model.Task
 	if err := model.DB.Model(&model.Task{}).
-		Where("status = ? AND platform = ?", model.TaskStatusQueued, strconv.Itoa(constant.ChannelTypeAepi)).
+		Where("status = ? AND platform = ? AND channel_id = 0", model.TaskStatusQueued, strconv.Itoa(constant.ChannelTypeAepi)).
 		Order("id ASC").
 		Limit(25).
 		Find(&rows).Error; err != nil {

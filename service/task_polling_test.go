@@ -15,6 +15,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/setting"
 	"github.com/bytedance/gopkg/util/gopool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -37,6 +38,67 @@ type sunoFailurePollingAdaptor struct {
 type successfulVideoPollingAdaptor struct {
 	resultURL   string
 	settleCalls int
+}
+
+type windowVideoAdaptor struct {
+	successfulVideoPollingAdaptor
+	usage relaycommon.TaskInfo
+}
+
+func (*windowVideoAdaptor) FetchTask(_ string, _ string, _ map[string]any, _ string) (*http.Response, error) {
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewBufferString(`{"status":"succeeded","usage":{"completion_tokens":4,"total_tokens":7}}`))}, nil
+}
+
+func (a *windowVideoAdaptor) ParseTaskResult([]byte) (*relaycommon.TaskInfo, error) {
+	result := a.usage
+	result.Status = model.TaskStatusSuccess
+	return &result, nil
+}
+
+func TestModelWindowVideoPollSettlesOnceAfterReload(t *testing.T) {
+	truncate(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.ModelWindow{}))
+	seedUser(t, 1, 1000)
+	seedTaskPollingChannel(t, 501, true)
+	var ch model.Channel
+	require.NoError(t, model.DB.First(&ch, 501).Error)
+	rules, err := setting.ParseModelWindows(`[{"group":"default","models":["v"],"seconds":60,"input":11,"output":20,"total":25}]`)
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name                           string
+		channelType, completion, total int
+		want                           model.WindowUsage
+	}{
+		{"both", constant.ChannelTypeDoubaoVideo, 4, 7, model.WindowUsage{Input: 3, Output: 4, Total: 7}},
+		{"total only", constant.ChannelTypeDoubaoVideo, 0, 7, model.WindowUsage{Input: 11, Output: 20, Total: 7}},
+		{"output only", constant.ChannelTypeDoubaoVideo, 4, 0, model.WindowUsage{Input: 11, Output: 4, Total: 25}},
+		{"money", constant.ChannelTypeKling, 4, 4, model.WindowUsage{Input: 11, Output: 20, Total: 25}},
+		{"missing", constant.ChannelTypeAepi, 0, 0, model.WindowUsage{Input: 11, Output: 20, Total: 25}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ch.Type = tc.channelType
+			adaptor := &windowVideoAdaptor{usage: relaycommon.TaskInfo{CompletionTokens: tc.completion, TotalTokens: tc.total}}
+			t.Cleanup(func() {
+				require.NoError(t, model.DB.Where("rule_id = ?", rules[0].ID).Delete(&model.ModelWindow{}).Error)
+			})
+			hold, err := model.ReserveTaskWindows(nil, 1, rules, 61)
+			require.NoError(t, err)
+			task := seedPollingTask(t, 501, "task_window", "remote_window")
+			task.PrivateData.ModelWindows = hold.Snapshot()
+			task.PrivateData.BillingContext = &model.TaskBillingContext{PerCallBilling: true}
+			require.NoError(t, task.UpdatePrivateData())
+			var fresh model.Task
+			require.NoError(t, model.DB.First(&fresh, task.ID).Error)
+			stale := fresh
+			for _, copy := range []*model.Task{&fresh, &stale} {
+				require.NoError(t, updateVideoSingleTask(context.Background(), adaptor, &ch, "remote_window", map[string]*model.Task{"remote_window": copy}))
+			}
+			var row model.ModelWindow
+			require.NoError(t, model.DB.Where("rule_id = ?", rules[0].ID).First(&row).Error)
+			assert.EqualValues(t, 1, row.Requests)
+			assert.Equal(t, tc.want, row.WindowUsage)
+		})
+	}
 }
 
 func (a *successfulVideoPollingAdaptor) Init(_ *relaycommon.RelayInfo) {}

@@ -10,11 +10,11 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
@@ -36,9 +36,10 @@ func StartAepiTaskQueueDispatcher() {
 
 var aepiAdmitLock = make(chan struct{}, 1)
 
+const queuedAdmissionKey constant.ContextKey = "aepi_queued_admission"
+
 // AdmitQueuedAepiTaskOnce claims the oldest queued Aepi task and submits it.
-// The placeholder row is removed in favour of a freshly inserted row carrying
-// the same public task id the user is already polling, re-queued when the
+// The placeholder becomes the admitted job in place, is re-queued when the
 // upstream keeps refusing with a retryable storm, or - when admission fails
 // for good - marked as FAILURE so the user sees an end state instead of an error.
 func AdmitQueuedAepiTaskOnce() bool {
@@ -48,11 +49,8 @@ func AdmitQueuedAepiTaskOnce() bool {
 	default:
 		return false
 	}
-	if relay.AepiInflightCount() >= relay.AepiConcurrentSlots {
-		return false
-	}
 	task := relay.FindClaimableQueuedAepiTask()
-	if task == nil {
+	if task == nil || relay.AepiInflightCount() >= relay.AepiConcurrentSlots {
 		return false
 	}
 	if !claimQueuedAepiTask(task.ID) {
@@ -71,6 +69,7 @@ func AdmitQueuedAepiTaskOnce() bool {
 
 	w := httptest.NewRecorder()
 	testCtx, _ := gin.CreateTestContext(w)
+	defer common.CleanupBodyStorage(testCtx)
 	req, err := http.NewRequest(http.MethodPost, "/pg/videos/generations", bytes.NewReader(task.PrivateData.EnqueuedRequest))
 	if err != nil {
 		failQueuedAepiTask(task.ID, err.Error())
@@ -90,10 +89,11 @@ func AdmitQueuedAepiTaskOnce() bool {
 	testCtx.Set(string(constant.ContextKeyUsingGroup), task.Group)
 	testCtx.Set(string(constant.ContextKeyUserEmail), "")
 	testCtx.Set(string(constant.ContextKeyOriginalModel), task.Properties.OriginModelName)
-	testCtx.Set("channel_type", constant.ChannelTypeAepi)
-	testCtx.Set("relay_mode", 0)
-	testCtx.Set("platform", strconv.Itoa(constant.ChannelTypeAepi))
 	testCtx.Set("aepi_queued_task_force_public", task.TaskID)
+	testCtx.Set(string(queuedAdmissionKey), task)
+	if task.PrivateData.WindowGroup != "" {
+		testCtx.Set(string(constant.ContextKeyUserGroup), task.PrivateData.WindowGroup)
+	}
 
 	RelayTask(testCtx)
 	if w.Code == http.StatusTooManyRequests {
@@ -101,31 +101,9 @@ func AdmitQueuedAepiTaskOnce() bool {
 		return true
 	}
 
-	// The replay may have finished a few ways. Re-read the placeholder:
-	//   QUEUED  - the park logic put it back to wait for the next attempt
-	//   FAILURE - the park logic saw the 15-minute window close and failed it
-	// Either way the row is in its final state and there is nothing more to do.
-	var placeholder model.Task
-	if err := model.DB.Select("id, status").Where("id = ?", task.ID).First(&placeholder).Error; err == nil {
-		if placeholder.Status == model.TaskStatusQueued || placeholder.Status == model.TaskStatusFailure {
-			return true
-		}
+	if w.Code >= http.StatusBadRequest {
+		failQueuedAepiTask(task.ID, "admission failed: see the relay logs for detail")
 	}
-
-	// RelayTask inserted a fresh row carrying the forced public id. If any row
-	// with the public id exists (inserted or duplicated failure), drop the
-	// placeholder - the insertion replaced it. Only when nothing was inserted at
-	// all do we mark the placeholder FAILURE so the user sees an end state.
-	var anyRows int64
-	model.DB.Model(&model.Task{}).
-		Where("task_id = ?", task.TaskID).
-		Where("id <> ?", task.ID).
-		Count(&anyRows)
-	if anyRows > 0 {
-		_ = model.DB.Where("id = ?", task.ID).Delete(&model.Task{}).Error
-		return true
-	}
-	failQueuedAepiTask(task.ID, "admission failed: see the relay logs for detail")
 	return true
 }
 
@@ -140,12 +118,8 @@ func claimQueuedAepiTask(id int64) bool {
 }
 
 func failQueuedAepiTask(id int64, reason string) {
-	_ = model.DB.Model(&model.Task{}).
-		Where("id = ?", id).
-		Updates(map[string]interface{}{
-			"status":      model.TaskStatusFailure,
-			"progress":    taskcommon.ProgressComplete,
-			"fail_reason": reason,
-			"finish_time": time.Now().Unix(),
-		}).Error
+	var task model.Task
+	if err := model.DB.Where("id = ? AND status = ?", id, model.TaskStatusInProgress).First(&task).Error; err == nil {
+		relay.FailAepiAdmission(&task, reason, time.Now().Unix())
+	}
 }

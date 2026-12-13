@@ -68,9 +68,28 @@ func ReserveModelWindows(userID int, rules []setting.ModelWindowRule, input, out
 	return ReplaceModelWindows(nil, userID, rules, input, output, 1, now)
 }
 
+// Async providers expose no reliable pre-submit token counts. Reserve each
+// enabled dimension independently until the terminal status CAS reconciles it.
+func ReserveTaskWindows(previous *ModelWindowHold, userID int, rules []setting.ModelWindowRule, now int64) (*ModelWindowHold, error) {
+	return reserveWindows(previous, userID, rules, 0, 0, 1, now, true)
+}
+
+func (h *ModelWindowHold) Snapshot() []ModelWindow {
+	if h == nil {
+		return nil
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.entries)
+}
+
 // ReplaceModelWindows atomically exchanges the previous attempt for the union
 // of requested and serving rules. A failed exchange leaves the old hold valid.
 func ReplaceModelWindows(previous *ModelWindowHold, userID int, rules []setting.ModelWindowRule, input, output, choices int, now int64) (*ModelWindowHold, error) {
+	return reserveWindows(previous, userID, rules, input, output, choices, now, false)
+}
+
+func reserveWindows(previous *ModelWindowHold, userID int, rules []setting.ModelWindowRule, input, output, choices int, now int64, async bool) (*ModelWindowHold, error) {
 	if len(rules) == 0 && previous == nil {
 		return nil, nil
 	}
@@ -147,20 +166,29 @@ func ReplaceModelWindows(previous *ModelWindowHold, userID int, rules []setting.
 					blocked = hit
 				}
 			}
+			entry := ModelWindow{UserID: userID, RuleID: row.RuleID, ResetAt: row.ResetAt, Requests: 1}
+			if async {
+				entry.WindowUsage = WindowUsage{Input: max(0, rule.Input-row.Input), Output: max(0, rule.Output-row.Output), Total: max(0, rule.Total-row.Total)}
+			}
+			hold.entries = append(hold.entries, entry)
 			rows = append(rows, row)
 		}
 		if blocked != nil {
 			return blocked
 		}
-		if limited {
+		if limited && !async {
 			if output == 0 {
 				delta.Output = budget
 			}
 			hold.OutputBudget = int(delta.Output)
 		}
 		delta.Total = delta.Input + delta.Output
-		for _, row := range rows {
-			hold.entries = append(hold.entries, ModelWindow{UserID: userID, RuleID: row.RuleID, ResetAt: row.ResetAt, Requests: 1, WindowUsage: delta})
+		for i, row := range rows {
+			if async {
+				delta = hold.entries[i].WindowUsage
+			} else {
+				hold.entries[i].WindowUsage = delta
+			}
 			row.Requests++
 			row.Input += delta.Input
 			row.Output += delta.Output
@@ -213,21 +241,27 @@ func settleModelWindows(tx *gorm.DB, entries []ModelWindow, success bool, usage 
 			if usage == nil {
 				continue
 			}
-			if usage.Input > 0 {
-				actual.Input = min(math.MaxInt32, usage.Input)
+			input := min(math.MaxInt32, max(usage.Input, 0))
+			output := min(math.MaxInt32, max(usage.Output, 0))
+			if input > 0 {
+				actual.Input = input
 			}
-			if usage.Output > 0 {
-				actual.Output = min(math.MaxInt32, usage.Output)
+			if output > 0 {
+				actual.Output = output
 			}
-			actual.Total = max(actual.Input+actual.Output, min(math.MaxInt32, usage.Total))
+			if usage.Total > 0 || input > 0 && output > 0 {
+				actual.Total = max(input+output, min(math.MaxInt32, usage.Total))
+			} else {
+				actual.Total = max(held.Total, actual.Input, actual.Output)
+			}
 		}
 		updates := map[string]any{
 			"input":  gorm.Expr("input + ?", actual.Input-held.Input),
 			"output": gorm.Expr("output + ?", actual.Output-held.Output),
 			"total":  gorm.Expr("total + ?", actual.Total-held.Total),
 		}
-		if !success {
-			updates["requests"] = gorm.Expr("requests - 1")
+		if !success && held.Requests > 0 {
+			updates["requests"] = gorm.Expr("requests - ?", held.Requests)
 		}
 		if err := tx.Model(&held).Where("reset_at = ?", held.ResetAt).Updates(updates).Error; err != nil {
 			return err

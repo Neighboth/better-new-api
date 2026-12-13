@@ -13,10 +13,12 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/controller"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relay"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -25,6 +27,94 @@ import (
 
 const discordFrame = `"data:image/png;base64,iVBORw0KGgph"`
 const discordRef = `"data:image/png;base64,iVBORw0KGgpi"`
+
+func TestModelWindowTaskSubmissionReservesUnknownInputUntilCompletion(t *testing.T) {
+	var calls atomic.Int32
+	call := discordMediaRoutes(t, func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(202)
+		_, _ = io.WriteString(w, `{"id":"job_fixture","status":"queued"}`)
+	})
+	require.NoError(t, model.DB.AutoMigrate(&model.ModelWindow{}))
+	require.NoError(t, setting.SetModelWindows(`[{"group":"default","models":["seedance-2.0-fast"],"seconds":86400,"input":10}]`))
+	t.Cleanup(func() { require.NoError(t, setting.SetModelWindows(`[]`)) })
+	const body = `{"model":"seedance-2.0-fast","prompt":"blue"}`
+	w := call("/v1/videos", body)
+	require.Equal(t, 200, w.Code, w.Body.String())
+	var task model.Task
+	require.NoError(t, model.DB.First(&task).Error)
+	assert.Equal(t, 200, call("/v1/videos/"+task.TaskID, "").Code)
+	w = call("/v1/videos", body)
+	assert.Equal(t, 429, w.Code, w.Body.String())
+	assert.NotEmpty(t, w.Header().Get("Retry-After"))
+	assert.EqualValues(t, 1, calls.Load())
+	var row model.ModelWindow
+	require.NoError(t, model.DB.First(&row).Error)
+	assert.EqualValues(t, 1, row.Requests)
+	assert.EqualValues(t, 10, row.Input)
+	old := task.Status
+	task.Status = model.TaskStatusFailure
+	won, err := task.UpdateWithStatus(old)
+	require.NoError(t, err)
+	require.True(t, won)
+	require.NoError(t, model.DB.First(&row).Error)
+	assert.EqualValues(t, 1, row.Requests)
+	assert.Zero(t, row.Input)
+}
+
+func TestModelWindowQueuedTaskCountsOnceAndReleasesTokensOnFailure(t *testing.T) {
+	var calls atomic.Int32
+	var pendingID int64
+	call := discordMediaRoutes(t, func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		assert.Equal(t, "Bearer providerFixture", r.Header.Get("Authorization"))
+		for _, task := range model.GetAllUnFinishSyncTasks(100) {
+			assert.NotEqual(t, pendingID, task.ID, "poller cannot own an admission in progress")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(202)
+		_, _ = io.WriteString(w, `{"id":"job_queue","status":"queued"}`)
+	})
+	require.NoError(t, model.DB.AutoMigrate(&model.ModelWindow{}))
+	require.NoError(t, model.DB.Model(&model.Token{}).Where("id = ?", 21).Update("name", "queue-fixture").Error)
+	require.NoError(t, setting.SetModelWindows(`[{"group":"default","models":["seedance-2.0-fast"],"seconds":86400,"requests":2,"total":18}]`))
+	t.Cleanup(func() { require.NoError(t, setting.SetModelWindows(`[]`)) })
+	for i := range relay.AepiConcurrentSlots {
+		require.NoError(t, model.DB.Create(&model.Task{UserId: 91, TaskID: fmt.Sprintf("slot_%d", i), Platform: constant.TaskPlatform(fmt.Sprint(constant.ChannelTypeAepi)), Status: model.TaskStatusInProgress, SubmitTime: time.Now().Unix()}).Error)
+	}
+	const body = `{"model":"seedance-2.0-fast","prompt":"blue"}`
+	w := call("/v1/videos", body)
+	require.Equal(t, 202, w.Code, w.Body.String())
+	var parked model.Task
+	require.NoError(t, model.DB.Where("status = ?", model.TaskStatusQueued).First(&parked).Error)
+	require.NoError(t, model.DB.Model(&parked).Update("created_at", time.Now().Unix()-3600).Error)
+	parked.PrivateData.EnqueuedAt = time.Now().Unix() - 3600
+	require.NoError(t, parked.UpdatePrivateData())
+	assert.Nil(t, relay.FindClaimableQueuedAepiTask())
+	var row model.ModelWindow
+	require.NoError(t, model.DB.First(&row).Error)
+	assert.EqualValues(t, 1, row.Requests)
+	assert.Zero(t, row.Total)
+	w = call("/v1/videos", body)
+	require.Equal(t, 202, w.Code, w.Body.String())
+	var pending model.Task
+	require.NoError(t, model.DB.Where("status = ?", model.TaskStatusQueued).First(&pending).Error)
+	pendingID = pending.ID
+	require.NoError(t, model.DB.Where("task_id = ?", "slot_0").Delete(&model.Task{}).Error)
+	require.True(t, controller.AdmitQueuedAepiTaskOnce())
+	assert.EqualValues(t, 1, calls.Load())
+	require.NoError(t, model.DB.First(&row).Error)
+	assert.EqualValues(t, 2, row.Requests)
+	assert.EqualValues(t, 18, row.Total)
+	var admitted model.Task
+	require.NoError(t, model.DB.Where("task_id = ?", w.Header().Get("X-New-Api-Task-Id")).First(&admitted).Error)
+	assert.Equal(t, "job_queue", admitted.GetUpstreamTaskID())
+	assert.Equal(t, pendingID, admitted.ID, "the original row owns the hold throughout admission")
+	require.Len(t, admitted.PrivateData.ModelWindows, 1)
+	assert.Empty(t, admitted.PrivateData.EnqueuedRequest)
+	assert.Equal(t, 91, admitted.ChannelId)
+}
 
 func discordMediaRoutes(t *testing.T, handler http.HandlerFunc) func(string, string) *httptest.ResponseRecorder {
 	t.Helper()

@@ -579,6 +579,18 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 		}
 	case model.TaskStatusSuccess:
 		task.Progress = taskcommon.ProgressComplete
+		// Only the Doubao adaptor reports actual token counters. In particular,
+		// Kling's final unit deduction is a monetary quantity.
+		task.WindowUsage = nil
+		if ch.Type == constant.ChannelTypeDoubaoVideo || ch.Type == constant.ChannelTypeVolcEngine {
+			output, total := taskResult.CompletionTokens, taskResult.TotalTokens
+			if output > 0 || total > 0 {
+				task.WindowUsage = &model.WindowUsage{Output: int64(output), Total: int64(total)}
+				if output > 0 && total > output {
+					task.WindowUsage.Input = int64(total - output)
+				}
+			}
+		}
 		if task.FinishTime == 0 {
 			task.FinishTime = now
 		}

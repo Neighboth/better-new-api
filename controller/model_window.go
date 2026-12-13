@@ -57,7 +57,13 @@ func reserveRelayWindows(c *gin.Context, info *relaycommon.RelayInfo, rules []se
 	if choices < 1 || choices > helper.MaxTokensLimit || output < 0 || output > helper.MaxTokensLimit/choices {
 		return nil, types.NewErrorWithStatusCode(errors.New("invalid candidate count or combined output limit"), types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 	}
-	hold, err := model.ReplaceModelWindows(previous, info.UserId, rules, input, output, choices, time.Now().Unix())
+	var hold *model.ModelWindowHold
+	var err error
+	if info.TaskRelayInfo != nil && info.Request == nil {
+		hold, err = model.ReserveTaskWindows(previous, info.UserId, rules, time.Now().Unix())
+	} else {
+		hold, err = model.ReplaceModelWindows(previous, info.UserId, rules, input, output, choices, time.Now().Unix())
+	}
 	if err == nil {
 		info.WindowOutputBudget = hold.OutputBudget
 		return hold, nil

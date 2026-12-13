@@ -114,3 +114,32 @@ func TestModelWindowUnknownUsageDoesNotReleaseMissingDimensions(t *testing.T) {
 		assert.ErrorAs(t, err, &hit, "usage %+v", usage)
 	}
 }
+
+func TestModelWindowTaskCASRollsBackOnBadReservationAndIgnoresLaterWindow(t *testing.T) {
+	setupModelWindows(t, `[{"group":"free","models":["a"],"seconds":60,"input":5,"total":9}]`)
+	require.NoError(t, DB.AutoMigrate(&Task{}))
+	rules := setting.ModelWindowsFor("free", "a")
+	hold, err := ReserveTaskWindows(nil, 1, rules, 61)
+	require.NoError(t, err)
+	task := Task{UserId: 1, TaskID: "job", Status: TaskStatusInProgress, PrivateData: TaskPrivateData{ModelWindows: hold.Snapshot()}}
+	require.NoError(t, task.Insert())
+	task.Status = TaskStatusFailure
+	task.PrivateData.ModelWindows[0].UserID = 2
+	won, err := task.UpdateWithStatus(TaskStatusInProgress)
+	require.Error(t, err)
+	require.False(t, won)
+	var persisted Task
+	require.NoError(t, DB.First(&persisted, task.ID).Error)
+	require.EqualValues(t, TaskStatusInProgress, persisted.Status)
+	require.Equal(t, hold.Snapshot(), persisted.PrivateData.ModelWindows)
+	_, err = ReserveModelWindows(1, rules, 2, 3, 120)
+	require.NoError(t, err)
+	persisted.Status = TaskStatusFailure
+	won, err = persisted.UpdateWithStatus(TaskStatusInProgress)
+	require.NoError(t, err)
+	require.True(t, won)
+	var row ModelWindow
+	require.NoError(t, DB.First(&row).Error)
+	assert.EqualValues(t, 1, row.Requests)
+	assert.Equal(t, WindowUsage{Input: 2, Output: 3, Total: 5}, row.WindowUsage)
+}
