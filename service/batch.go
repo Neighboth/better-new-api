@@ -10,6 +10,7 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -29,9 +30,9 @@ const (
 )
 
 var (
-	batchCancelMu   sync.Mutex
-	batchCancels    = map[string]context.CancelFunc{}
-	batchSyncLocks  sync.Map // map[string]*sync.Mutex
+	batchCancelMu  sync.Mutex
+	batchCancels   = map[string]context.CancelFunc{}
+	batchSyncLocks sync.Map // map[string]*sync.Mutex
 )
 
 func lockBatchSync(batchID string) func() {
@@ -200,14 +201,45 @@ func getBatchHTTPClient(ch *model.Channel) (*http.Client, error) {
 		return http.DefaultClient, nil
 	}
 	settings := ch.GetSetting()
-	proxyURL := EffectiveRelayProxyURL(ch.Id, -1, ch.Key, settings.Proxy)
-	client, err := GetHttpClientWithProxySettings(proxyURL, settings)
+	// Native batch jobs have no key index and use the channel proxy.
+	if delay := ProxyCooldownSeconds(settings.Proxy); delay > 0 {
+		return nil, &WebRateLimitError{Seconds: delay}
+	}
+	client, err := GetHttpClientWithProxySettings(settings.Proxy, settings)
 	if err != nil {
 		return nil, err
 	}
 	cp := *client
 	cp.Timeout = 120 * time.Second
+	base := cp.Transport
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	cp.Transport = batchProviderTransport{base: base, proxy: settings.Proxy, channelID: ch.Id}
+	cp.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return &cp, nil
+}
+
+type batchProviderTransport struct {
+	base      http.RoundTripper
+	proxy     string
+	channelID int
+}
+
+func (t batchProviderTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if delay := ProxyCooldownSeconds(t.proxy); delay > 0 {
+		if req.Body != nil {
+			_ = req.Body.Close()
+		}
+		return nil, &WebRateLimitError{Seconds: delay}
+	}
+	guard := webLimitTransport{base: t.base, limits: providerLimits, provider: providerKey(req.URL)}
+	resp, err := guard.RoundTrip(req)
+	var limit *WebRateLimitError
+	if errors.As(err, &limit) && !limit.observedDeadline.IsZero() {
+		recordProxyDeadline(t.proxy, t.channelID, limit.observedDeadline)
+	}
+	return resp, err
 }
 
 // SubmitBatchJob dispatches a newly created BatchJob via native upstream Batch API
@@ -217,14 +249,27 @@ func SubmitBatchJob(job *model.BatchJob, ch *model.Channel, inputData []byte, li
 		return errors.New("no available channel for batch model")
 	}
 	baseURL := ResolveBatchChannelBaseURL(ch)
+	if target, err := url.Parse(baseURL); err == nil {
+		if limit := ProviderCooldown(target); limit != nil {
+			return limit
+		}
+	}
+	if delay := ProxyCooldownSeconds(ch.GetSetting().Proxy); delay > 0 {
+		return &WebRateLimitError{Seconds: delay}
+	}
 	apiKey := resolveBatchChannelKey(ch)
 	if baseURL == "" || apiKey == "" {
 		return errors.New("channel missing base URL or API key")
 	}
 
+	var limited *WebRateLimitError
 	// Attempt native Anthropic Message Batches API for Claude channels.
 	if ch.Type == constant.ChannelTypeAnthropic && job.Endpoint == "/v1/chat/completions" {
-		if upstreamID, err := submitNativeAnthropicBatch(ch, baseURL, apiKey, lines); err == nil && upstreamID != "" {
+		upstreamID, err := submitNativeAnthropicBatch(ch, baseURL, apiKey, lines)
+		if errors.As(err, &limited) {
+			return limited
+		}
+		if err == nil && upstreamID != "" {
 			job.ExecutionMode = "native_anthropic"
 			job.UpstreamBatchId = upstreamID
 			job.Status = "in_progress"
@@ -236,7 +281,11 @@ func SubmitBatchJob(job *model.BatchJob, ch *model.Channel, inputData []byte, li
 	// Attempt native OpenAI /v1/files + /v1/batches forwarding for OpenAI-compatible channels.
 	if ch.Type != constant.ChannelTypeAnthropic && ch.Type != constant.ChannelTypeGemini {
 		rewritten := rewriteBatchJSONLModels(lines, ch)
-		if upFileID, upBatchID, status, err := submitNativeOpenAIBatch(ch, baseURL, apiKey, job, rewritten); err == nil && upBatchID != "" {
+		upFileID, upBatchID, status, err := submitNativeOpenAIBatch(ch, baseURL, apiKey, job, rewritten)
+		if errors.As(err, &limited) {
+			return limited
+		}
+		if err == nil && upBatchID != "" {
 			job.ExecutionMode = "native_openai"
 			job.UpstreamInputFileId = upFileID
 			job.UpstreamBatchId = upBatchID
@@ -387,8 +436,8 @@ func submitNativeAnthropicBatch(ch *model.Channel, baseURL, apiKey string, lines
 	requests := make([]map[string]any, 0, len(lines))
 	for _, line := range lines {
 		var body struct {
-			Model       string `json:"model"`
-			MaxTokens   int    `json:"max_tokens"`
+			Model       string   `json:"model"`
+			MaxTokens   int      `json:"max_tokens"`
 			Temperature *float64 `json:"temperature,omitempty"`
 			Messages    []struct {
 				Role    string `json:"role"`

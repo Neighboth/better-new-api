@@ -255,7 +255,7 @@ func InitOptionMap() {
 	common.OptionMap["DataExportInterval"] = strconv.Itoa(common.DataExportInterval)
 	common.OptionMap["DataExportDefaultTime"] = common.DataExportDefaultTime
 	common.OptionMap["ProxyPoolEnabled"] = "true"
-	common.OptionMap["ProxyAutoTestIntervalMinutes"] = "15"
+	common.OptionMap["ProxyAutoTestIntervalMinutes"] = "60"
 	common.OptionMap["ProxyAutoDisableUnhealthy"] = "false"
 	common.OptionMap["DefaultCollapseSidebar"] = strconv.FormatBool(common.DefaultCollapseSidebar)
 	common.OptionMap["MjNotifyEnabled"] = strconv.FormatBool(setting.MjNotifyEnabled)
@@ -370,6 +370,10 @@ func SyncOptions(frequency int, afterSync func()) {
 
 func validateOptionValue(key string, value string) error {
 	switch key {
+	case "ProxyAutoTestIntervalMinutes":
+		if v, err := strconv.Atoi(value); err != nil || v < 1 || v > 1440 {
+			return fmt.Errorf("proxy check interval must be 1–1440 minutes")
+		}
 	case "online_search_setting.engine":
 		switch value {
 		case "disabled", "searxng", "wikipedia", "duckduckgo":

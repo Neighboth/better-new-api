@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -267,6 +268,12 @@ func CreateBatch(c *gin.Context) {
 		job.Status = "failed"
 		job.FailedAt = time.Now().Unix()
 		_ = model.SaveBatchJob(job)
+		var limited *service.WebRateLimitError
+		if errors.As(err, &limited) {
+			c.Header("Retry-After", strconv.FormatInt(limited.Seconds, 10))
+			batchAPIError(c, http.StatusTooManyRequests, "rate_limit_error", limited.Error())
+			return
+		}
 		batchAPIError(c, http.StatusBadGateway, "upstream_error", err.Error())
 		return
 	}

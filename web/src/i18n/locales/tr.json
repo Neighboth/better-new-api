@@ -1,5 +1,8 @@
 {
   "translation": {
+    "Health check interval (minutes)": "Sağlık kontrolü aralığı (dakika)",
+    "Checks measure latency and egress IP. Results expire after two intervals. Rate limits pause checks.": "Gecikme ve çıkış IP’si ölçülür. Sonuçlar iki kontrol aralığı boyunca geçerlidir. İstek sınırına ulaşılırsa kontroller duraklar.",
+    "A recent successful check and free capacity are required. Check the proxy and wait for any cooldown to end.": "Güncel bir başarılı kontrol ve boş kapasite gerekir. Proxy’yi kontrol edin ve varsa bekleme süresinin dolmasını bekleyin.",
     "Reference file limits": "Referans dosyası sınırları",
     "Image file limit (MiB)": "Görüntü dosyası sınırı (MiB)",
     "Audio file limit (MiB)": "Ses dosyası sınırı (MiB)",

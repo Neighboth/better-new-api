@@ -230,7 +230,7 @@ func EnqueueAepiRelay(c *gin.Context, relayInfo *relaycommon.RelayInfo) (*relayd
 // with an attempts counter and a backoff; when the fifteen-minute window from the
 // original park is exhausted the placeholder is marked FAILURE instead.
 func TryParkAepiUpstreamFailure(c *gin.Context, relayInfo *relaycommon.RelayInfo, taskErr *dto.TaskError) *relaydto.OpenAIVideo {
-	if taskErr == nil || taskErr.LocalError || taskErr.StatusCode == http.StatusTooManyRequests || channel.DiscordRelay(c) || c.GetBool(channel.ProviderRateLimited) {
+	if taskErr == nil || taskErr.LocalError || taskErr.StatusCode == http.StatusTooManyRequests || channel.DiscordRelay(c) || c.GetBool(channel.ProviderRateLimited) || c.GetString(channel.ProxyUnavailable) != "" {
 		return nil
 	}
 	if !IsAepiConcurrentLimitedModel(relayInfo.OriginModelName) {

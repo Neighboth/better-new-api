@@ -1,0 +1,134 @@
+package controller
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
+	"github.com/gin-gonic/gin"
+	"github.com/glebarez/sqlite"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
+)
+
+func proxyTestDB(t *testing.T) *gorm.DB {
+	t.Helper()
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	prior := model.DB
+	model.DB = db
+	t.Cleanup(func() { model.DB = prior; _ = sqlDB.Close() })
+	require.NoError(t, db.AutoMigrate(&model.ProxyPoolProxy{}, &model.ProxyPoolEvent{}, &model.ProxyPoolAssignment{}, &model.Channel{}, &model.ProxyPoolChannelPsiphon{}))
+	return db
+}
+
+func TestProxyHealthCheck429DoesNotMarkBroken(t *testing.T) {
+	db := proxyTestDB(t)
+	var calls atomic.Int32
+	worker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer worker.Close()
+	p := model.ProxyPoolProxy{URL: worker.URL, ProxyType: "cloudflare_worker", Enabled: true, LastTestStatus: "ok", EgressIP: "192.0.2.4", LastTestedAt: 151}
+	require.NoError(t, db.Create(&p).Error)
+	service.RecordProxyResponseLimit(worker.URL, 0, &http.Response{StatusCode: 429, Header: http.Header{"Retry-After": {"90001"}}})
+	for i := 0; i < 2; i++ {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodPost, "/test", nil)
+		c.Params = gin.Params{{Key: "id", Value: strconv.Itoa(p.Id)}}
+		TestProxyPoolProxy(c)
+		var result struct {
+			Data struct {
+				Skipped    bool  `json:"skipped"`
+				RetryAfter int64 `json:"retry_after"`
+			} `json:"data"`
+		}
+		require.NoError(t, common.Unmarshal(w.Body.Bytes(), &result))
+		assert.True(t, result.Data.Skipped)
+		assert.Greater(t, result.Data.RetryAfter, int64(86400))
+		assert.Equal(t, strconv.FormatInt(result.Data.RetryAfter, 10), w.Header().Get("Retry-After"))
+	}
+	assert.Zero(t, calls.Load())
+	saved, err := model.GetProxyPoolProxy(p.Id)
+	require.NoError(t, err)
+	assert.Equal(t, "ok", saved.LastTestStatus)
+	assert.Equal(t, p.EgressIP, saved.EgressIP)
+	assert.Equal(t, p.LastTestedAt, saved.LastTestedAt)
+}
+
+func TestProxyHealthRequiredOnManualAndAutoAssignment(t *testing.T) {
+	db := proxyTestDB(t)
+	ch := model.Channel{Id: 101, Type: constant.ChannelTypeKiloCodeAnon, Name: "local", Key: "fixture"}
+	require.NoError(t, db.Create(&ch).Error)
+	proxies := []model.ProxyPoolProxy{
+		{Enabled: true, URL: "http://first.invalid:1234", LastTestStatus: "fail"},
+		{Enabled: true, URL: "http://second.invalid:1234", LastTestStatus: "ok", LastTestedAt: time.Now().Unix(), EgressIP: "192.0.2.2"},
+		{Enabled: true, URL: "http://third.invalid:1234"},
+		{Enabled: true, URL: "http://fourth.invalid:1234", LastTestStatus: "ok", LastTestedAt: time.Now().Add(-72 * time.Hour).Unix(), EgressIP: "192.0.2.4"},
+	}
+	require.NoError(t, db.Create(&proxies).Error)
+	for _, manual := range []bool{false, true} {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Params = gin.Params{{Key: "id", Value: "101"}}
+		c.Request = httptest.NewRequest(http.MethodPost, "/assign", strings.NewReader(`{"channel_id":101,"proxy_ids":[1,3]}`))
+		if manual {
+			AssignProxyPoolManual(c)
+		} else {
+			AutoAssignProxyPool(c)
+		}
+		var res struct {
+			Success bool `json:"success"`
+		}
+		require.NoError(t, common.Unmarshal(w.Body.Bytes(), &res))
+		assert.Equal(t, !manual, res.Success, w.Body.String())
+		rows, err := model.ListProxyPoolAssignments(101)
+		require.NoError(t, err)
+		require.Len(t, rows, 1)
+		assert.Equal(t, proxies[1].Id, rows[0].ProxyId)
+	}
+}
+
+func TestProxyHealthBatchDeduplicatesAndKeepsManualDisable(t *testing.T) {
+	db := proxyTestDB(t)
+	for i := 0; i < 2; i++ {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodPost, "/import", strings.NewReader(`{"enabled":false,"proxies":[{"url":"http://one.invalid:3210"},{"url":"http://one.invalid:3210"}]}`))
+		BatchCreateProxyPoolProxies(c)
+	}
+	var rows []model.ProxyPoolProxy
+	require.NoError(t, db.Find(&rows).Error)
+	require.Len(t, rows, 1)
+	assert.False(t, rows[0].Enabled)
+	jobs, err := model.ListProxyPoolProxiesForAutoTest(10)
+	require.NoError(t, err)
+	assert.Empty(t, jobs)
+}
+
+func TestProxyHealthURLChangeInvalidatesMeasurements(t *testing.T) {
+	db := proxyTestDB(t)
+	p := model.ProxyPoolProxy{URL: "http://one.invalid:80", Enabled: true, LastTestStatus: "ok", LastTestedAt: time.Now().Unix(), EgressIP: "192.0.2.5"}
+	require.NoError(t, db.Create(&p).Error)
+	stale := p
+	p.URL = "http://other.invalid:80"
+	require.NoError(t, model.UpdateProxyPoolProxy(&p))
+	assert.Error(t, model.SaveProxyHealth(&stale, false))
+	saved, err := model.GetProxyPoolProxy(p.Id)
+	require.NoError(t, err)
+	assert.Empty(t, saved.LastTestStatus)
+	assert.Empty(t, saved.EgressIP)
+}

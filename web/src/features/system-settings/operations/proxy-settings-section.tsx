@@ -9,7 +9,11 @@ License, or (at your option) any later version.
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
-import { SettingsSection } from '../components/settings-section'
+
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Switch } from '@/components/ui/switch'
+
 import {
   SettingsForm,
   SettingsDescription,
@@ -17,9 +21,7 @@ import {
   SettingsSwitchContent,
 } from '../components/settings-form-layout'
 import { SettingsPageFormActions } from '../components/settings-page-context'
-import { Label } from '@/components/ui/label'
-import { Input } from '@/components/ui/input'
-import { Switch } from '@/components/ui/switch'
+import { SettingsSection } from '../components/settings-section'
 import { useUpdateOptionsBulk } from '../hooks/use-update-option'
 
 export interface ProxySettingsDefaults {
@@ -36,11 +38,20 @@ export function ProxySettingsSection({
   const { t } = useTranslation()
   const updateOptions = useUpdateOptionsBulk()
 
-  const [enabled, setEnabled] = useState(defaultValues?.ProxyPoolEnabled ?? true)
-  const [interval, setInterval] = useState(defaultValues?.ProxyAutoTestIntervalMinutes ?? 15)
-  const [autoDisable, setAutoDisable] = useState(defaultValues?.ProxyAutoDisableUnhealthy ?? false)
+  const [enabled, setEnabled] = useState(
+    defaultValues?.ProxyPoolEnabled ?? true
+  )
+  const [interval, setInterval] = useState(
+    String(defaultValues?.ProxyAutoTestIntervalMinutes ?? 60)
+  )
+  const validInterval =
+    /^\d+$/.test(interval) && Number(interval) >= 1 && Number(interval) <= 1440
+  const [autoDisable, setAutoDisable] = useState(
+    defaultValues?.ProxyAutoDisableUnhealthy ?? false
+  )
 
   const handleSave = async () => {
+    if (!validInterval) return
     try {
       await updateOptions.mutateAsync({
         ProxyPoolEnabled: String(enabled),
@@ -63,6 +74,7 @@ export function ProxySettingsSection({
       >
         <SettingsPageFormActions
           isSaving={updateOptions.isPending}
+          isSaveDisabled={!validInterval}
           onSave={() => void handleSave()}
         />
 
@@ -80,20 +92,22 @@ export function ProxySettingsSection({
           </SettingsSwitchItem>
 
           <div className='space-y-2'>
-            <Label>
-              {t('Automatic Speed Test Interval (Minutes)')}
+            <Label htmlFor='proxy-health-interval'>
+              {t('Health check interval (minutes)')}
             </Label>
             <SettingsDescription>
               {t(
-                'Background worker runs latency ping tests across all proxies at this interval to keep ms and speed up-to-date.'
+                'Checks measure latency and egress IP. Results expire after two intervals. Rate limits pause checks.'
               )}
             </SettingsDescription>
             <Input
+              id='proxy-health-interval'
+              aria-invalid={!validInterval}
               type='number'
               min={1}
               max={1440}
               value={interval}
-              onChange={(e) => setInterval(Math.max(1, Number(e.target.value) || 15))}
+              onChange={(e) => setInterval(e.target.value)}
               className='max-w-[200px]'
             />
           </div>

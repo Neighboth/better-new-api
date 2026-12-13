@@ -23,6 +23,7 @@ export interface ProxyPoolProxy {
   name: string
   url: string
   proxy_type?: string
+  auto_disabled?: boolean
   enabled: boolean
   last_test_status: string
   last_test_error: string
@@ -78,6 +79,8 @@ export interface ProxyPoolAssignResult {
 export interface ProxyPoolTestResult {
   id: number
   ok: boolean
+  skipped?: boolean
+  retry_after?: number
   egress_ip?: string
   latency_ms?: number
   error?: string
@@ -104,10 +107,9 @@ export async function listProxies(params?: {
   keyword?: string
   status?: string
 }): Promise<ApiEnvelope<ProxyPoolListResult | ProxyPoolProxy[]>> {
-  const res = await api.get<ApiEnvelope<ProxyPoolListResult | ProxyPoolProxy[]>>(
-    '/api/proxy-pool/',
-    { params }
-  )
+  const res = await api.get<
+    ApiEnvelope<ProxyPoolListResult | ProxyPoolProxy[]>
+  >('/api/proxy-pool/', { params })
   return res.data
 }
 
@@ -294,7 +296,9 @@ export async function assignProxiesManual(
   return res.data
 }
 
-export async function deleteAllProxies(): Promise<ApiEnvelope<{ deleted: number }>> {
+export async function deleteAllProxies(): Promise<
+  ApiEnvelope<{ deleted: number }>
+> {
   const res = await api.delete<ApiEnvelope<{ deleted: number }>>(
     '/api/proxy-pool/all'
   )
@@ -394,7 +398,10 @@ export async function assignChannelPsiphon(channelId: number): Promise<
     }
   }>
 > {
-  const res = await api.post(`/api/proxy-pool/channels/${channelId}/psiphon`, {})
+  const res = await api.post(
+    `/api/proxy-pool/channels/${channelId}/psiphon`,
+    {}
+  )
   return res.data
 }
 

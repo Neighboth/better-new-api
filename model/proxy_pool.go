@@ -1,6 +1,8 @@
 package model
 
 import (
+	"errors"
+	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -11,13 +13,14 @@ import (
 
 // ProxyPoolProxy is an admin-registered outbound proxy that can be bound to
 // individual keys of a multi-key channel. The relay resolves the proxy per
-// request through service.EffectiveRelayProxyURL.
+// request through service.AcquireRelayProxy.
 type ProxyPoolProxy struct {
 	Id             int    `json:"id" gorm:"primaryKey;autoIncrement"`
 	Name           string `json:"name" gorm:"type:varchar(191);not null;default:''"`
 	URL            string `json:"url" gorm:"type:text;not null"`
 	ProxyType      string `json:"proxy_type" gorm:"type:varchar(32);default:'standard'"`
-	Enabled        bool   `json:"enabled" gorm:"not null;default:true"`
+	Enabled        bool   `json:"enabled" gorm:"not null"`
+	AutoDisabled   bool   `json:"auto_disabled" gorm:"not null;default:false"`
 	LastTestStatus string `json:"last_test_status" gorm:"type:varchar(32);default:''"`
 	LastTestError  string `json:"last_test_error" gorm:"type:text"`
 	LastTestedAt   int64  `json:"last_tested_at" gorm:"not null;default:0"`
@@ -217,20 +220,46 @@ func ListProxyPoolProxiesPaged(page, pageSize int, keyword string, status string
 	}, nil
 }
 
+var proxyImportMu sync.Mutex
+
 func BatchCreateProxyPoolProxies(proxies []ProxyPoolProxy) (int, error) {
 	if DB == nil || len(proxies) == 0 {
 		return 0, nil
 	}
-	now := common.GetTimestamp()
-	for i := range proxies {
-		proxies[i].CreatedAt = now
-		proxies[i].UpdatedAt = now
+	if len(proxies) > 500 {
+		return 0, errors.New("proxy import limit exceeded")
 	}
-	err := DB.CreateInBatches(proxies, 500).Error
-	if err != nil {
+	proxyImportMu.Lock()
+	defer proxyImportMu.Unlock()
+	urls := make([]string, 0, len(proxies))
+	for _, p := range proxies {
+		urls = append(urls, p.URL)
+	}
+	var existing []string
+	if err := DB.Model(&ProxyPoolProxy{}).Distinct("url").Where("url IN ?", urls).Limit(len(urls)).Pluck("url", &existing).Error; err != nil {
 		return 0, err
 	}
-	return len(proxies), nil
+	seen := make(map[string]bool, len(urls))
+	for _, raw := range existing {
+		seen[raw] = true
+	}
+	now := common.GetTimestamp()
+	fresh := make([]ProxyPoolProxy, 0, len(proxies))
+	for _, p := range proxies {
+		if seen[p.URL] {
+			continue
+		}
+		seen[p.URL] = true
+		p.CreatedAt, p.UpdatedAt = now, now
+		fresh = append(fresh, p)
+	}
+	if len(fresh) == 0 {
+		return 0, nil
+	}
+	if err := DB.CreateInBatches(fresh, 50).Error; err != nil {
+		return 0, err
+	}
+	return len(fresh), nil
 }
 
 // ListProxyPoolProxiesByIDs returns the proxies with the given ids, ordered
@@ -351,11 +380,11 @@ func ListProxyPoolProxiesForAutoTest(limit int) ([]ProxyPoolProxy, error) {
 	if DB == nil {
 		return []ProxyPoolProxy{}, nil
 	}
-	if limit <= 0 {
-		limit = 1000
+	if limit <= 0 || limit > 64 {
+		limit = 64
 	}
 	var proxies []ProxyPoolProxy
-	err := DB.Order("last_tested_at ASC, id ASC").Limit(limit).Find(&proxies).Error
+	err := DB.Where("enabled = ? OR auto_disabled = ?", true, true).Order("last_tested_at ASC, id ASC").Limit(limit).Find(&proxies).Error
 	return proxies, err
 }
 
@@ -434,6 +463,15 @@ func GetProxyPoolProxy(id int) (*ProxyPoolProxy, error) {
 }
 
 func CreateProxyPoolProxy(proxy *ProxyPoolProxy) error {
+	proxyImportMu.Lock()
+	defer proxyImportMu.Unlock()
+	var count int64
+	if err := DB.Model(&ProxyPoolProxy{}).Where("url = ?", proxy.URL).Count(&count).Error; err != nil {
+		return err
+	}
+	if count > 0 {
+		return errors.New("proxy already registered")
+	}
 	now := common.GetTimestamp()
 	proxy.CreatedAt = now
 	proxy.UpdatedAt = now
@@ -441,8 +479,52 @@ func CreateProxyPoolProxy(proxy *ProxyPoolProxy) error {
 }
 
 func UpdateProxyPoolProxy(proxy *ProxyPoolProxy) error {
-	proxy.UpdatedAt = common.GetTimestamp()
-	return DB.Save(proxy).Error
+	proxyImportMu.Lock()
+	defer proxyImportMu.Unlock()
+	return DB.Transaction(func(tx *gorm.DB) error {
+		var current ProxyPoolProxy
+		if err := lockForUpdate(tx).First(&current, proxy.Id).Error; err != nil {
+			return err
+		}
+		fields := []string{"name", "enabled", "auto_disabled", "updated_at"}
+		if proxy.URL != current.URL {
+			var count int64
+			if err := tx.Model(&ProxyPoolProxy{}).Where("id <> ? AND url = ?", proxy.Id, proxy.URL).Count(&count).Error; err != nil {
+				return err
+			}
+			if count > 0 {
+				return errors.New("proxy already registered")
+			}
+			proxy.LastTestedAt, proxy.LatencyMs = 0, 0
+			proxy.LastTestStatus, proxy.LastTestError, proxy.EgressIP = "", "", ""
+			proxy.CountryName, proxy.CountryCode, proxy.City, proxy.ISP = "", "", "", ""
+			fields = append(fields, "url", "last_tested_at", "last_test_status", "last_test_error", "latency_ms", "egress_ip", "country_name", "country_code", "city", "isp")
+		}
+		proxy.UpdatedAt = common.GetTimestamp()
+		return tx.Model(proxy).Select(fields).Updates(proxy).Error
+	})
+}
+
+// Commit only health fields, and only to the endpoint actually tested. Never
+// recreate a removed row or undo an operator's mid-test disable or URL edit.
+func SaveProxyHealth(p *ProxyPoolProxy, autoDisable bool) error {
+	return DB.Transaction(func(tx *gorm.DB) error {
+		var current ProxyPoolProxy
+		if err := lockForUpdate(tx).First(&current, p.Id).Error; err != nil {
+			return err
+		}
+		if current.URL != p.URL || current.ProxyType != p.ProxyType || current.LastTestedAt != p.LastTestedAt || current.Enabled != p.Enabled || current.AutoDisabled != p.AutoDisabled {
+			return errors.New("proxy changed during health check")
+		}
+		p.LastTestedAt = common.GetTimestamp()
+		if p.LastTestStatus == "ok" && p.AutoDisabled {
+			p.Enabled, p.AutoDisabled = true, false
+		}
+		if p.LastTestStatus == "fail" && autoDisable && p.Enabled {
+			p.Enabled, p.AutoDisabled = false, true
+		}
+		return tx.Model(p).Select("last_tested_at", "last_test_status", "last_test_error", "latency_ms", "egress_ip", "country_name", "country_code", "city", "isp", "enabled", "auto_disabled").Updates(p).Error
+	})
 }
 
 func DeleteProxyPoolProxy(id int) error {
@@ -503,36 +585,28 @@ func DeleteAllProxyPoolAssignments() error {
 	return DB.Where("id > ?", 0).Delete(&ProxyPoolAssignment{}).Error
 }
 
-// ProxyPoolAssignmentURLMap loads the (channel_id, key_index) -> proxy URL
-// mapping for every assignment whose proxy is enabled. Disabled proxies are
-// skipped, leaving their keys on the channel's own default path (or direct).
-func ProxyPoolAssignmentURLMap() (map[int]map[int]string, error) {
+// Resolve even disabled assignments: absence permits the configured path,
+// whereas a disabled or missing bound endpoint must fail closed.
+func AssignedRelayProxy(channelID, keyIndex int) (ProxyPoolProxy, error) {
+	var a ProxyPoolAssignment
 	if DB == nil {
-		return make(map[int]map[int]string), nil
+		return ProxyPoolProxy{}, errors.New("proxy inventory unavailable")
 	}
-	var rows []struct {
-		ChannelId int
-		KeyIndex  int
-		URL       string
+	q := DB.Where("channel_id = ?", channelID)
+	if keyIndex >= 0 {
+		q = q.Where("key_index = ?", keyIndex)
 	}
-	err := DB.Table("proxy_pool_assignments").
-		Select("proxy_pool_assignments.channel_id AS channel_id, proxy_pool_assignments.key_index AS key_index, proxy_pool_proxies.url AS url").
-		Joins("JOIN proxy_pool_proxies ON proxy_pool_proxies.id = proxy_pool_assignments.proxy_id").
-		Where("proxy_pool_proxies.enabled = ?", true).
-		Scan(&rows).Error
+	// Anonymous assignments have no API key index. Keep the first explicit
+	// binding even if the operator has removed a preceding slot.
+	q = q.Order("key_index ASC").Limit(1).Find(&a)
+	if q.Error != nil || q.RowsAffected == 0 {
+		return ProxyPoolProxy{}, q.Error
+	}
+	p, err := GetProxyPoolProxy(a.ProxyId)
 	if err != nil {
-		return nil, err
+		return ProxyPoolProxy{}, err
 	}
-	result := make(map[int]map[int]string, 16)
-	for _, row := range rows {
-		channelKeys, ok := result[row.ChannelId]
-		if !ok {
-			channelKeys = make(map[int]string)
-			result[row.ChannelId] = channelKeys
-		}
-		channelKeys[row.KeyIndex] = row.URL
-	}
-	return result, nil
+	return *p, nil
 }
 
 // MultiKeyChannelSummary is the safe projection the Proxy Pool admin page

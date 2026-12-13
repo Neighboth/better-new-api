@@ -1,5 +1,8 @@
 {
   "translation": {
+    "Health check interval (minutes)": "健康檢查間隔（分鐘）",
+    "Checks measure latency and egress IP. Results expire after two intervals. Rate limits pause checks.": "檢查延遲和出口 IP。結果在兩個檢查週期後失效。遇到流量限制時暫停檢查。",
+    "A recent successful check and free capacity are required. Check the proxy and wait for any cooldown to end.": "代理伺服器須於近期通過檢查且有可用容量。請檢查代理伺服器並等待冷卻期結束。",
     "Reference file limits": "參考檔案大小限制",
     "Image file limit (MiB)": "影像檔案限制 (MiB)",
     "Audio file limit (MiB)": "音訊檔案限制 (MiB)",

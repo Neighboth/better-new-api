@@ -1,5 +1,8 @@
 {
   "translation": {
+    "Health check interval (minutes)": "Chu kỳ kiểm tra tình trạng (phút)",
+    "Checks measure latency and egress IP. Results expire after two intervals. Rate limits pause checks.": "Kiểm tra độ trễ và IP đầu ra. Kết quả hết hạn sau hai chu kỳ. Việc kiểm tra tạm dừng khi đạt giới hạn yêu cầu.",
+    "A recent successful check and free capacity are required. Check the proxy and wait for any cooldown to end.": "Proxy phải vừa được kiểm tra thành công và còn khả năng phục vụ. Hãy kiểm tra proxy và chờ hết thời gian tạm dừng nếu có.",
     "Reference file limits": "Giới hạn tệp tham chiếu",
     "Image file limit (MiB)": "Giới hạn tệp hình ảnh (MiB)",
     "Audio file limit (MiB)": "Giới hạn tệp âm thanh (MiB)",

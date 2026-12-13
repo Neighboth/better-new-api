@@ -537,6 +537,19 @@ func enforceChannelRequestInterval(channelId int, intervalSec int) {
 	}
 }
 
+const ProxyUnavailable = "relay_proxy_unavailable"
+
+func proxyRejection(c *gin.Context, err error) *http.Response {
+	var limited *service.WebRateLimitError
+	if errors.As(err, &limited) {
+		c.Set(ProviderRateLimited, true)
+		return service.RateLimitResponse(c, limited.Seconds)
+	}
+	c.Set(ProxyUnavailable, err.Error())
+	body, _ := common2.Marshal(map[string]any{"error": map[string]string{"code": "proxy_unavailable", "message": err.Error()}})
+	return &http.Response{StatusCode: http.StatusServiceUnavailable, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(bytes.NewReader(body))}
+}
+
 func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http.Response, error) {
 	providerURL := req.URL
 	isAnonChannel := info.ChannelType == rootconstant.ChannelTypeOpenCode || info.ChannelType == rootconstant.ChannelTypeKiloCodeAnon || info.ChannelType == rootconstant.ChannelTypeOHVCloudAnon
@@ -565,34 +578,44 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 	if info.ChannelIsMultiKey {
 		keyIndex = info.ChannelMultiKeyIndex
 	}
-	rawProxyURL = service.EffectiveRelayProxyURL(info.ChannelId, keyIndex, info.ApiKey, rawProxyURL)
-	isLocalhost := info != nil && (strings.Contains(info.ChannelBaseUrl, "localhost") || strings.Contains(info.ChannelBaseUrl, "127.0.0.1"))
-	usingUnifiedTunnel := false
-	var activeTunnelSel *service.UnifiedTunnelSelection
-	releaseActiveTunnel := func() {
-		if activeTunnelSel != nil && activeTunnelSel.Release != nil {
-			activeTunnelSel.Release()
-			activeTunnelSel = nil
+	var tunnelRelease func()
+	if isAnonChannel && service.IsUnifiedTunnelEnabledForChannel(info.ChannelId) {
+		sel, ok := service.AcquireUnifiedAnonTunnel(info.ChannelId, nil)
+		if !ok || sel == nil || sel.ProxyURL == "" {
+			return proxyRejection(c, service.ErrProxyUnavailable), nil
+		}
+		tunnelRelease = sel.Release
+		rawProxyURL = sel.ProxyURL
+		keyIndex = -1
+	}
+	route, routeErr := service.AcquireRelayProxy(info.ChannelId, keyIndex, isAnonChannel && tunnelRelease == nil, rawProxyURL)
+	if routeErr != nil {
+		if tunnelRelease != nil {
+			tunnelRelease()
+		}
+		return proxyRejection(c, routeErr), nil
+	}
+	release := func() {
+		if route.Release != nil {
+			route.Release()
+		}
+		if tunnelRelease != nil {
+			tunnelRelease()
 		}
 	}
-	defer releaseActiveTunnel()
-
-	if isAnonChannel && !isLocalhost {
-		if sel, ok := service.AcquireUnifiedAnonTunnel(info.ChannelId, nil); ok && sel != nil && sel.ProxyURL != "" {
-			activeTunnelSel = sel
-			rawProxyURL = sel.ProxyURL
-			usingUnifiedTunnel = true
+	leased := false
+	defer func() {
+		if !leased {
+			release()
 		}
-	}
-	if !usingUnifiedTunnel && isAnonChannel && !isLocalhost && common2.OptionMap["ProxyPoolEnabled"] == "true" {
-		rawProxyURL = service.GetNextProxyForAnonChannel(info.ChannelId, rawProxyURL)
-	}
+	}()
+	rawProxyURL = route.URL
 	cooldownProxyURL := rawProxyURL
 	if seconds := service.ProxyCooldownSeconds(rawProxyURL); seconds > 0 {
 		c.Set(ProviderRateLimited, true)
 		return service.RateLimitResponse(c, seconds), nil
 	}
-	if service.IsCloudflareWorkerProxy(rawProxyURL) {
+	if route.Worker {
 		if req != nil && req.URL != nil {
 			originalURL := req.URL.String()
 			req.Header.Set("X-Target-URL", originalURL)
@@ -711,6 +734,10 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 
 	if c.Request.Body != nil {
 		_ = c.Request.Body.Close()
+	}
+	if route.Release != nil || tunnelRelease != nil {
+		resp.Body = service.LeaseProxyBody(resp.Body, release)
+		leased = true
 	}
 	return resp, nil
 }

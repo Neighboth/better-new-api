@@ -1,5 +1,8 @@
 {
   "translation": {
+    "Health check interval (minutes)": "Интервал проверки (минуты)",
+    "Checks measure latency and egress IP. Results expire after two intervals. Rate limits pause checks.": "Проверяются задержка и исходящий IP. Результаты действуют два интервала. При ограничении частоты запросов проверки приостанавливаются.",
+    "A recent successful check and free capacity are required. Check the proxy and wait for any cooldown to end.": "Нужны недавняя успешная проверка и свободные ресурсы. Проверьте прокси и дождитесь окончания паузы, если она действует.",
     "Reference file limits": "Ограничения файлов-референсов",
     "Image file limit (MiB)": "Лимит файла изображения (MiB)",
     "Audio file limit (MiB)": "Лимит аудиофайла (MiB)",

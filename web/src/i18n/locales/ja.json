@@ -1,5 +1,8 @@
 {
   "translation": {
+    "Health check interval (minutes)": "ヘルスチェックの間隔（分）",
+    "Checks measure latency and egress IP. Results expire after two intervals. Rate limits pause checks.": "遅延と送信元 IP を確認します。結果はチェック間隔の 2 倍の時間が経つと失効します。レート制限中はチェックを一時停止します。",
+    "A recent successful check and free capacity are required. Check the proxy and wait for any cooldown to end.": "直近のチェックに合格し、空き容量がある必要があります。プロキシを確認し、クールダウン中は終了までお待ちください。",
     "Reference file limits": "参照ファイルの上限",
     "Image file limit (MiB)": "画像ファイルの上限 (MiB)",
     "Audio file limit (MiB)": "音声ファイルの上限 (MiB)",

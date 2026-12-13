@@ -3,6 +3,7 @@ package controller
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -64,12 +65,13 @@ type batchCreateProxyRequest struct {
 
 func BatchCreateProxyPoolProxies(c *gin.Context) {
 	var req batchCreateProxyRequest
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20)
 	if err := common.DecodeJson(c.Request.Body, &req); err != nil {
 		common.ApiErrorMsg(c, "invalid request body")
 		return
 	}
-	if len(req.Proxies) == 0 {
-		common.ApiErrorMsg(c, "no proxies provided")
+	if len(req.Proxies) == 0 || len(req.Proxies) > 500 {
+		common.ApiErrorMsg(c, "provide 1 to 500 proxies")
 		return
 	}
 
@@ -88,12 +90,9 @@ func BatchCreateProxyPoolProxies(c *gin.Context) {
 		if rawURL == "" {
 			continue
 		}
-		normalized, err := common.NormalizeProxyLine(rawURL)
+		normalized, err := proxyPoolURL(rawURL)
 		if err != nil {
-			if _, parseErr := common.ParseProxyURLStrict(rawURL); parseErr != nil {
-				continue
-			}
-			normalized = rawURL
+			continue
 		}
 		enabled := baseEnabled
 		if item.Enabled != nil {
@@ -125,7 +124,6 @@ func BatchCreateProxyPoolProxies(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	service.InvalidateProxyPoolCache()
 	model.RecordProxyPoolEvent(0, -1, 0, "", "import", fmt.Sprintf("Imported %d proxy(ies) into the pool", count))
 	common.ApiSuccess(c, gin.H{
 		"count": count,
@@ -138,15 +136,13 @@ type proxyPoolProxyRequest struct {
 	Enabled *bool  `json:"enabled"`
 }
 
-func validateProxyPoolURL(url string) error {
-	trimmed := strings.TrimSpace(url)
-	if trimmed == "" {
-		return fmt.Errorf("proxy URL must not be empty")
+func proxyPoolURL(raw string) (string, error) {
+	u, err := common.ParseProxyURLStrict(raw)
+	if err != nil || u == nil || len(raw) > 4096 {
+		return "", errors.New("invalid proxy URL")
 	}
-	if _, err := common.ParseProxyURLStrict(trimmed); err != nil {
-		return err
-	}
-	return nil
+	u.Host = strings.ToLower(u.Host)
+	return u.String(), nil
 }
 
 func CreateProxyPoolProxy(c *gin.Context) {
@@ -155,8 +151,8 @@ func CreateProxyPoolProxy(c *gin.Context) {
 		common.ApiErrorMsg(c, "invalid request body")
 		return
 	}
-	req.URL = strings.TrimSpace(req.URL)
-	if err := validateProxyPoolURL(req.URL); err != nil {
+	normalized, err := proxyPoolURL(req.URL)
+	if err != nil {
 		common.ApiErrorMsg(c, err.Error())
 		return
 	}
@@ -166,14 +162,13 @@ func CreateProxyPoolProxy(c *gin.Context) {
 	}
 	proxy := &model.ProxyPoolProxy{
 		Name:    strings.TrimSpace(req.Name),
-		URL:     req.URL,
+		URL:     normalized,
 		Enabled: enabled,
 	}
 	if err := model.CreateProxyPoolProxy(proxy); err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	service.InvalidateProxyPoolCache()
 	common.ApiSuccess(c, proxy)
 }
 
@@ -194,23 +189,24 @@ func UpdateProxyPoolProxy(c *gin.Context) {
 		return
 	}
 	if url := strings.TrimSpace(req.URL); url != "" {
-		if err := validateProxyPoolURL(url); err != nil {
+		normalized, err := proxyPoolURL(url)
+		if err != nil {
 			common.ApiErrorMsg(c, err.Error())
 			return
 		}
-		proxy.URL = url
+		proxy.URL = normalized
 	}
 	if req.Name != "" {
 		proxy.Name = strings.TrimSpace(req.Name)
 	}
 	if req.Enabled != nil {
 		proxy.Enabled = *req.Enabled
+		proxy.AutoDisabled = false
 	}
 	if err := model.UpdateProxyPoolProxy(proxy); err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	service.InvalidateProxyPoolCache()
 	common.ApiSuccess(c, proxy)
 }
 
@@ -224,7 +220,6 @@ func DeleteProxyPoolProxy(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	service.InvalidateProxyPoolCache()
 	common.ApiSuccess(c, gin.H{})
 }
 
@@ -239,46 +234,20 @@ func TestProxyPoolProxy(c *gin.Context) {
 		common.ApiErrorMsg(c, "proxy not found")
 		return
 	}
-	res, testErr := service.TestProxyEgressInfo(proxy.URL, proxy.ProxyType)
-	proxy.LastTestedAt = time.Now().Unix()
-	if testErr != nil {
-		proxy.LastTestStatus = "fail"
-		proxy.LastTestError = truncateError(testErr.Error())
-		proxy.EgressIP = ""
-		proxy.LatencyMs = 0
-	} else {
-		proxy.LastTestStatus = "ok"
-		proxy.LastTestError = ""
-		proxy.EgressIP = res.EgressIP
-		proxy.LatencyMs = res.LatencyMs
-		if res.CountryCode != "" {
-			proxy.CountryCode = res.CountryCode
-			proxy.CountryName = res.CountryName
-			proxy.City = res.City
-			proxy.ISP = res.ISP
+	if err := service.CheckProxyHealth(c.Request.Context(), proxy, false); err != nil {
+		var limited *service.WebRateLimitError
+		result := gin.H{"id": id, "ok": false, "skipped": true}
+		if errors.As(err, &limited) {
+			c.Header("Retry-After", strconv.FormatInt(limited.Seconds, 10))
+			result["retry_after"] = limited.Seconds
 		}
-		if res.ProxyType != "" && proxy.ProxyType != res.ProxyType {
-			proxy.ProxyType = res.ProxyType
-		}
-	}
-	_ = model.UpdateProxyPoolProxy(proxy)
-	service.InvalidateProxyPoolCache()
-	if testErr != nil {
-		c.JSON(http.StatusOK, gin.H{
-			"success": true,
-			"message": "",
-			"data": gin.H{
-				"id":         id,
-				"ok":         false,
-				"latency_ms": proxy.LatencyMs,
-				"error":      proxy.LastTestError,
-			},
-		})
+		common.ApiSuccess(c, result)
 		return
 	}
 	common.ApiSuccess(c, gin.H{
 		"id":           id,
-		"ok":           true,
+		"ok":           proxy.LastTestStatus == "ok",
+		"error":        proxy.LastTestError,
 		"egress_ip":    proxy.EgressIP,
 		"latency_ms":   proxy.LatencyMs,
 		"country_code": proxy.CountryCode,
@@ -286,13 +255,6 @@ func TestProxyPoolProxy(c *gin.Context) {
 		"city":         proxy.City,
 		"isp":          proxy.ISP,
 	})
-}
-
-func truncateError(text string) string {
-	if len(text) <= 480 {
-		return text
-	}
-	return text[:480] + "…"
 }
 
 func isPsiphonSupportedChannel(channelType int) bool {
@@ -480,7 +442,7 @@ func AssignProxyPoolManual(c *gin.Context) {
 		return
 	}
 	found := make(map[int]model.ProxyPoolProxy, len(proxies))
-	for _, proxy := range proxies {
+	for _, proxy := range service.ReadyProxyAssignments(proxies) {
 		found[proxy.Id] = proxy
 	}
 	missing := make([]int, 0)
@@ -494,7 +456,7 @@ func AssignProxyPoolManual(c *gin.Context) {
 		ordered = append(ordered, proxy)
 	}
 	if len(missing) > 0 {
-		common.ApiErrorMsg(c, fmt.Sprintf("proxies not found: %v", missing))
+		common.ApiErrorMsg(c, "proxy_not_ready")
 		return
 	}
 	if len(ordered) == 0 {
@@ -515,7 +477,6 @@ func AssignProxyPoolManual(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	service.InvalidateProxyPoolCache()
 	model.RecordProxyPoolEvent(id, -1, 0, "", "assign_manual", fmt.Sprintf("Manual assignment: bound %d proxy(ies) across %d key slot(s)", len(ordered), len(mapping)))
 	common.ApiSuccess(c, gin.H{
 		"channel_id":  id,
@@ -558,23 +519,15 @@ func AutoAssignProxyPool(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	enabled := make([]model.ProxyPoolProxy, 0, len(proxies))
-	for _, proxy := range proxies {
-		if proxy.Enabled {
-			enabled = append(enabled, proxy)
-		}
-	}
+	enabled := service.ReadyProxyAssignments(proxies)
 	if len(enabled) == 0 {
-		common.ApiErrorMsg(c, "no enabled proxy in the pool")
+		common.ApiErrorMsg(c, "proxy_not_ready")
 		return
 	}
 	var mapping map[int]int
 	if isAnon {
-		// Anonymous channels can bind unlimited proxies across the pool
-		mapping = make(map[int]int, len(enabled))
-		for i, p := range enabled {
-			mapping[i] = p.Id
-		}
+		enabled = enabled[:1]
+		mapping = map[int]int{0: enabled[0].Id}
 	} else {
 		mapping = fairAssignKeysToProxies(req.ChannelId, len(keyLines), enabled)
 	}
@@ -582,7 +535,6 @@ func AutoAssignProxyPool(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	service.InvalidateProxyPoolCache()
 	model.RecordProxyPoolEvent(req.ChannelId, -1, 0, "", "assign", fmt.Sprintf("Assigned %d key index entries to %d enabled proxy(ies)", len(mapping), len(enabled)))
 	common.ApiSuccess(c, gin.H{
 		"channel_id":  req.ChannelId,
@@ -735,7 +687,6 @@ func UnassignProxyPoolProxy(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	service.InvalidateProxyPoolCache()
 	model.RecordProxyPoolEvent(0, -1, id, "", "unassign", fmt.Sprintf("Unassigned proxy #%d from all channels", id))
 	common.ApiSuccess(c, gin.H{
 		"proxy_id": id,
@@ -753,23 +704,14 @@ func RebalanceAllProxyPoolChannels(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	enabled := make([]model.ProxyPoolProxy, 0, len(proxies))
-	for _, proxy := range proxies {
-		if proxy.Enabled {
-			enabled = append(enabled, proxy)
-		}
-	}
+	enabled := service.ReadyProxyAssignments(proxies)
 	if len(enabled) == 0 {
-		common.ApiErrorMsg(c, "no enabled proxy in the pool")
+		common.ApiErrorMsg(c, "proxy_not_ready")
 		return
 	}
 
 	rebalancedChannels := 0
 	totalKeysAssigned := 0
-
-	// Clear all existing assignments first so fair allocation runs globally
-	// Clear every assignment before re-balancing: no stale mapping may survive.
-	_ = model.DeleteAllProxyPoolAssignments()
 
 	roundUsage := make(map[int]int, len(enabled))
 	for _, summary := range channels {
@@ -782,10 +724,7 @@ func RebalanceAllProxyPoolChannels(c *gin.Context) {
 		}
 		isAnon := ch.Type == constant.ChannelTypeOpenCode || ch.Type == constant.ChannelTypeKiloCodeAnon || ch.Type == constant.ChannelTypeOHVCloudAnon
 		if isAnon {
-			mapping := make(map[int]int, len(enabled))
-			for i, p := range enabled {
-				mapping[i] = p.Id
-			}
+			mapping := map[int]int{0: enabled[0].Id}
 			if err := model.ReplaceProxyPoolAssignments(summary.Id, mapping); err == nil {
 				rebalancedChannels++
 				totalKeysAssigned += len(mapping)
@@ -819,7 +758,6 @@ func RebalanceAllProxyPoolChannels(c *gin.Context) {
 		}
 	}
 
-	service.InvalidateProxyPoolCache()
 	common.ApiSuccess(c, gin.H{
 		"rebalanced_channels": rebalancedChannels,
 		"total_keys_assigned": totalKeysAssigned,
@@ -838,7 +776,6 @@ func ClearChannelProxyPoolAssignments(c *gin.Context) {
 		return
 	}
 	service.StopUnifiedTunnelForChannel(id)
-	service.InvalidateProxyPoolCache()
 	model.RecordProxyPoolEvent(id, -1, 0, "", "clear", "Cleared all proxy and VPNGate + Psiphon assignments for this channel")
 	common.ApiSuccess(c, gin.H{
 		"channel_id": id,
@@ -1034,7 +971,6 @@ func DeployCloudflareWorkerProxy(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	service.InvalidateProxyPoolCache()
 	common.ApiSuccess(c, proxy)
 }
 
@@ -1067,7 +1003,6 @@ func ClearProxyPoolAssignments(c *gin.Context) {
 	if channelId > 0 {
 		service.StopUnifiedTunnelForChannel(channelId)
 	}
-	service.InvalidateProxyPoolCache()
 	if channelId == 0 {
 		model.RecordProxyPoolEvent(0, -1, 0, "", "clear", "Cleared ALL proxy assignments across all channels")
 	} else {
@@ -1096,7 +1031,6 @@ func AssignChannelPsiphon(c *gin.Context) {
 		return
 	}
 	st, vgStatus, startErr := service.StartUnifiedTunnelForChannel(id)
-	service.InvalidateProxyPoolCache()
 	if startErr != nil {
 		model.RecordProxyPoolEvent(id, -1, 0, "", "psiphon_error", startErr.Error())
 		common.ApiErrorMsg(c, startErr.Error())
@@ -1219,7 +1153,6 @@ func DeleteAllProxyPoolProxies(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	service.InvalidateProxyPoolCache()
 	model.RecordProxyPoolEvent(0, -1, 0, "", "clear_all", fmt.Sprintf("Deleted all %d proxies and cleared all pool assignments", count))
 	common.ApiSuccess(c, gin.H{
 		"deleted": count,

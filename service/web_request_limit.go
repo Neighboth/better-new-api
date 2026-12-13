@@ -32,7 +32,12 @@ func FetchRetryDeadline(header string, now time.Time) time.Time {
 	return now.Add(time.Minute)
 }
 
-type WebRateLimitError struct{ Seconds int64 }
+type WebRateLimitError struct {
+	Seconds int64
+	// Only set when this request actually received a 429. A local rejection
+	// must not penalize a proxy that never handled the request.
+	observedDeadline time.Time
+}
 
 func (e *WebRateLimitError) Error() string {
 	return fmt.Sprintf("upstream returned 429; retry after %d seconds", e.Seconds)
@@ -150,7 +155,9 @@ func (t webLimitTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 			state.deadline = deadline
 		}
 		if connectLimited || !t.keepResponse {
-			err = webRateLimit(state.deadline, now)
+			limit := webRateLimit(state.deadline, now)
+			limit.observedDeadline = state.deadline
+			err = limit
 		}
 	}
 	if state.active == 0 && !state.deadline.After(now) {

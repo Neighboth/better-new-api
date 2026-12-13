@@ -20,7 +20,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   AlertTriangle,
   CheckCircle2,
-  CircleX,
   Cloud,
   Copy,
   Eye,
@@ -192,34 +191,39 @@ export function ProxyPool() {
   const [isBatchRenaming, setIsBatchRenaming] = useState(false)
   const [isBatchDeleting, setIsBatchDeleting] = useState(false)
 
+  const showSkippedCheck = (seconds?: number) => {
+    toast.error(
+      seconds
+        ? t('On cooldown · {{seconds}}s left', { seconds })
+        : t('Proxy could not be tested')
+    )
+  }
+
   const handleBatchTest = async () => {
     if (selectedProxyIds.length === 0) return
     setIsBatchTesting(true)
     let okCount = 0
     let failCount = 0
     try {
-      await Promise.all(
-        selectedProxyIds.map(async (id) => {
-          try {
-            const res = await testProxy(id)
-            if (res.data?.ok) {
-              okCount++
-            } else {
-              failCount++
-            }
-          } catch {
-            failCount++
-          }
-        })
-      )
+      for (const id of selectedProxyIds) {
+        const res = await testProxy(id)
+        if (!res.success || !res.data || res.data.skipped) {
+          showSkippedCheck(res.data?.retry_after)
+          return
+        }
+        if (res.data.ok) okCount++
+        else failCount++
+      }
       toast.success(
         t('Batch test completed: {{ok}} succeeded, {{fail}} failed', {
           ok: okCount,
           fail: failCount,
         })
       )
-      void queryClient.invalidateQueries({ queryKey: ['proxy-pool-proxies'] })
+    } catch {
+      toast.error(t('Proxy could not be tested'))
     } finally {
+      invalidateAll()
       setIsBatchTesting(false)
     }
   }
@@ -332,7 +336,7 @@ export function ProxyPool() {
     // Chunked import: the browser never holds one giant request and the
     // server commits small, fast transactions instead of one all-or-nothing
     // import that can run for minutes without feedback.
-    const CHUNK = 1000
+    const CHUNK = 100
     let imported = 0
     try {
       for (let start = 0; start < lines.length; start += CHUNK) {
@@ -354,8 +358,8 @@ export function ProxyPool() {
           toast.error(res.message || t('Failed to import proxies'))
           return
         }
-        imported += proxies.length
-        setBulkProgress({ done: imported, total: lines.length })
+        imported += res.data.count
+        setBulkProgress({ done: start + slice.length, total: lines.length })
       }
       toast.success(
         t('Successfully imported {{count}} proxies', { count: imported })
@@ -555,7 +559,13 @@ export function ProxyPool() {
     mutationFn: (channelId: number) => assignProxiesEvenly(channelId),
     onSuccess: (res) => {
       if (!res.success) {
-        toast.error(res.message || t('Proxies could not be assigned'))
+        toast.error(
+          res.message === 'proxy_not_ready'
+            ? t(
+                'A recent successful check and free capacity are required. Check the proxy and wait for any cooldown to end.'
+              )
+            : t('Proxies could not be assigned')
+        )
         return
       }
       const data = res.data
@@ -595,33 +605,6 @@ export function ProxyPool() {
     },
   })
 
-  // Tests the selection, then removes the proxies whose last test is 'fail'.
-  const testAndDeleteMutation = useMutation({
-    mutationFn: async (ids: number[]) => {
-      const results = await Promise.allSettled(ids.map((id) => testProxy(id)))
-      const failIds: number[] = []
-      results.forEach((result, idx) => {
-        if (result.status === 'rejected' || !result.value.data?.ok) {
-          failIds.push(ids[idx])
-        }
-      })
-      for (const id of failIds) {
-        await deleteProxy(id)
-      }
-      return failIds.length
-    },
-    onSuccess: (deleted) => {
-      toast.success(
-        t('Test completed - {{deleted}} broken proxies deleted', { deleted })
-      )
-      setSelectedProxyIds([])
-      invalidateAll()
-    },
-    onError: (error: Error) => {
-      toast.error(error.message || t('Could not test and delete proxies'))
-    },
-  })
-
   const manualAssignMutation = useMutation({
     mutationFn: ({
       channelId,
@@ -632,7 +615,13 @@ export function ProxyPool() {
     }) => assignProxiesManual(channelId, proxyIds),
     onSuccess: (res) => {
       if (!res.success) {
-        toast.error(res.message || t('Proxies could not be assigned'))
+        toast.error(
+          res.message === 'proxy_not_ready'
+            ? t(
+                'A recent successful check and free capacity are required. Check the proxy and wait for any cooldown to end.'
+              )
+            : t('Proxies could not be assigned')
+        )
         return
       }
       toast.success(
@@ -721,7 +710,13 @@ export function ProxyPool() {
     mutationFn: () => rebalanceAllChannels(),
     onSuccess: (res) => {
       if (!res.success) {
-        toast.error(res.message || t('Rebalance failed'))
+        toast.error(
+          res.message === 'proxy_not_ready'
+            ? t(
+                'A recent successful check and free capacity are required. Check the proxy and wait for any cooldown to end.'
+              )
+            : t('Rebalance failed')
+        )
         return
       }
       const data = res.data
@@ -747,6 +742,10 @@ export function ProxyPool() {
     try {
       const res = await testProxy(id)
       const data = res.data
+      if (!res.success || !data || data.skipped) {
+        showSkippedCheck(data?.retry_after)
+        return
+      }
       if (data.ok) {
         toast.success(
           t('Proxy reachable - egress IP {{ip}} ({{latency}} ms)', {
@@ -755,15 +754,11 @@ export function ProxyPool() {
           })
         )
       } else {
-        toast.error(
-          t('Proxy unreachable: {{error}}', { error: data.error ?? 'unknown' })
-        )
+        toast.error(t('Test failed'))
       }
       invalidateAll()
-    } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : t('Proxy could not be tested')
-      )
+    } catch {
+      toast.error(t('Proxy could not be tested'))
     } finally {
       setTestingId(null)
     }
@@ -807,7 +802,7 @@ export function ProxyPool() {
                   <CardTitle>{t('Proxies')}</CardTitle>
                   <CardDescription className='mt-1.5'>
                     {t(
-                      'Register http, https, socks5 or socks5h proxies. Only enabled proxies are used for key assignments.'
+                      'A recent successful check and free capacity are required. Check the proxy and wait for any cooldown to end.'
                     )}
                   </CardDescription>
                 </div>
@@ -986,7 +981,7 @@ export function ProxyPool() {
                                       />
                                     )
                                   }
-                                  if (proxy.last_test_status === 'fail') {
+                                  if (proxy.auto_disabled) {
                                     return (
                                       <StatusBadge
                                         label={t('Auto-disabled')}
@@ -1036,7 +1031,7 @@ export function ProxyPool() {
                                   return (
                                     <span
                                       className='text-destructive text-xs'
-                                      title={proxy.last_test_error}
+                                      title={t('Test failed')}
                                     >
                                       {t('Fail')} ·{' '}
                                       {formatTimestampRelative(
@@ -1125,11 +1120,14 @@ export function ProxyPool() {
                                           <Button
                                             size='icon'
                                             variant='ghost'
-                                            disabled={testingId === proxy.id}
+                                            disabled={
+                                              testingId !== null ||
+                                              isBatchTesting
+                                            }
                                             onClick={() =>
                                               void handleTest(proxy.id)
                                             }
-                                            aria-label={t('Test proxy speed')}
+                                            aria-label={t('Test proxy')}
                                           >
                                             {testingId === proxy.id ? (
                                               <Loader2 className='h-4 w-4 animate-spin' />
@@ -1140,7 +1138,7 @@ export function ProxyPool() {
                                         }
                                       />
                                       <TooltipContent>
-                                        {t('Test speed / egress')}
+                                        {t('Latency check')}
                                       </TooltipContent>
                                     </Tooltip>
                                     <Tooltip>
@@ -2189,7 +2187,7 @@ export function ProxyPool() {
                   <div className='grid grid-cols-2 gap-3 sm:grid-cols-4'>
                     <div className='bg-muted/20 rounded-lg border p-3'>
                       <div className='text-muted-foreground text-xs font-medium'>
-                        {t('Latency / Speed')}
+                        {t('Latency')}
                       </div>
                       <div className='mt-1 flex items-center gap-1.5 font-mono text-base font-bold'>
                         <span>
@@ -2428,7 +2426,7 @@ export function ProxyPool() {
               size='sm'
               variant='outline'
               className='h-8 shrink-0 text-xs'
-              disabled={isBatchTesting}
+              disabled={isBatchTesting || testingId !== null}
               onClick={handleBatchTest}
             >
               {isBatchTesting ? (
@@ -2437,20 +2435,6 @@ export function ProxyPool() {
                 <Gauge className='mr-1.5 h-3.5 w-3.5' />
               )}
               {t('Batch Test')}
-            </Button>
-            <Button
-              size='sm'
-              variant='outline'
-              className='h-8 shrink-0 text-xs'
-              disabled={testAndDeleteMutation.isPending}
-              onClick={() => testAndDeleteMutation.mutate(selectedProxyIds)}
-            >
-              {testAndDeleteMutation.isPending ? (
-                <Loader2 className='mr-1.5 h-3.5 w-3.5 animate-spin' />
-              ) : (
-                <CircleX className='mr-1.5 h-3.5 w-3.5' />
-              )}
-              {t('Test & Delete broken')}
             </Button>
             <Button
               size='sm'

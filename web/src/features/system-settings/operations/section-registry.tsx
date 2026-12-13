@@ -293,7 +293,7 @@ const OPERATIONS_SECTIONS = [
           ProxyPoolEnabled: settings.ProxyPoolEnabled ?? true,
           ProxyAutoTestIntervalMinutes: settings.ProxyAutoTestIntervalMinutes
             ? Number(settings.ProxyAutoTestIntervalMinutes)
-            : 15,
+            : 60,
           ProxyAutoDisableUnhealthy:
             settings.ProxyAutoDisableUnhealthy ?? false,
         }}

@@ -1,5 +1,8 @@
 {
   "translation": {
+    "Health check interval (minutes)": "Health check interval (minutes)",
+    "Checks measure latency and egress IP. Results expire after two intervals. Rate limits pause checks.": "Checks measure latency and egress IP. Results expire after two intervals. Rate limits pause checks.",
+    "A recent successful check and free capacity are required. Check the proxy and wait for any cooldown to end.": "A recent successful check and free capacity are required. Check the proxy and wait for any cooldown to end.",
     "Reference file limits": "Reference file limits",
     "Image file limit (MiB)": "Image file limit (MiB)",
     "Audio file limit (MiB)": "Audio file limit (MiB)",

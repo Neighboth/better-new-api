@@ -643,6 +643,28 @@
 - `go test ./relay/channel ./relay/channel/antigravity ./relay/channel/opencode ./relay/channel/task/aepi ./router -count=1 -timeout=110s` PASS.
 - `go test ./service ./controller -run 'TestAnonymous|TestRelayProxyConnect|TestRetryAfterCooldown|TestDiscordMedia|TestWebpageRenderRespects|TestAepi|TestStudioReference|TestSearchOnlineStops|TestVPNGate|Test.*HTTPClient' -count=1 -timeout=90s` PASS. `go build ./...`, `git diff --check` PASS.
 
+### Dilim 23 — R31 atama, sağlık ve batch
+
+- Dilim 22 `e2b4a423795485d700c165759a07fc00272236d5` uzak main ile eşit.
+- `go test ./controller -run '^TestProxyHealth' -count=2 -timeout=45s -v`:
+  URL değişikliği iki turda PASS. 429 testi yalnız ikinci turda FAIL: yeni worker'a
+  rağmen sabit hedefin önceki cooldown'ı doğru şekilde 0 çağrıya yol açıyordu.
+  Serviste bağımsız hedef tablosu ve iki loopback worker, controller'da önceden
+  alınmış 429 ile cevap/header sınandı. Gerçekte 429 alan proxy'nin de beklemesi
+  ve native batch'in `local_async`'e geçmemesi önce FAIL oldu; ikisi düzeltildi.
+- Manuel/otomatik atamada ve ortak HTTP relay'de güncel başarılı gözlem gerekir.
+  Bağlı adres kayıp, kapalı, eski veya doluysa 503; beklemede 429. Kapasite
+  gövde kapanışı/EOF'a kadar tutulur. Kontrol reddi önceki ölçümü bozmaz.
+  UI toplu kontrolde durur, süreyi gösterir ve hatadan otomatik silme yapmaz.
+  Yerel SQLite ve sentetik HTTP; çoklu instance, kalıcı cooldown ve canlı
+  sağlayıcı denenmedi. Native batch hâlâ kanal proxy'sini kullanır.
+- `go test ./controller ./relay/channel ./service ./model -run 'TestProxyHealth|TestAnonymous|TestRelay429|TestRelayProxyConnect|Test.*Batch' -count=2 -timeout=90s` PASS.
+- `go test ./common ./controller ./relay/channel ./relay/channel/opencode ./relay/channel/antigravity ./relay/channel/task/aepi ./service ./model ./router -run 'Test.*Proxy|TestAnonymous|TestRelay429|Test.*Batch|TestVPNGate|TestOpenCodeCooldown|TestQuotaResponseDoesNot|TestRetryAfterCooldown|TestDoRequest|TestDiscordMedia' -count=1 -timeout=110s` PASS (task/aepi eşleşme yok).
+- `bun run test src/features/proxy-pool proxy-settings.test.tsx --maxWorkers=2 --testTimeout=20000` 3 dosya/5 PASS; `bun run typecheck`, oxfmt check,
+  `bun run build` (64203.3 kB), `go build ./...`, `git diff --check` PASS.
+  İlk PowerShell glob hatasından sonra açık dosya listesiyle oxlint 0 hata,
+  registry'de bir mevcut any uyarısı.
+
 ## Devam kaydı
 
 - R01/R02, R08–R15 commit/push/ref doğrulandı. R16 Linux doğrulaması engelli.

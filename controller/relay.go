@@ -510,6 +510,10 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			newAPIError = types.NewErrorWithStatusCode(errors.New("provider rate limited"), types.ErrorCodeBadResponseStatusCode, http.StatusTooManyRequests, types.ErrOptionWithSkipRetry())
 			break
 		}
+		if reason := c.GetString(channelapi.ProxyUnavailable); reason != "" {
+			newAPIError = types.NewErrorWithStatusCode(errors.New(reason), types.ErrorCodeDoRequestFailed, http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry())
+			break
+		}
 		if shouldStopAnonymousRateLimit(c, newAPIError) || channelapi.DiscordRelay(c) {
 			break
 		}
@@ -1109,6 +1113,11 @@ func RelayTask(c *gin.Context) {
 			}
 			if c.GetBool(channelapi.ProviderRateLimited) || taskErr.StatusCode == http.StatusTooManyRequests || taskErr.UpstreamStatusCode == http.StatusTooManyRequests {
 				taskErr = service.TaskErrorWrapperLocal(errors.New("provider rate limited"), "rate_limited", http.StatusTooManyRequests)
+				respondTaskError(c, taskErr)
+				return
+			}
+			if reason := c.GetString(channelapi.ProxyUnavailable); reason != "" {
+				taskErr = service.TaskErrorWrapperLocal(errors.New(reason), "proxy_unavailable", http.StatusServiceUnavailable)
 				respondTaskError(c, taskErr)
 				return
 			}
