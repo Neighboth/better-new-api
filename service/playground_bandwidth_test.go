@@ -5,12 +5,41 @@ import (
 	"context"
 	"net"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/time/rate"
 )
+
+func TestSandboxBandwidthExecutionSharesBothDirectionsAcrossConnections(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := withSandboxBandwidthLimits(t.Context(), &operation_setting.PlaygroundSetting{
+			CodeExecUploadBandwidthValue: 9, CodeExecUploadBandwidthUnit: "kbps",
+			CodeExecDownloadBandwidthValue: 2, CodeExecDownloadBandwidthUnit: "kB/s",
+		})
+		ctx, cancel := context.WithTimeout(ctx, time.Millisecond)
+		defer cancel()
+		first := limitSandboxConn(ctx, &sandboxBandwidthTestConn{in: bytes.NewReader(make([]byte, 2000))})
+		other := &sandboxBandwidthTestConn{in: bytes.NewReader(make([]byte, 10))}
+		second := limitSandboxConn(ctx, other)
+		n, err := first.Write(make([]byte, 1125))
+		require.NoError(t, err)
+		require.Equal(t, 1125, n)
+		n, err = second.Write(make([]byte, 10))
+		require.Error(t, err)
+		assert.Zero(t, n)
+		assert.Empty(t, other.out.Bytes())
+		n, err = first.Read(make([]byte, 2000))
+		require.NoError(t, err)
+		require.Equal(t, 2000, n)
+		n, err = second.Read(make([]byte, 10))
+		require.Error(t, err)
+		assert.Zero(t, n)
+	})
+}
 
 // Only Read/Write are exercised here; no real network or wall-clock waits.
 type sandboxBandwidthTestConn struct {

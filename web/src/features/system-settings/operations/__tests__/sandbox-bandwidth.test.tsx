@@ -75,6 +75,45 @@ test('sandbox upload and download values and units save independently', async ()
   )
 })
 
+test('switching to bit rates validates the selected unit and saves it separately from byte rates', async () => {
+  renderSettings()
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('tab', { name: /Sandbox/ }))
+  const upload = screen.getByRole('spinbutton', {
+    name: 'Sandbox upload bandwidth',
+  })
+  const unit = screen.getByRole('combobox', { name: 'Upload bandwidth unit' })
+  await user.click(unit)
+  await user.click(screen.getByRole('option', { name: 'Gbps' }))
+  expect(upload).toHaveAttribute('aria-invalid', 'true')
+  await user.clear(upload)
+  await user.type(upload, '8')
+  expect(upload).toHaveAttribute('aria-invalid', 'false')
+  await user.click(unit)
+  await user.click(screen.getByRole('option', { name: 'kbps' }))
+  expect(upload).toHaveAttribute('aria-invalid', 'true')
+  await user.click(unit)
+  await user.click(screen.getByRole('option', { name: 'Mbps' }))
+  await user.click(
+    screen.getByRole('combobox', { name: 'Download bandwidth unit' })
+  )
+  await user.click(screen.getByRole('option', { name: 'MB/s' }))
+  await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await waitFor(() =>
+    expect(api.put).toHaveBeenCalledWith(
+      '/api/option/bulk',
+      expect.objectContaining({
+        options: expect.objectContaining({
+          'playground_setting.code_exec_upload_bandwidth_value': '8',
+          'playground_setting.code_exec_upload_bandwidth_unit': 'Mbps',
+          'playground_setting.code_exec_download_bandwidth_value': '1024',
+          'playground_setting.code_exec_download_bandwidth_unit': 'MB/s',
+        }),
+      })
+    )
+  )
+})
+
 test('an empty or excessive sandbox bandwidth is invalid and cannot be saved', async () => {
   renderSettings()
   const user = userEvent.setup()

@@ -240,18 +240,32 @@ var playgroundSetting = PlaygroundSetting{
 }
 
 // SandboxBandwidthBytesPerSecond validates before multiplying, including on
-// 32-bit hosts. Units are bytes, not bits; no zero/unlimited setting is accepted.
+// 32-bit hosts. SI bit rates convert exactly to whole bytes per second.
 func SandboxBandwidthBytesPerSecond(value int, unit string) (int64, error) {
 	var multiplier int64
 	switch unit {
+	case "kbps":
+		multiplier = 1000 / 8
+	case "Mbps":
+		multiplier = 1000000 / 8
+	case "Gbps":
+		multiplier = 1000000000 / 8
+	case "kB/s":
+		multiplier = 1000
+	case "MB/s":
+		multiplier = 1000000
+	case "GB/s":
+		multiplier = 1000000000
 	case "KiB/s":
 		multiplier = 1024
 	case "MiB/s":
 		multiplier = 1024 * 1024
+	case "GiB/s":
+		multiplier = 1 << 30
 	default:
-		return 0, fmt.Errorf("sandbox bandwidth unit must be KiB/s or MiB/s")
+		return 0, fmt.Errorf("unsupported sandbox bandwidth unit")
 	}
-	if value < 1 || int64(value) > (1024*1024*1024)/multiplier {
+	if value < 1 || int64(value) > (1<<30)/multiplier || int64(value)*multiplier < 1024 {
 		return 0, fmt.Errorf("sandbox bandwidth must be between 1 KiB/s and 1 GiB/s")
 	}
 	return int64(value) * multiplier, nil

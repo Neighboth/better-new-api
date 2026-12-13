@@ -51,6 +51,11 @@ import {
 import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOptionsBulk } from '../hooks/use-update-option'
+import { sandboxUnitBytes, type SandboxBandwidthUnit } from '../types'
+
+const bandwidthUnits = (
+  Object.keys(sandboxUnitBytes) as SandboxBandwidthUnit[]
+).map((value) => ({ value, label: value }))
 
 /**
  * One image or video model with the options the studio offers for it.
@@ -145,9 +150,9 @@ export type PlaygroundSettingsDefaults = {
   codeExecTimeoutValue?: number
   codeExecTimeoutUnit?: 'seconds' | 'minutes' | 'hours'
   codeExecUploadBandwidthValue?: number
-  codeExecUploadBandwidthUnit?: 'KiB/s' | 'MiB/s'
+  codeExecUploadBandwidthUnit?: SandboxBandwidthUnit
   codeExecDownloadBandwidthValue?: number
-  codeExecDownloadBandwidthUnit?: 'KiB/s' | 'MiB/s'
+  codeExecDownloadBandwidthUnit?: SandboxBandwidthUnit
   codeExecGlobalMaxRAMMB?: number
   codeExecGlobalMaxStorageMB?: number
   codeExecGlobalMaxCPUPercent?: number
@@ -1462,11 +1467,14 @@ export function PlaygroundSettingsSection({
     },
   ].map((field) => {
     const value = Number(field.draft.value)
-    const max = field.draft.unit === 'MiB/s' ? 1024 : 1048576
+    const bytes = sandboxUnitBytes[field.draft.unit]
+    const min = Math.ceil(1024 / bytes)
+    const max = Math.floor(1024 ** 3 / bytes)
     return {
       ...field,
+      min,
       max,
-      invalid: !Number.isInteger(value) || value < 1 || value > max,
+      invalid: !Number.isInteger(value) || !(value >= min && value <= max),
     }
   })
   const [codeExecGlobalRAMText, setCodeExecGlobalRAMText] = useState<string>(
@@ -2581,7 +2589,7 @@ export function PlaygroundSettingsSection({
                                 <Input
                                   id={field.id}
                                   type='number'
-                                  min={1}
+                                  min={field.min}
                                   max={field.max}
                                   step={1}
                                   value={field.draft.value}
@@ -2596,12 +2604,9 @@ export function PlaygroundSettingsSection({
                                 />
                                 <Select
                                   value={field.draft.unit}
-                                  items={[
-                                    { value: 'KiB/s', label: 'KiB/s' },
-                                    { value: 'MiB/s', label: 'MiB/s' },
-                                  ]}
+                                  items={bandwidthUnits}
                                   onValueChange={(unit) => {
-                                    if (unit === 'KiB/s' || unit === 'MiB/s') {
+                                    if (unit !== null) {
                                       field.onChange({ ...field.draft, unit })
                                     }
                                   }}
@@ -2613,8 +2618,14 @@ export function PlaygroundSettingsSection({
                                     <SelectValue />
                                   </SelectTrigger>
                                   <SelectContent>
-                                    <SelectItem value='KiB/s'>KiB/s</SelectItem>
-                                    <SelectItem value='MiB/s'>MiB/s</SelectItem>
+                                    {bandwidthUnits.map((item) => (
+                                      <SelectItem
+                                        key={item.value}
+                                        value={item.value}
+                                      >
+                                        {item.label}
+                                      </SelectItem>
+                                    ))}
                                   </SelectContent>
                                 </Select>
                               </div>

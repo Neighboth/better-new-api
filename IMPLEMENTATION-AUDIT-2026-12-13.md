@@ -65,7 +65,7 @@
 | R39 | VERIFIED_LOCAL | Giriş/çıkış/toplam VEYA eşiği, rezervasyon, iade, model detayı, metin çıktı sınırı, eksik kullanım, fallback ve asenkron mutabakat yerel doğrulandı. Linux'ta iki süreç ve üç DB sınandı. Dilim 30, 33–35. |
 | R40 | VERIFIED_LOCAL | Site modeli veya RE2 eşleşmesi için Discord üyeliği: API, Playground ve Studio reddi, üyelik doğrulaması ve modal yerelde doğrulandı. Bir sunucu ve tek üyelik koşulu desteklenir. Dilim 31. |
 | R41 | VERIFIED_LOCAL | Playground'da kullanıcı balonu dönüşümlü düzende sağda, sol düzende solda. Paragraf ve Markdown listesi iki düzende de sola hizalı. Dilim 32. |
-| R42 | OPEN | Sandbox gerçek ayrı upload/download limitleri; sağda bit/s ve byte/s birimleri (Mbps/Gbps vb.); conversion/overflow, bütün HTTP/CONNECT ortak bütçe, sınırsız fallback yok. |
+| R42 | VERIFIED_LOCAL | Sağdaki iki seçicide dokuz bit/byte birimi; dönüşüm, taşma, SQLite kaydı ve çalıştırma başına iki yönün ortak bağlantı bütçesi doğrulandı. HTTP/CONNECT bağlam aktarımı kodda izlendi, gerçek internet hızı ölçülmedi. Dilim 36. |
 | R43 | OPEN | Üretimde geç video storage hatasının gerçek nedenini kanıtla; kalıcı job/recovery, indirme/kota/disk/DB açıklaması; yalnız hata cümlesini değiştirmek tamamlanma değil. |
 | R44 | OPEN | Sandbox tool 400: tool schema → request → handler → runtime gerçek yolunu yeniden üret; anlaşılır hata; isolation yoksa host fallback yok. |
 | R45 | OPEN | Sandbox içinde root + internet ama host/sibling/site Docker'dan izolasyon; güçlü Linux microVM/userns tasarımını araştır/test et; Docker socket veya privileged verme. |
@@ -756,10 +756,17 @@
 - Windows `go test ./model -run TestModelWindow -count=1 -timeout=60s` PASS (yalnız SQLite). Ardından WSL2 Linux 6.18.58.1, kullanıcı düzeyinde, yalnız geçici özel Unix socket'leriyle PostgreSQL 17.12 ve MySQL Community 8.4.13.1 açıldı. Sistem kurulumu yapılmadı. `GOOS=linux CGO_ENABLED=0 go test -c -o r39-model.test ./model`, iki geçici DSN ile `r39-model.test -test.run=^TestModelWindow -test.v -test.timeout=60s`: SQLite, mysql ve postgres alt testlerinin üçü de PASS, SKIP yok. Sunucular durduruldu.
 - Tekrar: yalnız boş test DB'leri için `TEST_MYSQL_DSN` ve `TEST_POSTGRES_DSN` ortamda tanımlıyken `go test ./model -run '^TestModelWindowAcrossProcesses$' -count=1 -v -timeout=110s`. Her iki alt süreç kendi bağlantısını açtıktan sonra aynı hesabın iki seçicisi için yarışır. 61. saniyede tek kabul, tek ret, 359 s bekleme, her satırda 1 istek ve 2/3/5 token. Pencere değişimi, başarısız relay iadesi, kalıcı görev yeniden okuma ve iki terminal güncellemeden sonra 1/2/3 kontrol edildi. SQLite dosyasında `_pragma=busy_timeout(5000)` kullanıldı. En eski DB sürümleri, gerçek küme ve production yükü ölçülmedi.
 
+### Dilim 36 — R42 sandbox ağ bütçesi
+
+- Dilim 35 `937eaa4b7e897d8ef640a2b79b097683b8dc484e` uzak main ile eşit. Önce Go testlerinde yeni birimler reddedildi; UI'da Gbps yoktu, bir eski test de 5 s sınırında durdu. Sağdaki iki seçici bağımsız: kbps/Mbps/Gbps, kB/s/MB/s/GB/s, KiB/s/MiB/s/GiB/s. Tam sayı, 1 KiB/s–1 GiB/s; üst sınır çarpmadan önce denetlenir. Geçersiz eski kayıt yalnız ilgili yönde 1 MiB/s'ye düşer.
+- Gin `PUT /api/option/bulk` → SQLite ve canlı ayar okumasında 8 Mbps = 1.000.000 B/s, 17 MB/s = 17.000.000 B/s. `runSandboxWorker` tek bir çift limiter üretir; HTTP fetch ve CONNECT broker türetilmiş bağlamlarla aynı `limitSandboxConn` yolundadır. Sanal saat ve iki bağlantıda 1125 B yükleme ve 2000 B indirme bütçeleri tüketildi; ikinci bağlantı iki yönde de ek veri iletemedi. Ani aktarım en çok 32 KiB veya bir saniyelik hak. Bu bir hat hızı ölçümü değildir.
+- `go test ./setting/operation_setting ./controller ./service -run 'TestSandbox(Bandwidth|Download|Upload|Rejects)' -count=1 -timeout=45s` PASS. `GOOS=linux CGO_ENABLED=0 go test -c -o r42-current.test ./service` ve WSL2 `r42-current.test -test.run='^TestSandbox(Bandwidth|Upload|Download|ExecutesBasicCodeInsideIsolation)' -test.v -test.timeout=30s`: dört bütçe testi ve bubblewrap içinde JS, Python ve shell PASS. `gofmt -l` boş, `git diff --check` PASS.
+- `bun run test sandbox-bandwidth --maxWorkers=1 --testTimeout=20000` doğrudan çalıştırmada 2 dosya/11 PASS (önceki PowerShell stderr pipeline çıkışı 1). `bun run typecheck`, üç dosyada `oxlint --no-ignore -c .oxlintrc.json`, `bun run build` (64220.6 kB) PASS. Standart birim simgeleri ve mevcut sekiz dilde etiketler kullanıldı.
+
 ## Devam kaydı
 
 - R01/R02, R08–R15 commit/push/ref doğrulandı. R16 Linux doğrulaması engelli.
-- R17–R28, R31–R41 yerel doğrulandı. Sıradaki işler: R42–R49. R01 production güvenlik garantisi değildir.
+- R17–R28, R31–R42 yerel doğrulandı. Sıradaki işler: R43–R49. R01 production güvenlik garantisi değildir.
 - R07 kalan: görünür tarayıcı fullscreen/resizing ve ham video bağlamları.
 - Eski 30 maddelik listedeki 12/27/30 engelleri yeni kimliklerle R16/R44/R48:
   Linux izolasyonu veya sanitize production request/stack kanıtı olmadan kapatma.

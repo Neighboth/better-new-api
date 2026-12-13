@@ -16,6 +16,20 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+export const sandboxUnitBytes = {
+  kbps: 1000 / 8,
+  Mbps: 1_000_000 / 8,
+  Gbps: 1_000_000_000 / 8,
+  'kB/s': 1000,
+  'MB/s': 1_000_000,
+  'GB/s': 1_000_000_000,
+  'KiB/s': 1024,
+  'MiB/s': 1024 ** 2,
+  'GiB/s': 1024 ** 3,
+} as const
+
+export type SandboxBandwidthUnit = keyof typeof sandboxUnitBytes
+
 export type SystemOption = {
   key: string
   value: string
@@ -872,9 +886,9 @@ export type OperationsSettings = {
   'playground_setting.code_exec_per_container_storage_mb'?: number
   'playground_setting.code_exec_per_container_cpu_percent'?: number
   'playground_setting.code_exec_upload_bandwidth_value'?: number
-  'playground_setting.code_exec_upload_bandwidth_unit'?: 'KiB/s' | 'MiB/s'
+  'playground_setting.code_exec_upload_bandwidth_unit'?: SandboxBandwidthUnit
   'playground_setting.code_exec_download_bandwidth_value'?: number
-  'playground_setting.code_exec_download_bandwidth_unit'?: 'KiB/s' | 'MiB/s'
+  'playground_setting.code_exec_download_bandwidth_unit'?: SandboxBandwidthUnit
   'playground_setting.code_exec_timeout_value'?: number
   'playground_setting.code_exec_timeout_unit'?: string
   'playground_setting.code_exec_global_max_ram_mb'?: number
