@@ -61,8 +61,8 @@
 | R35 | VERIFIED_LOCAL | Destek/admin ve reklam seçicileri, dokunarak closed PUT ve ayrı SQLite okuması, portal/z-index/odak ve kart tıklaması Dilim 27. Fiziksel telefon denenmedi. |
 | R36 | VERIFIED_LOCAL | Yalnız misafir IP/gün, hesap/gün ve ortak IP beklemesi; genel throttle ve aktif kayıt sınırı yok. Tek süreçte doğrulandı. |
 | R37 | VERIFIED_LOCAL | Relay üzerinden ilk SSE parçası karardan önce okundu; ret sağlayıcı isteğini iptal etti, bekleyen parça ve son işaret çıkmadı. Nonstream kapısı ayrıca sınandı. |
-| R38 | OPEN | Grup başına model-selector/regex ile çoklu request kotası (farklı zaman pencereleri); ücretsiz örneği herhangi model kuralı olarak ayarlanabilsin; doğru Retry-After/açıklama. |
-| R39 | OPEN | Aynı kuralda isteğe bağlı input/output/toplam token kotaları ve VEYA eşikleri; doğru reserve/settle/refund/concurrency; model detayında providers altında efektif kotalar. |
+| R38 | VERIFIED_LOCAL | Hesap grubu ve site modeli veya regex için birden fazla sabit UTC penceresi; paylaşılan istek sayısı, en geç açılan engelin Retry-After süresi. Dilim 30. |
+| R39 | IN_PROGRESS | Aynı kuralda giriş/çıkış/toplam VEYA eşiği, rezervasyon, iade, sağlayıcı kullanımı ve model detayında efektif sınırlar yerel doğrulandı. Belirtilmemiş çıktı üst sınırı, eksik kullanım ve asenkron işlerde kesin token sınırı açık. |
 | R40 | OPEN | Normal modeller için sistem ayarında selector/regex tabanlı koşullar (Discord üyeliği vb.); API/Playground açıklayıcı hata ve modal; Studio API'de de atlanamasın. |
 | R41 | OPEN | Playground kullanıcı balonu sağda kalabilir ama metin/markdown iç hizası solda; görünüm seçimiyle karışmasın. |
 | R42 | OPEN | Sandbox gerçek ayrı upload/download limitleri; sağda bit/s ve byte/s birimleri (Mbps/Gbps vb.); conversion/overflow, bütün HTTP/CONNECT ortak bütçe, sınırsız fallback yok. |
@@ -718,10 +718,17 @@
   iptali gözlendi; bekleyen ikinci parça, DONE ve gövdeye ek JSON hata yoktu.
 - `go test ./controller -run 'TestStreamingModeration|TestModerationGate|TestParseModeration' -count=2 -timeout=35s` PASS. Gönderilen ilk parça geri alınamaz. Tüm sınıflandırıcıların hata vermesinde mevcut izin politikası geçerli. Ücretli sağlayıcı ve diğer protokoller sınanmadı.
 
+### Dilim 30 — R38/R39 model kotaları
+
+- R37 `2c6501aa657c43e6a06fa3e301e4bd0dce10944b` uzak main ile eşit. Önce yeni model testi tip eksikliğinde derlenemedi; gerçek Playground/API testi üçüncü istekte 429 yerine 200 verdi, Retry-After yoktu. Web testlerinde Add rule ve detay bileşeni eksikti. Eski `TestGetUserRateLimitStatusReportsTheStricterWindow` ikinci koşuda sabit kullanıcıdan dolayı FAIL; fixture artık her koşuda farklı sayaç kullanır.
+- Sistem ayarları → güvenlik → hız sınırları: `ModelWindowRules` genel throttle'dan bağımsızdır. Örnek: `[{"group":"free","models":["chat-a"],"regex":"^chat-b","seconds":60,"requests":3},{"group":"free","models":["chat-a"],"seconds":86400,"total":5000}]`. Kuraldaki modeller sayacı paylaşır; hesaplar ayrıdır. Dönemler Unix başlangıcına hizalı, sıfır eşik kapalı. DB hatası 503. Tüm eşleşmeler sabit kilit sırasıyla aynı transaction içinde ayrılır. Eşik değişimi sayacı sıfırlamaz. Başarısız relay iade edilir. Geç sonuç yeni pencereyi etkilemez.
+- Gerçek OpenAI uyumlu loopback sağlayıcı, Distribute → Playground ve API Relay, SQLite: 3 token ayırıp 2 kullanıldı, ikinci istek geçti, üçüncü sağlayıcıya ulaşmadan reddedildi. Model detayında oturumun grubuyla eşleşen pencere ve eşikler gösterilir; sorgudaki farklı grup dikkate alınmaz. Tahmin parasal hesaplamadan ayrıdır. Açık çıktı sınırı yoksa kalan hak ayrılır; bu, sağlayıcının tek yanıtı aşmasını önlemez. Kullanım yoksa rezervasyon kalır. Task kabulü istek sayar; asenkron token mutabakatı, fallback hedefinin ayrı kotası ve üretimde çok süreç/MySQL/PostgreSQL kanıtı yok. Crash sonrası açık rezervasyon dönem sonunda düşer.
+- `go test ./controller ./model ./service ./setting ./middleware -run 'TestModelWindow|TestGetUserRateLimitStatus|TestModelRedisRateLimit|Test.*Option|TestStreamingModeration|TestStudioGenerationReal|TestDiscordMedia|TestPostTextConsumeQuota|TestEstimateRequestToken' -count=2 -timeout=90s` PASS (setting eşleşme yok). `go build ./...` PASS. `bun run test model-windows.test.tsx model-quotas.test.tsx --maxWorkers=2 --testTimeout=20000` 2/2 PASS, `bun run typecheck`, `bun run build` 64211.4 kB, 10 dosyada oxfmt --check PASS, oxlint 0 hata/5 mevcut uyarı. İlk lint hataları düzeltildi. Sekiz locale JSON okundu.
+
 ## Devam kaydı
 
 - R01/R02, R08–R15 commit/push/ref doğrulandı. R16 Linux doğrulaması engelli.
-- R17–R28 ve R31–R35 yerel doğrulandı. Sıradaki işler: R36–R49. R01 production güvenlik garantisi değildir.
+- R17–R28 ve R31–R38 yerel doğrulandı. Sıradaki işler: R39 kalanları ve R40–R49. R01 production güvenlik garantisi değildir.
 - R07 kalan: görünür tarayıcı fullscreen/resizing ve ham video bağlamları.
 - Eski 30 maddelik listedeki 12/27/30 engelleri yeni kimliklerle R16/R44/R48:
   Linux izolasyonu veya sanitize production request/stack kanıtı olmadan kapatma.

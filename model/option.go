@@ -236,6 +236,7 @@ func InitOptionMap() {
 	common.OptionMap["ModelRequestRateLimitDurationMinutes"] = strconv.Itoa(setting.ModelRequestRateLimitDurationMinutes)
 	common.OptionMap["ModelRequestRateLimitSuccessCount"] = strconv.Itoa(setting.ModelRequestRateLimitSuccessCount)
 	common.OptionMap["ModelRequestRateLimitGroup"] = setting.ModelRequestRateLimitGroup2JSONString()
+	common.OptionMap["ModelWindowRules"] = "[]"
 	common.OptionMap["ModelRatio"] = ratio_setting.ModelRatio2JSONString()
 	common.OptionMap["ModelPrice"] = ratio_setting.ModelPrice2JSONString()
 	common.OptionMap["CacheRatio"] = ratio_setting.CacheRatio2JSONString()
@@ -370,6 +371,9 @@ func SyncOptions(frequency int, afterSync func()) {
 
 func validateOptionValue(key string, value string) error {
 	switch key {
+	case "ModelWindowRules":
+		_, err := setting.ParseModelWindows(value)
+		return err
 	case "ProxyAutoTestIntervalMinutes":
 		if v, err := strconv.Atoi(value); err != nil || v < 1 || v > 1440 {
 			return fmt.Errorf("proxy check interval must be 1–1440 minutes")
@@ -861,6 +865,8 @@ func updateOptionMap(key string, value string) (err error) {
 		setting.ModelRequestRateLimitSuccessCount, _ = strconv.Atoi(value)
 	case "ModelRequestRateLimitGroup":
 		err = setting.UpdateModelRequestRateLimitGroupByJSONString(value)
+	case "ModelWindowRules":
+		err = setting.SetModelWindows(value)
 	case "RetryTimes":
 		common.RetryTimes, _ = strconv.Atoi(value)
 	case "DataExportInterval":

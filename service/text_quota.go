@@ -476,6 +476,7 @@ func usageSemanticFromUsage(relayInfo *relaycommon.RelayInfo, usage *dto.Usage) 
 }
 
 func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usage *dto.Usage, extraContent []string) {
+	recordWindowUsage(ctx, usage)
 	if ctx != nil && common.GetContextKeyBool(ctx, constant.ContextKeyFreeInternalRequest) {
 		return
 	}

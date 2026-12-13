@@ -1,5 +1,7 @@
 {
   "translation": {
+    "Model quotas": "模型配額",
+    "Each rule is active independently. Models matching the list or regex share a fixed window per account. Any positive limit can block a request. Zero disables that limit.": "每條規則獨立生效。符合清單或正規表示式的模型依帳戶共用固定時間範圍。任何正數限制都可能阻擋請求，設為零可關閉該限制。",
     "Health check interval (minutes)": "健康檢查間隔（分鐘）",
     "Checks measure latency and egress IP. Results expire after two intervals. Rate limits pause checks.": "檢查延遲和出口 IP。結果在兩個檢查週期後失效。遇到流量限制時暫停檢查。",
     "A recent successful check and free capacity are required. Check the proxy and wait for any cooldown to end.": "代理伺服器須於近期通過檢查且有可用容量。請檢查代理伺服器並等待冷卻期結束。",

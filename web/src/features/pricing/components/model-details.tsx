@@ -85,6 +85,7 @@ import { DynamicPricingBreakdown } from './dynamic-pricing-breakdown'
 import { ModelBillingModeBadge } from './model-billing-mode-badge'
 import { ModelDetailsApi } from './model-details-api'
 import { ModelDetailsPerformance } from './model-details-performance'
+import { ModelQuotas } from './model-quotas'
 
 // ----------------------------------------------------------------------------
 // Local UI helpers
@@ -588,9 +589,9 @@ function ModelHeader(props: { model: PricingModel }) {
       )}
       {propertyBoxes.length > 0 && (
         <div className='mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4'>
-          {propertyBoxes.map((box, idx) => (
+          {propertyBoxes.map((box) => (
             <div
-              key={idx}
+              key={`${box.label}:${box.value}`}
               className='border-border/60 bg-muted/20 flex flex-col justify-between rounded-xl border px-3 py-2'
             >
               <span className='text-muted-foreground truncate text-[10px] leading-tight font-medium'>
@@ -1096,7 +1097,7 @@ function GroupPricingSection(props: {
       types.push({ label: t('Audio Out'), type: 'audio_output' })
     }
     return types
-  }, [props.model, t])
+  }, [props.model, props.alwaysCacheHit, t])
 
   if (availableGroups.length === 0) {
     return (
@@ -1409,6 +1410,7 @@ export function ModelDetailsContent(props: ModelDetailsContentProps) {
             showRechargePrice={showRechargePrice}
           />
 
+          <ModelQuotas name={props.model.model_name} />
           <ModelBackendDetailsSection model={props.model} />
         </TabsContent>
 

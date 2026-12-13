@@ -45,6 +45,8 @@ import {
 import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOption } from '../hooks/use-update-option'
+import { ModelWindowEditor } from './model-window-editor'
+import { validWindows } from './model-windows'
 import { RateLimitVisualEditor } from './rate-limit-visual-editor'
 
 const isValidJSON = (value: string | undefined) => {
@@ -72,6 +74,9 @@ const createRateLimitSchema = (t: (key: string) => string) =>
     ModelRequestRateLimitDurationMinutes: z.number().min(0),
     ModelRequestRateLimitCount: z.number().min(0).max(100000000),
     ModelRequestRateLimitSuccessCount: z.number().min(1).max(100000000),
+    ModelWindowRules: z.string().refine(validWindows, {
+      message: t('Invalid JSON format or values out of allowed range'),
+    }),
     ModelRequestRateLimitGroup: z
       .string()
       .optional()
@@ -313,6 +318,19 @@ export function RateLimitSection({ defaultValues }: RateLimitSectionProps) {
                     </div>
                   </FormDescription>
                 )}
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+          <FormField
+            control={form.control}
+            name='ModelWindowRules'
+            render={({ field }) => (
+              <FormItem data-settings-form-span='full'>
+                <ModelWindowEditor
+                  value={field.value}
+                  onChange={field.onChange}
+                />
                 <FormMessage />
               </FormItem>
             )}

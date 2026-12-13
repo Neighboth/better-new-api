@@ -1,5 +1,7 @@
 {
   "translation": {
+    "Model quotas": "Hạn mức mô hình",
+    "Each rule is active independently. Models matching the list or regex share a fixed window per account. Any positive limit can block a request. Zero disables that limit.": "Mỗi quy tắc hoạt động độc lập. Các mô hình trong danh sách hoặc khớp biểu thức chính quy dùng chung một khoảng thời gian cố định cho mỗi tài khoản. Bất kỳ giới hạn dương nào cũng có thể chặn yêu cầu. Đặt 0 để tắt giới hạn đó.",
     "Health check interval (minutes)": "Chu kỳ kiểm tra tình trạng (phút)",
     "Checks measure latency and egress IP. Results expire after two intervals. Rate limits pause checks.": "Kiểm tra độ trễ và IP đầu ra. Kết quả hết hạn sau hai chu kỳ. Việc kiểm tra tạm dừng khi đạt giới hạn yêu cầu.",
     "A recent successful check and free capacity are required. Check the proxy and wait for any cooldown to end.": "Proxy phải vừa được kiểm tra thành công và còn khả năng phục vụ. Hãy kiểm tra proxy và chờ hết thời gian tạm dừng nếu có.",

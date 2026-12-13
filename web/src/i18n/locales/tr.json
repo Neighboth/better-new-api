@@ -1,5 +1,7 @@
 {
   "translation": {
+    "Model quotas": "Model kotaları",
+    "Each rule is active independently. Models matching the list or regex share a fixed window per account. Any positive limit can block a request. Zero disables that limit.": "Her kural bağımsız olarak etkindir. Listeye veya düzenli ifadeye uyan modeller hesap başına sabit bir zaman aralığını paylaşır. Pozitif sınırlardan herhangi biri isteği engelleyebilir. Sıfır, ilgili sınırı kapatır.",
     "Health check interval (minutes)": "Sağlık kontrolü aralığı (dakika)",
     "Checks measure latency and egress IP. Results expire after two intervals. Rate limits pause checks.": "Gecikme ve çıkış IP’si ölçülür. Sonuçlar iki kontrol aralığı boyunca geçerlidir. İstek sınırına ulaşılırsa kontroller duraklar.",
     "A recent successful check and free capacity are required. Check the proxy and wait for any cooldown to end.": "Güncel bir başarılı kontrol ve boş kapasite gerekir. Proxy’yi kontrol edin ve varsa bekleme süresinin dolmasını bekleyin.",

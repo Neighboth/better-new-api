@@ -263,6 +263,11 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 
 	needSensitiveCheck := setting.ShouldCheckPromptSensitive()
 	needCountToken := constant.CountToken
+	windowRules := relayWindows(c, relayInfo)
+	needWindowInput := false
+	for _, rule := range windowRules {
+		needWindowInput = needWindowInput || rule.Input > 0 || rule.Total > 0
+	}
 	// Internal platform calls (Studio optimizer, moderation classifiers) carry
 	// the user's own text and must never be blocked by the keyword list; the
 	// originating user request was already checked.
@@ -281,7 +286,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	}
 	// Avoid building huge CombineText (strings.Join) when token counting, sensitive check and moderation are all disabled.
 	var meta *types.TokenCountMeta
-	if needSensitiveCheck || needCountToken || needModeration {
+	if needSensitiveCheck || needCountToken || needModeration || needWindowInput {
 		meta = request.GetTokenCountMeta()
 	} else {
 		meta = fastTokenCountMetaForPricing(request)
@@ -317,6 +322,26 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	}
 
 	relayInfo.SetEstimatePromptTokens(tokens)
+	windowSuccess := false
+	if len(windowRules) > 0 {
+		input, output := tokens, 0
+		if meta != nil {
+			output = meta.MaxTokens
+		}
+		if needWindowInput && !needCountToken {
+			input, err = service.EstimateModelWindowInput(c, meta, relayInfo)
+			if err != nil {
+				newAPIError = types.NewError(err, types.ErrorCodeCountTokenFailed)
+				return
+			}
+		}
+		hold, limitErr := reserveRelayWindows(c, relayInfo, windowRules, input, output)
+		if limitErr != nil {
+			newAPIError = limitErr
+			return
+		}
+		defer func() { finishRelayWindows(c, hold, windowSuccess && newAPIError == nil) }()
+	}
 
 	priceData, err := helper.ModelPriceHelper(c, relayInfo, tokens, meta)
 	if err != nil {
@@ -503,6 +528,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 
 		if newAPIError == nil {
 			relayInfo.LastError = nil
+			windowSuccess = true
 			return
 		}
 		// A rate limit terminates this request before channel/key/model fallback.
@@ -1020,11 +1046,19 @@ func RelayTask(c *gin.Context) {
 		respondTaskError(c, taskErr)
 		return
 	}
+	hold, limitErr := reserveRelayWindows(c, relayInfo, relayWindows(c, relayInfo), 0, 0)
+	if limitErr != nil {
+		c.JSON(limitErr.StatusCode, gin.H{"error": limitErr.ToOpenAIError()})
+		return
+	}
+	accepted := false
+	defer func() { finishRelayWindows(c, hold, accepted) }()
 
 	// Aepi's ten-concurrent-job ceiling: park the submission as a QUEUED task
 	// and return the same public id the client will poll; a dispatcher admits
 	// it FIFO when a slot frees.
 	if enqueued, taskErr := relay.EnqueueAepiRelay(c, relayInfo); enqueued != nil {
+		accepted = true
 		logger.LogInfo(c, fmt.Sprintf("aepi queue: parked task %s for model %s (slots exhausted)", enqueued.TaskID, relayInfo.OriginModelName))
 		c.JSON(http.StatusAccepted, enqueued)
 		return
@@ -1178,6 +1212,7 @@ func RelayTask(c *gin.Context) {
 
 	// ── 成功：结算 + 日志 + 插入任务 ──
 	if taskErr == nil {
+		accepted = true
 		// The request's durable hold transfers to the async task. Retain it
 		// even if submission accounting or task insertion fails.
 		c.Set(common.WalletTransferHoldRetainContextKey, true)
@@ -1224,6 +1259,7 @@ func RelayTask(c *gin.Context) {
 		// retry is exhausted. Park the submission in the queue and keep
 		// trying for fifteen minutes instead of failing the user.
 		if parked := relay.TryParkAepiUpstreamFailure(c, relayInfo, taskErr); parked != nil {
+			accepted = true
 			c.JSON(http.StatusAccepted, parked)
 			return
 		}

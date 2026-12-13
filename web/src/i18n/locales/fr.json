@@ -1,5 +1,7 @@
 {
   "translation": {
+    "Model quotas": "Quotas des modèles",
+    "Each rule is active independently. Models matching the list or regex share a fixed window per account. Any positive limit can block a request. Zero disables that limit.": "Chaque règle est indépendante. Les modèles de la liste ou correspondant à l’expression régulière partagent une période fixe par compte. Toute limite positive peut bloquer une requête. Zéro désactive la limite concernée.",
     "Health check interval (minutes)": "Intervalle de vérification (minutes)",
     "Checks measure latency and egress IP. Results expire after two intervals. Rate limits pause checks.": "Les contrôles mesurent la latence et l’IP de sortie. Les résultats expirent après deux intervalles. Les contrôles sont suspendus en cas de limitation du débit de requêtes.",
     "A recent successful check and free capacity are required. Check the proxy and wait for any cooldown to end.": "Un contrôle récent réussi et de la capacité libre sont requis. Vérifiez le proxy et attendez la fin du délai éventuel.",

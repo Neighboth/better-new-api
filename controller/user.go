@@ -2162,6 +2162,24 @@ func PublicHeartbeat(c *gin.Context) {
 
 func GetUserRateLimit(c *gin.Context) {
 	userId := c.GetInt("id")
+	if name := strings.TrimSpace(c.Query("model")); name != "" {
+		group := common.GetContextKeyString(c, constant.ContextKeyUserGroup)
+		if group == "" {
+			var err error
+			group, err = model.GetUserGroup(userId, true)
+			if err != nil {
+				c.JSON(http.StatusServiceUnavailable, gin.H{"success": false})
+				return
+			}
+		}
+		limits := []setting.WindowLimits{}
+		for _, rule := range setting.ModelWindowsFor(group, parseModelTagRouting(name).base) {
+			limits = append(limits, rule.WindowLimits)
+		}
+		c.Header("Cache-Control", "private, no-store")
+		c.JSON(http.StatusOK, gin.H{"success": true, "data": limits})
+		return
+	}
 	group := c.Query("group")
 	if group == "" {
 		group = common.GetContextKeyString(c, constant.ContextKeyUserGroup)

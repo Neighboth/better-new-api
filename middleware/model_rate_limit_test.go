@@ -3,6 +3,7 @@ package middleware
 import (
 	"context"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -38,6 +39,8 @@ func TestModelRedisRateLimitUsesUTCRegardlessOfLocalTimezone(t *testing.T) {
 	assert.LessOrEqual(t, retryAfter, int64(60))
 }
 
+var fixtureRateLimitUser atomic.Int32
+
 func TestGetUserRateLimitStatusReportsTheStricterWindow(t *testing.T) {
 	previousEnabled := setting.ModelRequestRateLimitEnabled
 	previousCount := setting.ModelRequestRateLimitCount
@@ -62,7 +65,7 @@ func TestGetUserRateLimitStatusReportsTheStricterWindow(t *testing.T) {
 	setting.ModelRequestRateLimitGroup = map[string][2]int{}
 	inMemoryRateLimiter.Init(time.Hour)
 
-	userId := 987654
+	userId := 987654 + int(fixtureRateLimitUser.Add(1))
 	totalKey := ModelRequestRateLimitCountMark + strconv.Itoa(userId)
 	// Two failed attempts fill the total window; the success window is empty.
 	require.True(t, inMemoryRateLimiter.Request(totalKey, 2, 3600))

@@ -181,7 +181,11 @@ func EstimateRequestToken(c *gin.Context, meta *types.TokenCountMeta, info *rela
 	if !constant.CountToken {
 		return 0, nil
 	}
+	return EstimateModelWindowInput(c, meta, info)
+}
 
+// EstimateModelWindowInput also works when monetary pre-estimation is disabled.
+func EstimateModelWindowInput(c *gin.Context, meta *types.TokenCountMeta, info *relaycommon.RelayInfo) (int, error) {
 	if meta == nil {
 		return 0, errors.New("token count meta is nil")
 	}

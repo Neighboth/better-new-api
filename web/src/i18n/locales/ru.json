@@ -1,5 +1,7 @@
 {
   "translation": {
+    "Model quotas": "Квоты моделей",
+    "Each rule is active independently. Models matching the list or regex share a fixed window per account. Any positive limit can block a request. Zero disables that limit.": "Правила действуют независимо. Модели из списка или по регулярному выражению делят квоту аккаунта за фиксированный период. Любой положительный лимит может заблокировать запрос. Ноль отключает этот лимит.",
     "Health check interval (minutes)": "Интервал проверки (минуты)",
     "Checks measure latency and egress IP. Results expire after two intervals. Rate limits pause checks.": "Проверяются задержка и исходящий IP. Результаты действуют два интервала. При ограничении частоты запросов проверки приостанавливаются.",
     "A recent successful check and free capacity are required. Check the proxy and wait for any cooldown to end.": "Нужны недавняя успешная проверка и свободные ресурсы. Проверьте прокси и дождитесь окончания паузы, если она действует.",

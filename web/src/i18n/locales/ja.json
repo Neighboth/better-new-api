@@ -1,5 +1,7 @@
 {
   "translation": {
+    "Model quotas": "モデルの利用上限",
+    "Each rule is active independently. Models matching the list or regex share a fixed window per account. Any positive limit can block a request. Zero disables that limit.": "各ルールは独立して適用されます。リストまたは正規表現に一致するモデルは、アカウントごとに固定期間の上限を共有します。正の上限のいずれかに達するとリクエストを拒否します。0 はその上限を無効にします。",
     "Health check interval (minutes)": "ヘルスチェックの間隔（分）",
     "Checks measure latency and egress IP. Results expire after two intervals. Rate limits pause checks.": "遅延と送信元 IP を確認します。結果はチェック間隔の 2 倍の時間が経つと失効します。レート制限中はチェックを一時停止します。",
     "A recent successful check and free capacity are required. Check the proxy and wait for any cooldown to end.": "直近のチェックに合格し、空き容量がある必要があります。プロキシを確認し、クールダウン中は終了までお待ちください。",
