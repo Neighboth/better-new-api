@@ -49,6 +49,20 @@ func setupTicketTestEnv(t *testing.T) func() {
 	}
 }
 
+func TestAdminUpdateTicketPersistsClosedSelection(t *testing.T) {
+	defer setupTicketTestEnv(t)()
+	require.NoError(t, model.DB.Create(&model.Ticket{Id: 27, UserId: 5, Status: "open", Title: "Payment"}).Error)
+	r := gin.New()
+	r.PUT("/api/admin/ticket/:id", AdminUpdateTicket)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodPut, "/api/admin/ticket/27", bytes.NewBufferString(`{"status":"closed"}`)))
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.JSONEq(t, `{"success":true}`, w.Body.String())
+	var stored model.Ticket
+	require.NoError(t, model.DB.First(&stored, 27).Error)
+	assert.Equal(t, model.TicketStatusClosed, stored.Status)
+}
+
 func TestLiveSupportDisabledBlocksAPICreation(t *testing.T) {
 	cleanup := setupTicketTestEnv(t)
 	defer cleanup()

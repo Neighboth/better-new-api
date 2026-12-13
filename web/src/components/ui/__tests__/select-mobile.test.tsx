@@ -43,6 +43,9 @@ test('a mobile select escapes a clipping card and restores focus after keyboard 
   await user.click(trigger)
   expect(await screen.findByRole('option', { name: 'Open' })).toBeVisible()
   expect(
+    screen.getByRole('listbox').closest('[data-slot="select-content"]')
+  ).toHaveClass('z-50')
+  expect(
     within(screen.getByRole('region', { name: 'Clipping card' })).queryByRole(
       'listbox'
     )
@@ -50,4 +53,37 @@ test('a mobile select escapes a clipping card and restores focus after keyboard 
   await user.keyboard('{Escape}')
   expect(trigger).toHaveFocus()
   expect(trigger).toHaveAttribute('aria-expanded', 'false')
+})
+
+test('a portaled option does not activate the surrounding card click handler', async () => {
+  const onCardClick = vi.fn()
+  const onTriggerClick = vi.fn()
+  render(
+    <section onClick={onCardClick}>
+      <Select
+        defaultValue='open'
+        items={[
+          { value: 'open', label: 'Open' },
+          { value: 'closed', label: 'Closed' },
+        ]}
+      >
+        <SelectTrigger aria-label='Status' onClick={onTriggerClick}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value='open'>Open</SelectItem>
+          <SelectItem value='closed'>Closed</SelectItem>
+        </SelectContent>
+      </Select>
+    </section>
+  )
+
+  const user = userEvent.setup()
+  const trigger = screen.getByRole('combobox', { name: 'Status' })
+  await user.click(trigger)
+  expect(onTriggerClick).toHaveBeenCalled()
+  await user.click(await screen.findByRole('option', { name: 'Closed' }))
+
+  expect(trigger).toHaveTextContent('Closed')
+  expect(onCardClick).not.toHaveBeenCalled()
 })

@@ -69,6 +69,10 @@ function SelectTrigger({
         className
       )}
       {...props}
+      onClick={(event) => {
+        event.stopPropagation()
+        props.onClick?.(event)
+      }}
     >
       {children}
       <SelectPrimitive.Icon
@@ -106,6 +110,8 @@ function SelectContent({
       alignOffset={alignOffset}
       alignItemWithTrigger={alignItemWithTrigger}
       className='isolate z-50'
+      // Portal clicks still bubble through the React tree to clickable rows.
+      onClick={(event) => event.stopPropagation()}
     >
       <SelectPrimitive.Popup
         data-slot='select-content'

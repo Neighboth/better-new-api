@@ -58,7 +58,7 @@
 | R32 | VERIFIED_LOCAL | Psiphon detay tablosunda bağlı havuzun gözlenen sayısı ve en çok bir ölçülmüş IP; VPNGate rozetinde aktif/hedef, bilinmeyen hedef —. Canlı ağ ve tünel başına ayrı IP kanıtı yok. |
 | R33 | VERIFIED_LOCAL | Altı relay fallback alanında aramalı site modeli seçimi; görünen ad/ID, sıralama ve katalogdan kaldırılmış ID'ler korunuyor. |
 | R34 | VERIFIED_LOCAL | Custom nav sidebar ve ayar önizlemesi aynı lazy icon wrapper'ını kullanır; paket yüklenene/isim geçersiz olana kadar Link2 fallback'i ilk boyamada görünür. |
-| R35 | OPEN | Destek/admin ve reklam selector tetikleyicisi çevrilmiş label; mobil closed gerçekten kaydetsin; portal/z-index/focus/click çakışması testleri. |
+| R35 | VERIFIED_LOCAL | Destek/admin ve reklam seçicileri, dokunarak closed PUT ve ayrı SQLite okuması, portal/z-index/odak ve kart tıklaması Dilim 27. Fiziksel telefon denenmedi. |
 | R36 | OPEN | Destek oluşturma için SADECE misafir günlük limit, hesap günlük limit ve ortak bekleme; ayrı genel create throttle/aktif ticket limiti olmasın. |
 | R37 | OPEN | Moderasyon beklerken gerçek stream aksın; olumsuz sonuçta upstream iptal ve yeni byte engeli; nonstream gate korunsun; gönderilmiş byte geri alınamaz. |
 | R38 | OPEN | Grup başına model-selector/regex ile çoklu request kotası (farklı zaman pencereleri); ücretsiz örneği herhangi model kuralı olarak ayarlanabilsin; doğru Retry-After/açıklama. |
@@ -684,15 +684,25 @@
 
 - Ayar önizlemesi doğrudan fallback'siz `ReactIconByName` kullandığı için lazy
   paket yüklenirken boş kalabiliyordu. Önizleme artık sidebar ile aynı
-  `getCustomNavIcon` wrapper'ını kullanıyor; bu wrapper ilk render'da Link2
+  `ReactIconByName` bileşenine Link2 veriyor (sidebar bunu `getCustomNavIcon` üzerinden yapar). İlk render'da Link2
   gösterip paket hazır olduğunda gerçek react-icon'a geçiyor ve bilinmeyen adı
   da boş yerine güvenli fallback ile gösteriyor.
 - `bun run test src/components/__tests__/custom-nav-icon.test.tsx src/features/system-settings/maintenance/__tests__/custom-nav-config.test.ts --maxWorkers=2 --testTimeout=20000`: 2 dosya/19 test PASS. `bun run typecheck`, ilgili dosyalarda oxlint ve oxfmt check PASS. Windows/jsdom; gerçek production chunk ağı ve tarayıcı görsel testi yapılmadı.
 
+### Dilim 27 — R35 seçim ve kayıt
+
+- R32 `b4f1219`, R34 `df8a174` uzak main üzerinde doğrulandı. İlk kart testinde
+  React tıklamayı üç kez üst bileşene taşıdı. Select tetikleyicisi kendi callback'ini
+  koruyup yayılımı durdurur; portalın konumlandırıcısı seçenek tıklamasını karşılar.
+  Mevcut admin satırı zaten hücrede yayılımı durduruyordu: dokunma testi değişiklik
+  öncesinde de geçti. Filtre ile satırdaki durum güncellemesi ayrı ayrı sınandı.
+- `bun run test select-mobile.test.tsx admin-tickets/__tests__/selectors.test.tsx ads-selectors.test.tsx settings-user-select.test.tsx create-ticket-dialog.test.tsx --maxWorkers=2 --testTimeout=20000` doğrudan koşum 5 dosya/9 PASS. `bun run typecheck`, üç dosyada oxlint --no-ignore ve oxfmt --check PASS. jsdom'da portal, z-50 sınıfı, Esc, odak ve tek PUT; gerçek ekran katman sırası ölçülmedi.
+- `go test ./controller -run '^TestAdminUpdateTicketPersistsClosedSelection$' -count=2 -timeout=45s` PASS: aynı PUT içeriği Gin handler üzerinden SQLite'a yazıldı ve yeniden okundu.
+
 ## Devam kaydı
 
 - R01/R02, R08–R15 commit/push/ref doğrulandı. R16 Linux doğrulaması engelli.
-- R17–R28 ve R33 yerel doğrulandı. Sıradaki işler: R30–R32 ve R34–R49 açık maddeler. R01 production güvenlik garantisi değildir.
+- R17–R28 ve R31–R35 yerel doğrulandı. Sıradaki işler: R36–R49. R01 production güvenlik garantisi değildir.
 - R07 kalan: görünür tarayıcı fullscreen/resizing ve ham video bağlamları.
 - Eski 30 maddelik listedeki 12/27/30 engelleri yeni kimliklerle R16/R44/R48:
   Linux izolasyonu veya sanitize production request/stack kanıtı olmadan kapatma.
