@@ -57,8 +57,23 @@ func GetStudioItems(c *gin.Context) {
 		return
 	}
 	reconcilePendingStudioItems(userId, items)
+	replaced := make(map[string]bool)
+	for _, item := range items {
+		if item.GenerationReplacesItemID == "" {
+			continue
+		}
+		var payload struct {
+			Status string `json:"status"`
+		}
+		if common.UnmarshalJsonStr(item.Payload, &payload) == nil && payload.Status == "ready" {
+			replaced[item.GenerationReplacesItemID] = true
+		}
+	}
 	out := make([]gin.H, 0, len(items))
 	for _, item := range items {
+		if replaced[item.ItemId] {
+			continue
+		}
 		out = append(out, gin.H{
 			"item_id":    item.ItemId,
 			"payload":    json.RawMessage(item.Payload),
@@ -178,7 +193,7 @@ func reconcilePendingStudioItems(userId int, items []model.StudioItem) {
 
 		var resolvedURL string
 		if asset != nil && strings.TrimSpace(asset.FileName) != "" {
-			resolvedURL = "/uploads/videos/" + strings.TrimPrefix(asset.FileName, "/")
+			resolvedURL = "/uploads/videos/" + strconv.Itoa(userId) + "/" + filepath.Base(asset.FileName)
 		} else if task != nil && task.Status == model.TaskStatusSuccess {
 			resolvedURL = strings.TrimSpace(task.GetResultURL())
 		}
@@ -222,7 +237,7 @@ func reconcilePendingStudioItems(userId int, items []model.StudioItem) {
 		if persist {
 			if items[entry.idx].GenerationState != "" {
 				state, _ := entry.payload["status"].(string)
-				_ = model.UpdateStudioGeneration(userId, items[entry.idx].ItemId, state, entry.payload, now)
+				_ = updateStudioGenerationResult(userId, items[entry.idx].ItemId, state, entry.payload, now)
 			} else {
 				_ = model.UpsertStudioItem(userId, items[entry.idx].ItemId, items[entry.idx].Payload, now)
 			}

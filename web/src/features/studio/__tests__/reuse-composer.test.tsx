@@ -33,6 +33,7 @@ function renderStudio(item?: StudioItem) {
     audio_reference: true,
     video_reference: true,
     audio: true,
+    edit_mode: 'supported',
     durations: [5, 10],
     default_duration: 5,
     qualities: ['high'],
@@ -67,7 +68,7 @@ function renderStudio(item?: StudioItem) {
   return client
 }
 
-it('recreation from account history restores all inputs and submits once only after Generate', async () => {
+it('recreation confirmation immediately submits the original inputs once without using the composer', async () => {
   const user = userEvent.setup()
   const details = {
     startFrame: '/start.png',
@@ -102,17 +103,7 @@ it('recreation from account history restores all inputs and submits once only af
   )
   await user.click(await screen.findByRole('button', { name: 'Recreate' }))
   const dialog = screen.getByRole('dialog', { name: 'Recreate generation' })
-  await user.click(
-    within(dialog).getByRole('button', { name: 'Load into composer' })
-  )
-  await waitFor(() =>
-    expect(
-      screen.getByPlaceholderText('What do you want to create?')
-    ).toHaveValue('original brief')
-  )
-  expect(screen.getByLabelText('Audio 1')).toHaveAttribute('src', '/audio.wav')
-  expect(post).not.toHaveBeenCalled()
-  await user.click(screen.getByTitle('Generate'))
+  await user.click(within(dialog).getByRole('button', { name: 'Recreate now' }))
   await waitFor(() =>
     expect(post).toHaveBeenCalledWith(
       '/pg/videos/generations',
@@ -129,11 +120,61 @@ it('recreation from account history restores all inputs and submits once only af
           seed: 0,
           reference_audio_count: 1,
           reference_video_count: 1,
+          studio_replaces_item_id: saved.id,
         }),
       }),
       expect.anything()
     )
   )
+  expect(post).toHaveBeenCalledOnce()
+  expect(
+    screen.getByPlaceholderText('What do you want to create?')
+  ).toHaveValue('')
+  cleanup()
+  client.clear()
+})
+
+it('edit confirmation submits instructions and the original result without replacing the source card', async () => {
+  const user = userEvent.setup()
+  const saved: StudioItem = {
+    id: 'edit-source',
+    mode: 'video',
+    prompt: 'original scene',
+    status: 'ready',
+    createdAt: 1,
+    urls: ['/uploads/videos/42/result.mp4'],
+    settings: {
+      model: 'saved-model',
+      duration: 5,
+      ratio: '16:9',
+      quality: 'high',
+    },
+  }
+  const post = vi.spyOn(api, 'post').mockReturnValue(new Promise(() => {}))
+  const client = renderStudio(saved)
+  await user.click(
+    await screen.findByRole('button', { name: /Previous Generations/ })
+  )
+  await user.click(await screen.findByRole('button', { name: 'Edit' }))
+  await user.type(
+    screen.getByRole('textbox', { name: 'Editing instructions' }),
+    'Turn the sky blue'
+  )
+  await user.click(screen.getByRole('button', { name: 'Start editing' }))
+  await waitFor(() =>
+    expect(post).toHaveBeenCalledWith(
+      '/pg/videos/generations',
+      expect.objectContaining({
+        model: 'saved-model',
+        prompt: 'Turn the sky blue',
+        image_url: saved.urls[0],
+        metadata: expect.objectContaining({ operation: 'edit' }),
+      }),
+      expect.anything()
+    )
+  )
+  const payload = post.mock.calls[0][1] as { metadata: Record<string, unknown> }
+  expect(payload.metadata).not.toHaveProperty('studio_replaces_item_id')
   expect(post).toHaveBeenCalledOnce()
   cleanup()
   client.clear()

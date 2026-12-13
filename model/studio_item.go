@@ -29,8 +29,9 @@ type StudioItem struct {
 	UpdatedAt int64  `json:"updated_at" gorm:"not null;index"`
 	// Set only by the server. Browser history synchronization cannot roll a
 	// completed generation back to pending or submit the same item twice.
-	GenerationState     string `json:"-" gorm:"size:16"`
-	GenerationExpiresAt int64  `json:"-"`
+	GenerationState          string `json:"-" gorm:"size:16"`
+	GenerationExpiresAt      int64  `json:"-"`
+	GenerationReplacesItemID string `json:"-" gorm:"size:64"`
 }
 
 func (StudioItem) TableName() string { return "studio_items" }
@@ -42,6 +43,7 @@ func ListStudioItems(userId int, limit int) ([]StudioItem, error) {
 	}
 	var items []StudioItem
 	err := DB.Where("user_id = ?", userId).
+		Where("generation_state IS NULL OR generation_state <> ?", "replaced").
 		Order("updated_at DESC").
 		Limit(limit).
 		Find(&items).Error
@@ -51,7 +53,8 @@ func ListStudioItems(userId int, limit int) ([]StudioItem, error) {
 // GetStudioItem looks up one item belonging to the authenticated user.
 func GetStudioItem(userID int, itemID string) (*StudioItem, error) {
 	var item StudioItem
-	err := DB.Where("user_id = ? AND item_id = ?", userID, itemID).First(&item).Error
+	err := DB.Where("user_id = ? AND item_id = ?", userID, itemID).
+		Where("generation_state IS NULL OR generation_state <> ?", "replaced").First(&item).Error
 	return &item, err
 }
 
@@ -65,6 +68,9 @@ func UpsertStudioItem(userId int, itemId, payload string, now int64) error {
 		var item StudioItem
 		err := lockForUpdate(tx).Where("user_id = ? AND item_id = ?", userId, itemId).First(&item).Error
 		if err == nil {
+			if item.GenerationState == "replaced" {
+				return nil
+			}
 			merged, mergeErr := mergeStudioPayloadPreservingServerFacts(item.Payload, payload)
 			if mergeErr == nil {
 				payload = merged
@@ -77,7 +83,7 @@ func UpsertStudioItem(userId int, itemId, payload string, now int64) error {
 				if err := common.UnmarshalJsonStr(payload, &incoming); err != nil {
 					return err
 				}
-				for _, key := range []string{"status", "urls", "error", "taskId", "progress", "serverManaged", "inputs"} {
+				for _, key := range []string{"status", "urls", "error", "taskId", "progress", "serverManaged", "inputs", "replacesItemId"} {
 					delete(incoming, key)
 					if value, exists := stored[key]; exists {
 						incoming[key] = value
@@ -107,6 +113,8 @@ func UpsertStudioItem(userId int, itemId, payload string, now int64) error {
 	})
 }
 
+var ErrInvalidStudioReplacement = errors.New("invalid Studio replacement")
+
 // BeginStudioGeneration atomically claims an item once, including concurrent
 // retries on different application instances. An expired claim is never replayed:
 // the upstream may already have accepted (and billed) it.
@@ -127,6 +135,27 @@ func BeginStudioGeneration(userID int, itemID string, initial map[string]interfa
 		if row.GenerationState != "" {
 			return nil
 		}
+		replacesID, _ := initial["replacesItemId"].(string)
+		if replacesID != "" {
+			if len(replacesID) > 64 || replacesID == itemID {
+				return ErrInvalidStudioReplacement
+			}
+			var original StudioItem
+			err := lockForUpdate(tx).Where("user_id = ? AND item_id = ?", userID, replacesID).First(&original).Error
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrInvalidStudioReplacement
+			}
+			if err != nil {
+				return err
+			}
+			var saved struct {
+				Mode   string `json:"mode"`
+				Status string `json:"status"`
+			}
+			if common.UnmarshalJsonStr(original.Payload, &saved) != nil || original.GenerationState == "replaced" || (saved.Status != "ready" && saved.Status != "error") || saved.Mode != initial["mode"] {
+				return ErrInvalidStudioReplacement
+			}
+		}
 		var payload map[string]interface{}
 		if err := common.UnmarshalJsonStr(row.Payload, &payload); err != nil {
 			return err
@@ -144,6 +173,10 @@ func BeginStudioGeneration(userID int, itemID string, initial map[string]interfa
 			payload["inputs"] = inputs
 		}
 		payload["serverManaged"] = true
+		delete(payload, "replacesItemId")
+		if replacesID != "" {
+			payload["replacesItemId"] = replacesID
+		}
 		payload["urls"] = []string{}
 		delete(payload, "error")
 		encoded, err := common.Marshal(payload)
@@ -151,7 +184,7 @@ func BeginStudioGeneration(userID int, itemID string, initial map[string]interfa
 			return err
 		}
 		result := tx.Model(&StudioItem{}).Where("id = ? AND (generation_state = ? OR generation_state IS NULL)", row.ID, "").Updates(map[string]interface{}{
-			"payload": string(encoded), "generation_state": "running", "generation_expires_at": expiresAt, "updated_at": now,
+			"payload": string(encoded), "generation_state": "running", "generation_expires_at": expiresAt, "updated_at": now, "generation_replaces_item_id": replacesID,
 		})
 		claimed = result.RowsAffected == 1
 		return result.Error
@@ -172,6 +205,9 @@ func UpdateStudioGeneration(userID int, itemID, state string, patch map[string]i
 		if err != nil {
 			return err
 		}
+		if row.GenerationState == "replaced" {
+			return nil
+		}
 		var payload map[string]interface{}
 		if err := common.UnmarshalJsonStr(row.Payload, &payload); err != nil {
 			return err
@@ -188,7 +224,15 @@ func UpdateStudioGeneration(userID int, itemID, state string, patch map[string]i
 		if err != nil {
 			return err
 		}
-		return tx.Model(&StudioItem{}).Where("id = ?", row.ID).Updates(map[string]interface{}{"payload": string(encoded), "generation_state": state, "updated_at": now}).Error
+		if err := tx.Model(&StudioItem{}).Where("id = ?", row.ID).Updates(map[string]interface{}{"payload": string(encoded), "generation_state": state, "updated_at": now}).Error; err != nil {
+			return err
+		}
+		if state == "ready" && row.GenerationReplacesItemID != "" {
+			// Keep a small server-only tombstone so delayed browser writes cannot
+			// resurrect the replaced card or retain its media references.
+			return tx.Model(&StudioItem{}).Where("user_id = ? AND item_id = ?", userID, row.GenerationReplacesItemID).Updates(map[string]interface{}{"payload": "{}", "generation_state": "replaced", "updated_at": now}).Error
+		}
+		return nil
 	})
 }
 
@@ -268,6 +312,9 @@ func OverlayStudioItem(userId int, itemId string, overlay StudioItemOverlay, now
 		fetchErr := lockForUpdate(tx).Where("user_id = ? AND item_id = ?", userId, itemId).First(&row).Error
 		if fetchErr != nil && !errors.Is(fetchErr, gorm.ErrRecordNotFound) {
 			return fetchErr
+		}
+		if fetchErr == nil && row.GenerationState == "replaced" {
+			return nil
 		}
 		if errors.Is(fetchErr, gorm.ErrRecordNotFound) && overlay.ExistingOnly {
 			return nil

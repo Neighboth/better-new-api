@@ -50,7 +50,7 @@ const models: MediaModelRuntime[] = [
 ]
 afterEach(cleanup)
 
-it('requires confirmation and a compatible model before loading persisted inputs', async () => {
+it('requires confirmation and a compatible model before starting persisted inputs', async () => {
   const user = userEvent.setup()
   const onConfirm = vi.fn().mockResolvedValue(undefined)
   const view = render(
@@ -84,13 +84,12 @@ it('requires confirmation and a compatible model before loading persisted inputs
     within(dialog).getByRole('combobox', { name: 'Model' }),
     'fallback-id'
   )
-  await user.click(
-    within(dialog).getByRole('button', { name: 'Load into composer' })
-  )
+  await user.click(within(dialog).getByRole('button', { name: 'Recreate now' }))
   await waitFor(() =>
     expect(onConfirm).toHaveBeenCalledWith(
       { prompt: item.prompt, settings: item.settings, details: item.details },
-      models[2]
+      models[2],
+      'recreate'
     )
   )
 })
@@ -124,17 +123,21 @@ it('editing uses the saved result as source and reports restore failure without 
     />
   )
   await user.click(screen.getByRole('button', { name: 'Edit' }))
-  await user.click(screen.getByRole('button', { name: 'Load into composer' }))
+  const instructions = screen.getByRole('textbox', {
+    name: 'Editing instructions',
+  })
+  expect(screen.getByRole('button', { name: 'Start editing' })).toBeDisabled()
+  await user.type(instructions, 'Make the water blue')
+  await user.click(screen.getByRole('button', { name: 'Start editing' }))
   expect(await screen.findByRole('alert')).toBeInTheDocument()
   expect(onConfirm.mock.calls[0][0].details.sourceMedia).toEqual({
     url: item.urls[0],
     type: 'video',
     name: item.id,
   })
+  expect(onConfirm.mock.calls[0][0].prompt).toBe('Make the water blue')
   expect(screen.getByRole('dialog')).toBeInTheDocument()
-  expect(
-    screen.getByRole('button', { name: 'Load into composer' })
-  ).toBeEnabled()
+  expect(screen.getByRole('button', { name: 'Start editing' })).toBeEnabled()
 })
 
 it('when no model supports saved inputs confirmation is disabled with an explanation', async () => {
@@ -152,9 +155,7 @@ it('when no model supports saved inputs confirmation is disabled with an explana
     'No available model supports all saved settings and inputs.'
   )
   expect(screen.getByRole('combobox', { name: 'Model' })).toBeDisabled()
-  expect(
-    screen.getByRole('button', { name: 'Load into composer' })
-  ).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'Recreate now' })).toBeDisabled()
 })
 
 it('pending work and unavailable local results disable actions rather than replaying requests', () => {
@@ -176,4 +177,58 @@ it('pending work and unavailable local results disable actions rather than repla
   )
   expect(screen.getByRole('button', { name: 'Recreate' })).toBeEnabled()
   expect(screen.getByRole('button', { name: 'Edit' })).toBeDisabled()
+})
+
+it('editing prefers the original submitted model and uses instruction limits instead of the old prompt', async () => {
+  const user = userEvent.setup()
+  const original = { ...models[2], max_prompt_length: 8 }
+  render(
+    <StudioReuseActions
+      item={{
+        ...item,
+        prompt: 'A long optimized prompt',
+        inputs: {
+          prompt: 'Another long original prompt',
+          settings: { ...item.settings, model: original.model },
+          details: item.details,
+        },
+      }}
+      models={[models[1], original]}
+      resultUrl={item.urls[0]}
+      onConfirm={vi.fn()}
+    />
+  )
+  await user.click(screen.getByRole('button', { name: 'Edit' }))
+  expect(screen.getByRole('combobox', { name: 'Model' })).toHaveValue(
+    original.model
+  )
+  const instructions = screen.getByRole('textbox', {
+    name: 'Editing instructions',
+  })
+  await user.type(instructions, 'Blue sky and more')
+  expect(instructions).toHaveValue('Blue sky')
+  expect(screen.getByRole('button', { name: 'Start editing' })).toBeEnabled()
+})
+
+it('a pending confirmation cannot be submitted twice or closed with Escape', async () => {
+  const user = userEvent.setup()
+  let finish: () => void = () => {}
+  const onConfirm = vi.fn(
+    () =>
+      new Promise<void>((resolve) => {
+        finish = resolve
+      })
+  )
+  render(
+    <StudioReuseActions item={item} models={models} onConfirm={onConfirm} />
+  )
+  await user.click(screen.getByRole('button', { name: 'Recreate' }))
+  await user.dblClick(screen.getByRole('button', { name: 'Recreate now' }))
+  await user.keyboard('{Escape}')
+  expect(onConfirm).toHaveBeenCalledOnce()
+  expect(screen.getByRole('dialog')).toBeInTheDocument()
+  finish()
+  await waitFor(() =>
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  )
 })

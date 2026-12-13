@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -118,10 +119,15 @@ func acknowledgeStudioGeneration(c *gin.Context, body []byte, mode string, run g
 	now := time.Now()
 	initial := map[string]interface{}{"id": itemID, "mode": mode, "prompt": request.Prompt, "status": "pending", "urls": []string{}, "settings": settings, "details": details, "createdAt": now.UnixMilli()}
 	initial["inputs"] = map[string]interface{}{"prompt": request.Prompt, "settings": settings, "details": details}
+	if replacesID := metadataStringValue(request.Metadata, "studio_replaces_item_id"); replacesID != "" {
+		initial["replacesItemId"] = replacesID
+	}
 	claimed, err := model.BeginStudioGeneration(userID, itemID, initial, now.Unix(), now.Add(studioGenerationTimeout).Unix())
 	if err != nil || !claimed {
 		<-studioGenerationSlots
-		if err != nil {
+		if errors.Is(err, model.ErrInvalidStudioReplacement) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"message": "the original Studio generation is unavailable or cannot be replaced"}})
+		} else if err != nil {
 			common.SysError("studio: generation acknowledgement could not be persisted: " + err.Error())
 			c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"message": "could not save Studio generation"}})
 		} else {
@@ -190,11 +196,29 @@ func acknowledgeStudioGeneration(c *gin.Context, body []byte, mode string, run g
 			}
 			patch["status"], patch["error"] = "error", message
 		}
-		if err := model.UpdateStudioGeneration(userID, itemID, state, patch, time.Now().Unix()); err != nil {
+		if err := updateStudioGenerationResult(userID, itemID, state, patch, time.Now().Unix()); err != nil {
 			common.SysError("studio: generation completion could not be persisted: " + err.Error())
 		}
 	}()
 	return true
+}
+
+// Replacement cleanup runs only after the new result and the old card's
+// tombstone commit together. Failure and task submission keep the old result.
+func updateStudioGenerationResult(userID int, itemID, state string, patch map[string]interface{}, now int64) error {
+	var candidates []string
+	if state == "ready" {
+		if item, err := model.GetStudioItem(userID, itemID); err == nil && item.GenerationReplacesItemID != "" {
+			if original, err := model.GetStudioItem(userID, item.GenerationReplacesItemID); err == nil {
+				candidates = studioItemReferenceURLs(original.Payload)
+			}
+		}
+	}
+	if err := model.UpdateStudioGeneration(userID, itemID, state, patch, now); err != nil {
+		return err
+	}
+	cleanupUnusedStudioReferences(userID, candidates)
+	return nil
 }
 
 // Persist base64-only provider responses as media files, not oversized history

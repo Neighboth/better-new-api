@@ -51,6 +51,8 @@ export type StudioItem = {
   status: StudioItemStatus
   /** Acknowledged work and its result are owned by the server, not this tab. */
   serverManaged?: boolean
+  /** Recreate keeps the previous result until this generation succeeds. */
+  replacesItemId?: string
   /** Image or video source. Local #/uploads paths play as-is; remote URLs are
    * proxied through /api/media/cache for playback. Empty when the video lives
    * in this browser's IndexedDB (localOnly). */

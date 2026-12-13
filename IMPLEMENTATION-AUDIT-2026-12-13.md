@@ -42,8 +42,8 @@
 | R16 | OPEN | JS ağırlıklı webpage fetch renderer; gerçek Linux izolasyon/CPU/RAM/PID/deadline/egress/cleanup doğrulaması; tehlikeli fallback yok. |
 | R17 | OPEN | Sistem ayarlarında ortak web arama motoru seçimi ve farklı motorlar; :online, Playground, Studio, canlı destek, Discord AI tüm çağıranlar aynı ayarı kullansın. |
 | R18 | VERIFIED_LOCAL | Studio indirme aksiyonu HER yerde komşu aksiyonla aynı renk/border/varyant; stage dahil outlined istisnası ekleme. |
-| R19 | OPEN | Recreate onayı SONRASI aynı orijinal referans/frame/model/ayar ile hemen yeni iş başlasın; eski sonuç silinsin; yalnız composer'a yüklemek yeterli değil; failure veri kaybı önlensin. |
-| R20 | OPEN | Edit popup'ında düzenleme talimatı textarea + uygun edit model seçimi; önce orijinal model, değilse uyumlu ilk model; model adı/ID fallback; uyumsuzluk açıklaması; onay işi başlatsın. |
+| R19 | VERIFIED_LOCAL | Recreate onayı SONRASI aynı orijinal referans/frame/model/ayar ile hemen yeni iş başlasın; eski sonuç silinsin; yalnız composer'a yüklemek yeterli değil; failure veri kaybı önlensin. |
+| R20 | VERIFIED_LOCAL | Edit popup'ında düzenleme talimatı textarea + uygun edit model seçimi; önce orijinal model, değilse uyumlu ilk model; model adı/ID fallback; uyumsuzluk açıklaması; onay işi başlatsın. |
 | R21 | OPEN | Kalıcı 'i' ayrıntılarında görüntü/video/ses/frame referansları; ses için iyi görünümlü player; dosya lifecycle paylaşım/son referans temizliği. |
 | R22 | OPEN | Composer ve ayrıntılardaki referansa tıklayınca büyük modal önizleme; video ortak player, ses uygun player, görüntü contain; klavye/focus/kapatma çalışsın. |
 | R23 | OPEN | Moderasyon modelleri kurulumun gerçek katalogu/display name veya ID; statik default liste yok; bütün model selector çağıranlarını kontrol et. |
@@ -131,9 +131,44 @@
   yapılamadı. Diğer ham video/reference preview çağıranları da henüz denetlenmedi;
   R07 bu nedenle tamamlandı sayılmadı.
 
+### Dilim 3 — R19/R20 onaydan doğrudan üretim
+
+- R07 ortak player değişikliği `3868959` ile commit/push edildi; uzak ref
+  `3868959be06a5a8a75980e43d1312567c7e85077` önceki dilimde doğrulandı.
+  R07 tüm ham video bağlamları için hâlâ kısmi; eski özetin “tamamlandı” ifadesi
+  bu kabul listesi için geçerli değil.
+- Önce immediate recreate/edit testleri eski “Load into composer” akışında FAIL;
+  hesaplar arası replacement / pending replacement ve başarı sonrası silme
+  backend testleri de FAIL. Remount merge testi eski kartı koruduğu için FAIL.
+- Stage ve history onayları artık composer'a taşımadan aynı generation hook'una
+  gider. Recreate orijinal `inputs` snapshot'ını (optimizer'ın sonradan eklediği
+  referansları değil), sıfır seed dahil ayarları ve modelini korur.
+- Edit textarea boşken başlamaz; modelin karakter sınırını uygular. İlk tercih
+  orijinal gönderilen uyumlu model, sonra ilk uyumlu modeldir; boş display name
+  model ID'ye düşer. Uyumlu model yoksa açıklama ve disabled onay vardır.
+- Yeni iş `ready` olmadan eski sonuç kaldırılmaz. Backend transaction, yeni
+  sonucu ve eski satırın server-only tombstone'unu birlikte kaydeder; gecikmiş
+  browser sync eski kartı diriltemez. Başarısız iş ve video task submission eski
+  sonucu korur. Paylaşılan girdiler tutulur, yalnız kullanılmayan eski sonuç
+  dosyası temizlenir; başka hesabın veya pending kartın yerine iş başlatılamaz.
+- Kalıcı video görevi history yeniden açıldığında reconcile edilip başarılıysa
+  replacement tamamlanır. Bu test asset URL'sindeki eksik kullanıcı dizinini de
+  ortaya çıkardı; URL artık `/uploads/videos/<user>/<basename>` biçimindedir.
+- Altı yeni UI metni en/tr/zh/zh-TW/fr/ru/ja/vi dosyalarına eklendi.
+- Güncel doğrulama (Windows, Go 1.27.0; 2026-12-13):
+  - `bun run test src/features/studio --maxWorkers=1`: 16 dosya / 79 test PASS.
+  - `go test ./controller -run 'TestStudio|TestGetStudioItems' -count=1`: PASS.
+  - `bun run typecheck`, `bun run build`: PASS (64.14 MB tüm lazy chunk'lar).
+  - `go build ./...`: PASS; `relaykit/` içinde `GOWORK=off go build ./...`: PASS.
+  - Değişen 10 TS/TSX dosyasında oxlint: sıfır error, 7 mevcut warning.
+  - Provider endpoint'ine ücretli gerçek üretim yapılmadı; SQLite/controller ve
+    gerçek React UI + mock ağ sınırı doğrulandı. MySQL/PostgreSQL runtime testi
+    bu dilimde yapılmadı; sorgular paylaşılan GORM/lockForUpdate yolunu kullanır.
+
 ## Devam kaydı
 
-- Sonraki iş R19/R20 gerçek onay → generation yolu; ardından R05/R06.
+- R19/R20 test/build tamamlandı; bu dilimi commit/push edip uzak ref'i doğrula.
+  Sonraki iş R05/R06 filigran upload izin sınırı ve güvenli asset cleanup.
 - R01/R02 araştırması yalnız başladı; güvenlik tamamlanmış sayılmadı.
 - R07 kalan: görünür tarayıcı fullscreen/resizing ve ham video bağlamları.
 - Eski 30 maddelik listedeki 12/27/30 engelleri yeni kimliklerle R16/R44/R48:

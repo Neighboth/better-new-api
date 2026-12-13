@@ -30,7 +30,8 @@ export function getStudioReuseInputs(
 export function getEligibleStudioModels(
   inputs: StudioReuseInputs,
   mode: StudioItem['mode'],
-  models: MediaModelRuntime[]
+  models: MediaModelRuntime[],
+  checkPrompt = true
 ): MediaModelRuntime[] {
   const details = inputs.details
   const settings = inputs.settings
@@ -60,8 +61,8 @@ export function getEligibleStudioModels(
       ratio
     )
     if (
-      !inputs.prompt.trim() ||
-      inputs.prompt.length > options.maxPromptLength
+      checkPrompt &&
+      (!inputs.prompt.trim() || inputs.prompt.length > options.maxPromptLength)
     ) {
       return false
     }

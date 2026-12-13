@@ -452,9 +452,21 @@ export function useStudioGeneration() {
   }, [])
 
   const patchItem = useCallback((id: string, patch: Partial<StudioItem>) => {
-    setItems((prev) =>
-      prev.map((item) => (item.id === id ? { ...item, ...patch } : item))
-    )
+    setItems((prev) => {
+      const replacesId =
+        patch.status === 'ready'
+          ? prev.find((item) => item.id === id)?.replacesItemId
+          : undefined
+      if (replacesId) {
+        lastSyncedRef.current.delete(replacesId)
+        if (prev.find((item) => item.id === replacesId)?.localOnly) {
+          void deleteStudioVideo(replacesId).catch(() => {})
+        }
+      }
+      return prev
+        .filter((item) => item.id !== replacesId)
+        .map((item) => (item.id === id ? { ...item, ...patch } : item))
+    })
   }, [])
 
   // Auto-resume background polling for any pending video items whenever items load
@@ -651,6 +663,10 @@ export function useStudioGeneration() {
     async (params: ImageParams, onStarted?: (id: string) => void) => {
       const id = startItem({
         mode: params.mode || 'image',
+        replacesItemId:
+          typeof params.metadata?.studio_replaces_item_id === 'string'
+            ? params.metadata.studio_replaces_item_id
+            : undefined,
         prompt: params.prompt,
         settings: {
           model: params.model,
@@ -742,6 +758,10 @@ export function useStudioGeneration() {
     async (params: VideoParams, onStarted?: (id: string) => void) => {
       const id = startItem({
         mode: params.mode || 'video',
+        replacesItemId:
+          typeof params.metadata?.studio_replaces_item_id === 'string'
+            ? params.metadata.studio_replaces_item_id
+            : undefined,
         prompt: params.prompt,
         settings: {
           model: params.model,

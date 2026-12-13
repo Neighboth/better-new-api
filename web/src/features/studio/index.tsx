@@ -98,7 +98,11 @@ import { StudioItemDetailsDialog } from './components/studio-item-details-dialog
 import { StudioReuseActions } from './components/studio-reuse-actions'
 import { VideoJsPlayer } from './components/video-js-player'
 import { useStudioGeneration } from './hooks/use-studio-generation'
-import type { StudioReuseInputs } from './lib/generation-reuse'
+import {
+  getEligibleStudioModels,
+  type StudioReuseAction,
+  type StudioReuseInputs,
+} from './lib/generation-reuse'
 import {
   resolveEffectiveModelOptions,
   pickStillValid,
@@ -500,11 +504,6 @@ export function Studio() {
   const [imageModel, setImageModel] = useState('')
   const [imageSize, setImageSize] = useState('')
   const [imageQuality, setImageQuality] = useState('')
-  const [imageCount, setImageCount] = useState(1)
-  const [reusedDetails, setReusedDetails] = useState<{
-    engine?: string
-    seed?: number
-  }>({})
 
   const [videoModel, setVideoModel] = useState('')
   const [videoDuration, setVideoDuration] = useState('')
@@ -1093,13 +1092,10 @@ export function Studio() {
           group: user?.group,
           size,
           quality,
-          count: imageCount,
+          count: 1,
           referenceImages: imageRefs,
           referenceCap,
-          metadata: {
-            ...reusedDetails,
-            ...(optimizerModel ? { optimizer_model: optimizerModel } : {}),
-          },
+          metadata: optimizerModel ? { optimizer_model: optimizerModel } : {},
         },
         (id) => setActiveSessionItemId(id)
       )
@@ -1125,7 +1121,6 @@ export function Studio() {
         videoReferences: videoRefs,
         referenceCap,
         metadata: {
-          ...reusedDetails,
           ...(optimizerModel ? { optimizer_model: optimizerModel } : {}),
           ...(audioOfModel ? { audio: audioEnabled } : {}),
           ...(editMode && editMode !== 'none' && attachedMedia?.type === 'video'
@@ -1137,88 +1132,146 @@ export function Studio() {
     )
   }
 
-  const restoreGeneration = async (
+  const reuseSubmissionRef = useRef(false)
+  const reuseGeneration = async (
     inputs: StudioReuseInputs,
     model: MediaModelRuntime,
-    itemMode: StudioMode
+    item: StudioItem,
+    action: StudioReuseAction
   ) => {
-    // Local URLs belong to this tab and must become durable before reuse.
-    const details = { ...inputs.details }
-    if (details.sourceMedia) {
-      details.sourceMedia = {
-        ...details.sourceMedia,
-        url: await ensureDurableStudioMedia(
-          details.sourceMedia.url,
-          details.sourceMedia.type
-        ),
+    if (hasActivePending || reuseSubmissionRef.current) {
+      throw new Error('Generation is busy')
+    }
+    reuseSubmissionRef.current = true
+    try {
+      if (!getEligibleStudioModels(inputs, item.mode, [model]).length) {
+        throw new Error('Incompatible inputs')
       }
-    }
-    if (details.startFrame) {
-      details.startFrame = await ensureDurableStudioMedia(
-        details.startFrame,
+      const latestGate = (await fetchDiscordGateStatus()) ?? discordGateStatus
+      if (
+        isModelInDiscordGate(model.model, latestGate) &&
+        !(latestGate?.discord_linked && latestGate?.in_server)
+      ) {
+        setDiscordGateOpen(true)
+        throw new Error('Model access is required')
+      }
+      // Local URLs belong to this tab and must become durable before reuse.
+      const details = { ...inputs.details }
+      if (details.sourceMedia) {
+        details.sourceMedia = {
+          ...details.sourceMedia,
+          url: await ensureDurableStudioMedia(
+            details.sourceMedia.url,
+            details.sourceMedia.type
+          ),
+        }
+      }
+      if (details.startFrame) {
+        details.startFrame = await ensureDurableStudioMedia(
+          details.startFrame,
+          'image'
+        )
+      }
+      if (details.endFrame) {
+        details.endFrame = await ensureDurableStudioMedia(
+          details.endFrame,
+          'image'
+        )
+      }
+      const makeReferencesDurable = async (
+        urls: string[] | undefined,
+        kind: 'image' | 'audio' | 'video'
+      ) =>
+        urls
+          ? Promise.all(urls.map((url) => ensureDurableStudioMedia(url, kind)))
+          : undefined
+      details.referenceImages = await makeReferencesDurable(
+        details.referenceImages,
         'image'
       )
-    }
-    if (details.endFrame) {
-      details.endFrame = await ensureDurableStudioMedia(
-        details.endFrame,
-        'image'
+      details.referenceAudios = await makeReferencesDurable(
+        details.referenceAudios,
+        'audio'
       )
-    }
-    const makeReferencesDurable = async (
-      urls: string[] | undefined,
-      kind: 'image' | 'audio' | 'video'
-    ) =>
-      urls
-        ? Promise.all(urls.map((url) => ensureDurableStudioMedia(url, kind)))
-        : undefined
-    details.referenceImages = await makeReferencesDurable(
-      details.referenceImages,
-      'image'
-    )
-    details.referenceAudios = await makeReferencesDurable(
-      details.referenceAudios,
-      'audio'
-    )
-    details.referenceVideos = await makeReferencesDurable(
-      details.referenceVideos,
-      'video'
-    )
-    defaultModelAppliedRef.current = true
-    appliedVideoModelRef.current = model.model
-    setMode(itemMode)
-    if (itemMode === 'image') {
-      setImageModel(model.model)
-      setImageSize(String(inputs.settings.size ?? ''))
-      setImageQuality(String(inputs.settings.quality ?? ''))
-      setImageCount(Number(inputs.settings.count ?? inputs.settings.n ?? 1))
-    } else {
-      setVideoModel(model.model)
-      setVideoDuration(
-        String(inputs.settings.duration ?? model.default_duration ?? '')
+      details.referenceVideos = await makeReferencesDurable(
+        details.referenceVideos,
+        'video'
       )
-      setVideoRatio(String(inputs.settings.ratio ?? ''))
-      setVideoQuality(String(inputs.settings.quality ?? ''))
+      const metadata = {
+        engine: details.engine,
+        seed: details.seed,
+        optimizer_model: details.optimizerModel,
+        ...(action === 'recreate' ? { studio_replaces_item_id: item.id } : {}),
+      }
+      const options = resolveEffectiveModelOptions(
+        model,
+        Number(inputs.settings.duration),
+        String(inputs.settings.quality ?? ''),
+        String(inputs.settings.ratio ?? '')
+      )
+      if (item.mode === 'image') {
+        void generateImage(
+          {
+            prompt: inputs.prompt,
+            model: model.model,
+            group: user?.group,
+            size:
+              inputs.settings.size === undefined
+                ? undefined
+                : String(inputs.settings.size),
+            quality:
+              inputs.settings.quality === undefined
+                ? undefined
+                : String(inputs.settings.quality),
+            count: Number(inputs.settings.count ?? inputs.settings.n ?? 1),
+            referenceImages: details.referenceImages,
+            referenceCap: options.maxReferenceImages,
+            metadata,
+          },
+          setActiveSessionItemId
+        )
+      } else {
+        void generateVideo(
+          {
+            prompt: inputs.prompt,
+            model: model.model,
+            group: user?.group,
+            duration:
+              inputs.settings.duration === undefined
+                ? undefined
+                : Number(inputs.settings.duration),
+            ratio:
+              inputs.settings.ratio === undefined
+                ? undefined
+                : String(inputs.settings.ratio),
+            quality:
+              inputs.settings.quality === undefined
+                ? undefined
+                : String(inputs.settings.quality),
+            imageUrl: details.sourceMedia?.url,
+            sourceMedia: details.sourceMedia,
+            startFrame: details.startFrame,
+            endFrame: details.endFrame,
+            negativePrompt: details.negativePrompt,
+            referenceImages: details.referenceImages,
+            audioReferences: details.referenceAudios,
+            videoReferences: details.referenceVideos,
+            referenceCap: options.maxReferenceImages,
+            metadata: {
+              ...metadata,
+              ...(model.audio ? { audio: details.audioEnabled ?? true } : {}),
+              ...(details.sourceMedia?.type === 'video'
+                ? { operation: 'edit' }
+                : {}),
+            },
+          },
+          setActiveSessionItemId
+        )
+      }
+      setHistoryOpen(false)
+    } finally {
+      reuseSubmissionRef.current = false
     }
-    setPrompt(inputs.prompt)
-    setReferenceImages(details.referenceImages ?? [])
-    setAudioReferences(details.referenceAudios ?? [])
-    setVideoReferences(details.referenceVideos ?? [])
-    setStartFrame(details.startFrame ?? '')
-    setEndFrame(details.endFrame ?? '')
-    setNegativePrompt(details.negativePrompt ?? '')
-    setAudioEnabled(details.audioEnabled ?? true)
-    if (
-      details.optimizerModel &&
-      optimizerModels.includes(details.optimizerModel)
-    ) {
-      setOptimizerModel(details.optimizerModel)
-    }
-    setReusedDetails({ engine: details.engine, seed: details.seed })
-    setAttachedMedia(details.sourceMedia ?? null)
-    setHistoryOpen(false)
-    setActiveSessionItemId(null)
-    checkModelDiscordGateOnUserPick(model.model)
   }
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -1666,11 +1719,12 @@ export function Studio() {
                                   ? runtime.image.enabled
                                   : runtime.video.enabled)
                               }
-                              onConfirm={(inputs, model) =>
-                                restoreGeneration(
+                              onConfirm={(inputs, model, action) =>
+                                reuseGeneration(
                                   inputs,
                                   model,
-                                  activeItem.mode
+                                  activeItem,
+                                  action
                                 )
                               }
                             />
@@ -2623,8 +2677,8 @@ export function Studio() {
                                 ? runtime.image.enabled
                                 : runtime.video.enabled)
                             }
-                            onConfirm={(inputs, model) =>
-                              restoreGeneration(inputs, model, item.mode)
+                            onConfirm={(inputs, model, action) =>
+                              reuseGeneration(inputs, model, item, action)
                             }
                           />
                           {item.status === 'ready' &&

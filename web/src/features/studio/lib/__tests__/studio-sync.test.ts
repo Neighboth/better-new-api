@@ -78,6 +78,28 @@ describe('mergeStudioItems', () => {
     ])
     expect(merged.map((item) => item.id)).toEqual(['local'])
   })
+
+  it('a successful recreated result removes its original after reopening but failed work preserves it', () => {
+    const old = makeItem({ id: 'old' })
+    const replacement = makeItem({ id: 'new', replacesItemId: old.id })
+    expect(
+      mergeStudioItems(
+        [old],
+        [{ item_id: replacement.id, payload: replacement }]
+      ).map((item) => item.id)
+    ).toEqual(['new'])
+    expect(
+      mergeStudioItems(
+        [old],
+        [
+          {
+            item_id: replacement.id,
+            payload: { ...replacement, status: 'error' },
+          },
+        ]
+      ).map((item) => item.id)
+    ).toEqual(['old', 'new'])
+  })
 })
 
 describe('isStudioItem', () => {

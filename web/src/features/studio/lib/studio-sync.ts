@@ -149,9 +149,15 @@ export function mergeStudioItems(
     // server's row timestamps shadow it as the freshness signal.
     byId.set(remoteItem.id, remoteItem)
   }
-  return [...byId.values()].sort(
-    (a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0)
+  const replaced = new Set(
+    [...byId.values()]
+      .filter((item) => item.status === 'ready')
+      .map((item) => item.replacesItemId)
+      .filter(Boolean)
   )
+  return [...byId.values()]
+    .filter((item) => !replaced.has(item.id))
+    .sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0))
 }
 
 /** Compares two items by stable content; used to skip no-op sync uploads. */

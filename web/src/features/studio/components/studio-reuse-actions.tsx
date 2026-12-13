@@ -11,6 +11,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { Textarea } from '@/components/ui/textarea'
 import type { MediaModelRuntime } from '@/features/playground/types'
 
 import {
@@ -19,6 +20,7 @@ import {
   type StudioReuseAction,
   type StudioReuseInputs,
 } from '../lib/generation-reuse'
+import { resolveEffectiveModelOptions } from '../lib/model-constraints'
 import type { StudioItem } from '../types'
 
 /** Available on both the stage and persisted history, including after remount. */
@@ -29,7 +31,8 @@ export function StudioReuseActions(props: {
   disabled?: boolean
   onConfirm: (
     inputs: StudioReuseInputs,
-    model: MediaModelRuntime
+    model: MediaModelRuntime,
+    action: StudioReuseAction
   ) => Promise<void>
 }) {
   const { t } = useTranslation()
@@ -37,35 +40,58 @@ export function StudioReuseActions(props: {
   const [modelId, setModelId] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(false)
+  const [instructions, setInstructions] = useState('')
   const inputs = getStudioReuseInputs(
     props.item,
     action ?? 'recreate',
     props.resultUrl
   )
-  const models = getEligibleStudioModels(inputs, props.item.mode, props.models)
+  const models = getEligibleStudioModels(
+    inputs,
+    props.item.mode,
+    props.models,
+    action !== 'edit'
+  )
   const selected = models.find((model) => model.model === modelId)
+  const promptLimit = resolveEffectiveModelOptions(
+    selected ?? {},
+    Number(inputs.settings.duration),
+    String(inputs.settings.quality ?? ''),
+    String(inputs.settings.ratio ?? '')
+  ).maxPromptLength
+  const invalidInstructions =
+    action === 'edit' &&
+    (!instructions.trim() || instructions.length > promptLimit)
   const openAction = (next: StudioReuseAction) => {
     const nextInputs = getStudioReuseInputs(props.item, next, props.resultUrl)
     const eligible = getEligibleStudioModels(
       nextInputs,
       props.item.mode,
-      props.models
+      props.models,
+      next !== 'edit'
     )
     setModelId(
-      eligible.find((model) => model.model === props.item.settings.model)
+      eligible.find((model) => model.model === nextInputs.settings.model)
         ?.model ??
         eligible[0]?.model ??
         ''
     )
     setError(false)
+    setInstructions('')
     setAction(next)
   }
   const confirm = async () => {
-    if (!selected || busy || props.disabled) return
+    if (!selected || !action || invalidInstructions || busy || props.disabled) {
+      return
+    }
     setBusy(true)
     setError(false)
     try {
-      await props.onConfirm(inputs, selected)
+      await props.onConfirm(
+        action === 'edit' ? { ...inputs, prompt: instructions.trim() } : inputs,
+        selected,
+        action
+      )
       setAction(null)
     } catch {
       setError(true)
@@ -111,9 +137,13 @@ export function StudioReuseActions(props: {
                 : t('Recreate generation')}
             </DialogTitle>
             <DialogDescription>
-              {t(
-                'Replace the composer with the saved inputs. Review them and press Generate to create a new result. The original is kept.'
-              )}
+              {action === 'edit'
+                ? t(
+                    'Start a new edit using this result and your instructions. The original is kept.'
+                  )
+                : t(
+                    'Start a new generation with the saved inputs. The old result is removed only after the new result succeeds.'
+                  )}
             </DialogDescription>
           </DialogHeader>
           <label className='flex min-w-0 flex-col gap-2 text-sm'>
@@ -127,11 +157,24 @@ export function StudioReuseActions(props: {
             >
               {models.map((model) => (
                 <option key={model.model} value={model.model}>
-                  {model.display_name || model.model}
+                  {model.display_name?.trim() || model.model}
                 </option>
               ))}
             </select>
           </label>
+          {action === 'edit' && (
+            <label className='flex flex-col gap-2 text-sm'>
+              {t('Editing instructions')}
+              <Textarea
+                aria-label={t('Editing instructions')}
+                value={instructions}
+                maxLength={promptLimit}
+                disabled={busy}
+                aria-invalid={instructions.length > promptLimit}
+                onChange={(event) => setInstructions(event.target.value)}
+              />
+            </label>
+          )}
           {models.length === 0 && (
             <p role='status' className='text-muted-foreground text-sm'>
               {t('No available model supports all saved settings and inputs.')}
@@ -140,7 +183,7 @@ export function StudioReuseActions(props: {
           {error && (
             <p role='alert' className='text-destructive text-sm'>
               {t(
-                'Could not restore the inputs. Local media may exceed the upload limit or no longer be available. Try again.'
+                'Could not start the generation. Check model access and saved media, then try again. The original is kept.'
               )}
             </p>
           )}
@@ -153,10 +196,12 @@ export function StudioReuseActions(props: {
               {t('Cancel')}
             </Button>
             <Button
-              disabled={!selected || busy || props.disabled}
+              disabled={
+                !selected || invalidInstructions || busy || props.disabled
+              }
               onClick={() => void confirm()}
             >
-              {t('Load into composer')}
+              {action === 'edit' ? t('Start editing') : t('Recreate now')}
             </Button>
           </DialogFooter>
         </DialogContent>
