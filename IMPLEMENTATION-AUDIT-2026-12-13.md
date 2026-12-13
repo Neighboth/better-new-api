@@ -52,7 +52,7 @@
 | R26 | VERIFIED_LOCAL | Görüntü/video kanalındaki yeni mesajlardan sonra yönerge altta yeniden gönderilir ve sabitlenir; ardından eski bot yönergesi silinir. Yeniden bağlanma, izin ve 429 davranışı yerel Discord REST taklidiyle doğrulandı. |
 | R27 | VERIFIED_LOCAL | Discord OAuth kapalıysa UI ve backend botu etkinleştirmez. OAuth kapatılınca bot bayrağı aynı işlemde kapanır ve yerel bot durur. |
 | R28 | VERIFIED_LOCAL | Discord /link özel yanıtı, beş dakikalık tek kullanımlık kod ve bağlantı, profil kod girişi ve OAuth doğrulaması. Yanlış hesap, oturum, tekrar ve ikinci sahip reddi yerelde doğrulandı. Canlı Discord denenmedi. |
-| R29 | OPEN | Tor/WARP/ProxyLists/WireGuard seçeneklerini gerçek protokol ve lisans/bağımlılık koşullarıyla araştır; dış yazılımsız/24 bağımsız IP beklentisini doğru sınırla; eklenmeyeni DONE deme. |
+| R29 | NOT_SUPPORTED | Tor/WARP/ProxyLists/WireGuard araştırması Dilim 21'de. Dış altyapısız 24 bağımsız IP sağlanamaz. Yeni ağ istemcisi, otomatik liste veya tünel eklenmedi. |
 | R30 | OPEN | Yetkili proxy kaynaklarında saatlik yenileme/check/dedup, bounded concurrency/memory, gecikme/hız/kapasiteye göre seçim; yüzlerce güvensiz açık proxy taraması ve 429 bypass uygulanmayacak. |
 | R31 | OPEN | Proxy atama health check + cooldown; 429'da Retry-After'a uy, başka IP ile aynı limiti aşma; sıfır hata vaadi yok; kullanıcıya açık sebep. |
 | R32 | OPEN | Psiphon detay tablosu gerçekten gözlenen tünel/IP'ler; VPNGate dış badge gerçek active/target; hedef sayıyı aktif/ayrı IP diye uydurma. |
@@ -598,10 +598,39 @@
   Windows, SQLite, React/jsdom ve taklit sağlayıcı; uzak DB yarışları, gerçek
   gateway ve canlı tarayıcı OAuth turu doğrulanmadı.
 
+### Dilim 21 — R29 çıkış seçeneklerinin uygulanabilirliği
+
+- R28 `c6f6bba0fda5e769e0a7704c3522e5e2dd95c25d` uzak main ile eşit.
+- 13 Aralık: `common/proxy_url.go` ve `service/http_client.go` statik inceleme:
+  HTTP(S) proxy ve SOCKS istemci yolu mevcut. `go.mod` taramasında görülen
+  `third_party/minivpn` içindeki goptlib Tor istemcisi değildir. `go test ./common
+  ./service -run 'Test.*ProxyURL' -count=1 -v` eşleşme yok. Aşağıdaki inceleme
+  doküman ve kaynak kodu düzeyindedir; tünel/çıkış deneyi yapılmadı.
+- [Tor SOCKS](https://spec.torproject.org/socks-extensions.html) TCP akışını
+  bir Tor istemcisine verir; SOCKS tek başına bu ağı kurmaz. Gömülü seçenek
+  [Arti](https://docs.rs/crate/arti-client/latest) Rust, MIT veya Apache-2.0;
+  derleme/FFI ve transitif lisans denetimi, ağ dizini ve röleler gerektirir.
+  Ayrı devreler aynı çıkışa gelebilir; HTTP isteği sayısı IP sayısı değildir.
+- [WARP yerel proxy](https://developers.cloudflare.com/cloudflare-one/team-and-resources/devices/warp/configure-warp/warp-modes/)
+  kayıtlı Cloudflare One istemcisine ve profile bağlıdır. MASQUE/HTTP3 gerekir;
+  bu modda WireGuard ve HTTP/2 fallback desteklenmez. [Tüketici lisansı](https://www.cloudflare.com/application/terms/)
+  kişisel, devredilemez, geri alınabilir; sunucu dağıtım hakkı varsayılamaz.
+  Kurumsal kullanım ve üçüncü kişilerin trafiği için geçerli sözleşme kontrol edilir.
+- [WireGuard](https://www.wireguard.com/) UDP üstünde IP tüneli; Linux kernel
+  bileşeni GPLv2, [wireguard-go](https://git.zx2c4.com/wireguard-go/plain/README.md)
+  MIT izin metinli. Userspace uygulaması bile yetkili peer, anahtar dağıtımı,
+  yönlendirme ve çıkış altyapısı ister. Aynı NAT ardındaki 24 peer tek IP olabilir.
+- ProxyLists bir protokol veya ortak lisans değil. [HTTP CONNECT](https://www.rfc-editor.org/rfc/rfc9110#section-9.3.6)
+  veya [SOCKS5](https://www.rfc-editor.org/rfc/rfc1928) adresini yayımlamak,
+  uç için kullanım izni vermez. Belirli kaynak/sözleşme sunulmadı. Açık proxy
+  taraması yok; yönetici tarafından yetkilendirilmiş envanter esas alınır.
+  [429](https://www.rfc-editor.org/rfc/rfc6585#section-4) ve [Retry-After](https://www.rfc-editor.org/rfc/rfc9110#section-10.2.3)
+  çıkış değiştirerek aşılmaz. Belge erişimleri webfetch/fetch ile doğrulandı.
+
 ## Devam kaydı
 
 - R01/R02, R08–R15 commit/push/ref doğrulandı. R16 Linux doğrulaması engelli.
-- R17–R28 ve R33 yerel doğrulandı. Sıradaki işler: R29–R32 ve R34–R49 açık maddeler. R01 production güvenlik garantisi değildir.
+- R17–R28 ve R33 yerel doğrulandı. Sıradaki işler: R30–R32 ve R34–R49 açık maddeler. R01 production güvenlik garantisi değildir.
 - R07 kalan: görünür tarayıcı fullscreen/resizing ve ham video bağlamları.
 - Eski 30 maddelik listedeki 12/27/30 engelleri yeni kimliklerle R16/R44/R48:
   Linux izolasyonu veya sanitize production request/stack kanıtı olmadan kapatma.
