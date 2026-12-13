@@ -1,8 +1,10 @@
 package discordbot
 
 import (
+	"context"
 	"fmt"
 	"log"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -19,7 +21,10 @@ var (
 )
 
 type Bot struct {
-	Session *discordgo.Session
+	Session      *discordgo.Session
+	stop         context.CancelFunc
+	ctx          context.Context
+	instructions instructionQueue
 
 	historyMu   sync.RWMutex
 	UserHistory map[string][]MessageHistory // "userID@channelID" -> messages
@@ -126,7 +131,13 @@ func NewBot() (*Bot, error) {
 		return nil, err
 	}
 
+	session.ShouldRetryOnRateLimit = false
+	session.MaxRestRetries = 0
+	session.Client.Transport = discordREST{base: http.DefaultTransport, pause: &discordPause}
+	session.Client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	ctx, cancel := context.WithCancel(context.Background())
 	bot := &Bot{
+		ctx: ctx, stop: cancel,
 		Session:       session,
 		UserHistory:   make(map[string][]MessageHistory),
 		ownerSessions: make(map[string]*ownerSession),
@@ -154,6 +165,10 @@ func (b *Bot) Start() error {
 }
 
 func (b *Bot) Stop() {
+	if b.stop != nil {
+		b.stop()
+	}
+	b.instructions.close()
 	if b.Session != nil {
 		_ = b.Session.Close()
 	}
@@ -163,7 +178,7 @@ func (b *Bot) ready(s *discordgo.Session, event *discordgo.Ready) {
 	if !currentSettings().Enabled {
 		return
 	}
-	log.Printf("Discord bot logged in as %s (id %s)", s.State.User.Username, s.State.User.ID)
+	log.Printf("Discord bot logged in (id %s)", sessionUserID(s))
 
 	b.registerSlashCommands(s)
 
@@ -238,20 +253,39 @@ func (b *Bot) registerSlashCommands(s *discordgo.Session) {
 			Description: "Yönetici kontrol panelini açar (DM)",
 		},
 	}
-	if _, err := s.ApplicationCommandBulkOverwrite(s.State.User.ID, "", commands); err != nil {
+	if _, err := s.ApplicationCommandBulkOverwrite(sessionUserID(s), "", commands); err != nil {
 		log.Printf("Discord slash command registration failed: %v", err)
 	} else {
 		log.Printf("Discord slash commands registered successfully (%d commands)", len(commands))
 	}
 }
 
+func sessionUserID(s *discordgo.Session) string {
+	s.State.RLock()
+	defer s.State.RUnlock()
+	if s.State.User == nil {
+		return ""
+	}
+	return s.State.User.ID
+}
+
 func (b *Bot) messageCreate(s *discordgo.Session, m *discordgo.MessageCreate) {
-	if m.Author == nil || m.Author.Bot || m.Author.ID == s.State.User.ID {
+	if m.Author == nil || m.Type == discordgo.MessageTypeChannelPinnedMessage {
 		return
 	}
 
 	settings := currentSettings()
 	if !settings.Enabled {
+		return
+	}
+	botID := sessionUserID(s)
+	if botID == "" {
+		return
+	}
+	if m.GuildID != "" && (m.ChannelID == settings.ImageChannelID || m.ChannelID == settings.VideoChannelID) && !isInstruction(m.Message, botID, m.ChannelID) {
+		b.refreshInstructions(s, m.ChannelID, true)
+	}
+	if m.Author.Bot || m.Author.ID == botID {
 		return
 	}
 	content := strings.TrimSpace(m.Content)
@@ -327,7 +361,7 @@ func (b *Bot) handleAutoReply(s *discordgo.Session, m *discordgo.MessageCreate, 
 		Role:      "assistant",
 		Content:   reply,
 		Timestamp: time.Now(),
-		AuthorID:  s.State.User.ID,
+		AuthorID:  sessionUserID(s),
 	})
 	b.historyMu.Unlock()
 

@@ -142,7 +142,7 @@ func FetchStudioReference(ctx context.Context, rawURL string) (*http.Response, e
 	response.Body = &studioReferenceBody{ReadCloser: response.Body}
 	if response.StatusCode == http.StatusTooManyRequests {
 		now = time.Now()
-		deadline := fetchRetryDeadline(response.Header.Get("Retry-After"), now)
+		deadline := FetchRetryDeadline(response.Header.Get("Retry-After"), now)
 		studioReferenceCooldowns.Lock()
 		for _, host := range []string{u.Hostname(), response.Request.URL.Hostname()} {
 			key := strings.ToLower(host)

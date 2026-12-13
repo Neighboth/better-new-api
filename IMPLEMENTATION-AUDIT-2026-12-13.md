@@ -49,7 +49,7 @@
 | R23 | VERIFIED_LOCAL | Moderasyon, otomatik yönlendirme, medya, asistan ve kullanıcı engellerinde gerçek site kataloğu ve görünen ad/ID. Kanal düzenleme sağlayıcı kataloğunu korur. |
 | R24 | VERIFIED_LOCAL | Moderasyon ve filigran muafiyetlerinde kompakt, açıklamalı seçimler; filigran modelleri site kataloğundan. Sekiz dil kontrol edildi. |
 | R25 | IN_PROGRESS | Discord video modeli/toggle ve ayrı sohbet/görüntü/video kanalları toplu kaydediliyor. Attachment referansları, komutla start frame ve gerçek relay kontratı henüz doğrulanmadı. |
-| R26 | OPEN | Görüntü/video kanalında yönerge pinned embed'i; yeni mesajda eski yönerge silinip altta yeniden gönderilsin/pinlensin; reconnect çoğaltmasın, flood/izin hatası güvenli ele alınsın. |
+| R26 | VERIFIED_LOCAL | Görüntü/video kanalındaki yeni mesajlardan sonra yönerge altta yeniden gönderilir ve sabitlenir; ardından eski bot yönergesi silinir. Yeniden bağlanma, izin ve 429 davranışı yerel Discord REST taklidiyle doğrulandı. |
 | R27 | VERIFIED_LOCAL | Discord OAuth kapalıysa UI ve backend botu etkinleştirmez. OAuth kapatılınca bot bayrağı aynı işlemde kapanır ve yerel bot durur. |
 | R28 | OPEN | Discord /link tek kullanımlık süreli kod ve link; profil bağlamaları kod girişi/OAuth butonu/link ile bağlasın; login redirect güvenli; hesap çalma/replay önlensin. |
 | R29 | OPEN | Tor/WARP/ProxyLists/WireGuard seçeneklerini gerçek protokol ve lisans/bağımlılık koşullarıyla araştır; dış yazılımsız/24 bağımsız IP beklentisini doğru sınırla; eklenmeyeni DONE deme. |
@@ -535,6 +535,28 @@
   `bun run build` (64.192 MB), `go build ./...`, `git diff --check` PASS;
   oxlint 0 hata, registry'de mevcut bir uyarı. SQLite ve sentetik bot nesnesi
   kullanıldı. Canlı Discord gateway, çoklu instance ve uzak DB'ler denenmedi.
+
+### Dilim 18 — R26 Discord kanal yönergeleri
+
+- R27 `843b6df940cd6e755c0d906741e401ffda2e033e` uzak main ile eşit.
+- Önce dört regresyon FAIL: eski sabit mesaj hiç taşınmıyordu, geçmiş okuma izni
+  olmadan yazılıyordu, boş metinli etkinlik işlenmiyordu ve 640 s Retry-After
+  dolmadan yeni istek gönderiliyordu. https://docs.discord.com/developers/resources/message.md
+  ve https://docs.discord.com/developers/topics/permissions.md ile doğrulandı:
+  discordgo v0.29'un `/pins` yardımcısı ilk 50 ile sınırlı. `/messages/pins`
+  `items[].message` döndürür; eksik sayfa veya izinle yazma yapılmaz.
+- Kanal başına tek timer, 2 s birleştirme, en az 15 s ara, hata sonrası 5 dk
+  bekleme ve kapanış iptali. Bot REST çağrılarında 429/502 otomatik tekrarı kapalı;
+  HTTP ve gövde beklemelerinin uzunu uygulanır. Pin onaylanmadan eski mesaj
+  silinmez; yalnız kendi yönerge embed'leri temizlenir. Sistem pin bildirimi
+  ve yönergenin kendisi taşımayı tetiklemez. Toplam okuma 10 sayfa + 20 yakın
+  mesajla, silme tur başına üçle sınırlı. Yetki kaybı sırasında sabitlenememiş
+  eski gönderi 20 mesajlık pencere dışına taşarsa elle temizlik gerekebilir.
+- `go test ./service/discordbot -count=1 -timeout=60s` PASS (gerçek discordgo,
+  sentetik HTTP, synctest sanal saati, ikinci bot oturumuyla yeniden okuma).
+  `go test ./service ./controller -run 'TestDiscord|TestStudioReference|TestWebpageRenderRespects|TestRetryAfterCooldown|TestOnlineSearch' -count=1 -timeout=90s`,
+  `go build ./...`, `git diff --check` PASS. Canlı Discord ve birden fazla
+  eşzamanlı bot instance'ı denenmedi. Bekleme kaydı process içindedir.
 
 ## Devam kaydı
 

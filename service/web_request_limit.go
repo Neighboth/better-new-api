@@ -10,9 +10,9 @@ import (
 	"time"
 )
 
-// Unlike the legacy relay cache, an external fetch must not shorten a provider's
-// Retry-After to one day. An unrepresentable duration saturates instead of wrapping.
-func fetchRetryDeadline(header string, now time.Time) time.Time {
+// FetchRetryDeadline never shortens a provider's Retry-After to one day.
+// An unrepresentable duration saturates instead of wrapping.
+func FetchRetryDeadline(header string, now time.Time) time.Time {
 	value := strings.TrimSpace(header)
 	if value != "" && strings.IndexFunc(value, func(r rune) bool { return r < '0' || r > '9' }) == -1 {
 		seconds, err := strconv.ParseUint(value, 10, 64)
@@ -98,7 +98,7 @@ func (t webLimitTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 	now = time.Now()
 	state.active--
 	if limited {
-		if deadline := fetchRetryDeadline(res.Header.Get("Retry-After"), now); deadline.After(state.deadline) {
+		if deadline := FetchRetryDeadline(res.Header.Get("Retry-After"), now); deadline.After(state.deadline) {
 			state.deadline = deadline
 		}
 		err = webRateLimit(state.deadline, now)
