@@ -62,7 +62,7 @@
 | R36 | VERIFIED_LOCAL | Yalnız misafir IP/gün, hesap/gün ve ortak IP beklemesi; genel throttle ve aktif kayıt sınırı yok. Tek süreçte doğrulandı. |
 | R37 | VERIFIED_LOCAL | Relay üzerinden ilk SSE parçası karardan önce okundu; ret sağlayıcı isteğini iptal etti, bekleyen parça ve son işaret çıkmadı. Nonstream kapısı ayrıca sınandı. |
 | R38 | VERIFIED_LOCAL | Hesap grubu ve site modeli veya regex için birden fazla sabit UTC penceresi; paylaşılan istek sayısı, en geç açılan engelin Retry-After süresi. Dilim 30. |
-| R39 | IN_PROGRESS | Giriş/çıkış/toplam VEYA eşiği, rezervasyon, iade, model detayı, metin çıktı sınırı, eksik kullanım, fallback ve asenkron mutabakat yerel doğrulandı. Çok süreç/DB kanıtları açık. Dilim 30, 33–34. |
+| R39 | VERIFIED_LOCAL | Giriş/çıkış/toplam VEYA eşiği, rezervasyon, iade, model detayı, metin çıktı sınırı, eksik kullanım, fallback ve asenkron mutabakat yerel doğrulandı. Linux'ta iki süreç ve üç DB sınandı. Dilim 30, 33–35. |
 | R40 | VERIFIED_LOCAL | Site modeli veya RE2 eşleşmesi için Discord üyeliği: API, Playground ve Studio reddi, üyelik doğrulaması ve modal yerelde doğrulandı. Bir sunucu ve tek üyelik koşulu desteklenir. Dilim 31. |
 | R41 | VERIFIED_LOCAL | Playground'da kullanıcı balonu dönüşümlü düzende sağda, sol düzende solda. Paragraf ve Markdown listesi iki düzende de sola hizalı. Dilim 32. |
 | R42 | OPEN | Sandbox gerçek ayrı upload/download limitleri; sağda bit/s ve byte/s birimleri (Mbps/Gbps vb.); conversion/overflow, bütün HTTP/CONNECT ortak bütçe, sınırsız fallback yok. |
@@ -750,10 +750,16 @@
 - Kapasite kuyruğu artık aynı satır ve public ID üzerinde kanal seçimi ve durum koşullu geçiş kullanır. Poller kabul sırasında bu satırı almaz; süresi biten iş bir istek olarak kalır. Eski pencere, bozuk sahiplikte rollback, iki poller, 429, sıra ve loopback Aepi sınandı. Ücretli iş, gerçek sağlayıcı ve kabul sonrası DB yazımı sırasında process kaybı doğrulanmadı. Kanal kaydı bulunamadığı için sonuç bilinmeden yapılan toplu kapanışlarda otomatik mutabakat yoktur.
 - `go test ./controller ./relay ./model ./service ./router ./relay/channel/task/aepi -run 'TestModelWindow|Test.*Task|TestDiscordMedia|Test.*Aepi|Test.*Fallback|Test.*VideoPoll|Test.*Timeout|TestBulkPolling' -count=2 -timeout=120s` 6 paket PASS. `go build ./...`, `git diff --check` PASS. Windows/SQLite.
 
+### Dilim 35 — R39 Linux derlemesi ve iki süreçte ortak kota
+
+- Dilim 34 `ebcc832126143de48392dc7efba2c2fed542e78d` uzak main ile eşit. `GOOS=linux CGO_ENABLED=0 go test -c -o r42-baseline.test ./service` önce `undefined: setting.WindowLimits` ile FAIL. Go, `_windows.go` son ekini işletim sistemi filtresi sayıyordu. `setting/model_window_rules.go` adıyla aynı içerik bütün platformlarda derleniyor. Linux service test derlemesi ve `GOOS=linux CGO_ENABLED=0 go build ./...` PASS.
+- Windows `go test ./model -run TestModelWindow -count=1 -timeout=60s` PASS (yalnız SQLite). Ardından WSL2 Linux 6.18.58.1, kullanıcı düzeyinde, yalnız geçici özel Unix socket'leriyle PostgreSQL 17.12 ve MySQL Community 8.4.13.1 açıldı. Sistem kurulumu yapılmadı. `GOOS=linux CGO_ENABLED=0 go test -c -o r39-model.test ./model`, iki geçici DSN ile `r39-model.test -test.run=^TestModelWindow -test.v -test.timeout=60s`: SQLite, mysql ve postgres alt testlerinin üçü de PASS, SKIP yok. Sunucular durduruldu.
+- Tekrar: yalnız boş test DB'leri için `TEST_MYSQL_DSN` ve `TEST_POSTGRES_DSN` ortamda tanımlıyken `go test ./model -run '^TestModelWindowAcrossProcesses$' -count=1 -v -timeout=110s`. Her iki alt süreç kendi bağlantısını açtıktan sonra aynı hesabın iki seçicisi için yarışır. 61. saniyede tek kabul, tek ret, 359 s bekleme, her satırda 1 istek ve 2/3/5 token. Pencere değişimi, başarısız relay iadesi, kalıcı görev yeniden okuma ve iki terminal güncellemeden sonra 1/2/3 kontrol edildi. SQLite dosyasında `_pragma=busy_timeout(5000)` kullanıldı. En eski DB sürümleri, gerçek küme ve production yükü ölçülmedi.
+
 ## Devam kaydı
 
 - R01/R02, R08–R15 commit/push/ref doğrulandı. R16 Linux doğrulaması engelli.
-- R17–R28, R31–R38 ve R40–R41 yerel doğrulandı. Sıradaki işler: R39 kalanları ve R42–R49. R01 production güvenlik garantisi değildir.
+- R17–R28, R31–R41 yerel doğrulandı. Sıradaki işler: R42–R49. R01 production güvenlik garantisi değildir.
 - R07 kalan: görünür tarayıcı fullscreen/resizing ve ham video bağlamları.
 - Eski 30 maddelik listedeki 12/27/30 engelleri yeni kimliklerle R16/R44/R48:
   Linux izolasyonu veya sanitize production request/stack kanıtı olmadan kapatma.
