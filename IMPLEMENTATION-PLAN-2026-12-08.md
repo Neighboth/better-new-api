@@ -3,6 +3,10 @@
 > HISTORICAL / SUPERSEDED for the renewed December 13 request. See
 > `IMPLEMENTATION-AUDIT-2026-12-13.md`. These older DONE labels do not establish
 > acceptance of the user's complete or revised requirements.
+> [Corrections and mapping of all 30 items](IMPLEMENTATION-AUDIT-2026-12-13.md#eski-raporla-karşılaştırma):
+> the CAPTCHA panel and outlined stage button were removed. Video previews,
+> online blog examples and confirmed Studio generation required further work.
+> The production video failure remains unresolved (R43, formerly item 26).
 
 This tracker is the durable checklist for the user request in this session.
 Update each item's status and evidence before moving on; do not infer completion

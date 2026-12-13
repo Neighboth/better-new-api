@@ -1,5 +1,9 @@
 # 13 Aralık 2026 — kullanıcı isteği, yeniden denetim ve devam kaydı
 
+**14 Aralık 2026 sonucu:** 49 maddenin 41'i bu rapor (R49) dahil yerelde doğrulandı. Altı madde engelli, ikisi desteklenmiyor. `VERIFIED_LOCAL` yalnız ilgili dilimde belirtilen ortam ve davranış için geçerlidir. GitHub'a gönderim canlı ortama dağıtım anlamına gelmez.
+
+[Madde bazında sonuçlar](#kabul-listesi-yeniden-gönderilen-isteğin-tekrarları-birleştirildi) · [Eski rapordaki düzeltmeler](#eski-raporla-karşılaştırma) · [Engeller ve gereken kanıt](#devam-kaydı)
+
 ## Bağlam kaybına karşı çalışma sözleşmesi
 
 - Bu dosya 13 Aralık'ta yeniden gönderilen isteğin kalıcı kabul listesidir.
@@ -26,8 +30,8 @@
 | --- | --- | --- |
 | R01 | VERIFIED_LOCAL | Gerçek send/reset/register yollarında daima açık atomik global/IP ve ortak alıcı bütçeleri, bounded concurrency, CAPTCHA config/store fail-closed, replay ve tek kullanımlık mail kodu doğrulandı. Canlı Cloudflare/proxy/Redis deployment ve production yük kanıtı yok; botları tamamen durdurma garantisi değil. |
 | R02 | NOT_SUPPORTED | Keyfi Gmail adresinin varlığını mail göndermeden kesin doğrulayan destekli public API bulunmuyor. Yetkili kullanıcı Google ID token doğrulaması alternatif; SMTP/login/recovery enumerasyonu uygulanmayacak. Resmi kaynaklar Dilim 5'te. |
-| R03 | VERIFIED_LOCAL | Canlı desteğin HER durumunda yalnız çıplak CAPTCHA: ek border/panel/başlık ve 'Please complete the verification below to continue.' yazısı olmayacak; doğrulama zorunluluğu korunacak. |
-| R04 | VERIFIED_LOCAL | Ekran görüntüsündeki düşünce → araç → düşünce, arada görünür yanıt metni yoksa TEK açılır düşünce bloğu; araç kartları gerçek yerinde içeride; canlı ve kayıt yeniden açma aynı. |
+| R03 | VERIFIED_LOCAL | Canlı destekte misafir ve oturumlu kullanıcı için yalnız CAPTCHA gösteriliyor. Ek çerçeve, panel, başlık ve yönlendirme cümlesi kaldırıldı; doğrulama hâlâ zorunlu. |
+| R04 | VERIFIED_LOCAL | Arada görünür yanıt yoksa düşünce → araç → düşünce tek açılır blokta. Canlı akışta ve kaydı yeniden açınca araç kartı aynı sırada kalıyor. |
 | R05 | BLOCKED | Filigran upload `permission denied`: yerel preflight ve yol sızdırmayan hata düzeltildi; gerçek production mount/UID/ACL kanıtı ve host onarımı bekleniyor. 0777/host-root workaround yok. |
 | R06 | VERIFIED_LOCAL | Filigran kaldırma/değiştirmede eski logo ve rendered damgalar yalnız başarılı save sonrası temizlenir; failed save ve yeni manifestte paylaşılan/ilgisiz dosyalar korunur. Çok instance ve terk edilmiş draft GC kapsamı doğrulanmadı. |
 | R07 | VERIFIED_LOCAL | Görünür video önizlemeleri ortak oynatıcıda. Önce oranı koruyarak sığdırma, dar alanda ortalı contain/letterbox. Portre, yatay, iki aşırı oran, küçük kutular, tam ekran ve kaynak değişimi yerel Chromium'da doğrulandı (Dilim 2 ve 44). |
@@ -41,9 +45,9 @@
 | R15 | VERIFIED_LOCAL | Blogda açık onaylı script/iframe/form ve dış HTTPS API test aracı, elle girilen ayrı Bearer anahtarı, credentialless ve opaque origin, Blog API popup kılavuzu. Yerel Chromium + TLS fixture ile CORS reddi ve 429 dahil doğrulandı. |
 | R16 | BLOCKED | JS renderer için 429 kontrolü ve Linux worker entegrasyon testi eklendi. Linux Docker servisi yok; CPU/RAM/PID, süre aşımı, egress ve cleanup gerçek host üzerinde bekliyor. |
 | R17 | VERIFIED_LOCAL | Ayarlardan SearXNG, DuckDuckGo HTML, Wikipedia (EN) veya kapalı seçilir. :online, Playground, Studio, canlı destek ve Discord AI ortak seçimi kullanır. Sadece SearXNG görsel araması sunar. Yerel ağ fixture'larıyla doğrulandı. |
-| R18 | VERIFIED_LOCAL | Studio indirme aksiyonu HER yerde komşu aksiyonla aynı renk/border/varyant; stage dahil outlined istisnası ekleme. |
-| R19 | VERIFIED_LOCAL | Recreate onayı SONRASI aynı orijinal referans/frame/model/ayar ile hemen yeni iş başlasın; eski sonuç silinsin; yalnız composer'a yüklemek yeterli değil; failure veri kaybı önlensin. |
-| R20 | VERIFIED_LOCAL | Edit popup'ında düzenleme talimatı textarea + uygun edit model seçimi; önce orijinal model, değilse uyumlu ilk model; model adı/ID fallback; uyumsuzluk açıklaması; onay işi başlatsın. |
+| R18 | VERIFIED_LOCAL | Studio indirme düğmesi geçmişte ve sahnede komşu düğmelerin çerçevesiz `ghost` stilini ve metin rengini kullanıyor. |
+| R19 | VERIFIED_LOCAL | Yeniden oluşturma onayı özgün model, referans, kare ve ayarlarla hemen yeni iş başlatıyor. Eski sonuç yalnız yeni sonuç hazır olduğunda kaldırılıyor; başarısızlıkta korunuyor. |
+| R20 | VERIFIED_LOCAL | Düzenleme penceresi talimat ve model alıyor. Önce uyumlu özgün model, yoksa ilk uyumlu model, ad yoksa ID gösteriliyor. Uyumsuzluk açıklanıyor. Onay, kaynak sonucu koruyarak işi başlatıyor. |
 | R21 | VERIFIED_LOCAL | Studio geçmişinde kaynak, kareler ve türe ayrılmış referanslar kalıcı. Paylaşılan dosyalar son kayıt silinene kadar korunur. SQLite ve geçici dosyalarda doğrulandı. |
 | R22 | VERIFIED_LOCAL | Composer ve ayrıntılar ortak büyük önizlemeyi açar. Video ortak player, ses kontrolleri, görüntü contain; klavye, odak dönüşü ve kapatma React testlerinde doğrulandı. |
 | R23 | VERIFIED_LOCAL | Moderasyon, otomatik yönlendirme, medya, asistan ve kullanıcı engellerinde gerçek site kataloğu ve görünen ad/ID. Kanal düzenleme sağlayıcı kataloğunu korur. |
@@ -72,7 +76,7 @@
 | R46 | VERIFIED_LOCAL | Model suffix açıklaması etkin dil → İngilizce → orijinal → başka dolu dil. Yeni etiket taslağı dil başına saklanır. Dahili ve özel etiketler, ret/tekrar kayıt, DB ve status doğrulandı (Dilim 40). |
 | R47 | VERIFIED_LOCAL | SSS, API bilgisi, duyuru ve bildirim editörleri; panel, ayrıntı ve zaman çizelgesinde alan başına dil seçimi. Dil değişimi okundu bilgisini bozmaz. Sekiz dil, ret/tekrar kayıt ve üç DB için Dilim 41. |
 | R48 | BLOCKED | Status kilidi, havuz ve kur beklemeleri ile Linux olay kaydı yerelde doğrulandı (Dilim 42–43). Restart ile düzelen olayın kök nedeni için olay sırasındaki iki stack örneği, DB ve kaynak ölçümleri eksik. Periyodik loglar neden kanıtı değil. |
-| R49 | IN_PROGRESS | Bu tam kabul listesini compact'tan bağımsız koru; eski eksik DONE raporunu düzelt; test/commit/uzak push kanıtı ve tüm maddeler için dürüst ayrıntılı Türkçe sonuç raporu. |
+| R49 | VERIFIED_LOCAL | R01–R49 tek tabloda. Eski 30 madde güncel kimlik ve doğrulama dilimleriyle eşleştirildi. Test, commit ve uzak ref denetimi Dilim 45'te; açık kanıt ihtiyaçları devam kaydında. |
 
 ## Başlangıç bulguları — 2026-12-13
 
@@ -821,7 +825,66 @@
 - `bun run typecheck`, `bunx --no-install oxfmt --check` (28 dosya), `bun run build` (toplam 64231,2 kB, gzip 18562,9 kB), `git diff --cached --check` PASS. Değişen dosya listesiyle `bunx --no-install oxlint --no-ignore -c .oxlintrc.json` çıkış 0, 33 uyarı, hata yok. Biçimlendirme özellikle BYOG ve dosya yönetimindeki eski satırları da düzenledi.
 - `bun run test src/features/studio src/features/playground src/features/blog src/features/tickets src/features/byog src/features/models file-video admin-video-preview --maxWorkers=2 --testTimeout=20000`: son düzeltme sonrası 58 dosya / 302 test PASS. jsdom beş kez `Window's scrollTo()` uygulanmadığını bildirdi; kaydırma davranışı ayrıca Chromium'da ölçüldü.
 
+### Dilim 45 — R49 sonuç ve kanıt denetimi
+
+- R07 için `git push origin main` başarılı. `git rev-parse HEAD origin/main` ve `git ls-remote origin refs/heads/main` aynı değeri verdi: `2f38b39885b493c17ee9c40a6fbb31cc98e55289`. `git status -sb -uall` temizdi. Son Chromium tekrarında çıkış 0, sayfa hatası 0.
+- `git log --reverse --format='%h %s' ee74f9d..2f38b39` sırasındaki 44 commit, yukarıdaki 1–44 numaralı dilimlere sırayla karşılık geliyor. `git diff --check ee74f9d..2f38b39` geçti. Bu aralığın ardından gelen R49 yalnız raporları günceller; son ref, gönderimden sonra ayrıca karşılaştırılır.
+- `python -X utf8 -` ile iki Markdown dosyasını karşılaştıran yerel denetim: önce yalnız R49'un doğrulama başlığı ve son commit'in kaydı eksikti. Güncellemeden sonra 49 benzersiz kimlik, 45 sıralı dilim, eski 30 maddenin tümü, önceki 44 commit, durum sayıları ve altı engelin eşleşmesi doğrulandı. Bağlantı kontrolü önce harici bir `README.md` adresini yerel dosya saydı; yalnız depo içi dosya ve başlıklara uygulandığında geçti. `git diff --check` geçti.
+- Son web koşumu **58 dosyada 302 test** (Dilim 44). Önceki koşumların sayıları ortak testler içerdiği için toplanmadı. Proje geneli lint hataları (Dilim 1), filtresiz controller paketindeki zaman aşımı (Dilim 5) ve atlanan Linux renderer testi (Dilim 13) tüm testlerin geçtiği şeklinde yorumlanamaz. WSL2'de üç veritabanı yalnız Dilim 35, 41 ve 42'de belirtilen senaryolarda birlikte denendi.
+
+#### Eski raporla karşılaştırma
+
+[8 Aralık kaydı](IMPLEMENTATION-PLAN-2026-12-08.md) tarihsel sürümdür. Özellikle 1'deki CAPTCHA paneli ve 13'teki çerçeveli indirme düğmesi yeni isteğe aykırıydı. 6'daki oran hesabı tüm önizlemeleri, 11'deki çevrimdışı örnek dış API testini, 14'teki formu doldurma ise onayla üretimi kapsamıyordu. 18'deki araştırma yeni IP altyapısı sağlamadı. 26'daki yerel saklama düzeltmesi canlı hatanın nedenini göstermedi.
+
+| Eski madde | Güncel kimlikler | Doğrulama dilimleri |
+| --- | --- | --- |
+| 1 | R03 | 1 |
+| 2 | R36 | 28 |
+| 3 | R37 | 29 |
+| 4 | R04 | 1 |
+| 5 | R05, R06 | 4 |
+| 6 | R07 | 2, 44 |
+| 7 | R08, R09, R10, R11 | 6–8 |
+| 8 | R14 | 11 |
+| 9 | R12 | 9 |
+| 10 | R13 | 10 |
+| 11 | R15 | 12 |
+| 12 | R16 | 13 |
+| 13 | R18 | 1 |
+| 14 | R19, R20, R21, R22 | 3, 15, 44 |
+| 15 | R23 | 16 |
+| 16 | R24 | 16 |
+| 17 | R25, R26, R27, R28 | 17–20 |
+| 18 | R29, R30 | 21, 24 |
+| 19 | R31 | 22–23 |
+| 20 | R32 | 25 |
+| 21 | R33 | 16 |
+| 22 | R34 | 26 |
+| 23 | R35 | 27 |
+| 24 | R41 | 32 |
+| 25 | R42 | 36 |
+| 26 | R43 | 37 |
+| 27 | R44, R45 | 38–39 |
+| 28 | R46 | 40 |
+| 29 | R47 | 41 |
+| 30 | R48 | 42–43 |
+| Ek: kayıt ve e-posta | R01, R02 | 5 |
+| Ek: ortak arama | R17 | 14 |
+| Ek: model limitleri | R38, R39 | 30, 33–35 |
+| Ek: Discord üyeliği | R40 | 31 |
+| Ek: sonuç raporu | R49 | 45 |
+
 ## Devam kaydı
 
-- R07 yerel doğrulandı. R49 için Dilim 44 commit ve uzak ref kontrolünden sonra nihai durum dağılımını ve engelleri kaydet.
-- R05, R16, R30, R43, R45, R48 engelli. R02 ve R29 desteklenmiyor. R44 Linux'ta yerel doğrulandı; bildirilen canlı 400'ün hangi daldan geldiği bilinmiyor.
+**41 VERIFIED_LOCAL, 6 BLOCKED, 2 NOT_SUPPORTED.** Yeni kanıt geldiğinde ilgili satırı ve doğrulama kaydını birlikte güncelle. Aşağıdaki altı engel sürüyor:
+
+| ID | Devam için gereken bilgi veya çalışma |
+| --- | --- |
+| R05 | Canlı filigran dizininde çalışan hesabın UID/GID'si, bağlanan birimin yazma durumu ve ACL bilgisi; hedefli onarımdan sonra aynı hesapla yükleme ve kayıt. [Depolama notu](docs/watermark-storage.md) |
+| R16 | Ayrılmış Linux Docker sunucusunda gerçek JS sayfası, CPU/RAM/PID sınırları, bellek tükenmesi, zaman aşımı, ağ çıkışı ve konteyner temizliği. [Renderer testi](tools/webpage-renderer/README.md) |
+| R30 | Yetkili envanter kaynağı, kullanım izni ve veri biçimi. Dış yenileme, tüm havuzu belleğe almadan yeniden atama ve çoklu süreçte mükerrer kayıt kontrolü açık. |
+| R43 | Aynı olayın görev kimliği, zamanı, denemesi, aşaması, sağlayıcı durumu, bayt/süre ve disk/DB hata sınıfı. İmzalı URL veya anahtar gerekmez. |
+| R45 | Hedef ortamda host, ana site ve eşzamanlı kullanıcı ayrımı, toplam kaynak ve ağ çıkışı sınırlarının ölçümü. MicroVM yalnız tasarım aşamasında. [İzolasyon notu](docs/playground-isolation.md) |
+| R48 | Donma sırasında yeniden başlatmadan önce iki zamanlı çağrı yığını, DB havuzu ve beklemeleri, cgroup/OOM ve kaynak ölçümleri ile istek zamanlarının karşılaştırılması. [Olay kılavuzu](docs/hang-investigation.md) |
+
+R02 için keyfi Gmail kutusunu sessizce ve kesin doğrulayan destekli API, R29 için dış altyapısız 24 bağımsız çıkış IP'si bulunmuyor. R44'te yerel hata sınıflandırması doğrulandı; bildirilen canlı 400'ü eşlemek için sürüm, zaman ve hata kodu eksik.
