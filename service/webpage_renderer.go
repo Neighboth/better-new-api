@@ -124,6 +124,8 @@ func newWebpageRenderHTTPClient() *http.Client {
 
 type webpageResourceBroker struct {
 	client   *http.Client
+	limits   *webRequestLimits
+	blocked  error
 	requests int
 	bytes    int
 }
@@ -146,8 +148,16 @@ func (b *webpageResourceBroker) fetch(ctx context.Context, message webpageRender
 	}
 	req.Header.Set("Accept", "text/html,application/xhtml+xml,text/css,application/javascript,application/json,text/plain;q=0.9")
 	req.Header.Set("User-Agent", "NewAPIWebpageRenderer/1.0")
-	res, err := b.client.Do(req)
+	limits := b.limits
+	if limits == nil {
+		limits = webpageLimits
+	}
+	res, err := limits.get(b.client, req)
 	if err != nil {
+		var limited *WebRateLimitError
+		if errors.As(err, &limited) || errors.Is(err, ErrWebRequestCapacity) {
+			b.blocked = err
+		}
 		response.Error = "page resource fetch failed"
 		return response
 	}
@@ -190,6 +200,9 @@ func (b *webpageResourceBroker) serve(ctx context.Context, input io.Reader, outp
 				return nil, fmt.Errorf("page request limit exceeded")
 			}
 			response := b.fetch(ctx, message)
+			if b.blocked != nil {
+				return nil, b.blocked
+			}
 			encoded, err := common.Marshal(response)
 			if err != nil {
 				return nil, err
@@ -213,6 +226,12 @@ func (b *webpageResourceBroker) serve(ctx context.Context, input io.Reader, outp
 }
 
 func RenderWebpage(ctx context.Context, target string) (*RenderedWebpage, error) {
+	client := newWebpageRenderHTTPClient()
+	defer client.CloseIdleConnections()
+	return renderWebpageWorker(ctx, target, "webpage-render-"+common.GetUUID(), client)
+}
+
+func renderWebpageWorker(ctx context.Context, target, name string, client *http.Client) (*RenderedWebpage, error) {
 	image := strings.TrimSpace(os.Getenv("WEBPAGE_RENDERER_IMAGE"))
 	if image == "" {
 		return nil, ErrWebpageRendererUnavailable
@@ -239,7 +258,6 @@ func RenderWebpage(ctx context.Context, target string) (*RenderedWebpage, error)
 	defer func() { <-webpageRenderSlots }()
 	ctx, cancel := context.WithTimeout(ctx, webpageRenderTimeout)
 	defer cancel()
-	name := "webpage-render-" + common.GetUUID()
 	args := []string{"run", "--rm", "--pull=never", "--name", name, "-i", "--network=none", "--read-only", "--memory=512m", "--memory-swap=512m", "--cpus=1", "--pids-limit=128", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--security-opt=seccomp=" + profile, "--user=1000:1000", "--tmpfs=/tmp:rw,nosuid,nodev,size=64m", "--shm-size=64m", "--env=HOME=/tmp", "--entrypoint=node", image, "/app/render.mjs"}
 	cmd := exec.CommandContext(ctx, docker, args...)
 	stdin, err := cmd.StdinPipe()
@@ -267,8 +285,6 @@ func RenderWebpage(ctx context.Context, target string) (*RenderedWebpage, error)
 	if _, err := stdin.Write(append(initial, '\n')); err != nil {
 		return nil, fmt.Errorf("could not start isolated renderer")
 	}
-	client := newWebpageRenderHTTPClient()
-	defer client.CloseIdleConnections()
 	broker := webpageResourceBroker{client: client}
 	return broker.serve(ctx, stdout, stdin)
 }

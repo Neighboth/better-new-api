@@ -18,6 +18,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -131,6 +132,9 @@ func PlaygroundFetchWebpage(c *gin.Context) {
 	if render {
 		page, err := service.RenderWebpage(c.Request.Context(), target)
 		if err != nil {
+			if webRequestLimited(c, err) {
+				return
+			}
 			status := http.StatusBadGateway
 			message := "could not render the page within isolation limits"
 			if errors.Is(err, service.ErrWebpageRendererUnavailable) {
@@ -164,9 +168,11 @@ func PlaygroundFetchWebpage(c *gin.Context) {
 	httpRequest.Header.Set("Accept", "text/html,application/xhtml+xml,text/plain,text/markdown")
 	httpRequest.Header.Set("User-Agent", "Mozilla/5.0 (compatible; NewAPIFetch/1.0; +https://github.com/QuantumNous/new-api)")
 
-	client := service.GetSSRFProtectedHTTPClient()
-	resp, err := client.Do(httpRequest)
+	resp, err := service.FetchWebpageText(httpRequest)
 	if err != nil {
+		if webRequestLimited(c, err) {
+			return
+		}
 		c.JSON(http.StatusBadGateway, gin.H{"success": false, "message": "could not fetch the page: " + err.Error()})
 		return
 	}
@@ -216,4 +222,19 @@ func PlaygroundFetchWebpage(c *gin.Context) {
 			"rendered": false,
 		},
 	})
+}
+
+func webRequestLimited(c *gin.Context, err error) bool {
+	var limited *service.WebRateLimitError
+	if errors.As(err, &limited) {
+		c.Header("Retry-After", strconv.FormatInt(limited.Seconds, 10))
+		c.JSON(http.StatusTooManyRequests, gin.H{"success": false, "message": limited.Error()})
+		return true
+	}
+	if errors.Is(err, service.ErrWebRequestCapacity) {
+		c.Header("Retry-After", "5")
+		c.JSON(http.StatusServiceUnavailable, gin.H{"success": false, "message": service.ErrWebRequestCapacity.Error()})
+		return true
+	}
+	return false
 }

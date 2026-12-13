@@ -51,6 +51,10 @@ cgroup, profile and browser behavior still require deployment verification.
 - 24,000 rendered text characters and 1,024 title characters. This is readable
   page text, not a faithful visual snapshot. Interactive POST-only/login content
   and pages that never reach network idle can fail by design.
+- HTTP 429 stops the render, including for subresources. Text and rendered fetches
+  share a per-process hostname cooldown, including redirect hops. A full table
+  (1,024 active or cooling hosts) fails closed. The API returns `Retry-After` in
+  seconds; no automatic retries are scheduled. This is not a multi-replica limit.
 - Cancellation or errors explicitly remove only the uniquely named render worker.
   An API crash can leave a daemon-owned container; the worker's own deadline exits
   it, but the operator must monitor and reap orphaned `webpage-render-*` containers.
@@ -66,3 +70,15 @@ network requests. `go test ./controller -run PlaygroundFetch` checks explicit
 unavailable rendering fails closed. Linux integration verification must additionally
 load a controlled JS-rendered page and test cgroup OOM/timeouts, blocked egress,
 private redirects/rebinding, cancellation and container removal before enabling.
+
+After configuring the dedicated Linux daemon, image and profile above, run from
+the repository root:
+
+```sh
+WEBPAGE_RENDERER_TEST_LINUX=1 go test ./service -run '^TestWebpageRenderLinuxWorker$' -count=1 -v -timeout=90s
+```
+
+This opt-in test starts the actual worker, serves a controlled script and fetch
+through an in-memory broker transport, inspects Docker's configured limits and
+checks removal after success and cancellation. A skip is not a pass. It does not
+prove kernel enforcement under pressure, real DNS/egress or deadline cleanup.

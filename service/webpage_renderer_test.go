@@ -152,6 +152,28 @@ func TestWebpageRenderBrokerEnforcesNetworkBudgets(t *testing.T) {
 	}
 }
 
+func TestWebpageRenderRespectsProviderCooldownAcrossRenderJobs(t *testing.T) {
+	configureSSRFTestFetchSetting(t)
+	calls := 0
+	client := &http.Client{Transport: webpageRenderTransport(func(req *http.Request) (*http.Response, error) {
+		calls++
+		return &http.Response{StatusCode: http.StatusTooManyRequests, Header: http.Header{"Retry-After": {"172800"}}, Body: io.NopCloser(strings.NewReader("provider diagnostics"))}, nil
+	})}
+	limits := &webRequestLimits{hosts: make(map[string]*webHostState)}
+	for _, target := range []string{"https://busy.example/spa", "https://BUSY.example/data"} {
+		broker := webpageResourceBroker{client: client, limits: limits}
+		input := fmt.Sprintf(`{"type":"request","id":1,"url":%q}`+"\n"+`{"type":"done","markdown":"wrong"}`+"\n", target)
+		page, err := broker.serve(context.Background(), strings.NewReader(input), io.Discard)
+		var limited *WebRateLimitError
+		require.ErrorAs(t, err, &limited)
+		assert.Greater(t, limited.Seconds, int64(86400))
+		assert.Nil(t, page)
+		assert.ErrorContains(t, err, "429")
+		assert.NotContains(t, err.Error(), "provider diagnostics")
+	}
+	assert.Equal(t, 1, calls, "second render must not send another request during Retry-After")
+}
+
 func TestWebpageRenderProtocolReturnsRenderedTextAndRejectsMalformedOutput(t *testing.T) {
 	configureSSRFTestFetchSetting(t)
 	input := strings.NewReader("{\"type\":\"request\",\"id\":1,\"url\":\"https://safe.example/\"}\n{\"type\":\"done\",\"title\":\"JS page\",\"markdown\":\"Hydrated content\"}\n")

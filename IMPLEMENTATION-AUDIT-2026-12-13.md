@@ -39,7 +39,7 @@
 | R13 | VERIFIED_LOCAL | Kalıcı claim sonrası 202, optimizer/provider öncesi kabul, disconnect/remount ve kayıp 202'yi exact item ID ile recovery yerel doğrulandı. Stale browser sync generation/optimizer gerçeklerini değiştirmez; inline data/blob medya alias'ları reddedilir. Process restart sonrası image işi otomatik replay edilmez; production crash/disk/provider sürekliliği R43 kapsamında açık. |
 | R14 | VERIFIED_LOCAL | Gerçek ana sayfa/konsol başlıklarında 320, 390 ve 700 px genişlikte aynı 48 px yükseklik ve solda 32×32 menü düğmesi doğrulandı. Kaydırma, Esc, odak ve masaüstüne geçiş de kontrol edildi. |
 | R15 | VERIFIED_LOCAL | Blogda açık onaylı script/iframe/form ve dış HTTPS API test aracı, elle girilen ayrı Bearer anahtarı, credentialless ve opaque origin, Blog API popup kılavuzu. Yerel Chromium + TLS fixture ile CORS reddi ve 429 dahil doğrulandı. |
-| R16 | OPEN | JS ağırlıklı webpage fetch renderer; gerçek Linux izolasyon/CPU/RAM/PID/deadline/egress/cleanup doğrulaması; tehlikeli fallback yok. |
+| R16 | BLOCKED | JS renderer için 429 kontrolü ve Linux worker entegrasyon testi eklendi. Linux Docker servisi yok; CPU/RAM/PID, süre aşımı, egress ve cleanup gerçek host üzerinde bekliyor. |
 | R17 | OPEN | Sistem ayarlarında ortak web arama motoru seçimi ve farklı motorlar; :online, Playground, Studio, canlı destek, Discord AI tüm çağıranlar aynı ayarı kullansın. |
 | R18 | VERIFIED_LOCAL | Studio indirme aksiyonu HER yerde komşu aksiyonla aynı renk/border/varyant; stage dahil outlined istisnası ekleme. |
 | R19 | VERIFIED_LOCAL | Recreate onayı SONRASI aynı orijinal referans/frame/model/ayar ile hemen yeni iş başlasın; eski sonuç silinsin; yalnız composer'a yüklemek yeterli değil; failure veri kaybı önlensin. |
@@ -440,10 +440,27 @@
   değildir. CSP belge kaynaklarını sınırlar; frame navigasyonu ağ güvenlik duvarı
   değildir. Credentialless desteklenmiyorsa başlatma kapalıdır.
 
+### Dilim 13 — R16 renderer ve Linux testi
+
+- R15 `b3efe1f7c2af3ab8f427558188131e84ee0baa67` uzak main ile eşit.
+- Önce `go test ./service -run TestWebpageRenderRespectsProviderCooldown -count=1`
+  FAIL: alt kaynak 429 olsa bile renderer başarılı içerik döndürebiliyordu. Artık
+  render durur; metin ve render istekleri redirect dahil aynı process içinde host
+  başına bekler. 1024 kayıt, süre dolmadan tahliye yok, Retry-After saniye/tarih
+  ve uzun süre kontrolü Studio ile ortak. HTTP API 429/Retry-After döndürür.
+- `go test ./controller ./service -run 'TestPlaygroundFetch|TestWebpageRender|TestStudioReference|TestRetryAfterCooldown|TestProtectedFetch' -count=1 -timeout=90s -v`: yerel testler PASS;
+  `TestWebpageRenderLinuxWorker` SKIP. `go build ./...`, bağımsız relaykit build
+  ve `git diff --check` PASS.
+- `docker info --format '{{.OSType}} {{.CgroupVersion}}'`: Windows Docker Desktop
+  Linux engine named pipe bulunamadı. `tools/webpage-renderer/README.md` opt-in
+  test komutu gerçek worker ile JS, kaynak ayarları, iptal ve cleanup kontrolü
+  içerir. Henüz Linux'ta koşmadı; limitlerin yük altında uygulanışı, DNS/egress,
+  deadline ve OOM ayrıca kanıtlanmalı. İzolasyonsuz çalıştırma eklenmedi.
+
 ## Devam kaydı
 
-- R01/R02, R08–R14 commit/push/ref doğrulandı. R15 yerel doğrulandı.
-- Sıradaki işler: R16–R49 açık maddeler. R01 production güvenlik garantisi değildir.
+- R01/R02, R08–R15 commit/push/ref doğrulandı. R16 Linux doğrulaması engelli.
+- Sıradaki işler: R17–R49 açık maddeler. R01 production güvenlik garantisi değildir.
 - R07 kalan: görünür tarayıcı fullscreen/resizing ve ham video bağlamları.
 - Eski 30 maddelik listedeki 12/27/30 engelleri yeni kimliklerle R16/R44/R48:
   Linux izolasyonu veya sanitize production request/stack kanıtı olmadan kapatma.

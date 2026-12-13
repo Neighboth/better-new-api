@@ -142,22 +142,7 @@ func FetchStudioReference(ctx context.Context, rawURL string) (*http.Response, e
 	response.Body = &studioReferenceBody{ReadCloser: response.Body}
 	if response.StatusCode == http.StatusTooManyRequests {
 		now = time.Now()
-		deadline := now.Add(retryAfterCooldown(response.Header.Get("Retry-After"), now))
-		// Do not shorten long provider cooldowns to the relay's one-day cache cap.
-		value := strings.TrimSpace(response.Header.Get("Retry-After"))
-		if value != "" && strings.IndexFunc(value, func(r rune) bool { return r < '0' || r > '9' }) == -1 {
-			seconds, err := strconv.ParseUint(value, 10, 64)
-			maximum := uint64((1<<63 - 1) / int64(time.Second))
-			if err != nil || seconds > maximum {
-				seconds = maximum
-			}
-			if seconds == 0 {
-				seconds = 1
-			}
-			deadline = now.Add(time.Duration(seconds) * time.Second)
-		} else if parsed, err := http.ParseTime(response.Header.Get("Retry-After")); err == nil && parsed.After(deadline) {
-			deadline = parsed
-		}
+		deadline := fetchRetryDeadline(response.Header.Get("Retry-After"), now)
 		studioReferenceCooldowns.Lock()
 		for _, host := range []string{u.Hostname(), response.Request.URL.Hostname()} {
 			key := strings.ToLower(host)
