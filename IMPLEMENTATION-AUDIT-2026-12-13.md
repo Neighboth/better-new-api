@@ -71,7 +71,7 @@
 | R45 | BLOCKED | Linux userns içinde yetkisiz UID/GID 0 ve broker üzerinden HTTPS çalıştı. Host/sibling/site Docker üretim ayrımı, toplam kaynak ve dış ağ politikası kanıtı eksik. MicroVM tasarımı ve yerel testler Dilim 39. |
 | R46 | VERIFIED_LOCAL | Model suffix açıklaması etkin dil → İngilizce → orijinal → başka dolu dil. Yeni etiket taslağı dil başına saklanır. Dahili ve özel etiketler, ret/tekrar kayıt, DB ve status doğrulandı (Dilim 40). |
 | R47 | VERIFIED_LOCAL | SSS, API bilgisi, duyuru ve bildirim editörleri; panel, ayrıntı ve zaman çizelgesinde alan başına dil seçimi. Dil değişimi okundu bilgisini bozmaz. Sekiz dil, ret/tekrar kayıt ve üç DB için Dilim 41. |
-| R48 | BLOCKED | Status kilidi, havuz bekleyişi ve kur ağı için yerel regresyonlar Dilim 42. Restart ile düzelen olayın kök nedeni için aynı anda alınmış iki stack örneği, DB ve kaynak ölçümleri eksik. Periyodik loglar neden kanıtı değil. |
+| R48 | BLOCKED | Status kilidi, havuz ve kur beklemeleri ile Linux olay kaydı yerelde doğrulandı (Dilim 42–43). Restart ile düzelen olayın kök nedeni için olay sırasındaki iki stack örneği, DB ve kaynak ölçümleri eksik. Periyodik loglar neden kanıtı değil. |
 | R49 | IN_PROGRESS | Bu tam kabul listesini compact'tan bağımsız koru; eski eksik DONE raporunu düzelt; test/commit/uzak push kanıtı ve tüm maddeler için dürüst ayrıntılı Türkçe sonuç raporu. |
 
 ## Başlangıç bulguları — 2026-12-13
@@ -803,6 +803,12 @@
 - Status kur ve SQL gruplarına ayrı ikişer saniye ayırıyor; seçenek kilidi altında sadece yerel kopya alınıyor. Abonelik ve BYOG sorguları aynı iptal edilebilir SQL bütçesini kullanıyor. Yönetici sağlık denetimi aynı havuzda tek `PingContext` yapıyor, diğer bekleyenler bağımsız ayrılabiliyor. Başarı 10 saniye saklanıyor. Kur servisi tek yenileme yapıyor, önbellek kopyasını kullanıyor, kaynaklar arasında ortak 8 s süre ve 256 KiB sınırı var. 429 sonrasında diğer kaynağa geçmiyor; manuel yenileme de bekliyor. Bekleme süreç içi. Bu süreler middleware veya tüm sistem yanıt garantisi değil.
 - Windows Go 1.27.0: `go test ./controller ./model ./service -run '^TestStatus(Releases|Bounds|DoesNotBlock|AfterRate)|^TestPingDB|^TestExchangeRate|^TestWave6PublicSubscription|^TestConsoleContent|^TestGetStatus|^TestRetryAfterCooldown' -count=2 -timeout=60s` üç paket PASS (dış DB'ler tanımsız). `gofmt -l` boş, `go build ./...`, `git diff --check` PASS.
 - `GOOS=linux CGO_ENABLED=0 go test -c -o r48-controller.test ./controller`; WSL2 `r48-check.py` içinde geçici özel socket'lerde `r48-controller.test -test.run='^Test(ConsoleContent|StatusAfterRate|StatusBounds|StatusReleases|StatusDoesNotBlock)' -test.v -test.timeout=60s`: PASS, SKIP yok. Taklit kur timeout hatasından sonra yapılandırılmış EUR, etkin abonelik ve BYOG SQLite/MySQL/PostgreSQL'de doğrulandı. Havuz iptali SQLite'ta, ağ bekleyişi taklit transport ile sınandı. Geçici DB sunucuları kapandı. Gerçek production olayına ait ölçüm bulunmuyor.
+
+### Dilim 43 — R48 Linux olay kaydı
+
+- Dilim 42 `cec9b1752744454f3487bf0768a469018d7fe566` için `git push origin main` başarılı, `git ls-remote origin refs/heads/main` eşit. Olay anında HTTP yanıtı alınamasa bile işletmen ölçüm isteyebilir. `main.go` kaynakları açtıktan sonra yalnız `STALL_CAPTURE_DIR` tanımlıysa işleyiciyi başlatır. Linux, servis hesabına ait mutlak 0700 dizin ve SIGUSR1 gerekir. Yeni HTTP portu yok. `docs/hang-investigation.md` kurulum, örnek aralığı, saklama ve yorumlama sınırlarını açıklar.
+- `GOOS=linux CGO_ENABLED=0 go test -c -o r48-capture.test ./service` önce `undefined: StartStallCapture` ile FAIL. Uygulama sonrası aynı derleme ve WSL2 `r48-capture.test -test.run='^Test(StallCapture|ExchangeRate)' -test.v -test.timeout=30s`: 5 PASS, SKIP yok. 0750 dizin reddedildi. Seçenek yazma kilidi alınmış ve SQLite tek bağlantısı kullanımdayken gerçek SIGUSR1, atomik rename ve 0600 JSON doğrulandı. Örnek tek ortak havuz, bir bekleme, `database/sql.(*DB).conn`, zaman ve heap bilgisi içerdi; deneme ortam değeri, kaynak satırı ve adres görmedi.
+- En az beş saniye ara, süreç başına dört dosya; en çok 64 grup × 32 fonksiyon, 4096 goroutine üzerinde stack atlanır. Eski süreç dosyaları operatörün saklama politikasına tabidir. Windows ve `GOOS=linux CGO_ENABLED=0` ile `go build ./...` PASS, `gofmt -l` boş. Bu dilim üretim sunucusuna dağıtım veya olay teşhisi değildir.
 
 ## Devam kaydı
 

@@ -78,6 +78,16 @@ func main() {
 		}
 	}()
 
+	if dir := os.Getenv("STALL_CAPTURE_DIR"); dir != "" {
+		stop, err := service.StartStallCapture(dir)
+		if err != nil {
+			common.SysError("stall capture disabled: requires Linux and a private service-owned directory")
+		} else {
+			defer stop()
+			common.SysLog("stall capture ready on SIGUSR1")
+		}
+	}
+
 	if common.RedisEnabled {
 		// for compatibility with old versions
 		common.MemoryCacheEnabled = true

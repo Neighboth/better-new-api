@@ -80,7 +80,45 @@ failing URL path/status and sanitized console/network error instead of assuming 
 backend deadlock. If local requests work but public ones fail, preserve reverse
 proxy upstream/connect/read timeout evidence and request IDs.
 
-### Capture Go stacks if private diagnostics are already available
+### Linux: capture a private snapshot without an HTTP request
+
+Before an incident, provision a **dedicated**, writable directory owned by the
+service account with mode `0700` outside uploads, served paths and user workspaces.
+Use a trusted parent directory and a small private volume. Set `STALL_CAPTURE_DIR`
+to its absolute path on the application, for example `/run/new-api-stalls`, and
+verify `stall capture ready on SIGUSR1` in that instance's startup log. The feature
+is off by default. A missing or shared directory disables it. Test delivery and
+writability during rollout; the startup check only validates access and ownership.
+
+From an authorized operator shell, verify the positive numeric PID of **that Go
+process** in the same PID namespace before signaling. Do not signal a supervisor,
+sidecar, sandbox worker or a process that has not registered the handler.
+
+```sh
+kill -USR1 "$app_pid"
+```
+
+Check for `stall-<run-id>-<slot>.json` in the private directory. Repeat once
+after 10–15 seconds if the same instance is still stalled. The handler accepts at
+most one capture every five seconds and rotates four slots **per process run**.
+Copy the files privately before restarting, especially on tmpfs. Old runs are
+not automatically deleted. Apply the deployment's incident retention policy.
+Only completed files are renamed into place; ignore any `.part` files.
+
+Compare by `utc` within a single run. `pools.main` and, for a separate log pool,
+`pools.log` contain connection counts and cumulative `wait_count` and `wait_ms`.
+An outstanding wait can increase the count before its duration is recorded.
+Compare deltas with database-side waits and the sampled call paths below.
+`heap_bytes` measures Go heap objects, not RSS; `gc_cycles` is cumulative.
+
+Stacks are grouped by call site and show only counts and function names (up to
+64 groups, 32 frames each). `stack_groups_omitted` indicates dropped groups or
+an unavailable sample, including when there are more than 4096 goroutines.
+There are no arguments, request data, environment dumps, SQL strings or profile
+labels. Treat the results as private. A blocked runtime, pool statistics lock or
+filesystem can still prevent capture. Missing evidence does not rule out a stall.
+
+### Capture full Go stacks if private diagnostics are already available
 
 The existing `ENABLE_PPROF=true` mode listens on **all interfaces, port 8005**, with
 no authentication. Do not expose/publish that port or enable it on an unprotected
