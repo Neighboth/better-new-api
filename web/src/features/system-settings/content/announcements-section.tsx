@@ -60,19 +60,28 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
-import type { ContentTranslations } from '@/lib/console-content-config'
+import {
+  resolveContentTranslation,
+  type ContentTranslations,
+} from '@/lib/console-content-config'
 import dayjs from '@/lib/dayjs'
+import { formatAnnouncementTime } from '@/lib/time'
 
 import { SettingsSwitchField } from '../components/settings-form-layout'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOption } from '../hooks/use-update-option'
 import { ContentTranslationsEditor } from './content-translations-editor'
 
+// A legacy item without an ID uses a content hash for read state. A local row
+// key must never become a persisted ID when editing just its translations.
+const rowKey = Symbol('rowKey')
+
 type Announcement = {
-  id: number
+  [rowKey]: number
+  id?: number | string
   content: string
   publishDate: string
-  type: 'default' | 'ongoing' | 'success' | 'warning' | 'error'
+  type?: 'default' | 'ongoing' | 'success' | 'warning' | 'error'
   extra?: string
   translations?: ContentTranslations
 }
@@ -82,27 +91,30 @@ type AnnouncementsSectionProps = {
   data: string
 }
 
-const announcementSchema = z.object({
-  content: z
-    .string()
-    .min(1, 'Content is required')
-    .max(500, 'Content must be less than 500 characters'),
-  publishDate: z.string().min(1, 'Publish date is required'),
-  type: z.enum(['default', 'ongoing', 'success', 'warning', 'error']),
-  extra: z
-    .string()
-    .max(100, 'Extra must be less than 100 characters')
-    .optional(),
-  translations: z.record(
-    z.string(),
-    z.object({
-      content: z.string().max(500).optional(),
-      extra: z.string().max(100).optional(),
-    })
-  ),
-})
+const createAnnouncementSchema = (t: (key: string) => string) =>
+  z.object({
+    content: z
+      .string()
+      .min(1, t('Required'))
+      .max(500, t('Maximum 500 characters. Supports Markdown and HTML.')),
+    publishDate: z.string().min(1, t('Required')),
+    type: z.enum(['default', 'ongoing', 'success', 'warning', 'error']),
+    extra: z
+      .string()
+      .max(100, t('Optional supplementary information (max 100 characters)'))
+      .optional(),
+    translations: z.record(
+      z.string(),
+      z.object({
+        content: z.string().max(500).optional(),
+        extra: z.string().max(100).optional(),
+      })
+    ),
+  })
 
-type AnnouncementFormValues = z.infer<typeof announcementSchema>
+type AnnouncementFormValues = z.infer<
+  ReturnType<typeof createAnnouncementSchema>
+>
 
 const ANNOUNCEMENT_FORM_ID = 'announcement-form'
 
@@ -115,7 +127,7 @@ const typeOptions = [
   },
   {
     value: 'ongoing',
-    label: 'Ongoing',
+    label: 'In progress',
     color: 'bg-blue-500',
     badgeVariant: 'info' as const,
   },
@@ -143,7 +155,7 @@ export function AnnouncementsSection({
   enabled,
   data,
 }: AnnouncementsSectionProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const updateOption = useUpdateOption()
   const [announcements, setAnnouncements] = useState<Announcement[]>([])
   const [isEnabled, setIsEnabled] = useState(enabled)
@@ -156,7 +168,7 @@ export function AnnouncementsSection({
   const [deleteTarget, setDeleteTarget] = useState<'single' | 'batch'>('single')
 
   const form = useForm<AnnouncementFormValues>({
-    resolver: zodResolver(announcementSchema),
+    resolver: zodResolver(createAnnouncementSchema(t)),
     defaultValues: {
       content: '',
       publishDate: new Date().toISOString(),
@@ -173,7 +185,7 @@ export function AnnouncementsSection({
         setAnnouncements(
           parsed.map((item, idx) => ({
             ...item,
-            id: item.id || idx + 1,
+            [rowKey]: idx + 1,
           }))
         )
       }
@@ -188,12 +200,11 @@ export function AnnouncementsSection({
 
   const handleToggleEnabled = async (checked: boolean) => {
     try {
-      await updateOption.mutateAsync({
+      const result = await updateOption.mutateAsync({
         key: 'console_setting.announcements_enabled',
         value: checked,
       })
-      setIsEnabled(checked)
-      toast.success(t('Setting saved'))
+      if (result.success) setIsEnabled(checked)
     } catch {
       toast.error(t('Failed to update setting'))
     }
@@ -216,7 +227,7 @@ export function AnnouncementsSection({
     form.reset({
       content: announcement.content,
       publishDate: announcement.publishDate,
-      type: announcement.type,
+      type: announcement.type ?? 'default',
       extra: announcement.extra || '',
       translations: announcement.translations ?? {},
     })
@@ -241,13 +252,13 @@ export function AnnouncementsSection({
   const confirmDelete = () => {
     if (deleteTarget === 'single' && editingAnnouncement) {
       setAnnouncements((prev) =>
-        prev.filter((item) => item.id !== editingAnnouncement.id)
+        prev.filter((item) => item[rowKey] !== editingAnnouncement[rowKey])
       )
       setHasChanges(true)
       toast.success(t('Announcement deleted. Click "Save Settings" to apply.'))
     } else if (deleteTarget === 'batch') {
       setAnnouncements((prev) =>
-        prev.filter((item) => !selectedIds.includes(item.id))
+        prev.filter((item) => !selectedIds.includes(item[rowKey]))
       )
       setSelectedIds([])
       setHasChanges(true)
@@ -264,14 +275,22 @@ export function AnnouncementsSection({
   const handleSubmitForm = (values: AnnouncementFormValues) => {
     if (editingAnnouncement) {
       setAnnouncements((prev) =>
-        prev.map((item) =>
-          item.id === editingAnnouncement.id ? { ...item, ...values } : item
-        )
+        prev.map((item) => {
+          if (item[rowKey] !== editingAnnouncement[rowKey]) return item
+          const type =
+            !item.type && values.type === 'default' ? undefined : values.type
+          return { ...item, ...values, type }
+        })
       )
       toast.success(t('Announcement updated. Click "Save Settings" to apply.'))
     } else {
-      const newId = Math.max(...announcements.map((item) => item.id), 0) + 1
-      setAnnouncements((prev) => [...prev, { id: newId, ...values }])
+      const nextKey =
+        Math.max(...announcements.map((item) => item[rowKey]), 0) + 1
+      const id = Date.now()
+      setAnnouncements((prev) => [
+        ...prev,
+        { [rowKey]: nextKey, id, ...values },
+      ])
       toast.success(t('Announcement added. Click "Save Settings" to apply.'))
     }
     setHasChanges(true)
@@ -280,19 +299,18 @@ export function AnnouncementsSection({
 
   const handleSaveAll = async () => {
     try {
-      await updateOption.mutateAsync({
+      const result = await updateOption.mutateAsync({
         key: 'console_setting.announcements',
         value: JSON.stringify(announcements),
       })
-      setHasChanges(false)
-      toast.success(t('Announcements saved successfully'))
+      if (result.success) setHasChanges(false)
     } catch {
       toast.error(t('Failed to save announcements'))
     }
   }
 
   const toggleSelectAll = (checked: boolean) => {
-    setSelectedIds(checked ? announcements.map((item) => item.id) : [])
+    setSelectedIds(checked ? announcements.map((item) => item[rowKey]) : [])
   }
 
   const toggleSelectOne = (id: number, checked: boolean) => {
@@ -309,25 +327,16 @@ export function AnnouncementsSection({
     })
   }, [announcements])
 
-  const getRelativeTime = (date: string) => {
-    const now = new Date()
-    const past = new Date(date)
-    const diffMs = now.getTime() - past.getTime()
-    const diffMins = Math.floor(diffMs / 60000)
-    const diffHours = Math.floor(diffMins / 60)
-    const diffDays = Math.floor(diffHours / 24)
-
-    if (diffMins < 60) return `${diffMins}m ago`
-    if (diffHours < 24) return `${diffHours}h ago`
-    return `${diffDays}d ago`
-  }
-
   return (
     <SettingsSection title={t('Announcements')}>
       <div className='space-y-4'>
         <div className='flex flex-wrap items-center justify-between gap-2'>
           <div className='flex flex-wrap items-center gap-2'>
-            <Button onClick={handleAdd} size='sm'>
+            <Button
+              onClick={handleAdd}
+              size='sm'
+              disabled={updateOption.isPending}
+            >
               <Plus className='mr-2 h-4 w-4' />
               {t('Add Announcement')}
             </Button>
@@ -335,7 +344,7 @@ export function AnnouncementsSection({
               onClick={handleBatchDelete}
               size='sm'
               variant='destructive'
-              disabled={selectedIds.length === 0}
+              disabled={selectedIds.length === 0 || updateOption.isPending}
             >
               <Trash2 className='mr-2 h-4 w-4' />
               {t('Delete (')}
@@ -353,6 +362,7 @@ export function AnnouncementsSection({
           </div>
           <SettingsSwitchField
             checked={isEnabled}
+            disabled={updateOption.isPending}
             onCheckedChange={handleToggleEnabled}
             label={t('Enabled')}
             className='py-0'
@@ -361,7 +371,7 @@ export function AnnouncementsSection({
 
         <StaticDataTable
           data={sortedAnnouncements}
-          getRowKey={(announcement) => announcement.id}
+          getRowKey={(announcement) => announcement[rowKey]}
           emptyContent={t(
             'No announcements yet. Click "Add Announcement" to create one.'
           )}
@@ -380,9 +390,9 @@ export function AnnouncementsSection({
               className: 'w-12',
               cell: (announcement) => (
                 <Checkbox
-                  checked={selectedIds.includes(announcement.id)}
+                  checked={selectedIds.includes(announcement[rowKey])}
                   onCheckedChange={(checked) =>
-                    toggleSelectOne(announcement.id, checked as boolean)
+                    toggleSelectOne(announcement[rowKey], checked as boolean)
                   }
                 />
               ),
@@ -391,7 +401,13 @@ export function AnnouncementsSection({
               id: 'content',
               header: t('Content'),
               cellClassName: 'max-w-xs truncate',
-              cell: (announcement) => announcement.content,
+              cell: (announcement) =>
+                resolveContentTranslation(
+                  announcement.translations,
+                  'content',
+                  announcement.content,
+                  i18n.language
+                ),
             },
             {
               id: 'publish-date',
@@ -399,7 +415,7 @@ export function AnnouncementsSection({
               cell: (announcement) => (
                 <div className='flex flex-col gap-1'>
                   <span className='text-sm font-medium'>
-                    {getRelativeTime(announcement.publishDate)}
+                    {formatAnnouncementTime(announcement.publishDate, t)}
                   </span>
                   <span className='text-muted-foreground text-xs'>
                     {dayjs(announcement.publishDate).format(
@@ -412,31 +428,38 @@ export function AnnouncementsSection({
             {
               id: 'type',
               header: t('Type'),
-              cell: (announcement) => (
-                <StatusBadge
-                  label={
-                    typeOptions.find((opt) => opt.value === announcement.type)
-                      ?.label
-                  }
-                  variant={
-                    typeOptions.find((opt) => opt.value === announcement.type)
-                      ?.badgeVariant ?? 'neutral'
-                  }
-                  copyable={false}
-                />
-              ),
+              cell: (announcement) => {
+                const option =
+                  typeOptions.find((opt) => opt.value === announcement.type) ??
+                  typeOptions[0]
+                return (
+                  <StatusBadge
+                    label={t(option.label)}
+                    variant={option.badgeVariant}
+                    copyable={false}
+                  />
+                )
+              },
             },
             {
               id: 'extra',
               header: t('Extra'),
               cellClassName: 'text-muted-foreground max-w-xs truncate',
-              cell: (announcement) => announcement.extra || '-',
+              cell: (announcement) =>
+                resolveContentTranslation(
+                  announcement.translations,
+                  'extra',
+                  announcement.extra,
+                  i18n.language
+                ) || '-',
             },
             {
               id: 'actions',
               header: t('Actions'),
               cell: (announcement) => (
                 <StaticRowActions
+                  editDisabled={updateOption.isPending}
+                  deleteDisabled={updateOption.isPending}
                   editLabel={t('Edit')}
                   deleteLabel={t('Delete')}
                   menuLabel={t('Open menu')}
@@ -542,7 +565,7 @@ export function AnnouncementsSection({
                           <div
                             className={`h-3 w-3 rounded-full ${option.color}`}
                           />
-                          {option.label}
+                          {t(option.label)}
                         </div>
                       ),
                     }))}
@@ -564,7 +587,7 @@ export function AnnouncementsSection({
                               <div
                                 className={`h-3 w-3 rounded-full ${option.color}`}
                               />
-                              {option.label}
+                              {t(option.label)}
                             </div>
                           </SelectItem>
                         ))}

@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import type { ComponentProps, ReactNode } from 'react'
+import { useId, type ComponentProps, type ReactNode } from 'react'
 
 import { FormItem } from '@/components/ui/form'
 import { Label } from '@/components/ui/label'
@@ -115,15 +115,19 @@ export function SettingsSwitchField({
   className,
   ...props
 }: SettingsSwitchFieldProps) {
+  const labelId = useId()
   return (
     <SettingsSwitchRow className={className} {...props}>
       <SettingsSwitchContent>
-        <Label className='text-sm font-medium'>{label}</Label>
+        <Label id={labelId} className='text-sm font-medium'>
+          {label}
+        </Label>
         {description ? (
           <p className='text-muted-foreground text-xs'>{description}</p>
         ) : null}
       </SettingsSwitchContent>
       <Switch
+        aria-labelledby={labelId}
         checked={checked}
         onCheckedChange={onCheckedChange}
         disabled={disabled}
@@ -149,10 +153,7 @@ export function SettingsDescription({
   ...props
 }: ComponentProps<'p'>) {
   return (
-    <p
-      className={cn('text-muted-foreground text-sm', className)}
-      {...props}
-    />
+    <p className={cn('text-muted-foreground text-sm', className)} {...props} />
   )
 }
 

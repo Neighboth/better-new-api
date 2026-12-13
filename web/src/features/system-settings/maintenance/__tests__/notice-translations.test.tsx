@@ -16,7 +16,9 @@ afterEach(() => {
 })
 
 test('saving a notice translation preserves the original and other locales and refreshes notifications', async () => {
-  vi.mocked(api.put).mockResolvedValue({ data: { success: true } })
+  vi.mocked(api.put)
+    .mockResolvedValueOnce({ data: { success: false } })
+    .mockResolvedValueOnce({ data: { success: true } })
   const client = new QueryClient({
     defaultOptions: { mutations: { retry: false } },
   })
@@ -46,6 +48,12 @@ test('saving a notice translation preserves the original and other locales and r
       'Türkçe bildirim'
     )
     await user.click(screen.getByRole('button', { name: 'Save notice' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Failed to update setting'
+    )
+    expect(client.getQueryState(['notice'])?.isInvalidated).toBe(false)
+    expect(screen.getByDisplayValue('Türkçe bildirim')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Save notice' }))
     await waitFor(() =>
       expect(api.put).toHaveBeenCalledWith('/api/option/bulk', {
         options: {
@@ -58,6 +66,7 @@ test('saving a notice translation preserves the original and other locales and r
     await waitFor(() =>
       expect(client.getQueryState(['notice'])?.isInvalidated).toBe(true)
     )
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   } finally {
     client.clear()
     actions.remove()

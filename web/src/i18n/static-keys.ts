@@ -19,6 +19,26 @@ For commercial licensing, please contact support@quantumnous.com
 // Static translation keys that don't get picked up by the t('...') regex.
 // These cover dynamic labels (e.g. constants, configs) that are passed into t at runtime.
 export const STATIC_I18N_KEYS = [
+  // Console announcement types and API badge colors
+  'Default',
+  'In progress',
+  'Success',
+  'Warning',
+  'Error',
+  'Blue',
+  'Green',
+  'Cyan',
+  'Purple',
+  'Pink',
+  'Red',
+  'Orange',
+  'Amber',
+  'Yellow',
+  'Lime',
+  'Teal',
+  'Indigo',
+  'Violet',
+  'Slate',
   'Code execution is disabled by the administrator.',
   'Sandbox storage is full. Free space or start a new chat.',
   'The sandbox workspace is unavailable. Ask an administrator to check storage and permissions.',

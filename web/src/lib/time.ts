@@ -19,6 +19,8 @@ For commercial licensing, please contact support@quantumnous.com
 /**
  * Time utility functions for consistent time handling across the application
  */
+import type { TFunction } from 'i18next'
+
 import dayjs from '@/lib/dayjs'
 
 /**
@@ -151,6 +153,51 @@ export function formatDate(tsSec: number): string {
  */
 export function formatDateTimeObject(date: Date): string {
   return dayjs(date).format('YYYY-MM-DD HH:mm:ss')
+}
+
+export function formatAnnouncementTime(
+  publishDate: string | Date,
+  t: TFunction
+): string {
+  if (!publishDate) return ''
+  const date = new Date(publishDate)
+  if (Number.isNaN(date.getTime())) {
+    return typeof publishDate === 'string' ? publishDate : ''
+  }
+  const seconds = Math.floor((Date.now() - date.getTime()) / 1000)
+  if (seconds < 0) return formatDateTimeObject(date)
+  if (seconds < 60) return t('Just now')
+  const minutes = Math.floor(seconds / 60)
+  if (minutes < 60) {
+    return minutes === 1
+      ? t('1 minute ago')
+      : t('{{count}} minutes ago', { count: minutes })
+  }
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) {
+    return hours === 1
+      ? t('1 hour ago')
+      : t('{{count}} hours ago', { count: hours })
+  }
+  const days = Math.floor(hours / 24)
+  if (days < 7) {
+    return days === 1
+      ? t('1 day ago')
+      : t('{{count}} days ago', { count: days })
+  }
+  if (days < 30) {
+    const weeks = Math.floor(days / 7)
+    return weeks === 1
+      ? t('1 week ago')
+      : t('{{count}} weeks ago', { count: weeks })
+  }
+  if (days < 365) {
+    const months = Math.floor(days / 30)
+    return months === 1
+      ? t('1 month ago')
+      : t('{{count}} months ago', { count: months })
+  }
+  return days < 730 ? t('1 year ago') : formatDateTimeObject(date)
 }
 
 /**

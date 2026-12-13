@@ -75,7 +75,7 @@ export function NoticeSection({
     })
   }, [defaultValue, defaultTranslations, form])
 
-  const onSubmit = async (values: NoticeFormValues) => {
+  const onSubmit = (values: NoticeFormValues) => {
     const normalized = values.Notice ?? ''
     const translations = JSON.stringify(values.translations)
     if (
@@ -85,7 +85,7 @@ export function NoticeSection({
     ) {
       return
     }
-    await updateOption.mutateAsync({
+    updateOption.mutate({
       Notice: normalized,
       NoticeTranslations: translations,
     })
@@ -100,6 +100,11 @@ export function NoticeSection({
             isSaving={updateOption.isPending}
             saveLabel='Save notice'
           />
+          {updateOption.isError && (
+            <p role='alert' className='text-destructive text-sm'>
+              {t('Failed to update setting')}
+            </p>
+          )}
           <FormField
             control={form.control}
             name='Notice'

@@ -50,7 +50,10 @@ import {
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
-import type { ContentTranslations } from '@/lib/console-content-config'
+import {
+  resolveContentTranslation,
+  type ContentTranslations,
+} from '@/lib/console-content-config'
 
 import { SettingsSwitchField } from '../components/settings-form-layout'
 import { SettingsSection } from '../components/settings-section'
@@ -69,30 +72,31 @@ type FAQSectionProps = {
   data: string
 }
 
-const faqSchema = z.object({
-  question: z
-    .string()
-    .min(1, 'Question is required')
-    .max(200, 'Question must be less than 200 characters'),
-  answer: z
-    .string()
-    .min(1, 'Answer is required')
-    .max(1000, 'Answer must be less than 1000 characters'),
-  translations: z.record(
-    z.string(),
-    z.object({
-      question: z.string().max(200).optional(),
-      answer: z.string().max(1000).optional(),
-    })
-  ),
-})
+const createFAQSchema = (t: (key: string) => string) =>
+  z.object({
+    question: z
+      .string()
+      .min(1, t('Required'))
+      .max(200, t('Maximum 200 characters')),
+    answer: z
+      .string()
+      .min(1, t('Required'))
+      .max(1000, t('Maximum 1000 characters. Supports Markdown and HTML.')),
+    translations: z.record(
+      z.string(),
+      z.object({
+        question: z.string().max(200).optional(),
+        answer: z.string().max(1000).optional(),
+      })
+    ),
+  })
 
-type FAQFormValues = z.infer<typeof faqSchema>
+type FAQFormValues = z.infer<ReturnType<typeof createFAQSchema>>
 
 const FAQ_FORM_ID = 'faq-form'
 
 export function FAQSection({ enabled, data }: FAQSectionProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const updateOption = useUpdateOption()
   const [faqList, setFaqList] = useState<FAQ[]>([])
   const [isEnabled, setIsEnabled] = useState(enabled)
@@ -104,7 +108,7 @@ export function FAQSection({ enabled, data }: FAQSectionProps) {
   const [deleteTarget, setDeleteTarget] = useState<'single' | 'batch'>('single')
 
   const form = useForm<FAQFormValues>({
-    resolver: zodResolver(faqSchema),
+    resolver: zodResolver(createFAQSchema(t)),
     defaultValues: {
       question: '',
       answer: '',
@@ -134,12 +138,11 @@ export function FAQSection({ enabled, data }: FAQSectionProps) {
 
   const handleToggleEnabled = async (checked: boolean) => {
     try {
-      await updateOption.mutateAsync({
+      const result = await updateOption.mutateAsync({
         key: 'console_setting.faq_enabled',
         value: checked,
       })
-      setIsEnabled(checked)
-      toast.success(t('Setting saved'))
+      if (result.success) setIsEnabled(checked)
     } catch {
       toast.error(t('Failed to update setting'))
     }
@@ -220,12 +223,11 @@ export function FAQSection({ enabled, data }: FAQSectionProps) {
 
   const handleSaveAll = async () => {
     try {
-      await updateOption.mutateAsync({
+      const result = await updateOption.mutateAsync({
         key: 'console_setting.faq',
         value: JSON.stringify(faqList),
       })
-      setHasChanges(false)
-      toast.success(t('FAQ saved successfully'))
+      if (result.success) setHasChanges(false)
     } catch {
       toast.error(t('Failed to save FAQ'))
     }
@@ -246,7 +248,11 @@ export function FAQSection({ enabled, data }: FAQSectionProps) {
       <div className='space-y-4'>
         <div className='flex flex-wrap items-center justify-between gap-2'>
           <div className='flex flex-wrap items-center gap-2'>
-            <Button onClick={handleAdd} size='sm'>
+            <Button
+              onClick={handleAdd}
+              size='sm'
+              disabled={updateOption.isPending}
+            >
               <Plus className='mr-2 h-4 w-4' />
               {t('Add FAQ')}
             </Button>
@@ -254,7 +260,7 @@ export function FAQSection({ enabled, data }: FAQSectionProps) {
               onClick={handleBatchDelete}
               size='sm'
               variant='destructive'
-              disabled={selectedIds.length === 0}
+              disabled={selectedIds.length === 0 || updateOption.isPending}
             >
               <Trash2 className='mr-2 h-4 w-4' />
               {t('Delete (')}
@@ -272,6 +278,7 @@ export function FAQSection({ enabled, data }: FAQSectionProps) {
           </div>
           <SettingsSwitchField
             checked={isEnabled}
+            disabled={updateOption.isPending}
             onCheckedChange={handleToggleEnabled}
             label={t('Enabled')}
             className='py-0'
@@ -307,19 +314,33 @@ export function FAQSection({ enabled, data }: FAQSectionProps) {
               id: 'question',
               header: t('Question'),
               cellClassName: 'max-w-xs truncate font-medium',
-              cell: (faq) => faq.question,
+              cell: (faq) =>
+                resolveContentTranslation(
+                  faq.translations,
+                  'question',
+                  faq.question,
+                  i18n.language
+                ),
             },
             {
               id: 'answer',
               header: t('Answer'),
               cellClassName: 'text-muted-foreground max-w-md truncate',
-              cell: (faq) => faq.answer,
+              cell: (faq) =>
+                resolveContentTranslation(
+                  faq.translations,
+                  'answer',
+                  faq.answer,
+                  i18n.language
+                ),
             },
             {
               id: 'actions',
               header: t('Actions'),
               cell: (faq) => (
                 <StaticRowActions
+                  editDisabled={updateOption.isPending}
+                  deleteDisabled={updateOption.isPending}
                   editLabel={t('Edit')}
                   deleteLabel={t('Delete')}
                   menuLabel={t('Open menu')}

@@ -60,7 +60,10 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { getBgColorClass } from '@/lib/colors'
-import type { ContentTranslations } from '@/lib/console-content-config'
+import {
+  resolveContentTranslation,
+  type ContentTranslations,
+} from '@/lib/console-content-config'
 
 import { SettingsSwitchField } from '../components/settings-form-layout'
 import { SettingsSection } from '../components/settings-section'
@@ -132,7 +135,7 @@ function parseApiInfoList(data: string): ApiInfo[] {
 }
 
 export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const updateOption = useUpdateOption()
   const apiInfoSchema = createApiInfoSchema(t)
   const parsedApiInfoList = useMemo(() => parseApiInfoList(data), [data])
@@ -162,12 +165,11 @@ export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
 
   const handleToggleEnabled = async (checked: boolean) => {
     try {
-      await updateOption.mutateAsync({
+      const result = await updateOption.mutateAsync({
         key: 'console_setting.api_info_enabled',
         value: checked,
       })
-      setIsEnabledDraft(checked)
-      toast.success(t('Setting saved'))
+      if (result.success) setIsEnabledDraft(checked)
     } catch {
       toast.error(t('Failed to update setting'))
     }
@@ -280,7 +282,11 @@ export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
       <div className='space-y-4'>
         <div className='flex flex-wrap items-center justify-between gap-2'>
           <div className='flex flex-wrap items-center gap-2'>
-            <Button onClick={handleAdd} size='sm'>
+            <Button
+              onClick={handleAdd}
+              size='sm'
+              disabled={updateOption.isPending}
+            >
               <Plus className='mr-2 h-4 w-4' />
               {t('Add API')}
             </Button>
@@ -288,7 +294,7 @@ export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
               onClick={handleBatchDelete}
               size='sm'
               variant='destructive'
-              disabled={selectedIds.length === 0}
+              disabled={selectedIds.length === 0 || updateOption.isPending}
             >
               <Trash2 className='mr-2 h-4 w-4' />
               {t('Delete (')}
@@ -306,6 +312,7 @@ export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
           </div>
           <SettingsSwitchField
             checked={isEnabled}
+            disabled={updateOption.isPending}
             onCheckedChange={handleToggleEnabled}
             label={t('Enabled')}
             className='py-0'
@@ -358,7 +365,12 @@ export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
               cell: (apiInfo) => (
                 <BadgeCell>
                   <StatusBadge
-                    label={apiInfo.route}
+                    label={resolveContentTranslation(
+                      apiInfo.translations,
+                      'route',
+                      apiInfo.route,
+                      i18n.language
+                    )}
                     variant='neutral'
                     copyable={false}
                   />
@@ -369,7 +381,13 @@ export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
               id: 'description',
               header: t('Description'),
               cellClassName: 'max-w-xs truncate',
-              cell: (apiInfo) => apiInfo.description,
+              cell: (apiInfo) =>
+                resolveContentTranslation(
+                  apiInfo.translations,
+                  'description',
+                  apiInfo.description,
+                  i18n.language
+                ),
             },
             {
               id: 'color',
@@ -388,6 +406,8 @@ export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
               header: t('Actions'),
               cell: (apiInfo) => (
                 <StaticRowActions
+                  editDisabled={updateOption.isPending}
+                  deleteDisabled={updateOption.isPending}
                   editLabel={t('Edit')}
                   deleteLabel={t('Delete')}
                   menuLabel={t('Open menu')}
@@ -489,7 +509,7 @@ export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
                           <div
                             className={`h-4 w-4 rounded-full ${getBgColorClass(option.value)}`}
                           />
-                          {option.label}
+                          {t(option.label)}
                         </div>
                       ),
                     }))}
@@ -509,7 +529,7 @@ export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
                               <div
                                 className={`h-4 w-4 rounded-full ${getBgColorClass(option.value)}`}
                               />
-                              {option.label}
+                              {t(option.label)}
                             </div>
                           </SelectItem>
                         ))}

@@ -238,7 +238,12 @@ func getPublishTime(item map[string]interface{}) time.Time {
 }
 
 func GetAnnouncements() []map[string]interface{} {
-	list := getJSONList(GetConsoleSetting().Announcements)
+	return ParseAnnouncements(GetConsoleSetting().Announcements)
+}
+
+// ParseAnnouncements sorts a captured settings value before clients limit the timeline.
+func ParseAnnouncements(raw string) []map[string]interface{} {
+	list := getJSONList(raw)
 	sort.SliceStable(list, func(i, j int) bool {
 		return getPublishTime(list[i]).After(getPublishTime(list[j]))
 	})

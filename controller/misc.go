@@ -201,12 +201,14 @@ func GetStatus(c *gin.Context) {
 
 	// 根据启用状态注入可选内容
 	// Parse the captured strings, not the mutable global configuration.
+	if cs.AnnouncementsEnabled {
+		data["announcements"] = console_setting.ParseAnnouncements(cs.Announcements)
+	}
 	for _, content := range []struct {
 		key, raw string
 		enabled  bool
 	}{
 		{"api_info", cs.ApiInfo, cs.ApiInfoEnabled},
-		{"announcements", cs.Announcements, cs.AnnouncementsEnabled},
 		{"faq", cs.FAQ, cs.FAQEnabled},
 	} {
 		if !content.enabled {
