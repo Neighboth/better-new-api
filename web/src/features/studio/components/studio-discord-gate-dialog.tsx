@@ -57,6 +57,7 @@ export interface StudioDiscordGateStatus {
   discord_linked: boolean
   in_server: boolean
   check_error?: string
+  retry_after?: number
 }
 
 interface PendingDiscordBinding {
@@ -205,7 +206,9 @@ export function StudioDiscordGateDialog({
     try {
       const state = await createOAuthFlow('discord', 'bind')
       if (pendingRef.current !== pending || popup.closed) return
-      if (!markOAuthBindPopup(getOAuthSessionStorage(popup), 'discord', state)) {
+      if (
+        !markOAuthBindPopup(getOAuthSessionStorage(popup), 'discord', state)
+      ) {
         throw new Error('OAuth bind popup storage is unavailable')
       }
       pending.state = state
@@ -227,7 +230,7 @@ export function StudioDiscordGateDialog({
       <DialogContent className='sm:max-w-md'>
         <DialogHeader>
           <DialogTitle className='flex items-center gap-2 text-base'>
-            <IconDiscord className='size-5 text-[#5865F2]' />
+            <IconDiscord aria-hidden='true' className='size-5 text-[#5865F2]' />
             {t('Discord Server Required')}
           </DialogTitle>
           <DialogDescription>
@@ -279,7 +282,7 @@ export function StudioDiscordGateDialog({
                   {connecting ? (
                     <Loader2 className='size-3.5 animate-spin' />
                   ) : (
-                    <IconDiscord className='size-3.5' />
+                    <IconDiscord aria-hidden='true' className='size-3.5' />
                   )}
                   {t('Connect Discord')}
                 </Button>
@@ -291,11 +294,11 @@ export function StudioDiscordGateDialog({
           <div
             className={cn(
               'rounded-xl border p-3.5 transition-colors',
-              inServer
-                ? 'border-emerald-500/30 bg-emerald-500/5'
-                : discordLinked
-                  ? 'border-border bg-muted/20'
-                  : 'border-border/60 bg-muted/10 opacity-70'
+              inServer && 'border-emerald-500/30 bg-emerald-500/5',
+              !inServer && discordLinked && 'border-border bg-muted/20',
+              !inServer &&
+                !discordLinked &&
+                'border-border/60 bg-muted/10 opacity-70'
             )}
           >
             <div className='flex items-start justify-between gap-3'>
@@ -336,21 +339,27 @@ export function StudioDiscordGateDialog({
             </div>
           </div>
 
-          {!inServer && (
+          {!inServer && !status?.check_error && (
             <div className='text-muted-foreground flex items-center gap-2 px-1 text-xs'>
               <Loader2 className='size-3.5 shrink-0 animate-spin' />
               <span>
                 {discordLinked
-                  ? t('Waiting for you to join the Discord server - checking every second...')
-                  : t('Waiting for Discord account connection - checking every second...')}
+                  ? t(
+                      'Waiting for you to join the Discord server - checking every second...'
+                    )
+                  : t(
+                      'Waiting for Discord account connection - checking every second...'
+                    )}
               </span>
             </div>
           )}
 
           {status?.check_error && (
-            <div className='text-amber-700 dark:text-amber-400 flex items-start gap-2 rounded-lg bg-amber-500/10 px-3 py-2 text-xs'>
+            <div className='flex items-start gap-2 rounded-lg bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400'>
               <ShieldAlert className='mt-0.5 size-3.5 shrink-0' />
-              <span>{t('Temporarily unable to verify with Discord; retrying...')}</span>
+              <span>
+                {t('Temporarily unable to verify with Discord; retrying...')}
+              </span>
             </div>
           )}
         </div>

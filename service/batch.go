@@ -52,6 +52,7 @@ func GenerateBatchJobID() string {
 
 // BatchInputLine represents one OpenAI Batch API JSONL request line.
 type BatchInputLine struct {
+	Model    string          `json:"-"`
 	CustomID string          `json:"custom_id"`
 	Method   string          `json:"method"`
 	URL      string          `json:"url"`
@@ -135,8 +136,9 @@ func ParseBatchInputJSONL(data []byte) ([]BatchInputLine, string, error) {
 		if err := common.Unmarshal(item.Body, &bodyObj); err != nil {
 			return nil, "", fmt.Errorf("line %d body must be a JSON object", lineNo)
 		}
-		if primaryModel == "" && strings.TrimSpace(bodyObj.Model) != "" {
-			primaryModel = strings.TrimSpace(bodyObj.Model)
+		item.Model = strings.TrimSpace(bodyObj.Model)
+		if primaryModel == "" {
+			primaryModel = item.Model
 		}
 		lines = append(lines, item)
 	}

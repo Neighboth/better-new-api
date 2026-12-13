@@ -2,6 +2,7 @@ package operation_setting
 
 import (
 	"fmt"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -133,6 +134,7 @@ type PlaygroundSetting struct {
 	StudioEnabled              bool   `json:"studio_enabled"`
 	StudioDefaultModel         string `json:"studio_default_model"`
 	StudioDiscordGateModels    string `json:"studio_discord_gate_models"`
+	StudioDiscordGateRegex     string `json:"studio_discord_gate_regex"`
 	StudioDiscordGateInviteURL string `json:"studio_discord_gate_invite_url"`
 	StudioDiscordGateGuildID   string `json:"studio_discord_gate_guild_id"`
 
@@ -297,6 +299,17 @@ func init() {
 
 func GetPlaygroundSetting() *PlaygroundSetting {
 	return &playgroundSetting
+}
+
+func CompileModelAccessRegex(pattern string) (*regexp.Regexp, error) {
+	pattern = strings.TrimSpace(pattern)
+	if pattern == "" {
+		return nil, nil
+	}
+	if len(pattern) > 512 {
+		return nil, fmt.Errorf("model access regex exceeds 512 bytes")
+	}
+	return regexp.Compile(pattern)
 }
 
 // splitList turns a comma separated setting value into a clean list.

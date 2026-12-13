@@ -14,76 +14,41 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-type modelTagRouting struct {
-	base   string
-	floor  bool
-	nitro  bool
-	online bool
-}
-
-func parseModelTagRouting(raw string) modelTagRouting {
-	r := modelTagRouting{base: strings.TrimSpace(raw)}
-	for {
-		lower := strings.ToLower(r.base)
-		if strings.HasSuffix(lower, ":floor") {
-			r.floor = true
-			r.base = strings.TrimSpace(r.base[:len(r.base)-len(":floor")])
-			continue
-		}
-		if strings.HasSuffix(lower, ":nitro") {
-			r.nitro = true
-			r.base = strings.TrimSpace(r.base[:len(r.base)-len(":nitro")])
-			continue
-		}
-		if strings.HasSuffix(lower, ":online") {
-			r.online = true
-			r.base = strings.TrimSpace(r.base[:len(r.base)-len(":online")])
-			continue
-		}
-		break
-	}
-	if r.base == "" {
-		r.base = strings.TrimSpace(raw)
-		r.floor, r.nitro, r.online = false, false, false
-	}
-	return r
-}
-
-func applyModelTagRouting(c *gin.Context, info *relaycommon.RelayInfo) modelTagRouting {
-	routing := parseModelTagRouting(info.OriginModelName)
-	if routing.base == info.OriginModelName {
+func applyModelTagRouting(c *gin.Context, info *relaycommon.RelayInfo) service.ModelTags {
+	routing := service.ParseModelTags(info.OriginModelName)
+	if routing.Base == info.OriginModelName {
 		return routing
 	}
-	info.OriginModelName = routing.base
-	common.SetContextKey(c, constant.ContextKeyOriginalModel, routing.base)
-	c.Set("original_model", routing.base)
-	if routing.floor {
+	info.OriginModelName = routing.Base
+	common.SetContextKey(c, constant.ContextKeyOriginalModel, routing.Base)
+	c.Set("original_model", routing.Base)
+	if routing.Floor {
 		c.Set("model_tag_floor", true)
 	}
-	if routing.nitro {
+	if routing.Nitro {
 		c.Set("model_tag_nitro", true)
 	}
-	if routing.online {
+	if routing.Online {
 		c.Set("model_tag_online", true)
 	}
 	switch req := info.Request.(type) {
 	case *dto.GeneralOpenAIRequest:
-		req.Model = routing.base
+		req.Model = routing.Base
 	case *dto.OpenAIResponsesRequest:
-		req.Model = routing.base
+		req.Model = routing.Base
 	case *dto.ClaudeRequest:
-		req.Model = routing.base
+		req.Model = routing.Base
 	case *dto.ImageRequest:
-		req.Model = routing.base
+		req.Model = routing.Base
 	case *dto.AudioRequest:
-		req.Model = routing.base
+		req.Model = routing.Base
 	}
 	if storage, err := common.GetBodyStorage(c); err == nil {
 		if data, err := storage.Bytes(); err == nil {
 			var raw map[string]interface{}
 			if err := common.Unmarshal(data, &raw); err == nil {
 				if _, ok := raw["model"]; ok {
-					raw["model"] = routing.base
+					raw["model"] = routing.Base
 					if updated, err := common.Marshal(raw); err == nil {
 						if newStorage, err := common.CreateBodyStorage(updated); err == nil {
 							_ = storage.Close()

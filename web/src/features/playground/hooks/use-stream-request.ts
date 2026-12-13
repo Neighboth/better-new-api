@@ -29,6 +29,7 @@ import {
   parseStreamErrorDetails,
   parseStreamMessageUpdates,
   parseStreamToolCallDeltas,
+  stopsModelRetry,
 } from '../lib'
 import type { ChatCompletionRequest, ToolCallDelta } from '../types'
 
@@ -40,7 +41,13 @@ export interface StreamEventSource {
   lastEventId?: string
   addEventListener: (
     type: string,
-    listener: (event: Event & { data?: string; readyState?: number; responseCode?: number }) => void
+    listener: (
+      event: Event & {
+        data?: string
+        readyState?: number
+        responseCode?: number
+      }
+    ) => void
   ) => void
   close: () => void
   stream: () => void
@@ -49,7 +56,12 @@ export interface StreamEventSource {
 interface StreamRequestCallbacks {
   onUpdate: (type: 'reasoning' | 'content', chunk: string) => void
   onComplete: () => void
-  onError: (error: string, errorCode?: string) => void
+  onError: (
+    error: string,
+    errorCode?: string,
+    status?: number,
+    restrictedModel?: string
+  ) => void
   onToolCallDelta?: (deltas: ToolCallDelta[]) => void
 }
 
@@ -157,11 +169,16 @@ export function createStreamRequestController(
         return (nextSource.retryCount ?? 0) < nextSource.maxRetries
       }
 
-      const handleError = (errorMessage: string, errorCode?: string) => {
+      const handleError: StreamRequestCallbacks['onError'] = (
+        errorMessage,
+        errorCode,
+        status,
+        restrictedModel
+      ) => {
         if (!isCurrent() || completed) return
         completed = true
-        callbacks.onError(errorMessage, errorCode)
         closeActiveSource(nextSource)
+        callbacks.onError(errorMessage, errorCode, status, restrictedModel)
       }
 
       // The replay window is gone (410) or retries were exhausted. Instead of
@@ -195,9 +212,11 @@ export function createStreamRequestController(
       nextSource.addEventListener('open', (event) => {
         if (!isCurrent() || completed) return
         if (nextSource.lastEventId) return
-        const responseHeaders = (event as Event & {
-          headers?: Record<string, string[]>
-        }).headers
+        const responseHeaders = (
+          event as Event & {
+            headers?: Record<string, string[]>
+          }
+        ).headers
         const sessionId = responseHeaders?.['x-stream-session']?.[0]
         if (sessionId) {
           // Remember the session before the first frame arrives so a drop
@@ -243,11 +262,13 @@ export function createStreamRequestController(
           continueWithPartial()
           return
         }
-        if (responseCode && responseCode >= 400 && responseCode < 500) {
-          const { errorCode, errorMessage } = parseStreamErrorDetails(
-            event.data
-          )
-          handleError(errorMessage, errorCode)
+        const { errorCode, errorMessage, restrictedModel } =
+          parseStreamErrorDetails(event.data)
+        if (
+          stopsModelRetry(responseCode, errorCode) ||
+          (responseCode && responseCode >= 400 && responseCode < 500)
+        ) {
+          handleError(errorMessage, errorCode, responseCode, restrictedModel)
           return
         }
         if (willAutoReconnect()) {
@@ -258,10 +279,7 @@ export function createStreamRequestController(
         if (!isStreamClosedReadyState(nextSource.readyState)) {
           // eslint-disable-next-line no-console
           console.error('SSE Error:', event)
-          const { errorCode, errorMessage } = parseStreamErrorDetails(
-            event.data
-          )
-          handleError(errorMessage, errorCode)
+          handleError(errorMessage, errorCode, responseCode, restrictedModel)
         }
       })
 
@@ -330,9 +348,7 @@ export function useStreamRequest() {
           headers: {
             ...headers,
             'X-Stream-Resume': '1',
-            ...(options?.continuation
-              ? { 'X-Stream-Continuation': '1' }
-              : {}),
+            ...(options?.continuation ? { 'X-Stream-Continuation': '1' } : {}),
           },
           method: 'POST',
           payload: JSON.stringify(payload),
@@ -350,7 +366,7 @@ export function useStreamRequest() {
       payload: ChatCompletionRequest,
       onUpdate: (type: 'reasoning' | 'content', chunk: string) => void,
       onComplete: () => void,
-      onError: (error: string, errorCode?: string) => void,
+      onError: StreamRequestCallbacks['onError'],
       onToolCallDelta?: (deltas: ToolCallDelta[]) => void
     ) =>
       controllerRef.current?.send(payload, {

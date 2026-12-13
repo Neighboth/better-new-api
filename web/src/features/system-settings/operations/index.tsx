@@ -131,6 +131,7 @@ const defaultOperationsSettings: OperationsSettings = {
   'playground_setting.video_reference_image': true,
   'playground_setting.studio_enabled': true,
   'playground_setting.studio_discord_gate_models': '',
+  'playground_setting.studio_discord_gate_regex': '',
   'playground_setting.studio_discord_gate_invite_url': '',
   'playground_setting.studio_discord_gate_guild_id': '',
   'playground_setting.code_execution_enabled': true,

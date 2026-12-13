@@ -2173,7 +2173,7 @@ func GetUserRateLimit(c *gin.Context) {
 			}
 		}
 		limits := []setting.WindowLimits{}
-		for _, rule := range setting.ModelWindowsFor(group, parseModelTagRouting(name).base) {
+		for _, rule := range setting.ModelWindowsFor(group, service.ParseModelTags(name).Base) {
 			limits = append(limits, rule.WindowLimits)
 		}
 		c.Header("Cache-Control", "private, no-store")

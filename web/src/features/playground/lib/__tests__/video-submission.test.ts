@@ -9,6 +9,38 @@ vi.mock('@/lib/api', () => ({ api: { post: vi.fn(), get: vi.fn() } }))
 afterEach(() => vi.resetAllMocks())
 
 describe('video submission', () => {
+  it.each([429, 503])(
+    'does not resubmit a limited or access-denied tool job (HTTP %s)',
+    async (status) => {
+      vi.useFakeTimers()
+      try {
+        const error = {
+          isAxiosError: true,
+          response: {
+            status,
+            headers: { 'retry-after': '600' },
+            data: {
+              error: {
+                code:
+                  status === 503
+                    ? 'DISCORD_GATE_UNAVAILABLE'
+                    : 'model_window_exceeded',
+              },
+            },
+          },
+        }
+        vi.mocked(api.post).mockRejectedValue(error)
+        const result = expect(
+          generateVideo({ model: 'video-a', prompt: 'hello' })
+        ).rejects.toBe(error)
+        await vi.runAllTimersAsync()
+        await result
+        expect(api.post).toHaveBeenCalledTimes(1)
+      } finally {
+        vi.useRealTimers()
+      }
+    }
+  )
   it('surfaces a validation failure returned with HTTP 200 instead of treating it as a missing task', async () => {
     vi.mocked(api.post).mockResolvedValue({
       data: { success: false, message: 'Unsupported quality' },

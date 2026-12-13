@@ -25,6 +25,7 @@ import {
   normalizeReasoningSliderLevel,
   type ReasoningSliderLevel,
 } from '@/components/reasoning-effort-slider'
+import { useModelAccess } from '@/features/studio/hooks/use-model-access'
 
 import { sendChatCompletion } from '../api'
 import {
@@ -51,6 +52,7 @@ import {
   updateAssistantMessageWithError,
   updateLastAssistantMessage,
   parseRequestErrorDetails,
+  stopsModelRetry,
   applyChatCompletionResponse,
   completeAssistantMessage,
   hasChatCompletionChoice,
@@ -133,6 +135,7 @@ export function useChatHandler({
 }: UseChatHandlerOptions) {
   const { t } = useTranslation()
   const { sendStreamRequest, stopStream, isStreaming } = useStreamRequest()
+  const { checkAccess, accessDialog } = useModelAccess()
   const [isRequesting, setIsRequesting] = useState(false)
   const abortControllerRef = useRef<AbortController | null>(null)
   const requestGenerationRef = useRef(0)
@@ -517,6 +520,29 @@ export function useChatHandler({
           })
         } catch (error) {
           if (!isCurrent()) return
+          const { status, errorCode, errorMessage, restrictedModel } =
+            parseRequestErrorDetails(error)
+          if (stopsModelRetry(status, errorCode)) {
+            let message = errorMessage
+            if (errorCode === 'STUDIO_DISCORD_GATE_REQUIRED') {
+              void checkAccess(restrictedModel || config.model)
+              message = t(
+                'You must link your Discord account and join our Discord server to use this model.'
+              )
+            } else if (errorCode === 'DISCORD_GATE_UNAVAILABLE') {
+              message = t(
+                'Discord membership verification is unavailable. Please try again later.'
+              )
+            }
+            finishWithError(message)
+            setIsRequesting(false)
+            onMessageUpdate((prev) =>
+              isCurrent()
+                ? updateLastAssistantMessage(prev, completeAssistantMessage)
+                : prev
+            )
+            return
+          }
           finishWithError(
             error instanceof Error
               ? error.message
@@ -528,7 +554,7 @@ export function useChatHandler({
       if (!isCurrent()) return
       startRoundRef.current?.(generation, round + 1)
     },
-    [config, onMessageUpdate, t]
+    [config, onMessageUpdate, t, checkAccess]
   )
 
   // Handle stream complete
@@ -590,19 +616,40 @@ export function useChatHandler({
 
   // Handle stream error
   const handleStreamError = useCallback(
-    (generation: number, error: string, errorCode?: string) => {
+    (
+      generation: number,
+      error: string,
+      errorCode?: string,
+      status?: number,
+      restrictedModel?: string
+    ) => {
       if (generation !== requestGenerationRef.current) return
       flushStreamUpdates(generation)
 
-      // Silent recovery: retry with another channel/model before the user
-      // ever sees an error.
-      if (retryWithFallbackModel(generation)) {
+      if (
+        !stopsModelRetry(status, errorCode) &&
+        retryWithFallbackModel(generation)
+      ) {
         return
       }
 
       setIsRequesting(false)
-      const displayError = getDisplayError(error)
-      toast.error(displayError)
+      let displayError = getDisplayError(error)
+      if (errorCode === 'STUDIO_DISCORD_GATE_REQUIRED') {
+        displayError = t(
+          'You must link your Discord account and join our Discord server to use this model.'
+        )
+        void checkAccess(
+          restrictedModel || modelOverrideRef.current || config.model
+        )
+      } else {
+        if (errorCode === 'DISCORD_GATE_UNAVAILABLE') {
+          displayError = t(
+            'Discord membership verification is unavailable. Please try again later.'
+          )
+        }
+        toast.error(displayError)
+      }
       const errorTitle = t(ERROR_MESSAGES.API_REQUEST_ERROR)
       onMessageUpdate((prev) => {
         if (generation !== requestGenerationRef.current) return prev
@@ -617,6 +664,8 @@ export function useChatHandler({
     [
       flushStreamUpdates,
       getDisplayError,
+      checkAccess,
+      config.model,
       onMessageUpdate,
       retryWithFallbackModel,
       t,
@@ -648,7 +697,8 @@ export function useChatHandler({
         payload,
         (type, chunk) => handleStreamUpdate(generation, type, chunk),
         () => handleStreamComplete(generation, round),
-        (error, errorCode) => handleStreamError(generation, error, errorCode),
+        (error, errorCode, status, model) =>
+          handleStreamError(generation, error, errorCode, status, model),
         (deltas) => handleToolCallDelta(generation, deltas)
       )
     },
@@ -784,8 +834,15 @@ export function useChatHandler({
           return
         }
 
-        const { errorCode, errorMessage } = parseRequestErrorDetails(error)
-        handleStreamError(generation, errorMessage, errorCode)
+        const { errorCode, errorMessage, status, restrictedModel } =
+          parseRequestErrorDetails(error)
+        handleStreamError(
+          generation,
+          errorMessage,
+          errorCode,
+          status,
+          restrictedModel
+        )
       } finally {
         // A continued round installs its own controller; only release ours.
         if (abortControllerRef.current === abortController) {
@@ -914,6 +971,7 @@ export function useChatHandler({
   ])
 
   return {
+    accessDialog,
     sendChat,
     stopGeneration,
     isGenerating: isStreaming || isRequesting,

@@ -63,7 +63,7 @@
 | R37 | VERIFIED_LOCAL | Relay üzerinden ilk SSE parçası karardan önce okundu; ret sağlayıcı isteğini iptal etti, bekleyen parça ve son işaret çıkmadı. Nonstream kapısı ayrıca sınandı. |
 | R38 | VERIFIED_LOCAL | Hesap grubu ve site modeli veya regex için birden fazla sabit UTC penceresi; paylaşılan istek sayısı, en geç açılan engelin Retry-After süresi. Dilim 30. |
 | R39 | IN_PROGRESS | Aynı kuralda giriş/çıkış/toplam VEYA eşiği, rezervasyon, iade, sağlayıcı kullanımı ve model detayında efektif sınırlar yerel doğrulandı. Belirtilmemiş çıktı üst sınırı, eksik kullanım ve asenkron işlerde kesin token sınırı açık. |
-| R40 | OPEN | Normal modeller için sistem ayarında selector/regex tabanlı koşullar (Discord üyeliği vb.); API/Playground açıklayıcı hata ve modal; Studio API'de de atlanamasın. |
+| R40 | VERIFIED_LOCAL | Site modeli veya RE2 eşleşmesi için Discord üyeliği: API, Playground ve Studio reddi, üyelik doğrulaması ve modal yerelde doğrulandı. Bir sunucu ve tek üyelik koşulu desteklenir. Dilim 31. |
 | R41 | OPEN | Playground kullanıcı balonu sağda kalabilir ama metin/markdown iç hizası solda; görünüm seçimiyle karışmasın. |
 | R42 | OPEN | Sandbox gerçek ayrı upload/download limitleri; sağda bit/s ve byte/s birimleri (Mbps/Gbps vb.); conversion/overflow, bütün HTTP/CONNECT ortak bütçe, sınırsız fallback yok. |
 | R43 | OPEN | Üretimde geç video storage hatasının gerçek nedenini kanıtla; kalıcı job/recovery, indirme/kota/disk/DB açıklaması; yalnız hata cümlesini değiştirmek tamamlanma değil. |
@@ -725,10 +725,17 @@
 - Gerçek OpenAI uyumlu loopback sağlayıcı, Distribute → Playground ve API Relay, SQLite: 3 token ayırıp 2 kullanıldı, ikinci istek geçti, üçüncü sağlayıcıya ulaşmadan reddedildi. Model detayında oturumun grubuyla eşleşen pencere ve eşikler gösterilir; sorgudaki farklı grup dikkate alınmaz. Tahmin parasal hesaplamadan ayrıdır. Açık çıktı sınırı yoksa kalan hak ayrılır; bu, sağlayıcının tek yanıtı aşmasını önlemez. Kullanım yoksa rezervasyon kalır. Task kabulü istek sayar; asenkron token mutabakatı, fallback hedefinin ayrı kotası ve üretimde çok süreç/MySQL/PostgreSQL kanıtı yok. Crash sonrası açık rezervasyon dönem sonunda düşer.
 - `go test ./controller ./model ./service ./setting ./middleware -run 'TestModelWindow|TestGetUserRateLimitStatus|TestModelRedisRateLimit|Test.*Option|TestStreamingModeration|TestStudioGenerationReal|TestDiscordMedia|TestPostTextConsumeQuota|TestEstimateRequestToken' -count=2 -timeout=90s` PASS (setting eşleşme yok). `go build ./...` PASS. `bun run test model-windows.test.tsx model-quotas.test.tsx --maxWorkers=2 --testTimeout=20000` 2/2 PASS, `bun run typecheck`, `bun run build` 64211.4 kB, 10 dosyada oxfmt --check PASS, oxlint 0 hata/5 mevcut uyarı. İlk lint hataları düzeltildi. Sekiz locale JSON okundu.
 
+### Dilim 31 — R40 model erişimi
+
+- R38/R39 `2c72cce67325e58698ff34e4568a7ecc8021f057` uzak main ile eşit. İlk web koşumunda altı hata: 403 sonrası modal yoktu, 503 otomatik yeniden bağlanma/ikinci POST ve 429/503 video üç POST üretiyordu. Sekiz dilde yeni metin kontrolü de önce başarısızdı. Dialog başlığında dekoratif ikonun adı iki defa okunuyordu.
+- İşlemler → Playground → Model erişimi: Studio kapalıyken de site modeli seçimi, RE2, sunucu ve davet kaydedilir. Eski Studio listesi tüm girişlerde geçerli. Doğrulama çalışmıyorsa kısıt kalkmaz; 503 ve varsa bekleme süresi döner. Üye olmayanlara 403 ile bağlama ve katılma bilgisi verilir. Aynı istekte tek üyelik kontrolü paylaşılır. API ve Playground sohbeti, görüntü/video, batch'in ikinci satırı, fallback ve etiketler sınandı. Studio ve Playground modalı sunucudan ilgili modeli sorgular. Video aracı belirsiz POST'u otomatik tekrarlamaz.
+- `go test ./controller ./service ./service/discordbot ./middleware ./model ./router -run 'TestModelAccess|Test.*StudioDiscord|TestDiscord|Test.*Option|Test.*Batch|Test.*ModelTag|TestModelWindow|Test.*Fallback|TestStudioGenerationReal|TestStreamingModeration' -count=2 -timeout=110s` PASS (middleware doğrudan eşleşme yok; controller fixture'ı Distribute kullanır). `go build ./...`, `git diff --check` PASS.
+- `bun run test src/features/playground src/features/studio model-access media-model-rules-i18n discord-bot-settings-section --maxWorkers=2 --testTimeout=20000`: 42 dosya/220 PASS. Lint düzeltmesinden sonra `bun run test model-access video-submission use-stream-request media-model-rules-i18n tool-stream-order --maxWorkers=2 --testTimeout=20000`: 7 dosya/29 PASS. `bun run typecheck`, `bun run build` (64220.5 kB), 19 dosyada oxfmt --check PASS; oxlint 0 hata, 13 mevcut uyarı. Windows, SQLite, yerel sağlayıcı, taklit Discord ve jsdom. Canlı Discord, tüm protokoller ve çoklu instance ayar yayılımı doğrulanmadı.
+
 ## Devam kaydı
 
 - R01/R02, R08–R15 commit/push/ref doğrulandı. R16 Linux doğrulaması engelli.
-- R17–R28 ve R31–R38 yerel doğrulandı. Sıradaki işler: R39 kalanları ve R40–R49. R01 production güvenlik garantisi değildir.
+- R17–R28, R31–R38 ve R40 yerel doğrulandı. Sıradaki işler: R39 kalanları ve R41–R49. R01 production güvenlik garantisi değildir.
 - R07 kalan: görünür tarayıcı fullscreen/resizing ve ham video bağlamları.
 - Eski 30 maddelik listedeki 12/27/30 engelleri yeni kimliklerle R16/R44/R48:
   Linux izolasyonu veya sanitize production request/stack kanıtı olmadan kapatma.

@@ -188,67 +188,16 @@ export async function getPlaygroundRuntimeConfig(
   }
 }
 
-/** Cloudflare answers an overloaded origin with 502 and a retry hint. */
-function videoRetryDelayMs(error: unknown, attempt: number): number | null {
-  if (!axios.isAxiosError(error)) return null
-  const status = error.response?.status
-  if (!status || ![429, 502, 503, 504].includes(status)) return null
-  const headers = error.response?.headers as Record<string, unknown> | undefined
-  const body = error.response?.data as Record<string, unknown> | undefined
-  const nestedError = body?.error as Record<string, unknown> | undefined
-  const raw =
-    headers?.['retry-after'] ??
-    headers?.['Retry-After'] ??
-    body?.retry_after ??
-    nestedError?.retry_after
-  const seconds = Number.parseInt(String(raw ?? ''), 10)
-  if (Number.isFinite(seconds) && seconds > 0) {
-    return Math.min(seconds, 60) * 1000
-  }
-  return Math.min(2000 * 2 ** attempt, 15000)
-}
-
-async function postVideoWithRetry(
-  payload: VideoGenerationRequest,
-  signal?: AbortSignal
-) {
-  // Durable Studio submission is idempotent by item id, but a lost response
-  // must be recovered from history, not automatically POSTed again.
-  const maxAttempts = payload.metadata?.studio_async === true ? 1 : 3
-  let lastError: unknown
-  for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    try {
-      return await api.post('/pg/videos/generations', payload, {
-        signal,
-        skipErrorHandler: true,
-      } as Record<string, unknown>)
-    } catch (error) {
-      lastError = error
-      if (signal?.aborted) throw error
-      const delay = videoRetryDelayMs(error, attempt)
-      if (delay === null || attempt === maxAttempts - 1) throw error
-      await new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(resolve, delay)
-        signal?.addEventListener(
-          'abort',
-          () => {
-            clearTimeout(timer)
-            reject(new DOMException('Aborted', 'AbortError'))
-          },
-          { once: true }
-        )
-      })
-    }
-  }
-  throw lastError
-}
-
 /** Submit a video generation task (session authenticated). */
 export async function generateVideo(
   payload: VideoGenerationRequest,
   signal?: AbortSignal
 ): Promise<VideoGenerationResponse> {
-  const res = await postVideoWithRetry(payload, signal)
+  // A lost response can still represent an accepted, billable task.
+  const res = await api.post('/pg/videos/generations', payload, {
+    signal,
+    skipErrorHandler: true,
+  })
   const data = (res.data ?? {}) as VideoGenerationResponse & {
     code?: string
     message?: string

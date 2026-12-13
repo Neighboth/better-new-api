@@ -21,7 +21,7 @@ func relayWindows(c *gin.Context, info *relaycommon.RelayInfo) []setting.ModelWi
 	if common.GetContextKeyBool(c, constant.ContextKeyFreeInternalRequest) {
 		return nil
 	}
-	return setting.ModelWindowsFor(info.UserGroup, parseModelTagRouting(info.OriginModelName).base)
+	return setting.ModelWindowsFor(info.UserGroup, service.ParseModelTags(info.OriginModelName).Base)
 }
 
 func reserveRelayWindows(c *gin.Context, info *relaycommon.RelayInfo, rules []setting.ModelWindowRule, input, output int) (*model.ModelWindowHold, *types.NewAPIError) {

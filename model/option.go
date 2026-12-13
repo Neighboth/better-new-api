@@ -347,10 +347,11 @@ func loadOptionsFromDatabase() {
 	options, err := AllOption()
 	if err == nil {
 		publishDiscordOptions(options)
+		publishModelAccess(options)
 	}
 	discordOptionsMu.Unlock()
 	for _, option := range options {
-		if IsDiscordOption(option.Key) {
+		if IsDiscordOption(option.Key) || IsModelAccessOption(option.Key) {
 			continue
 		}
 		err := updateOptionMap(option.Key, option.Value)
@@ -371,6 +372,9 @@ func SyncOptions(frequency int, afterSync func()) {
 
 func validateOptionValue(key string, value string) error {
 	switch key {
+	case "playground_setting.studio_discord_gate_regex":
+		_, err := operation_setting.CompileModelAccessRegex(value)
+		return err
 	case "ModelWindowRules":
 		_, err := setting.ParseModelWindows(value)
 		return err
@@ -434,7 +438,7 @@ func validateOptionValue(key string, value string) error {
 }
 
 func UpdateOption(key string, value string) error {
-	if IsDiscordOption(key) {
+	if IsDiscordOption(key) || IsModelAccessOption(key) {
 		return UpdateOptionsBulk(map[string]string{key: value})
 	}
 	if err := validateOptionValue(key, value); err != nil {
@@ -469,14 +473,18 @@ func UpdateOptionsBulk(values map[string]string) error {
 		return nil
 	}
 	withDiscord := false
+	var accessRows []*Option
 	for key, value := range values {
 		withDiscord = withDiscord || IsDiscordOption(key)
+		if IsModelAccessOption(key) {
+			accessRows = append(accessRows, &Option{Key: key, Value: value})
+		}
 		if err := validateOptionValue(key, value); err != nil {
 			return err
 		}
 	}
 	var discordRows []*Option
-	if withDiscord {
+	if withDiscord || len(accessRows) > 0 {
 		discordOptionsMu.Lock()
 		defer discordOptionsMu.Unlock()
 	}
@@ -509,8 +517,11 @@ func UpdateOptionsBulk(values map[string]string) error {
 	if withDiscord {
 		publishDiscordOptions(discordRows)
 	}
+	if len(accessRows) > 0 {
+		publishModelAccess(accessRows)
+	}
 	for k, v := range values {
-		if IsDiscordOption(k) {
+		if IsDiscordOption(k) || IsModelAccessOption(k) {
 			continue
 		}
 		if err := updateOptionMap(k, v); err != nil {

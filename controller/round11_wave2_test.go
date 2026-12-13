@@ -14,6 +14,7 @@ import (
 	"github.com/QuantumNous/new-api/relay/channel/task/aepi"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/service/discordbot"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/gin-gonic/gin"
@@ -120,7 +121,6 @@ func TestStudioDiscordGateValidationRejectsFakeGuildAndInvite(t *testing.T) {
 	prevBotTok := common.OptionMap["discord_bot.token"]
 	prevPG := *operation_setting.GetPlaygroundSetting()
 	prevOAuth := *system_setting.GetDiscordSettings()
-	prevBaseURL := discordAPIBaseURL
 	t.Cleanup(func() {
 		common.OptionMapRWMutex.Lock()
 		common.OptionMap["discord_bot.enabled"] = prevBotEn
@@ -128,7 +128,6 @@ func TestStudioDiscordGateValidationRejectsFakeGuildAndInvite(t *testing.T) {
 		common.OptionMapRWMutex.Unlock()
 		*operation_setting.GetPlaygroundSetting() = prevPG
 		*system_setting.GetDiscordSettings() = prevOAuth
-		discordAPIBaseURL = prevBaseURL
 	})
 
 	mockDiscord := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -147,7 +146,7 @@ func TestStudioDiscordGateValidationRejectsFakeGuildAndInvite(t *testing.T) {
 		}
 	}))
 	defer mockDiscord.Close()
-	discordAPIBaseURL = mockDiscord.URL
+	useDiscordFixture(t, mockDiscord.URL)
 
 	common.OptionMapRWMutex.Lock()
 	common.OptionMap["discord_bot.enabled"] = "true"
@@ -159,23 +158,24 @@ func TestStudioDiscordGateValidationRejectsFakeGuildAndInvite(t *testing.T) {
 	*system_setting.GetDiscordSettings() = oauthCfg
 
 	ctx := context.Background()
+	gate := discordbot.CurrentModelGate()
 	// Random non-numeric guild ID rejected
-	assert.Error(t, ValidateStudioDiscordGateSettings(ctx, "veo-3", "https://discord.gg/validcode", "random-id"))
+	assert.Error(t, gate.Validate(ctx, "veo-3", "", "https://discord.gg/validcode", "random-id"))
 	// Non-existent numeric guild ID rejected by Discord API 404
-	assert.Error(t, ValidateStudioDiscordGateSettings(ctx, "veo-3", "https://discord.gg/validcode", "111111111111111111"))
+	assert.Error(t, gate.Validate(ctx, "veo-3", "", "https://discord.gg/validcode", "111111111111111111"))
 	// Random non-Discord invite link rejected
-	assert.Error(t, ValidateStudioDiscordGateSettings(ctx, "veo-3", "https://example.com/fake", "123456789012345678"))
+	assert.Error(t, gate.Validate(ctx, "veo-3", "", "https://example.com/fake", "123456789012345678"))
 	// Invite belonging to a different guild rejected
-	assert.Error(t, ValidateStudioDiscordGateSettings(ctx, "veo-3", "https://discord.gg/wrongguild", "123456789012345678"))
+	assert.Error(t, gate.Validate(ctx, "veo-3", "", "https://discord.gg/wrongguild", "123456789012345678"))
 	// Real guild + matching real invite succeeds!
-	assert.NoError(t, ValidateStudioDiscordGateSettings(ctx, "veo-3", "https://discord.gg/validcode", "123456789012345678"))
+	assert.NoError(t, gate.Validate(ctx, "veo-3", "", "https://discord.gg/validcode", "123456789012345678"))
 
 	// PlaygroundSetting struct fields activate the gate directly
 	pg := operation_setting.GetPlaygroundSetting()
 	pg.StudioDiscordGateModels = "veo-3, sora-2"
 	pg.StudioDiscordGateInviteURL = "https://discord.gg/validcode"
 	pg.StudioDiscordGateGuildID = "123456789012345678"
-	cfg := GetStudioDiscordGateConfig()
+	cfg := discordbot.CurrentModelGate()
 	assert.True(t, cfg.Active)
 	assert.True(t, cfg.IsModelGated("veo-3"))
 }

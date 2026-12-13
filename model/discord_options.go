@@ -17,6 +17,23 @@ func IsDiscordOption(key string) bool {
 	return strings.HasPrefix(key, "discord_bot.") || strings.HasPrefix(key, "discord.")
 }
 
+func IsModelAccessOption(key string) bool {
+	return strings.HasPrefix(key, "playground_setting.studio_discord_gate_")
+}
+
+// A switch from IDs to a regex (or to another guild) must be visible as one
+// change. Do not publish the cleared old selector before its replacement.
+func publishModelAccess(rows []*Option) {
+	common.OptionMapRWMutex.Lock()
+	defer common.OptionMapRWMutex.Unlock()
+	for _, row := range rows {
+		if IsModelAccessOption(row.Key) {
+			common.OptionMap[row.Key] = row.Value
+			handleConfigUpdate(row.Key, row.Value)
+		}
+	}
+}
+
 func DiscordBotToken(options map[string]string) string {
 	token, ok := options["discord_bot.token"]
 	if !ok {

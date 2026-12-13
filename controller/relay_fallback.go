@@ -12,6 +12,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	taskdto "github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/logger"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
@@ -506,6 +507,9 @@ func advanceFallbackModel(c *gin.Context, relayInfo *relaycommon.RelayInfo, retr
 				return false
 			}
 			fb.extraAttempts++
+		}
+		if !middleware.ModelAccessAllowed(c, cand, false) {
+			continue
 		}
 		if err := switchRelayModel(c, relayInfo, cand); err != nil {
 			logger.LogError(c, err.Error())

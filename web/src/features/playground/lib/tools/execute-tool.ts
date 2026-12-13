@@ -35,7 +35,10 @@ import type {
 } from '../../types'
 import { toGeneratedImageAttachments } from '../message/image-message-utils'
 import { isImageCapableModel, pickImageModel } from '../model-capabilities'
-import { parseRequestErrorDetails } from '../streaming/request-error-utils'
+import {
+  parseRequestErrorDetails,
+  stopsModelRetry,
+} from '../streaming/request-error-utils'
 import {
   getNumberArg,
   getStringArg,
@@ -135,7 +138,8 @@ async function executeGenerateImage(
         attachments,
       }
     } catch (error) {
-      if (ctx.signal?.aborted) {
+      const { status, errorCode } = parseRequestErrorDetails(error)
+      if (ctx.signal?.aborted || stopsModelRetry(status, errorCode)) {
         throw error
       }
       lastError = error
@@ -271,9 +275,8 @@ async function executeWebSearch(
     }
   }
 
-  const lines = results.map(
-    (hit, index) =>
-      `[${index + 1}] ${hit.title}\n${hit.url}\n${hit.content || ''}`.trim()
+  const lines = results.map((hit, index) =>
+    `[${index + 1}] ${hit.title}\n${hit.url}\n${hit.content || ''}`.trim()
   )
 
   return {

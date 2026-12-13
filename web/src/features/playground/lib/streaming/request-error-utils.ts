@@ -21,10 +21,13 @@ import { ERROR_MESSAGES } from '../../constants'
 type RequestErrorLike = {
   message?: string
   response?: {
+    status?: number
     data?: {
       error?: {
         code?: string
+        message?: string
       }
+      discord_gate?: { gated_models?: string[] }
       message?: string
     }
   }
@@ -33,15 +36,33 @@ type RequestErrorLike = {
 export type RequestErrorDetails = {
   errorCode?: string
   errorMessage: string
+  status?: number
+  restrictedModel?: string
+}
+
+export function stopsModelRetry(status?: number, code?: string): boolean {
+  return (
+    status === 403 ||
+    status === 429 ||
+    status === 503 ||
+    code === 'STUDIO_DISCORD_GATE_REQUIRED' ||
+    code === 'DISCORD_GATE_UNAVAILABLE' ||
+    code === 'model_window_exceeded'
+  )
 }
 
 export function parseRequestErrorDetails(error: unknown): RequestErrorDetails {
   const requestError = error as RequestErrorLike
+  const data = requestError?.response?.data
+  const target = data?.discord_gate?.gated_models?.[0]
 
   return {
-    errorCode: requestError?.response?.data?.error?.code || undefined,
+    status: requestError?.response?.status,
+    restrictedModel: typeof target === 'string' ? target : undefined,
+    errorCode: data?.error?.code || undefined,
     errorMessage:
-      requestError?.response?.data?.message ||
+      data?.error?.message ||
+      data?.message ||
       requestError?.message ||
       ERROR_MESSAGES.API_REQUEST_ERROR,
   }

@@ -14,6 +14,11 @@ it.each(Object.entries({ en, fr, ja, ru, tr, vi, zh, 'zh-TW': zhTW }))(
   (language, resource) => {
     const translations: Record<string, unknown> = resource.translation
     for (const key of [
+      'Model Access',
+      'Discord Server Required',
+      'Enable Discord Bot and Discord Login to verify membership. Restricted models stay blocked until verification is available.',
+      'Require Discord membership for selected models or IDs matching the regex (RE2) in the API, Playground and Studio. Clear both fields to remove the requirement.',
+      'Discord membership verification is unavailable. Please try again later.',
       'Prompt character limit',
       'Aspect ratio',
       'Aspect ratios',

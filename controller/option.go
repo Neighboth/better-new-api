@@ -304,7 +304,7 @@ func UpdateOption(c *gin.Context) {
 		return
 	}
 
-	if c.GetBool("use_access_token") && (patRestrictedSecurityOptionKeys[option.Key] || model.IsDiscordOption(option.Key)) {
+	if c.GetBool("use_access_token") && (patRestrictedSecurityOptionKeys[option.Key] || model.IsDiscordOption(option.Key) || model.IsModelAccessOption(option.Key)) {
 		c.JSON(http.StatusForbidden, gin.H{
 			"success": false,
 			"message": "Personal access tokens cannot modify security or authentication settings. Please sign in through the dashboard.",
@@ -574,21 +574,10 @@ func UpdateOption(c *gin.Context) {
 	case "CustomAds":
 		CleanupUnusedAdImages(option.Value.(string))
 	case "playground_setting.studio_discord_gate_models",
+		"playground_setting.studio_discord_gate_regex",
 		"playground_setting.studio_discord_gate_invite_url",
 		"playground_setting.studio_discord_gate_guild_id":
-		cur := GetStudioDiscordGateConfig()
-		nextModels := strings.Join(cur.GatedModels, ",")
-		nextInvite := cur.InviteURL
-		nextGuild := cur.GuildID
-		switch option.Key {
-		case "playground_setting.studio_discord_gate_models":
-			nextModels = option.Value.(string)
-		case "playground_setting.studio_discord_gate_invite_url":
-			nextInvite = option.Value.(string)
-		case "playground_setting.studio_discord_gate_guild_id":
-			nextGuild = option.Value.(string)
-		}
-		if vErr := ValidateStudioDiscordGateSettings(c.Request.Context(), nextModels, nextInvite, nextGuild); vErr != nil {
+		if vErr := validateModelAccessChanges(c.Request.Context(), map[string]string{option.Key: option.Value.(string)}); vErr != nil {
 			c.JSON(http.StatusOK, gin.H{
 				"success": false,
 				"message": vErr.Error(),
@@ -681,7 +670,7 @@ func UpdateOptionsBulk(c *gin.Context) {
 
 	values := make(map[string]string, len(request.Options))
 	for key, raw := range request.Options {
-		if c.GetBool("use_access_token") && (patRestrictedSecurityOptionKeys[key] || model.IsDiscordOption(key)) {
+		if c.GetBool("use_access_token") && (patRestrictedSecurityOptionKeys[key] || model.IsDiscordOption(key) || model.IsModelAccessOption(key)) {
 			c.JSON(http.StatusForbidden, gin.H{"success": false, "message": "Personal access tokens cannot modify security or authentication settings. Please sign in through the dashboard."})
 			return
 		}
@@ -694,30 +683,9 @@ func UpdateOptionsBulk(c *gin.Context) {
 		}
 		values[key] = optionValueToString(raw)
 	}
-	_, hasGateModels := values["playground_setting.studio_discord_gate_models"]
-	_, hasGateInvite := values["playground_setting.studio_discord_gate_invite_url"]
-	_, hasGateGuild := values["playground_setting.studio_discord_gate_guild_id"]
-	if hasGateModels || hasGateInvite || hasGateGuild {
-		cur := GetStudioDiscordGateConfig()
-		nextModels := strings.Join(cur.GatedModels, ",")
-		nextInvite := cur.InviteURL
-		nextGuild := cur.GuildID
-		if hasGateModels {
-			nextModels = values["playground_setting.studio_discord_gate_models"]
-		}
-		if hasGateInvite {
-			nextInvite = values["playground_setting.studio_discord_gate_invite_url"]
-		}
-		if hasGateGuild {
-			nextGuild = values["playground_setting.studio_discord_gate_guild_id"]
-		}
-		if vErr := ValidateStudioDiscordGateSettings(c.Request.Context(), nextModels, nextInvite, nextGuild); vErr != nil {
-			c.JSON(http.StatusOK, gin.H{
-				"success": false,
-				"message": vErr.Error(),
-			})
-			return
-		}
+	if vErr := validateModelAccessChanges(c.Request.Context(), values); vErr != nil {
+		c.JSON(http.StatusOK, gin.H{"success": false, "message": vErr.Error()})
+		return
 	}
 	if vErr := validatePlaygroundSandboxLimits(values); vErr != nil {
 		c.JSON(http.StatusOK, gin.H{

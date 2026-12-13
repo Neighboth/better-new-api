@@ -861,6 +861,7 @@ export type OperationsSettings = {
   'playground_setting.playground_default_model'?: string
   'playground_setting.playground_hidden_models'?: string
   'playground_setting.studio_discord_gate_models'?: string
+  'playground_setting.studio_discord_gate_regex'?: string
   'playground_setting.studio_discord_gate_invite_url'?: string
   'playground_setting.studio_discord_gate_guild_id'?: string
   'playground_setting.prompt_optimizer_enabled'?: boolean

@@ -16,6 +16,7 @@ import (
 	"github.com/QuantumNous/new-api/pkg/finetunescript"
 	"github.com/QuantumNous/new-api/pkg/notebookscript"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/service/discordbot"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
@@ -233,7 +234,6 @@ func TestStudioDiscordGateConfigAndEnforcement(t *testing.T) {
 	common.OptionMapRWMutex.Unlock()
 
 	prevOAuth := *system_setting.GetDiscordSettings()
-	prevBaseURL := discordAPIBaseURL
 	t.Cleanup(func() {
 		common.OptionMapRWMutex.Lock()
 		common.OptionMap["discord_bot.enabled"] = prevBotEn
@@ -243,7 +243,6 @@ func TestStudioDiscordGateConfigAndEnforcement(t *testing.T) {
 		common.OptionMap["playground_setting.studio_discord_gate_guild_id"] = prevGuild
 		common.OptionMapRWMutex.Unlock()
 		*system_setting.GetDiscordSettings() = prevOAuth
-		discordAPIBaseURL = prevBaseURL
 	})
 
 	memberPresent := false
@@ -264,7 +263,7 @@ func TestStudioDiscordGateConfigAndEnforcement(t *testing.T) {
 		w.WriteHeader(http.StatusNotFound)
 	}))
 	defer mockDiscord.Close()
-	discordAPIBaseURL = mockDiscord.URL
+	useDiscordFixture(t, mockDiscord.URL)
 
 	// Prerequisite check: bot enabled but OAuth disabled => gate MUST be inactive
 	common.OptionMapRWMutex.Lock()
@@ -279,12 +278,12 @@ func TestStudioDiscordGateConfigAndEnforcement(t *testing.T) {
 	oauthCfg.Enabled = false
 	oauthCfg.ClientId = "client-123"
 	*system_setting.GetDiscordSettings() = oauthCfg
-	assert.False(t, GetStudioDiscordGateConfig().Active)
+	assert.False(t, discordbot.CurrentModelGate().Active)
 
 	// Enable Discord OAuth too => gate becomes active
 	oauthCfg.Enabled = true
 	*system_setting.GetDiscordSettings() = oauthCfg
-	cfg := GetStudioDiscordGateConfig()
+	cfg := discordbot.CurrentModelGate()
 	assert.True(t, cfg.Active)
 	assert.True(t, cfg.IsModelGated("veo-3"))
 	assert.True(t, cfg.IsModelGated("SORA-2"))

@@ -18,6 +18,10 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { ERROR_MESSAGES } from '../../constants'
 import type { ChatCompletionChunk, ToolCallDelta } from '../../types'
+import {
+  parseRequestErrorDetails,
+  type RequestErrorDetails,
+} from './request-error-utils'
 
 const STREAM_DONE_MESSAGE = '[DONE]'
 const STREAM_CLOSED_READY_STATE = 2
@@ -29,17 +33,7 @@ export type StreamMessageUpdate = {
   chunk: string
 }
 
-type StreamErrorPayload = {
-  error?: {
-    code?: string
-    message?: string
-  }
-}
-
-export type StreamErrorDetails = {
-  errorCode?: string
-  errorMessage: string
-}
+export type StreamErrorDetails = RequestErrorDetails
 
 export function parseStreamErrorDetails(data?: string): StreamErrorDetails {
   const fallbackMessage = data || ERROR_MESSAGES.API_REQUEST_ERROR
@@ -49,16 +43,16 @@ export function parseStreamErrorDetails(data?: string): StreamErrorDetails {
   }
 
   try {
-    const parsed = JSON.parse(data) as StreamErrorPayload
+    const parsed = JSON.parse(data)
 
     if (!parsed?.error) {
       return { errorMessage: fallbackMessage }
     }
 
-    return {
-      errorCode: parsed.error.code || undefined,
-      errorMessage: parsed.error.message || fallbackMessage,
-    }
+    return parseRequestErrorDetails({
+      response: { data: parsed },
+      message: fallbackMessage,
+    })
   } catch {
     return { errorMessage: fallbackMessage }
   }

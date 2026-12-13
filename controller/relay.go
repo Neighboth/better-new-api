@@ -220,6 +220,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		return
 	}
 
+	if !middleware.ModelAccessAllowed(c, relayInfo.OriginModelName, true) {
+		return
+	}
 	// Resumable streaming: detach the generation from the client connection so
 	// a dropped connection does not cancel the upstream, and buffer the SSE
 	// frames for a reconnect. Only active when the client opted in.
@@ -242,8 +245,8 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	}
 
 	tagRouting := applyModelTagRouting(c, relayInfo)
-	if tagRouting.online {
-		if searchErr := applyOnlineSearch(c, relayInfo, tagRouting.base); searchErr != nil {
+	if tagRouting.Online {
+		if searchErr := applyOnlineSearch(c, relayInfo, tagRouting.Base); searchErr != nil {
 			logger.LogWarn(c, fmt.Sprintf("online search skipped: %s", searchErr.Error()))
 		}
 	}
@@ -1044,6 +1047,9 @@ func RelayTask(c *gin.Context) {
 
 	if taskErr := relay.ResolveOriginTask(c, relayInfo); taskErr != nil {
 		respondTaskError(c, taskErr)
+		return
+	}
+	if !middleware.ModelAccessAllowed(c, relayInfo.OriginModelName, true) {
 		return
 	}
 	hold, limitErr := reserveRelayWindows(c, relayInfo, relayWindows(c, relayInfo), 0, 0)

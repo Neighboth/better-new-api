@@ -11,8 +11,10 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/service/discordbot"
 	"github.com/gin-gonic/gin"
 )
 
@@ -223,6 +225,16 @@ func CreateBatch(c *gin.Context) {
 		return
 	}
 
+	gate := discordbot.CurrentModelGate()
+	for _, line := range lines {
+		if gate.IsModelGated(line.Model) {
+			// All matches require the same guild; verify once for the job.
+			if !middleware.ModelAccessAllowed(c, line.Model, true) {
+				return
+			}
+			break
+		}
+	}
 	userQuota, qErr := model.GetUserQuota(userId, false)
 	if qErr == nil && userQuota <= 0 {
 		batchAPIError(c, http.StatusForbidden, "insufficient_quota", "insufficient user balance to create batch job")

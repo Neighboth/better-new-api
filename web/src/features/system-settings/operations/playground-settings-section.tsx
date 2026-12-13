@@ -135,6 +135,7 @@ export type PlaygroundSettingsDefaults = {
   promptOptimizerModel?: string
   promptOptimizerSystemPrompt?: string
   studioDiscordGateModels?: string
+  studioDiscordGateRegex?: string
   studioDiscordGateInviteUrl?: string
   studioDiscordGateGuildId?: string
   codeExecutionEnabled?: boolean
@@ -1380,7 +1381,7 @@ export function PlaygroundSettingsSection({
   let discordGatePrerequisiteMessage = ''
   if (!discordBotReady && !discordOAuthReady) {
     discordGatePrerequisiteMessage = t(
-      'Enable both Discord Bot (with a valid Bot Token) and Discord OAuth Login in System Settings before configuring conditional Studio models.'
+      'Enable Discord Bot and Discord Login to verify membership. Restricted models stay blocked until verification is available.'
     )
   } else if (!discordBotReady) {
     discordGatePrerequisiteMessage = t(
@@ -1406,6 +1407,9 @@ export function PlaygroundSettingsSection({
   )
   const [studioDiscordGateModels, setStudioDiscordGateModels] =
     useState<string>(defaultValues.studioDiscordGateModels ?? '')
+  const [gateRegex, setGateRegex] = useState(
+    defaultValues.studioDiscordGateRegex ?? ''
+  )
   const [studioDiscordGateInviteUrl, setStudioDiscordGateInviteUrl] =
     useState<string>(defaultValues.studioDiscordGateInviteUrl ?? '')
   const [studioDiscordGateGuildId, setStudioDiscordGateGuildId] =
@@ -1532,7 +1536,9 @@ export function PlaygroundSettingsSection({
   const [jsonDraft, setJsonDraft] = useState('')
   const [jsonError, setJsonError] = useState('')
 
-  const hasConditionalModels = studioDiscordGateModels.trim().length > 0
+  const hasConditionalModels = Boolean(
+    studioDiscordGateModels.trim() || gateRegex.trim()
+  )
 
   const currentSettingsObject = () => ({
     image_enabled: imageEnabled,
@@ -1546,6 +1552,7 @@ export function PlaygroundSettingsSection({
     studio_enabled: studioEnabled,
     studio_default_model: studioDefaultModel,
     studio_discord_gate_models: studioDiscordGateModels.trim(),
+    studio_discord_gate_regex: gateRegex.trim(),
     studio_discord_gate_invite_url: studioDiscordGateInviteUrl.trim(),
     studio_discord_gate_guild_id: studioDiscordGateGuildId.trim(),
     playground_default_model: playgroundDefaultModel,
@@ -1697,6 +1704,7 @@ export function PlaygroundSettingsSection({
         'playground_setting.studio_default_model': studioDefaultModel,
         'playground_setting.studio_discord_gate_models':
           studioDiscordGateModels.trim(),
+        'playground_setting.studio_discord_gate_regex': gateRegex.trim(),
         'playground_setting.studio_discord_gate_invite_url':
           studioDiscordGateInviteUrl.trim(),
         'playground_setting.studio_discord_gate_guild_id':
@@ -1879,6 +1887,9 @@ export function PlaygroundSettingsSection({
                   </TabsTrigger>
                   <TabsTrigger value='studio' className='gap-1.5 px-3'>
                     {t('Studio & Assistant')}
+                  </TabsTrigger>
+                  <TabsTrigger value='access' className='gap-1.5 px-3'>
+                    {t('Model Access')}
                   </TabsTrigger>
                   <TabsTrigger value='image' className='gap-1.5 px-3'>
                     {t('Image Models')}
@@ -2168,102 +2179,131 @@ export function PlaygroundSettingsSection({
                     </SettingsDescription>
                   </div>
                 </div>
-
-                {/* Conditional Studio Models (Discord Server Gate) */}
-                {studioEnabled && (
-                  <div className='bg-card space-y-4 rounded-xl border p-5 shadow-2xs'>
-                    <div className='flex items-start gap-3 border-b pb-3'>
-                      <IconBadge tone='warning' size='sm'>
-                        <ShieldCheck />
-                      </IconBadge>
-                      <div className='min-w-0 flex-1'>
-                        <h3 className='text-sm font-semibold'>
-                          {t('Conditional Studio Models (Discord Server Gate)')}
-                        </h3>
-                        <SettingsDescription className='mt-0.5'>
-                          {t(
-                            'Require users to link their Discord account and join your Discord server before using specific Studio models. Enter comma-separated model IDs of any type (video or image).'
-                          )}
-                        </SettingsDescription>
-                      </div>
-                    </div>
-
-                    {!discordGatePrereqsMet && (
-                      <div className='flex items-start gap-2.5 rounded-lg bg-amber-500/10 px-3.5 py-3 text-sm text-amber-800 dark:text-amber-300'>
-                        <AlertTriangle className='mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400' />
-                        <div className='space-y-1'>
-                          <div className='font-medium'>
-                            {t('Discord Bot and Discord Login Required')}
-                          </div>
-                          <p className='text-xs leading-relaxed opacity-90'>
-                            {discordGatePrerequisiteMessage}
-                          </p>
-                        </div>
-                      </div>
-                    )}
-
-                    <div className='space-y-1.5'>
-                      <Label className='text-sm font-medium'>
-                        {t('Conditional Model IDs (Comma-Separated)')}
-                      </Label>
-                      <Input
-                        disabled={!discordGatePrereqsMet}
-                        list='playground-all-studio-models'
-                        placeholder='veo-3, sora-2, flux-pro'
-                        value={studioDiscordGateModels}
-                        onChange={(e) =>
-                          setStudioDiscordGateModels(e.target.value)
-                        }
-                      />
-                      <SettingsDescription>
+              </TabsContent>
+              <TabsContent value='access' className='space-y-4'>
+                <div className='bg-card space-y-4 rounded-xl border p-5 shadow-2xs'>
+                  <div className='flex items-start gap-3 border-b pb-3'>
+                    <IconBadge tone='warning' size='sm'>
+                      <ShieldCheck />
+                    </IconBadge>
+                    <div className='min-w-0 flex-1'>
+                      <h3 className='text-sm font-semibold'>
+                        {t('Discord Server Required')}
+                      </h3>
+                      <SettingsDescription className='mt-0.5'>
                         {t(
-                          'Leave empty to remove the Discord server requirement for all Studio models.'
+                          'Require Discord membership for selected models or IDs matching the regex (RE2) in the API, Playground and Studio. Clear both fields to remove the requirement.'
                         )}
                       </SettingsDescription>
                     </div>
-
-                    {hasConditionalModels && (
-                      <SettingsFormGrid>
-                        <div className='space-y-1.5'>
-                          <Label className='text-sm font-medium'>
-                            {t('Discord Invite URL')}
-                          </Label>
-                          <Input
-                            disabled={!discordGatePrereqsMet}
-                            placeholder='https://discord.gg/your-invite'
-                            value={studioDiscordGateInviteUrl}
-                            onChange={(e) =>
-                              setStudioDiscordGateInviteUrl(e.target.value)
-                            }
-                          />
-                          <SettingsDescription>
-                            {t(
-                              'Permanent Discord invite link shown in the popup when users select a conditional model.'
-                            )}
-                          </SettingsDescription>
-                        </div>
-                        <div className='space-y-1.5'>
-                          <Label className='text-sm font-medium'>
-                            {t('Discord Server (Guild) ID')}
-                          </Label>
-                          <Input
-                            disabled={!discordGatePrereqsMet}
-                            placeholder='123456789012345678'
-                            value={studioDiscordGateGuildId}
-                            onChange={(e) =>
-                              setStudioDiscordGateGuildId(e.target.value)
-                            }
-                          />
-                          <SettingsDescription>
-                            {t(
-                              'The Discord Server ID checked every second by the Discord Bot to verify user membership.'
-                            )}
-                          </SettingsDescription>
-                        </div>
-                      </SettingsFormGrid>
-                    )}
                   </div>
-                )}
+
+                  {!discordGatePrereqsMet && (
+                    <div className='flex items-start gap-2.5 rounded-lg bg-amber-500/10 px-3.5 py-3 text-sm text-amber-800 dark:text-amber-300'>
+                      <AlertTriangle className='mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400' />
+                      <div className='space-y-1'>
+                        <div className='font-medium'>
+                          {t('Discord Bot and Discord Login Required')}
+                        </div>
+                        <p className='text-xs leading-relaxed opacity-90'>
+                          {discordGatePrerequisiteMessage}
+                        </p>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className='space-y-1.5'>
+                    <Label className='text-sm font-medium'>{t('Models')}</Label>
+                    <MultiSelect
+                      aria-label={t('Models')}
+                      emptyText={modelEmptyText}
+                      options={modelOptions}
+                      disabled={!discordGatePrereqsMet}
+                      placeholder={t('Search models...')}
+                      selected={studioDiscordGateModels
+                        .split(',')
+                        .map((id) => id.trim())
+                        .filter(Boolean)}
+                      onChange={(ids) =>
+                        setStudioDiscordGateModels(ids.join(', '))
+                      }
+                    />
+                  </div>
+
+                  <div className='space-y-1.5'>
+                    <Label htmlFor='gate-regex'>{t('Regex')}</Label>
+                    <Input
+                      id='gate-regex'
+                      value={gateRegex}
+                      maxLength={512}
+                      disabled={!discordGatePrereqsMet}
+                      placeholder='^premium-'
+                      onChange={(event) => setGateRegex(event.target.value)}
+                    />
+                  </div>
+                  {hasConditionalModels && (
+                    <Button
+                      type='button'
+                      variant='outline'
+                      size='sm'
+                      onClick={() => {
+                        setStudioDiscordGateModels('')
+                        setGateRegex('')
+                      }}
+                    >
+                      {t('Clear')}
+                    </Button>
+                  )}
+
+                  {hasConditionalModels && (
+                    <SettingsFormGrid>
+                      <div className='space-y-1.5'>
+                        <Label
+                          className='text-sm font-medium'
+                          htmlFor='gate-invite'
+                        >
+                          {t('Discord Invite URL')}
+                        </Label>
+                        <Input
+                          id='gate-invite'
+                          disabled={!discordGatePrereqsMet}
+                          placeholder='https://discord.gg/your-invite'
+                          value={studioDiscordGateInviteUrl}
+                          onChange={(e) =>
+                            setStudioDiscordGateInviteUrl(e.target.value)
+                          }
+                        />
+                        <SettingsDescription>
+                          {t(
+                            'Permanent Discord invite link shown in the popup when users select a conditional model.'
+                          )}
+                        </SettingsDescription>
+                      </div>
+                      <div className='space-y-1.5'>
+                        <Label
+                          className='text-sm font-medium'
+                          htmlFor='gate-guild'
+                        >
+                          {t('Discord Server (Guild) ID')}
+                        </Label>
+                        <Input
+                          id='gate-guild'
+                          disabled={!discordGatePrereqsMet}
+                          placeholder='123456789012345678'
+                          value={studioDiscordGateGuildId}
+                          onChange={(e) =>
+                            setStudioDiscordGateGuildId(e.target.value)
+                          }
+                        />
+                        <SettingsDescription>
+                          {t(
+                            'The Discord Server ID checked every second by the Discord Bot to verify user membership.'
+                          )}
+                        </SettingsDescription>
+                      </div>
+                    </SettingsFormGrid>
+                  )}
+                </div>
               </TabsContent>
 
               {/* Tab 3: Image Generation Models */}

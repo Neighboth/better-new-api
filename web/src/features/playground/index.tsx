@@ -28,18 +28,18 @@ import { getPlaygroundRuntimeConfig } from './api'
 import { PlaygroundArtifactsPane } from './components/artifacts/playground-artifacts-pane'
 import { PlaygroundChat } from './components/chat/playground-chat'
 import { PlaygroundInput } from './components/input/playground-input'
-import type { ArtifactToolActions } from './lib'
-import {
-  EMPTY_PLAYGROUND_RUNTIME_CONFIG,
-  type AlwaysOnToolId,
-  type PlaygroundToolsEnabled,
-} from './types'
 import {
   useChatHandler,
   usePlaygroundConversation,
   usePlaygroundOptions,
   usePlaygroundState,
 } from './hooks'
+import type { ArtifactToolActions } from './lib'
+import {
+  EMPTY_PLAYGROUND_RUNTIME_CONFIG,
+  type AlwaysOnToolId,
+  type PlaygroundToolsEnabled,
+} from './types'
 
 export function Playground() {
   const { t } = useTranslation()
@@ -92,8 +92,7 @@ export function Playground() {
       web_search:
         toolsAvailable.web_search && Boolean(userToolsEnabled.web_search),
       fetch_webpage:
-        toolsAvailable.fetch_webpage &&
-        Boolean(userToolsEnabled.fetch_webpage),
+        toolsAvailable.fetch_webpage && Boolean(userToolsEnabled.fetch_webpage),
       execute_code:
         toolsAvailable.execute_code && Boolean(userToolsEnabled.execute_code),
       artifacts:
@@ -158,18 +157,19 @@ export function Playground() {
     [setArtifactsOpen, updateArtifacts]
   )
 
-  const { sendChat, stopGeneration, isGenerating } = useChatHandler({
-    config,
-    chatUUID,
-    parameterEnabled,
-    toolsEnabled,
-    models,
-    thinkingEnabled: thinking.enabled,
-    thinkingLevel: thinking.level,
-    runtime,
-    artifactActions,
-    onMessageUpdate: updateMessages,
-  })
+  const { sendChat, stopGeneration, isGenerating, accessDialog } =
+    useChatHandler({
+      config,
+      chatUUID,
+      parameterEnabled,
+      toolsEnabled,
+      models,
+      thinkingEnabled: thinking.enabled,
+      thinkingLevel: thinking.level,
+      runtime,
+      artifactActions,
+      onMessageUpdate: updateMessages,
+    })
 
   const {
     editingMessageKey,
@@ -229,6 +229,7 @@ export function Playground() {
 
   return (
     <div className='relative flex size-full min-h-0 flex-col overflow-hidden'>
+      {accessDialog}
       {/* Floating slim Artifacts toggle only when an artifact exists */}
       {artifactFileCount > 0 && (
         <div className='border-border/50 bg-background/80 flex h-9 shrink-0 items-center justify-end gap-2 border-b px-3 backdrop-blur-sm'>

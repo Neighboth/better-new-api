@@ -1,4 +1,4 @@
-package controller
+package service
 
 import (
 	"testing"
@@ -25,11 +25,11 @@ func TestParseModelTagRouting(t *testing.T) {
 		{"", "", false, false, false},
 	}
 	for _, tc := range cases {
-		r := parseModelTagRouting(tc.raw)
-		assert.Equal(t, tc.base, r.base, "raw=%q", tc.raw)
-		assert.Equal(t, tc.floor, r.floor, "raw=%q", tc.raw)
-		assert.Equal(t, tc.nitro, r.nitro, "raw=%q", tc.raw)
-		assert.Equal(t, tc.online, r.online, "raw=%q", tc.raw)
+		r := ParseModelTags(tc.raw)
+		assert.Equal(t, tc.base, r.Base, "raw=%q", tc.raw)
+		assert.Equal(t, tc.floor, r.Floor, "raw=%q", tc.raw)
+		assert.Equal(t, tc.nitro, r.Nitro, "raw=%q", tc.raw)
+		assert.Equal(t, tc.online, r.Online, "raw=%q", tc.raw)
 	}
-	require.Equal(t, "gpt-4o", parseModelTagRouting("gpt-4o:floor").base)
+	require.Equal(t, "gpt-4o", ParseModelTags("gpt-4o:floor").Base)
 }

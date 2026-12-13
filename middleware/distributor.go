@@ -51,12 +51,18 @@ func Distribute() func(c *gin.Context) {
 		// The virtual model "auto" is rewritten here, before a channel is
 		// selected: the rest of the relay works on the model the router chose.
 		if shouldSelectChannel {
+			if !ModelAccessAllowed(c, modelRequest.Model, true) {
+				return
+			}
 			isAutoRequest, autoErr := resolveAutoModelRequest(c, modelRequest)
 			if autoErr != nil {
 				autoModelAbort(c, autoErr)
 				return
 			}
 			if isAutoRequest {
+				if !ModelAccessAllowed(c, modelRequest.Model, true) {
+					return
+				}
 				c.Set(service.AutoModelRequestedContextKey, true)
 			}
 		}
@@ -131,6 +137,9 @@ func Distribute() func(c *gin.Context) {
 				// and inject its optional system prompt BEFORE relay token counting & billing
 				// so the user is accurately billed for the injected prompt tokens.
 				if aliasRec, ok := model.ResolveUserModelAliasFull(c.GetInt("id"), modelRequest.Model); ok && aliasRec != nil {
+					if !ModelAccessAllowed(c, aliasRec.TargetModel, true) {
+						return
+					}
 					modelRequest.Model = aliasRec.TargetModel
 					common.SetContextKey(c, constant.ContextKeyOriginalModel, aliasRec.TargetModel)
 					if rawBody, rErr := readReusableBody(c); rErr == nil && len(rawBody) > 0 {
