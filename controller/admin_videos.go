@@ -2,13 +2,16 @@ package controller
 
 import (
 	"bytes"
+	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"image"
 	_ "image/gif"
 	_ "image/jpeg"
 	_ "image/png"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
@@ -29,6 +32,7 @@ const (
 // UploadVideoWatermarkLogo saves an admin-uploaded raster logo under uploads/videos/watermark/
 // after decoding/verifying its image header so active web content cannot be stored.
 func UploadVideoWatermarkLogo(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxWatermarkLogoBytes+(64<<10))
 	fileHeader, err := c.FormFile("file")
 	if err != nil {
 		common.ApiErrorMsg(c, "No logo file uploaded")
@@ -40,7 +44,7 @@ func UploadVideoWatermarkLogo(c *gin.Context) {
 	}
 	f, err := fileHeader.Open()
 	if err != nil {
-		common.ApiError(c, err)
+		common.ApiErrorMsg(c, "Failed to read logo file")
 		return
 	}
 	defer f.Close()
@@ -71,19 +75,24 @@ func UploadVideoWatermarkLogo(c *gin.Context) {
 		}
 	}
 
-	if err := os.MkdirAll(service.VideoWatermarkDir, 0o755); err != nil {
-		common.ApiError(c, err)
+	if err := service.PreflightVideoWatermarkStorage(); err != nil {
+		watermarkStorageError(c, err)
 		return
 	}
 	fileName := fmt.Sprintf("logo_%d_%s%s", time.Now().Unix(), common.GetRandomString(6), ext)
 	dst := filepath.Join(service.VideoWatermarkDir, fileName)
 	if err := os.WriteFile(dst, raw, 0o644); err != nil {
-		common.ApiError(c, err)
+		watermarkStorageError(c, err)
 		return
 	}
 	common.ApiSuccess(c, gin.H{
 		"url": "/" + filepath.ToSlash(dst),
 	})
+}
+
+func watermarkStorageError(c *gin.Context, err error) {
+	common.SysError("watermark storage operation failed: " + err.Error())
+	c.JSON(http.StatusOK, gin.H{"success": false, "code": "watermark_storage_unavailable", "message": "Watermark storage is not writable. Ask an administrator to check the uploads volume permissions."})
 }
 
 func decodePNGDataURL(raw string) ([]byte, error) {
@@ -110,6 +119,7 @@ func decodePNGDataURL(raw string) ([]byte, error) {
 // SaveVideoWatermarkRender stores pre-rendered transparent PNG stamp(s) generated
 // by the browser Canvas Watermark Studio so FFmpeg burns in exact WYSIWYG output.
 func SaveVideoWatermarkRender(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 3*(maxWatermarkRenderBytes*4/3)+(64<<10))
 	var body struct {
 		CombinedPNG string `json:"combined_png"`
 		LogoPNG     string `json:"logo_png"`
@@ -119,49 +129,66 @@ func SaveVideoWatermarkRender(c *gin.Context) {
 		common.ApiErrorMsg(c, "Invalid request body")
 		return
 	}
-	if err := os.MkdirAll(service.VideoWatermarkDir, 0o755); err != nil {
-		common.ApiError(c, err)
+	layers := []struct {
+		kind, encoded string
+		data          []byte
+	}{
+		{kind: "logo", encoded: body.LogoPNG}, {kind: "text", encoded: body.TextPNG}, {kind: "combined", encoded: body.CombinedPNG},
+	}
+	// Validate every layer before creating even a draft file.
+	for i := range layers {
+		data, err := decodePNGDataURL(layers[i].encoded)
+		if err != nil {
+			common.ApiErrorMsg(c, "Invalid watermark PNG")
+			return
+		}
+		layers[i].data = data
+	}
+	if err := service.PreflightVideoWatermarkStorage(); err != nil {
+		watermarkStorageError(c, err)
 		return
 	}
-
-	writeOrRemove := func(name string, encoded string) error {
-		dst := filepath.Join(service.VideoWatermarkDir, name)
-		if strings.TrimSpace(encoded) == "" {
-			_ = os.Remove(dst)
-			return nil
-		}
-		data, err := decodePNGDataURL(encoded)
-		if err != nil {
-			return err
-		}
-		tmp := dst + ".tmp"
-		if err := os.WriteFile(tmp, data, 0o644); err != nil {
-			return err
-		}
-		if err := os.Rename(tmp, dst); err != nil {
-			_ = os.Remove(dst)
-			if err2 := os.Rename(tmp, dst); err2 != nil {
-				_ = os.Remove(tmp)
-				return err2
+	result := gin.H{"saved": true, "logo_file": "", "text_file": "", "combined_file": ""}
+	var created []string
+	completed := false
+	defer func() {
+		if !completed {
+			for _, path := range created {
+				_ = os.Remove(path)
 			}
 		}
-		return nil
+	}()
+	for _, layer := range layers {
+		if len(layer.data) == 0 {
+			continue
+		}
+		var id [16]byte
+		if _, err := rand.Read(id[:]); err != nil {
+			watermarkStorageError(c, err)
+			return
+		}
+		name := "stamp_" + layer.kind + "_" + hex.EncodeToString(id[:]) + ".png"
+		path := filepath.Join(service.VideoWatermarkDir, name)
+		file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
+		if err != nil {
+			watermarkStorageError(c, err)
+			return
+		}
+		created = append(created, path)
+		_, writeErr := file.Write(layer.data)
+		closeErr := file.Close()
+		if writeErr != nil {
+			watermarkStorageError(c, writeErr)
+			return
+		}
+		if closeErr != nil {
+			watermarkStorageError(c, closeErr)
+			return
+		}
+		result[layer.kind+"_file"] = name
 	}
-
-	if err := writeOrRemove(service.VideoWatermarkCombinedFile, body.CombinedPNG); err != nil {
-		common.ApiErrorMsg(c, "Invalid combined watermark PNG: "+err.Error())
-		return
-	}
-	if err := writeOrRemove(service.VideoWatermarkLogoFile, body.LogoPNG); err != nil {
-		common.ApiErrorMsg(c, "Invalid logo watermark PNG: "+err.Error())
-		return
-	}
-	if err := writeOrRemove(service.VideoWatermarkTextFile, body.TextPNG); err != nil {
-		common.ApiErrorMsg(c, "Invalid text watermark PNG: "+err.Error())
-		return
-	}
-
-	common.ApiSuccess(c, gin.H{"saved": true})
+	completed = true
+	common.ApiSuccess(c, result)
 }
 
 type adminVideoRow struct {

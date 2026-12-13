@@ -1,6 +1,8 @@
 package operation_setting
 
 import (
+	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -11,6 +13,9 @@ import (
 // and exemption rules applied to generated Studio and Playground videos.
 type VideoWatermarkConfig struct {
 	LogoURL       string   `json:"logo_url"`
+	LogoFile      string   `json:"logo_file,omitempty"`
+	TextFile      string   `json:"text_file,omitempty"`
+	CombinedFile  string   `json:"combined_file,omitempty"`
 	LogoGrayscale bool     `json:"logo_grayscale"`
 	LogoOpacity   float64  `json:"logo_opacity"`
 	LogoScale     float64  `json:"logo_scale"`
@@ -37,6 +42,29 @@ type VideoWatermarkConfig struct {
 	ExemptModels  []string `json:"exempt_models"`
 	ExemptGroups  []string `json:"exempt_groups"`
 	ExemptUsers   []int    `json:"exempt_users"`
+}
+
+var watermarkRenderName = regexp.MustCompile(`^stamp_(logo|text|combined)_[a-f0-9]{32}\.png$`)
+
+// Render references are server-generated basenames, never arbitrary paths.
+func IsVideoWatermarkRenderFile(name string) bool {
+	return watermarkRenderName.MatchString(name)
+}
+
+func ValidateVideoWatermarkConfig(raw string) error {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	var cfg VideoWatermarkConfig
+	if err := common.UnmarshalJsonStr(raw, &cfg); err != nil {
+		return fmt.Errorf("invalid watermark configuration")
+	}
+	for _, name := range []string{cfg.LogoFile, cfg.TextFile, cfg.CombinedFile} {
+		if name != "" && !IsVideoWatermarkRenderFile(name) {
+			return fmt.Errorf("invalid watermark render reference")
+		}
+	}
+	return nil
 }
 
 // VideoStorageSetting is the administrator configuration of the server-side

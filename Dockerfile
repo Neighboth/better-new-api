@@ -45,7 +45,7 @@ RUN apt-get update \
     && pip3 install --no-cache-dir --break-system-packages modal \
     && rm -rf /var/lib/apt/lists/* \
     && update-ca-certificates \
-    && mkdir -p /data /app/logs \
+    && mkdir -p /data/uploads/videos/watermark /app/logs \
     && chown -R 10001:10001 /data /app/logs
 
 COPY --from=builder2 /build/new-api /

@@ -288,6 +288,9 @@ func InitResources() error {
 	common.InitEnv()
 
 	logger.SetupLogger()
+	if err := service.PreflightVideoWatermarkStorage(); err != nil {
+		common.SysError("watermark storage preflight failed; verify the uploads volume ownership for the runtime UID/GID: " + err.Error())
+	}
 
 	// Initialize model settings
 	ratio_setting.InitRatioSettings()

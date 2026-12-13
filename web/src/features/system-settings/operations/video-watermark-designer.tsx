@@ -51,6 +51,9 @@ import { useUpdateOptionsBulk } from '../hooks/use-update-option'
 
 export interface VideoWatermarkConfig {
   logo_url: string
+  logo_file?: string
+  text_file?: string
+  combined_file?: string
   logo_grayscale: boolean
   logo_opacity: number
   logo_scale: number
@@ -81,6 +84,9 @@ export interface VideoWatermarkConfig {
 
 const DEFAULT_WATERMARK_CONFIG: VideoWatermarkConfig = {
   logo_url: '',
+  logo_file: '',
+  text_file: '',
+  combined_file: '',
   logo_grayscale: false,
   logo_opacity: 0.85,
   logo_scale: 12,
@@ -547,7 +553,9 @@ export function VideoWatermarkDesigner({
         toast.success(t('Watermark logo uploaded'))
       } else {
         setLocalLogoDataUrl('')
-        toast.error(res.data?.message || t('Failed to upload image'))
+        toast.error(
+          res.data?.message ? t(res.data.message) : t('Failed to upload image')
+        )
       }
     } catch {
       setLocalLogoDataUrl('')
@@ -558,6 +566,7 @@ export function VideoWatermarkDesigner({
   }
 
   const handleSave = useCallback(async (): Promise<boolean> => {
+    if (savingRef.current || uploadingLogo) return false
     savingRef.current = true
     setSaving(true)
     try {
@@ -571,28 +580,53 @@ export function VideoWatermarkDesigner({
       }
 
       if (currentEnabled) {
-        try {
-          if (logoImg) {
-            const lp = renderLogoStamp(logoImg, nextCfg, refW)
-            logoPNG = lp.canvas.toDataURL('image/png')
-            nextCfg.logo_width_pct = Number(lp.widthPct.toFixed(2))
-          }
-          if (nextCfg.text.trim()) {
-            const tp = renderTextStamp(nextCfg, refW)
-            if (tp) {
-              textPNG = tp.canvas.toDataURL('image/png')
-              nextCfg.text_width_pct = Number(tp.widthPct.toFixed(2))
+        if (nextCfg.logo_url && !logoImg) throw new Error('Logo is not ready')
+        if (nextCfg.logo_url && logoImg) {
+          const lp = renderLogoStamp(logoImg, nextCfg, refW)
+          logoPNG = lp.canvas.toDataURL('image/png')
+          nextCfg.logo_width_pct = Number(lp.widthPct.toFixed(2))
+        }
+        if (nextCfg.text.trim()) {
+          const tp = renderTextStamp(nextCfg, refW)
+          if (!tp) throw new Error('Canvas is unavailable')
+          textPNG = tp.canvas.toDataURL('image/png')
+          nextCfg.text_width_pct = Number(tp.widthPct.toFixed(2))
+        }
+        nextCfg.logo_file = ''
+        nextCfg.text_file = ''
+        nextCfg.combined_file = ''
+        if (logoPNG || textPNG) {
+          const rendered = await api.post<{
+            success: boolean
+            data?: {
+              logo_file?: string
+              text_file?: string
+              combined_file?: string
             }
+          }>('/api/admin/video/watermark/render', {
+            combined_png: '',
+            logo_png: logoPNG,
+            text_png: textPNG,
+          })
+          if (
+            !rendered.data.success ||
+            !rendered.data.data ||
+            (logoPNG && !rendered.data.data.logo_file) ||
+            (textPNG && !rendered.data.data.text_file)
+          ) {
+            throw new Error('Watermark render failed')
           }
-          if (logoPNG || textPNG) {
-            await api.post('/api/admin/video/watermark/render', {
-              combined_png: '',
-              logo_png: logoPNG,
-              text_png: textPNG,
-            })
-          }
-        } catch {
-          // Do not block persisting coordinates/settings if canvas PNG export fails
+          nextCfg.logo_file = rendered.data.data.logo_file ?? ''
+          nextCfg.text_file = rendered.data.data.text_file ?? ''
+          nextCfg.combined_file = rendered.data.data.combined_file ?? ''
+        }
+      } else {
+        // Disabled designs keep their sources for re-enabling, but removing a
+        // layer must also release its rendered reference after the save commits.
+        if (!nextCfg.logo_url) nextCfg.logo_file = ''
+        if (!nextCfg.text.trim()) nextCfg.text_file = ''
+        if (!nextCfg.logo_url && !nextCfg.text.trim()) {
+          nextCfg.combined_file = ''
         }
       }
 
@@ -613,7 +647,7 @@ export function VideoWatermarkDesigner({
         savingRef.current = false
       }, 300)
     }
-  }, [logoImg, t, updateOptions])
+  }, [logoImg, t, updateOptions, uploadingLogo])
 
   useEffect(() => {
     if (!onRegisterSave) return
@@ -633,11 +667,12 @@ export function VideoWatermarkDesigner({
             type='button'
             size='sm'
             variant='outline'
-            disabled={saving}
+            disabled={saving || uploadingLogo}
             onClick={() => {
               setCfg({ ...DEFAULT_WATERMARK_CONFIG })
               setEnabled(false)
               setLogoImg(null)
+              setLocalLogoDataUrl('')
               setActiveLayer('auto')
               toast.success(t('Watermark settings reset to defaults'))
             }}
@@ -648,7 +683,7 @@ export function VideoWatermarkDesigner({
           <Button
             type='button'
             size='sm'
-            disabled={saving}
+            disabled={saving || uploadingLogo}
             onClick={() => void handleSave()}
           >
             {saving ? (
@@ -679,7 +714,7 @@ export function VideoWatermarkDesigner({
         {enabled && (
           <div className='grid gap-5 lg:grid-cols-12 lg:items-start'>
             {/* RIGHT: Sticky Interactive 16:9 Video Preview */}
-            <div className='bg-card space-y-3 rounded-xl border p-4 shadow-2xs lg:col-span-6 lg:order-2 lg:sticky lg:top-4'>
+            <div className='bg-card space-y-3 rounded-xl border p-4 shadow-2xs lg:sticky lg:top-4 lg:order-2 lg:col-span-6'>
               <div className='flex flex-wrap items-center justify-between gap-2'>
                 <div className='flex items-center gap-2'>
                   <IconBadge tone='primary' size='sm'>
@@ -747,7 +782,7 @@ export function VideoWatermarkDesigner({
             </div>
 
             {/* LEFT: Clean Non-Scrolling Settings Panel (Logo / Text / Exemptions) */}
-            <div className='space-y-3 lg:col-span-6 lg:order-1'>
+            <div className='space-y-3 lg:order-1 lg:col-span-6'>
               <div className='bg-muted/60 grid grid-cols-3 gap-1 rounded-xl border p-1'>
                 <Button
                   type='button'
@@ -779,7 +814,13 @@ export function VideoWatermarkDesigner({
               </div>
 
               {/* Logo Card */}
-              <div className={editorTab === 'logo' ? 'bg-card space-y-4 rounded-xl border p-4 shadow-2xs' : 'hidden'}>
+              <div
+                className={
+                  editorTab === 'logo'
+                    ? 'bg-card space-y-4 rounded-xl border p-4 shadow-2xs'
+                    : 'hidden'
+                }
+              >
                 <div className='flex flex-wrap items-center justify-between gap-2 border-b pb-3'>
                   <div className='flex items-center gap-2.5'>
                     <IconBadge tone='info' size='sm'>
@@ -854,7 +895,10 @@ export function VideoWatermarkDesigner({
                 <div className='space-y-1.5'>
                   <div className='flex items-center justify-between text-xs'>
                     <span>{t('Logo Size')}</span>
-                    <Badge variant='secondary' className='font-mono text-[11px]'>
+                    <Badge
+                      variant='secondary'
+                      className='font-mono text-[11px]'
+                    >
                       {cfg.logo_scale}%
                     </Badge>
                   </div>
@@ -867,14 +911,17 @@ export function VideoWatermarkDesigner({
                     onChange={(e) =>
                       update({ logo_scale: Number(e.target.value) })
                     }
-                    className='w-full accent-primary'
+                    className='accent-primary w-full'
                   />
                 </div>
 
                 <div className='space-y-1.5'>
                   <div className='flex items-center justify-between text-xs'>
                     <span>{t('Logo Opacity')}</span>
-                    <Badge variant='secondary' className='font-mono text-[11px]'>
+                    <Badge
+                      variant='secondary'
+                      className='font-mono text-[11px]'
+                    >
                       {Math.round(cfg.logo_opacity * 100)}%
                     </Badge>
                   </div>
@@ -887,7 +934,7 @@ export function VideoWatermarkDesigner({
                     onChange={(e) =>
                       update({ logo_opacity: Number(e.target.value) / 100 })
                     }
-                    className='w-full accent-primary'
+                    className='accent-primary w-full'
                   />
                 </div>
 
@@ -897,7 +944,10 @@ export function VideoWatermarkDesigner({
                       <RotateCw className='size-3' />
                       {t('Logo Rotation')}
                     </span>
-                    <Badge variant='secondary' className='font-mono text-[11px]'>
+                    <Badge
+                      variant='secondary'
+                      className='font-mono text-[11px]'
+                    >
                       {cfg.logo_rotation}°
                     </Badge>
                   </div>
@@ -910,7 +960,7 @@ export function VideoWatermarkDesigner({
                     onChange={(e) =>
                       update({ logo_rotation: Number(e.target.value) })
                     }
-                    className='w-full accent-primary'
+                    className='accent-primary w-full'
                   />
                 </div>
 
@@ -951,7 +1001,7 @@ export function VideoWatermarkDesigner({
                         onChange={(e) =>
                           update({ logo_x: Number(e.target.value) })
                         }
-                        className='w-full accent-primary'
+                        className='accent-primary w-full'
                       />
                     </div>
                     <div className='space-y-1'>
@@ -967,7 +1017,7 @@ export function VideoWatermarkDesigner({
                         onChange={(e) =>
                           update({ logo_y: Number(e.target.value) })
                         }
-                        className='w-full accent-primary'
+                        className='accent-primary w-full'
                       />
                     </div>
                   </div>
@@ -975,7 +1025,13 @@ export function VideoWatermarkDesigner({
               </div>
 
               {/* Text Card */}
-              <div className={editorTab === 'text' ? 'bg-card space-y-4 rounded-xl border p-4 shadow-2xs' : 'hidden'}>
+              <div
+                className={
+                  editorTab === 'text'
+                    ? 'bg-card space-y-4 rounded-xl border p-4 shadow-2xs'
+                    : 'hidden'
+                }
+              >
                 <div className='flex items-center gap-2.5 border-b pb-3'>
                   <IconBadge tone='chart-4' size='sm'>
                     <Type />
@@ -1004,9 +1060,7 @@ export function VideoWatermarkDesigner({
 
                 <div className='flex flex-wrap items-center justify-between gap-3'>
                   <div className='flex items-center gap-2'>
-                    <Label className='text-xs'>
-                      {t('Black & White Text')}
-                    </Label>
+                    <Label className='text-xs'>{t('Black & White Text')}</Label>
                     <Switch
                       checked={cfg.text_grayscale}
                       onCheckedChange={(checked) =>
@@ -1069,7 +1123,10 @@ export function VideoWatermarkDesigner({
                 <div className='space-y-1.5'>
                   <div className='flex items-center justify-between text-xs'>
                     <span>{t('Font Size')}</span>
-                    <Badge variant='secondary' className='font-mono text-[11px]'>
+                    <Badge
+                      variant='secondary'
+                      className='font-mono text-[11px]'
+                    >
                       {cfg.text_font_size}px
                     </Badge>
                   </div>
@@ -1082,14 +1139,17 @@ export function VideoWatermarkDesigner({
                     onChange={(e) =>
                       update({ text_font_size: Number(e.target.value) })
                     }
-                    className='w-full accent-primary'
+                    className='accent-primary w-full'
                   />
                 </div>
 
                 <div className='space-y-1.5'>
                   <div className='flex items-center justify-between text-xs'>
                     <span>{t('Text Opacity')}</span>
-                    <Badge variant='secondary' className='font-mono text-[11px]'>
+                    <Badge
+                      variant='secondary'
+                      className='font-mono text-[11px]'
+                    >
                       {Math.round(cfg.text_opacity * 100)}%
                     </Badge>
                   </div>
@@ -1102,7 +1162,7 @@ export function VideoWatermarkDesigner({
                     onChange={(e) =>
                       update({ text_opacity: Number(e.target.value) / 100 })
                     }
-                    className='w-full accent-primary'
+                    className='accent-primary w-full'
                   />
                 </div>
 
@@ -1112,7 +1172,10 @@ export function VideoWatermarkDesigner({
                       <RotateCw className='size-3' />
                       {t('Text Rotation')}
                     </span>
-                    <Badge variant='secondary' className='font-mono text-[11px]'>
+                    <Badge
+                      variant='secondary'
+                      className='font-mono text-[11px]'
+                    >
                       {cfg.text_rotation}°
                     </Badge>
                   </div>
@@ -1125,7 +1188,7 @@ export function VideoWatermarkDesigner({
                     onChange={(e) =>
                       update({ text_rotation: Number(e.target.value) })
                     }
-                    className='w-full accent-primary'
+                    className='accent-primary w-full'
                   />
                 </div>
 
@@ -1166,7 +1229,7 @@ export function VideoWatermarkDesigner({
                         onChange={(e) =>
                           update({ text_x: Number(e.target.value) })
                         }
-                        className='w-full accent-primary'
+                        className='accent-primary w-full'
                       />
                     </div>
                     <div className='space-y-1'>
@@ -1182,7 +1245,7 @@ export function VideoWatermarkDesigner({
                         onChange={(e) =>
                           update({ text_y: Number(e.target.value) })
                         }
-                        className='w-full accent-primary'
+                        className='accent-primary w-full'
                       />
                     </div>
                   </div>

@@ -9960,6 +9960,7 @@
     "Could not restore the inputs. Local media may exceed the upload limit or no longer be available. Try again.": "Could not restore the inputs. Local media may exceed the upload limit or no longer be available. Try again.",
     "Load into composer": "Load into composer",
     "Recreate now": "Recreate now",
+    "Watermark storage is not writable. Ask an administrator to check the uploads volume permissions.": "Watermark storage is not writable. Ask an administrator to check the uploads volume permissions.",
     "Start editing": "Start editing",
     "Editing instructions": "Editing instructions",
     "Start a new edit using this result and your instructions. The original is kept.": "Start a new edit using this result and your instructions. The original is kept.",

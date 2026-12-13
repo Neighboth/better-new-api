@@ -9959,6 +9959,7 @@
     "Could not restore the inputs. Local media may exceed the upload limit or no longer be available. Try again.": "Không thể khôi phục đầu vào. Tệp phương tiện cục bộ có thể vượt giới hạn tải lên hoặc không còn khả dụng. Hãy thử lại.",
     "Load into composer": "Tải vào trình soạn",
     "Recreate now": "Tạo lại ngay",
+    "Watermark storage is not writable. Ask an administrator to check the uploads volume permissions.": "Không thể ghi vào bộ nhớ hình mờ. Hãy yêu cầu quản trị viên kiểm tra quyền của ổ lưu tệp tải lên.",
     "Start editing": "Bắt đầu chỉnh sửa",
     "Editing instructions": "Hướng dẫn chỉnh sửa",
     "Start a new edit using this result and your instructions. The original is kept.": "Bắt đầu chỉnh sửa mới bằng kết quả này và hướng dẫn của bạn. Bản gốc được giữ lại.",

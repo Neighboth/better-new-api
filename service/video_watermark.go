@@ -182,6 +182,12 @@ func resolveWatermarkLayers(cfg operation_setting.VideoWatermarkConfig) []waterm
 	// keeps its own independent position and scale; fall back to legacy combined
 	// stamp only for configs saved before independent-only mode.
 	logoStamp := filepath.Join(VideoWatermarkDir, VideoWatermarkLogoFile)
+	if cfg.LogoFile != "" {
+		logoStamp = ""
+		if operation_setting.IsVideoWatermarkRenderFile(cfg.LogoFile) {
+			logoStamp = filepath.Join(VideoWatermarkDir, cfg.LogoFile)
+		}
+	}
 	if _, err := os.Stat(logoStamp); err == nil && strings.TrimSpace(cfg.LogoURL) != "" {
 		wPct := cfg.LogoWidthPct
 		if wPct <= 0 {
@@ -195,6 +201,12 @@ func resolveWatermarkLayers(cfg operation_setting.VideoWatermarkConfig) []waterm
 		})
 	}
 	textStamp := filepath.Join(VideoWatermarkDir, VideoWatermarkTextFile)
+	if cfg.TextFile != "" {
+		textStamp = ""
+		if operation_setting.IsVideoWatermarkRenderFile(cfg.TextFile) {
+			textStamp = filepath.Join(VideoWatermarkDir, cfg.TextFile)
+		}
+	}
 	if _, err := os.Stat(textStamp); err == nil && strings.TrimSpace(cfg.Text) != "" {
 		wPct := cfg.TextWidthPct
 		if wPct <= 0 {
@@ -211,7 +223,13 @@ func resolveWatermarkLayers(cfg operation_setting.VideoWatermarkConfig) []waterm
 		return layers
 	}
 	combined := filepath.Join(VideoWatermarkDir, VideoWatermarkCombinedFile)
-	if _, err := os.Stat(combined); err == nil {
+	if cfg.CombinedFile != "" {
+		combined = ""
+		if operation_setting.IsVideoWatermarkRenderFile(cfg.CombinedFile) {
+			combined = filepath.Join(VideoWatermarkDir, cfg.CombinedFile)
+		}
+	}
+	if _, err := os.Stat(combined); err == nil && strings.TrimSpace(cfg.LogoURL)+strings.TrimSpace(cfg.Text) != "" && (cfg.LayoutMode != "independent" || (cfg.LogoFile == "" && cfg.TextFile == "")) {
 		wPct := cfg.StampWidthPct
 		if wPct <= 0 {
 			wPct = cfg.GroupScale
@@ -228,9 +246,7 @@ func resolveWatermarkLayers(cfg operation_setting.VideoWatermarkConfig) []waterm
 		return layers
 	}
 	// Fallback: direct uploaded logo file if rendered stamp has not been saved yet.
-	if strings.HasPrefix(cfg.LogoURL, "/uploads/videos/") {
-		rel := strings.TrimPrefix(cfg.LogoURL, "/")
-		candidate := filepath.FromSlash(rel)
+	if candidate := videoWatermarkLogoAssetPath(VideoWatermarkDir, cfg.LogoURL); candidate != "" {
 		if _, err := os.Stat(candidate); err == nil {
 			layers = append(layers, watermarkLayer{
 				path:     candidate,
@@ -251,23 +267,39 @@ func CleanupUnusedVideoWatermarkAssets(previous, next operation_setting.VideoWat
 
 func cleanupUnusedVideoWatermarkAssetsAt(root string, previous, next operation_setting.VideoWatermarkConfig) error {
 	var paths []string
+	// Keep every file still referenced by the committed manifest, even when a
+	// layer reuses the same rendered asset in another slot.
+	used := make(map[string]bool)
+	for _, name := range []string{next.LogoFile, next.TextFile, next.CombinedFile} {
+		if operation_setting.IsVideoWatermarkRenderFile(name) {
+			used[filepath.Join(root, name)] = true
+		}
+	}
+	for _, name := range []string{previous.LogoFile, previous.TextFile, previous.CombinedFile} {
+		if operation_setting.IsVideoWatermarkRenderFile(name) {
+			paths = append(paths, filepath.Join(root, name))
+		}
+	}
 	previousLogo := videoWatermarkLogoAssetPath(root, previous.LogoURL)
 	nextLogo := videoWatermarkLogoAssetPath(root, next.LogoURL)
 	if previousLogo != "" && previousLogo != nextLogo {
 		paths = append(paths, previousLogo)
 	}
-	if previous.LogoURL != next.LogoURL || strings.TrimSpace(next.LogoURL) == "" {
+	if previous.LogoURL != next.LogoURL || strings.TrimSpace(next.LogoURL) == "" || next.LogoFile != "" {
 		paths = append(paths, filepath.Join(root, VideoWatermarkLogoFile))
 	}
-	if previous.Text != next.Text || strings.TrimSpace(next.Text) == "" {
+	if previous.Text != next.Text || strings.TrimSpace(next.Text) == "" || next.TextFile != "" {
 		paths = append(paths, filepath.Join(root, VideoWatermarkTextFile))
 	}
-	if next.LayoutMode == "independent" {
+	if next.LayoutMode == "independent" || (strings.TrimSpace(next.LogoURL) == "" && strings.TrimSpace(next.Text) == "") || next.CombinedFile != "" {
 		paths = append(paths, filepath.Join(root, VideoWatermarkCombinedFile))
 	}
 
 	var cleanupErrors []error
 	for _, path := range paths {
+		if used[path] {
+			continue
+		}
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 			cleanupErrors = append(cleanupErrors, fmt.Errorf("remove watermark asset %q: %w", path, err))
 		}

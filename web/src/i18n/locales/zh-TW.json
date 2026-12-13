@@ -9959,6 +9959,7 @@
     "Could not restore the inputs. Local media may exceed the upload limit or no longer be available. Try again.": "無法還原輸入。本機媒體可能超過上傳限制或已無法使用，請重試。",
     "Load into composer": "載入至編輯器",
     "Recreate now": "立即重新生成",
+    "Watermark storage is not writable. Ask an administrator to check the uploads volume permissions.": "浮水印儲存空間無法寫入。請聯絡管理員檢查上傳磁碟區的權限。",
     "Start editing": "開始編輯",
     "Editing instructions": "編輯說明",
     "Start a new edit using this result and your instructions. The original is kept.": "使用此結果和您的說明開始新的編輯。原始結果將保留。",

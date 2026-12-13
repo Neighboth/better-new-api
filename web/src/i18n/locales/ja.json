@@ -9959,6 +9959,7 @@
     "Could not restore the inputs. Local media may exceed the upload limit or no longer be available. Try again.": "入力を復元できませんでした。ローカルメディアがアップロード上限を超えているか、利用できなくなっている可能性があります。再試行してください。",
     "Load into composer": "作成画面に読み込む",
     "Recreate now": "今すぐ再生成",
+    "Watermark storage is not writable. Ask an administrator to check the uploads volume permissions.": "透かしの保存先に書き込めません。アップロード用ボリュームの権限を確認するよう管理者に依頼してください。",
     "Start editing": "編集を開始",
     "Editing instructions": "編集の指示",
     "Start a new edit using this result and your instructions. The original is kept.": "この結果と指示を使って新しい編集を開始します。元の結果は保持されます。",

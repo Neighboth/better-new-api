@@ -9960,6 +9960,7 @@
     "Could not restore the inputs. Local media may exceed the upload limit or no longer be available. Try again.": "Girdiler geri yüklenemedi. Yerel medya yükleme sınırını aşmış veya artık kullanılamıyor olabilir. Yeniden deneyin.",
     "Load into composer": "Oluşturucuya yükle",
     "Recreate now": "Şimdi yeniden oluştur",
+    "Watermark storage is not writable. Ask an administrator to check the uploads volume permissions.": "Filigran depolama alanına yazılamıyor. Bir yöneticiden yükleme biriminin izinlerini kontrol etmesini isteyin.",
     "Start editing": "Düzenlemeyi başlat",
     "Editing instructions": "Düzenleme talimatları",
     "Start a new edit using this result and your instructions. The original is kept.": "Bu sonucu ve talimatlarınızı kullanarak yeni bir düzenleme başlatın. Orijinal korunur.",

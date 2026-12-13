@@ -9959,6 +9959,7 @@
     "Could not restore the inputs. Local media may exceed the upload limit or no longer be available. Try again.": "Не удалось восстановить входные данные. Локальный файл может превышать лимит загрузки или быть недоступным. Попробуйте ещё раз.",
     "Load into composer": "Загрузить в редактор",
     "Recreate now": "Создать заново",
+    "Watermark storage is not writable. Ask an administrator to check the uploads volume permissions.": "Запись в хранилище водяных знаков недоступна. Попросите администратора проверить права тома загрузок.",
     "Start editing": "Начать редактирование",
     "Editing instructions": "Инструкции по редактированию",
     "Start a new edit using this result and your instructions. The original is kept.": "Начните новое редактирование с этим результатом и вашими инструкциями. Оригинал сохранится.",

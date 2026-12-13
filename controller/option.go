@@ -635,6 +635,12 @@ func UpdateOption(c *gin.Context) {
 	var previousWatermarkConfig operation_setting.VideoWatermarkConfig
 	updatesWatermarkConfig := option.Key == videoWatermarkConfigOptionKey
 	if updatesWatermarkConfig {
+		service.VideoWatermarkSaveMu.Lock()
+		defer service.VideoWatermarkSaveMu.Unlock()
+		if err := validateWatermarkConfigAssets(option.Value.(string)); err != nil {
+			common.ApiErrorMsg(c, err.Error())
+			return
+		}
 		previousWatermarkConfig = operation_setting.GetVideoWatermarkConfig()
 	}
 	err = model.UpdateOption(option.Key, option.Value.(string))
@@ -744,6 +750,12 @@ func UpdateOptionsBulk(c *gin.Context) {
 	previousWatermarkConfig := operation_setting.VideoWatermarkConfig{}
 	_, updatesWatermarkConfig := values[videoWatermarkConfigOptionKey]
 	if updatesWatermarkConfig {
+		service.VideoWatermarkSaveMu.Lock()
+		defer service.VideoWatermarkSaveMu.Unlock()
+		if err := validateWatermarkConfigAssets(values[videoWatermarkConfigOptionKey]); err != nil {
+			common.ApiErrorMsg(c, err.Error())
+			return
+		}
 		previousWatermarkConfig = operation_setting.GetVideoWatermarkConfig()
 	}
 	if err := model.UpdateOptionsBulk(values); err != nil {
@@ -774,6 +786,20 @@ func UpdateOptionsBulk(c *gin.Context) {
 		"success": true,
 		"message": "",
 	})
+}
+
+func validateWatermarkConfigAssets(raw string) error {
+	if err := operation_setting.ValidateVideoWatermarkConfig(raw); err != nil {
+		return err
+	}
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	var cfg operation_setting.VideoWatermarkConfig
+	if err := common.UnmarshalJsonStr(raw, &cfg); err != nil {
+		return fmt.Errorf("invalid watermark configuration")
+	}
+	return service.ValidateVideoWatermarkAssets(cfg)
 }
 
 // optionValueToString mirrors the coercion of the single option endpoint so

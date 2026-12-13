@@ -28,8 +28,8 @@
 | R02 | OPEN | Gmail adresinin varlığını mail göndermeden kontrol etme isteğinin teknik olarak desteklenip desteklenmediğini resmi kaynaklarla araştır; sahte SMTP/hesap enumerasyonu yazma; sınırı açıkça raporla. |
 | R03 | VERIFIED_LOCAL | Canlı desteğin HER durumunda yalnız çıplak CAPTCHA: ek border/panel/başlık ve 'Please complete the verification below to continue.' yazısı olmayacak; doğrulama zorunluluğu korunacak. |
 | R04 | VERIFIED_LOCAL | Ekran görüntüsündeki düşünce → araç → düşünce, arada görünür yanıt metni yoksa TEK açılır düşünce bloğu; araç kartları gerçek yerinde içeride; canlı ve kayıt yeniden açma aynı. |
-| R05 | OPEN | Filigran upload `permission denied`: image/volume kullanıcısı, dizin izinleri ve gerçek yazma sınırını araştır; güvenli deployment onarımı ve yol sızdırmayan hata; 0777/host-root workaround yok. |
-| R06 | OPEN | Filigran kaldırma/değiştirmede yüklenmiş logo ve rendered damgalar sunucudan kalksın; başarısız save'de kullanılan dosyayı silme; paylaşılan/ilgisiz dosya korunsun. |
+| R05 | BLOCKED | Filigran upload `permission denied`: yerel preflight ve yol sızdırmayan hata düzeltildi; gerçek production mount/UID/ACL kanıtı ve host onarımı bekleniyor. 0777/host-root workaround yok. |
+| R06 | VERIFIED_LOCAL | Filigran kaldırma/değiştirmede eski logo ve rendered damgalar yalnız başarılı save sonrası temizlenir; failed save ve yeni manifestte paylaşılan/ilgisiz dosyalar korunur. Çok instance ve terk edilmiş draft GC kapsamı doğrulanmadı. |
 | R07 | IN_PROGRESS | Bütün video bağlamlarında portre/yatay/aşırı oran, küçük alan ve viewport'a bütünüyle sığsın; önce player oranını değiştir, gerekirse contain/letterbox, asla crop; fullscreen/kaynak değişimi dahil. |
 | R08 | OPEN | Studio ayarlarında görüntü/video modeline göre prompt karakter limiti görünür/düzenlenebilir; composer, request validator ve optimizer aynı limite uysun. |
 | R09 | OPEN | Görüntü modelinde oran seçenekleri ve oran koşulları olsun; görüntü kuralında video süresi alanı olmasın. |
@@ -165,10 +165,52 @@
     gerçek React UI + mock ağ sınırı doğrulandı. MySQL/PostgreSQL runtime testi
     bu dilimde yapılmadı; sorgular paylaşılan GORM/lockForUpdate yolunu kullanır.
 
+### Dilim 4 — R05/R06 inceleme
+
+- Dilim 3 `b5abb00` ile commit/push edildi; uzak `main`
+  `b5abb00a169dc3a3ae6612ed0b01651e0f342d43` olarak doğrulandı.
+- Docker image/compose UID:GID 10001:10001 ile `/data` içinde çalışır.
+  Image içindeki chown bind mount'ın eski sahipliğini düzeltmez. Handler gerçek
+  mkdir/write hatasını ham yollarla UI'ye döndürür; startup yazma testi yoktur.
+  Production volume stat/mount bilgisi olmadığı için olayın kesin sahibi/ACL'i
+  kanıtlanmış sayılmaz.
+- Render endpoint ayarlar kaydedilmeden sabit stamp dosyalarını siler/değiştirir;
+  logo geçerli ama text geçersiz olduğunda kısmi değişiklik olur. Save sonrası
+  cleanup yeni yazılmış sabit stamp'i de silebilir. Çözüm yönü: immutable staged
+  stamp URL'leri, config içinde referans, yalnız başarılı config commit sonrası
+  eski ve artık kullanılmayan dosyaların temizliği.
+- Yeni controller testleri eski kodda aktif stamp'in değişmesi/silinmesi,
+  immutable manifest'in bulunmaması ve dosya yolunun UI'ye sızması ile FAIL oldu.
+  Dört frontend save testi de eski render hatasını yutan akışta FAIL oldu.
+- Bütün render katmanları önce doğrulanır; yeni rastgele ve immutable draft'lar
+  oluşturulur. Config dönen basename manifest'ini commit eder. Tek process'te
+  config save + cleanup mutex ile sıralıdır; DB başarısızlığında eski asset'ler
+  korunur. Single-option DB hatalarının yutulması da giderildi.
+- Başlangıçta ve upload/render öncesinde gerçek create/write/rename/remove
+  preflight vardır. Ayrıcalık yükseltme, alternatif dizin veya chmod fallback'i
+  yoktur. Hata UI'de path içermez; storage mesajı sekiz locale'e eklendi.
+- Son kontrolde legacy logo fallback'inde `/uploads/videos/../../private.png`
+  traversal testi FAIL oldu; fallback yalnız watermark logo basename resolver'ına
+  geçirildi, aynı test PASS. Keyfi dosyalar ve unrelated test fixture korunur.
+- `docs/watermark-storage.md` read-only teşhis ve hedefli UID/GID onarımı içerir.
+  Dockerfile watermark dizinini image içinde oluşturur; mevcut bind mount'ın
+  sahipliğini düzelttiği iddia edilmez. Linux Docker daemon bu makinede yoktur.
+- Güncel doğrulama (2026-12-13, Windows / Go 1.27.0 / SQLite):
+  - `go test ./controller -run 'TestWatermark|TestUpdateOption|TestStudio|TestGetStudioItems' -count=1`: PASS.
+  - `go test ./service -run 'TestWatermark|TestCleanupUnusedVideoWatermark|TestComputeOverlay|TestShouldApplyVideoWatermark' -count=1`: PASS.
+  - `go test ./model ./setting/operation_setting -run 'Test.*(Option|Watermark)' -count=1`: model PASS; setting paketinde eşleşen test yok (coverage iddiası değil).
+  - `bun run test src/features/system-settings/operations/__tests__/watermark-save.test.tsx --maxWorkers=1`: 4 test PASS.
+  - `bun run typecheck`, `bun run build` (64.15 MB tüm lazy chunk'lar), `go build ./...`: PASS.
+  - Değişen iki TSX dosyasında oxfmt check PASS; oxlint sıfır error, 3 mevcut event-handler warning.
+- R05 production incident kesin nedeni/onarıldı iddiası BLOCKED. R06 yalnız tek
+  process gerçek filesystem + SQLite commit ve gerçek React/mock ağ sınırında
+  VERIFIED_LOCAL. MySQL/PostgreSQL, eşzamanlı çok instance save, FFmpeg/Linux
+  runtime ve terk edilmiş hiç commit edilmemiş draft GC doğrulanmadı.
+
 ## Devam kaydı
 
-- R19/R20 test/build tamamlandı; bu dilimi commit/push edip uzak ref'i doğrula.
-  Sonraki iş R05/R06 filigran upload izin sınırı ve güvenli asset cleanup.
+- R05/R06 yerel test/build tamamlandı. Bu dilimi commit/push edip uzak ref'i
+  doğrula; ardından R01/R02 gerçek kayıt/mail güvenlik yolları ve resmi araştırma.
 - R01/R02 araştırması yalnız başladı; güvenlik tamamlanmış sayılmadı.
 - R07 kalan: görünür tarayıcı fullscreen/resizing ve ham video bağlamları.
 - Eski 30 maddelik listedeki 12/27/30 engelleri yeni kimliklerle R16/R44/R48:
