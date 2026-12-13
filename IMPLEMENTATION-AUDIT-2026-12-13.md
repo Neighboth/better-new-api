@@ -57,7 +57,7 @@
 | R31 | VERIFIED_LOCAL | Proxy atama, ortak HTTP relay sağlık kontrolü, 429 beklemesi ve kullanıcıya açık sebep Dilim 22–23'te yerel doğrulandı. Sıfır hata veya dağıtık cooldown garantisi yok. |
 | R32 | VERIFIED_LOCAL | Psiphon detay tablosunda bağlı havuzun gözlenen sayısı ve en çok bir ölçülmüş IP; VPNGate rozetinde aktif/hedef, bilinmeyen hedef —. Canlı ağ ve tünel başına ayrı IP kanıtı yok. |
 | R33 | VERIFIED_LOCAL | Altı relay fallback alanında aramalı site modeli seçimi; görünen ad/ID, sıralama ve katalogdan kaldırılmış ID'ler korunuyor. |
-| R34 | OPEN | Custom nav ikonu ilk boyamada boş kalmasın; lazy icon pack/fallback davranışı. |
+| R34 | VERIFIED_LOCAL | Custom nav sidebar ve ayar önizlemesi aynı lazy icon wrapper'ını kullanır; paket yüklenene/isim geçersiz olana kadar Link2 fallback'i ilk boyamada görünür. |
 | R35 | OPEN | Destek/admin ve reklam selector tetikleyicisi çevrilmiş label; mobil closed gerçekten kaydetsin; portal/z-index/focus/click çakışması testleri. |
 | R36 | OPEN | Destek oluşturma için SADECE misafir günlük limit, hesap günlük limit ve ortak bekleme; ayrı genel create throttle/aktif ticket limiti olmasın. |
 | R37 | OPEN | Moderasyon beklerken gerçek stream aksın; olumsuz sonuçta upstream iptal ve yeni byte engeli; nonstream gate korunsun; gönderilmiş byte geri alınamaz. |
@@ -679,6 +679,15 @@
 - Bağlı olmayan süreçten ve önceki DB kaydından aktif tünel/IP gösterilmez. Tünel sayısı core bildiriminden, IP ise havuzun başarılı ölçümünden gelir. Yeniden bağlanırken sayı sıfırdır. VPNGate hedefi eksikse 24 varsayımı kaldırıldı, 0 korunur. Ölçümde de sağlayıcı ve proxy beklemesi uygulanır.
 - `go test ./service -run '^TestProxyCooldownEventOnlyStoresOrigin$' -count=1` ilk çalıştırmada FAIL: kullanıcı bilgisi çıkarılsa da yol/sorgu/fragment olayda kalıyordu. Şimdi yalnız şema ve host:port kaydedilir.
 - `go test ./service ./controller -run 'Test.*Proxy|TestPsiphon|TestVPNGate|TestRetryAfterCooldown' -count=2 -timeout=90s`, `go build ./...` PASS. `bun run test src/features/proxy-pool proxy-settings.test.tsx --maxWorkers=2 --testTimeout=20000` 3 dosya/6 PASS, `bun run typecheck`, oxlint ve biçimlendirme sonrası oxfmt check PASS. Windows, SQLite ve React; canlı tünel kurulmadı.
+
+### Dilim 26 — R34 custom navigation icon fallback
+
+- Ayar önizlemesi doğrudan fallback'siz `ReactIconByName` kullandığı için lazy
+  paket yüklenirken boş kalabiliyordu. Önizleme artık sidebar ile aynı
+  `getCustomNavIcon` wrapper'ını kullanıyor; bu wrapper ilk render'da Link2
+  gösterip paket hazır olduğunda gerçek react-icon'a geçiyor ve bilinmeyen adı
+  da boş yerine güvenli fallback ile gösteriyor.
+- `bun run test src/components/__tests__/custom-nav-icon.test.tsx src/features/system-settings/maintenance/__tests__/custom-nav-config.test.ts --maxWorkers=2 --testTimeout=20000`: 2 dosya/19 test PASS. `bun run typecheck`, ilgili dosyalarda oxlint ve oxfmt check PASS. Windows/jsdom; gerçek production chunk ağı ve tarayıcı görsel testi yapılmadı.
 
 ## Devam kaydı
 

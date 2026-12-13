@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Plus, Trash2, ArrowUp, ArrowDown } from 'lucide-react'
+import { ArrowDown, ArrowUp, Link2, Plus, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -248,7 +248,11 @@ export function CustomNavSection({
             <div className='mb-4 flex items-center justify-between gap-3'>
               <div className='flex items-center gap-2'>
                 {item.icon ? (
-                  <ReactIconByName name={item.icon} className='size-4' />
+                  <ReactIconByName
+                    name={item.icon}
+                    fallbackIcon={Link2}
+                    className='size-4'
+                  />
                 ) : null}
                 <span className='text-sm font-medium'>
                   {item.labels.en || item.id}
