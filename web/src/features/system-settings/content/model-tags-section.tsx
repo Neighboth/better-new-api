@@ -23,7 +23,7 @@ import { cn } from '@/lib/utils'
 import { SettingsSwitchField } from '../components/settings-form-layout'
 import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
-import { useUpdateOption } from '../hooks/use-update-option'
+import { useUpdateOptionsBulk } from '../hooks/use-update-option'
 
 interface ModelTagsSectionProps {
   enabled: boolean
@@ -32,7 +32,7 @@ interface ModelTagsSectionProps {
 
 export function ModelTagsSection({ enabled, config }: ModelTagsSectionProps) {
   const { t, i18n } = useTranslation()
-  const updateOption = useUpdateOption()
+  const updateOption = useUpdateOptionsBulk()
   const parsed = useMemo(() => parseModelTagsConfig(config), [config])
   const [draftEnabled, setDraftEnabled] = useState<boolean | null>(null)
   const [draftConfig, setDraftConfig] = useState<ModelTagsConfig | null>(null)
@@ -40,7 +40,9 @@ export function ModelTagsSection({ enabled, config }: ModelTagsSectionProps) {
     normalizeContentLocale(i18n.language)
   )
   const [newTag, setNewTag] = useState('')
-  const [newDesc, setNewDesc] = useState('')
+  const [newDescriptions, setNewDescriptions] = useState<
+    Partial<Record<ContentLocale, string>>
+  >({})
 
   const isEnabled = draftEnabled ?? enabled
   const current = draftConfig ?? parsed
@@ -61,7 +63,7 @@ export function ModelTagsSection({ enabled, config }: ModelTagsSectionProps) {
       }
       return {
         ...prev,
-        disabled_builtins: Array.from(nextDisabled),
+        disabled_builtins: [...nextDisabled],
       }
     })
   }
@@ -79,7 +81,7 @@ export function ModelTagsSection({ enabled, config }: ModelTagsSectionProps) {
 
   const handleBuiltinDescriptionChange = (tag: string, description: string) => {
     updateDraft((prev) => {
-      const existingTagMap = { ...(prev.builtin_descriptions_i18n[tag] ?? {}) }
+      const existingTagMap = { ...prev.builtin_descriptions_i18n[tag] }
       if (description.trim()) {
         existingTagMap[activeLocale] = description
       } else {
@@ -116,7 +118,7 @@ export function ModelTagsSection({ enabled, config }: ModelTagsSectionProps) {
       ...prev,
       custom_tags: prev.custom_tags.map((item) => {
         if (item.id !== id) return item
-        const nextMap = { ...(item.descriptions_i18n ?? {}) }
+        const nextMap = { ...item.descriptions_i18n }
         if (description.trim()) {
           nextMap[activeLocale] = description
         } else {
@@ -140,12 +142,16 @@ export function ModelTagsSection({ enabled, config }: ModelTagsSectionProps) {
     const normalizedTag = cleanedTag.startsWith(':')
       ? cleanedTag
       : `:${cleanedTag}`
-    const trimmedDesc = newDesc.trim()
+    const descriptions: Record<string, string> = {}
+    for (const locale of SUPPORTED_CONTENT_LOCALES) {
+      const text = newDescriptions[locale]?.trim()
+      if (text) descriptions[locale] = text
+    }
     const item: CustomModelTag = {
       id: `custom-${Date.now()}`,
       tag: normalizedTag,
-      description: activeLocale === 'en' ? trimmedDesc : '',
-      descriptions_i18n: trimmedDesc ? { [activeLocale]: trimmedDesc } : {},
+      description: descriptions.en ?? '',
+      descriptions_i18n: descriptions,
       enabled: true,
     }
     updateDraft((prev) => ({
@@ -153,7 +159,7 @@ export function ModelTagsSection({ enabled, config }: ModelTagsSectionProps) {
       custom_tags: [...prev.custom_tags, item],
     }))
     setNewTag('')
-    setNewDesc('')
+    setNewDescriptions({})
   }
 
   const handleUpdateCustomTag = (
@@ -177,20 +183,16 @@ export function ModelTagsSection({ enabled, config }: ModelTagsSectionProps) {
 
   const handleSave = async () => {
     try {
+      const changes: Record<string, boolean | string> = {}
       if (draftEnabled !== null && draftEnabled !== enabled) {
-        await updateOption.mutateAsync({
-          key: 'console_setting.model_tags_box_enabled',
-          value: isEnabled,
-        })
+        changes['console_setting.model_tags_box_enabled'] = isEnabled
       }
       if (draftConfig !== null) {
-        await updateOption.mutateAsync({
-          key: 'console_setting.model_tags_config',
-          value: JSON.stringify(current),
-        })
+        changes['console_setting.model_tags_config'] = JSON.stringify(current)
       }
+      await updateOption.mutateAsync(changes)
       setDraftEnabled(null)
-      setDraftConfig(null)
+      setDraftConfig((latest) => (latest === draftConfig ? null : latest))
       toast.success(t('Setting saved'))
     } catch {
       toast.error(t('Failed to save setting'))
@@ -226,6 +228,7 @@ export function ModelTagsSection({ enabled, config }: ModelTagsSectionProps) {
               <button
                 key={loc}
                 type='button'
+                aria-pressed={activeLocale === loc}
                 onClick={() => setActiveLocale(loc)}
                 className={cn(
                   'cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
@@ -335,11 +338,20 @@ export function ModelTagsSection({ enabled, config }: ModelTagsSectionProps) {
               className='font-mono text-xs'
             />
             <Input
-              value={newDesc}
-              onChange={(e) => setNewDesc(e.target.value)}
+              value={newDescriptions[activeLocale] ?? ''}
+              onChange={(e) =>
+                setNewDescriptions({
+                  ...newDescriptions,
+                  [activeLocale]: e.target.value,
+                })
+              }
               placeholder={`${CONTENT_LOCALE_LABELS[activeLocale]}: ${t('Describe what this model tag does')}`}
             />
-            <Button type='button' variant='outline' onClick={handleAddCustomTag}>
+            <Button
+              type='button'
+              variant='outline'
+              onClick={handleAddCustomTag}
+            >
               <Plus className='mr-1.5 size-4' />
               {t('Add tag')}
             </Button>

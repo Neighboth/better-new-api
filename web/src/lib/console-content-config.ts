@@ -218,11 +218,7 @@ export function parseModelTagsConfig(raw?: string): ModelTagsConfig {
             (v): v is string => typeof v === 'string'
           )
         : [],
-      builtin_descriptions:
-        parsed.builtin_descriptions &&
-        typeof parsed.builtin_descriptions === 'object'
-          ? parsed.builtin_descriptions
-          : {},
+      builtin_descriptions: sanitizeStringRecord(parsed.builtin_descriptions),
       builtin_descriptions_i18n: sanitizeNestedStringRecord(
         parsed.builtin_descriptions_i18n
       ),

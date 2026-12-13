@@ -49,6 +49,8 @@ const STATUS_RELATED_KEYS = new Set([
   'console_setting.faq',
   'console_setting.announcements',
   'console_setting.api_info',
+  'console_setting.model_tags_config',
+  'console_setting.model_tags_box_enabled',
   'LogConsumeEnabled',
   'QuotaPerUnit',
   'USDExchangeRate',

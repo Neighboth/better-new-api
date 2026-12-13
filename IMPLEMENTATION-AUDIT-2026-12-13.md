@@ -69,7 +69,7 @@
 | R43 | BLOCKED | Kalıcı video saklama işi, indirme/kota/disk/DB hataları, restart ve yayınlama sınırı yerelde doğrulandı (Dilim 37). Geç hatanın production nedeni için olay ve canlı sağlayıcı kanıtı eksik. |
 | R44 | VERIFIED_LOCAL | Geçerli tool gövdesiyle üç ayrı 400 yeniden üretildi. HTTP sınıflandırması, çevrilebilir hata ve Linux worker sonucu Dilim 38. Bildirilen production isteğinin hangi dala düştüğü bilinmiyor. |
 | R45 | BLOCKED | Linux userns içinde yetkisiz UID/GID 0 ve broker üzerinden HTTPS çalıştı. Host/sibling/site Docker üretim ayrımı, toplam kaynak ve dış ağ politikası kanıtı eksik. MicroVM tasarımı ve yerel testler Dilim 39. |
-| R46 | OPEN | Model suffix açıklaması current/en/original/başka dolu locale fallback. |
+| R46 | VERIFIED_LOCAL | Model suffix açıklaması etkin dil → İngilizce → orijinal → başka dolu dil. Yeni etiket taslağı dil başına saklanır. Dahili ve özel etiketler, ret/tekrar kayıt, DB ve status doğrulandı (Dilim 40). |
 | R47 | OPEN | FAQ/API info/duyuru/bildirim/timeline sekiz dil editör+render+fallback; read identity değişmesin. |
 | R48 | OPEN | Restart ile düzelen sistem takılması: kilit/DB/network/pool/resource kanıtları; verilen periyodik logları root cause sanma; güvenli incident capture ve doğrulanan repair. |
 | R49 | IN_PROGRESS | Bu tam kabul listesini compact'tan bağımsız koru; eski eksik DONE raporunu düzelt; test/commit/uzak push kanıtı ve tüm maddeler için dürüst ayrıntılı Türkçe sonuç raporu. |
@@ -784,10 +784,15 @@
 - `GOOS=linux CGO_ENABLED=0 go test -c -o r45-final.test ./service` ve aynı şekilde `r45-final-router.test ./router`. WSL2 `PLAYGROUND_SANDBOX_INTEGRATION=1 r45-final.test -test.run='^Test(IsolatedWorker|SandboxExecutesBasicCodeInsideIsolation|SandboxRejectsEveryRuntimeWithoutOSIsolation|SandboxPublicHTTPFetchUsesCheckedBroker|SandboxPythonPublicHTTPSUsesCheckedProxy)$' -test.timeout=80s -test.v` ve router dizininde `REQUIRE_SANDBOX_WORKER=1 r45-final-router.test -test.run=^TestPlaygroundExecuteRoute$ -test.timeout=40s -test.v`: PASS, SKIP yok. JS ve Python `https://example.com` 200. İki ayrı geçici workspace, capability yokluğu, özel ağ reddi, süreç ortamı, çıktı sınırı ve dokuz dil için izolasyonsuz ret doğrulandı.
 - Windows Go 1.27.0 `go test ./router ./service ./controller -run 'TestPlaygroundExecuteRoute|TestExecutePlaygroundCode|TestSandboxRejects|TestWorkspaceCopy|TestSandboxBandwidth' -count=1 -timeout=60s`, `go build ./...`, `gofmt -l` (boş), `git diff --check` PASS. Worker'a yalnız açık girdiler ve sınırlar aktarılır. Broker dizini salt okunur. `docs/playground-isolation.md`: paylaşılan çekirdek ve kaynak sınırları, ayrı Firecracker tasarımı. Bu hesapta KVM yazma izni ve firecracker/jailer yok. MicroVM kurulmadı; production Docker, eşzamanlı tenant ayrımı, site public IP engeli ve alt süreçlerin toplam kaynakları doğrulanmadı.
 
+### Dilim 40 — R46 model son eki açıklamaları
+
+- R45 `e2b66ff59faa764dbe03e03afdcec5a8d4d45849` uzak main ile eşit. 14 Aralık: `bun run test model-tag-editor model-tag-locales localized-text --maxWorkers=2 --testTimeout=20000` önce iki FAIL: Türkçe taslak İngilizceye taşınıyordu ve sayısal eski açıklamada `fallback.trim` paneli çökertiyordu. Mevcut sıralı çözümleyici korundu, eski değerler string filtresinden geçirildi. Dil seçiminde odak ve `aria-pressed`, boş çeviriler, geçersiz orijinal, etkin dile dönüş doğrulandı. Ayar ve görünürlük tek istekte kaydolur; `success:false` taslağı silmez, başarılı kayıt status önbelleğini yeniler.
+- Aynı komut son halinde 3 dosya/5 PASS. `bun run typecheck`, beş dosyada `bunx --no-install oxlint --no-ignore -c .oxlintrc.json` (ilk prefer-spread hatası düzeltildi), `bunx --no-install oxfmt --check`, `bun run build` (64227.3 kB) PASS. `go test ./controller -run '^TestConsoleContentModelTag' -count=1 -timeout=40s`, `gofmt -l controller/console_content_test.go` (boş) ve `git diff --check` PASS. Windows, jsdom/ağ taklidi ve ayrı Gin bulk handler → SQLite → `/api/status?lang=ja`; production tarayıcısı denenmedi.
+
 ## Devam kaydı
 
 - R01/R02, R08–R15 commit/push/ref doğrulandı. R16 Linux doğrulaması engelli.
-- R17–R28, R31–R42 ve R44 yerel doğrulandı. R43 ve R45 production kanıtı bekliyor. Sıradaki işler: R46–R49. R01 production güvenlik garantisi değildir.
+- R17–R28, R31–R42, R44 ve R46 yerel doğrulandı. R43 ve R45 production kanıtı bekliyor. Sıradaki işler: R47–R49. R01 production güvenlik garantisi değildir.
 - R07 kalan: görünür tarayıcı fullscreen/resizing ve ham video bağlamları.
 - Eski 30 maddelik listedeki 12/27/30 engelleri yeni kimliklerle R16/R44/R48:
   Linux izolasyonu veya sanitize production request/stack kanıtı olmadan kapatma.
