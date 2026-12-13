@@ -33,7 +33,7 @@
 | R07 | IN_PROGRESS | Bütün video bağlamlarında portre/yatay/aşırı oran, küçük alan ve viewport'a bütünüyle sığsın; önce player oranını değiştir, gerekirse contain/letterbox, asla crop; fullscreen/kaynak değişimi dahil. |
 | R08 | VERIFIED_LOCAL | Model/koşul prompt limiti ayar UI'sinde kaydedilir; composer UTF-16 sınırında surrogate bölmez, validator reddeder, optimizer giriş/çıkışı aynı kuralla sınırlar. Varsayılan seçim koşulları da uygulanır. Gerçek relay + loopback provider doğrulandı; ücretli production çağrısı yapılmadı. |
 | R09 | VERIFIED_LOCAL | Görüntü oran seçenekleri/varsayılanı ve oran koşulları UI/backend'de uygulanır; görüntü kurallarında süre alanları gizlidir. Seçim kalıcı girdilerde saklanır, recreate'e aktarılır; Imagen/MiniMax explicit oranı korur. Diğer provider'ların bütün oran desteği iddia edilmez. |
-| R10 | OPEN | Desteklenen referans türleri, tür başına üst sınır, ortak havuz ve bir türün diğer tür bütçesini tükettiği koşullu/kombine kotalar; UI/backend/optimizer aynı motor. |
+| R10 | VERIFIED_LOCAL | Tür başına sınırlar, referans varlığı/sayısı koşulları ve tür başına ağırlıklı ortak havuz ayar/composer/backend/optimizer/recreate yollarında uygulanır. Gerçek optimizer relay + loopback provider ve React etkileşimleri doğrulandı; dosya içeriği/tür doğrulaması R11 kapsamındadır. |
 | R11 | OPEN | Model + referans türü + dosya formatına göre maksimum MiB; 8 MiB gömülü sınır yerine ayar; upload ve URL/reference validation aynı güvenli sınıra tabi. |
 | R12 | OPEN | Proje ANA dizinini ve source'u gerçek listele; yalnız kanıtlanmış disposable exe/db/log/test output'u sil; worker dağıtımları ve canlı veri korunsun. |
 | R13 | OPEN | Studio generation isteği provider/optimizer'dan önce kalıcı kabul/202 dönsün; gezinme/disconnect/remount sonucu kaybetmesin; stale sync server state'i ezmesin; base64 generation payload'ı olmasın. |
@@ -289,11 +289,38 @@
 - R10/R11 bu commit'in tamamlanma iddiası değildir: koşullu kota motoru/kombine
   havuz mevcut olsa da tür koşulları, URL içerik sınırı ve format bazlı MiB henüz açık.
 
+### Dilim 7 — R10 koşullu ve ağırlıklı referans bütçesi
+
+- R08/R09 `5be43ff4e577b7495614a51493c91b9659bc725a` ile commit/push edildi;
+  uzak ref önceki dilimde doğrulandı.
+- Tür başına maliyet (1–50), görüntü/ses/video minimum referans koşulları,
+  koşullu maliyet ve ortak bütçe ayar UI'sine ve sekiz locale'e eklendi.
+  Backend ve browser resolver aynı koşulları/varsayılanları kullanır; kapasite
+  ve recreate/edit uygunluğu ağırlıklı bütçeyi hesaba katar.
+- Yeni gerçek video handler regresyonu kesirli counter ile relay'e ilerleyip
+  hazırlanmamış cache'e ulaşarak FAIL oldu. Negatif/kesirli/nonfinite/taşan/string
+  counter ve tutarsız toplam artık reddedilir. Bütçe hesabı taşmaz.
+- Ayar/i18n testleri eksik alanlarda FAIL oldu. Upload composer testi ağırlık ve
+  ses eklenince video cap'inin daralmasını doğrular. Optimizer'ın eski beş görüntü
+  kırpması kaldırıldı; yalnız model limiti geçerli. Kullanıcı girdisi sessizce
+  kesilmez; arama referansları kalan ağırlıklı bütçeye ve yeni koşullara göre eklenir.
+  Son metadata counter'ları güncellenir ve generation handler kuralları tekrar uygular.
+- Güncel doğrulama (2026-12-13; Windows / Go 1.27.0 / SQLite / loopback provider):
+  - `go test ./controller ./service -run 'TestStudio|TestGetStudioItems|TestResolve' -count=1 -timeout=90s`: PASS.
+  - `go build ./...`: PASS.
+  - `bun run test src/features/studio src/features/system-settings/operations/__tests__/media-model-rules.test.tsx src/features/system-settings/operations/__tests__/media-model-rules-i18n.test.ts --maxWorkers=1`: 20 dosya / 94 test PASS.
+  - `bun run typecheck`, değişen TS/TSX dosyalarında oxfmt check: PASS.
+  - Aynı dosyalarda oxlint: sıfır error, Studio index'te altı mevcut warning.
+  - `bun run build`: önceki bağlamda aynı değişikliklerle PASS (24.9 saniye).
+- R11 tamamlanmadı: format/model/tür bazlı MiB ve URL içerik kontrolü bu dilimde
+  eklenmedi. Önceki otomatik bağlam özetinin R10/R11 birlikte tamamlandı ifadesi
+  yanlıştır; gerçek kabul listesinde yalnız R10 yerel doğrulanmıştır.
+
 ## Devam kaydı
 
-- R01/R02 commit/push/ref doğrulandı. R08/R09 test/build doğrulaması tamamlandı;
-  dilim 6 commit/push/ref doğrulaması sırada.
-- Sıradaki işler: R10/R11 Studio referans koşulları ve format/MiB sınırları;
+- R01/R02 ve R08/R09 commit/push/ref doğrulandı. R10 test/build doğrulaması tamamlandı;
+  dilim 7 commit/push/ref doğrulaması sırada.
+- Sıradaki işler: R11 Studio format/model/tür bazlı MiB sınırları;
   ardından R12–R49 açık maddeler. R01 production güvenlik garantisi değildir.
 - R07 kalan: görünür tarayıcı fullscreen/resizing ve ham video bağlamları.
 - Eski 30 maddelik listedeki 12/27/30 engelleri yeni kimliklerle R16/R44/R48:

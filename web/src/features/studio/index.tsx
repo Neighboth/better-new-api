@@ -717,9 +717,22 @@ export function Studio() {
         selectedVideoModel ?? {},
         duration > 0 ? duration : undefined,
         videoQualityValue || undefined,
-        ratio || undefined
+        ratio || undefined,
+        {
+          images: referenceImages.length,
+          audio: audioReferences.length,
+          video: videoReferences.length,
+        }
       ),
-    [selectedVideoModel, duration, videoQualityValue, ratio]
+    [
+      selectedVideoModel,
+      duration,
+      videoQualityValue,
+      ratio,
+      referenceImages.length,
+      audioReferences.length,
+      videoReferences.length,
+    ]
   )
   const effectiveImageOptions = useMemo<EffectiveModelOptions>(
     () =>
@@ -730,13 +743,15 @@ export function Studio() {
           selectedImageModel?.default_quality ||
           runtime.image.default_quality ||
           undefined,
-        imageRatioValue || undefined
+        imageRatioValue || undefined,
+        { images: referenceImages.length, audio: 0, video: 0 }
       ),
     [
       selectedImageModel,
       imageQuality,
       runtime.image.default_quality,
       imageRatioValue,
+      referenceImages.length,
     ]
   )
   const activeEffective =
@@ -760,7 +775,9 @@ export function Studio() {
   const promptMaxLength = activeEffective.maxPromptLength
   const combinedReferenceCap = activeEffective.maxTotalReferences
   const totalReferenceCount =
-    referenceImages.length + audioReferences.length + videoReferences.length
+    referenceImages.length * activeEffective.referenceImageWeight +
+    audioReferences.length * activeEffective.referenceAudioWeight +
+    videoReferences.length * activeEffective.referenceVideoWeight
   const referencesWithinCombinedCap =
     combinedReferenceCap <= 0 || totalReferenceCount <= combinedReferenceCap
 
@@ -847,15 +864,23 @@ export function Studio() {
   }, [videoReferenceCap])
   useEffect(() => {
     if (combinedReferenceCap <= 0) return
-    const total =
-      referenceImages.length + audioReferences.length + videoReferences.length
+    const total = totalReferenceCount
     if (total <= combinedReferenceCap) return
     let remaining = combinedReferenceCap
-    const nextImages = referenceImages.slice(0, remaining)
-    remaining -= nextImages.length
-    const nextAudios = audioReferences.slice(0, remaining)
-    remaining -= nextAudios.length
-    const nextVideos = videoReferences.slice(0, remaining)
+    const nextImages = referenceImages.slice(
+      0,
+      Math.floor(remaining / activeEffective.referenceImageWeight)
+    )
+    remaining -= nextImages.length * activeEffective.referenceImageWeight
+    const nextAudios = audioReferences.slice(
+      0,
+      Math.floor(remaining / activeEffective.referenceAudioWeight)
+    )
+    remaining -= nextAudios.length * activeEffective.referenceAudioWeight
+    const nextVideos = videoReferences.slice(
+      0,
+      Math.floor(remaining / activeEffective.referenceVideoWeight)
+    )
     setReferenceImages(nextImages)
     setAudioReferences(nextAudios)
     setVideoReferences(nextVideos)
@@ -866,6 +891,10 @@ export function Studio() {
     )
   }, [
     combinedReferenceCap,
+    totalReferenceCount,
+    activeEffective.referenceImageWeight,
+    activeEffective.referenceAudioWeight,
+    activeEffective.referenceVideoWeight,
     referenceImages,
     audioReferences,
     videoReferences,
@@ -1236,7 +1265,12 @@ export function Studio() {
         model,
         Number(inputs.settings.duration),
         String(inputs.settings.quality ?? ''),
-        String(inputs.settings.ratio ?? '')
+        String(inputs.settings.ratio ?? ''),
+        {
+          images: details.referenceImages?.length ?? 0,
+          audio: details.referenceAudios?.length ?? 0,
+          video: details.referenceVideos?.length ?? 0,
+        }
       )
       if (item.mode === 'image') {
         void generateImage(
@@ -1387,13 +1421,18 @@ export function Studio() {
       toast.error(message)
       return
     }
-    const totalPicked =
-      referenceImages.length + audioReferences.length + videoReferences.length
+    const totalPicked = totalReferenceCount
+    const weight = {
+      image: activeEffective.referenceImageWeight,
+      audio: activeEffective.referenceAudioWeight,
+      video: activeEffective.referenceVideoWeight,
+    }[kind]
     const room = getRemainingReferenceCapacity(
       cap,
       current.length,
       combinedReferenceCap,
-      totalPicked
+      totalPicked,
+      weight
     )
     const accepted = filesWithinLimit.slice(0, room)
     if (accepted.length === 0) {
@@ -1917,7 +1956,9 @@ export function Studio() {
               <span className='text-muted-foreground shrink-0 ps-1 text-[10px] font-medium tabular-nums'>
                 {totalReferenceCount} /{' '}
                 {combinedReferenceCap ||
-                  referenceCap + audioReferenceCap + videoReferenceCap}
+                  referenceCap * activeEffective.referenceImageWeight +
+                    audioReferenceCap * activeEffective.referenceAudioWeight +
+                    videoReferenceCap * activeEffective.referenceVideoWeight}
               </span>
             </div>
           )}
@@ -2007,6 +2048,7 @@ export function Studio() {
                 <PlusIcon className='size-4' />
                 <input
                   id='studio-file-upload'
+                  aria-label={t('Add media file')}
                   ref={fileInputRef}
                   type='file'
                   accept='image/*,video/*,audio/*'

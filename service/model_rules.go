@@ -37,12 +37,50 @@ type EffectiveStudioModel struct {
 	MaxAudioReferences     int
 	MaxVideoReferences     int
 	MaxTotalReferences     int // 0 = no combined cap
+	ReferenceImageWeight   int
+	ReferenceAudioWeight   int
+	ReferenceVideoWeight   int
 	MaxPromptLength        int
 	AudioReferencesAllowed bool
 	VideoReferencesAllowed bool
 }
 
 const DefaultStudioPromptMaxLength = 15000
+
+type StudioReferenceCounts struct {
+	Images int
+	Audio  int
+	Video  int
+}
+
+func (options EffectiveStudioModel) ReferencesAllow(counts StudioReferenceCounts) bool {
+	return counts.Images <= options.MaxReferenceImages && counts.Audio <= options.MaxAudioReferences &&
+		counts.Video <= options.MaxVideoReferences && options.ReferenceBudgetAllows(counts)
+}
+
+// ReferenceBudgetAllows subtracts before multiplying, so untrusted counts
+// cannot overflow the shared budget calculation.
+func (options EffectiveStudioModel) ReferenceBudgetAllows(counts StudioReferenceCounts) bool {
+	remaining := options.MaxTotalReferences
+	for _, item := range []struct{ count, weight int }{
+		{counts.Images, options.ReferenceImageWeight},
+		{counts.Audio, options.ReferenceAudioWeight},
+		{counts.Video, options.ReferenceVideoWeight},
+	} {
+		if item.count < 0 {
+			return false
+		}
+		if options.MaxTotalReferences <= 0 {
+			continue
+		}
+		weight := max(1, item.weight)
+		if item.count > remaining/weight {
+			return false
+		}
+		remaining -= item.count * weight
+	}
+	return true
+}
 
 func intersectInts(base []int, only []int) []int {
 	if len(only) == 0 {
@@ -97,7 +135,10 @@ func intSetContains(list []int, want int) bool {
 	return false
 }
 
-func ruleMatches(rule operation_setting.MediaModelConstraint, duration int, durationSet bool, quality string, ratio string) bool {
+func ruleMatches(rule operation_setting.MediaModelConstraint, duration int, durationSet bool, quality string, ratio string, counts StudioReferenceCounts) bool {
+	if counts.Images < rule.MinImageReferences || counts.Audio < rule.MinAudioReferences || counts.Video < rule.MinVideoReferences {
+		return false
+	}
 	if len(rule.Durations) > 0 {
 		if !durationSet || !intSetContains(rule.Durations, duration) {
 			return false
@@ -120,7 +161,11 @@ func ruleMatches(rule operation_setting.MediaModelConstraint, duration int, dura
 // for the concrete (duration, quality, ratio) selection. The zero value of an
 // effect field in a rule means "no effect"; max_reference_images uses
 // 0 = no override, -1 = references disabled, >=1 = cap override.
-func ResolveEffectiveStudioModel(model operation_setting.MediaModel, duration int, durationSet bool, quality string, ratio string) EffectiveStudioModel {
+func ResolveEffectiveStudioModel(model operation_setting.MediaModel, duration int, durationSet bool, quality string, ratio string, references ...StudioReferenceCounts) EffectiveStudioModel {
+	counts := StudioReferenceCounts{}
+	if len(references) > 0 {
+		counts = references[0]
+	}
 	if !durationSet && model.DefaultDuration > 0 {
 		duration, durationSet = model.DefaultDuration, true
 	}
@@ -156,12 +201,15 @@ func ResolveEffectiveStudioModel(model operation_setting.MediaModel, duration in
 		}
 	}
 	totalRefs := model.MaxTotalReferences
+	imageWeight := min(50, max(1, model.ReferenceImageWeight))
+	audioWeight := min(50, max(1, model.ReferenceAudioWeight))
+	videoWeight := min(50, max(1, model.ReferenceVideoWeight))
 	promptMax := model.MaxPromptLength
 	if promptMax <= 0 {
 		promptMax = DefaultStudioPromptMaxLength
 	}
 	for _, rule := range model.Constraints {
-		if !ruleMatches(rule, duration, durationSet, quality, ratio) {
+		if !ruleMatches(rule, duration, durationSet, quality, ratio, counts) {
 			continue
 		}
 		durations = intersectInts(durations, rule.DurationsOnly)
@@ -174,6 +222,15 @@ func ResolveEffectiveStudioModel(model operation_setting.MediaModel, duration in
 		}
 		if rule.MaxTotalReferences > 0 {
 			totalRefs = rule.MaxTotalReferences
+		}
+		if rule.ReferenceImageWeight > 0 {
+			imageWeight = min(50, rule.ReferenceImageWeight)
+		}
+		if rule.ReferenceAudioWeight > 0 {
+			audioWeight = min(50, rule.ReferenceAudioWeight)
+		}
+		if rule.ReferenceVideoWeight > 0 {
+			videoWeight = min(50, rule.ReferenceVideoWeight)
 		}
 		if rule.MaxPromptLength > 0 {
 			promptMax = rule.MaxPromptLength
@@ -201,6 +258,9 @@ func ResolveEffectiveStudioModel(model operation_setting.MediaModel, duration in
 		MaxAudioReferences:     audioRefs,
 		MaxVideoReferences:     videoRefs,
 		MaxTotalReferences:     totalRefs,
+		ReferenceImageWeight:   imageWeight,
+		ReferenceAudioWeight:   audioWeight,
+		ReferenceVideoWeight:   videoWeight,
 		MaxPromptLength:        promptMax,
 		AudioReferencesAllowed: audioRefs > 0,
 		VideoReferencesAllowed: videoRefs > 0,

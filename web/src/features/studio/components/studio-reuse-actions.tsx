@@ -57,7 +57,12 @@ export function StudioReuseActions(props: {
     selected ?? {},
     Number(inputs.settings.duration),
     String(inputs.settings.quality ?? ''),
-    String(inputs.settings.ratio ?? '')
+    String(inputs.settings.ratio ?? ''),
+    {
+      images: inputs.details?.referenceImages?.length ?? 0,
+      audio: inputs.details?.referenceAudios?.length ?? 0,
+      video: inputs.details?.referenceVideos?.length ?? 0,
+    }
   ).maxPromptLength
   const invalidInstructions =
     action === 'edit' &&

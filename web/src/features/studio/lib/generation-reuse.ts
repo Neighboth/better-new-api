@@ -58,7 +58,12 @@ export function getEligibleStudioModels(
       model,
       duration,
       quality,
-      ratio
+      ratio,
+      {
+        images: details?.referenceImages?.length ?? 0,
+        audio: details?.referenceAudios?.length ?? 0,
+        video: details?.referenceVideos?.length ?? 0,
+      }
     )
     if (
       checkPrompt &&
@@ -102,7 +107,10 @@ export function getEligibleStudioModels(
     }
     return (
       options.maxTotalReferences <= 0 ||
-      imageCount + audioCount + videoCount <= options.maxTotalReferences
+      imageCount * options.referenceImageWeight +
+        audioCount * options.referenceAudioWeight +
+        videoCount * options.referenceVideoWeight <=
+        options.maxTotalReferences
     )
   })
 }

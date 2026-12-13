@@ -141,8 +141,14 @@ func PlaygroundImages(c *gin.Context) {
 					refs = append(refs, ref)
 				}
 				md["reference_images"] = refs
+				md["reference_image_count"] = optimized.ReferenceCounts.Images
+				md["reference_audio_count"] = optimized.ReferenceCounts.Audio
+				md["reference_video_count"] = optimized.ReferenceCounts.Video
 			}
 			imageReq["metadata"] = md
+		}
+		if !enforceStudioImageRules(c, modelName, size, quality, ratio, imageReq["prompt"].(string), md) {
+			return
 		}
 		bodyBytes, _ = common.Marshal(imageReq)
 	}
@@ -275,7 +281,13 @@ func PlaygroundVideo(c *gin.Context) {
 					refs = append(refs, ref)
 				}
 				req.Metadata["reference_images"] = refs
+				req.Metadata["reference_image_count"] = optimized.ReferenceCounts.Images
+				req.Metadata["reference_audio_count"] = optimized.ReferenceCounts.Audio
+				req.Metadata["reference_video_count"] = optimized.ReferenceCounts.Video
 			}
+		}
+		if !enforceStudioVideoRules(c, req) {
+			return
 		}
 		bodyBytes, _ = common.Marshal(req)
 	}

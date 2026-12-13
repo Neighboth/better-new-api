@@ -3,6 +3,7 @@ package controller
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
@@ -32,7 +33,12 @@ func TestStudioOptimizerAppliesSelectedModelPromptLimitOnRealRelayPath(t *testin
 	setting.StudioPromptSearchEnabled = false
 	configured := operation_setting.MediaModel{Model: "fixture-media", MaxPromptLength: 6, DefaultRatio: "1:1", Ratios: []string{"1:1", "9:16"}, Constraints: []operation_setting.MediaModelConstraint{{Ratios: []string{"9:16"}, MaxPromptLength: 3}}}
 	setting.ImageModels, setting.VideoModels = []operation_setting.MediaModel{configured}, []operation_setting.MediaModel{configured}
-	requests := make(chan string, 4)
+	type capturedRequest struct {
+		prompt string
+		images []string
+	}
+	requests := make(chan capturedRequest, 10)
+	useSearchTools := false
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var request struct {
 			Messages []struct {
@@ -57,9 +63,27 @@ func TestStudioOptimizerAppliesSelectedModelPromptLimitOnRealRelayPath(t *testin
 			return
 		}
 		text, _ := part["text"].(string)
-		requests <- text
+		capture := capturedRequest{prompt: text}
+		for _, raw := range parts {
+			entry, _ := raw.(map[string]interface{})
+			if image, ok := entry["image_url"].(map[string]interface{}); ok {
+				url, _ := image["url"].(string)
+				capture.images = append(capture.images, url)
+			}
+		}
+		requests <- capture
+		answer := "A😀BCDE"
+		if useSearchTools && len(request.Messages) == 2 {
+			answer = `{"tool":"image_search","arguments":{"query":"fixture"}}`
+		}
+		body, err := common.Marshal(gin.H{"id": "fixture", "object": "chat.completion", "model": "fixture-optimizer", "choices": []gin.H{{"index": 0, "message": gin.H{"role": "assistant", "content": answer}, "finish_reason": "stop"}}, "usage": gin.H{"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}})
+		if err != nil {
+			t.Error(err)
+			w.WriteHeader(500)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"id":"fixture","object":"chat.completion","model":"fixture-optimizer","choices":[{"index":0,"message":{"role":"assistant","content":"A😀BCDE"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`))
+		_, _ = w.Write(body)
 	}))
 	t.Cleanup(provider.Close)
 	service.InitHttpClient()
@@ -75,11 +99,57 @@ func TestStudioOptimizerAppliesSelectedModelPromptLimitOnRealRelayPath(t *testin
 			assert.True(t, result.Optimized)
 			assert.Equal(t, "A😀", result.Prompt)
 			select {
-			case prompt := <-requests:
-				assert.Equal(t, "A😀", prompt)
+			case captured := <-requests:
+				assert.Equal(t, "A😀", captured.prompt)
 			default:
 				t.Fatal("optimizer did not call the loopback provider")
 			}
+		})
+	}
+	t.Run("six configured image references reach real optimizer without the old five image truncation", func(t *testing.T) {
+		setting.ImageModels = []operation_setting.MediaModel{{Model: "six-images", ReferenceImage: true, MaxReferenceImages: 6}}
+		refs := []string{"/i1.png", "/i2.png", "/i3.png", "/i4.png", "/i5.png", "/i6.png"}
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodPost, "/pg/images/generations", nil)
+		result, err := RunStudioOptimization(c, 941, "default", &relaycommon.TaskSubmitReq{Model: "six-images", Prompt: "fixture", Metadata: map[string]interface{}{"reference_images": refs}}, "image")
+		require.NoError(t, err)
+		assert.Equal(t, refs, result.References)
+		assert.Equal(t, refs, (<-requests).images)
+	})
+	search := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"results":[{"url":"/search1.png"},{"url":"/search2.png"}]}`))
+	}))
+	t.Cleanup(search.Close)
+	online := operation_setting.GetOnlineSearchSetting()
+	originalSearch := *online
+	t.Cleanup(func() { *online = originalSearch })
+	online.SearXNGURL = search.URL
+	setting.StudioPromptSearchEnabled = true
+	useSearchTools = true
+	for _, test := range []struct {
+		name        string
+		constraints []operation_setting.MediaModelConstraint
+		expected    []string
+	}{
+		{"weighted shared room", nil, []string{"/user.png", "/search1.png", "/user.wav", "/user.mp4"}},
+		{"search image condition cannot disable an existing video", []operation_setting.MediaModelConstraint{{MinImageReferences: 2, MaxVideoReferences: -1}}, []string{"/user.png", "/user.wav", "/user.mp4"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			setting.VideoModels = []operation_setting.MediaModel{{Model: "mixed", ReferenceImage: true, MaxReferenceImages: 5, AudioReference: true, MaxAudioReferences: 3, VideoReference: true, MaxVideoReferences: 10, ReferenceVideoWeight: 3, MaxTotalReferences: 6, Constraints: test.constraints}}
+			req := &relaycommon.TaskSubmitReq{Model: "mixed", Prompt: "fixture", Metadata: map[string]interface{}{"reference_images": []string{"/user.png", "/user.wav", "/user.mp4"}, "reference_image_count": 1, "reference_audio_count": 1, "reference_video_count": 1}}
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/pg/videos/generations", nil)
+			result, err := RunStudioOptimization(c, 941, "default", req, "video")
+			require.NoError(t, err)
+			assert.Equal(t, test.expected, result.References)
+			for range 2 {
+				assert.Equal(t, []string{"/user.png"}, (<-requests).images)
+			}
+			assert.Equal(t, 1, result.ReferenceCounts.Audio)
+			assert.Equal(t, 1, result.ReferenceCounts.Video)
+			assert.Equal(t, len(result.References)-2, result.ReferenceCounts.Images)
+			assert.False(t, strings.Contains(result.Prompt, "image_search"))
 		})
 	}
 }

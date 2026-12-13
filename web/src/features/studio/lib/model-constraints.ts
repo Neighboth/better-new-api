@@ -21,8 +21,8 @@ For commercial licensing, please contact support@quantumnous.com
  * Per-model option rules for the Studio.
  *
  * Administrators can attach conditional rules to a model. Every rule matches
- * on up to three dimensions (selected duration, selected quality, selected
- * aspect ratio); all non-empty dimensions must hold. Effects narrow the
+ * on duration, quality, aspect ratio and minimum counts for each reference
+ * modality; all non-empty conditions must hold. Effects narrow the
  * offered durations/qualities/ratios and/or override the reference-image cap.
  * Multiple matching rules all apply - a later rule overrides an earlier one
  * per field. `max_reference_images` uses a sentinel: 0 = no override,
@@ -33,6 +33,12 @@ export type ModelConstraint = {
   durations?: number[]
   qualities?: string[]
   ratios?: string[]
+  min_image_references?: number
+  min_audio_references?: number
+  min_video_references?: number
+  reference_image_weight?: number
+  reference_audio_weight?: number
+  reference_video_weight?: number
   durations_only?: number[]
   qualities_only?: string[]
   ratios_only?: string[]
@@ -44,6 +50,9 @@ export type ModelConstraint = {
 }
 
 export type ModelRuleInput = {
+  reference_image_weight?: number
+  reference_audio_weight?: number
+  reference_video_weight?: number
   default_duration?: number
   default_quality?: string
   default_ratio?: string
@@ -62,6 +71,9 @@ export type ModelRuleInput = {
 }
 
 export type EffectiveModelOptions = {
+  referenceImageWeight: number
+  referenceAudioWeight: number
+  referenceVideoWeight: number
   durations: number[]
   qualities: string[]
   ratios: string[]
@@ -97,11 +109,14 @@ export function getRemainingReferenceCapacity(
   modalityCap: number,
   currentModalityCount: number,
   combinedCap: number,
-  totalSelectedCount: number
+  totalSelectedCount: number,
+  referenceWeight = 1
 ): number {
   const modalityRoom = Math.max(0, modalityCap - currentModalityCount)
   if (combinedCap <= 0) return modalityRoom
-  const sharedRoom = Math.max(0, combinedCap - totalSelectedCount)
+  const sharedRoom = Math.floor(
+    Math.max(0, combinedCap - totalSelectedCount) / Math.max(1, referenceWeight)
+  )
   return Math.min(modalityRoom, sharedRoom)
 }
 
@@ -127,8 +142,16 @@ function ruleMatches(
   rule: ModelConstraint,
   duration: number | undefined,
   quality: string | undefined,
-  ratio: string | undefined
+  ratio: string | undefined,
+  counts: StudioReferenceCounts
 ): boolean {
+  if (
+    counts.images < (rule.min_image_references ?? 0) ||
+    counts.audio < (rule.min_audio_references ?? 0) ||
+    counts.video < (rule.min_video_references ?? 0)
+  ) {
+    return false
+  }
   if (rule.durations?.length) {
     if (duration === undefined || !rule.durations.includes(duration)) {
       return false
@@ -143,11 +166,18 @@ function ruleMatches(
   return true
 }
 
+export type StudioReferenceCounts = {
+  images: number
+  audio: number
+  video: number
+}
+
 export function resolveEffectiveModelOptions(
   model: ModelRuleInput,
   duration?: number,
   quality?: string,
-  ratio?: string
+  ratio?: string,
+  counts: StudioReferenceCounts = { images: 0, audio: 0, video: 0 }
 ): EffectiveModelOptions {
   duration ??= model.default_duration
   quality ||= model.default_quality
@@ -167,6 +197,9 @@ export function resolveEffectiveModelOptions(
     maxRefs = DEFAULT_REFERENCE_IMAGE_CAP
   }
   let maxTotalRefs = Math.max(0, model.max_total_references ?? 0)
+  let imageWeight = Math.min(50, Math.max(1, model.reference_image_weight ?? 1))
+  let audioWeight = Math.min(50, Math.max(1, model.reference_audio_weight ?? 1))
+  let videoWeight = Math.min(50, Math.max(1, model.reference_video_weight ?? 1))
   let maxPromptLength =
     model.max_prompt_length && model.max_prompt_length > 0
       ? model.max_prompt_length
@@ -183,7 +216,7 @@ export function resolveEffectiveModelOptions(
   }
 
   for (const rule of model.constraints ?? []) {
-    if (!ruleMatches(rule, duration, quality, ratio)) continue
+    if (!ruleMatches(rule, duration, quality, ratio, counts)) continue
     durations = intersectNumbers(durations, rule.durations_only)
     qualities = intersectStrings(qualities, rule.qualities_only)
     ratios = intersectStrings(ratios, rule.ratios_only)
@@ -199,6 +232,15 @@ export function resolveEffectiveModelOptions(
     ) {
       maxTotalRefs = rule.max_total_references
     }
+    if (rule.reference_image_weight && rule.reference_image_weight > 0) {
+      imageWeight = Math.min(50, rule.reference_image_weight)
+    }
+    if (rule.reference_audio_weight && rule.reference_audio_weight > 0) {
+      audioWeight = Math.min(50, rule.reference_audio_weight)
+    }
+    if (rule.reference_video_weight && rule.reference_video_weight > 0) {
+      videoWeight = Math.min(50, rule.reference_video_weight)
+    }
     if (
       typeof rule.max_prompt_length === 'number' &&
       rule.max_prompt_length > 0
@@ -206,16 +248,27 @@ export function resolveEffectiveModelOptions(
       maxPromptLength = rule.max_prompt_length
     }
     if (rule.max_audio_references === -1) maxAudioRefs = 0
-    else if (rule.max_audio_references && maxAudioRefs > 0) {
+    else if (
+      rule.max_audio_references &&
+      rule.max_audio_references > 0 &&
+      model.audio_reference
+    ) {
       maxAudioRefs = rule.max_audio_references
     }
     if (rule.max_video_references === -1) maxVideoRefs = 0
-    else if (rule.max_video_references && maxVideoRefs > 0) {
+    else if (
+      rule.max_video_references &&
+      rule.max_video_references > 0 &&
+      model.video_reference
+    ) {
       maxVideoRefs = rule.max_video_references
     }
   }
   if (!model.reference_image) maxRefs = 0
   return {
+    referenceImageWeight: imageWeight,
+    referenceAudioWeight: audioWeight,
+    referenceVideoWeight: videoWeight,
     durations,
     qualities,
     ratios,

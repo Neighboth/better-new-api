@@ -49,6 +49,9 @@ function renderSettings() {
             videoModels: [
               {
                 model: 'video-rule',
+                reference_image: true,
+                audio_reference: true,
+                video_reference: true,
                 max_prompt_length: 600,
                 durations: [5],
                 constraints: [{}],
@@ -125,4 +128,46 @@ it('video model rules retain duration fields and save their independent prompt l
   expect(
     JSON.parse(payload.options['playground_setting.image_models'])
   ).toEqual([expect.objectContaining({ max_prompt_length: 300 })])
+})
+
+it('video reference budgets save per-kind weights and reference-presence conditions with their effects', async () => {
+  renderSettings()
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('tab', { name: /Video Models/ }))
+  await user.click(screen.getByRole('button', { name: /video-rule/ }))
+  fireEvent.change(
+    screen.getAllByRole('spinbutton', { name: 'Video reference cost' })[0],
+    { target: { value: '3' } }
+  )
+  fireEvent.change(
+    screen.getByRole('spinbutton', { name: 'Minimum audio references' }),
+    { target: { value: '1' } }
+  )
+  fireEvent.change(
+    screen.getAllByRole('spinbutton', { name: 'Video reference cost' })[1],
+    { target: { value: '4' } }
+  )
+  fireEvent.change(
+    screen.getAllByRole('spinbutton', { name: 'Max combined references' })[1],
+    { target: { value: '15' } }
+  )
+  await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await waitFor(() => expect(api.put).toHaveBeenCalled())
+  const payload = vi.mocked(api.put).mock.calls[0][1] as {
+    options: Record<string, string>
+  }
+  expect(
+    JSON.parse(payload.options['playground_setting.video_models'])
+  ).toEqual([
+    expect.objectContaining({
+      reference_video_weight: 3,
+      constraints: [
+        expect.objectContaining({
+          min_audio_references: 1,
+          reference_video_weight: 4,
+          max_total_references: 15,
+        }),
+      ],
+    }),
+  ])
 })

@@ -338,6 +338,9 @@ export interface WebSearchResponse {
  * it. The studio shows exactly the options of the selected model.
  */
 export interface MediaModelRuntime {
+  reference_image_weight?: number
+  reference_audio_weight?: number
+  reference_video_weight?: number
   model: string
   display_name?: string
   tag?: string
@@ -370,6 +373,12 @@ export interface MediaModelRuntime {
 
 /** One conditional option rule for a model - see MediaModelConstraint in the backend. */
 export interface MediaModelConstraintRuntime {
+  min_image_references?: number
+  min_audio_references?: number
+  min_video_references?: number
+  reference_image_weight?: number
+  reference_audio_weight?: number
+  reference_video_weight?: number
   durations?: number[]
   qualities?: string[]
   ratios?: string[]

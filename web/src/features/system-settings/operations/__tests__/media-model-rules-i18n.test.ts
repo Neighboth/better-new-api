@@ -21,6 +21,17 @@ it.each(Object.entries({ en, fr, ja, ru, tr, vi, zh, 'zh-TW': zhTW }))(
       'Default ratio',
       'Offer only ratios',
       '{{count}} / {{max}} characters',
+      'Image reference cost',
+      'Audio reference cost',
+      'Video reference cost',
+      'Minimum image references',
+      'Minimum audio references',
+      'Minimum video references',
+      'Each reference consumes this many shared budget units. Default: 1.',
+      '0 = keep the model cost',
+      '0 = any reference count',
+      'Shared reference budget',
+      'The combined limit is measured in reference cost units.',
     ]) {
       expect(translations[key], key).toBeTruthy()
       if (language !== 'en') expect(translations[key], key).not.toBe(key)

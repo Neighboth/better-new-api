@@ -1,5 +1,16 @@
 {
   "translation": {
+    "Image reference cost": "Görüntü referansı maliyeti",
+    "Audio reference cost": "Ses referansı maliyeti",
+    "Video reference cost": "Video referansı maliyeti",
+    "Minimum image references": "En az görüntü referansı",
+    "Minimum audio references": "En az ses referansı",
+    "Minimum video references": "En az video referansı",
+    "Each reference consumes this many shared budget units. Default: 1.": "Her referans ortak bütçeden bu kadar birim tüketir. Varsayılan: 1.",
+    "0 = keep the model cost": "0 = model maliyetini koru",
+    "0 = any reference count": "0 = referans sayısından bağımsız",
+    "Shared reference budget": "Ortak referans bütçesi",
+    "The combined limit is measured in reference cost units.": "Birleşik sınır referans maliyet birimleriyle ölçülür.",
     "Prompt character limit": "İstem karakter sınırı",
     "{{count}} / {{max}} characters": "{{count}} / {{max}} karakter",
     "Video chunk failed": "Video parçası oluşturulamadı",

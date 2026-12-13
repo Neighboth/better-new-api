@@ -1,5 +1,16 @@
 {
   "translation": {
+    "Image reference cost": "圖像參考成本",
+    "Audio reference cost": "音訊參考成本",
+    "Video reference cost": "影片參考成本",
+    "Minimum image references": "最少圖像參考數",
+    "Minimum audio references": "最少音訊參考數",
+    "Minimum video references": "最少影片參考數",
+    "Each reference consumes this many shared budget units. Default: 1.": "每個參考檔案消耗相應的共用預算單位。預設：1。",
+    "0 = keep the model cost": "0 = 保留模型成本",
+    "0 = any reference count": "0 = 任意參考數量",
+    "Shared reference budget": "共用參考預算",
+    "The combined limit is measured in reference cost units.": "合併上限以參考成本單位計量。",
     "Prompt character limit": "提示詞字元數上限",
     "{{count}} / {{max}} characters": "{{count}} / {{max}} 個字元",
     "Video chunk failed": "影片片段產生失敗",

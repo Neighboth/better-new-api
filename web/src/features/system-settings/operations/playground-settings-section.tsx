@@ -62,6 +62,12 @@ import { useUpdateOptionsBulk } from '../hooks/use-update-option'
  * model.
  */
 export type MediaModelConstraintConfig = {
+  min_image_references?: number
+  min_audio_references?: number
+  min_video_references?: number
+  reference_image_weight?: number
+  reference_audio_weight?: number
+  reference_video_weight?: number
   /** Client-side row identity only; stripped before persisting. */
   _rowId?: string
   /** Match conditions (empty array = any value matches). */
@@ -82,6 +88,9 @@ export type MediaModelConstraintConfig = {
 }
 
 export type MediaModelConfig = {
+  reference_image_weight?: number
+  reference_audio_weight?: number
+  reference_video_weight?: number
   /** Client-side React row identity only; it is stripped before persisting. */
   _rowId?: string
   model: string
@@ -291,6 +300,101 @@ type MediaModelBlockProps = {
   onChange: (patch: Partial<MediaModelConfig>) => void
 }
 
+function ReferenceBudgetFields(props: {
+  model: MediaModelConfig
+  value: MediaModelConstraintConfig
+  onChange: (patch: Partial<MediaModelConstraintConfig>) => void
+  conditional?: boolean
+}) {
+  const { t } = useTranslation()
+  const fields = [
+    {
+      cost: 'reference_image_weight',
+      minimum: 'min_image_references',
+      costLabel: t('Image reference cost'),
+      minimumLabel: t('Minimum image references'),
+      visible: true,
+    },
+    {
+      cost: 'reference_audio_weight',
+      minimum: 'min_audio_references',
+      costLabel: t('Audio reference cost'),
+      minimumLabel: t('Minimum audio references'),
+      visible: props.model.audio_reference,
+    },
+    {
+      cost: 'reference_video_weight',
+      minimum: 'min_video_references',
+      costLabel: t('Video reference cost'),
+      minimumLabel: t('Minimum video references'),
+      visible: props.model.video_reference,
+    },
+  ] as const
+  return (
+    <fieldset className='space-y-3'>
+      <legend className='text-sm font-medium'>
+        {t('Shared reference budget')}
+      </legend>
+      <SettingsDescription>
+        {t(
+          'Each reference consumes this many shared budget units. Default: 1.'
+        )}
+      </SettingsDescription>
+      <div className='grid grid-cols-1 gap-3 sm:grid-cols-3'>
+        {fields
+          .filter((field) => field.visible)
+          .map((field) => (
+            <div className='space-y-1.5' key={field.cost}>
+              <Label className='text-sm font-medium'>{field.costLabel}</Label>
+              <Input
+                aria-label={field.costLabel}
+                type='number'
+                min={props.conditional ? 0 : 1}
+                max={50}
+                value={props.value[field.cost] ?? (props.conditional ? 0 : 1)}
+                onChange={(event) =>
+                  props.onChange({
+                    [field.cost]: clampInt(
+                      event.target.value,
+                      props.conditional ? 0 : 1,
+                      50,
+                      props.conditional ? 0 : 1
+                    ),
+                  })
+                }
+              />
+              {props.conditional && (
+                <>
+                  <SettingsDescription>
+                    {t('0 = keep the model cost')}
+                  </SettingsDescription>
+                  <Label className='text-sm font-medium'>
+                    {field.minimumLabel}
+                  </Label>
+                  <Input
+                    aria-label={field.minimumLabel}
+                    type='number'
+                    min={0}
+                    max={50}
+                    value={props.value[field.minimum] ?? 0}
+                    onChange={(event) =>
+                      props.onChange({
+                        [field.minimum]: clampInt(event.target.value, 0, 50, 0),
+                      })
+                    }
+                  />
+                  <SettingsDescription>
+                    {t('0 = any reference count')}
+                  </SettingsDescription>
+                </>
+              )}
+            </div>
+          ))}
+      </div>
+    </fieldset>
+  )
+}
+
 /** Shared "Reference images" block: master switch + per-model cap. */
 function ReferenceImageBlock(props: MediaModelBlockProps) {
   const { t } = useTranslation()
@@ -356,6 +460,9 @@ function ReferenceImageBlock(props: MediaModelBlockProps) {
             value={value.max_total_references ?? 0}
           />
           <SettingsDescription>{t('0 = no combined cap')}</SettingsDescription>
+          <SettingsDescription>
+            {t('The combined limit is measured in reference cost units.')}
+          </SettingsDescription>
         </div>
         <div className='flex items-center gap-3'>
           <Label className='shrink-0 text-sm font-medium'>
@@ -381,6 +488,7 @@ function ReferenceImageBlock(props: MediaModelBlockProps) {
           />
         </div>
       </div>
+      <ReferenceBudgetFields model={value} value={value} onChange={onChange} />
     </div>
   )
 }
@@ -450,6 +558,12 @@ function RuleEditorRow(props: RuleRowProps) {
           values={rule.ratios ?? []}
         />
       </div>
+      <ReferenceBudgetFields
+        model={model}
+        value={rule}
+        onChange={onChange}
+        conditional
+      />
       <div className='grid grid-cols-1 gap-3 sm:grid-cols-4'>
         {props.mode === 'video' && (
           <TagField

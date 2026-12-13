@@ -1,5 +1,16 @@
 {
   "translation": {
+    "Image reference cost": "Стоимость изображения-образца",
+    "Audio reference cost": "Стоимость аудиообразца",
+    "Video reference cost": "Стоимость видеообразца",
+    "Minimum image references": "Минимум изображений-образцов",
+    "Minimum audio references": "Минимум аудиообразцов",
+    "Minimum video references": "Минимум видеообразцов",
+    "Each reference consumes this many shared budget units. Default: 1.": "Каждый образец расходует указанное число единиц общего бюджета. По умолчанию: 1.",
+    "0 = keep the model cost": "0 = сохранить стоимость модели",
+    "0 = any reference count": "0 = любое число образцов",
+    "Shared reference budget": "Общий бюджет образцов",
+    "The combined limit is measured in reference cost units.": "Общий лимит измеряется в единицах стоимости образцов.",
     "Prompt character limit": "Ограничение длины запроса",
     "{{count}} / {{max}} characters": "{{count}} / {{max}} символов",
     "Video chunk failed": "Не удалось создать фрагмент видео",

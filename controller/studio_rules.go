@@ -21,6 +21,7 @@ package controller
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"unicode/utf16"
 
@@ -54,27 +55,28 @@ func containsStringFold(list []string, want string) bool {
 // metadataCount reads a numeric metadata counter the client may set to
 // distinguish image/audio/video references in a flat reference_images list.
 func metadataCount(metadata map[string]interface{}, key string) (int, bool) {
-	if metadata == nil {
+	value, exists := metadata[key]
+	if !exists {
 		return 0, false
 	}
-	switch v := metadata[key].(type) {
+	switch v := value.(type) {
 	case int:
 		if v < 0 {
-			return 0, true
+			return -1, true
 		}
 		return v, true
 	case int64:
-		if v < 0 {
-			return 0, true
+		if v < 0 || uint64(v) > uint64(^uint(0)>>1) {
+			return -1, true
 		}
 		return int(v), true
 	case float64:
-		if v < 0 {
-			return 0, true
+		if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || v != math.Trunc(v) || v >= float64(^uint(0)>>1) {
+			return -1, true
 		}
 		return int(v), true
 	default:
-		return 0, false
+		return -1, true
 	}
 }
 
@@ -86,6 +88,12 @@ func referenceCounts(metadata map[string]interface{}, flat []string) (images, au
 		aud, _ := metadataCount(metadata, "reference_audio_count")
 		vid, _ := metadataCount(metadata, "reference_video_count")
 		return img, aud, vid
+	}
+	if _, audioSet := metadata["reference_audio_count"]; audioSet {
+		return -1, 0, 0
+	}
+	if _, videoSet := metadata["reference_video_count"]; videoSet {
+		return -1, 0, 0
 	}
 	return len(flat), 0, 0
 }
@@ -158,7 +166,10 @@ func enforceStudioVideoRules(c *gin.Context, req *relaycommon.TaskSubmitReq) boo
 		return studioPromptLength(req.Prompt) <= service.DefaultStudioPromptMaxLength ||
 			denyStudioRequest(c, "Prompt exceeds the %d-character limit.", service.DefaultStudioPromptMaxLength)
 	}
-	effective := service.ResolveEffectiveStudioModel(*m, req.Duration, req.Duration > 0, req.Quality, req.Ratio)
+	flat := metadataReferenceImages(req.Metadata)
+	images, audio, video := referenceCounts(req.Metadata, flat)
+	counts := service.StudioReferenceCounts{Images: images, Audio: audio, Video: video}
+	effective := service.ResolveEffectiveStudioModel(*m, req.Duration, req.Duration > 0, req.Quality, req.Ratio, counts)
 	if studioPromptLength(req.Prompt) > effective.MaxPromptLength {
 		return denyStudioRequest(c, "Prompt exceeds the %d-character limit for model %s.", effective.MaxPromptLength, m.Model)
 	}
@@ -172,10 +183,11 @@ func enforceStudioVideoRules(c *gin.Context, req *relaycommon.TaskSubmitReq) boo
 		return denyStudioRequest(c, "Model %s does not support aspect ratio %q at these settings.", m.Model, r)
 	}
 
-	flat := metadataReferenceImages(req.Metadata)
-	images, audio, video := referenceCounts(req.Metadata, flat)
 	if !studioReferencesWithinCaps(c, m.Model, images, audio, video, len(flat), effective.MaxTotalReferences) {
 		return false
+	}
+	if !effective.ReferenceBudgetAllows(counts) {
+		return denyStudioRequest(c, "Model %s exceeds its shared reference budget of %d units.", m.Model, effective.MaxTotalReferences)
 	}
 
 	imageCap := effective.MaxReferenceImages
@@ -229,9 +241,15 @@ func enforceStudioVideoRules(c *gin.Context, req *relaycommon.TaskSubmitReq) boo
 // pass through.
 func enforceStudioImageRules(c *gin.Context, modelName string, size string, quality string, ratio string, prompt string, metadata map[string]interface{}) bool {
 	m := service.FindMediaModel("image", modelName)
+	flat := metadataReferenceImages(metadata)
+	images, audio, video := referenceCounts(metadata, flat)
+	if audio != 0 || video != 0 {
+		return denyStudioRequest(c, "Image models only accept image references; reference counts do not match the submitted media.")
+	}
+	counts := service.StudioReferenceCounts{Images: images}
 	maxLength := service.DefaultStudioPromptMaxLength
 	if m != nil {
-		effective := service.ResolveEffectiveStudioModel(*m, 0, false, quality, ratio)
+		effective := service.ResolveEffectiveStudioModel(*m, 0, false, quality, ratio, counts)
 		maxLength = effective.MaxPromptLength
 	}
 	if studioPromptLength(prompt) > maxLength {
@@ -240,7 +258,7 @@ func enforceStudioImageRules(c *gin.Context, modelName string, size string, qual
 	if m == nil {
 		return true
 	}
-	effective := service.ResolveEffectiveStudioModel(*m, 0, false, quality, ratio)
+	effective := service.ResolveEffectiveStudioModel(*m, 0, false, quality, ratio, counts)
 	if s := strings.TrimSpace(size); s != "" && len(m.Sizes) > 0 && !containsStringFold(m.Sizes, s) {
 		return denyStudioRequest(c, "Model %s does not support size %q.", m.Model, s)
 	}
@@ -250,10 +268,11 @@ func enforceStudioImageRules(c *gin.Context, modelName string, size string, qual
 	if ratio != "" && len(m.Ratios) > 0 && !containsStringFold(effective.Ratios, ratio) {
 		return denyStudioRequest(c, "Model %s does not support aspect ratio %q at these settings.", m.Model, ratio)
 	}
-	flat := metadataReferenceImages(metadata)
-	images, _, _ := referenceCounts(metadata, flat)
 	if !studioReferencesWithinCaps(c, m.Model, images, 0, 0, len(flat), effective.MaxTotalReferences) {
 		return false
+	}
+	if !effective.ReferenceBudgetAllows(counts) {
+		return denyStudioRequest(c, "Model %s exceeds its shared reference budget of %d units.", m.Model, effective.MaxTotalReferences)
 	}
 	if images > effective.MaxReferenceImages {
 		if !effective.ReferencesAllowed {

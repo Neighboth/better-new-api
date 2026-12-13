@@ -1,5 +1,16 @@
 {
   "translation": {
+    "Image reference cost": "Chi phí ảnh tham chiếu",
+    "Audio reference cost": "Chi phí âm thanh tham chiếu",
+    "Video reference cost": "Chi phí video tham chiếu",
+    "Minimum image references": "Số ảnh tham chiếu tối thiểu",
+    "Minimum audio references": "Số âm thanh tham chiếu tối thiểu",
+    "Minimum video references": "Số video tham chiếu tối thiểu",
+    "Each reference consumes this many shared budget units. Default: 1.": "Mỗi tham chiếu tiêu thụ số đơn vị ngân sách chung này. Mặc định: 1.",
+    "0 = keep the model cost": "0 = giữ chi phí của mô hình",
+    "0 = any reference count": "0 = bất kỳ số lượng tham chiếu nào",
+    "Shared reference budget": "Ngân sách tham chiếu chung",
+    "The combined limit is measured in reference cost units.": "Giới hạn tổng được tính bằng đơn vị chi phí tham chiếu.",
     "Prompt character limit": "Giới hạn ký tự lời nhắc",
     "{{count}} / {{max}} characters": "{{count}} / {{max}} ký tự",
     "Video chunk failed": "Không tạo được đoạn video",

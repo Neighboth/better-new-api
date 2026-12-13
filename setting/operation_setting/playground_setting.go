@@ -22,17 +22,24 @@ type MediaModelConstraint struct {
 	Durations []int    `json:"durations,omitempty"`
 	Qualities []string `json:"qualities,omitempty"`
 	Ratios    []string `json:"ratios,omitempty"`
+	// Minimum submitted reference counts; zero means no condition.
+	MinImageReferences int `json:"min_image_references,omitempty"`
+	MinAudioReferences int `json:"min_audio_references,omitempty"`
+	MinVideoReferences int `json:"min_video_references,omitempty"`
 
 	// Effects (empty / 0 = no effect).
 	DurationsOnly []int    `json:"durations_only,omitempty"`
 	QualitiesOnly []string `json:"qualities_only,omitempty"`
 	RatiosOnly    []string `json:"ratios_only,omitempty"`
 	// 0 = no override, -1 = references disabled, >=1 = cap override.
-	MaxReferenceImages int `json:"max_reference_images,omitempty"`
-	MaxTotalReferences int `json:"max_total_references,omitempty"`
-	MaxPromptLength    int `json:"max_prompt_length,omitempty"`
-	MaxAudioReferences int `json:"max_audio_references,omitempty"`
-	MaxVideoReferences int `json:"max_video_references,omitempty"`
+	MaxReferenceImages   int `json:"max_reference_images,omitempty"`
+	MaxTotalReferences   int `json:"max_total_references,omitempty"`
+	ReferenceImageWeight int `json:"reference_image_weight,omitempty"`
+	ReferenceAudioWeight int `json:"reference_audio_weight,omitempty"`
+	ReferenceVideoWeight int `json:"reference_video_weight,omitempty"`
+	MaxPromptLength      int `json:"max_prompt_length,omitempty"`
+	MaxAudioReferences   int `json:"max_audio_references,omitempty"`
+	MaxVideoReferences   int `json:"max_video_references,omitempty"`
 }
 
 // MediaModel is one image or video model the administrator offers in the
@@ -58,8 +65,12 @@ type MediaModel struct {
 	// web-search-discovered references combined). 0 = unset (clients treat it
 	// as 5). Ignored when ReferenceImage is false.
 	MaxReferenceImages int `json:"max_reference_images,omitempty"`
-	// MaxTotalReferences caps image, audio, and video references together; 0 is uncapped.
+	// MaxTotalReferences is a shared weighted reference budget; 0 adds no combined cap.
 	MaxTotalReferences int `json:"max_total_references,omitempty"`
+	// Shared-budget cost per reference, default 1; bounded to 50 units.
+	ReferenceImageWeight int `json:"reference_image_weight,omitempty"`
+	ReferenceAudioWeight int `json:"reference_audio_weight,omitempty"`
+	ReferenceVideoWeight int `json:"reference_video_weight,omitempty"`
 	// MaxPromptLength is the maximum prompt length in Unicode characters; 0 uses the default.
 	MaxPromptLength int `json:"max_prompt_length,omitempty"`
 	// Constraints are conditional rules narrowing the options per selection.

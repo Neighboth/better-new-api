@@ -28,6 +28,31 @@ import {
 } from '../model-constraints'
 
 describe('resolveEffectiveModelOptions', () => {
+  it('an audio reference activates the video cap and video references consume weighted shared units', () => {
+    const model = {
+      reference_image: true,
+      max_reference_images: 5,
+      audio_reference: true,
+      max_audio_references: 3,
+      video_reference: true,
+      max_video_references: 10,
+      max_total_references: 15,
+      reference_video_weight: 3,
+      constraints: [{ min_audio_references: 1, max_video_references: 4 }],
+    }
+    expect(resolveEffectiveModelOptions(model).maxVideoReferences).toBe(10)
+    const options = resolveEffectiveModelOptions(
+      model,
+      undefined,
+      undefined,
+      undefined,
+      { images: 5, audio: 1, video: 3 }
+    )
+    expect(options.maxVideoReferences).toBe(4)
+    expect(
+      getRemainingReferenceCapacity(4, 3, 15, 15, options.referenceVideoWeight)
+    ).toBe(0)
+  })
   it('omitted selections still apply the configured default prompt limit', () => {
     expect(
       resolveEffectiveModelOptions({

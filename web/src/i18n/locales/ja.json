@@ -1,5 +1,16 @@
 {
   "translation": {
+    "Image reference cost": "参照画像のコスト",
+    "Audio reference cost": "参照音声のコスト",
+    "Video reference cost": "参照動画のコスト",
+    "Minimum image references": "参照画像の最小数",
+    "Minimum audio references": "参照音声の最小数",
+    "Minimum video references": "参照動画の最小数",
+    "Each reference consumes this many shared budget units. Default: 1.": "参照ごとにこの数の共有予算単位を消費します。既定値：1。",
+    "0 = keep the model cost": "0 = モデルのコストを維持",
+    "0 = any reference count": "0 = 参照数を問わない",
+    "Shared reference budget": "共有参照予算",
+    "The combined limit is measured in reference cost units.": "合計上限は参照コストの単位で計算されます。",
     "Prompt character limit": "プロンプトの文字数制限",
     "{{count}} / {{max}} characters": "{{count}} / {{max}} 文字",
     "Video chunk failed": "動画セグメントの生成に失敗しました",

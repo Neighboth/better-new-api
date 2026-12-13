@@ -1,6 +1,9 @@
 package controller
 
 import (
+	"bytes"
+	"math"
+	"net/http"
 	"net/http/httptest"
 	"testing"
 
@@ -11,6 +14,53 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestStudioVideoRouteRejectsInvalidCountersAndWeightedOrConditionalExcessBeforeRelay(t *testing.T) {
+	setting := operation_setting.GetPlaygroundSetting()
+	original := setting.VideoModels
+	t.Cleanup(func() { setting.VideoModels = original })
+	setting.VideoModels = []operation_setting.MediaModel{{
+		Model: "reference-budget", ReferenceImage: true, MaxReferenceImages: 5,
+		AudioReference: true, MaxAudioReferences: 3, VideoReference: true, MaxVideoReferences: 10,
+		ReferenceVideoWeight: 3, MaxTotalReferences: 5,
+		Constraints: []operation_setting.MediaModelConstraint{{MinAudioReferences: 1, MaxVideoReferences: 1}},
+	}}
+	for _, test := range []struct{ name, metadata, message string }{
+		{"weighted excess", `{"reference_images":["i","v1","v2"],"reference_image_count":1,"reference_audio_count":0,"reference_video_count":2}`, "shared reference budget"},
+		{"audio condition", `{"reference_images":["a","v1","v2"],"reference_image_count":0,"reference_audio_count":1,"reference_video_count":2}`, "at most 1 video"},
+		{"fractional counter", `{"reference_images":["v"],"reference_image_count":0.5,"reference_video_count":1}`, "counts do not match"},
+		{"negative counter", `{"reference_images":[],"reference_image_count":-1}`, "counts do not match"},
+		{"huge counter", `{"reference_images":[],"reference_image_count":1e100}`, "counts do not match"},
+		{"string counter", `{"reference_images":[],"reference_image_count":"0"}`, "counts do not match"},
+		{"missing image counter", `{"reference_images":["v"],"reference_video_count":1}`, "counts do not match"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if test.name == "audio condition" {
+				setting.VideoModels[0].MaxTotalReferences = 15
+			} else {
+				setting.VideoModels[0].MaxTotalReferences = 5
+			}
+			response := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(response)
+			c.Request = httptest.NewRequest(http.MethodPost, "/pg/videos/generations", bytes.NewBufferString(`{"model":"reference-budget","prompt":"ok","metadata":`+test.metadata+`}`))
+			PlaygroundVideo(c)
+			assert.Contains(t, response.Body.String(), test.message)
+		})
+	}
+	response := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(response)
+	assert.True(t, enforceStudioVideoRules(c, &relaycommon.TaskSubmitReq{Model: "reference-budget", Prompt: "ok", Metadata: map[string]interface{}{
+		"reference_images": []string{"i", "a", "v"}, "reference_image_count": 1, "reference_audio_count": 1, "reference_video_count": 1,
+	}}))
+}
+
+func TestStudioReferenceCounterRejectsNonFiniteValues(t *testing.T) {
+	for _, value := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
+		count, explicit := metadataCount(map[string]interface{}{"reference_image_count": value}, "reference_image_count")
+		assert.True(t, explicit)
+		assert.Negative(t, count)
+	}
+}
 
 func TestStudioPromptLengthMatchesBrowserCharacterLimit(t *testing.T) {
 	assert.Equal(t, 4, studioPromptLength("A😀B"))

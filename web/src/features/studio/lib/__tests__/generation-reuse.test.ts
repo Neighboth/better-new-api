@@ -54,12 +54,23 @@ it('model eligibility preserves all modalities, conditional caps, settings and p
     base,
     { ...base, model: 'no-audio', audio_reference: false },
     { ...base, model: 'shared-limit', max_total_references: 1 },
+    {
+      ...base,
+      model: 'weighted-limit',
+      max_total_references: 2,
+      reference_audio_weight: 2,
+    },
     { ...base, model: 'short', max_prompt_length: 3 },
     { ...base, model: 'wrong-duration', durations: [10] },
     {
       ...base,
       model: 'rule-blocked',
       constraints: [{ durations: [5], max_audio_references: -1 }],
+    },
+    {
+      ...base,
+      model: 'presence-blocked',
+      constraints: [{ min_audio_references: 1, max_reference_images: -1 }],
     },
     { ...base, model: 'edit-only', edit_mode: 'only' as const },
   ]

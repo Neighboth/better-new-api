@@ -1,5 +1,16 @@
 {
   "translation": {
+    "Image reference cost": "Coût d’une référence image",
+    "Audio reference cost": "Coût d’une référence audio",
+    "Video reference cost": "Coût d’une référence vidéo",
+    "Minimum image references": "Nombre minimal de références image",
+    "Minimum audio references": "Nombre minimal de références audio",
+    "Minimum video references": "Nombre minimal de références vidéo",
+    "Each reference consumes this many shared budget units. Default: 1.": "Chaque référence consomme ce nombre d’unités du budget partagé. Par défaut : 1.",
+    "0 = keep the model cost": "0 = conserver le coût du modèle",
+    "0 = any reference count": "0 = nombre de références quelconque",
+    "Shared reference budget": "Budget partagé des références",
+    "The combined limit is measured in reference cost units.": "La limite combinée est mesurée en unités de coût des références.",
     "Prompt character limit": "Limite de caractères du prompt",
     "{{count}} / {{max}} characters": "{{count}} / {{max}} caractères",
     "Video chunk failed": "Échec de la génération du segment vidéo",

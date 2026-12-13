@@ -76,11 +76,12 @@ const studioToolMaxRounds = 4
 const studioSearchMaxReferences = 4
 
 type StudioOptimizeResult struct {
-	Prompt         string
-	NegativePrompt string
-	References     []string
-	Optimized      bool
-	Fallback       bool
+	Prompt          string
+	NegativePrompt  string
+	References      []string
+	ReferenceCounts service.StudioReferenceCounts
+	Optimized       bool
+	Fallback        bool
 }
 
 func metadataStudioFlag(metadata map[string]interface{}, key string) bool {
@@ -308,9 +309,6 @@ func buildOptimizerMessages(brief string, referenceImages []string, startFrame s
 	parts := []map[string]interface{}{}
 	parts = append(parts, map[string]interface{}{"type": "text", "text": brief})
 	refs := referenceImages
-	if len(refs) > 5 {
-		refs = refs[:5]
-	}
 	for i, ref := range refs {
 		parts = append(parts,
 			map[string]interface{}{"type": "text", "text": fmt.Sprintf("USER REFERENCE IMAGE %d/%d - attached by the user; match this subject's appearance, colors, wardrobe, brand/livery and overall look exactly.", i+1, len(refs))},
@@ -491,54 +489,29 @@ func RunStudioOptimization(parent *gin.Context, userID int, group string, req *r
 	}
 
 	mdl := effectiveModelFor(req.Model, modelKind)
+	flat := metadataReferenceImages(req.Metadata)
+	imageCount, audioCount, videoCount := referenceCounts(req.Metadata, flat)
 	effective := service.ResolveEffectiveStudioModel(
 		mdl, req.Duration, req.Duration > 0, req.Quality, req.Ratio,
+		service.StudioReferenceCounts{Images: imageCount, Audio: audioCount, Video: videoCount},
 	)
 	if studioPromptLength(req.Prompt) > effective.MaxPromptLength {
 		req.Prompt = truncateStudioPrompt(req.Prompt, effective.MaxPromptLength)
 	}
 
-	// The reference list is a flat multimodal channel upstream, ordered by the
-	// client as image, audio, video - the explicit counters in the metadata
-	// split it deterministically. Image references are capped by the model's
-	// reference rules; audio and video references have their own caps and are
-	// never trimmed to the image cap.
-	flat := metadataReferenceImages(req.Metadata)
-	imageCount, audioCount, videoCount := referenceCounts(req.Metadata, flat)
-	if imageCount > len(flat) {
-		imageCount = len(flat)
+	// Reject inconsistent user references instead of silently dropping inputs.
+	// The list is ordered image/audio/video; only images are sent to vision.
+	counts := service.StudioReferenceCounts{Images: imageCount, Audio: audioCount, Video: videoCount}
+	if imageCount < 0 || audioCount < 0 || videoCount < 0 || imageCount > len(flat) || audioCount > len(flat)-imageCount || videoCount != len(flat)-imageCount-audioCount {
+		return nil, fmt.Errorf("invalid Studio reference counts")
 	}
-	if audioCount > len(flat)-imageCount {
-		audioCount = len(flat) - imageCount
-	}
-	if videoCount > len(flat)-imageCount-audioCount {
-		videoCount = len(flat) - imageCount - audioCount
+	if !effective.ReferencesAllow(counts) {
+		return nil, fmt.Errorf("Studio references exceed the selected model's limits")
 	}
 	userImageRefs := flat[:imageCount]
 	rest := flat[imageCount:]
 	userAudioRefs := rest[:audioCount]
 	userVideoRefs := rest[audioCount : audioCount+videoCount]
-
-	audioCap := effective.MaxAudioReferences
-	videoCap := effective.MaxVideoReferences
-	maxImageRefs := effective.MaxReferenceImages
-	if effective.MaxTotalReferences > 0 {
-		remainingForImages := effective.MaxTotalReferences - len(userAudioRefs) - len(userVideoRefs)
-		if remainingForImages < maxImageRefs {
-			maxImageRefs = max(0, remainingForImages)
-		}
-	}
-	if !effective.ReferencesAllowed {
-		userImageRefs = nil
-	} else if len(userImageRefs) > maxImageRefs {
-		userImageRefs = userImageRefs[:maxImageRefs]
-	}
-	if len(userAudioRefs) > audioCap {
-		userAudioRefs = userAudioRefs[:audioCap]
-	}
-	if len(userVideoRefs) > videoCap {
-		userVideoRefs = userVideoRefs[:videoCap]
-	}
 
 	// Vision only ever sees the image references - audio/video data URLs are
 	// never valid image_url parts.
@@ -553,32 +526,27 @@ func RunStudioOptimization(parent *gin.Context, userID int, group string, req *r
 	negativeOut := removeNegativeContradictions(answer, negativeRaw)
 
 	merged := append([]string{}, userImageRefs...)
-	if effective.ReferencesAllowed {
-		for _, ref := range searchRefs {
-			if len(merged) >= maxImageRefs {
-				break
-			}
-			dup := false
-			for _, existing := range flat {
-				if existing == ref {
-					dup = true
-					break
-				}
-			}
-			if !dup {
-				merged = append(merged, ref)
-			}
+	for _, ref := range searchRefs {
+		if strings.TrimSpace(ref) == "" || containsStringFold(flat, ref) || containsStringFold(merged, ref) {
+			continue
+		}
+		nextCounts := service.StudioReferenceCounts{Images: len(merged) + 1, Audio: audioCount, Video: videoCount}
+		nextEffective := service.ResolveEffectiveStudioModel(mdl, req.Duration, req.Duration > 0, req.Quality, req.Ratio, nextCounts)
+		if nextEffective.ReferencesAllow(nextCounts) {
+			merged = append(merged, ref)
+			effective = nextEffective
 		}
 	}
 	merged = append(merged, userAudioRefs...)
 	merged = append(merged, userVideoRefs...)
 
 	return &StudioOptimizeResult{
-		Prompt:         truncateStudioPrompt(answer, effective.MaxPromptLength),
-		NegativePrompt: negativeOut,
-		References:     merged,
-		Optimized:      true,
-		Fallback:       false,
+		Prompt:          truncateStudioPrompt(answer, effective.MaxPromptLength),
+		NegativePrompt:  negativeOut,
+		References:      merged,
+		ReferenceCounts: service.StudioReferenceCounts{Images: len(merged) - audioCount - videoCount, Audio: audioCount, Video: videoCount},
+		Optimized:       true,
+		Fallback:        false,
 	}, nil
 }
 
