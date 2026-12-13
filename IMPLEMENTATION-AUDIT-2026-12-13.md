@@ -62,7 +62,7 @@
 | R36 | VERIFIED_LOCAL | Yalnız misafir IP/gün, hesap/gün ve ortak IP beklemesi; genel throttle ve aktif kayıt sınırı yok. Tek süreçte doğrulandı. |
 | R37 | VERIFIED_LOCAL | Relay üzerinden ilk SSE parçası karardan önce okundu; ret sağlayıcı isteğini iptal etti, bekleyen parça ve son işaret çıkmadı. Nonstream kapısı ayrıca sınandı. |
 | R38 | VERIFIED_LOCAL | Hesap grubu ve site modeli veya regex için birden fazla sabit UTC penceresi; paylaşılan istek sayısı, en geç açılan engelin Retry-After süresi. Dilim 30. |
-| R39 | IN_PROGRESS | Aynı kuralda giriş/çıkış/toplam VEYA eşiği, rezervasyon, iade, sağlayıcı kullanımı ve model detayında efektif sınırlar yerel doğrulandı. Belirtilmemiş çıktı üst sınırı, eksik kullanım ve asenkron işlerde kesin token sınırı açık. |
+| R39 | IN_PROGRESS | Aynı kuralda giriş/çıkış/toplam VEYA eşiği, rezervasyon, iade, sağlayıcı kullanımı, model detayı, metin çıktı sınırı, eksik kullanım ve fallback hedef kotası yerel doğrulandı. Asenkron işler ve çok süreç/DB kanıtları açık. Dilim 30, 33. |
 | R40 | VERIFIED_LOCAL | Site modeli veya RE2 eşleşmesi için Discord üyeliği: API, Playground ve Studio reddi, üyelik doğrulaması ve modal yerelde doğrulandı. Bir sunucu ve tek üyelik koşulu desteklenir. Dilim 31. |
 | R41 | VERIFIED_LOCAL | Playground'da kullanıcı balonu dönüşümlü düzende sağda, sol düzende solda. Paragraf ve Markdown listesi iki düzende de sola hizalı. Dilim 32. |
 | R42 | OPEN | Sandbox gerçek ayrı upload/download limitleri; sağda bit/s ve byte/s birimleri (Mbps/Gbps vb.); conversion/overflow, bütün HTTP/CONNECT ortak bütçe, sınırsız fallback yok. |
@@ -736,6 +736,12 @@
 
 - R40 `233840d88fb99b4a3f0dc726f2895c58cf114550` uzak main ile eşit. Var olan sınıf yardımcısı doğruydu. `PlaygroundChat` üzerinden paragraf, kalın liste öğesi ve görünüm değiştirme regresyonu ilk çalıştırmada da geçti. Üretim kodu değiştirilmedi.
 - `bun run test message-layout.test.tsx message-alignment.test.ts --maxWorkers=1` 2 dosya / 3 PASS; `bun run typecheck`, yeni dosyada `oxlint --no-ignore -c .oxlintrc.json` ve `oxfmt --check` PASS. React/jsdom sınıf ve render kontrolü; fiziksel ekran ölçümü yapılmadı.
+
+### Dilim 33 — R39 sağlayıcı çıktı bütçesi ve fallback
+
+- R41 `5f5ed6a56ec6ee8629992b3f15ef5751f1fa5949` uzak main ile eşit. `go test ./controller ./model -run 'TestModelWindow(Omitted|Fallback|Unknown)' -count=1 -timeout=60s` önce FAIL: iki cevap için 6×2, 10 sınırını geçti; sağlayıcıda üst sınır yoktu, kullanım yokken tahmin hak iade etti, ikinci fallback de sağlayıcıya gitti. Nihai gövde testi önce derlenemedi. Eksik ByogModel fixture'ı da eklendi.
+- Tek transaction en dar bütçeyi tüm eşleşmelerde ayırır. Metin isteğinde dönüştürme ve override sonrası, passthrough dahil, kalan hak aday sayısına bölünür. OpenAI, Responses, Gemini ve Claude alanları için gövde testi; OpenAI uyumlu loopback'te iki aday için 5, sonraki istekte 8 görüldü. Yerel tahmin veya bilinmeyen boyut rezervasyonu küçültmez. Fallback'te istenen ve hizmet veren modelin kuralları birleştirilir, ortak kural bir kez sayılır. Hedef doluysa 429 ve Retry-After döner. İstek üst sınırını uygulamayan sağlayıcılar, tüm özel adaptörler, realtime ve medya için kesin fiziksel sınır ölçülmedi.
+- `go test ./controller ./model ./relay ./relay/helper ./relay/channel/openai ./service ./router -run 'TestModelWindow|Test.*Fallback|Test.*MaxTokens|Test.*Usage|TestPostTextConsumeQuota|TestStreamingModeration|TestModelAccess|TestDiscordMedia|Test.*Responses|Test.*PassThrough' -count=2 -timeout=110s` 7 paket PASS. `go build ./...`, `git diff --check` PASS. Windows Go 1.27.0, SQLite. `TEST_MYSQL_DSN` ve `TEST_POSTGRES_DSN` yok, Docker Linux engine named pipe bulunamadı.
 
 ## Devam kaydı
 

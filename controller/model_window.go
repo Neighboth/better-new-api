@@ -3,7 +3,9 @@ package controller
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -11,10 +13,13 @@ import (
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/relay/helper"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/gin-gonic/gin"
+	"github.com/samber/lo"
 )
 
 func relayWindows(c *gin.Context, info *relaycommon.RelayInfo) []setting.ModelWindowRule {
@@ -24,9 +29,37 @@ func relayWindows(c *gin.Context, info *relaycommon.RelayInfo) []setting.ModelWi
 	return setting.ModelWindowsFor(info.UserGroup, service.ParseModelTags(info.OriginModelName).Base)
 }
 
-func reserveRelayWindows(c *gin.Context, info *relaycommon.RelayInfo, rules []setting.ModelWindowRule, input, output int) (*model.ModelWindowHold, *types.NewAPIError) {
-	hold, err := model.ReserveModelWindows(info.UserId, rules, input, output, time.Now().Unix())
+// Keep the requested model's rules on fallback, but charge a shared selector
+// only once. A failed intermediate model must not spend a third budget.
+func fallbackWindows(c *gin.Context, info *relaycommon.RelayInfo, original []setting.ModelWindowRule) []setting.ModelWindowRule {
+	rules := append(slices.Clone(original), relayWindows(c, info)...)
+	slices.SortFunc(rules, func(a, b setting.ModelWindowRule) int { return strings.Compare(a.ID, b.ID) })
+	return slices.CompactFunc(rules, func(a, b setting.ModelWindowRule) bool { return a.ID == b.ID })
+}
+
+func reserveRelayWindows(c *gin.Context, info *relaycommon.RelayInfo, rules []setting.ModelWindowRule, previous *model.ModelWindowHold, input int) (*model.ModelWindowHold, *types.NewAPIError) {
+	if len(rules) == 0 && previous == nil {
+		return nil, nil
+	}
+	choices, output := 1, 0
+	switch req := info.Request.(type) {
+	case *dto.GeneralOpenAIRequest:
+		choices = lo.FromPtrOr(req.N, 1)
+		output = int(max(lo.FromPtr(req.MaxCompletionTokens), lo.FromPtr(req.MaxTokens)))
+	case *dto.GeminiChatRequest:
+		choices = lo.FromPtrOr(req.GenerationConfig.CandidateCount, 1)
+		output = int(lo.FromPtr(req.GenerationConfig.MaxOutputTokens))
+	case *dto.ClaudeRequest:
+		output = int(max(lo.FromPtr(req.MaxTokens), lo.FromPtr(req.MaxTokensToSample)))
+	case *dto.OpenAIResponsesRequest:
+		output = int(lo.FromPtr(req.MaxOutputTokens))
+	}
+	if choices < 1 || choices > helper.MaxTokensLimit || output < 0 || output > helper.MaxTokensLimit/choices {
+		return nil, types.NewErrorWithStatusCode(errors.New("invalid candidate count or combined output limit"), types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+	}
+	hold, err := model.ReplaceModelWindows(previous, info.UserId, rules, input, output, choices, time.Now().Unix())
 	if err == nil {
+		info.WindowOutputBudget = hold.OutputBudget
 		return hold, nil
 	}
 	var hit *model.WindowLimitError

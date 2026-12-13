@@ -132,6 +132,7 @@ type RelayInfo struct {
 	UserEmail             string
 	UserQuota             int
 	RelayFormat           types.RelayFormat
+	WindowOutputBudget    int // Aggregate across candidates; zero when no output/total limit applies.
 	SendResponseCount     int
 	ReceivedResponseCount int
 	FinalPreConsumedQuota int // 最终预消耗的配额

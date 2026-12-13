@@ -7,6 +7,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -326,11 +327,11 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 
 	relayInfo.SetEstimatePromptTokens(tokens)
 	windowSuccess := false
+	windowModel := relayInfo.OriginModelName
+	var hold *model.ModelWindowHold
+	defer func() { finishRelayWindows(c, hold, windowSuccess && newAPIError == nil) }()
 	if len(windowRules) > 0 {
-		input, output := tokens, 0
-		if meta != nil {
-			output = meta.MaxTokens
-		}
+		input := tokens
 		if needWindowInput && !needCountToken {
 			input, err = service.EstimateModelWindowInput(c, meta, relayInfo)
 			if err != nil {
@@ -338,12 +339,10 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 				return
 			}
 		}
-		hold, limitErr := reserveRelayWindows(c, relayInfo, windowRules, input, output)
-		if limitErr != nil {
-			newAPIError = limitErr
+		hold, newAPIError = reserveRelayWindows(c, relayInfo, windowRules, nil, input)
+		if newAPIError != nil {
 			return
 		}
-		defer func() { finishRelayWindows(c, hold, windowSuccess && newAPIError == nil) }()
 	}
 
 	priceData, err := helper.ModelPriceHelper(c, relayInfo, tokens, meta)
@@ -454,6 +453,23 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			retryParam.SetRetry(0)
 			continue
 		}
+		if windowModel != relayInfo.OriginModelName {
+			rules := fallbackWindows(c, relayInfo, windowRules)
+			input := tokens
+			if slices.ContainsFunc(rules, func(r setting.ModelWindowRule) bool { return r.Input > 0 || r.Total > 0 }) {
+				input, err = service.EstimateModelWindowInput(c, request.GetTokenCountMeta(), relayInfo)
+				if err != nil {
+					newAPIError = types.NewError(err, types.ErrorCodeCountTokenFailed)
+					return
+				}
+			}
+			next, limitErr := reserveRelayWindows(c, relayInfo, rules, hold, input)
+			if limitErr != nil {
+				newAPIError = limitErr
+				return
+			}
+			hold, windowModel = next, relayInfo.OriginModelName
+		}
 		addUsedChannel(c, channel.Id)
 		if billingErr := service.PrepareTieredBillingForSelectedGroup(c, relayInfo); billingErr != nil {
 			logger.LogWarn(c, fmt.Sprintf("prepare billing failed for model %s: %s", relayInfo.OriginModelName, billingErr.Error()))
@@ -515,6 +531,12 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			}()
 		}
 
+		if hold != nil {
+			c.Set(service.WindowUsageKey, nil)
+			common.SetContextKey(c, constant.ContextKeyLocalCountTokens, false)
+			relayInfo.FinalRequestRelayFormat = ""
+			relayInfo.RequestConversionChain = []types.RelayFormat{relayFormat}
+		}
 		switch relayFormat {
 		case types.RelayFormatOpenAIRealtime:
 			newAPIError = relay.WssHelper(c, relayInfo)
@@ -609,6 +631,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		if _, specificChannel := c.Get("specific_channel_id"); !specificChannel {
 			if newAPIError != nil && newAPIError.StatusCode == http.StatusBadRequest && relayInfo.RelayMode == relayconstant.RelayModeChatCompletions {
 				if tryCrossModalityFallback(c, relayInfo) {
+					windowSuccess = true
 					newAPIError = nil
 					return
 				}
@@ -1052,7 +1075,8 @@ func RelayTask(c *gin.Context) {
 	if !middleware.ModelAccessAllowed(c, relayInfo.OriginModelName, true) {
 		return
 	}
-	hold, limitErr := reserveRelayWindows(c, relayInfo, relayWindows(c, relayInfo), 0, 0)
+	windowRules := relayWindows(c, relayInfo)
+	hold, limitErr := reserveRelayWindows(c, relayInfo, windowRules, nil, 0)
 	if limitErr != nil {
 		c.JSON(limitErr.StatusCode, gin.H{"error": limitErr.ToOpenAIError()})
 		return
@@ -1205,6 +1229,12 @@ func RelayTask(c *gin.Context) {
 		// The current model cannot serve; walk the configured fallback
 		// models in order before surfacing the error.
 		if advanceTaskVideoFallback(c, relayInfo, retryParam, fbState, channelUnavailable, previousTaskErr, taskErr) {
+			next, limitErr := reserveRelayWindows(c, relayInfo, fallbackWindows(c, relayInfo, windowRules), hold, 0)
+			if limitErr != nil {
+				c.JSON(limitErr.StatusCode, gin.H{"error": limitErr.ToOpenAIError()})
+				return
+			}
+			hold = next
 			continue
 		}
 		break

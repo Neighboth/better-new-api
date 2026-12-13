@@ -101,3 +101,16 @@ func TestModelWindowConcurrentReserveSettleRefundAndLateCompletion(t *testing.T)
 	_, err = ReserveModelWindows(1, rules, 1, 1, 121)
 	require.Error(t, err)
 }
+
+func TestModelWindowUnknownUsageDoesNotReleaseMissingDimensions(t *testing.T) {
+	setupModelWindows(t, `[{"group":"free","models":["a"],"seconds":60,"input":10,"output":7,"total":12}]`)
+	rules := setting.ModelWindowsFor("free", "a")
+	for i, usage := range []*WindowUsage{nil, {}, {Input: 3}, {Total: 9}, {Output: -1}} {
+		hold, err := ReserveModelWindows(i+1, rules, 3, 7, 61)
+		require.NoError(t, err)
+		require.NoError(t, hold.Finish(true, usage))
+		_, err = ReserveModelWindows(i+1, rules, 1, 1, 62)
+		var hit *WindowLimitError
+		assert.ErrorAs(t, err, &hit, "usage %+v", usage)
+	}
+}

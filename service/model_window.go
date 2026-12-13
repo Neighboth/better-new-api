@@ -1,6 +1,8 @@
 package service
 
 import (
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/gin-gonic/gin"
@@ -9,7 +11,7 @@ import (
 const WindowUsageKey = "model_window_usage"
 
 func recordWindowUsage(c *gin.Context, usage *dto.Usage) {
-	if c == nil || usage == nil {
+	if c == nil || usage == nil || common.GetContextKeyBool(c, constant.ContextKeyLocalCountTokens) {
 		return
 	}
 	input, output := max(usage.InputTokens, usage.PromptTokens), max(usage.OutputTokens, usage.CompletionTokens)

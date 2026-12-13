@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -40,6 +42,8 @@ func (e *WindowLimitError) Error() string {
 type ModelWindowHold struct {
 	mu      sync.Mutex
 	entries []ModelWindow
+	// OutputBudget is shared by all choices. Zero means no output constraint.
+	OutputBudget int
 }
 
 func (w ModelWindow) check(l setting.WindowLimits, delta WindowUsage, now int64) *WindowLimitError {
@@ -61,18 +65,64 @@ func (w ModelWindow) check(l setting.WindowLimits, delta WindowUsage, now int64)
 
 // Rules are ordered by stable ID before locking. No partial debits on rejection.
 func ReserveModelWindows(userID int, rules []setting.ModelWindowRule, input, output int, now int64) (*ModelWindowHold, error) {
-	if len(rules) == 0 {
+	return ReplaceModelWindows(nil, userID, rules, input, output, 1, now)
+}
+
+// ReplaceModelWindows atomically exchanges the previous attempt for the union
+// of requested and serving rules. A failed exchange leaves the old hold valid.
+func ReplaceModelWindows(previous *ModelWindowHold, userID int, rules []setting.ModelWindowRule, input, output, choices int, now int64) (*ModelWindowHold, error) {
+	if len(rules) == 0 && previous == nil {
 		return nil, nil
 	}
-	if userID <= 0 || min(input, output) < 0 || max(input, output) > math.MaxInt32 {
+	if userID <= 0 || choices < 1 || min(input, output) < 0 || max(input, output, choices) > math.MaxInt32 || output > math.MaxInt32/choices {
 		return nil, errors.New("invalid model quota reservation")
+	}
+	if previous != nil {
+		previous.mu.Lock()
+		defer previous.mu.Unlock()
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	hold := &ModelWindowHold{}
 	err := DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// Lock the union in one order even for simultaneous A→B and B→A
+		// fallbacks. A previous-only rule is refunded and then dropped.
+		var old map[string]ModelWindow
+		if previous != nil {
+			old = make(map[string]ModelWindow, len(previous.entries))
+			rules = slices.Clone(rules)
+			for _, held := range previous.entries {
+				if held.UserID != userID {
+					return errors.New("model quota owner mismatch")
+				}
+				old[held.RuleID] = held
+				if !slices.ContainsFunc(rules, func(r setting.ModelWindowRule) bool { return r.ID == held.RuleID }) {
+					rules = append(rules, setting.ModelWindowRule{ID: held.RuleID})
+				}
+			}
+			slices.SortFunc(rules, func(a, b setting.ModelWindowRule) int { return strings.Compare(a.ID, b.ID) })
+		}
 		var blocked *WindowLimitError
+		rows := make([]ModelWindow, 0, len(rules))
+		delta := WindowUsage{Input: int64(input), Output: int64(output * choices)}
+		// Lock before computing the tightest remaining allowance. An omitted
+		// cap must still leave room for at least one token per choice.
+		minimum := delta
+		if output == 0 {
+			minimum.Output = int64(choices)
+		}
+		minimum.Total = minimum.Input + minimum.Output
+		budget := int64(math.MaxInt32)
+		limited := false
 		for _, rule := range rules {
+			if held, ok := old[rule.ID]; ok {
+				if err := settleModelWindows(tx, []ModelWindow{held}, false, nil); err != nil {
+					return err
+				}
+				if rule.Seconds == 0 {
+					continue
+				}
+			}
 			reset := now - now%rule.Seconds + rule.Seconds
 			row := ModelWindow{UserID: userID, RuleID: rule.ID, ResetAt: reset}
 			if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&row).Error; err != nil {
@@ -84,26 +134,33 @@ func ReserveModelWindows(userID int, rules []setting.ModelWindowRule, input, out
 			if row.ResetAt <= now {
 				row = ModelWindow{UserID: userID, RuleID: rule.ID, ResetAt: reset}
 			}
-			delta := WindowUsage{Input: int64(input), Output: int64(output)}
-			// An omitted cap must not allow concurrent requests to each spend
-			// the entire remaining output allowance.
-			if output == 0 && (rule.Output > 0 || rule.Total > 0) {
-				delta.Output = math.MaxInt32
-				if rule.Output > 0 {
-					delta.Output = min(delta.Output, max(0, rule.Output-row.Output))
-				}
-				if rule.Total > 0 {
-					delta.Output = min(delta.Output, max(0, rule.Total-row.Total-delta.Input))
-				}
+			if rule.Output > 0 {
+				limited = true
+				budget = min(budget, rule.Output-row.Output)
 			}
-			delta.Total = delta.Input + delta.Output
-			if hit := row.check(rule.WindowLimits, delta, now); hit != nil {
+			if rule.Total > 0 {
+				limited = true
+				budget = min(budget, rule.Total-row.Total-delta.Input)
+			}
+			if hit := row.check(rule.WindowLimits, minimum, now); hit != nil {
 				if blocked == nil || hit.RetryAfter > blocked.RetryAfter {
 					blocked = hit
 				}
-				continue
 			}
-			hold.entries = append(hold.entries, ModelWindow{UserID: userID, RuleID: rule.ID, ResetAt: row.ResetAt, Requests: 1, WindowUsage: delta})
+			rows = append(rows, row)
+		}
+		if blocked != nil {
+			return blocked
+		}
+		if limited {
+			if output == 0 {
+				delta.Output = budget
+			}
+			hold.OutputBudget = int(delta.Output)
+		}
+		delta.Total = delta.Input + delta.Output
+		for _, row := range rows {
+			hold.entries = append(hold.entries, ModelWindow{UserID: userID, RuleID: row.RuleID, ResetAt: row.ResetAt, Requests: 1, WindowUsage: delta})
 			row.Requests++
 			row.Input += delta.Input
 			row.Output += delta.Output
@@ -112,13 +169,13 @@ func ReserveModelWindows(userID int, rules []setting.ModelWindowRule, input, out
 				return err
 			}
 		}
-		if blocked != nil {
-			return blocked
-		}
 		return nil
 	})
 	if err != nil {
 		return nil, err
+	}
+	if previous != nil {
+		previous.entries = nil
 	}
 	return hold, nil
 }
@@ -135,32 +192,46 @@ func (h *ModelWindowHold) Finish(success bool, usage *WindowUsage) error {
 		h.entries = nil
 		return nil
 	}
-	actual := WindowUsage{}
-	if success {
-		actual.Input = min(math.MaxInt32, max(0, usage.Input))
-		actual.Output = min(math.MaxInt32, max(0, usage.Output))
-		actual.Total = max(actual.Input+actual.Output, min(math.MaxInt32, usage.Total))
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	err := DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		for _, held := range h.entries {
-			updates := map[string]any{
-				"input":  gorm.Expr("input + ?", actual.Input-held.Input),
-				"output": gorm.Expr("output + ?", actual.Output-held.Output),
-				"total":  gorm.Expr("total + ?", actual.Total-held.Total),
-			}
-			if !success {
-				updates["requests"] = gorm.Expr("requests - 1")
-			}
-			if err := tx.Model(&held).Where("reset_at = ?", held.ResetAt).Updates(updates).Error; err != nil {
-				return err
-			}
-		}
-		return nil
+		return settleModelWindows(tx, h.entries, success, usage)
 	})
 	if err == nil {
 		h.entries = nil
 	}
 	return err
+}
+
+func settleModelWindows(tx *gorm.DB, entries []ModelWindow, success bool, usage *WindowUsage) error {
+	for _, held := range entries {
+		actual := WindowUsage{}
+		if success {
+			// Zero and missing dimensions are indistinguishable on the provider
+			// DTO. Never turn a partial result into a refund for unknown usage.
+			actual = held.WindowUsage
+			if usage == nil {
+				continue
+			}
+			if usage.Input > 0 {
+				actual.Input = min(math.MaxInt32, usage.Input)
+			}
+			if usage.Output > 0 {
+				actual.Output = min(math.MaxInt32, usage.Output)
+			}
+			actual.Total = max(actual.Input+actual.Output, min(math.MaxInt32, usage.Total))
+		}
+		updates := map[string]any{
+			"input":  gorm.Expr("input + ?", actual.Input-held.Input),
+			"output": gorm.Expr("output + ?", actual.Output-held.Output),
+			"total":  gorm.Expr("total + ?", actual.Total-held.Total),
+		}
+		if !success {
+			updates["requests"] = gorm.Expr("requests - 1")
+		}
+		if err := tx.Model(&held).Where("reset_at = ?", held.ResetAt).Updates(updates).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }
