@@ -23,12 +23,13 @@ import { VideoJsPlayer } from '@/features/studio/components/video-js-player'
 import { cn } from '@/lib/utils'
 
 import { BlogInteractiveExample } from './blog-interactive-example'
+import { parseInteractiveMode, type InteractiveMode } from './interactive-fence'
 
 type ParsedContentBlock =
   | { type: 'markdown'; content: string }
   | { type: 'youtube'; videoId: string }
   | { type: 'video'; src: string }
-  | { type: 'interactive'; content: string }
+  | { type: 'interactive'; content: string; mode: InteractiveMode }
 
 type ContentBlock = ParsedContentBlock & { key: string }
 
@@ -152,7 +153,6 @@ function parseBlogMarkdownBlocks(markdown: string): ContentBlock[] {
   const lines = markdown.split(/\r?\n/)
   const blocks: ContentBlock[] = []
   let mdBuffer: string[] = []
-  let inFence = false
   let fenceMarker = ''
 
   const flushMarkdown = () => {
@@ -169,9 +169,12 @@ function parseBlogMarkdownBlocks(markdown: string): ContentBlock[] {
 
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index]
-    if (!inFence) {
-      const opening = line.match(/^ {0,3}(`{3,}|~{3,})interactive-html\s*$/i)
-      if (opening) {
+    if (!fenceMarker) {
+      const opening = line.match(
+        /^ {0,3}(`{3,}|~{3,})(interactive-html|api-tester)(?:[ \t]+(\S+))?\s*$/i
+      )
+      const mode = opening && parseInteractiveMode(opening[2], opening[3])
+      if (opening && mode) {
         const marker = opening[1]
         let end = index + 1
         while (end < lines.length) {
@@ -193,8 +196,9 @@ function parseBlogMarkdownBlocks(markdown: string): ContentBlock[] {
           flushMarkdown()
           blocks.push({
             type: 'interactive',
+            mode,
             content: html,
-            key: `interactive-${blocks.length}`,
+            key: `interactive-${blocks.length}:${line}`,
           })
           index = end
           continue
@@ -203,19 +207,17 @@ function parseBlogMarkdownBlocks(markdown: string): ContentBlock[] {
     }
     const fenceMatch = line.match(/^\s*(```+|~~~+)/)
     if (fenceMatch) {
-      const marker = fenceMatch[1][0]
-      if (!inFence) {
-        inFence = true
+      const marker = fenceMatch[1]
+      if (!fenceMarker) {
         fenceMarker = marker
-      } else if (marker === fenceMarker) {
-        inFence = false
+      } else if (marker.startsWith(fenceMarker) && line.trim() === marker) {
         fenceMarker = ''
       }
       mdBuffer.push(line)
       continue
     }
 
-    if (!inFence) {
+    if (!fenceMarker) {
       const embed = matchLineEmbed(line)
       if (embed) {
         flushMarkdown()
@@ -259,6 +261,7 @@ export function BlogMarkdown({ content, className }: BlogMarkdownProps) {
           return (
             <BlogInteractiveExample
               key={`${block.key}:${block.content}`}
+              mode={block.mode}
               html={block.content}
             />
           )

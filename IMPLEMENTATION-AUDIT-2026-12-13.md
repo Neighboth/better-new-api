@@ -38,7 +38,7 @@
 | R12 | VERIFIED_LOCAL | Ana dizin/source gerçek listelendi; Go metadata ve TestSandbox sembolleriyle kanıtlanan tek disposable `sandbox-regression.test` (94.071.520 byte) silindi. Worker dağıtımları, uploads, loglar, bağımlılıklar ve belirsiz kullanıcı dosyaları korundu. Envanter: `docs/workspace-cleanup-2026-12-13.md`. |
 | R13 | VERIFIED_LOCAL | Kalıcı claim sonrası 202, optimizer/provider öncesi kabul, disconnect/remount ve kayıp 202'yi exact item ID ile recovery yerel doğrulandı. Stale browser sync generation/optimizer gerçeklerini değiştirmez; inline data/blob medya alias'ları reddedilir. Process restart sonrası image işi otomatik replay edilmez; production crash/disk/provider sürekliliği R43 kapsamında açık. |
 | R14 | VERIFIED_LOCAL | Gerçek ana sayfa/konsol başlıklarında 320, 390 ve 700 px genişlikte aynı 48 px yükseklik ve solda 32×32 menü düğmesi doğrulandı. Kaydırma, Esc, odak ve masaüstüne geçiş de kontrol edildi. |
-| R15 | OPEN | Blogda opt-in script/iframe/form ve dış ağ erişimli API tester; kullanıcı açıkça kendi key'ini girebilir ama site cookie/storage/key'lerine erişemez; CORS bypass yok; Blog API popup dokümanı. |
+| R15 | VERIFIED_LOCAL | Blogda açık onaylı script/iframe/form ve dış HTTPS API test aracı, elle girilen ayrı Bearer anahtarı, credentialless ve opaque origin, Blog API popup kılavuzu. Yerel Chromium + TLS fixture ile CORS reddi ve 429 dahil doğrulandı. |
 | R16 | OPEN | JS ağırlıklı webpage fetch renderer; gerçek Linux izolasyon/CPU/RAM/PID/deadline/egress/cleanup doğrulaması; tehlikeli fallback yok. |
 | R17 | OPEN | Sistem ayarlarında ortak web arama motoru seçimi ve farklı motorlar; :online, Playground, Studio, canlı destek, Discord AI tüm çağıranlar aynı ayarı kullansın. |
 | R18 | VERIFIED_LOCAL | Studio indirme aksiyonu HER yerde komşu aksiyonla aynı renk/border/varyant; stage dahil outlined istisnası ekleme. |
@@ -415,10 +415,35 @@
   `bun run typecheck`, değişen beş dosyada oxlint ve oxfmt check, `bun run build`
   (64.169 MB tüm chunk'lar) ve `git diff --check` PASS.
 
+### Dilim 12 — R15 çevrimiçi blog örnekleri ve ayrı API testi
+
+- R14 `70e50a9779cf87f05039fd1b8799b47077da8031` GitHub main ile eşit.
+- Önce dört React testi ve sekiz dil testi FAIL. `BlogPost → BlogMarkdown` ve
+  `ScopedApiDialog → BlogInteractiveGuide` yolları kontrol edildi. `interactive-html`
+  çevrimdışı kalır; aynı belirteçten sonra tek harici HTTPS origin verilirse hedef
+  gösterilir ve okur onayından sonra inline JS, fetch, iframe ve form etkinleşir.
+  Yazar kodu kendi alanına yazılanları okuyabilir; gizli bilgi girilmemesi belirtilir.
+- Ayrı `api-tester https://api.example.org/v1/echo` bloğunda yazar kodu çalışmaz.
+  Boş veri GET, JSON POST; isteğe bağlı Bearer alanı başlangıçta boş ve gönderince
+  temizlenir. Site API istemcisi, anahtar aktarımı, storage veya mesaj köprüsü yok.
+  Redirect reddedilir; 15 s, 256 KiB ve 429 sonrası aynı frame'de gönderim kilidi
+  uygulanır. Otomatik tekrar yok. Tarayıcı sekmeleri arasında ortak kota değildir.
+- `bun run test src/features/blog --maxWorkers=1 --testTimeout=20000`: 4 dosya,
+  37 test PASS. `bun run typecheck`, yedi dosyada oxfmt check, `git diff --check`
+  PASS; oxlint sıfır hata ve üç mevcut warning. `bun run build` PASS (64.181 MB).
+- `bun %TEMP%\opencode\r15-build.ts`, `python %TEMP%\opencode\r15-check.py`:
+  ilk Playwright route taklidi credentialless alt belgeye ulaşmadı; iki yerel HTTPS
+  origin ve geçici fixture sertifikasıyla Chromium'da opaque origin, form, iframe,
+  JSON doğrulama, sentetik Bearer ile tek POST, cookie/referrer olmaması, 429 ve
+  Retry-After, aşırı yanıt, CORS izinsiz GET yanıtının okunamaması PASS.
+  Bu test production endpoint, tüm tarayıcılar veya tam ağ/CPU izolasyonu kanıtı
+  değildir. CSP belge kaynaklarını sınırlar; frame navigasyonu ağ güvenlik duvarı
+  değildir. Credentialless desteklenmiyorsa başlatma kapalıdır.
+
 ## Devam kaydı
 
-- R01/R02, R08–R13 commit/push/ref doğrulandı. R14 yerel doğrulandı.
-- Sıradaki işler: R15–R49 açık maddeler. R01 production güvenlik garantisi değildir.
+- R01/R02, R08–R14 commit/push/ref doğrulandı. R15 yerel doğrulandı.
+- Sıradaki işler: R16–R49 açık maddeler. R01 production güvenlik garantisi değildir.
 - R07 kalan: görünür tarayıcı fullscreen/resizing ve ham video bağlamları.
 - Eski 30 maddelik listedeki 12/27/30 engelleri yeni kimliklerle R16/R44/R48:
   Linux izolasyonu veya sanitize production request/stack kanıtı olmadan kapatma.
