@@ -166,7 +166,7 @@ func GetStatus(c *gin.Context) {
 		"model_tags_box_enabled":       cs.ModelTagsBoxEnabled,
 		"model_tags_config":            cs.ModelTagsConfig,
 		"pricing_page_config":          cs.PricingPageConfig,
-		"web_search_enabled":           strings.TrimSpace(operation_setting.GetOnlineSearchSetting().SearXNGURL) != "",
+		"web_search_enabled":           operation_setting.GetOnlineSearchSetting().Configured(),
 
 		// 模块管理配置
 		"HeaderNavModules":      common.OptionMap["HeaderNavModules"],

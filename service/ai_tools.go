@@ -212,8 +212,7 @@ func LiveSupportWebSearchEnabled() bool {
 	if playground == nil || !playground.WebSearchLiveEnabled {
 		return false
 	}
-	search := operation_setting.GetOnlineSearchSetting()
-	return search != nil && strings.TrimSpace(search.SearXNGURL) != ""
+	return operation_setting.GetOnlineSearchSetting().Configured()
 }
 
 func resolveVisitorTime(ticket *model.Ticket) (time.Time, string) {

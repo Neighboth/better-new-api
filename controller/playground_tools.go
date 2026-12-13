@@ -140,7 +140,8 @@ func GetPlaygroundConfig(c *gin.Context) {
 			"live":             setting.WebSearchLiveEnabled,
 			"blog":             setting.WebSearchBlogEnabled,
 			"studio":           setting.StudioPromptSearchEnabled,
-			"configured":       strings.TrimSpace(search.SearXNGURL) != "",
+			"configured":       search.Configured(),
+			"image_search":     search.SupportsImages() && setting.StudioPromptSearchEnabled,
 			"price_per_search": search.PricePerSearch,
 			"max_results":      search.MaxSearches,
 		},
@@ -182,17 +183,17 @@ func GetPlaygroundConfig(c *gin.Context) {
 			"model_display_names": modelDisplayNames,
 		},
 		"code_execution": gin.H{
-			"enabled":                     setting.CodeExecutionEnabled,
-			"per_container_ram_mb":        setting.CodeExecPerContainerRAMMB,
-			"per_container_storage_mb":    setting.CodeExecPerContainerStorageMB,
-			"per_container_cpu_percent":   setting.CodeExecPerContainerCPUPercent,
-			"timeout_value":               setting.CodeExecTimeoutValue,
-			"timeout_unit":                setting.CodeExecTimeoutUnit,
-			"global_max_ram_mb":           setting.CodeExecGlobalMaxRAMMB,
-			"global_max_storage_mb":       setting.CodeExecGlobalMaxStorageMB,
-			"global_max_cpu_percent":      setting.CodeExecGlobalMaxCPUPercent,
-			"downloads_max_global_gb":     setting.PlaygroundDownloadsMaxGlobalGB,
-			"downloads_retention_hours":   setting.PlaygroundDownloadsRetentionHr,
+			"enabled":                   setting.CodeExecutionEnabled,
+			"per_container_ram_mb":      setting.CodeExecPerContainerRAMMB,
+			"per_container_storage_mb":  setting.CodeExecPerContainerStorageMB,
+			"per_container_cpu_percent": setting.CodeExecPerContainerCPUPercent,
+			"timeout_value":             setting.CodeExecTimeoutValue,
+			"timeout_unit":              setting.CodeExecTimeoutUnit,
+			"global_max_ram_mb":         setting.CodeExecGlobalMaxRAMMB,
+			"global_max_storage_mb":     setting.CodeExecGlobalMaxStorageMB,
+			"global_max_cpu_percent":    setting.CodeExecGlobalMaxCPUPercent,
+			"downloads_max_global_gb":   setting.PlaygroundDownloadsMaxGlobalGB,
+			"downloads_retention_hours": setting.PlaygroundDownloadsRetentionHr,
 		},
 	})
 }
@@ -257,7 +258,7 @@ func chargeSearchQuota(c *gin.Context, userId int, group string, query string) (
 	return charged, nil
 }
 
-// PlaygroundWebSearch runs one SearXNG query for the web search tool of the
+// PlaygroundWebSearch runs one configured search query for the web search tool of the
 // playground (or the image search tool of the studio, when `category` is
 // "images") and bills it like a search that a relayed request would use.
 func PlaygroundWebSearch(c *gin.Context) {
@@ -275,7 +276,7 @@ func PlaygroundWebSearch(c *gin.Context) {
 	}
 	imageSearch := strings.EqualFold(strings.TrimSpace(request.Category), "images")
 	if imageSearch {
-		if !setting.StudioPromptSearchEnabled {
+		if !setting.StudioPromptSearchEnabled || !search.SupportsImages() {
 			c.JSON(200, gin.H{
 				"success": false,
 				"message": "Studio image search is disabled",
@@ -291,10 +292,10 @@ func PlaygroundWebSearch(c *gin.Context) {
 		})
 		return
 	}
-	if strings.TrimSpace(search.SearXNGURL) == "" {
+	if !search.Configured() {
 		c.JSON(200, gin.H{
 			"success": false,
-			"message": "SearXNG is not configured",
+			"message": "Web search is not configured",
 			"code":    "web_search_not_configured",
 		})
 		return
@@ -327,6 +328,9 @@ func PlaygroundWebSearch(c *gin.Context) {
 		hits, err = service.SearchOnline(query, maxResults)
 	}
 	if err != nil {
+		if webRequestLimited(c, err) {
+			return
+		}
 		c.JSON(200, gin.H{
 			"success": false,
 			"message": err.Error(),

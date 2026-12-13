@@ -180,6 +180,7 @@ const OPERATIONS_SECTIONS = [
     build: (settings: OperationsSettings) => (
       <OnlineSearchSettingsSection
         defaultValues={{
+          engine: settings['online_search_setting.engine'],
           searxngUrl: settings['online_search_setting.searxng_url'] ?? '',
           onlineSearchPrice: Number(
             settings['online_search_setting.price_per_search'] ?? 0

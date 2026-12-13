@@ -100,6 +100,7 @@ const defaultOperationsSettings: OperationsSettings = {
   'ticket_setting.authenticated_daily_create_limit': 20,
   'ticket_setting.create_cooldown_seconds': 30,
   'byog_setting.enabled': true,
+  'online_search_setting.engine': 'searxng',
   'online_search_setting.searxng_url': '',
   'online_search_setting.price_per_search': 0,
   'online_search_setting.max_searches': 5,

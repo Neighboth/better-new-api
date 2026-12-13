@@ -361,6 +361,13 @@ func SyncOptions(frequency int) {
 
 func validateOptionValue(key string, value string) error {
 	switch key {
+	case "online_search_setting.engine":
+		switch value {
+		case "disabled", "searxng", "wikipedia", "duckduckgo":
+			return nil
+		default:
+			return fmt.Errorf("unknown web search engine")
+		}
 	case "playground_setting.image_models", "playground_setting.video_models":
 		var models []operation_setting.MediaModel
 		if err := common.UnmarshalJsonStr(value, &models); err != nil {

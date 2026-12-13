@@ -165,8 +165,8 @@ func applyOnlineSearch(c *gin.Context, info *relaycommon.RelayInfo, baseModel st
 		return nil
 	}
 	setting := operation_setting.GetOnlineSearchSetting()
-	if strings.TrimSpace(setting.SearXNGURL) == "" {
-		return fmt.Errorf("searxng url is not configured")
+	if !setting.Configured() {
+		return fmt.Errorf("web search is not configured")
 	}
 	maxResults := setting.MaxSearches
 	if maxResults <= 0 {

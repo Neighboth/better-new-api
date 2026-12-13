@@ -1264,8 +1264,7 @@ func searchEnabledForDiscord() bool {
 	if playground == nil || !playground.WebSearchDiscordEnabled {
 		return false
 	}
-	search := operation_setting.GetOnlineSearchSetting()
-	return search != nil && strings.TrimSpace(search.SearXNGURL) != ""
+	return operation_setting.GetOnlineSearchSetting().Configured()
 }
 
 // executeWebSearchTool runs one search and returns the hits as plain text for

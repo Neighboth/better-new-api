@@ -40,7 +40,7 @@
 | R14 | VERIFIED_LOCAL | Gerçek ana sayfa/konsol başlıklarında 320, 390 ve 700 px genişlikte aynı 48 px yükseklik ve solda 32×32 menü düğmesi doğrulandı. Kaydırma, Esc, odak ve masaüstüne geçiş de kontrol edildi. |
 | R15 | VERIFIED_LOCAL | Blogda açık onaylı script/iframe/form ve dış HTTPS API test aracı, elle girilen ayrı Bearer anahtarı, credentialless ve opaque origin, Blog API popup kılavuzu. Yerel Chromium + TLS fixture ile CORS reddi ve 429 dahil doğrulandı. |
 | R16 | BLOCKED | JS renderer için 429 kontrolü ve Linux worker entegrasyon testi eklendi. Linux Docker servisi yok; CPU/RAM/PID, süre aşımı, egress ve cleanup gerçek host üzerinde bekliyor. |
-| R17 | OPEN | Sistem ayarlarında ortak web arama motoru seçimi ve farklı motorlar; :online, Playground, Studio, canlı destek, Discord AI tüm çağıranlar aynı ayarı kullansın. |
+| R17 | VERIFIED_LOCAL | Ayarlardan SearXNG, DuckDuckGo HTML, Wikipedia (EN) veya kapalı seçilir. :online, Playground, Studio, canlı destek ve Discord AI ortak seçimi kullanır. Sadece SearXNG görsel araması sunar. Yerel ağ fixture'larıyla doğrulandı. |
 | R18 | VERIFIED_LOCAL | Studio indirme aksiyonu HER yerde komşu aksiyonla aynı renk/border/varyant; stage dahil outlined istisnası ekleme. |
 | R19 | VERIFIED_LOCAL | Recreate onayı SONRASI aynı orijinal referans/frame/model/ayar ile hemen yeni iş başlasın; eski sonuç silinsin; yalnız composer'a yüklemek yeterli değil; failure veri kaybı önlensin. |
 | R20 | VERIFIED_LOCAL | Edit popup'ında düzenleme talimatı textarea + uygun edit model seçimi; önce orijinal model, değilse uyumlu ilk model; model adı/ID fallback; uyumsuzluk açıklaması; onay işi başlatsın. |
@@ -457,10 +457,30 @@
   içerir. Henüz Linux'ta koşmadı; limitlerin yük altında uygulanışı, DNS/egress,
   deadline ve OOM ayrıca kanıtlanmalı. İzolasyonsuz çalıştırma eklenmedi.
 
+### Dilim 14 — R17 ortak arama motoru
+
+- R16 `622f8e43a0e7676e93f9c07a066d5c7135491c6b` uzak main ile eşit.
+- Önce yeni UI seçici testi ve 429 regresyonu FAIL. Eski akış SearXNG'de
+  hata/boş sonuçtan sonra sorguyu farklı motorlara gönderiyordu. Artık yalnız
+  seçili motor kullanılır; redirect ve otomatik tekrar yok. Sekiz slot, 15 s,
+  yanıt boyutu sınırı ve host bazlı 429 beklemesi var. Arama başarısız olsa da
+  :online sohbetin ve Studio optimizasyonunun mevcut hata toleransı korunur.
+- Ayar toplu kayda dahil; eski kurulumlarda varsayılan SearXNG, adres yoksa
+  kapalı. Görsel aramada img_src öncelikli, metin motorlarında araç sunulmaz.
+  Surface toggle'ları korunur. 8 dilde seçim ve açıklama kontrol edildi.
+- `go test ./controller ./service ./service/discordbot ./model -run 'TestOnlineSearch|TestSearchOnline|TestSearchImages|TestUnwrapDDG|TestStudioOptimizer|TestPlaygroundFetch|TestWebpageRenderRespects' -count=2 -timeout=90s`: dört paket PASS.
+  SQLite ayar kaydı/ret, :online mesaj ekleme, Playground, canlı destek,
+  Discord araç çağrısı, optimizer ile loopback ve sentetik HTTP yanıtları.
+- `bun run test src/features/system-settings/operations/__tests__/online-search-settings.test.tsx --maxWorkers=1 --testTimeout=20000`: PASS. Typecheck, oxfmt check,
+  `bun run build` (64.186 MB), `go build ./...`, bağımsız relaykit build ve
+  `git diff --check` PASS; oxlint sıfır hata, bir mevcut any uyarısı.
+- Kamu servislerine canlı sorgu yapılmadı. DuckDuckGo HTML biçimi değişebilir;
+  erişilebilirlik, kullanım izni ve gerçek sonuç kalitesi kurulumda doğrulanmalı.
+
 ## Devam kaydı
 
 - R01/R02, R08–R15 commit/push/ref doğrulandı. R16 Linux doğrulaması engelli.
-- Sıradaki işler: R17–R49 açık maddeler. R01 production güvenlik garantisi değildir.
+- R17 yerel doğrulandı. Sıradaki işler: R21–R49 açık maddeler. R01 production güvenlik garantisi değildir.
 - R07 kalan: görünür tarayıcı fullscreen/resizing ve ham video bağlamları.
 - Eski 30 maddelik listedeki 12/27/30 engelleri yeni kimliklerle R16/R44/R48:
   Linux izolasyonu veya sanitize production request/stack kanıtı olmadan kapatma.

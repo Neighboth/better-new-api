@@ -4,9 +4,6 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { z } from 'zod'
 
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { Switch } from '@/components/ui/switch'
 import {
   Form,
   FormControl,
@@ -16,6 +13,9 @@ import {
   FormLabel,
   FormMessage,
 } from '@/components/ui/form'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Switch } from '@/components/ui/switch'
 
 import {
   SettingsDescription,
@@ -28,7 +28,9 @@ import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOptionsBulk } from '../hooks/use-update-option'
 
+const searchEngine = z.enum(['disabled', 'searxng', 'duckduckgo', 'wikipedia'])
 const schema = z.object({
+  engine: searchEngine,
   searxngUrl: z.string().optional(),
   onlineSearchPrice: z.coerce.number().min(0).max(1000).optional(),
   onlineSearchMax: z.coerce.number().int().min(1).max(10).optional(),
@@ -45,6 +47,7 @@ export function OnlineSearchSettingsSection({
   defaultValues,
 }: {
   defaultValues: {
+    engine?: string
     searxngUrl?: string
     onlineSearchPrice?: number
     onlineSearchMax?: number
@@ -61,6 +64,9 @@ export function OnlineSearchSettingsSection({
   const form = useForm<Values>({
     resolver: zodResolver(schema) as unknown as Resolver<Values>,
     defaultValues: {
+      engine: searchEngine
+        .catch('disabled')
+        .parse(defaultValues.engine || 'searxng'),
       searxngUrl: defaultValues.searxngUrl ?? '',
       onlineSearchPrice: defaultValues.onlineSearchPrice ?? 0,
       onlineSearchMax: defaultValues.onlineSearchMax ?? 5,
@@ -78,11 +84,14 @@ export function OnlineSearchSettingsSection({
       // must be stored together, a partial save made the page look like the
       // save was ignored (and the old values came back on the next refetch).
       await updateOptions.mutateAsync({
+        'online_search_setting.engine': values.engine,
         'online_search_setting.searxng_url': String(values.searxngUrl ?? ''),
         'online_search_setting.price_per_search': String(
           values.onlineSearchPrice ?? 0
         ),
-        'online_search_setting.max_searches': String(values.onlineSearchMax ?? 5),
+        'online_search_setting.max_searches': String(
+          values.onlineSearchMax ?? 5
+        ),
         'playground_setting.web_search_playground_enabled': String(
           Boolean(values.playgroundEnabled)
         ),
@@ -107,6 +116,7 @@ export function OnlineSearchSettingsSection({
     }
   }
 
+  const engine = form.watch('engine')
   const playgroundEnabled = form.watch('playgroundEnabled')
   const discordEnabled = form.watch('discordEnabled')
   const liveEnabled = form.watch('liveEnabled')
@@ -120,26 +130,54 @@ export function OnlineSearchSettingsSection({
           <SettingsFormGrid>
             <FormField
               control={form.control}
-              name='searxngUrl'
+              name='engine'
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>{t('SearXNG URL')}</FormLabel>
+                  <FormLabel>{t('Web search engine')}</FormLabel>
                   <FormControl>
-                    <Input
-                      placeholder='https://searxng.example.com'
+                    <select
+                      className='border-input bg-background h-9 w-full rounded-md border px-3 text-sm'
                       {...field}
-                      value={field.value ?? ''}
-                    />
+                    >
+                      <option value='disabled'>{t('Disabled')}</option>
+                      <option value='searxng'>SearXNG</option>
+                      <option value='duckduckgo'>DuckDuckGo HTML</option>
+                      <option value='wikipedia'>Wikipedia (EN)</option>
+                    </select>
                   </FormControl>
                   <FormDescription>
                     {t(
-                      'Self-hosted SearXNG instance used by the search tools. Leave empty to disable web search everywhere.'
+                      'All enabled tools and :online use this engine. Only SearXNG supports image search. Queries are never forwarded to a fallback engine.'
                     )}
                   </FormDescription>
                   <FormMessage />
                 </FormItem>
               )}
             />
+            {engine === 'searxng' && (
+              <FormField
+                control={form.control}
+                name='searxngUrl'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('SearXNG URL')}</FormLabel>
+                    <FormControl>
+                      <Input
+                        placeholder='https://searxng.example.com'
+                        {...field}
+                        value={field.value ?? ''}
+                      />
+                    </FormControl>
+                    <FormDescription>
+                      {t(
+                        'Self-hosted SearXNG instance used by the search tools. Leave empty to disable web search everywhere.'
+                      )}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            )}
 
             <FormField
               control={form.control}
@@ -185,7 +223,7 @@ export function OnlineSearchSettingsSection({
                     />
                   </FormControl>
                   <FormDescription>
-                    {t('Maximum SearXNG results returned per search (1-10).')}
+                    {t('Maximum results per search (1-10).')}
                   </FormDescription>
                   <FormMessage />
                 </FormItem>
@@ -239,7 +277,7 @@ export function OnlineSearchSettingsSection({
               />
             </SettingsSwitchRow>
             {discordEnabled && (
-              <p className='text-muted-foreground border-amber-500/40 bg-amber-500/5 rounded-md border px-3 py-2 text-xs'>
+              <p className='text-muted-foreground rounded-md border border-amber-500/40 bg-amber-500/5 px-3 py-2 text-xs'>
                 {t(
                   'Discord users are not signed in to this site, so the search price cannot always be charged: searches made by unlinked accounts may be free.'
                 )}
@@ -265,7 +303,7 @@ export function OnlineSearchSettingsSection({
               />
             </SettingsSwitchRow>
             {liveEnabled && (
-              <p className='text-muted-foreground border-amber-500/40 bg-amber-500/5 rounded-md border px-3 py-2 text-xs'>
+              <p className='text-muted-foreground rounded-md border border-amber-500/40 bg-amber-500/5 px-3 py-2 text-xs'>
                 {t(
                   'Visitors of the live support are often not logged in, so the search price may not be charged for their searches.'
                 )}
@@ -310,7 +348,7 @@ export function OnlineSearchSettingsSection({
               />
             </SettingsSwitchRow>
             {blogEnabled && (
-              <p className='text-muted-foreground border-amber-500/40 bg-amber-500/5 rounded-md border px-3 py-2 text-xs'>
+              <p className='text-muted-foreground rounded-md border border-amber-500/40 bg-amber-500/5 px-3 py-2 text-xs'>
                 {t(
                   'Blog posts may take much longer to generate because the model searches and reads pages. Every search and every page is billed at the prices above.'
                 )}

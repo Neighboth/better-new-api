@@ -793,6 +793,7 @@ export type OperationsSettings = {
   'ticket_setting.authenticated_daily_create_limit'?: number
   'ticket_setting.create_cooldown_seconds'?: number
   'byog_setting.enabled'?: boolean
+  'online_search_setting.engine'?: string
   'online_search_setting.searxng_url'?: string
   'online_search_setting.price_per_search'?: number
   'online_search_setting.max_searches'?: number

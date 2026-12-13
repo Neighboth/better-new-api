@@ -347,12 +347,17 @@ func mustMarshal(v interface{}) string {
 func optimizeStudioPromptWithTools(parent *gin.Context, userID int, group string, modelName string, systemPrompt string, messages []internalChatMessage) (string, []string, error) {
 	playground := operation_setting.GetPlaygroundSetting()
 	search := operation_setting.GetOnlineSearchSetting()
-	toolsEnabled := playground.StudioPromptSearchEnabled && strings.TrimSpace(search.SearXNGURL) != ""
+	toolsEnabled := playground.StudioPromptSearchEnabled && search.Configured()
 	if !toolsEnabled {
 		answer, err := internalChatCompletion(parent, userID, group, modelName, systemPrompt, messages)
 		return answer, nil, err
 	}
 	systemWithTools := systemPrompt + "\n\n" + studioSearchToolsInstruction
+	if !search.SupportsImages() {
+		systemWithTools = systemPrompt + `
+
+You can search public text. For a search, reply only with {"tool":"web_search","arguments":{"query":"your query"}}. After receiving results, return the optimized prompt. No image lookup is available.`
+	}
 	convo := append([]internalChatMessage{}, messages...)
 	references := []string{}
 	seenRef := map[string]struct{}{}
@@ -395,6 +400,10 @@ func optimizeStudioPromptWithTools(parent *gin.Context, userID int, group string
 				internalChatMessage{Role: "user", Content: fmt.Sprintf("web_search results for %q:\n%s", query, mustMarshal(hits))},
 			)
 		case "image_search":
+			if !search.SupportsImages() {
+				fallback, err := internalChatCompletion(parent, userID, group, modelName, systemPrompt, messages)
+				return fallback, references, err
+			}
 			hits, searchErr := service.SearchImages(query, 5)
 			if searchErr == nil {
 				for _, hit := range hits {
