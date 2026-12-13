@@ -62,14 +62,15 @@ func acknowledgeStudioGeneration(c *gin.Context, body []byte, mode string, run g
 	_ = common.Unmarshal(body, &raw)
 	// Inspect only media fields: the prompt may legitimately mention "data:".
 	for _, values := range []map[string]interface{}{raw, request.Metadata} {
-		for _, key := range []string{"image_url", "start_frame", "end_frame", "reference_images", "reference_audios", "reference_videos"} {
+		for _, key := range []string{"image", "images", "input_reference", "image_url", "source", "input_video", "video_url", "startFrame", "endFrame", "start_frame", "end_frame", "reference_images", "reference_audios", "reference_videos"} {
 			refs := []interface{}{values[key]}
 			if list, ok := values[key].([]interface{}); ok {
 				refs = list
 			}
 			for _, ref := range refs {
 				text, _ := ref.(string)
-				if strings.HasPrefix(strings.ToLower(strings.TrimSpace(text)), "data:") {
+				text = strings.ToLower(strings.TrimSpace(text))
+				if strings.HasPrefix(text, "data:") || strings.HasPrefix(text, "blob:") {
 					<-studioGenerationSlots
 					c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"message": "upload Studio references before generating"}})
 					return true

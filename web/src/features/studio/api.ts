@@ -1,13 +1,3 @@
-import {
-  generateImages as submitImages,
-  generateVideo as submitVideo,
-} from '@/features/playground/api'
-import type {
-  ImageGenerationRequest,
-  ImageGenerationResponse,
-  VideoGenerationRequest,
-  VideoGenerationResponse,
-} from '@/features/playground/types'
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -26,6 +16,18 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import axios from 'axios'
+
+import {
+  generateImages as submitImages,
+  generateVideo as submitVideo,
+} from '@/features/playground/api'
+import type {
+  ImageGenerationRequest,
+  ImageGenerationResponse,
+  VideoGenerationRequest,
+  VideoGenerationResponse,
+} from '@/features/playground/types'
 import { api } from '@/lib/api'
 
 import { isStudioItem } from './lib/studio-sync'
@@ -83,7 +85,7 @@ export async function generateImages(
   payload: ImageGenerationRequest,
   signal?: AbortSignal
 ): Promise<ImageGenerationResponse> {
-  const response = await submitImages(payload, signal)
+  const response = await submitStudioGeneration(payload, submitImages, signal)
   if (!('studio_item_id' in response)) return response
   const item = await pollStudioGeneration(
     String(response.studio_item_id),
@@ -102,7 +104,7 @@ export async function generateVideo(
   payload: VideoGenerationRequest,
   signal?: AbortSignal
 ): Promise<VideoGenerationResponse> {
-  const response = await submitVideo(payload, signal)
+  const response = await submitStudioGeneration(payload, submitVideo, signal)
   if (!('studio_item_id' in response)) return response
   const item = await pollStudioGeneration(
     String(response.studio_item_id),
@@ -113,6 +115,35 @@ export async function generateVideo(
     throw new Error(item.error || 'The generation failed')
   }
   return { task_id: item.taskId }
+}
+
+/** A lost acknowledgement is ambiguous, not permission to bill again. Only
+ * recover by the caller's exact id; explicit server rejections still fail. */
+async function submitStudioGeneration<
+  T extends ImageGenerationRequest | VideoGenerationRequest,
+  R,
+>(
+  payload: T,
+  submit: (payload: T, signal?: AbortSignal) => Promise<R>,
+  signal?: AbortSignal
+): Promise<R | { studio_item_id: string }> {
+  try {
+    return await submit(payload, signal)
+  } catch (error) {
+    signal?.throwIfAborted()
+    const itemId = payload.metadata?.studio_item_id
+    if (
+      payload.metadata?.studio_async === true &&
+      typeof itemId === 'string' &&
+      itemId !== '' &&
+      axios.isAxiosError(error) &&
+      (!error.response || [502, 504].includes(error.response.status)) &&
+      !axios.isCancel(error)
+    ) {
+      return { studio_item_id: itemId }
+    }
+    throw error
+  }
 }
 
 export type StudioReferenceTarget = { model: string; mode: 'image' | 'video' }

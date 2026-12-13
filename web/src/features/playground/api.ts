@@ -128,23 +128,45 @@ export async function getPlaygroundRuntimeConfig(
         ...EMPTY_PLAYGROUND_RUNTIME_CONFIG.web_search,
         ...(data.web_search ?? {}),
       },
-      image: { ...EMPTY_PLAYGROUND_RUNTIME_CONFIG.image, ...(data.image ?? {}) },
-      video: { ...EMPTY_PLAYGROUND_RUNTIME_CONFIG.video, ...(data.video ?? {}) },
+      image: {
+        ...EMPTY_PLAYGROUND_RUNTIME_CONFIG.image,
+        ...(data.image ?? {}),
+      },
+      video: {
+        ...EMPTY_PLAYGROUND_RUNTIME_CONFIG.video,
+        ...(data.video ?? {}),
+      },
       studio: {
         ...EMPTY_PLAYGROUND_RUNTIME_CONFIG.studio,
         ...(data.studio ?? {}),
       },
       music: {
-        enabled: Boolean(data.music?.enabled ?? EMPTY_PLAYGROUND_RUNTIME_CONFIG.music?.enabled ?? true),
-        models: data.music?.models ?? EMPTY_PLAYGROUND_RUNTIME_CONFIG.music?.models ?? [],
+        enabled: Boolean(
+          data.music?.enabled ??
+          EMPTY_PLAYGROUND_RUNTIME_CONFIG.music?.enabled ??
+          true
+        ),
+        models:
+          data.music?.models ??
+          EMPTY_PLAYGROUND_RUNTIME_CONFIG.music?.models ??
+          [],
       },
       upscale: {
-        enabled: Boolean(data.upscale?.enabled ?? EMPTY_PLAYGROUND_RUNTIME_CONFIG.upscale?.enabled ?? true),
-        models: data.upscale?.models ?? EMPTY_PLAYGROUND_RUNTIME_CONFIG.upscale?.models ?? [],
+        enabled: Boolean(
+          data.upscale?.enabled ??
+          EMPTY_PLAYGROUND_RUNTIME_CONFIG.upscale?.enabled ??
+          true
+        ),
+        models:
+          data.upscale?.models ??
+          EMPTY_PLAYGROUND_RUNTIME_CONFIG.upscale?.models ??
+          [],
       },
       playground: {
         default_model: data.playground?.default_model ?? '',
-        hidden_models: Array.isArray(data.playground?.hidden_models) ? data.playground.hidden_models : [],
+        hidden_models: Array.isArray(data.playground?.hidden_models)
+          ? data.playground.hidden_models
+          : [],
         model_display_names:
           data.playground?.model_display_names &&
           typeof data.playground.model_display_names === 'object'
@@ -156,8 +178,8 @@ export async function getPlaygroundRuntimeConfig(
         ...(data.code_execution ?? {}),
         enabled: Boolean(
           data.code_execution?.enabled ??
-            EMPTY_PLAYGROUND_RUNTIME_CONFIG.code_execution?.enabled ??
-            true
+          EMPTY_PLAYGROUND_RUNTIME_CONFIG.code_execution?.enabled ??
+          true
         ),
       },
     }
@@ -171,9 +193,7 @@ function videoRetryDelayMs(error: unknown, attempt: number): number | null {
   if (!axios.isAxiosError(error)) return null
   const status = error.response?.status
   if (!status || ![429, 502, 503, 504].includes(status)) return null
-  const headers = error.response?.headers as
-    | Record<string, unknown>
-    | undefined
+  const headers = error.response?.headers as Record<string, unknown> | undefined
   const body = error.response?.data as Record<string, unknown> | undefined
   const nestedError = body?.error as Record<string, unknown> | undefined
   const raw =
@@ -192,7 +212,9 @@ async function postVideoWithRetry(
   payload: VideoGenerationRequest,
   signal?: AbortSignal
 ) {
-  const maxAttempts = 3
+  // Durable Studio submission is idempotent by item id, but a lost response
+  // must be recovered from history, not automatically POSTed again.
+  const maxAttempts = payload.metadata?.studio_async === true ? 1 : 3
   let lastError: unknown
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     try {
@@ -373,11 +395,10 @@ export async function fetchWebpage(
   url: string,
   signal?: AbortSignal
 ): Promise<WebpageFetchResult> {
-  const res = await api.post(
-    '/api/playground/fetch-webpage',
-    { url },
-    { signal, skipErrorHandler: true } as Record<string, unknown>
-  )
+  const res = await api.post('/api/playground/fetch-webpage', { url }, {
+    signal,
+    skipErrorHandler: true,
+  } as Record<string, unknown>)
   if (res.data?.success === false) {
     throw new Error(res.data?.message || 'Could not fetch the page')
   }
@@ -407,7 +428,10 @@ export async function listPlaygroundChats(): Promise<PlaygroundChatSummary[]> {
     const res = await api.get<{
       success?: boolean
       data?: PlaygroundChatSummary[]
-    }>('/api/playground/chats', { skipErrorHandler: true } as Record<string, unknown>)
+    }>('/api/playground/chats', { skipErrorHandler: true } as Record<
+      string,
+      unknown
+    >)
     return Array.isArray(res.data?.data) ? res.data.data : []
   } catch {
     return []
@@ -437,7 +461,11 @@ export async function savePlaygroundChat(payload: {
   messages_json: string
   artifact_files_json: string
   artifact_env_json: string
-}): Promise<{ chat_uuid: string; share_id?: string; share_url?: string } | null> {
+}): Promise<{
+  chat_uuid: string
+  share_id?: string
+  share_url?: string
+} | null> {
   try {
     const res = await api.post<{
       success?: boolean

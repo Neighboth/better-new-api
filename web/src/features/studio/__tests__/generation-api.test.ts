@@ -1,3 +1,4 @@
+import { AxiosError } from 'axios'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { api } from '@/lib/api'
@@ -36,6 +37,87 @@ function history(item: StudioItem) {
 }
 
 describe('asynchronous Studio generation', () => {
+  it.each(['image', 'video'] as const)(
+    'recovers %s by its exact item ID when the 202 response is lost without posting again',
+    async (mode) => {
+      const post = vi
+        .spyOn(api, 'post')
+        .mockRejectedValue(new AxiosError('Network Error', 'ERR_NETWORK'))
+      const get = vi.spyOn(api, 'get').mockResolvedValue(
+        history({
+          ...pending,
+          mode,
+          status: mode === 'image' ? 'ready' : 'pending',
+          urls: mode === 'image' ? ['https://cdn.example/result.png'] : [],
+          taskId: mode === 'video' ? 'exact-task' : undefined,
+        })
+      )
+      const payload = {
+        model: 'model-a',
+        prompt: 'sunset',
+        metadata: { studio_async: true, studio_item_id: pending.id },
+      }
+      const result =
+        mode === 'image'
+          ? await generateImages(payload)
+          : await generateVideo(payload)
+      expect(result).toMatchObject(
+        mode === 'image'
+          ? { data: [{ url: 'https://cdn.example/result.png' }] }
+          : { task_id: 'exact-task' }
+      )
+      expect(post).toHaveBeenCalledTimes(1)
+      expect(get).toHaveBeenCalledWith(
+        '/api/studio/items',
+        expect.objectContaining({ params: { item_id: pending.id } })
+      )
+    }
+  )
+
+  it('does not turn an explicit validation rejection into recovery polling', async () => {
+    const rejected = new AxiosError(
+      'Request failed',
+      'ERR_BAD_REQUEST',
+      undefined,
+      undefined,
+      { status: 400 } as never
+    )
+    vi.spyOn(api, 'post').mockRejectedValue(rejected)
+    const get = vi.spyOn(api, 'get')
+    await expect(
+      generateImages({
+        model: 'model-a',
+        prompt: 'sunset',
+        metadata: { studio_async: true, studio_item_id: pending.id },
+      })
+    ).rejects.toBe(rejected)
+    expect(get).not.toHaveBeenCalled()
+  })
+
+  it('recovers an ambiguous gateway failure for video with one submission rather than automatic retries', async () => {
+    vi.useFakeTimers()
+    const error = new AxiosError(
+      'Bad Gateway',
+      'ERR_BAD_RESPONSE',
+      undefined,
+      undefined,
+      { status: 502 } as never
+    )
+    const post = vi.spyOn(api, 'post').mockRejectedValue(error)
+    vi.spyOn(api, 'get').mockResolvedValue(
+      history({ ...pending, mode: 'video', taskId: 'exact-task' })
+    )
+    const result = generateVideo({
+      model: 'model-a',
+      prompt: 'sunset',
+      metadata: { studio_async: true, studio_item_id: pending.id },
+    })
+    const assertion = expect(result).resolves.toEqual({ task_id: 'exact-task' })
+    await vi.runAllTimersAsync()
+    await assertion
+    expect(post).toHaveBeenCalledTimes(1)
+  })
+
   it('polls the acknowledged image item until its durable URL is ready', async () => {
     vi.useFakeTimers()
     vi.spyOn(api, 'post').mockResolvedValue({

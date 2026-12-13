@@ -232,3 +232,86 @@ func TestStudioGenerationHandlersAcknowledgeBeforeOptimizerFailure(t *testing.T)
 		})
 	}
 }
+
+func TestStudioGenerationClaimAndLateSyncCannotReplaceAuthoritativeInputsOrOptimizerFacts(t *testing.T) {
+	setupStudioGenerationDB(t)
+	require.NoError(t, model.UpsertStudioItem(42, "item-a", `{"id":"item-a","mode":"video","prompt":"stale","settings":{"model":"wrong"},"details":{"referenceImages":["https://stale.example/ref.png"]}}`, 1))
+	initial := map[string]interface{}{
+		"id": "item-a", "mode": "image", "prompt": "sunset", "createdAt": 2000,
+		"settings": map[string]interface{}{"model": "chosen-model", "count": 1},
+		"details":  map[string]interface{}{"referenceImages": []string{"/uploads/videos/42/original.png"}},
+		"inputs":   map[string]interface{}{"prompt": "sunset"},
+	}
+	claimed, err := model.BeginStudioGeneration(42, "item-a", initial, 2, 600)
+	require.NoError(t, err)
+	require.True(t, claimed)
+	row, err := model.GetStudioItem(42, "item-a")
+	require.NoError(t, err)
+	var accepted map[string]interface{}
+	require.NoError(t, common.UnmarshalJsonStr(row.Payload, &accepted))
+	assert.Equal(t, "image", accepted["mode"])
+	assert.Equal(t, "sunset", accepted["prompt"])
+	assert.Equal(t, "chosen-model", accepted["settings"].(map[string]interface{})["model"])
+	require.NoError(t, model.OverlayStudioItem(42, "item-a", model.StudioItemOverlay{ExistingOnly: true, OptimizedPrompt: "optimized", References: []string{"/uploads/videos/42/normalized.png"}}, 3))
+	require.NoError(t, model.UpdateStudioGeneration(42, "item-a", "ready", map[string]interface{}{"status": "ready", "urls": []string{"https://cdn.example/result.png"}}, 4))
+	before, err := model.GetStudioItem(42, "item-a")
+	require.NoError(t, err)
+	require.NoError(t, model.UpsertStudioItem(42, "item-a", `{"id":"item-a","mode":"video","prompt":"stale","status":"pending","urls":[],"settings":{"model":"wrong"},"details":{"referenceImages":[]},"localOnly":true}`, 5))
+	after, err := model.GetStudioItem(42, "item-a")
+	require.NoError(t, err)
+	assert.JSONEq(t, before.Payload, after.Payload, "browser synchronization cannot change an acknowledged generation or its derived references")
+}
+
+func TestStudioGenerationRejectsVolatileMediaAliasesBeforePersistence(t *testing.T) {
+	for _, field := range []string{"image", "images", "input_reference", "source", "input_video", "video_url", "startFrame"} {
+		t.Run(field, func(t *testing.T) {
+			setupStudioGenerationDB(t)
+			metadata := map[string]interface{}{"studio_item_id": "item-a", "studio_async": true}
+			request := map[string]interface{}{"prompt": "data: is legitimate prompt text", "metadata": metadata}
+			value := interface{}("data:image/png;base64,AAAA")
+			if field == "images" {
+				value = []string{"blob:https://site.example/temporary"}
+			}
+			if field == "startFrame" {
+				metadata[field] = value
+			} else {
+				request[field] = value
+			}
+			body, err := common.Marshal(request)
+			require.NoError(t, err)
+			response := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(response)
+			c.Request = httptest.NewRequest(http.MethodPost, "/pg/images/generations", bytes.NewReader(body))
+			c.Set("id", 42)
+			finished := make(chan struct{})
+			require.True(t, acknowledgeStudioGeneration(c, body, "image", func(worker *gin.Context) {
+				defer close(finished)
+				worker.JSON(http.StatusBadRequest, gin.H{"message": "unexpected volatile media"})
+			}))
+			if response.Code == http.StatusAccepted {
+				<-finished
+				require.Eventually(t, func() bool {
+					row, err := model.GetStudioItem(42, "item-a")
+					return err == nil && row.GenerationState == "error"
+				}, 5*time.Second, 10*time.Millisecond)
+			}
+			assert.Equal(t, http.StatusBadRequest, response.Code)
+			items, err := model.ListStudioItems(42, 10)
+			require.NoError(t, err)
+			assert.Empty(t, items, "volatile bytes/URLs must not enter durable history")
+		})
+	}
+}
+
+func TestStudioGenerationDoesNotAcknowledgeOrStartWorkWhenPersistenceFails(t *testing.T) {
+	setupStudioGenerationDB(t)
+	require.NoError(t, model.DB.Migrator().DropTable(&model.StudioItem{}))
+	body := []byte(`{"prompt":"sunset","metadata":{"studio_item_id":"item-a","studio_async":true}}`)
+	response := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(response)
+	c.Request = httptest.NewRequest(http.MethodPost, "/pg/images/generations", bytes.NewReader(body))
+	c.Set("id", 42)
+	require.True(t, acknowledgeStudioGeneration(c, body, "image", func(*gin.Context) { t.Error("unpersisted work must not run") }))
+	assert.Equal(t, http.StatusInternalServerError, response.Code)
+	assert.NotContains(t, response.Body.String(), `"success":true`)
+}

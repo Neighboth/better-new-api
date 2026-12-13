@@ -68,32 +68,15 @@ func UpsertStudioItem(userId int, itemId, payload string, now int64) error {
 		var item StudioItem
 		err := lockForUpdate(tx).Where("user_id = ? AND item_id = ?", userId, itemId).First(&item).Error
 		if err == nil {
-			if item.GenerationState == "replaced" {
+			// Once claimed, all generation facts (including settings, original
+			// inputs and normalized/optimizer references) belong to the server.
+			// A delayed tab snapshot must never prune or replace any of them.
+			if item.GenerationState != "" {
 				return nil
 			}
 			merged, mergeErr := mergeStudioPayloadPreservingServerFacts(item.Payload, payload)
 			if mergeErr == nil {
 				payload = merged
-			}
-			if item.GenerationState != "" {
-				var stored, incoming map[string]interface{}
-				if err := common.UnmarshalJsonStr(item.Payload, &stored); err != nil {
-					return err
-				}
-				if err := common.UnmarshalJsonStr(payload, &incoming); err != nil {
-					return err
-				}
-				for _, key := range []string{"status", "urls", "error", "taskId", "progress", "serverManaged", "inputs", "replacesItemId"} {
-					delete(incoming, key)
-					if value, exists := stored[key]; exists {
-						incoming[key] = value
-					}
-				}
-				encoded, err := common.Marshal(incoming)
-				if err != nil {
-					return err
-				}
-				payload = string(encoded)
 			}
 			item.Payload = payload
 			item.UpdatedAt = now
@@ -157,21 +140,10 @@ func BeginStudioGeneration(userID int, itemID string, initial map[string]interfa
 			}
 		}
 		var payload map[string]interface{}
-		if err := common.UnmarshalJsonStr(row.Payload, &payload); err != nil {
+		if err := common.Unmarshal(encoded, &payload); err != nil {
 			return err
 		}
-		if payload == nil {
-			payload = map[string]interface{}{}
-		}
-		for key, value := range initial {
-			if _, exists := payload[key]; !exists {
-				payload[key] = value
-			}
-		}
 		payload["status"] = "pending"
-		if inputs, ok := initial["inputs"]; ok {
-			payload["inputs"] = inputs
-		}
 		payload["serverManaged"] = true
 		delete(payload, "replacesItemId")
 		if replacesID != "" {

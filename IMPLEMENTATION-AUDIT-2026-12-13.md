@@ -36,7 +36,7 @@
 | R10 | VERIFIED_LOCAL | Tür başına sınırlar, referans varlığı/sayısı koşulları ve tür başına ağırlıklı ortak havuz ayar/composer/backend/optimizer/recreate yollarında uygulanır. Gerçek optimizer relay + loopback provider ve React etkileşimleri doğrulandı; dosya içeriği/tür doğrulaması R11 kapsamındadır. |
 | R11 | VERIFIED_LOCAL | Model/tür/format MiB ayarı; upload, kaynak/frame ve URL snapshot aynı byte sınırını uygular. Varsayılan 8 MiB, üst sınır 256 MiB; format override önceliklidir. SSRF/DNS-pin, içerik sniff, owned-upload, gerçek byte okuma ve 429 cooldown yerel testlerle doğrulandı; production/provider erişilebilirliği ve tam codec doğrulaması iddia edilmez. |
 | R12 | VERIFIED_LOCAL | Ana dizin/source gerçek listelendi; Go metadata ve TestSandbox sembolleriyle kanıtlanan tek disposable `sandbox-regression.test` (94.071.520 byte) silindi. Worker dağıtımları, uploads, loglar, bağımlılıklar ve belirsiz kullanıcı dosyaları korundu. Envanter: `docs/workspace-cleanup-2026-12-13.md`. |
-| R13 | OPEN | Studio generation isteği provider/optimizer'dan önce kalıcı kabul/202 dönsün; gezinme/disconnect/remount sonucu kaybetmesin; stale sync server state'i ezmesin; base64 generation payload'ı olmasın. |
+| R13 | VERIFIED_LOCAL | Kalıcı claim sonrası 202, optimizer/provider öncesi kabul, disconnect/remount ve kayıp 202'yi exact item ID ile recovery yerel doğrulandı. Stale browser sync generation/optimizer gerçeklerini değiştirmez; inline data/blob medya alias'ları reddedilir. Process restart sonrası image işi otomatik replay edilmez; production crash/disk/provider sürekliliği R43 kapsamında açık. |
 | R14 | OPEN | Mobil ana sayfa/konsol header yüksekliği ve hamburger yerleşimi tutarlı olsun; yalnız ortak CSS değişkeni ile yetinmeden gerçek iki layout'u doğrula. |
 | R15 | OPEN | Blogda opt-in script/iframe/form ve dış ağ erişimli API tester; kullanıcı açıkça kendi key'ini girebilir ama site cookie/storage/key'lerine erişemez; CORS bypass yok; Blog API popup dokümanı. |
 | R16 | OPEN | JS ağırlıklı webpage fetch renderer; gerçek Linux izolasyon/CPU/RAM/PID/deadline/egress/cleanup doğrulaması; tehlikeli fallback yok. |
@@ -363,11 +363,49 @@
   doğruladı. DB/uploads/log/dependency/vendor/deployment binary silinmedi.
 - Tam karar/istisna/kanıt kaydı: `docs/workspace-cleanup-2026-12-13.md`.
 
+### Dilim 10 — R13 kalıcı kabul ve gezinme/recovery
+
+- R12 `a02cb013a68e167df7df5a42d815e36154055400` ile commit/push edildi;
+  uzak main eşitliği önceki dilimde doğrulandı.
+- Var olan async kabul/worker testlerine eklenen regresyonlar eski davranışta
+  FAIL: claim öncesi browser payload'ı gerçek prompt/model/mode'u ezdi; geç sync
+  optimizer referanslarını sildi; data/blob medya alias'ları 202 aldı; kayıp 202
+  network/gateway hatası recovery yerine hata oldu; gecikmiş boş history yeni
+  tamamlanan kartı sildi; unmount poller'ı açık bıraktı.
+- Claim tam gerçek request snapshot'ını kullanır. Claimed satırların hiçbir
+  generation alanı browser PUT ile değiştirilmez; legacy unmanaged history merge
+  kontratı korunur. Bütün bilinen medya alias'ları data/blob için kontrol edilir;
+  prompt içinde `data:` kelimesi yasaklanmaz. DB write başarısızsa 202/iş yoktur.
+- Kayıp network/502/504 yanıtları yalnız exact item ID'yi poll eder. Studio video
+  submission tek POST'tur; otomatik tekrar faturalı iş başlatmaz. 400/429/503 gibi
+  açık retler recovery diye yutulmaz. User/IP/provider değiştirerek limit aşma yok.
+- History response fetch başlangıcından sonra değişen/yeni local kartı ezmez.
+  Navigation snapshot'ı flush eder ve yalnız tab poller'ını kapatır; pending işi
+  Cancelled yapmaz. Yeniden mount server history'den, yeni POST olmadan iyileşir.
+- Yeni gerçek `middleware.Distribute → PlaygroundImages → Relay → ImageHelper →
+  loopback OpenAI HTTP` testi provider beklerken önce 202 + DB running görür;
+  dashboard disconnect ve duplicate POST sonrası tek provider çağrısı ile durable
+  ready sonucunu doğrular. Test modeli sıfır fiyatlıdır; gerçek ücretli billing
+  veya production sağlayıcı kanıtı değildir.
+- Güncel doğrulama (2026-12-13; Windows / Go 1.27.0 / SQLite):
+  - `go test ./controller ./service ./model -run 'TestStudio|TestUpsertStudio|TestListStudio|TestMergeStudio|TestUploadStudioReference|TestGetStudioItems|TestResolve|TestWebpageRender' -count=1 -timeout=90s`: PASS.
+  - `bun run test src/features/studio src/features/playground/lib/tools/__tests__/video-task-utils.test.ts --maxWorkers=1 --testTimeout=20000`: 21 dosya / 104 test PASS.
+  - `bun run test src/features/playground/lib/__tests__/video-submission.test.ts --maxWorkers=1 --testTimeout=20000`: 4 test PASS.
+  - `bun run typecheck`, beş TS/TSX dosyasında oxfmt check: PASS; oxlint sıfır
+    error, Playground API'de altı mevcut warning. Formatter aynı dosyadaki eski
+    satırları da normalize etti; işlevsel değişiklik Studio retry sayısıdır.
+  - `bun run build`: PASS (64.168 MB tüm lazy chunk'lar);
+    `go build ./...` ve `relaykit/` içinde `GOWORK=off go build ./...`: PASS.
+- Process restart'ta bellekte çalışan image işi resume edilmez; süre sonunda
+  interrupted hata saklanır, belirsiz provider submission otomatik replay edilmez.
+  Bu dilim Linux/production job recovery, CDN dayanıklılığı, disk/DB crash atomicity
+  veya storage-full IndexedDB senaryosunun R43 kabulünü kapatmaz.
+
 ## Devam kaydı
 
-- R01/R02, R08/R09, R10 ve R11 commit/push/ref doğrulandı. R12 envanter/temizlik
-  doğrulandı; dilim 9 belge commit/push/ref doğrulaması sırada.
-- Sıradaki işler: R13–R49 açık maddeler. R01 production güvenlik garantisi değildir.
+- R01/R02, R08/R09, R10–R12 commit/push/ref doğrulandı. R13 yerel doğrulandı;
+  dilim 10 commit/push/ref doğrulaması sırada.
+- Sıradaki işler: R14–R49 açık maddeler. R01 production güvenlik garantisi değildir.
 - R07 kalan: görünür tarayıcı fullscreen/resizing ve ham video bağlamları.
 - Eski 30 maddelik listedeki 12/27/30 engelleri yeni kimliklerle R16/R44/R48:
   Linux izolasyonu veya sanitize production request/stack kanıtı olmadan kapatma.

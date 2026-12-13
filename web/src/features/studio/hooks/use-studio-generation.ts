@@ -264,6 +264,7 @@ function errorMessageOf(error: unknown): string {
 
 const STORAGE_KEY = 'better_studio_generations'
 const SYNCED_IDS_KEY = 'better_studio_synced_ids'
+const NAVIGATION_ABORT = 'studio-navigation'
 
 function loadSyncedIds(): Set<string> {
   try {
@@ -306,6 +307,23 @@ export function useStudioGeneration() {
   const controllersRef = useRef<Map<string, AbortController>>(new Map())
   const activePollingTasks = useRef<Set<string>>(new Set())
   const syncedIdsRef = useRef<Set<string>>(new Set())
+
+  useEffect(() => {
+    const controllers = controllersRef.current
+    const pollingTasks = activePollingTasks.current
+    return () => {
+      // Navigation only abandons this tab's observation, never the durable
+      // job. Flush the latest snapshot before the debounce is torn down.
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(itemsRef.current))
+      } catch {
+        // Server history still owns acknowledged work.
+      }
+      controllers.forEach((controller) => controller.abort(NAVIGATION_ABORT))
+      controllers.clear()
+      pollingTasks.clear()
+    }
+  }, [])
 
   // Seed the tombstone watermark from the previous session.
   useEffect(() => {
@@ -378,6 +396,12 @@ export function useStudioGeneration() {
   useEffect(() => {
     if (hasFetchedRemoteRef.current) return
     hasFetchedRemoteRef.current = true
+    // The response is a snapshot from before any local completion/new job that
+    // happens while this request is pending. Do not apply it over newer work.
+    const localAtFetch = new Map(
+      itemsRef.current.map((item) => [item.id, item])
+    )
+    const syncedAtFetch = new Set(syncedIdsRef.current)
     void (async () => {
       try {
         const res = await api.get('/api/studio/items', {
@@ -401,7 +425,8 @@ export function useStudioGeneration() {
           // never synced stay local.
           const doomed = prev.filter(
             (item) =>
-              syncedIdsRef.current.has(item.id) &&
+              syncedAtFetch.has(item.id) &&
+              localAtFetch.get(item.id) === item &&
               !remoteIds.has(item.id) &&
               !controllersRef.current.has(item.id)
           )
@@ -415,7 +440,13 @@ export function useStudioGeneration() {
           const next = prev.filter(
             (item) => !doomed.some((d) => d.id === item.id)
           )
-          return mergeStudioItems(next, remote)
+          const current = new Map(next.map((item) => [item.id, item]))
+          const freshRemote = remote.filter((row) => {
+            const existing = current.get(row.item_id)
+            if (!existing) return !localAtFetch.has(row.item_id)
+            return existing === localAtFetch.get(row.item_id)
+          })
+          return mergeStudioItems(next, freshRemote)
         })
       } catch {
         // offline or endpoint unavailable - local history still works
@@ -608,12 +639,15 @@ export function useStudioGeneration() {
           }
         } catch {
           if (controller.signal.aborted) {
+            if (controller.signal.reason === NAVIGATION_ABORT) return
             patchItem(item.id, { status: 'error', error: 'Cancelled' })
             return
           }
         } finally {
-          activePollingTasks.current.delete(item.id)
-          controllersRef.current.delete(item.id)
+          if (controllersRef.current.get(item.id) === controller) {
+            activePollingTasks.current.delete(item.id)
+            controllersRef.current.delete(item.id)
+          }
           setIsGenerating(false)
         }
       }
@@ -743,6 +777,7 @@ export function useStudioGeneration() {
         return id
       } catch (error) {
         if (controller.signal.aborted) {
+          if (controller.signal.reason === NAVIGATION_ABORT) return id
           patchItem(id, { status: 'error', error: 'Cancelled' })
           return id
         }
@@ -866,6 +901,7 @@ export function useStudioGeneration() {
           return id
         }
         if (controller.signal.aborted) {
+          if (controller.signal.reason === NAVIGATION_ABORT) return id
           patchItem(id, { status: 'error', error: 'Cancelled' })
           return id
         }
