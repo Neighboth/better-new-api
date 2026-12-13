@@ -95,6 +95,7 @@ import {
 import { StudioDownloadAction } from './components/studio-download-action'
 import { StudioGenerationError } from './components/studio-generation-error'
 import { StudioItemDetailsDialog } from './components/studio-item-details-dialog'
+import { StudioReferencePreview } from './components/studio-reference-preview'
 import { StudioReuseActions } from './components/studio-reuse-actions'
 import { VideoJsPlayer } from './components/video-js-player'
 import { useStudioGeneration } from './hooks/use-studio-generation'
@@ -1884,43 +1885,49 @@ export function Studio() {
             <div className='border-border/60 bg-card/90 mb-2 flex w-fit max-w-full items-center gap-2 overflow-x-auto rounded-xl border p-1.5 backdrop-blur-md'>
               {attachedMedia && (
                 <div className='border-border/60 bg-background/60 flex shrink-0 items-center gap-2 rounded-lg border py-1 ps-1.5 pe-2'>
-                  {(() => {
-                    if (attachedMedia.type === 'image') {
-                      return (
-                        <img
-                          src={attachedMedia.url}
-                          alt={t('Reference Image')}
-                          className='size-7 rounded-md object-cover'
-                        />
-                      )
-                    }
-                    if (attachedMedia.type === 'audio') {
+                  <StudioReferencePreview
+                    type={attachedMedia.type}
+                    url={attachedMedia.url}
+                    label={t('Source media')}
+                  >
+                    {(() => {
+                      if (attachedMedia.type === 'image') {
+                        return (
+                          <img
+                            src={attachedMedia.url}
+                            alt={t('Reference Image')}
+                            className='size-7 rounded-md object-cover'
+                          />
+                        )
+                      }
+                      if (attachedMedia.type === 'audio') {
+                        return (
+                          <div className='bg-muted flex size-7 items-center justify-center rounded-md'>
+                            <FileAudioIcon className='text-foreground size-4' />
+                          </div>
+                        )
+                      }
                       return (
                         <div className='bg-muted flex size-7 items-center justify-center rounded-md'>
-                          <FileAudioIcon className='text-foreground size-4' />
+                          <VideoIcon className='text-foreground size-4' />
                         </div>
                       )
-                    }
-                    return (
-                      <div className='bg-muted flex size-7 items-center justify-center rounded-md'>
-                        <VideoIcon className='text-foreground size-4' />
-                      </div>
-                    )
-                  })()}
-                  <span className='text-foreground max-w-[140px] truncate text-xs font-medium'>
-                    {attachedMedia.name
-                      ? attachedMedia.name
-                      : (() => {
-                          switch (attachedMedia.type) {
-                            case 'audio':
-                              return t('Reference Audio')
-                            case 'video':
-                              return t('Reference Video')
-                            default:
-                              return t('Reference Image')
-                          }
-                        })()}
-                  </span>
+                    })()}
+                    <span className='text-foreground max-w-[140px] truncate text-xs font-medium'>
+                      {attachedMedia.name
+                        ? attachedMedia.name
+                        : (() => {
+                            switch (attachedMedia.type) {
+                              case 'audio':
+                                return t('Reference Audio')
+                              case 'video':
+                                return t('Reference Video')
+                              default:
+                                return t('Reference Image')
+                            }
+                          })()}
+                    </span>
+                  </StudioReferencePreview>
                   <button
                     type='button'
                     aria-label={t('Remove reference')}
@@ -1936,14 +1943,21 @@ export function Studio() {
                   key={`img-${referenceKey(url)}`}
                   className='border-border/60 relative flex size-14 shrink-0 items-end overflow-hidden rounded-lg border'
                 >
-                  <img
-                    src={url}
-                    alt={t('Reference image {{index}}', { index: index + 1 })}
-                    className='absolute inset-0 size-full object-cover'
-                  />
-                  <span className='absolute start-1 top-1 rounded bg-black/60 px-1 text-[9px] font-semibold text-white'>
-                    {index + 1}
-                  </span>
+                  <StudioReferencePreview
+                    type='image'
+                    url={url}
+                    label={t('Reference image {{index}}', { index: index + 1 })}
+                    className='size-full'
+                  >
+                    <img
+                      src={url}
+                      alt={t('Reference image {{index}}', { index: index + 1 })}
+                      className='absolute inset-0 size-full object-cover'
+                    />
+                    <span className='absolute start-1 top-1 rounded bg-black/60 px-1 text-[9px] font-semibold text-white'>
+                      {index + 1}
+                    </span>
+                  </StudioReferencePreview>
                   <button
                     type='button'
                     aria-label={t('Remove reference image {{index}}', {
@@ -1977,10 +1991,17 @@ export function Studio() {
                   key={`vid-${referenceKey(_url)}`}
                   className='border-border/60 bg-muted relative flex size-14 shrink-0 flex-col items-center justify-center gap-0.5 overflow-hidden rounded-lg border'
                 >
-                  <VideoIcon className='text-foreground/80 size-5' />
-                  <span className='text-muted-foreground text-[9px] font-semibold'>
-                    {t('Video {{index}}', { index: index + 1 })}
-                  </span>
+                  <StudioReferencePreview
+                    type='video'
+                    url={_url}
+                    label={t('Video {{index}}', { index: index + 1 })}
+                    className='size-full flex-col gap-0.5'
+                  >
+                    <VideoIcon className='text-foreground/80 size-5' />
+                    <span className='text-muted-foreground text-[9px] font-semibold'>
+                      {t('Video {{index}}', { index: index + 1 })}
+                    </span>
+                  </StudioReferencePreview>
                   <button
                     type='button'
                     aria-label={t('Remove video reference {{index}}', {
@@ -2346,11 +2367,17 @@ export function Studio() {
                                   </Label>
                                   {startFrame ? (
                                     <div className='border-border/70 bg-muted/30 relative flex items-center gap-1.5 rounded-lg border p-1'>
-                                      <img
-                                        src={startFrame}
-                                        alt={t('Start frame')}
-                                        className='border-border/40 size-7 rounded border object-cover'
-                                      />
+                                      <StudioReferencePreview
+                                        type='image'
+                                        url={startFrame}
+                                        label={t('Start frame')}
+                                      >
+                                        <img
+                                          src={startFrame}
+                                          alt={t('Start frame')}
+                                          className='border-border/40 size-7 rounded border object-cover'
+                                        />
+                                      </StudioReferencePreview>
                                       <span className='text-muted-foreground flex-1 truncate font-mono text-[10px]'>
                                         {t('Start Frame')}
                                       </span>
@@ -2389,11 +2416,17 @@ export function Studio() {
                                   </Label>
                                   {endFrame ? (
                                     <div className='border-border/70 bg-muted/30 relative flex items-center gap-1.5 rounded-lg border p-1'>
-                                      <img
-                                        src={endFrame}
-                                        alt={t('End frame')}
-                                        className='border-border/40 size-7 rounded border object-cover'
-                                      />
+                                      <StudioReferencePreview
+                                        type='image'
+                                        url={endFrame}
+                                        label={t('End frame')}
+                                      >
+                                        <img
+                                          src={endFrame}
+                                          alt={t('End frame')}
+                                          className='border-border/40 size-7 rounded border object-cover'
+                                        />
+                                      </StudioReferencePreview>
                                       <span className='text-muted-foreground flex-1 truncate font-mono text-[10px]'>
                                         {t('End Frame')}
                                       </span>

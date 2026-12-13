@@ -1,6 +1,15 @@
-import { act, fireEvent, render, waitFor } from '@testing-library/react'
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import { StudioItemDetailsDialog } from '../studio-item-details-dialog'
 import { VideoJsPlayer } from '../video-js-player'
 
 const resizeCallbacks = new Map<Element, ResizeObserverCallback>()
@@ -40,6 +49,37 @@ afterEach(() => {
   vi.unstubAllGlobals()
   Reflect.deleteProperty(HTMLMediaElement.prototype, 'audioTracks')
   Reflect.deleteProperty(HTMLMediaElement.prototype, 'videoTracks')
+})
+
+it('opens a video reference in the shared player, and releases it on close', async () => {
+  const user = userEvent.setup()
+  render(
+    <StudioItemDetailsDialog
+      open
+      onOpenChange={vi.fn()}
+      item={{
+        id: 'video',
+        mode: 'video',
+        status: 'ready',
+        createdAt: 1,
+        prompt: 'fixture',
+        settings: {},
+        urls: [],
+        details: { referenceVideos: ['/clip.mp4'] },
+      }}
+    />
+  )
+  const name = 'Preview: Video 1'
+  const trigger = screen.getByRole('button', { name })
+  await user.click(trigger)
+  const modal = await screen.findByRole('dialog', { name })
+  const video = modal.querySelector('.studio-video-skin video')
+  expect(video).toHaveAttribute('src', '/clip.mp4')
+  expect(video).toHaveClass('object-contain')
+  expect(video).not.toHaveAttribute('autoplay')
+  await user.click(within(modal).getByRole('button', { name: 'Close' }))
+  await waitFor(() => expect(trigger).toHaveFocus())
+  expect(video).not.toBeInTheDocument()
 })
 
 it('resizes the real video skin for portrait metadata, a smaller area and source changes', async () => {

@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
@@ -27,6 +28,12 @@ var studioReferenceRoot = filepath.Join("uploads", "videos")
 var fetchStudioReference = service.FetchStudioReference
 
 func normalizeStudioRequestMedia(c *gin.Context, req *relaycommon.TaskSubmitReq, mode string) error {
+	return prepareStudioMedia(c, req, mode, true)
+}
+
+// Save validated URLs before the next fallible step. Only the first pass owns
+// recreate inputs; optimizer additions belong to the effective details alone.
+func prepareStudioMedia(c *gin.Context, req *relaycommon.TaskSubmitReq, mode string, original bool) (resultErr error) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 60*time.Second)
 	defer cancel()
 	request := c.Request
@@ -54,6 +61,12 @@ func normalizeStudioRequestMedia(c *gin.Context, req *relaycommon.TaskSubmitReq,
 		return fmt.Errorf("too many Studio references")
 	}
 	cache := map[string]string{}
+	var created []string
+	defer func() {
+		if resultErr != nil {
+			cleanupUnusedStudioReferences(c.GetInt("id"), created)
+		}
+	}()
 	normalize := func(raw, kind string) (string, error) {
 		if raw == "" {
 			return "", nil
@@ -62,7 +75,7 @@ func normalizeStudioRequestMedia(c *gin.Context, req *relaycommon.TaskSubmitReq,
 		if saved, ok := cache[key]; ok {
 			return saved, nil
 		}
-		saved, err := normalizeStudioReference(c, req.Model, mode, raw, kind)
+		saved, err := normalizeStudioReference(c, req.Model, mode, raw, kind, &created)
 		if err == nil {
 			cache[key] = saved
 		}
@@ -135,6 +148,46 @@ func normalizeStudioRequestMedia(c *gin.Context, req *relaycommon.TaskSubmitReq,
 		if err != nil {
 			return err
 		}
+	}
+	if !c.GetBool("studio_generation_worker") {
+		return nil
+	}
+	media := map[string]interface{}{}
+	if len(flat) > 0 {
+		media["referenceImages"] = flat[:images]
+		media["referenceAudios"] = flat[images : images+audio]
+		media["referenceVideos"] = flat[images+audio:]
+	}
+	for key, target := range map[string]string{"start_frame": "startFrame", "end_frame": "endFrame"} {
+		if frame := metadataStringValue(req.Metadata, key); frame != "" {
+			media[target] = frame
+		}
+	}
+	source := req.InputReference
+	for _, key := range []string{"image_url", "source", "input_video", "video_url"} {
+		if source != "" {
+			break
+		}
+		source = metadataStringValue(req.Metadata, key)
+		if key == "input_video" || key == "video_url" {
+			sourceKind = "video"
+		}
+	}
+	if source == "" && req.Image != "" {
+		source, sourceKind = req.Image, "image"
+	}
+	if source != "" {
+		media["sourceMedia"] = map[string]string{"url": source, "type": sourceKind, "name": ""}
+	}
+	if len(req.Images) > 0 {
+		media["referenceImages"] = append(append([]string{}, flat[:images]...), req.Images...)
+	}
+	if len(media) == 0 {
+		return nil
+	}
+	overlay := model.StudioItemOverlay{ExistingOnly: true, Media: media, OriginalInputs: original}
+	if err := model.OverlayStudioItem(c.GetInt("id"), metadataStringValue(req.Metadata, "studio_item_id"), overlay, time.Now().Unix()); err != nil {
+		return errors.New("could not save Studio reference media")
 	}
 	return nil
 }
@@ -256,7 +309,7 @@ func storeStudioReference(userID int, source io.Reader, format string, limit int
 
 // Remote media is snapshotted, not just HEAD-checked and then re-fetched by a
 // provider. This prevents a URL changing size/content after validation.
-func normalizeStudioReference(c *gin.Context, modelName, mode, raw, kind string) (string, error) {
+func normalizeStudioReference(c *gin.Context, modelName, mode, raw, kind string, created *[]string) (string, error) {
 	limits := operation_setting.ReferenceFileLimits{}
 	if configured := service.FindMediaModel(mode, modelName); configured != nil {
 		limits = configured.ReferenceFileLimits
@@ -335,5 +388,6 @@ func normalizeStudioReference(c *gin.Context, modelName, mode, raw, kind string)
 	if err != nil {
 		return "", err
 	}
+	*created = append(*created, path)
 	return siteBaseURL(c) + path, nil
 }

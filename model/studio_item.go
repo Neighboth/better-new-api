@@ -50,6 +50,27 @@ func ListStudioItems(userId int, limit int) ([]StudioItem, error) {
 	return items, err
 }
 
+// VisitStudioPayloads streams all live cards, including those outside the UI's
+// display window. A partial scan must never be used to infer a file is unused.
+func VisitStudioPayloads(userID int, visit func(string) error) error {
+	rows, err := DB.Model(&StudioItem{}).Select("payload").Where("user_id = ?", userID).
+		Where("generation_state IS NULL OR generation_state <> ?", "replaced").Rows()
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var payload string
+		if err := rows.Scan(&payload); err != nil {
+			return err
+		}
+		if err := visit(payload); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
 // GetStudioItem looks up one item belonging to the authenticated user.
 func GetStudioItem(userID int, itemID string) (*StudioItem, error) {
 	var item StudioItem
@@ -285,7 +306,10 @@ func OverlayStudioItem(userId int, itemId string, overlay StudioItemOverlay, now
 		if fetchErr != nil && !errors.Is(fetchErr, gorm.ErrRecordNotFound) {
 			return fetchErr
 		}
-		if fetchErr == nil && row.GenerationState == "replaced" {
+		if overlay.Media != nil && (fetchErr != nil || row.GenerationState != "running") {
+			return fmt.Errorf("Studio generation is no longer running")
+		}
+		if fetchErr == nil && (row.GenerationState == "replaced" || (row.GenerationState != "" && !overlay.ExistingOnly)) {
 			return nil
 		}
 		if errors.Is(fetchErr, gorm.ErrRecordNotFound) && overlay.ExistingOnly {
@@ -294,7 +318,9 @@ func OverlayStudioItem(userId int, itemId string, overlay StudioItemOverlay, now
 		payload := map[string]interface{}{}
 		if fetchErr == nil {
 			if strings.TrimSpace(row.Payload) != "" {
-				_ = common.UnmarshalJsonStr(row.Payload, &payload)
+				if err := common.UnmarshalJsonStr(row.Payload, &payload); err != nil || payload == nil {
+					return fmt.Errorf("invalid Studio item payload")
+				}
 			}
 		}
 		// Base fields the client owns - never invent them on the server side
@@ -337,6 +363,18 @@ func OverlayStudioItem(userId int, itemId string, overlay StudioItemOverlay, now
 		details, _ := payload["details"].(map[string]interface{})
 		if details == nil {
 			details = map[string]interface{}{}
+		}
+		if overlay.Media != nil {
+			for key, value := range overlay.Media {
+				details[key] = value
+			}
+			if overlay.OriginalInputs {
+				inputs, ok := payload["inputs"].(map[string]interface{})
+				if !ok {
+					return fmt.Errorf("missing Studio generation inputs")
+				}
+				inputs["details"] = details
+			}
 		}
 		if overlay.OptimizedPrompt != "" {
 			details["optimizedPrompt"] = overlay.OptimizedPrompt
@@ -381,6 +419,8 @@ func OverlayStudioItem(userId int, itemId string, overlay StudioItemOverlay, now
 
 // StudioItemOverlay carries the server-side facts of one generation.
 type StudioItemOverlay struct {
+	Media           map[string]interface{}
+	OriginalInputs  bool
 	ExistingOnly    bool
 	TaskID          string
 	Prompt          string

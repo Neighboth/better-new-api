@@ -209,6 +209,85 @@ it('frame uploads use durable multipart URLs rather than data URI inputs', async
     'src',
     '/uploads/videos/42/studio-ref-frame.png'
   )
+  const preview = screen.getByRole('button', { name: 'Preview: Start frame' })
+  await user.click(preview)
+  const modal = await screen.findByRole('dialog', {
+    name: 'Preview: Start frame',
+  })
+  expect(within(modal).getByRole('img')).toHaveAttribute(
+    'src',
+    '/uploads/videos/42/studio-ref-frame.png'
+  )
+  await user.keyboard('{Escape}')
+  await waitFor(() => expect(preview).toHaveFocus())
+  expect(post).toHaveBeenCalledOnce()
+  cleanup()
+  client.clear()
+})
+
+it('opens saved media from history details without closing the parent dialog or re-submitting', async () => {
+  const user = userEvent.setup()
+  const client = renderStudio({
+    id: 'saved',
+    mode: 'video',
+    createdAt: 1,
+    prompt: 'fixture',
+    settings: { model: 'saved-model' },
+    urls: [],
+    status: 'error',
+    inputs: {
+      prompt: 'fixture',
+      settings: { model: 'saved-model' },
+      details: {
+        sourceMedia: { url: '/source.png', name: 'source', type: 'image' },
+        startFrame: '/start.png',
+        endFrame: '/end.png',
+        referenceAudios: ['/track.wav'],
+      },
+    },
+    details: {
+      referenceImages: ['/one.png', '/two.png'],
+      referenceVideos: ['/clip.mp4'],
+    },
+  })
+  await user.click(
+    await screen.findByRole('button', { name: /Previous Generations/ })
+  )
+  await user.click(await screen.findByRole('button', { name: 'Details' }))
+  const details = await screen.findByRole('dialog', {
+    name: 'Generation details',
+  })
+  for (const [label, url] of [
+    ['Source media', '/source.png'],
+    ['Start frame', '/start.png'],
+    ['End frame', '/end.png'],
+    ['Reference image 2', '/two.png'],
+    ['Audio 1', '/track.wav'],
+  ]) {
+    const name = `Preview: ${label}`
+    const trigger = within(details).getByRole('button', { name })
+    trigger.focus()
+    await user.keyboard('{Enter}')
+    const modal = await screen.findByRole('dialog', { name })
+    const close = within(modal).getByRole('button', { name: 'Close' })
+    if (label === 'Audio 1') {
+      const audio = within(modal).getByLabelText(label)
+      expect(audio).toHaveAttribute('controls')
+      expect(audio).toHaveAttribute('src', url)
+      expect(audio).not.toHaveAttribute('autoplay')
+      await user.click(close)
+    } else {
+      const image = within(modal).getByRole('img', { name: label })
+      expect(image).toHaveAttribute('src', url)
+      expect(image).toHaveClass('object-contain')
+      await user.keyboard('{Escape}')
+    }
+    await waitFor(() => expect(trigger).toHaveFocus())
+    expect(modal).not.toBeInTheDocument()
+    expect(details).toBeVisible()
+  }
+  await user.click(within(details).getByRole('button', { name: 'Close' }))
+  expect(details).not.toBeInTheDocument()
   cleanup()
   client.clear()
 })

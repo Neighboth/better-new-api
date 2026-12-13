@@ -11,8 +11,10 @@ import (
 	"net/textproto"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
@@ -129,7 +131,8 @@ func TestStudioReferenceURLSnapshotsEnforceFormatLimitsOnActualBytes(t *testing.
 			c, _ := gin.CreateTestContext(httptest.NewRecorder())
 			c.Set("id", 42)
 			c.Request = httptest.NewRequest(http.MethodPost, "https://studio.example/pg/images/generations", nil)
-			saved, err := normalizeStudioReference(c, "limited", "image", "https://media.example/reference.png", "image")
+			var created []string
+			saved, err := normalizeStudioReference(c, "limited", "image", "https://media.example/reference.png", "image", &created)
 			assert.Equal(t, 1, calls)
 			if test.valid {
 				require.NoError(t, err)
@@ -342,4 +345,145 @@ func TestCleanupUnusedStudioReferencesKeepsSharedFilesUntilLastItemIsRemoved(t *
 	cleanupUnusedStudioReferences(42, []string{referenceURL})
 	_, err = os.Stat(referencePath)
 	assert.True(t, errors.Is(err, os.ErrNotExist))
+}
+
+func TestStudioHistoryRetainsNormalizedMediaAfterOptimizerFailureAndReleasesLastUse(t *testing.T) {
+	setupStudioGenerationDB(t)
+	settings := operation_setting.GetPlaygroundSetting()
+	oldOptimizer, oldFetch, oldRoot, oldAddress := settings.PromptOptimizerModel, fetchStudioReference, studioReferenceRoot, system_setting.ServerAddress
+	settings.PromptOptimizerModel = ""
+	studioReferenceRoot = t.TempDir()
+	system_setting.ServerAddress = "https://studio.example"
+	t.Cleanup(func() {
+		settings.PromptOptimizerModel = oldOptimizer
+		fetchStudioReference = oldFetch
+		studioReferenceRoot = oldRoot
+		system_setting.ServerAddress = oldAddress
+	})
+	fetchStudioReference = func(_ context.Context, raw string) (*http.Response, error) {
+		body := "\x89PNG\r\n\x1a\n"
+		if strings.HasSuffix(raw, ".mp4") {
+			body = "\x00\x00\x00\x18ftypisom"
+		}
+		if strings.HasSuffix(raw, ".wav") {
+			body = "RIFF\x00\x00\x00\x00WAVE"
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+	}
+	body := `{"model":"fixture","prompt":"sunrise","start_frame":"https://remote.example/a.png","end_frame":"https://remote.example/b.png","image_url":"https://remote.example/source.png","reference_images":["https://remote.example/a.png","https://remote.example/a.wav","https://remote.example/a.mp4"],"metadata":{"studio_async":true,"studio_item_id":"mixed","studio_optimize":true,"reference_image_count":1,"reference_audio_count":1,"reference_video_count":1}}`
+	response := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(response)
+	c.Set("id", 42)
+	c.Set("group", "default")
+	c.Request = httptest.NewRequest(http.MethodPost, "/pg/videos/generations", strings.NewReader(body))
+	PlaygroundVideo(c)
+	require.Equal(t, http.StatusAccepted, response.Code, response.Body.String())
+	require.Eventually(t, func() bool {
+		row, err := model.GetStudioItem(42, "mixed")
+		return err == nil && row.GenerationState == "error"
+	}, 5*time.Second, 10*time.Millisecond)
+	history := httptest.NewRecorder()
+	c, _ = gin.CreateTestContext(history)
+	c.Set("id", 42)
+	c.Request = httptest.NewRequest(http.MethodGet, "/api/studio/items?item_id=mixed", nil)
+	GetStudioItems(c)
+	require.Contains(t, history.Body.String(), "Prompt optimizer is not configured")
+	require.NotContains(t, history.Body.String(), "remote.example")
+	row, err := model.GetStudioItem(42, "mixed")
+	require.NoError(t, err)
+	var item struct {
+		Details map[string]any `json:"details"`
+		Inputs  struct {
+			Details map[string]any `json:"details"`
+		} `json:"inputs"`
+	}
+	require.NoError(t, common.UnmarshalJsonStr(row.Payload, &item))
+	assert.Equal(t, item.Details, item.Inputs.Details)
+	source, ok := item.Details["sourceMedia"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "image", source["type"])
+	assert.Contains(t, source["url"], "https://studio.example/uploads/videos/42/studio-ref-")
+	assert.Contains(t, item.Details["endFrame"], "https://studio.example/uploads/videos/42/studio-ref-")
+	for key, ext := range map[string]string{"referenceImages": ".png", "referenceAudios": ".wav", "referenceVideos": ".mp4"} {
+		refs, ok := item.Details[key].([]any)
+		require.True(t, ok, key)
+		require.Len(t, refs, 1)
+		assert.Contains(t, refs[0], ext)
+	}
+	dir := filepath.Join(studioReferenceRoot, "42")
+	files, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	require.Len(t, files, 5)
+	start, ok := item.Details["startFrame"].(string)
+	require.True(t, ok)
+	assert.Contains(t, start, "https://studio.example/uploads/videos/42/studio-ref-")
+	require.NoError(t, model.UpsertStudioItem(42, "second", `{"inputs":{"details":{"endFrame":"`+start+`"}}}`, 2))
+	for _, id := range []string{"mixed", "second"} {
+		w := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(w)
+		ctx.Set("id", 42)
+		ctx.Params = gin.Params{{Key: "id", Value: id}}
+		DeleteStudioItem(ctx)
+		require.Equal(t, http.StatusOK, w.Code)
+		left, err := os.ReadDir(dir)
+		require.NoError(t, err)
+		if id == "mixed" {
+			require.Len(t, left, 1)
+			assert.Equal(t, filepath.Base(start), left[0].Name())
+		} else {
+			assert.Empty(t, left)
+		}
+	}
+}
+
+func TestStudioCleanupChecksHistoryBeyondDisplayWindowAndRetainsOnUnreadableRows(t *testing.T) {
+	setupStudioGenerationDB(t)
+	oldRoot := studioReferenceRoot
+	studioReferenceRoot = t.TempDir()
+	t.Cleanup(func() { studioReferenceRoot = oldRoot })
+	dir := filepath.Join(studioReferenceRoot, "42")
+	require.NoError(t, os.MkdirAll(dir, 0755))
+	path := filepath.Join(dir, "studio-ref-last.png")
+	require.NoError(t, os.WriteFile(path, []byte("fixture"), 0600))
+	candidates := []string{"/uploads/videos/42/studio-ref-last.png"}
+	require.NoError(t, model.UpsertStudioItem(42, "older", `{"details":{"startFrame":"`+candidates[0]+`"}}`, 1))
+	history := make([]model.StudioItem, 500)
+	for i := range history {
+		history[i] = model.StudioItem{UserId: 42, ItemId: strconv.Itoa(i), Payload: `{}`, CreatedAt: 2, UpdatedAt: 2}
+	}
+	require.NoError(t, model.DB.CreateInBatches(&history, 50).Error)
+	cleanupUnusedStudioReferences(42, candidates)
+	require.FileExists(t, path)
+	require.NoError(t, model.DeleteStudioItem(42, "older"))
+	cleanupUnusedStudioReferences(42, candidates)
+	require.NoFileExists(t, path)
+	require.NoError(t, os.WriteFile(path, []byte("fixture"), 0600))
+	require.NoError(t, model.DB.Where("user_id = ?", 42).Delete(&model.StudioItem{}).Error)
+	require.NoError(t, model.DB.Create(&model.StudioItem{UserId: 42, ItemId: "incomplete", Payload: `{"details":`}).Error)
+	cleanupUnusedStudioReferences(42, candidates)
+	assert.FileExists(t, path)
+}
+
+func TestStudioFailedSnapshotBatchReleasesOnlyNewFiles(t *testing.T) {
+	setupStudioGenerationDB(t)
+	oldRoot, oldFetch := studioReferenceRoot, fetchStudioReference
+	studioReferenceRoot = t.TempDir()
+	t.Cleanup(func() { studioReferenceRoot = oldRoot; fetchStudioReference = oldFetch })
+	fetchStudioReference = func(_ context.Context, raw string) (*http.Response, error) {
+		if strings.HasSuffix(raw, "missing.png") {
+			return nil, errors.New("missing")
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("\x89PNG\r\n\x1a\n"))}, nil
+	}
+	owned, err := storeStudioReference(42, strings.NewReader("\x89PNG\r\n\x1a\n"), "png", 512)
+	require.NoError(t, err)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Set("id", 42)
+	c.Request = httptest.NewRequest(http.MethodPost, "/pg/images/generations", nil)
+	req := &relaycommon.TaskSubmitReq{Metadata: map[string]any{"reference_images": []string{owned, "https://remote.example/ok.png", "https://remote.example/missing.png"}}}
+	require.Error(t, normalizeStudioRequestMedia(c, req, "image"))
+	files, err := os.ReadDir(filepath.Join(studioReferenceRoot, "42"))
+	require.NoError(t, err)
+	require.Len(t, files, 1)
+	assert.Equal(t, filepath.Base(owned), files[0].Name())
 }

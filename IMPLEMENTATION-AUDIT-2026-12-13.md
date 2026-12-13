@@ -44,8 +44,8 @@
 | R18 | VERIFIED_LOCAL | Studio indirme aksiyonu HER yerde komşu aksiyonla aynı renk/border/varyant; stage dahil outlined istisnası ekleme. |
 | R19 | VERIFIED_LOCAL | Recreate onayı SONRASI aynı orijinal referans/frame/model/ayar ile hemen yeni iş başlasın; eski sonuç silinsin; yalnız composer'a yüklemek yeterli değil; failure veri kaybı önlensin. |
 | R20 | VERIFIED_LOCAL | Edit popup'ında düzenleme talimatı textarea + uygun edit model seçimi; önce orijinal model, değilse uyumlu ilk model; model adı/ID fallback; uyumsuzluk açıklaması; onay işi başlatsın. |
-| R21 | OPEN | Kalıcı 'i' ayrıntılarında görüntü/video/ses/frame referansları; ses için iyi görünümlü player; dosya lifecycle paylaşım/son referans temizliği. |
-| R22 | OPEN | Composer ve ayrıntılardaki referansa tıklayınca büyük modal önizleme; video ortak player, ses uygun player, görüntü contain; klavye/focus/kapatma çalışsın. |
+| R21 | VERIFIED_LOCAL | Studio geçmişinde kaynak, kareler ve türe ayrılmış referanslar kalıcı. Paylaşılan dosyalar son kayıt silinene kadar korunur. SQLite ve geçici dosyalarda doğrulandı. |
+| R22 | VERIFIED_LOCAL | Composer ve ayrıntılar ortak büyük önizlemeyi açar. Video ortak player, ses kontrolleri, görüntü contain; klavye, odak dönüşü ve kapatma React testlerinde doğrulandı. |
 | R23 | OPEN | Moderasyon modelleri kurulumun gerçek katalogu/display name veya ID; statik default liste yok; bütün model selector çağıranlarını kontrol et. |
 | R24 | OPEN | Moderasyon ve filigran muafiyet selector'ları normal yükseklik/açıklama; filigran model listesi de site kataloğu; sekiz locale eksiksiz. |
 | R25 | OPEN | Discord video modeli/toggle, ayrı sohbet/görüntü/video kanalları, attachment referansları ve komutla start frame; gerçek relay kontratı. |
@@ -477,10 +477,30 @@
 - Kamu servislerine canlı sorgu yapılmadı. DuckDuckGo HTML biçimi değişebilir;
   erişilebilirlik, kullanım izni ve gerçek sonuç kalitesi kurulumda doğrulanmalı.
 
+### Dilim 15 — R21/R22 Studio medya geçmişi ve önizleme
+
+- R17 `9dc95d9106188e9b81fa6f9567db880dada07397` uzak main ile eşit.
+- Önce üç Go regresyonu FAIL: optimizer hatasında uzak URL ve düz liste kaldı,
+  500 kayıt sonrasında temizlik durdu, yarım kalan toplu işlem dosya bıraktı.
+  Worker doğrulanmış URL'leri optimizer öncesinde `details` ve `inputs.details`
+  içine yazar; ikinci geçiş yalnız etkin detayları günceller. Silme adayları
+  kullanıcının tüm canlı geçmişi üzerinden akışla elenir; bozuk/eksik okuma
+  silmeyi engeller. Başarısız grupta önceden yüklenmiş dosya korunur.
+- Dört önizleme testi önce eksik düğmeler nedeniyle FAIL. Başlangıç/bitiş karesi,
+  kaynak ve üç tür için erişilebilir düğmeler ve iç içe modal eklendi. Hatalı
+  medya uyarısı, inline ses durdurma ve Esc/Enter sonrası odak test edildi.
+  Mevcut sekiz dilin etiketleri kullanıldı; Preview: için namespace ayrımı kapalı.
+- `go test ./controller ./model -run 'TestStudio|TestCleanupUnusedStudio|TestUpsertStudio|TestListStudio|TestMergeStudio|TestUploadStudioReference|TestGetStudioItems' -count=1 -timeout=90s` PASS.
+- `bun run test src/features/studio --maxWorkers=2 --testTimeout=20000` 20 dosya,
+  97 test PASS. `bun run typecheck`, oxfmt check, `bun run build` (64.189 MB),
+  `go build ./...`, `git diff --check` PASS. Yedi dosyada oxlint sıfır hata,
+  Studio index'te altı mevcut uyarı. Gerçek codec/fullscreen, eşzamanlı çoklu
+  instance dosya silme/yazma ve hiç gönderilmeyen taslakların GC'si doğrulanmadı.
+
 ## Devam kaydı
 
 - R01/R02, R08–R15 commit/push/ref doğrulandı. R16 Linux doğrulaması engelli.
-- R17 yerel doğrulandı. Sıradaki işler: R21–R49 açık maddeler. R01 production güvenlik garantisi değildir.
+- R17 ve R21/R22 yerel doğrulandı. Sıradaki işler: R23–R49 açık maddeler. R01 production güvenlik garantisi değildir.
 - R07 kalan: görünür tarayıcı fullscreen/resizing ve ham video bağlamları.
 - Eski 30 maddelik listedeki 12/27/30 engelleri yeni kimliklerle R16/R44/R48:
   Linux izolasyonu veya sanitize production request/stack kanıtı olmadan kapatma.

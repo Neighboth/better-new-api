@@ -38,6 +38,7 @@ import {
 
 import type { StudioItem, StudioItemDetails } from '../types'
 import { StudioAudioReference } from './studio-audio-reference'
+import { StudioReferencePreview } from './studio-reference-preview'
 
 function Section({
   label,
@@ -75,11 +76,13 @@ function SettingRow({
 function FrameImage({ src, alt }: { src?: string; alt: string }) {
   if (!src) return null
   return (
-    <img
-      src={src}
-      alt={alt}
-      className='border-border/60 bg-muted/40 max-h-36 rounded-md border object-contain'
-    />
+    <StudioReferencePreview url={src} type='image' label={alt}>
+      <img
+        src={src}
+        alt={alt}
+        className='border-border/60 bg-muted/40 max-h-36 rounded-md border object-contain'
+      />
+    </StudioReferencePreview>
   )
 }
 
@@ -88,14 +91,20 @@ function ReferenceStrip({ urls }: { urls?: string[] }) {
   if (!urls || urls.length === 0) return null
   return (
     <div className='flex flex-wrap gap-2'>
-      {urls.map((url) => (
-        <img
+      {urls.map((url, index) => (
+        <StudioReferencePreview
           key={url}
-          src={url}
-          alt={t('Reference images')}
-          className='border-border/60 bg-muted/40 size-20 rounded-md border object-cover'
-          loading='lazy'
-        />
+          url={url}
+          type='image'
+          label={t('Reference image {{index}}', { index: index + 1 })}
+        >
+          <img
+            src={url}
+            alt={t('Reference images')}
+            className='border-border/60 bg-muted/40 size-20 rounded-md border object-cover'
+            loading='lazy'
+          />
+        </StudioReferencePreview>
       ))}
     </div>
   )
@@ -104,21 +113,30 @@ function ReferenceStrip({ urls }: { urls?: string[] }) {
 function ReferenceMediaStrip(props: {
   urls?: string[]
   type: 'audio' | 'video'
+  label?: string
 }) {
+  const { t } = useTranslation()
   if (!props.urls || props.urls.length === 0) return null
   return (
     <div className='space-y-2'>
       {props.urls.map((url, index) => (
-        <div key={url} className='flex items-center gap-2'>
+        <div key={url} className='flex flex-wrap items-center gap-2'>
           {props.type === 'audio' ? (
-            <StudioAudioReference url={url} index={index} />
+            <StudioAudioReference url={url} index={index} label={props.label} />
           ) : (
-            <video
-              controls
-              preload='metadata'
-              src={url}
-              className='border-border/60 max-h-36 max-w-full rounded-md border bg-black'
-            />
+            <StudioReferencePreview
+              url={url}
+              type='video'
+              label={props.label ?? t('Video {{index}}', { index: index + 1 })}
+            >
+              <video
+                muted
+                playsInline
+                preload='metadata'
+                src={url}
+                className='border-border/60 pointer-events-none max-h-36 max-w-full rounded-md border bg-black object-contain'
+              />
+            </StudioReferencePreview>
           )}
           <a
             href={url}
@@ -181,7 +199,7 @@ export function StudioItemDetailsDialog(props: {
   const [copied, setCopied] = useState(false)
   const item = props.item
   if (!item) return null
-  const details = item.details
+  const details = { ...item.inputs?.details, ...item.details }
   const rows = detailRows(item, details)
   const created = item.createdAt
     ? new Date(item.createdAt).toLocaleString()
@@ -199,7 +217,10 @@ export function StudioItemDetailsDialog(props: {
 
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
-      <DialogContent className='flex max-h-[85vh] w-[94vw] flex-col gap-0 overflow-hidden rounded-2xl p-0 sm:w-[86vw] md:max-w-2xl'>
+      <DialogContent
+        showCloseButton={false}
+        className='flex max-h-[85vh] w-[94vw] flex-col gap-0 overflow-hidden rounded-2xl p-0 sm:w-[86vw] md:max-w-2xl'
+      >
         <DialogHeader className='border-border/60 flex flex-row items-center justify-between space-y-0 border-b p-3'>
           <DialogTitle className='text-sm font-semibold'>
             {t('Generation details')}
@@ -304,6 +325,7 @@ export function StudioItemDetailsDialog(props: {
                 <ReferenceMediaStrip
                   urls={[details.sourceMedia.url]}
                   type={details.sourceMedia.type}
+                  label={t('Source media')}
                 />
               )}
             </Section>

@@ -103,6 +103,9 @@ func acknowledgeStudioGeneration(c *gin.Context, body []byte, mode string, run g
 	// Video submits a combined reference list; preserve modalities in saved inputs.
 	if mode == "video" {
 		refs := metadataReferenceImages(request.Metadata)
+		if _, supplied := request.Metadata["reference_images"]; !supplied {
+			refs = metadataReferenceImages(raw)
+		}
 		imageCount, audioCount, videoCount := referenceCounts(request.Metadata, refs)
 		if imageCount >= 0 && imageCount <= len(refs) && audioCount >= 0 && audioCount <= len(refs)-imageCount && videoCount == len(refs)-imageCount-audioCount {
 			details["referenceImages"] = refs[:imageCount]

@@ -176,7 +176,7 @@ func PlaygroundImages(c *gin.Context) {
 			return
 		}
 		mediaReq.Metadata = md
-		if err := normalizeStudioRequestMedia(c, mediaReq, "image"); err != nil {
+		if err := prepareStudioMedia(c, mediaReq, "image", false); err != nil {
 			denyStudioRequest(c, "%s", err.Error())
 			return
 		}
@@ -204,7 +204,9 @@ func PlaygroundImages(c *gin.Context) {
 			if optimized != nil {
 				overlay.OptimizedPrompt = optimized.Prompt
 				overlay.NegativePrompt = optimized.NegativePrompt
-				overlay.References = optimized.References
+				if !overlay.ExistingOnly {
+					overlay.References = optimized.References
+				}
 			}
 			if err := model.OverlayStudioItem(userId, itemId, overlay, time.Now().Unix()); err != nil {
 				common.SysError(fmt.Sprintf("studio: overlay for image item %s failed: %s", itemId, err.Error()))
@@ -331,7 +333,7 @@ func PlaygroundVideo(c *gin.Context) {
 		if !enforceStudioVideoRules(c, req) {
 			return
 		}
-		if err := normalizeStudioRequestMedia(c, req, "video"); err != nil {
+		if err := prepareStudioMedia(c, req, "video", false); err != nil {
 			denyStudioRequest(c, "%s", err.Error())
 			return
 		}
@@ -412,7 +414,9 @@ func PlaygroundVideo(c *gin.Context) {
 			if optimized != nil {
 				overlay.OptimizedPrompt = optimized.Prompt
 				overlay.NegativePrompt = optimized.NegativePrompt
-				overlay.References = optimized.References
+				if !overlay.ExistingOnly {
+					overlay.References = optimized.References[:optimized.ReferenceCounts.Images]
+				}
 			}
 			if err := model.OverlayStudioItem(userId, itemId, overlay, time.Now().Unix()); err != nil {
 				common.SysError(fmt.Sprintf("studio: overlay for item %s failed: %s", itemId, err.Error()))

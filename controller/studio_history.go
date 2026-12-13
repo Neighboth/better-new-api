@@ -9,6 +9,7 @@ package controller
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"os"
@@ -329,14 +330,14 @@ func studioItemReferenceURLs(payload string) []string {
 		ReferenceAudios []string `json:"referenceAudios"`
 		ReferenceVideos []string `json:"referenceVideos"`
 	}
-	var item struct {
+	var item *struct {
 		URLs    []string        `json:"urls"`
 		Details savedReferences `json:"details"`
 		Inputs  struct {
 			Details savedReferences `json:"details"`
 		} `json:"inputs"`
 	}
-	if err := common.UnmarshalJsonStr(payload, &item); err != nil {
+	if err := common.UnmarshalJsonStr(payload, &item); err != nil || item == nil {
 		return nil
 	}
 	urls := item.URLs
@@ -353,19 +354,7 @@ func cleanupUnusedStudioReferences(userID int, candidates []string) {
 	if userID <= 0 || len(candidates) == 0 {
 		return
 	}
-	remaining, err := model.ListStudioItems(userID, 500)
-	if err != nil || len(remaining) >= 500 {
-		return
-	}
-	usedPaths := make(map[string]bool)
-	for _, item := range remaining {
-		for _, reference := range studioItemReferenceURLs(item.Payload) {
-			if parsed, err := url.Parse(reference); err == nil {
-				usedPaths[parsed.Path] = true
-			}
-		}
-	}
-	hasAssets := model.DB.Migrator().HasTable(&model.VideoAsset{})
+	unused := make(map[string]string)
 	for _, rawURL := range candidates {
 		parsed, err := url.Parse(rawURL)
 		if err != nil || !strings.HasPrefix(parsed.Path, "/uploads/videos/") {
@@ -375,10 +364,34 @@ func cleanupUnusedStudioReferences(userID int, candidates []string) {
 		if len(parts) != 2 || parts[0] != strconv.Itoa(userID) || filepath.Base(parts[1]) != parts[1] || strings.ContainsAny(parts[1], `/\`) || strings.Contains(parts[1], "..") {
 			continue
 		}
-		generated := strings.HasPrefix(parts[1], "studio-ref-") || strings.HasPrefix(parts[1], "studio-image-")
+		unused[parsed.Path] = parts[1]
+	}
+	if len(unused) == 0 || model.DB == nil {
+		return
+	}
+	err := model.VisitStudioPayloads(userID, func(payload string) error {
+		refs := studioItemReferenceURLs(payload)
+		if refs == nil {
+			return errors.New("unreadable Studio reference list")
+		}
+		for _, reference := range refs {
+			parsed, err := url.Parse(reference)
+			if err != nil {
+				return err
+			}
+			delete(unused, parsed.Path)
+		}
+		return nil
+	})
+	if err != nil || len(unused) == 0 {
+		return
+	}
+	hasAssets := model.DB.Migrator().HasTable(&model.VideoAsset{})
+	for _, name := range unused {
+		generated := strings.HasPrefix(name, "studio-ref-") || strings.HasPrefix(name, "studio-image-")
 		if !generated && hasAssets {
 			var count int64
-			if err := model.DB.Model(&model.VideoAsset{}).Where("user_id = ? AND file_name = ?", userID, parts[1]).Count(&count).Error; err != nil {
+			if err := model.DB.Model(&model.VideoAsset{}).Where("user_id = ? AND file_name = ?", userID, name).Count(&count).Error; err != nil {
 				continue
 			}
 			generated = count > 0
@@ -386,15 +399,13 @@ func cleanupUnusedStudioReferences(userID int, candidates []string) {
 		if !generated {
 			continue
 		}
-		if !usedPaths[parsed.Path] {
-			if err := os.Remove(filepath.Join(studioReferenceRoot, parts[0], parts[1])); err != nil && !os.IsNotExist(err) {
-				common.SysError("studio: could not remove unused generated media: " + err.Error())
-				continue
-			}
-			if hasAssets {
-				if err := model.DB.Model(&model.VideoAsset{}).Where("user_id = ? AND file_name = ? AND deleted = ?", userID, parts[1], false).Updates(map[string]interface{}{"deleted": true, "deleted_reason": "user_delete"}).Error; err != nil {
-					common.SysError("studio: could not release deleted media quota: " + err.Error())
-				}
+		if err := os.Remove(filepath.Join(studioReferenceRoot, strconv.Itoa(userID), name)); err != nil && !os.IsNotExist(err) {
+			common.SysError("studio: could not remove unused generated media: " + err.Error())
+			continue
+		}
+		if hasAssets {
+			if err := model.DB.Model(&model.VideoAsset{}).Where("user_id = ? AND file_name = ? AND deleted = ?", userID, name, false).Updates(map[string]interface{}{"deleted": true, "deleted_reason": "user_delete"}).Error; err != nil {
+				common.SysError("studio: could not release deleted media quota: " + err.Error())
 			}
 		}
 	}
