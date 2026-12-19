@@ -149,6 +149,35 @@ function matchLineEmbed(line: string): ParsedContentBlock | null {
   return null
 }
 
+function matchInteractiveFence(
+  line: string
+): { kind: string; target?: string; marker: string } | null {
+  const opening = line.match(
+    /^ {0,3}(`{3,}|~{3,})(interactive-html|api-tester)(?:[ \t]+(\S+))?\s*$/i
+  )
+  if (!opening) return null
+  return {
+    kind: opening[2].toLowerCase(),
+    marker: opening[1],
+    target: opening[3],
+  }
+}
+
+function matchInteractiveTag(
+  line: string
+): { kind: string; target?: string } | null {
+  const opening = line.match(
+    /^ {0,3}<(interactive-html|api-tester)(?:\s+(?:url|src|endpoint)=["']([^"']+)["'])?\s*>\s*$/i
+  )
+  if (!opening) return null
+  return { kind: opening[1].toLowerCase(), target: opening[2] }
+}
+
+function isInteractiveClosingTag(line: string, kind: string): boolean {
+  const closing = line.match(/^ {0,3}<\/(interactive-html|api-tester)>\s*$/i)
+  return Boolean(closing && closing[1].toLowerCase() === kind)
+}
+
 function parseBlogMarkdownBlocks(markdown: string): ContentBlock[] {
   const lines = markdown.split(/\r?\n/)
   const blocks: ContentBlock[] = []
@@ -167,39 +196,67 @@ function parseBlogMarkdownBlocks(markdown: string): ContentBlock[] {
     mdBuffer = []
   }
 
+  const pushInteractive = (
+    kind: string,
+    target: string | undefined,
+    startMarker: string,
+    startIndex: number,
+    allowFenceClose: boolean
+  ): number | null => {
+    const mode = parseInteractiveMode(kind, target)
+    if (!mode) return null
+    let end = startIndex + 1
+    while (end < lines.length) {
+      const line = lines[end]
+      if (allowFenceClose) {
+        const closing = line.match(/^ {0,3}(`{3,}|~{3,})\s*$/)
+        if (
+          closing &&
+          startMarker &&
+          closing[1][0] === startMarker[0] &&
+          closing[1].length >= startMarker.length
+        ) {
+          break
+        }
+      } else if (isInteractiveClosingTag(line, kind)) {
+        break
+      }
+      end += 1
+    }
+    if (end >= lines.length) return null
+    const html = lines.slice(startIndex + 1, end).join('\n')
+    if (new TextEncoder().encode(html).byteLength > 256 * 1024) return null
+    flushMarkdown()
+    blocks.push({
+      type: 'interactive',
+      mode,
+      content: html,
+      key: `interactive-${blocks.length}:${kind}:${startIndex}`,
+    })
+    return end
+  }
+
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index]
     if (!fenceMarker) {
-      const opening = line.match(
-        /^ {0,3}(`{3,}|~{3,})(interactive-html|api-tester)(?:[ \t]+(\S+))?\s*$/i
-      )
-      const mode = opening && parseInteractiveMode(opening[2], opening[3])
-      if (opening && mode) {
-        const marker = opening[1]
-        let end = index + 1
-        while (end < lines.length) {
-          const closing = lines[end].match(/^ {0,3}(`{3,}|~{3,})\s*$/)
-          if (
-            closing &&
-            closing[1][0] === marker[0] &&
-            closing[1].length >= marker.length
-          ) {
-            break
-          }
-          end += 1
+      const fence = matchInteractiveFence(line)
+      if (fence) {
+        const end = pushInteractive(
+          fence.kind,
+          fence.target,
+          fence.marker,
+          index,
+          true
+        )
+        if (end !== null) {
+          index = end
+          continue
         }
-        const html = lines.slice(index + 1, end).join('\n')
-        if (
-          end < lines.length &&
-          new TextEncoder().encode(html).byteLength <= 256 * 1024
-        ) {
-          flushMarkdown()
-          blocks.push({
-            type: 'interactive',
-            mode,
-            content: html,
-            key: `interactive-${blocks.length}:${line}`,
-          })
+      }
+      const tag = matchInteractiveTag(line)
+      if (tag) {
+        const end = pushInteractive(tag.kind, tag.target, '', index, false)
+        if (end !== null) {
           index = end
           continue
         }

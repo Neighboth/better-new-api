@@ -659,6 +659,7 @@ func buildSelfUserData(user *model.User) map[string]interface{} {
 		"oidc_id":           user.OidcId,
 		"wechat_id":         user.WeChatId,
 		"telegram_id":       user.TelegramId,
+		"linux_do_id":       user.LinuxDOId,
 		"group":             user.Group,
 		"quota":             user.Quota,
 		"used_quota":        user.UsedQuota,
@@ -690,7 +691,6 @@ func buildSelfUserData(user *model.User) map[string]interface{} {
 			return []interface{}{}
 		}(),
 		"inviter_id":      user.InviterId,
-		"linux_do_id":     user.LinuxDOId,
 		"setting":         user.Setting,
 		"stripe_customer": user.StripeCustomer,
 		"sidebar_modules": userSetting.SidebarModules, // 正确提取sidebar_modules字段
@@ -1098,6 +1098,37 @@ func AdminClearUserBinding(c *gin.Context) {
 	})
 }
 
+// ClearSelfUserBinding lets an authenticated user remove one of their own
+// built-in OAuth bindings. The user ID always comes from the authenticated
+// session; clients cannot supply a target account ID.
+func ClearSelfUserBinding(c *gin.Context) {
+	userId := c.GetInt("id")
+	if userId <= 0 {
+		common.ApiErrorI18n(c, i18n.MsgAuthNotLoggedIn)
+		return
+	}
+
+	bindingType := strings.ToLower(strings.TrimSpace(c.Param("binding_type")))
+	switch bindingType {
+	case "github", "discord", "oidc", "wechat", "telegram", "linuxdo":
+	default:
+		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+		return
+	}
+
+	user, err := model.GetUserById(userId, false)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	if err := user.ClearBinding(bindingType); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"success": true, "message": "success"})
+}
+
 func UploadAvatar(c *gin.Context) {
 	userId := c.GetInt("id")
 	user, err := model.GetUserById(userId, false)
@@ -1395,7 +1426,10 @@ func DeleteUser(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	originUser, err := model.GetUserById(id, false)
+	// Admin deletion must be able to purge an account that was previously
+	// soft-deleted. This unscoped profile omits credentials and is used only
+	// after the admin route has enforced user:delete permission.
+	originUser, err := model.GetUserProfileForAdmin(id)
 	if err != nil {
 		common.ApiError(c, err)
 		return

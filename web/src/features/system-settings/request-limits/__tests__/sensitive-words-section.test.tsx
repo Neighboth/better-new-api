@@ -153,6 +153,42 @@ describe('SensitiveWordsSection', () => {
     })
   })
 
+  it('saves the moderation provider outage pass-through switch', async () => {
+    mockSiteModels([])
+    renderModeration({ ModerationPassThroughEnabled: true })
+    const user = userEvent.setup()
+
+    const passThrough = screen.getByRole('switch', {
+      name: 'Allow requests when the moderation provider is unavailable',
+    })
+    expect(passThrough).toBeChecked()
+    await user.click(passThrough)
+    expect(passThrough).not.toBeChecked()
+    await user.click(screen.getByRole('button', { name: 'Save moderation' }))
+
+    await waitFor(() => {
+      expect(api.put).toHaveBeenCalledWith('/api/option/', {
+        key: 'ModerationPassThroughEnabled',
+        value: false,
+      })
+    })
+  })
+
+  it('shows keyword-only exemption selectors when classifier moderation is disabled', async () => {
+    mockSiteModels([{ id: 'site-safety', display_name: 'Site Safety' }])
+    renderModeration({ CheckSensitiveEnabled: true, ModerationEnabled: false })
+
+    expect(
+      screen.getByRole('combobox', { name: 'Keyword filter exempt models' })
+    ).toBeVisible()
+    expect(
+      screen.getByRole('combobox', { name: 'Keyword filter exempt groups' })
+    ).toBeVisible()
+    expect(
+      screen.queryByRole('combobox', { name: 'Exempt models' })
+    ).not.toBeInTheDocument()
+  })
+
   it('shows display names in both selectors but saves IDs in priority order', async () => {
     mockSiteModels([
       { id: 'site-safety', display_name: ' Site Safety ' },
@@ -228,7 +264,8 @@ describe('SensitiveWordsSection', () => {
       expect(input).toHaveAttribute('aria-invalid', 'false')
       expect(input).toHaveAccessibleDescription()
       const chips = input.closest('[data-slot="combobox-chips"]')
-      expect(chips).toHaveClass('min-h-10', 'flex-wrap', 'w-full')
+      expect(chips).toHaveClass('min-h-8', 'flex-wrap', 'w-full')
+      expect(chips).not.toHaveClass('min-h-10')
       expect(chips).not.toHaveClass('min-h-14')
     }
     expect(screen.getByText(longName)).toHaveClass('truncate')

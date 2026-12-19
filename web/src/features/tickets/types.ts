@@ -112,9 +112,25 @@ export interface TicketListResponse {
   total: number
 }
 
+export interface TicketPresence {
+  page?: string
+  widget_open?: boolean
+  draft?: string
+  is_typing?: boolean
+  updated_at?: number
+}
+
 export interface TicketDetailResponse {
   ticket: Ticket
   messages: TicketMessage[]
   is_typing?: boolean
   tool_activity?: string
+  user_presence?: TicketPresence
+}
+
+export interface TicketPresencePayload {
+  page: string
+  widget_open: boolean
+  draft: string
+  is_typing: boolean
 }

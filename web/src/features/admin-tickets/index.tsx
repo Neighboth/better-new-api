@@ -751,7 +751,12 @@ export function AdminTicketsPage() {
                             >
                               <SelectValue />
                             </SelectTrigger>
-                            <SelectContent>
+                            <SelectContent
+                              side='bottom'
+                              align='start'
+                              alignItemWithTrigger={false}
+                              sideOffset={4}
+                            >
                               {statusOptions.map((option) => (
                                 <SelectItem
                                   key={option.value}

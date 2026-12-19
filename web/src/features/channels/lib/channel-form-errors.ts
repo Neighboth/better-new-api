@@ -54,6 +54,12 @@ const ADVANCED_SETTINGS_FIELDS = new Set<FieldPath<ChannelFormValues>>([
   'upstream_model_update_check_enabled',
   'upstream_model_update_auto_sync_enabled',
   'upstream_model_update_ignored_models',
+  'capabilities_endpoint_mode',
+  'capabilities_stream_only',
+  'capabilities_agent_only',
+  'capabilities_max_context_tokens',
+  'client_profile',
+  'client_headers',
 ])
 
 export function isAdvancedSettingsField(

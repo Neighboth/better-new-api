@@ -285,8 +285,10 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	needModeration := setting.ModerationEnabled && len(setting.ModerationModels) > 0 &&
 		!common.GetContextKeyBool(c, constant.ContextKeyFreeInternalRequest) &&
 		!c.GetBool("internal_free_relay")
-	if setting.IsModerationExempt(relayInfo.UserId, relayInfo.UserGroup, relayInfo.RequestedModelName) {
+	if setting.IsSensitiveExempt(relayInfo.UserId, relayInfo.UserGroup, relayInfo.RequestedModelName) {
 		needSensitiveCheck = false
+	}
+	if setting.IsModerationExempt(relayInfo.UserId, relayInfo.UserGroup, relayInfo.RequestedModelName) {
 		needModeration = false
 	}
 	// Avoid building huge CombineText (strings.Join) when token counting, sensitive check and moderation are all disabled.
@@ -307,7 +309,16 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	}
 
 	if needModeration && relayFormat == types.RelayFormatOpenAIRealtime && meta != nil && strings.TrimSpace(meta.CombineText) != "" {
-		flagged, reason := moderatePromptContent(c, c.GetInt("id"), c.GetString("group"), meta.CombineText)
+		flagged, reason, unavailable := moderatePromptContent(c, c.GetInt("id"), c.GetString("group"), meta.CombineText)
+		if unavailable {
+			newAPIError = types.NewErrorWithStatusCode(
+				errors.New("content moderation is temporarily unavailable"),
+				types.ErrorCodeBadResponseStatusCode,
+				http.StatusServiceUnavailable,
+				types.ErrOptionWithSkipRetry(),
+			)
+			return
+		}
 		if flagged {
 			logger.LogWarn(c, fmt.Sprintf("prompt rejected by moderation: %s", reason))
 			newAPIError = types.NewErrorWithStatusCode(
@@ -409,16 +420,20 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		)
 		return
 	}
+	requiredContextTokens := channelRequiredContextTokens(tokens, meta)
 	retryParam := &service.RetryParam{
-		Ctx:               c,
-		TokenGroup:        relayInfo.TokenGroup,
-		ModelName:         relayInfo.OriginModelName,
-		RequestPath:       c.Request.URL.Path,
-		Retry:             common.GetPointer(0),
-		BlockedChannelIds: blockedChannels,
+		Ctx:                   c,
+		TokenGroup:            relayInfo.TokenGroup,
+		ModelName:             relayInfo.OriginModelName,
+		RequestPath:           c.Request.URL.Path,
+		Retry:                 common.GetPointer(0),
+		BlockedChannelIds:     blockedChannels,
+		RequiredContextTokens: requiredContextTokens,
 	}
 	relayInfo.RetryIndex = 0
 	relayInfo.LastError = nil
+	contextExceededChannelID := 0
+	contextExceededLimit := 0
 
 	for {
 		if ctxErr := c.Request.Context().Err(); ctxErr != nil {
@@ -428,6 +443,15 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		relayInfo.RetryIndex = retryParam.GetRetry()
 		channel, channelErr := getChannel(c, relayInfo, retryParam)
 		if channelErr != nil {
+			if contextExceededChannelID > 0 {
+				newAPIError = types.NewErrorWithStatusCode(
+					fmt.Errorf("request requires %d context tokens and exceeds the maximum context length of channel #%d (%d tokens)", requiredContextTokens, contextExceededChannelID, contextExceededLimit),
+					types.ErrorCodeInvalidRequest,
+					http.StatusBadRequest,
+					types.ErrOptionWithSkipRetry(),
+				)
+				break
+			}
 			// A channel setup failure should not immediately switch models. The
 			// selected channel is already excluded by IgnoredChannelIds, so reset
 			// the retry counter and let selection try the next channel first. A
@@ -450,6 +474,13 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		if retryParam.IsChannelBlocked(channel.Id) {
 			// A serverless deployment or a tagged pick can return a channel the
 			// user blocked; exclude it and select again.
+			retryParam.IgnoredChannelIds = append(retryParam.IgnoredChannelIds, channel.Id)
+			retryParam.SetRetry(0)
+			continue
+		}
+		if limit := channelContextLimit(channel); limit > 0 && requiredContextTokens > limit {
+			contextExceededChannelID = channel.Id
+			contextExceededLimit = limit
 			retryParam.IgnoredChannelIds = append(retryParam.IgnoredChannelIds, channel.Id)
 			retryParam.SetRetry(0)
 			continue
@@ -508,8 +539,8 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			classifier.Set("internal_relay_cancel_with_parent", true)
 			userID, group, text := c.GetInt("id"), relayInfo.UserGroup, meta.CombineText
 			go func() {
-				flagged, reason := moderatePromptContent(classifier, userID, group, text)
-				moderation.resolve(moderationVerdict{Flagged: flagged, Reason: reason})
+				flagged, reason, unavailable := moderatePromptContent(classifier, userID, group, text)
+				moderation.resolve(moderationVerdict{Flagged: flagged, Reason: reason, Unavailable: unavailable})
 			}()
 			// Registered after billing cleanup so a rejected verdict is visible to
 			// the existing refund path, even if upstream finishes without a body.
@@ -523,10 +554,17 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 					for key, values := range headers {
 						c.Writer.Header()[key] = values
 					}
-					newAPIError = types.NewErrorWithStatusCode(
-						fmt.Errorf("prompt rejected by content moderation: %s", moderation.verdict.Reason),
-						types.ErrorCodeSensitiveWordsDetected, http.StatusBadRequest, types.ErrOptionWithSkipRetry(),
-					)
+					if moderation.unavailable() {
+						newAPIError = types.NewErrorWithStatusCode(
+							errors.New("content moderation is temporarily unavailable"),
+							types.ErrorCodeBadResponseStatusCode, http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry(),
+						)
+					} else {
+						newAPIError = types.NewErrorWithStatusCode(
+							fmt.Errorf("prompt rejected by content moderation: %s", moderation.verdict.Reason),
+							types.ErrorCodeSensitiveWordsDetected, http.StatusBadRequest, types.ErrOptionWithSkipRetry(),
+						)
+					}
 				}
 				cancelModeration()
 			}()
@@ -559,7 +597,16 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		}
 		// A rate limit terminates this request before channel/key/model fallback.
 		if c.GetBool(channelapi.ProviderRateLimited) || newAPIError.StatusCode == http.StatusTooManyRequests {
-			newAPIError = types.NewErrorWithStatusCode(errors.New("provider rate limited"), types.ErrorCodeBadResponseStatusCode, http.StatusTooManyRequests, types.ErrOptionWithSkipRetry())
+			newAPIError = providerRateLimitedError(channel)
+			relayInfo.LastError = newAPIError
+			relayInfo.AddFallbackAttempt(relaycommon.FallbackAttempt{
+				Model:       relayInfo.OriginModelName,
+				ChannelId:   channel.Id,
+				ChannelName: channel.Name,
+				ChannelType: channel.Type,
+				Error:       common.LocalLogPreview(newAPIError.Error()),
+				StatusCode:  newAPIError.StatusCode,
+			})
 			break
 		}
 		if reason := c.GetString(channelapi.ProxyUnavailable); reason != "" {
@@ -613,42 +660,47 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		// once all channels are exhausted getChannel returns nil and the loop
 		// advances to the configured fallback model. Specific-channel requests
 		// intentionally retain their affinity and follow the normal retry policy.
-		// "No retry" only means the *same* channel must not be tried again: the
-		// error class never says that another model cannot serve the request.
-		// A 400 from one upstream (an unsupported parameter, a wrong modality,
-		// a model the channel does not really host) is exactly the case the
-		// fallback chain exists for, so the chain is advanced here instead of
-		// surfacing the upstream error to the client.
-		if isUserFacingNoRetryError(newAPIError) {
-			if !advanceFallbackModel(c, relayInfo, retryParam, fbState, newAPIError.Error()) {
-				break
-			}
-			continue
-		}
-		if shouldRetryOtherChannel(c, newAPIError) {
-			retryParam.SetRetry(0)
-			continue
-		}
-		if _, specificChannel := c.Get("specific_channel_id"); !specificChannel {
-			if newAPIError != nil && newAPIError.StatusCode == http.StatusBadRequest && relayInfo.RelayMode == relayconstant.RelayModeChatCompletions {
-				if tryCrossModalityFallback(c, relayInfo) {
-					windowSuccess = true
-					newAPIError = nil
-					return
-				}
-			}
-			if !advanceFallbackModel(c, relayInfo, retryParam, fbState, newAPIError.Error()) {
-				break
-			}
-			continue
-		}
-		if !shouldRetry(c, newAPIError, 1) {
+		// A failed response that has already reached the client (for example a
+		// partial stream) cannot be repaired by another channel or model.
+		if c.Writer != nil && c.Writer.Written() {
 			break
 		}
-		if retryParam.GetRetry() >= common.RetryTimes {
+		// Request-local failures would be rejected by every channel and model
+		// in the same way; stop instead of burning the fallback chain.
+		if isTerminalRelayRequestError(newAPIError) {
 			break
 		}
-		retryParam.IncreaseRetry()
+		// If the client asked for one specific channel and it is not a model
+		// fallback, follow the channel's own retry policy only.
+		if _, specificChannel := c.Get("specific_channel_id"); specificChannel {
+			if !shouldRetry(c, newAPIError, 1) {
+				break
+			}
+			if retryParam.GetRetry() >= common.RetryTimes {
+				break
+			}
+			retryParam.IncreaseRetry()
+			continue
+		}
+		if newAPIError != nil && newAPIError.StatusCode == http.StatusBadRequest && relayInfo.RelayMode == relayconstant.RelayModeChatCompletions {
+			if tryCrossModalityFallback(c, relayInfo) {
+				windowSuccess = true
+				newAPIError = nil
+				return
+			}
+		}
+		// Try every remaining channel of the same model before switching to a
+		// fallback model. The failed channel was already added to
+		// IgnoredChannelIds above; if no channel is left, the next getChannel
+		// call fails with ErrorCodeGetChannelFailed and the loop advances the
+		// fallback chain from there. This must also cover errors marked
+		// skip-retry (upstream 400/404, affinity-pinned clients, rate limits
+		// handled above, cancelled upstream attempts): skip-retry means the
+		// same channel must not be retried, not that another configured channel
+		// cannot serve the same model. Only when no channel can serve the model
+		// does the configured model fallback get a chance.
+		retryParam.SetRetry(0)
+		continue
 	}
 
 	useChannel := c.GetStringSlice("use_channel")
@@ -706,7 +758,7 @@ func shouldRetryOtherChannel(c *gin.Context, apiErr *types.NewAPIError) bool {
 	if shouldStopAnonymousRateLimit(c, apiErr) {
 		return false
 	}
-	if apiErr == nil || service.ShouldSkipRetryAfterChannelAffinityFailure(c) {
+	if apiErr == nil {
 		return false
 	}
 	if _, specificChannel := c.Get("specific_channel_id"); specificChannel {
@@ -715,10 +767,28 @@ func shouldRetryOtherChannel(c *gin.Context, apiErr *types.NewAPIError) bool {
 	if c.Writer != nil && c.Writer.Written() {
 		return false
 	}
-	if isUserFacingNoRetryError(apiErr) {
+	return true
+}
+
+// isTerminalRelayRequestError reports failures produced by this gateway about
+// the request or the caller's account. Sending the same payload to another
+// channel or fallback model cannot change the outcome.
+func isTerminalRelayRequestError(apiErr *types.NewAPIError) bool {
+	if apiErr == nil {
 		return false
 	}
-	return true
+	switch apiErr.GetErrorCode() {
+	case types.ErrorCodeReadRequestBodyFailed,
+		types.ErrorCodeBadRequestBody,
+		types.ErrorCodeCountTokenFailed,
+		types.ErrorCodeSensitiveWordsDetected,
+		types.ErrorCodeInsufficientUserQuota,
+		types.ErrorCodePreConsumeTokenQuotaFailed,
+		types.ErrorCodeGenRelayInfoFailed:
+		return true
+	default:
+		return false
+	}
 }
 
 var upgrader = websocket.Upgrader{
@@ -766,7 +836,7 @@ func fastTokenCountMetaForPricing(request dto.Request) *types.TokenCountMeta {
 }
 
 func pickTaggedChannel(retryParam *service.RetryParam, modelName string, useFloor, useNitro bool) *model.Channel {
-	candidates := model.GetSatisfiedChannels(retryParam.TokenGroup, modelName, retryParam.IgnoredChannelIds, retryParam.RequestPath)
+	candidates := model.GetSatisfiedChannelsWithOptions(retryParam.TokenGroup, modelName, retryParam.IgnoredChannelIds, retryParam.SelectionOptions())
 	if len(candidates) == 0 {
 		return nil
 	}
@@ -791,6 +861,39 @@ func pickTaggedChannel(retryParam *service.RetryParam, modelName string, useFloo
 	return best
 }
 
+// channelContextLimit returns the configured context ceiling of a channel, or
+// zero when the channel has no ceiling configured.
+func channelContextLimit(channel *model.Channel) int {
+	if channel == nil {
+		return 0
+	}
+	caps := channel.GetSetting().Capabilities
+	if caps == nil || caps.MaxContextTokens <= 0 {
+		return 0
+	}
+	return caps.MaxContextTokens
+}
+
+// channelRequiredContextTokens estimates the context budget a request needs:
+// the counted prompt tokens plus the maximum output tokens requested. The sum
+// is saturated to MaxChannelContextTokens to avoid overflow.
+func channelRequiredContextTokens(promptTokens int, meta *types.TokenCountMeta) int {
+	if promptTokens < 0 {
+		promptTokens = 0
+	}
+	maxOutput := 0
+	if meta != nil {
+		maxOutput = meta.MaxTokens
+	}
+	if maxOutput < 0 {
+		maxOutput = 0
+	}
+	if maxOutput > dto.MaxChannelContextTokens || promptTokens > dto.MaxChannelContextTokens-maxOutput {
+		return dto.MaxChannelContextTokens
+	}
+	return promptTokens + maxOutput
+}
+
 func effectiveChannelLatency(ch *model.Channel) int {
 	if ch == nil || ch.ResponseTime <= 0 {
 		return 1 << 30
@@ -800,17 +903,38 @@ func effectiveChannelLatency(ch *model.Channel) int {
 
 func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service.RetryParam) (*model.Channel, *types.NewAPIError) {
 	if info.ChannelMeta == nil {
-		autoBan := c.GetBool("auto_ban")
-		autoBanInt := 1
-		if !autoBan {
-			autoBanInt = 0
+		_, pinnedChannel := c.Get("specific_channel_id")
+		if len(retryParam.IgnoredChannelIds) == 0 || pinnedChannel {
+			autoBan := c.GetBool("auto_ban")
+			autoBanInt := 1
+			if !autoBan {
+				autoBanInt = 0
+			}
+			contextChannel, cacheErr := model.CacheGetChannel(c.GetInt("channel_id"))
+			if cacheErr != nil || contextChannel == nil {
+				contextChannel = &model.Channel{
+					Id:      c.GetInt("channel_id"),
+					Type:    c.GetInt("channel_type"),
+					Name:    c.GetString("channel_name"),
+					AutoBan: &autoBanInt,
+				}
+			}
+			opts := retryParam.SelectionOptions()
+			if model.ChannelSupportsSelection(contextChannel, opts) {
+				return contextChannel, nil
+			}
+			if pinnedChannel {
+				return nil, types.NewErrorWithStatusCode(
+					fmt.Errorf("channel #%d does not support this request", contextChannel.Id),
+					types.ErrorCodeInvalidRequest,
+					http.StatusBadRequest,
+					types.ErrOptionWithSkipRetry(),
+				)
+			}
+			// The pre-selected channel no longer matches the request
+			// (capabilities or context ceiling); fall through to selection.
+			retryParam.IgnoredChannelIds = append(retryParam.IgnoredChannelIds, contextChannel.Id)
 		}
-		return &model.Channel{
-			Id:      c.GetInt("channel_id"),
-			Type:    c.GetInt("channel_type"),
-			Name:    c.GetString("channel_name"),
-			AutoBan: &autoBanInt,
-		}, nil
 	}
 
 	// 1. Get model priority from Serverless cache
@@ -867,6 +991,27 @@ func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service
 		info.PriceData.AddOtherRatio("channel_discount", discount)
 	}
 	return channel, nil
+}
+
+func providerRateLimitedError(channel *model.Channel) *types.NewAPIError {
+	channelID := 0
+	channelName := ""
+	if channel != nil {
+		channelID = channel.Id
+		// Channel names are administrator-provided and can otherwise inject
+		// newlines into a public error or structured log preview.
+		channelName = strings.Join(strings.Fields(channel.Name), " ")
+	}
+	message := fmt.Sprintf("provider rate limited (channel #%d)", channelID)
+	if channelName != "" {
+		message = fmt.Sprintf("provider rate limited by channel %q (#%d)", channelName, channelID)
+	}
+	return types.NewErrorWithStatusCode(
+		errors.New(message),
+		types.ErrorCodeBadResponseStatusCode,
+		http.StatusTooManyRequests,
+		types.ErrOptionWithSkipRetry(),
+	)
 }
 
 func shouldRetry(c *gin.Context, openaiErr *types.NewAPIError, retryTimes int) bool {

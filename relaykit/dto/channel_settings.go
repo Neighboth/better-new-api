@@ -25,6 +25,161 @@ type ChannelSettings struct {
 	HTTP2ConnectionShards int `json:"http2_connection_shards,omitempty"`
 	// RequestIntervalSeconds enforces a minimum cooldown in seconds between requests across all keys of the channel.
 	RequestIntervalSeconds int `json:"request_interval_seconds,omitempty"`
+	// ClientProfile selects a preset upstream client identity (User-Agent and
+	// identity headers). "custom" or an empty value sends no preset headers.
+	ClientProfile string `json:"client_profile,omitempty"`
+	// ClientHeaders overrides preset headers or adds channel-specific identity
+	// headers. Values support {client_header:Name} placeholders.
+	ClientHeaders map[string]string `json:"client_headers,omitempty"`
+	// Capabilities restricts which requests this channel may serve.
+	Capabilities *ChannelCapabilities `json:"capabilities,omitempty"`
+}
+
+// ChannelCapabilities describes protocol-level restrictions of a channel.
+// An absent or empty capability set keeps the historical behavior: the channel
+// accepts every endpoint, agent and stream mode with no context ceiling.
+type ChannelCapabilities struct {
+	// EndpointMode is "", "both", "chat_only" or "responses_only".
+	EndpointMode string `json:"endpoint_mode,omitempty"`
+	// StreamOnly means the upstream only supports streaming responses. When a
+	// client asks for a non-stream chat completion the gateway forces a stream
+	// upstream and aggregates the SSE chunks into one chat completion response.
+	StreamOnly bool `json:"stream_only,omitempty"`
+	// AgentOnly means the channel is reserved for agent clients (coding CLIs).
+	AgentOnly bool `json:"agent_only,omitempty"`
+	// MaxContextTokens rejects requests whose estimated prompt plus requested
+	// output tokens exceed this ceiling. Zero disables the check.
+	MaxContextTokens int `json:"max_context_tokens,omitempty"`
+}
+
+const (
+	ChannelEndpointModeBoth          = "both"
+	ChannelEndpointModeChatOnly      = "chat_only"
+	ChannelEndpointModeResponsesOnly = "responses_only"
+	// MaxChannelContextTokens bounds the configurable context ceiling (2^31-1).
+	MaxChannelContextTokens = 2147483647
+)
+
+// NormalizedEndpointMode returns a validated lowercase endpoint mode.
+func (c *ChannelCapabilities) NormalizedEndpointMode() string {
+	if c == nil {
+		return ""
+	}
+	mode := strings.ToLower(strings.TrimSpace(c.EndpointMode))
+	if mode == "" {
+		return ChannelEndpointModeBoth
+	}
+	return mode
+}
+
+// AllowsEndpointMode reports whether this capability set permits a request
+// targeting the given endpoint family ("chat" or "responses").
+func (c *ChannelCapabilities) AllowsEndpointMode(family string) bool {
+	mode := c.NormalizedEndpointMode()
+	switch mode {
+	case "", ChannelEndpointModeBoth:
+		return true
+	case ChannelEndpointModeChatOnly:
+		return family == "chat"
+	case ChannelEndpointModeResponsesOnly:
+		return family == "responses"
+	default:
+		return true
+	}
+}
+
+// Validate checks capability settings at save time.
+func (c *ChannelCapabilities) Validate() error {
+	if c == nil {
+		return nil
+	}
+	switch c.NormalizedEndpointMode() {
+	case ChannelEndpointModeBoth, ChannelEndpointModeChatOnly, ChannelEndpointModeResponsesOnly:
+	default:
+		return fmt.Errorf("invalid capabilities.endpoint_mode: %s", c.EndpointMode)
+	}
+	if c.MaxContextTokens < 0 || c.MaxContextTokens > MaxChannelContextTokens {
+		return fmt.Errorf("invalid capabilities.max_context_tokens: %d", c.MaxContextTokens)
+	}
+	return nil
+}
+
+// ValidateCapabilities validates the channel capability settings.
+func (s *ChannelSettings) ValidateCapabilities() error {
+	if s == nil {
+		return nil
+	}
+	return s.Capabilities.Validate()
+}
+
+const (
+	MaxClientProfileIDLength = 80
+	MaxClientProfileHeaders  = 64
+	MaxClientHeaderNameLen   = 128
+	MaxClientHeaderValueLen  = 2048
+	MaxClientHeadersBytes    = 32 * 1024
+)
+
+var (
+	clientProfileIDPattern  = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
+	clientHeaderNamePattern = regexp.MustCompile("^[!#$%&'*+\\-.^_`|~0-9A-Za-z]+$")
+)
+
+var clientHeaderForbiddenNames = map[string]struct{}{
+	"host":                {},
+	"content-length":      {},
+	"connection":          {},
+	"keep-alive":          {},
+	"proxy-authenticate":  {},
+	"proxy-authorization": {},
+	"te":                  {},
+	"trailer":             {},
+	"transfer-encoding":   {},
+	"upgrade":             {},
+	"cookie":              {},
+	"authorization":       {},
+	"x-api-key":           {},
+	"x-goog-api-key":      {},
+}
+
+// ValidateClientProfile validates the syntax of the selected client profile id
+// and custom client headers. Catalog existence is checked by the channel
+// controller, which owns the preset catalog.
+func (s *ChannelSettings) ValidateClientProfile() error {
+	if s == nil {
+		return nil
+	}
+	id := strings.TrimSpace(s.ClientProfile)
+	if id != "" {
+		if len(id) > MaxClientProfileIDLength || !clientProfileIDPattern.MatchString(id) {
+			return fmt.Errorf("invalid client_profile: %s", id)
+		}
+	}
+	if len(s.ClientHeaders) > MaxClientProfileHeaders {
+		return fmt.Errorf("client_headers supports at most %d headers", MaxClientProfileHeaders)
+	}
+	totalBytes := 0
+	for name, value := range s.ClientHeaders {
+		name = strings.TrimSpace(name)
+		if name == "" || len(name) > MaxClientHeaderNameLen || !clientHeaderNamePattern.MatchString(name) {
+			return fmt.Errorf("invalid client_headers name: %q", name)
+		}
+		lower := strings.ToLower(name)
+		if _, forbidden := clientHeaderForbiddenNames[lower]; forbidden {
+			return fmt.Errorf("client_headers may not set %s", name)
+		}
+		if len(value) > MaxClientHeaderValueLen {
+			return fmt.Errorf("client_headers value for %s exceeds %d bytes", name, MaxClientHeaderValueLen)
+		}
+		if strings.ContainsAny(value, "\r\n\x00") {
+			return fmt.Errorf("client_headers value for %s contains invalid characters", name)
+		}
+		totalBytes += len(name) + len(value)
+	}
+	if totalBytes > MaxClientHeadersBytes {
+		return fmt.Errorf("client_headers exceeds %d bytes", MaxClientHeadersBytes)
+	}
+	return nil
 }
 
 const (

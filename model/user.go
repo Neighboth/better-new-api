@@ -803,6 +803,27 @@ func (user *User) FinishInsert(inviterId int) {
 	user.finishInsert(inviterId)
 }
 
+// archivedDeletedUsername frees a deleted account's username using an opaque
+// suffix. Never embed the database ID or a timestamp: those are predictable
+// and leak account metadata into the archived name.
+func archivedDeletedUsername(username string) (string, error) {
+	token, err := common.GenerateRandomCharsKey(12)
+	if err != nil {
+		return "", err
+	}
+	const maxArchivedUsernameLength = 48
+	suffix := "_del_" + token
+	original := []rune(strings.TrimSpace(username))
+	keep := maxArchivedUsernameLength - len(suffix)
+	if keep < 1 {
+		keep = 1
+	}
+	if len(original) > keep {
+		original = original[:keep]
+	}
+	return string(original) + suffix, nil
+}
+
 // ReleaseSoftDeletedUsername renames any previously soft-deleted user rows
 // that still occupy the given username unique index so an administrator can
 // recreate a deleted username cleanly across SQLite, MySQL, and PostgreSQL.
@@ -818,16 +839,10 @@ func ReleaseSoftDeletedUsername(tx *gorm.DB, username string) error {
 		Find(&deletedUsers).Error; err != nil {
 		return err
 	}
-	now := time.Now().Unix()
 	for _, du := range deletedUsers {
-		archived := fmt.Sprintf("%s_del_%d_%d", du.Username, du.Id, now)
-		if len(archived) > 48 {
-			suffix := fmt.Sprintf("_d%d_%d", du.Id, now%100000)
-			keep := 48 - len(suffix)
-			if keep < 1 {
-				keep = 1
-			}
-			archived = du.Username[:keep] + suffix
+		archived, err := archivedDeletedUsername(du.Username)
+		if err != nil {
+			return err
 		}
 		if err := tx.Unscoped().Model(&User{}).Where("id = ?", du.Id).Update("username", archived).Error; err != nil {
 			return err
@@ -1064,7 +1079,11 @@ func (user *User) ClearBinding(bindingType string) error {
 	}
 
 	if err := DB.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Model(&User{}).Where("id = ?", user.Id).Update(column, "").Error; err != nil {
+		updates := map[string]interface{}{column: ""}
+		if bindingType == "discord" {
+			updates["discord_username"] = ""
+		}
+		if err := tx.Model(&User{}).Where("id = ?", user.Id).Updates(updates).Error; err != nil {
 			return err
 		}
 		if bindingType == ExternalIdentityProviderTelegram {
@@ -1095,14 +1114,9 @@ func (user *User) Delete() error {
 		}
 		var existing User
 		if err := tx.Select("id", "username").Where("id = ?", user.Id).First(&existing).Error; err == nil && existing.Username != "" {
-			archived := fmt.Sprintf("%s_del_%d_%d", existing.Username, user.Id, time.Now().Unix())
-			if len(archived) > 48 {
-				suffix := fmt.Sprintf("_d%d_%d", user.Id, time.Now().Unix()%100000)
-				keep := 48 - len(suffix)
-				if keep < 1 {
-					keep = 1
-				}
-				archived = existing.Username[:keep] + suffix
+			archived, err := archivedDeletedUsername(existing.Username)
+			if err != nil {
+				return err
 			}
 			if err := tx.Model(&User{}).Where("id = ?", user.Id).Update("username", archived).Error; err != nil {
 				return err

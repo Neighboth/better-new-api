@@ -20,7 +20,10 @@ import { Link2 } from 'lucide-react'
 import type { ElementType } from 'react'
 import type { IconBaseProps } from 'react-icons'
 
-import { ReactIconByName } from '@/components/react-icon-by-name'
+import {
+  preloadReactIcon,
+  ReactIconByName,
+} from '@/components/react-icon-by-name'
 
 const ICON_CACHE = new Map<string, ElementType>()
 
@@ -35,6 +38,7 @@ export function getCustomNavIcon(name: string): ElementType {
 
   const cached = ICON_CACHE.get(trimmed)
   if (cached) return cached
+  preloadReactIcon(trimmed)
 
   function CustomNavIcon(props: IconBaseProps) {
     return <ReactIconByName name={trimmed} fallbackIcon={Link2} {...props} />

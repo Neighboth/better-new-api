@@ -64,6 +64,7 @@ interface Props {
 
 interface BindingItem {
   key: string
+  bindingType?: string
   label: string
   icon: React.ReactNode
   value: string
@@ -89,6 +90,7 @@ interface StatusInfo {
 
 const BUILTIN_BINDINGS: ReadonlyArray<{
   key: string
+  bindingType: string
   field: string
   label: string
   icon: React.ReactNode
@@ -96,6 +98,7 @@ const BUILTIN_BINDINGS: ReadonlyArray<{
 }> = [
   {
     key: 'email',
+    bindingType: 'email',
     field: 'email',
     label: 'Email',
     icon: <Mail className='h-4 w-4' />,
@@ -103,6 +106,7 @@ const BUILTIN_BINDINGS: ReadonlyArray<{
   },
   {
     key: 'github_id',
+    bindingType: 'github',
     field: 'github_id',
     label: 'GitHub',
     icon: <SiGithub className='h-4 w-4' />,
@@ -110,6 +114,7 @@ const BUILTIN_BINDINGS: ReadonlyArray<{
   },
   {
     key: 'discord_id',
+    bindingType: 'discord',
     field: 'discord_id',
     label: 'Discord',
     icon: <SiDiscord className='h-4 w-4' />,
@@ -117,6 +122,7 @@ const BUILTIN_BINDINGS: ReadonlyArray<{
   },
   {
     key: 'wechat_id',
+    bindingType: 'wechat',
     field: 'wechat_id',
     label: 'WeChat',
     icon: <MessageCircle className='h-4 w-4' />,
@@ -124,6 +130,7 @@ const BUILTIN_BINDINGS: ReadonlyArray<{
   },
   {
     key: 'oidc_id',
+    bindingType: 'oidc',
     field: 'oidc_id',
     label: 'OIDC',
     icon: <Globe className='h-4 w-4' />,
@@ -131,6 +138,7 @@ const BUILTIN_BINDINGS: ReadonlyArray<{
   },
   {
     key: 'telegram_id',
+    bindingType: 'telegram',
     field: 'telegram_id',
     label: 'Telegram',
     icon: <Send className='h-4 w-4' />,
@@ -138,6 +146,7 @@ const BUILTIN_BINDINGS: ReadonlyArray<{
   },
   {
     key: 'linux_do_id',
+    bindingType: 'linuxdo',
     field: 'linux_do_id',
     label: 'LinuxDO',
     icon: <Globe className='h-4 w-4' />,
@@ -227,6 +236,7 @@ export function UserBindingDialog(props: Props) {
 
       items.push({
         key: field.key,
+        bindingType: field.bindingType,
         label: field.label,
         icon: field.icon,
         value: isBound ? value : '',
@@ -286,7 +296,10 @@ export function UserBindingDialog(props: Props) {
     try {
       let res
       if (unbindTarget.type === 'builtin') {
-        res = await adminClearUserBinding(props.userId, unbindTarget.key)
+        res = await adminClearUserBinding(
+          props.userId,
+          unbindTarget.bindingType || unbindTarget.key
+        )
       } else if (unbindTarget.providerId) {
         res = await adminUnbindCustomOAuth(
           props.userId,
@@ -414,6 +427,7 @@ export function UserBindingDialog(props: Props) {
                           variant='ghost'
                           size='sm'
                           className='text-destructive hover:text-destructive h-7 w-7 shrink-0 p-0'
+                          aria-label={`${t('Unbind')} ${binding.label}`}
                           onClick={() => setUnbindTarget(binding)}
                         >
                           <Unlink className='h-3.5 w-3.5' />

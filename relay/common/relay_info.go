@@ -105,7 +105,12 @@ type RelayInfo struct {
 	FirstResponseTime time.Time
 	isFirstResponse   bool
 	//SendLastReasoningResponse bool
-	IsStream               bool
+	IsStream bool
+	// UpstreamStreamForced is set by an adaptor that must send a streaming
+	// request upstream even though the client asked for a non-stream response.
+	// Response handlers aggregate the upstream stream into one client response
+	// instead of treating the request as streaming for the client.
+	UpstreamStreamForced   bool
 	IsGeminiBatchEmbedding bool
 	IsPlayground           bool
 	UsePrice               bool
@@ -226,6 +231,7 @@ func (info *RelayInfo) AddFallbackAttempt(attempt FallbackAttempt) {
 }
 
 func (info *RelayInfo) InitChannelMeta(c *gin.Context) {
+	info.UpstreamStreamForced = false
 	channelType := common.GetContextKeyInt(c, constant.ContextKeyChannelType)
 	paramOverride := common.GetContextKeyStringMap(c, constant.ContextKeyChannelParamOverride)
 	headerOverride := common.GetContextKeyStringMap(c, constant.ContextKeyChannelHeaderOverride)

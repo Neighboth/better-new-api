@@ -8,8 +8,6 @@ import (
 	"sync"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/constant"
-	"github.com/QuantumNous/new-api/relaykit/dto"
 
 	"github.com/samber/lo"
 	"gorm.io/gorm"
@@ -28,13 +26,14 @@ type Ability struct {
 
 type AbilityWithChannel struct {
 	Ability
-	ChannelType int `json:"channel_type"`
+	ChannelType    int    `json:"channel_type"`
+	ChannelSetting string `json:"channel_setting"`
 }
 
 func GetAllEnableAbilityWithChannels() ([]AbilityWithChannel, error) {
 	var abilities []AbilityWithChannel
 	err := DB.Table("abilities").
-		Select("abilities.*, channels.type as channel_type").
+		Select("abilities.*, channels.type as channel_type, channels.setting as channel_setting").
 		Joins("left join channels on abilities.channel_id = channels.id").
 		Where("abilities.enabled = ?", true).
 		Scan(&abilities).Error
@@ -62,6 +61,19 @@ func GetAllEnableAbilities() []Ability {
 }
 
 func GetChannel(group string, model string, ignoredChannelIds []int, requestPath string) (*Channel, error) {
+	return GetChannelWithOptions(group, model, ignoredChannelIds, ChannelSelectionOptions{
+		RequestPath: requestPath,
+		Model:       model,
+	})
+}
+
+// GetChannelWithOptions selects a channel from the database honoring path and
+// capability restrictions. It is used when the memory cache is disabled or on
+// cache misses.
+func GetChannelWithOptions(group string, model string, ignoredChannelIds []int, opts ChannelSelectionOptions) (*Channel, error) {
+	if opts.Model == "" {
+		opts.Model = model
+	}
 	var abilities []Ability
 
 	query := DB.Where(commonGroupCol+" = ? and model = ? and enabled = ?", group, model, true)
@@ -81,7 +93,7 @@ func GetChannel(group string, model string, ignoredChannelIds []int, requestPath
 		}
 	}
 
-	abilities = filterAbilitiesByRequestPathAndModel(abilities, requestPath, model)
+	abilities = filterAbilitiesBySelection(abilities, opts)
 
 	if len(abilities) == 0 {
 		return nil, nil
@@ -118,13 +130,13 @@ func GetChannel(group string, model string, ignoredChannelIds []int, requestPath
 	return &channel, err
 }
 
-// filterAbilitiesByRequestPathAndModel restricts candidates by request path and
-// model for the DB (non-memory-cache) selection path. Only Advanced Custom
-// (type 58) channels are path-checked: kept only when one of their routes matches
-// requestPath and model; all other channel types always pass. When requestPath is
-// empty, filtering is skipped.
-func filterAbilitiesByRequestPathAndModel(abilities []Ability, requestPath string, model string) []Ability {
-	if requestPath == "" || len(abilities) == 0 {
+// filterAbilitiesBySelection restricts candidates by request path, model and
+// configured channel capabilities for the DB (non-memory-cache) selection path.
+func filterAbilitiesBySelection(abilities []Ability, opts ChannelSelectionOptions) []Ability {
+	if len(abilities) == 0 {
+		return abilities
+	}
+	if opts.RequestPath == "" && !opts.IsAgentClient && !opts.StreamRequest && opts.RequiredContextTokens == 0 {
 		return abilities
 	}
 
@@ -144,21 +156,20 @@ func filterAbilitiesByRequestPathAndModel(abilities []Ability, requestPath strin
 		return abilities
 	}
 
-	advancedConfigs := make(map[int]*dto.AdvancedCustomConfig)
+	channelsByID := make(map[int]*Channel, len(channels))
 	for _, channel := range channels {
-		if channel.Type == constant.ChannelTypeAdvancedCustom {
-			advancedConfigs[channel.Id] = channel.GetOtherSettings().AdvancedCustom
-		}
+		channelsByID[channel.Id] = channel
 	}
 
 	filtered := make([]Ability, 0, len(abilities))
 	for _, ability := range abilities {
-		config, isAdvancedCustom := advancedConfigs[ability.ChannelId]
-		if !isAdvancedCustom {
+		channel, ok := channelsByID[ability.ChannelId]
+		if !ok {
+			// Preserve unknown ids so the consistency error is unchanged.
 			filtered = append(filtered, ability)
 			continue
 		}
-		if config != nil && config.SupportsPathForModel(requestPath, model) {
+		if ChannelSupportsSelection(channel, opts) {
 			filtered = append(filtered, ability)
 		}
 	}

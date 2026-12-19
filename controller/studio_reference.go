@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"mime"
 	"net/http"
 	"net/url"
@@ -15,8 +16,10 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/service"
@@ -219,7 +222,12 @@ func UploadStudioReference(c *gin.Context) {
 		limits = configured.ReferenceFileLimits
 	}
 	var bodyLimit int64
+	anyAllowed := false
 	for format := range service.StudioReferenceFormats {
+		if !limits.AllowsFormat(format) {
+			continue
+		}
+		anyAllowed = true
 		limit, err := service.StudioReferenceLimitBytes(limits, format)
 		if err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": err.Error()})
@@ -228,6 +236,10 @@ func UploadStudioReference(c *gin.Context) {
 		if limit > bodyLimit {
 			bodyLimit = limit
 		}
+	}
+	if !anyAllowed {
+		c.JSON(http.StatusUnsupportedMediaType, gin.H{"success": false, "message": "no reference format is allowed for the selected model"})
+		return
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, bodyLimit+(64<<10))
 	defer func() {
@@ -252,6 +264,10 @@ func UploadStudioReference(c *gin.Context) {
 		c.JSON(http.StatusUnsupportedMediaType, gin.H{"success": false, "message": "unsupported Studio reference file type"})
 		return
 	}
+	if !limits.AllowsFormat(format) {
+		c.JSON(http.StatusUnsupportedMediaType, gin.H{"success": false, "message": "reference file format is not allowed for the selected model"})
+		return
+	}
 	limit, err := service.StudioReferenceLimitBytes(limits, format)
 	if err != nil || fileHeader.Size <= 0 || fileHeader.Size > limit {
 		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"success": false, "message": "reference file exceeds the selected model's MiB limit"})
@@ -270,10 +286,51 @@ func UploadStudioReference(c *gin.Context) {
 	defer source.Close()
 	path, err := storeStudioReference(userID, source, format, limit)
 	if err != nil {
-		c.JSON(http.StatusUnsupportedMediaType, gin.H{"success": false, "message": err.Error()})
+		var storage *studioStorageError
+		if errors.As(err, &storage) {
+			common.SysError(fmt.Sprintf("studio reference storage failed for user %d during %s: %v", userID, storage.op, storage.err))
+			status, message := studioReferenceStorageResponse(storage.err)
+			c.JSON(status, gin.H{"success": false, "message": message})
+			return
+		}
+		if errors.Is(err, errStudioReferenceSize) {
+			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"success": false, "message": errStudioReferenceSize.Error()})
+			return
+		}
+		c.JSON(http.StatusUnsupportedMediaType, gin.H{"success": false, "message": errStudioReferenceContent.Error()})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{"url": siteBaseURL(c) + path, "kind": fileType.Kind}})
+}
+
+var (
+	errStudioReferenceContent = errors.New("reference file content is not supported")
+	errStudioReferenceSize    = errors.New("reference file exceeds the selected model's MiB limit")
+)
+
+// studioStorageError keeps the public message stable while preserving the
+// filesystem cause for server logs, so a failed upload can be diagnosed as
+// permissions, read-only mount, disk space or another storage fault.
+type studioStorageError struct {
+	op  string
+	err error
+}
+
+func (e *studioStorageError) Error() string { return "could not store reference file" }
+
+func (e *studioStorageError) Unwrap() error { return e.err }
+
+func studioReferenceStorageResponse(err error) (int, string) {
+	switch {
+	case errors.Is(err, fs.ErrPermission):
+		return http.StatusInternalServerError, "Studio reference storage is not writable. Ask an administrator to check the storage permissions."
+	case errors.Is(err, syscall.ENOSPC):
+		return http.StatusInsufficientStorage, "Studio reference storage is full. Ask an administrator to free disk space."
+	case errors.Is(err, syscall.EROFS):
+		return http.StatusInternalServerError, "Studio reference storage is read-only. Ask an administrator to check the storage mount."
+	default:
+		return http.StatusInternalServerError, "The reference file could not be saved. Ask an administrator to check the server logs."
+	}
 }
 
 // Streams to a new immutable file, retaining at most a sniff buffer in memory.
@@ -282,27 +339,31 @@ func storeStudioReference(userID int, source io.Reader, format string, limit int
 	reader := bufio.NewReader(source)
 	header, _ := reader.Peek(512)
 	if !service.StudioReferenceContentMatches(format, header) {
-		return "", fmt.Errorf("reference file content is not supported")
+		return "", errStudioReferenceContent
 	}
 	var randomID [16]byte
 	if _, err := rand.Read(randomID[:]); err != nil {
-		return "", fmt.Errorf("could not store reference file")
+		return "", &studioStorageError{op: "generate file name", err: err}
 	}
 	userDir := filepath.Join(studioReferenceRoot, strconv.Itoa(userID))
 	if err := os.MkdirAll(userDir, 0o755); err != nil {
-		return "", fmt.Errorf("could not store reference file")
+		return "", &studioStorageError{op: "create directory", err: err}
 	}
 	name := "studio-ref-" + hex.EncodeToString(randomID[:]) + "." + format
 	path := filepath.Join(userDir, name)
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 	if err != nil {
-		return "", fmt.Errorf("could not store reference file")
+		return "", &studioStorageError{op: "create file", err: err}
 	}
 	written, copyErr := io.Copy(file, io.LimitReader(reader, limit+1))
 	closeErr := file.Close()
-	if copyErr != nil || closeErr != nil || written > limit || written == 0 {
+	if copyErr != nil || closeErr != nil {
 		_ = os.Remove(path)
-		return "", fmt.Errorf("reference file could not be read or exceeds the selected model's MiB limit")
+		return "", &studioStorageError{op: "write file", err: errors.Join(copyErr, closeErr)}
+	}
+	if written > limit || written == 0 {
+		_ = os.Remove(path)
+		return "", errStudioReferenceSize
 	}
 	return fmt.Sprintf("/uploads/videos/%d/%s", userID, name), nil
 }
@@ -331,6 +392,9 @@ func normalizeStudioReference(c *gin.Context, modelName, mode, raw, kind string,
 		if !ok || info.Kind != kind {
 			return "", fmt.Errorf("Studio reference type does not match its declared kind")
 		}
+		if !limits.AllowsFormat(format) {
+			return "", fmt.Errorf("Studio reference format is not allowed for the selected model")
+		}
 		limit, err := service.StudioReferenceLimitBytes(limits, format)
 		if err != nil {
 			return "", err
@@ -352,6 +416,9 @@ func normalizeStudioReference(c *gin.Context, modelName, mode, raw, kind string,
 		}
 		return siteBaseURL(c) + u.EscapedPath(), nil
 	}
+	if info, ok := service.StudioReferenceFormats[format]; ok && info.Kind == kind && !limits.AllowsFormat(format) {
+		return "", fmt.Errorf("Studio reference format is not allowed for the selected model")
+	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
 	defer cancel()
 	response, err := fetchStudioReference(ctx, raw)
@@ -364,18 +431,33 @@ func normalizeStudioReference(c *gin.Context, modelName, mode, raw, kind string,
 	}
 	if _, ok := service.StudioReferenceFormats[format]; !ok {
 		contentType, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type"))
-		// Stable ordering for aliases such as jpg/jpeg.
-		for _, candidate := range []string{"png", "jpg", "webp", "gif", "mp4", "webm", "mov", "mp3", "wav", "ogg", "m4a"} {
+		// Stable ordering for aliases such as jpg/jpeg. Prefer an alias the
+		// selected model actually allows when the URL has no extension.
+		resolved := false
+		disallowedOnly := false
+		for _, candidate := range []string{"png", "jpg", "jpeg", "webp", "gif", "mp4", "webm", "mov", "mp3", "wav", "ogg", "m4a"} {
 			info := service.StudioReferenceFormats[candidate]
-			if info.Kind == kind && info.MIME == contentType {
-				format = candidate
-				break
+			if info.Kind != kind || info.MIME != contentType {
+				continue
 			}
+			if !limits.AllowsFormat(candidate) {
+				disallowedOnly = true
+				continue
+			}
+			format = candidate
+			resolved = true
+			break
+		}
+		if !resolved && disallowedOnly {
+			return "", fmt.Errorf("Studio reference format is not allowed for the selected model")
 		}
 	}
 	info, ok := service.StudioReferenceFormats[format]
 	if !ok || info.Kind != kind {
 		return "", fmt.Errorf("Studio reference type does not match its declared kind")
+	}
+	if !limits.AllowsFormat(format) {
+		return "", fmt.Errorf("Studio reference format is not allowed for the selected model")
 	}
 	limit, err := service.StudioReferenceLimitBytes(limits, format)
 	if err != nil {

@@ -65,6 +65,9 @@ const ICON_PACK_LOADERS = {
 type IconPackId = keyof typeof ICON_PACK_LOADERS
 
 const ICON_PACK_CACHE = new Map<IconPackId, Promise<IconPackModule>>()
+// Resolved icon components stay available synchronously so remounts and
+// sidebar updates never flash the fallback again after a pack has loaded.
+const RESOLVED_ICON_CACHE = new Map<string, IconType | null>()
 
 const ICON_PACK_CANDIDATES: Array<[RegExp, IconPackId[]]> = [
   [/^Ai[A-Z0-9]/, ['ai']],
@@ -123,15 +126,31 @@ function isIconComponent(value: unknown): value is IconType {
 }
 
 async function resolveReactIcon(iconName: string): Promise<IconType | null> {
+  if (RESOLVED_ICON_CACHE.has(iconName)) {
+    return RESOLVED_ICON_CACHE.get(iconName) ?? null
+  }
+  let resolved: IconType | null = null
   for (const packId of getCandidatePacks(iconName)) {
     try {
       const icon = (await loadIconPack(packId))[iconName]
-      if (isIconComponent(icon)) return icon
+      if (isIconComponent(icon)) {
+        resolved = icon
+        break
+      }
     } catch {
       // Missing chunks or unknown packs should behave the same as unknown names.
     }
   }
-  return null
+  RESOLVED_ICON_CACHE.set(iconName, resolved)
+  return resolved
+}
+
+/** Starts loading the icon pack as soon as a custom navigation item is known. */
+// oxlint-disable-next-line react/only-export-components
+export function preloadReactIcon(name: string | null | undefined): void {
+  const iconName = normalizeIconName(name)
+  if (!iconName || RESOLVED_ICON_CACHE.has(iconName)) return
+  void resolveReactIcon(iconName)
 }
 
 type ReactIconByNameProps = IconBaseProps & {
@@ -151,13 +170,23 @@ export function ReactIconByName({
 }: ReactIconByNameProps) {
   const iconName = normalizeIconName(name)
   const [resolvedIcon, setResolvedIcon] = useState<ResolvedIconState | null>(
-    null
+    () =>
+      iconName && RESOLVED_ICON_CACHE.has(iconName)
+        ? { iconName, Icon: RESOLVED_ICON_CACHE.get(iconName) ?? null }
+        : null
   )
 
   useEffect(() => {
     let cancelled = false
 
     if (!iconName) return
+    if (RESOLVED_ICON_CACHE.has(iconName)) {
+      setResolvedIcon({
+        iconName,
+        Icon: RESOLVED_ICON_CACHE.get(iconName) ?? null,
+      })
+      return
+    }
 
     void resolveReactIcon(iconName).then((Icon) => {
       if (!cancelled) setResolvedIcon({ iconName, Icon })

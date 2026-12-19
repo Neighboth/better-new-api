@@ -108,7 +108,11 @@ import {
   getRemainingReferenceCapacity,
   type EffectiveModelOptions,
 } from './lib/model-constraints'
-import { referenceFileLimitMiB } from './lib/reference-files'
+import {
+  referenceFileAccept,
+  referenceFileAllowed,
+  referenceFileLimitMiB,
+} from './lib/reference-files'
 import { getStudioVideo } from './lib/studio-indexeddb'
 import { partitionStudioMediaFiles } from './lib/studio-media'
 import { STUDIO_ITEMS_PURGED_EVENT } from './lib/studio-sync'
@@ -1257,6 +1261,12 @@ export function Studio() {
   ): Promise<void> => {
     if (!file || frameUploading) return
     const model = mode === 'image' ? selectedImageModel : selectedVideoModel
+    if (!referenceFileAllowed(model?.reference_file_limits, file.name)) {
+      toast.error(
+        t('This reference format is not allowed for the selected model.')
+      )
+      return
+    }
     const limit = referenceFileLimitMiB(
       model?.reference_file_limits,
       file.name,
@@ -1312,11 +1322,26 @@ export function Studio() {
     const current = currentByKind[kind]
     const setter = setterByKind[kind]
     const model = mode === 'image' ? selectedImageModel : selectedVideoModel
+    const allFiles = [...files]
+    const formatAllowed = (file: File) =>
+      referenceFileAllowed(model?.reference_file_limits, file.name)
     const withinLimit = (file: File) =>
       file.size <=
       referenceFileLimitMiB(model?.reference_file_limits, file.name, kind) *
         2 ** 20
-    const rejectedForSize = [...files].filter(
+    const rejectedForFormat = allFiles.filter(
+      (file) => !formatAllowed(file)
+    ).length
+    if (rejectedForFormat > 0) {
+      toast.error(
+        t(
+          '{{count}} reference file(s) use a format that is not allowed for the selected model.',
+          { count: rejectedForFormat }
+        )
+      )
+    }
+    const allowedFiles = allFiles.filter(formatAllowed)
+    const rejectedForSize = allowedFiles.filter(
       (file) => !withinLimit(file)
     ).length
     if (rejectedForSize > 0) {
@@ -1329,7 +1354,7 @@ export function Studio() {
         )
       )
     }
-    const filesWithinLimit = [...files].filter(withinLimit)
+    const filesWithinLimit = allowedFiles.filter(withinLimit)
     if (cap <= 0) {
       const message = {
         image: t(
@@ -1391,6 +1416,12 @@ export function Studio() {
     if (picked.source) {
       const model = mode === 'image' ? selectedImageModel : selectedVideoModel
       if (
+        !referenceFileAllowed(model?.reference_file_limits, picked.source.name)
+      ) {
+        toast.error(
+          t('This reference format is not allowed for the selected model.')
+        )
+      } else if (
         picked.source.size >
         referenceFileLimitMiB(
           model?.reference_file_limits,
@@ -2028,7 +2059,14 @@ export function Studio() {
                   aria-label={t('Add media file')}
                   ref={fileInputRef}
                   type='file'
-                  accept='image/*,video/*,audio/*'
+                  accept={
+                    currentModelRuntime?.reference_file_limits?.allowed_formats
+                      ?.length
+                      ? currentModelRuntime.reference_file_limits.allowed_formats
+                          .map((format) => `.${format}`)
+                          .join(',')
+                      : 'image/*,video/*,audio/*'
+                  }
                   multiple
                   className='hidden'
                   onChange={(e) => {
@@ -2308,7 +2346,10 @@ export function Studio() {
                                       <span>{t('Upload Image')}</span>
                                       <input
                                         type='file'
-                                        accept='image/*'
+                                        accept={referenceFileAccept(
+                                          currentModelRuntime?.reference_file_limits,
+                                          'image'
+                                        )}
                                         className='hidden'
                                         disabled={frameUploading}
                                         onChange={(e) => {
@@ -2357,7 +2398,10 @@ export function Studio() {
                                       <span>{t('Upload Image')}</span>
                                       <input
                                         type='file'
-                                        accept='image/*'
+                                        accept={referenceFileAccept(
+                                          currentModelRuntime?.reference_file_limits,
+                                          'image'
+                                        )}
                                         className='hidden'
                                         disabled={frameUploading}
                                         onChange={(e) => {
@@ -2803,7 +2847,7 @@ export function Studio() {
                             size='icon'
                             variant='ghost'
                             onClick={() => setDeleteConfirmItemId(item.id)}
-                            className='text-muted-foreground hover:text-destructive size-7'
+                            className='text-muted-foreground hover:text-foreground size-7'
                             title={t('Delete')}
                           >
                             <Trash2Icon className='size-3.5' />

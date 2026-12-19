@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -16,6 +17,7 @@ import (
 	common2 "github.com/QuantumNous/new-api/common"
 	rootconstant "github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/logger"
+	"github.com/QuantumNous/new-api/relay/clientprofile"
 	"github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relay/helper"
@@ -300,6 +302,23 @@ func ResolveHeaderOverride(info *common.RelayInfo, c *gin.Context) (map[string]s
 	return processHeaderOverride(info, c)
 }
 
+// applyClientProfile writes the channel's upstream client identity presets and
+// custom identity headers. It runs after the adaptor's request headers (so the
+// profile can set User-Agent) and before the explicit header override, which
+// retains the final word.
+func applyClientProfile(c *gin.Context, info *common.RelayInfo, header http.Header) error {
+	if info == nil {
+		return nil
+	}
+	settings := info.ChannelSetting
+	if strings.TrimSpace(settings.ClientProfile) == "" && len(settings.ClientHeaders) == 0 {
+		return nil
+	}
+	return clientprofile.Apply(settings.ClientProfile, settings.ClientHeaders, header, func(value string) (string, bool, error) {
+		return applyHeaderOverridePlaceholders(value, c, info.ApiKey)
+	})
+}
+
 func applyHeaderOverrideToRequest(req *http.Request, headerOverride map[string]string) {
 	if req == nil {
 		return
@@ -341,6 +360,9 @@ func DoApiRequest(a Adaptor, c *gin.Context, info *common.RelayInfo, requestBody
 	}
 	// 在 SetupRequestHeader 之后应用 Header Override，确保用户设置优先级最高
 	// 这样可以覆盖默认的 Authorization header 设置
+	if err = applyClientProfile(c, info, req.Header); err != nil {
+		return nil, err
+	}
 	headerOverride, err := processHeaderOverride(info, c)
 	if err != nil {
 		return nil, err
@@ -381,6 +403,9 @@ func DoFormRequest(a Adaptor, c *gin.Context, info *common.RelayInfo, requestBod
 	}
 	// 在 SetupRequestHeader 之后应用 Header Override，确保用户设置优先级最高
 	// 这样可以覆盖默认的 Authorization header 设置
+	if err = applyClientProfile(c, info, req.Header); err != nil {
+		return nil, err
+	}
 	headerOverride, err := processHeaderOverride(info, c)
 	if err != nil {
 		return nil, err
@@ -402,6 +427,9 @@ func DoWssRequest(a Adaptor, c *gin.Context, info *common.RelayInfo, requestBody
 	err = a.SetupRequestHeader(c, &targetHeader, info)
 	if err != nil {
 		return nil, fmt.Errorf("setup request header failed: %w", err)
+	}
+	if err = applyClientProfile(c, info, targetHeader); err != nil {
+		return nil, err
 	}
 	// 在 SetupRequestHeader 之后应用 Header Override，确保用户设置优先级最高
 	// 这样可以覆盖默认的 Authorization header 设置
@@ -550,6 +578,29 @@ func proxyRejection(c *gin.Context, err error) *http.Response {
 	return &http.Response{StatusCode: http.StatusServiceUnavailable, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(bytes.NewReader(body))}
 }
 
+// isRetryableUnifiedTunnelError reports transport-level failures that another
+// tunnel exit can plausibly avoid. Caller-initiated cancellations and
+// already-written responses are never retried.
+func isRetryableUnifiedTunnelError(ctx context.Context, err error) bool {
+	if err == nil || ctx == nil || ctx.Err() != nil {
+		return false
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) {
+		return true
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, context.Canceled) {
+		return true
+	}
+	lower := strings.ToLower(err.Error())
+	return strings.Contains(lower, "timeout") ||
+		strings.Contains(lower, "connection reset") ||
+		strings.Contains(lower, "connection refused") ||
+		strings.Contains(lower, "broken pipe") ||
+		strings.Contains(lower, "context canceled") ||
+		strings.Contains(lower, "eof")
+}
+
 func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http.Response, error) {
 	providerURL := req.URL
 	isAnonChannel := info.ChannelType == rootconstant.ChannelTypeOpenCode || info.ChannelType == rootconstant.ChannelTypeKiloCodeAnon || info.ChannelType == rootconstant.ChannelTypeOHVCloudAnon
@@ -570,136 +621,216 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 		enforceChannelRequestInterval(info.ChannelId, info.ChannelSetting.RequestIntervalSeconds)
 	}
 
+	unifiedTunnel := isAnonChannel && service.IsUnifiedTunnelEnabledForChannel(info.ChannelId)
+	maxAttempts := 1
+	if unifiedTunnel {
+		maxAttempts = 3
+	}
+	excludedTunnels := make(map[string]bool)
+	var (
+		route            service.RelayProxy
+		tunnelRelease    func()
+		release          func()
+		leased           bool
+		cooldownProxyURL string
+		resp             *http.Response
+		transportErr     error
+	)
 	// A proxy-pool assignment for this exact (channel, key index) wins over
 	// the channel's own proxy setting so each key of a multi-key channel can
 	// exit through a different managed proxy.
-	rawProxyURL := info.ChannelSetting.Proxy
-	keyIndex := -1
-	if info.ChannelIsMultiKey {
-		keyIndex = info.ChannelMultiKeyIndex
-	}
-	var tunnelRelease func()
-	if isAnonChannel && service.IsUnifiedTunnelEnabledForChannel(info.ChannelId) {
-		sel, ok := service.AcquireUnifiedAnonTunnel(info.ChannelId, nil)
-		if !ok || sel == nil || sel.ProxyURL == "" {
-			return proxyRejection(c, service.ErrProxyUnavailable), nil
-		}
-		tunnelRelease = sel.Release
-		rawProxyURL = sel.ProxyURL
-		keyIndex = -1
-	}
-	route, routeErr := service.AcquireRelayProxy(info.ChannelId, keyIndex, isAnonChannel && tunnelRelease == nil, rawProxyURL)
-	if routeErr != nil {
-		if tunnelRelease != nil {
-			tunnelRelease()
-		}
-		return proxyRejection(c, routeErr), nil
-	}
-	release := func() {
-		if route.Release != nil {
-			route.Release()
-		}
-		if tunnelRelease != nil {
-			tunnelRelease()
-		}
-	}
-	leased := false
 	defer func() {
-		if !leased {
+		if release != nil && !leased {
 			release()
 		}
 	}()
-	rawProxyURL = route.URL
-	cooldownProxyURL := rawProxyURL
-	if seconds := service.ProxyCooldownSeconds(rawProxyURL); seconds > 0 {
-		c.Set(ProviderRateLimited, true)
-		return service.RateLimitResponse(c, seconds), nil
-	}
-	if route.Worker {
-		if req != nil && req.URL != nil {
-			originalURL := req.URL.String()
-			req.Header.Set("X-Target-URL", originalURL)
-			workerURL := rawProxyURL
-			if !strings.HasPrefix(workerURL, "http://") && !strings.HasPrefix(workerURL, "https://") {
-				workerURL = "https://" + workerURL
-			}
-			wURL, err := url.Parse(workerURL)
-			if err != nil || wURL.Hostname() == "" {
-				return nil, errors.New("invalid worker proxy URL")
-			}
-			req.URL = wURL
-			req.Host = wURL.Host
-		}
-		rawProxyURL = ""
-	}
-	client, err := service.GetHttpClientWithProxySettings(rawProxyURL, info.ChannelSetting)
-	if err != nil {
-		return nil, fmt.Errorf("new proxy http client failed: %w", err)
-	}
-	// Clients are cached and shared across channels, so override redirect
-	// behavior on a shallow copy instead of mutating the cached client. This
-	// still reuses its transport and connection pools, including HTTP/2's
-	// transparent stream retries.
-	relayClient := *client
-	relayClient.CheckRedirect = keepUpstreamRedirectResponse
-	if common2.DebugEnabled && req != nil && req.URL != nil {
-		policy := service.NormalizeHTTPTransportPolicy(info.ChannelSetting)
-		logger.LogDebug(c, fmt.Sprintf(
-			"http transport select: host=%s protocol=%s shards=%d policy=%s",
-			req.URL.Host,
-			policy.Protocol,
-			policy.Shards,
-			policy.String(),
-		))
-	}
 
 	var stopPinger context.CancelFunc
 	var pingerDone <-chan struct{}
-	if info.IsStream {
-		helper.SetEventStreamHeaders(c)
-		// 处理流式请求的 ping 保活
-		generalSettings := operation_setting.GetGeneralSetting()
-		if generalSettings.PingIntervalEnabled && !info.DisablePing {
-			pingInterval := time.Duration(generalSettings.PingIntervalSeconds) * time.Second
-			stopPinger, pingerDone = startPingKeepAlive(c, pingInterval)
-			// 使用defer确保在任何情况下都能停止ping goroutine
-			defer func() {
-				if stopPinger != nil {
-					stopPinger()
-					<-pingerDone
-					logger.LogDebug(c, "SSE ping goroutine stopped by defer")
+	defer func() {
+		if stopPinger != nil {
+			stopPinger()
+			<-pingerDone
+			logger.LogDebug(c, "SSE ping goroutine stopped by defer")
+		}
+	}()
+	pingStarted := false
+
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		if attempt > 0 && req.Body != nil {
+			if req.GetBody == nil {
+				break
+			}
+			nextBody, bodyErr := req.GetBody()
+			if bodyErr != nil {
+				break
+			}
+			req.Body = nextBody
+		}
+
+		configuredProxy := info.ChannelSetting.Proxy
+		keyIndex := -1
+		if info.ChannelIsMultiKey {
+			keyIndex = info.ChannelMultiKeyIndex
+		}
+		tunnelRelease = nil
+		if unifiedTunnel {
+			sel, ok := service.AcquireUnifiedAnonTunnel(info.ChannelId, excludedTunnels)
+			if !ok || sel == nil || sel.ProxyURL == "" {
+				if attempt == 0 {
+					return proxyRejection(c, service.ErrProxyUnavailable), nil
 				}
-			}()
+				break
+			}
+			tunnelRelease = sel.Release
+			configuredProxy = sel.ProxyURL
+			keyIndex = -1
+		}
+		var routeErr error
+		route, routeErr = service.AcquireRelayProxy(info.ChannelId, keyIndex, isAnonChannel && tunnelRelease == nil, configuredProxy)
+		if routeErr != nil {
+			if tunnelRelease != nil {
+				tunnelRelease()
+				tunnelRelease = nil
+			}
+			if attempt == 0 {
+				return proxyRejection(c, routeErr), nil
+			}
+			break
+		}
+		attemptRoute := route
+		attemptTunnelRelease := tunnelRelease
+		attemptReleased := false
+		release = func() {
+			if attemptReleased {
+				return
+			}
+			attemptReleased = true
+			if attemptRoute.Release != nil {
+				attemptRoute.Release()
+			}
+			if attemptTunnelRelease != nil {
+				attemptTunnelRelease()
+			}
+		}
+		rawProxyURL := attemptRoute.URL
+		cooldownProxyURL = rawProxyURL
+		if seconds := service.ProxyCooldownSeconds(rawProxyURL); seconds > 0 {
+			c.Set(ProviderRateLimited, true)
+			release()
+			release = nil
+			return service.RateLimitResponse(c, seconds), nil
+		}
+		if attemptRoute.Worker {
+			if req != nil && req.URL != nil {
+				originalURL := req.URL.String()
+				req.Header.Set("X-Target-URL", originalURL)
+				workerURL := rawProxyURL
+				if !strings.HasPrefix(workerURL, "http://") && !strings.HasPrefix(workerURL, "https://") {
+					workerURL = "https://" + workerURL
+				}
+				wURL, err := url.Parse(workerURL)
+				if err != nil || wURL.Hostname() == "" {
+					release()
+					release = nil
+					return nil, errors.New("invalid worker proxy URL")
+				}
+				req.URL = wURL
+				req.Host = wURL.Host
+			}
+			rawProxyURL = ""
+		}
+		client, err := service.GetHttpClientWithProxySettings(rawProxyURL, info.ChannelSetting)
+		if err != nil {
+			release()
+			release = nil
+			return nil, fmt.Errorf("new proxy http client failed: %w", err)
+		}
+		// Clients are cached and shared across channels, so override redirect
+		// behavior on a shallow copy instead of mutating the cached client. This
+		// still reuses its transport and connection pools, including HTTP/2's
+		// transparent stream retries.
+		relayClient := *client
+		relayClient.CheckRedirect = keepUpstreamRedirectResponse
+		if common2.DebugEnabled && req != nil && req.URL != nil {
+			policy := service.NormalizeHTTPTransportPolicy(info.ChannelSetting)
+			logger.LogDebug(c, fmt.Sprintf(
+				"http transport select: host=%s protocol=%s shards=%d policy=%s",
+				req.URL.Host,
+				policy.Protocol,
+				policy.Shards,
+				policy.String(),
+			))
+		}
+
+		if info.IsStream && !pingStarted {
+			helper.SetEventStreamHeaders(c)
+			// 处理流式请求的 ping 保活
+			generalSettings := operation_setting.GetGeneralSetting()
+			if generalSettings.PingIntervalEnabled && !info.DisablePing {
+				pingInterval := time.Duration(generalSettings.PingIntervalSeconds) * time.Second
+				stopPinger, pingerDone = startPingKeepAlive(c, pingInterval)
+				pingStarted = true
+			}
+		}
+		if info.ChannelType == rootconstant.ChannelTypeAepi || DiscordRelay(c) {
+			if relayClient.Timeout == 0 || relayClient.Timeout > 120*time.Second {
+				relayClient.Timeout = 120 * time.Second
+			}
+		}
+
+		resp, transportErr = service.DoRelayRequest(&relayClient, req.WithContext(c.Request.Context()), providerURL)
+		var limited *service.WebRateLimitError
+		if errors.As(transportErr, &limited) {
+			c.Set(ProviderRateLimited, true)
+			resp = service.RateLimitResponse(c, limited.Seconds)
+			if isAnonChannel {
+				service.RecordAnonymousChannelRateLimit(c, info.ChannelId, cooldownProxyURL, resp)
+			} else if cooldownProxyURL != "" {
+				service.RecordProxyResponseLimit(cooldownProxyURL, info.ChannelId, resp)
+			}
+			release()
+			release = nil
+			return resp, nil
+		}
+		if transportErr == nil {
+			break
+		}
+		failedProxy := rawProxyURL
+		if failedProxy == "" {
+			failedProxy = cooldownProxyURL
+		}
+		canRetry := unifiedTunnel && attempt+1 < maxAttempts &&
+			(req.Body == nil || req.GetBody != nil) &&
+			isRetryableUnifiedTunnelError(c.Request.Context(), transportErr)
+		release()
+		release = nil
+		if !canRetry {
+			break
+		}
+		if strings.HasPrefix(failedProxy, "vpngate://") {
+			service.ReportVPNGateTunnelFailure(failedProxy, "relay transport failure")
+		} else {
+			service.ReportPsiphonTunnelFailure(info.ChannelId, failedProxy, "relay transport failure")
+			if failedProxy != "" {
+				excludedTunnels[failedProxy] = true
+			}
+		}
+		if failedProxy != "" {
+			excludedTunnels[failedProxy] = true
 		}
 	}
 
-	if info.ChannelType == rootconstant.ChannelTypeAepi || DiscordRelay(c) {
-		if relayClient.Timeout == 0 || relayClient.Timeout > 120*time.Second {
-			relayClient.Timeout = 120 * time.Second
-		}
-	}
-	resp, err := service.DoRelayRequest(&relayClient, req.WithContext(c.Request.Context()), providerURL)
-	var limited *service.WebRateLimitError
-	if errors.As(err, &limited) {
-		c.Set(ProviderRateLimited, true)
-		resp = service.RateLimitResponse(c, limited.Seconds)
-		if isAnonChannel {
-			service.RecordAnonymousChannelRateLimit(c, info.ChannelId, cooldownProxyURL, resp)
-		} else if cooldownProxyURL != "" {
-			service.RecordProxyResponseLimit(cooldownProxyURL, info.ChannelId, resp)
-		}
-		return resp, nil
-	}
-	if err != nil {
-		logger.LogError(c, "do request failed: "+err.Error())
-		sanitized := regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)([^/@\s]+)@`).ReplaceAllString(strings.TrimSpace(err.Error()), "${1}***@")
+	if transportErr != nil {
+		logger.LogError(c, "do request failed: "+transportErr.Error())
+		sanitized := regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)([^/@\s]+)@`).ReplaceAllString(strings.TrimSpace(transportErr.Error()), "${1}***@")
 		if len(sanitized) > 360 {
 			sanitized = sanitized[:360] + "..."
 		}
 		if sanitized == "" {
 			sanitized = "network or proxy connection failed"
 		}
-		return nil, types.NewError(err, types.ErrorCodeDoRequestFailed, types.ErrOptionWithHideErrMsg("upstream request failed: "+sanitized))
+		return nil, types.NewError(transportErr, types.ErrorCodeDoRequestFailed, types.ErrOptionWithHideErrMsg("upstream request failed: "+sanitized))
 	}
 	if resp == nil {
 		return nil, errors.New("resp is nil")

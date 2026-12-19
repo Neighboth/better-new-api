@@ -48,6 +48,7 @@ import {
   getMessageContentState,
   isErrorMessage,
   parseThinkTags,
+  shouldRenderUserMarkdown,
   type MessageAlignment,
   type MessageRenderItem,
 } from '../../lib'
@@ -348,6 +349,22 @@ export function PlaygroundMessageContent({
                             )
                           })}
                         </div>
+                      )
+                    }
+                    if (
+                      message.from === 'user' &&
+                      !shouldRenderUserMarkdown(text)
+                    ) {
+                      return (
+                        <MessageContent
+                          className={cn(getMessageContentStyles())}
+                          key={item.key}
+                          variant='flat'
+                        >
+                          <div className='min-w-0 [overflow-wrap:anywhere] break-words whitespace-pre-wrap'>
+                            {text}
+                          </div>
+                        </MessageContent>
                       )
                     }
                     return (

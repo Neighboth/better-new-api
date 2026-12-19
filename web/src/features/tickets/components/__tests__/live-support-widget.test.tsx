@@ -36,6 +36,8 @@ vi.mock('../../api', () => ({
   getTicketConfig: vi.fn(),
   getTicketDetail: vi.fn(),
   getUserTickets: vi.fn(),
+  setGuestTicketPresence: vi.fn(),
+  setTicketPresence: vi.fn(),
   uploadGuestTicketMedia: vi.fn(),
   uploadTicketMedia: vi.fn(),
 }))
@@ -103,6 +105,14 @@ beforeEach(() => {
   vi.mocked(ticketAPI.getTicketDetail).mockResolvedValue({
     success: true,
     data: { ticket: closedTicket, messages: [] },
+  })
+  vi.mocked(ticketAPI.setTicketPresence).mockResolvedValue({
+    success: true,
+    data: undefined,
+  })
+  vi.mocked(ticketAPI.setGuestTicketPresence).mockResolvedValue({
+    success: true,
+    data: undefined,
   })
 })
 

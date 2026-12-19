@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -65,6 +67,37 @@ func (e *VideoStorageError) Error() string {
 			return "The generated video download was rejected by the provider; ask an administrator to check provider access and rate limits."
 		}
 		return "The generated video download failed; ask an administrator to check outbound connectivity and provider availability."
+	}
+}
+
+// videoStorageCauseClass reduces an underlying storage/download failure to a
+// safe log token. Signed provider URLs and proxy credentials in url.Error must
+// never reach the log line, so only the error class is reported.
+func videoStorageCauseClass(stage string, err error) string {
+	if err == nil {
+		return "none"
+	}
+	switch {
+	case errors.Is(err, fs.ErrPermission):
+		return "permission_denied"
+	case errors.Is(err, syscall.ENOSPC):
+		return "no_space"
+	case errors.Is(err, syscall.EROFS):
+		return "read_only"
+	case errors.Is(err, syscall.ENOTDIR):
+		return "not_a_directory"
+	case errors.Is(err, context.Canceled):
+		return "cancelled"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	case errors.Is(err, io.ErrUnexpectedEOF):
+		return "truncated"
+	case stage == "disk":
+		return "disk_other"
+	case stage == "database":
+		return "database_other"
+	default:
+		return "other"
 	}
 }
 

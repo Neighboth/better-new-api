@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -151,6 +153,78 @@ func TestStudioReferenceURLSnapshotsEnforceFormatLimitsOnActualBytes(t *testing.
 	}
 }
 
+func TestStudioReferenceAllowlistRejectsDisallowedFormatBeforeFetch(t *testing.T) {
+	oldFetch, oldRoot := fetchStudioReference, studioReferenceRoot
+	settings := operation_setting.GetPlaygroundSetting()
+	oldModels := settings.ImageModels
+	settings.ImageModels = []operation_setting.MediaModel{{Model: "png-only", ReferenceFileLimits: operation_setting.ReferenceFileLimits{AllowedFormats: []string{"png"}}}}
+	studioReferenceRoot = t.TempDir()
+	t.Cleanup(func() {
+		fetchStudioReference = oldFetch
+		studioReferenceRoot = oldRoot
+		settings.ImageModels = oldModels
+	})
+	calls := 0
+	fetchStudioReference = func(context.Context, string) (*http.Response, error) {
+		calls++
+		return &http.Response{StatusCode: http.StatusOK, ContentLength: 8, Header: http.Header{"Content-Type": {"image/jpeg"}}, Body: io.NopCloser(bytes.NewReader([]byte("\xff\xd8\xff\xe0fixture")))}, nil
+	}
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Set("id", 42)
+	c.Request = httptest.NewRequest(http.MethodPost, "https://studio.example/pg/images/generations", nil)
+	var created []string
+	_, err := normalizeStudioReference(c, "png-only", "image", "https://media.example/reference.jpg", "image", &created)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "not allowed")
+	assert.Zero(t, calls, "a known disallowed extension must be rejected before downloading")
+
+	_, err = normalizeStudioReference(c, "png-only", "image", "https://media.example/reference", "image", &created)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "not allowed")
+	assert.Equal(t, 1, calls, "content sniffing still happens when the URL has no extension")
+	files, globErr := filepath.Glob(filepath.Join(studioReferenceRoot, "42", "*"))
+	require.NoError(t, globErr)
+	assert.Empty(t, files)
+}
+
+func TestUploadStudioReferenceRejectsDisallowedFormatForModel(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	settings := operation_setting.GetPlaygroundSetting()
+	previous := settings.ImageModels
+	oldRoot := studioReferenceRoot
+	settings.ImageModels = []operation_setting.MediaModel{{Model: "png-only", ReferenceFileLimits: operation_setting.ReferenceFileLimits{AllowedFormats: []string{"png"}}}}
+	studioReferenceRoot = t.TempDir()
+	t.Cleanup(func() {
+		settings.ImageModels = previous
+		studioReferenceRoot = oldRoot
+	})
+	for _, test := range []struct {
+		name, format string
+		content      []byte
+		status       int
+	}{
+		{"disallowed jpeg", "jpg", []byte("\xff\xd8\xff\xe0fixture"), http.StatusUnsupportedMediaType},
+		{"allowed png", "png", []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"), http.StatusOK},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			body := new(bytes.Buffer)
+			writer := multipart.NewWriter(body)
+			part, err := writer.CreateFormFile("file", "reference."+test.format)
+			require.NoError(t, err)
+			_, err = part.Write(test.content)
+			require.NoError(t, err)
+			require.NoError(t, writer.Close())
+			response := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(response)
+			c.Set("id", 42)
+			c.Request = httptest.NewRequest(http.MethodPost, "/api/studio/references?mode=image&model=png-only", body)
+			c.Request.Header.Set("Content-Type", writer.FormDataContentType())
+			UploadStudioReference(c)
+			assert.Equal(t, test.status, response.Code, response.Body.String())
+		})
+	}
+}
+
 func TestStudioGenerationHandlersRejectOversizeMediaBeforeOptimizerAndRelay(t *testing.T) {
 	oldRoot := studioReferenceRoot
 	studioReferenceRoot = t.TempDir()
@@ -260,6 +334,70 @@ func TestUploadStudioReferenceStoresSmallMediaAndReturnsPublicURL(t *testing.T) 
 	saved, err := os.ReadFile(filepath.Join(studioReferenceRoot, "42", entries[0].Name()))
 	require.NoError(t, err)
 	assert.Equal(t, content, saved)
+}
+
+func TestUploadStudioReferenceReportsStorageFailureAsClassifiedServerError(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	root := t.TempDir()
+	blocked := filepath.Join(root, "blocked")
+	require.NoError(t, os.WriteFile(blocked, []byte("not a directory"), 0o644))
+	oldRoot := studioReferenceRoot
+	studioReferenceRoot = filepath.Join(blocked, "nested")
+	t.Cleanup(func() { studioReferenceRoot = oldRoot })
+
+	body := new(bytes.Buffer)
+	writer := multipart.NewWriter(body)
+	part, err := writer.CreateFormFile("file", "reference.png")
+	require.NoError(t, err)
+	_, err = part.Write([]byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"))
+	require.NoError(t, err)
+	require.NoError(t, writer.Close())
+	response := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(response)
+	c.Set("id", 42)
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/studio/references", body)
+	c.Request.Header.Set("Content-Type", writer.FormDataContentType())
+	UploadStudioReference(c)
+
+	assert.Equal(t, http.StatusInternalServerError, response.Code)
+	var payload struct {
+		Success bool   `json:"success"`
+		Message string `json:"message"`
+	}
+	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &payload))
+	assert.False(t, payload.Success)
+	assert.Contains(t, payload.Message, "could not be saved")
+	assert.NotContains(t, payload.Message, root, "storage paths must not leak to the client")
+}
+
+func TestStudioReferenceStorageErrorClassification(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		err     error
+		status  int
+		message string
+	}{
+		{"permission", &os.PathError{Op: "open", Path: "x", Err: fs.ErrPermission}, http.StatusInternalServerError, "not writable"},
+		{"disk full", &os.PathError{Op: "write", Path: "x", Err: syscall.ENOSPC}, http.StatusInsufficientStorage, "storage is full"},
+		{"read-only", &os.PathError{Op: "open", Path: "x", Err: syscall.EROFS}, http.StatusInternalServerError, "read-only"},
+		{"unknown", errors.New("unexpected"), http.StatusInternalServerError, "server logs"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			status, message := studioReferenceStorageResponse(test.err)
+			assert.Equal(t, test.status, status)
+			assert.Contains(t, message, test.message)
+		})
+	}
+}
+
+func TestStoreStudioReferenceRejectsOversizedStreamWithSizeError(t *testing.T) {
+	oldRoot := studioReferenceRoot
+	studioReferenceRoot = t.TempDir()
+	t.Cleanup(func() { studioReferenceRoot = oldRoot })
+
+	payload := append([]byte("\x89PNG\r\n\x1a\n"), bytes.Repeat([]byte("x"), 64)...)
+	_, err := storeStudioReference(42, bytes.NewReader(payload), "png", 16)
+	require.ErrorIs(t, err, errStudioReferenceSize)
 }
 
 func TestUploadStudioReferenceRejectsMismatchedContentType(t *testing.T) {

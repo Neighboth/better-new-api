@@ -440,14 +440,18 @@ func GetTicketDetail(c *gin.Context) {
 		return
 	}
 
+	detail := gin.H{
+		"ticket":        ticket,
+		"messages":      messages,
+		"is_typing":     service.GlobalTicketHub.IsTicketTyping(ticket.Id),
+		"tool_activity": service.GlobalTicketHub.GetTicketActivity(ticket.Id),
+	}
+	if role >= common.RoleAdminUser {
+		detail["user_presence"] = service.GlobalTicketHub.GetUserPresence(ticket.Id)
+	}
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
-		"data": gin.H{
-			"ticket":        ticket,
-			"messages":      messages,
-			"is_typing":     service.GlobalTicketHub.IsTicketTyping(ticket.Id),
-			"tool_activity": service.GlobalTicketHub.GetTicketActivity(ticket.Id),
-		},
+		"data":    detail,
 	})
 }
 
@@ -1304,5 +1308,72 @@ func SetTicketTyping(c *gin.Context) {
 		return
 	}
 	service.GlobalTicketHub.SetTicketTyping(ticketId, req.IsTyping)
+	c.JSON(http.StatusOK, gin.H{"success": true})
+}
+
+type TicketPresenceRequest struct {
+	Page       string `json:"page"`
+	WidgetOpen bool   `json:"widget_open"`
+	Draft      string `json:"draft"`
+	IsTyping   bool   `json:"is_typing"`
+}
+
+// SetTicketPresence records an authenticated visitor's current page, widget
+// state and live draft for the admins viewing their live-support ticket.
+func SetTicketPresence(c *gin.Context) {
+	if !operation_setting.IsTicketEnabled() {
+		c.JSON(http.StatusForbidden, gin.H{"success": false, "message": "Ticket system is disabled"})
+		return
+	}
+	userId := c.GetInt("id")
+	role := c.GetInt("role")
+	ticketId, err := strconv.Atoi(c.Param("id"))
+	if err != nil || ticketId <= 0 {
+		c.JSON(http.StatusOK, gin.H{"success": false, "message": "Invalid ticket ID"})
+		return
+	}
+	ticket, err := model.GetTicketById(ticketId)
+	if err != nil || ticket == nil {
+		c.JSON(http.StatusOK, gin.H{"success": false, "message": "Ticket not found"})
+		return
+	}
+	if role < common.RoleAdminUser && ticket.UserId != userId {
+		c.JSON(http.StatusForbidden, gin.H{"success": false, "message": "Permission denied"})
+		return
+	}
+	var req TicketPresenceRequest
+	if err := common.DecodeJson(c.Request.Body, &req); err != nil {
+		c.JSON(http.StatusOK, gin.H{"success": false, "message": "Invalid request payload"})
+		return
+	}
+	service.GlobalTicketHub.SetUserPresence(ticketId, req.Page, req.WidgetOpen, req.Draft, req.IsTyping)
+	c.JSON(http.StatusOK, gin.H{"success": true})
+}
+
+// SetGuestTicketPresence is the unauthenticated live-support visitor variant.
+func SetGuestTicketPresence(c *gin.Context) {
+	if !operation_setting.IsTicketEnabled() {
+		c.JSON(http.StatusForbidden, gin.H{"success": false, "message": "Ticket system is disabled"})
+		return
+	}
+	if liveSupportDisabledBlocked(c) {
+		return
+	}
+	sessionKey := strings.TrimSpace(c.Param("sessionKey"))
+	if sessionKey == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Missing session key"})
+		return
+	}
+	ticket, err := model.GetTicketBySessionKey(sessionKey)
+	if err != nil || ticket == nil {
+		c.JSON(http.StatusNotFound, gin.H{"success": false, "message": "Ticket not found"})
+		return
+	}
+	var req TicketPresenceRequest
+	if err := common.DecodeJson(c.Request.Body, &req); err != nil {
+		c.JSON(http.StatusOK, gin.H{"success": false, "message": "Invalid request payload"})
+		return
+	}
+	service.GlobalTicketHub.SetUserPresence(ticket.Id, req.Page, req.WidgetOpen, req.Draft, req.IsTyping)
 	c.JSON(http.StatusOK, gin.H{"success": true})
 }

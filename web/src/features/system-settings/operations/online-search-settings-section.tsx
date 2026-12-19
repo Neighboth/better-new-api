@@ -1,9 +1,11 @@
 import { zodResolver } from '@hookform/resolvers/zod'
+import { useState } from 'react'
 import { useForm, type Resolver } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { z } from 'zod'
 
+import { Button } from '@/components/ui/button'
 import {
   Form,
   FormControl,
@@ -16,6 +18,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
+import { api } from '@/lib/api'
 
 import {
   SettingsDescription,
@@ -32,6 +35,14 @@ const searchEngine = z.enum(['disabled', 'searxng', 'duckduckgo', 'wikipedia'])
 const schema = z.object({
   engine: searchEngine,
   searxngUrl: z.string().optional(),
+  searxngEngines: z
+    .string()
+    .max(256, 'Use at most 256 characters.')
+    .regex(
+      /^[a-z0-9 ,._-]*$/,
+      'Use lowercase engine names separated by commas.'
+    )
+    .optional(),
   onlineSearchPrice: z.coerce.number().min(0).max(1000).optional(),
   onlineSearchMax: z.coerce.number().int().min(1).max(10).optional(),
   playgroundEnabled: z.boolean().optional(),
@@ -42,6 +53,12 @@ const schema = z.object({
 })
 
 type Values = z.infer<typeof schema>
+type SearchTestResult = {
+  query: string
+  count: number
+  latency_ms: number
+  results: Array<{ title: string; url: string; content: string }>
+}
 
 export function OnlineSearchSettingsSection({
   defaultValues,
@@ -49,6 +66,7 @@ export function OnlineSearchSettingsSection({
   defaultValues: {
     engine?: string
     searxngUrl?: string
+    searxngEngines?: string
     onlineSearchPrice?: number
     onlineSearchMax?: number
     playgroundEnabled?: boolean
@@ -60,6 +78,10 @@ export function OnlineSearchSettingsSection({
 }) {
   const { t } = useTranslation()
   const updateOptions = useUpdateOptionsBulk()
+  const [testingSearch, setTestingSearch] = useState(false)
+  const [searchTestResult, setSearchTestResult] =
+    useState<SearchTestResult | null>(null)
+  const [searchTestError, setSearchTestError] = useState('')
 
   const form = useForm<Values>({
     resolver: zodResolver(schema) as unknown as Resolver<Values>,
@@ -68,6 +90,7 @@ export function OnlineSearchSettingsSection({
         .catch('disabled')
         .parse(defaultValues.engine || 'searxng'),
       searxngUrl: defaultValues.searxngUrl ?? '',
+      searxngEngines: defaultValues.searxngEngines ?? '',
       onlineSearchPrice: defaultValues.onlineSearchPrice ?? 0,
       onlineSearchMax: defaultValues.onlineSearchMax ?? 5,
       playgroundEnabled: defaultValues.playgroundEnabled ?? false,
@@ -86,6 +109,9 @@ export function OnlineSearchSettingsSection({
       await updateOptions.mutateAsync({
         'online_search_setting.engine': values.engine,
         'online_search_setting.searxng_url': String(values.searxngUrl ?? ''),
+        'online_search_setting.searxng_engines': String(
+          values.searxngEngines ?? ''
+        ),
         'online_search_setting.price_per_search': String(
           values.onlineSearchPrice ?? 0
         ),
@@ -113,6 +139,30 @@ export function OnlineSearchSettingsSection({
       toast.success(t('Web search settings saved successfully'))
     } catch {
       toast.error(t('Failed to save settings'))
+    }
+  }
+
+  const testSearchEngine = async () => {
+    const values = form.getValues()
+    setTestingSearch(true)
+    setSearchTestError('')
+    setSearchTestResult(null)
+    try {
+      const response = await api.post('/api/option/test-search-engine', {
+        engine: values.engine,
+        searxng_url: values.searxngUrl ?? '',
+        searxng_engines: values.searxngEngines ?? '',
+        max_results: Math.min(3, values.onlineSearchMax ?? 3),
+      })
+      if (!response.data?.success) {
+        setSearchTestError(response.data?.message || t('Search test failed'))
+        return
+      }
+      setSearchTestResult(response.data.data as SearchTestResult)
+    } catch {
+      setSearchTestError(t('Search test failed'))
+    } finally {
+      setTestingSearch(false)
     }
   }
 
@@ -154,29 +204,70 @@ export function OnlineSearchSettingsSection({
                 </FormItem>
               )}
             />
-            {engine === 'searxng' && (
-              <FormField
-                control={form.control}
-                name='searxngUrl'
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t('SearXNG URL')}</FormLabel>
-                    <FormControl>
-                      <Input
-                        placeholder='https://searxng.example.com'
-                        {...field}
-                        value={field.value ?? ''}
-                      />
-                    </FormControl>
-                    <FormDescription>
-                      {t(
-                        'Self-hosted SearXNG instance used by the search tools. Leave empty to disable web search everywhere.'
-                      )}
-                    </FormDescription>
-                    <FormMessage />
-                  </FormItem>
+            <div className='flex flex-col justify-end gap-2'>
+              <Button
+                type='button'
+                variant='outline'
+                onClick={() => void testSearchEngine()}
+                disabled={testingSearch || engine === 'disabled'}
+              >
+                {testingSearch
+                  ? t('Testing search...')
+                  : t('Test search engine')}
+              </Button>
+              <p className='text-muted-foreground text-xs'>
+                {t(
+                  'Runs a real query against the selected engine without saving settings.'
                 )}
-              />
+              </p>
+            </div>
+            {engine === 'searxng' && (
+              <>
+                <FormField
+                  control={form.control}
+                  name='searxngUrl'
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{t('SearXNG URL')}</FormLabel>
+                      <FormControl>
+                        <Input
+                          placeholder='https://searxng.example.com'
+                          {...field}
+                          value={field.value ?? ''}
+                        />
+                      </FormControl>
+                      <FormDescription>
+                        {t(
+                          'Self-hosted SearXNG instance used by the search tools. Leave empty to disable web search everywhere.'
+                        )}
+                      </FormDescription>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={form.control}
+                  name='searxngEngines'
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{t('SearXNG engines')}</FormLabel>
+                      <FormControl>
+                        <Input
+                          placeholder='bing,yahoo'
+                          {...field}
+                          value={field.value ?? ''}
+                        />
+                      </FormControl>
+                      <FormDescription>
+                        {t(
+                          'Comma-separated SearXNG engine names sent with every query (for example bing,yahoo). Leave empty to use all engines enabled on the instance. Avoid engines that are often rate limited or CAPTCHA-gated.'
+                        )}
+                      </FormDescription>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              </>
             )}
 
             <FormField
@@ -284,6 +375,45 @@ export function OnlineSearchSettingsSection({
               </p>
             )}
           </div>
+
+          {(searchTestResult || searchTestError) && (
+            <div
+              role={searchTestError ? 'alert' : 'status'}
+              className='space-y-2 rounded-md border p-3 text-sm'
+            >
+              {searchTestError && (
+                <p className='text-destructive'>{searchTestError}</p>
+              )}
+              {!searchTestError && searchTestResult && (
+                <>
+                  <p>
+                    {t('Received {{count}} results in {{latency}} ms.', {
+                      count: searchTestResult.count,
+                      latency: searchTestResult.latency_ms,
+                    })}
+                  </p>
+                  {searchTestResult.results.map((result) => (
+                    <a
+                      key={result.url}
+                      href={result.url}
+                      target='_blank'
+                      rel='noreferrer noopener'
+                      className='text-primary block truncate underline'
+                    >
+                      {result.title || result.url}
+                    </a>
+                  ))}
+                  {searchTestResult.count === 0 && (
+                    <p className='text-muted-foreground'>
+                      {t(
+                        'The search request succeeded but returned no results.'
+                      )}
+                    </p>
+                  )}
+                </>
+              )}
+            </div>
+          )}
 
           <div className='flex min-w-0 flex-col gap-1.5'>
             <SettingsSwitchRow>

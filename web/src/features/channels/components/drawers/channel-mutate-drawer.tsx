@@ -67,13 +67,19 @@ import {
 import { JsonCodeEditor } from '@/components/json-code-editor'
 import { JsonEditor } from '@/components/json-editor'
 import { MultiSelect } from '@/components/multi-select'
-
-import { PriceMultiplierEditor } from '../price-multiplier-editor'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Combobox } from '@/components/ui/combobox'
+import { ComboboxInput } from '@/components/ui/combobox-input'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import {
   Form,
   FormControl,
@@ -135,6 +141,7 @@ import {
   fetchModels,
   getAllModels,
   getChannel,
+  getChannelClientProfiles,
   getChannelKey,
   getGroups,
   getPrefillGroups,
@@ -192,6 +199,7 @@ import {
 import { ParamOverrideEditorDialog } from '../dialogs/param-override-editor-dialog'
 import { StatusCodeRiskDialog } from '../dialogs/status-code-risk-dialog'
 import { ModelMappingEditor } from '../model-mapping-editor'
+import { PriceMultiplierEditor } from '../price-multiplier-editor'
 import {
   ChannelAdvancedSection,
   ChannelApiAccessSection,
@@ -310,6 +318,12 @@ const SENSITIVE_FORM_FIELDS = [
   'upstream_model_update_check_enabled',
   'upstream_model_update_auto_sync_enabled',
   'upstream_model_update_ignored_models',
+  'capabilities_endpoint_mode',
+  'capabilities_stream_only',
+  'capabilities_agent_only',
+  'capabilities_max_context_tokens',
+  'client_profile',
+  'client_headers',
 ] satisfies (keyof ChannelFormValues)[]
 
 function readAdvancedSettingsPreference(): boolean {
@@ -357,7 +371,9 @@ function hasAdvancedSettingsValues(values: ChannelFormValues): boolean {
     values.claude_beta_query ||
     values.upstream_model_update_check_enabled ||
     values.upstream_model_update_auto_sync_enabled ||
-    values.upstream_model_update_ignored_models?.trim()
+    values.upstream_model_update_ignored_models?.trim() ||
+    (values.client_profile && values.client_profile !== 'custom') ||
+    hasConfiguredOverrideValue(values.client_headers)
   )
 }
 
@@ -635,7 +651,8 @@ export function ChannelMutateDrawer({
     useState(false)
 
   const [oauthDialogOpen, setOauthDialogOpen] = useState(false)
-  const [oauthProvider, setOauthProvider] = useState<ChannelOAuthProvider | null>(null)
+  const [oauthProvider, setOauthProvider] =
+    useState<ChannelOAuthProvider | null>(null)
   const [oauthSessionId, setOauthSessionId] = useState<string>('')
   const [oauthAuthUrl, setOauthAuthUrl] = useState<string>('')
   const [oauthCallbackUrl, setOauthCallbackUrl] = useState<string>('')
@@ -660,7 +677,11 @@ export function ChannelMutateDrawer({
         toast.error(res.message || t('Failed to start OAuth flow'))
       }
     } catch (error: any) {
-      toast.error(error.response?.data?.message || error.message || t('Failed to start OAuth flow'))
+      toast.error(
+        error.response?.data?.message ||
+          error.message ||
+          t('Failed to start OAuth flow')
+      )
     }
   }
 
@@ -668,29 +689,51 @@ export function ChannelMutateDrawer({
     if (!oauthProvider || !oauthSessionId || !oauthCallbackUrl) return
     setIsOauthExchanging(true)
     try {
-      const res = await exchangeChannelOAuth(oauthProvider, oauthSessionId, oauthCallbackUrl)
+      const res = await exchangeChannelOAuth(
+        oauthProvider,
+        oauthSessionId,
+        oauthCallbackUrl
+      )
       if (res.success && res.data) {
         form.setValue('key', res.data.key, { shouldValidate: true })
         if (oauthProvider === 'antigravity') {
           const currentModels = form.getValues('models')
-          if (!currentModels || (typeof currentModels === 'string' && currentModels.trim() === '')) {
-            form.setValue('models', 'gemini-3.8-flash,claude-opus-5.5,claude-sonnet-5.5')
+          if (
+            !currentModels ||
+            (typeof currentModels === 'string' && currentModels.trim() === '')
+          ) {
+            form.setValue(
+              'models',
+              'gemini-3.8-flash,claude-opus-5.5,claude-sonnet-5.5'
+            )
           }
           if (!form.getValues('base_url')) {
             form.setValue('base_url', 'https://cloudcode-pa.googleapis.com')
           }
         } else if (oauthProvider === 'codex') {
           const currentModels = form.getValues('models')
-          if (!currentModels || (typeof currentModels === 'string' && currentModels.trim() === '')) {
-            form.setValue('models', 'gpt-5.4,gpt-5.4-mini,gpt-5.2-codex,codex-mini,o3-mini,gpt-4o')
+          if (
+            !currentModels ||
+            (typeof currentModels === 'string' && currentModels.trim() === '')
+          ) {
+            form.setValue(
+              'models',
+              'gpt-5.4,gpt-5.4-mini,gpt-5.2-codex,codex-mini,o3-mini,gpt-4o'
+            )
           }
           if (!form.getValues('base_url')) {
             form.setValue('base_url', 'https://chatgpt.com')
           }
         } else if (oauthProvider === 'claudesub') {
           const currentModels = form.getValues('models')
-          if (!currentModels || (typeof currentModels === 'string' && currentModels.trim() === '')) {
-            form.setValue('models', 'claude-3-7-sonnet-20250219,claude-3-5-sonnet-20241022,claude-3-5-haiku-20241022,claude-3-opus-20240229')
+          if (
+            !currentModels ||
+            (typeof currentModels === 'string' && currentModels.trim() === '')
+          ) {
+            form.setValue(
+              'models',
+              'claude-3-7-sonnet-20250219,claude-3-5-sonnet-20241022,claude-3-5-haiku-20241022,claude-3-opus-20240229'
+            )
           }
         }
         setOauthDialogOpen(false)
@@ -699,7 +742,11 @@ export function ChannelMutateDrawer({
         toast.error(res.message || t('Failed to exchange OAuth credentials'))
       }
     } catch (error: any) {
-      toast.error(error.response?.data?.message || error.message || t('Failed to exchange OAuth credentials'))
+      toast.error(
+        error.response?.data?.message ||
+          error.message ||
+          t('Failed to exchange OAuth credentials')
+      )
     } finally {
       setIsOauthExchanging(false)
     }
@@ -755,6 +802,13 @@ export function ChannelMutateDrawer({
   const { data: allModelsData } = useQuery({
     queryKey: ['channel_models'],
     queryFn: getAllModels,
+  })
+
+  // Fetch built-in upstream client identity presets
+  const { data: clientProfilesData } = useQuery({
+    queryKey: ['channel_client_profiles'],
+    queryFn: getChannelClientProfiles,
+    staleTime: 5 * 60 * 1000,
   })
 
   // Fetch prefill model groups
@@ -835,6 +889,27 @@ export function ChannelMutateDrawer({
   const currentProxy = form.watch('proxy')
   const currentHttpProtocol = form.watch('http_protocol')
   const currentHttp2ConnectionShards = form.watch('http2_connection_shards')
+  const currentCapabilitiesEndpointMode = form.watch(
+    'capabilities_endpoint_mode'
+  )
+  const currentCapabilitiesStreamOnly = form.watch('capabilities_stream_only')
+  const currentCapabilitiesAgentOnly = form.watch('capabilities_agent_only')
+  const currentCapabilitiesMaxContext = form.watch(
+    'capabilities_max_context_tokens'
+  )
+  const currentClientProfile = form.watch('client_profile')
+  const currentClientHeaders = form.watch('client_headers')
+  const clientProfileOptions = useMemo(
+    () =>
+      (clientProfilesData?.data ?? []).map((profile) => ({
+        value: profile.id,
+        label:
+          profile.id === 'custom'
+            ? t('Custom headers only')
+            : `${t(profile.category)} — ${profile.name}`,
+      })),
+    [clientProfilesData, t]
+  )
   const currentSystemPrompt = form.watch('system_prompt')
   const currentSystemPromptOverride = form.watch('system_prompt_override')
   const currentAllowServiceTier = form.watch('allow_service_tier')
@@ -1033,7 +1108,8 @@ export function ChannelMutateDrawer({
     formErrors.status ||
     formErrors.openai_organization
   )
-  const isKeylessChannel = currentType === 65 || currentType === 68 || currentType === 69
+  const isKeylessChannel =
+    currentType === 65 || currentType === 68 || currentType === 69
   const keylessChannelInfoText = (() => {
     if (currentType === 69) {
       return t('OHVCloud (Anon) channel does not require an API key.')
@@ -1041,7 +1117,9 @@ export function ChannelMutateDrawer({
     if (currentType === 68) {
       return t('Kilo Code (Anon) channel does not require an API key.')
     }
-    return t('OpenCode (Anon) channel does not require an API key as it uses a local (http://localhost:4096) or remote server connection.')
+    return t(
+      'OpenCode (Anon) channel does not require an API key as it uses a local (http://localhost:4096) or remote server connection.'
+    )
   })()
   const credentialsHaveErrors =
     !isKeylessChannel &&
@@ -1118,7 +1196,16 @@ export function ChannelMutateDrawer({
     currentSystemPrompt?.trim() ||
     currentSystemPromptOverride ||
     (currentHttpProtocol && currentHttpProtocol !== 'auto') ||
-    (currentHttp2ConnectionShards != null && currentHttp2ConnectionShards > 1)
+    (currentHttp2ConnectionShards != null &&
+      currentHttp2ConnectionShards > 1) ||
+    (currentCapabilitiesEndpointMode &&
+      currentCapabilitiesEndpointMode !== 'both') ||
+    currentCapabilitiesStreamOnly === true ||
+    currentCapabilitiesAgentOnly === true ||
+    (currentCapabilitiesMaxContext != null &&
+      currentCapabilitiesMaxContext > 0) ||
+    (currentClientProfile && currentClientProfile !== 'custom') ||
+    hasConfiguredOverrideValue(currentClientHeaders)
   )
   let fieldPassthroughConfigured = false
   if (OPENAI_FIELD_PASSTHROUGH_TYPES.has(currentType)) {
@@ -1548,7 +1635,13 @@ export function ChannelMutateDrawer({
     }
 
     // Advanced Custom, OpenCode, Kilo Code (Anon) and OHVCloud (Anon) can fetch models without an API key.
-    if (!isEditing && type !== CHANNEL_TYPE_ADVANCED_CUSTOM && type !== 65 && type !== 68 && type !== 69) {
+    if (
+      !isEditing &&
+      type !== CHANNEL_TYPE_ADVANCED_CUSTOM &&
+      type !== 65 &&
+      type !== 68 &&
+      type !== 69
+    ) {
       const key = form.getValues('key')
       if (!key?.trim()) {
         toast.error(t('Please enter API key first'))
@@ -2229,392 +2322,210 @@ export function ChannelMutateDrawer({
                         id={CHANNEL_EDITOR_SECTION_IDS.credentials}
                         className='scroll-mt-4'
                       >
-                      <ChannelApiAccessSection>
-                        {CHANNEL_TYPE_WARNINGS[currentType] && (
-                          <Alert>
-                            <AlertDescription>
-                              {t(CHANNEL_TYPE_WARNINGS[currentType])}
-                            </AlertDescription>
-                          </Alert>
-                        )}
+                        <ChannelApiAccessSection>
+                          {CHANNEL_TYPE_WARNINGS[currentType] && (
+                            <Alert>
+                              <AlertDescription>
+                                {t(CHANNEL_TYPE_WARNINGS[currentType])}
+                              </AlertDescription>
+                            </Alert>
+                          )}
 
-                        {sensitiveLocked && (
-                          <Alert className='border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-50'>
-                            <AlertDescription>
-                              {t('No permission to perform this action')}
-                            </AlertDescription>
-                          </Alert>
-                        )}
+                          {sensitiveLocked && (
+                            <Alert className='border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-50'>
+                              <AlertDescription>
+                                {t('No permission to perform this action')}
+                              </AlertDescription>
+                            </Alert>
+                          )}
 
-                        <div className='border-border/60 bg-muted/10 rounded-lg border p-4'>
-                          <fieldset
-                            disabled={sensitiveLocked}
-                            className='space-y-4 disabled:opacity-60'
-                          >
-                            {/* Azure (type 3) */}
-                            {currentType === 3 && (
-                              <>
+                          <div className='border-border/60 bg-muted/10 rounded-lg border p-4'>
+                            <fieldset
+                              disabled={sensitiveLocked}
+                              className='space-y-4 disabled:opacity-60'
+                            >
+                              {/* Azure (type 3) */}
+                              {currentType === 3 && (
+                                <>
+                                  <FormField
+                                    control={form.control}
+                                    name='base_url'
+                                    render={({ field }) => (
+                                      <FormItem>
+                                        <FormLabel>
+                                          {t('AZURE_OPENAI_ENDPOINT *')}
+                                        </FormLabel>
+                                        <FormControl>
+                                          <Input
+                                            placeholder={t(
+                                              'e.g., https://docs-test-001.openai.azure.com'
+                                            )}
+                                            {...field}
+                                          />
+                                        </FormControl>
+                                        <FormDescription>
+                                          {t('Your Azure OpenAI endpoint URL')}
+                                        </FormDescription>
+                                        <FormMessage />
+                                      </FormItem>
+                                    )}
+                                  />
+                                  <FormField
+                                    control={form.control}
+                                    name='other'
+                                    render={({ field }) => (
+                                      <FormItem>
+                                        <FormLabel>
+                                          {t('Default API Version *')}
+                                        </FormLabel>
+                                        <FormControl>
+                                          <Input
+                                            placeholder={t(
+                                              'e.g., 2025-04-01-preview'
+                                            )}
+                                            {...field}
+                                          />
+                                        </FormControl>
+                                        <FormDescription>
+                                          {t(
+                                            'Default API version for this channel'
+                                          )}
+                                        </FormDescription>
+                                        <FormMessage />
+                                      </FormItem>
+                                    )}
+                                  />
+                                  <FormField
+                                    control={form.control}
+                                    name='azure_responses_version'
+                                    render={({ field }) => (
+                                      <FormItem>
+                                        <FormLabel>
+                                          {t('Responses API Version')}
+                                        </FormLabel>
+                                        <FormControl>
+                                          <Input
+                                            placeholder={t('e.g., preview')}
+                                            {...field}
+                                          />
+                                        </FormControl>
+                                        <FormDescription>
+                                          {t(
+                                            'Default Responses API version, if empty, will use the API version above'
+                                          )}
+                                        </FormDescription>
+                                        <FormMessage />
+                                      </FormItem>
+                                    )}
+                                  />
+                                </>
+                              )}
+
+                              {/* Custom (type 8) */}
+                              {currentType === 8 && (
                                 <FormField
                                   control={form.control}
                                   name='base_url'
                                   render={({ field }) => (
                                     <FormItem>
                                       <FormLabel>
-                                        {t('AZURE_OPENAI_ENDPOINT *')}
+                                        {t('Full Base URL (supports')} {'{'}
+                                        {t('model')}
+                                        {'}'} {t('variable) *')}
                                       </FormLabel>
                                       <FormControl>
                                         <Input
                                           placeholder={t(
-                                            'e.g., https://docs-test-001.openai.azure.com'
+                                            'e.g., https://api.openai.com/v1/chat/completions'
                                           )}
                                           {...field}
                                         />
                                       </FormControl>
                                       <FormDescription>
-                                        {t('Your Azure OpenAI endpoint URL')}
+                                        {t('Enter the complete URL, supports')}{' '}
+                                        {'{'}
+                                        {t('model')}
+                                        {'}'} {t('variable')}
                                       </FormDescription>
                                       <FormMessage />
                                     </FormItem>
                                   )}
                                 />
+                              )}
+
+                              {/* Xunfei/Spark (type 18) */}
+                              {currentType === 18 && (
                                 <FormField
                                   control={form.control}
                                   name='other'
                                   render={({ field }) => (
                                     <FormItem>
                                       <FormLabel>
-                                        {t('Default API Version *')}
+                                        {t('Model Version *')}
                                       </FormLabel>
                                       <FormControl>
                                         <Input
-                                          placeholder={t(
-                                            'e.g., 2025-04-01-preview'
-                                          )}
+                                          placeholder={t('e.g., v2.1')}
                                           {...field}
                                         />
                                       </FormControl>
                                       <FormDescription>
                                         {t(
-                                          'Default API version for this channel'
+                                          'Spark model version, e.g., v2.1 (version number in API URL)'
                                         )}
                                       </FormDescription>
                                       <FormMessage />
                                     </FormItem>
                                   )}
                                 />
+                              )}
+
+                              {/* OpenRouter (type 20) */}
+                              {currentType === 20 && (
                                 <FormField
                                   control={form.control}
-                                  name='azure_responses_version'
+                                  name='is_enterprise_account'
                                   render={({ field }) => (
-                                    <FormItem>
-                                      <FormLabel>
-                                        {t('Responses API Version')}
-                                      </FormLabel>
+                                    <FormItem className='flex items-center justify-between'>
+                                      <div className='space-y-0.5'>
+                                        <FormLabel>
+                                          {t('Enterprise Account')}
+                                        </FormLabel>
+                                        <FormDescription>
+                                          {t(
+                                            'Enable if this is an OpenRouter enterprise account with special response format'
+                                          )}
+                                        </FormDescription>
+                                      </div>
                                       <FormControl>
-                                        <Input
-                                          placeholder={t('e.g., preview')}
-                                          {...field}
+                                        <Switch
+                                          checked={field.value}
+                                          onCheckedChange={field.onChange}
                                         />
                                       </FormControl>
-                                      <FormDescription>
-                                        {t(
-                                          'Default Responses API version, if empty, will use the API version above'
-                                        )}
-                                      </FormDescription>
-                                      <FormMessage />
                                     </FormItem>
                                   )}
                                 />
-                              </>
-                            )}
+                              )}
 
-                            {/* Custom (type 8) */}
-                            {currentType === 8 && (
-                              <FormField
-                                control={form.control}
-                                name='base_url'
-                                render={({ field }) => (
-                                  <FormItem>
-                                    <FormLabel>
-                                      {t('Full Base URL (supports')} {'{'}
-                                      {t('model')}
-                                      {'}'} {t('variable) *')}
-                                    </FormLabel>
-                                    <FormControl>
-                                      <Input
-                                        placeholder={t(
-                                          'e.g., https://api.openai.com/v1/chat/completions'
-                                        )}
-                                        {...field}
-                                      />
-                                    </FormControl>
-                                    <FormDescription>
-                                      {t('Enter the complete URL, supports')}{' '}
-                                      {'{'}
-                                      {t('model')}
-                                      {'}'} {t('variable')}
-                                    </FormDescription>
-                                    <FormMessage />
-                                  </FormItem>
-                                )}
-                              />
-                            )}
-
-                            {/* Xunfei/Spark (type 18) */}
-                            {currentType === 18 && (
-                              <FormField
-                                control={form.control}
-                                name='other'
-                                render={({ field }) => (
-                                  <FormItem>
-                                    <FormLabel>
-                                      {t('Model Version *')}
-                                    </FormLabel>
-                                    <FormControl>
-                                      <Input
-                                        placeholder={t('e.g., v2.1')}
-                                        {...field}
-                                      />
-                                    </FormControl>
-                                    <FormDescription>
-                                      {t(
-                                        'Spark model version, e.g., v2.1 (version number in API URL)'
-                                      )}
-                                    </FormDescription>
-                                    <FormMessage />
-                                  </FormItem>
-                                )}
-                              />
-                            )}
-
-                            {/* OpenRouter (type 20) */}
-                            {currentType === 20 && (
-                              <FormField
-                                control={form.control}
-                                name='is_enterprise_account'
-                                render={({ field }) => (
-                                  <FormItem className='flex items-center justify-between'>
-                                    <div className='space-y-0.5'>
-                                      <FormLabel>
-                                        {t('Enterprise Account')}
-                                      </FormLabel>
-                                      <FormDescription>
-                                        {t(
-                                          'Enable if this is an OpenRouter enterprise account with special response format'
-                                        )}
-                                      </FormDescription>
-                                    </div>
-                                    <FormControl>
-                                      <Switch
-                                        checked={field.value}
-                                        onCheckedChange={field.onChange}
-                                      />
-                                    </FormControl>
-                                  </FormItem>
-                                )}
-                              />
-                            )}
-
-                            {/* AWS (type 33) */}
-                            {currentType === 33 && (
-                              <FormField
-                                control={form.control}
-                                name='aws_key_type'
-                                render={({ field }) => (
-                                  <FormItem>
-                                    <FormLabel>{t('AWS Key Format')}</FormLabel>
-                                    <Select
-                                      items={[
-                                        {
-                                          value: 'ak_sk',
-                                          label: t(
-                                            'AccessKey / SecretAccessKey'
-                                          ),
-                                        },
-                                        {
-                                          value: 'api_key',
-                                          label: t('API Key'),
-                                        },
-                                      ]}
-                                      onValueChange={field.onChange}
-                                      value={field.value}
-                                    >
-                                      <FormControl>
-                                        <SelectTrigger>
-                                          <SelectValue
-                                            placeholder={t('Select key format')}
-                                          />
-                                        </SelectTrigger>
-                                      </FormControl>
-                                      <SelectContent
-                                        alignItemWithTrigger={false}
-                                      >
-                                        <SelectGroup>
-                                          <SelectItem value='ak_sk'>
-                                            {t('AccessKey / SecretAccessKey')}
-                                          </SelectItem>
-                                          <SelectItem value='api_key'>
-                                            {t('API Key')}
-                                          </SelectItem>
-                                        </SelectGroup>
-                                      </SelectContent>
-                                    </Select>
-                                    <FormDescription>
-                                      {field.value === 'api_key'
-                                        ? t('API Key mode: use APIKey|Region')
-                                        : t(
-                                            'AK/SK mode: use AccessKey|SecretAccessKey|Region'
-                                          )}
-                                    </FormDescription>
-                                    <FormMessage />
-                                  </FormItem>
-                                )}
-                              />
-                            )}
-
-                            {/* AI Proxy Library (type 21) */}
-                            {currentType === 21 && (
-                              <FormField
-                                control={form.control}
-                                name='other'
-                                render={({ field }) => (
-                                  <FormItem>
-                                    <FormLabel>
-                                      {t('Knowledge Base ID *')}
-                                    </FormLabel>
-                                    <FormControl>
-                                      <Input
-                                        placeholder={t('e.g., 123456')}
-                                        {...field}
-                                      />
-                                    </FormControl>
-                                    <FormDescription>
-                                      {t('Enter the knowledge base ID')}
-                                    </FormDescription>
-                                    <FormMessage />
-                                  </FormItem>
-                                )}
-                              />
-                            )}
-
-                            {/* FastGPT (type 22) */}
-                            {currentType === 22 && (
-                              <FormField
-                                control={form.control}
-                                name='base_url'
-                                render={({ field }) => (
-                                  <FormItem>
-                                    <FormLabel>
-                                      {t('Private Deployment URL')}
-                                    </FormLabel>
-                                    <FormControl>
-                                      <Input
-                                        placeholder={t(
-                                          'e.g., https://fastgpt.run/api/openapi'
-                                        )}
-                                        {...field}
-                                      />
-                                    </FormControl>
-                                    <FormDescription>
-                                      {t(
-                                        'For private deployments, format: https://fastgpt.run/api/openapi'
-                                      )}
-                                    </FormDescription>
-                                    <FormMessage />
-                                  </FormItem>
-                                )}
-                              />
-                            )}
-
-                            {/* SunoAPI (type 36) */}
-                            {currentType === 36 && (
-                              <FormField
-                                control={form.control}
-                                name='base_url'
-                                render={({ field }) => (
-                                  <FormItem>
-                                    <FormLabel>
-                                      {t(
-                                        'API Base URL (Important: Not Chat API) *'
-                                      )}
-                                    </FormLabel>
-                                    <FormControl>
-                                      <Input
-                                        placeholder={t(
-                                          'e.g., https://api.example.com (path before /suno)'
-                                        )}
-                                        {...field}
-                                      />
-                                    </FormControl>
-                                    <FormDescription>
-                                      {t(
-                                        'Enter the path before /suno, usually just the domain'
-                                      )}
-                                    </FormDescription>
-                                    <FormMessage />
-                                  </FormItem>
-                                )}
-                              />
-                            )}
-
-                            {/* Cloudflare Workers AI (type 39) */}
-                            {currentType === 39 && (
-                              <FormField
-                                control={form.control}
-                                name='other'
-                                render={({ field }) => (
-                                  <FormItem>
-                                    <FormLabel>{t('Account ID *')}</FormLabel>
-                                    <FormControl>
-                                      <Input
-                                        placeholder={t(
-                                          'e.g., d6b5da8hk1awo8nap34ube6gh'
-                                        )}
-                                        {...field}
-                                      />
-                                    </FormControl>
-                                    <FormDescription>
-                                      {t('Your Cloudflare Account ID')}
-                                    </FormDescription>
-                                    <FormMessage />
-                                  </FormItem>
-                                )}
-                              />
-                            )}
-
-                            {/* SiliconFlow (type 40) */}
-                            {currentType === 40 && (
-                              <Alert>
-                                <AlertDescription>
-                                  {t('Referral link:')}{' '}
-                                  <a
-                                    href='https://cloud.siliconflow.cn/i/hij0YNTZ'
-                                    target='_blank'
-                                    rel='noopener noreferrer'
-                                    className='text-primary underline'
-                                  >
-                                    {t(
-                                      'https://cloud.siliconflow.cn/i/hij0YNTZ'
-                                    )}
-                                  </a>
-                                </AlertDescription>
-                              </Alert>
-                            )}
-
-                            {/* Vertex AI (type 41) */}
-                            {currentType === 41 && (
-                              <>
+                              {/* AWS (type 33) */}
+                              {currentType === 33 && (
                                 <FormField
                                   control={form.control}
-                                  name='vertex_key_type'
+                                  name='aws_key_type'
                                   render={({ field }) => (
                                     <FormItem>
                                       <FormLabel>
-                                        {t('Vertex AI Key Format')}
+                                        {t('AWS Key Format')}
                                       </FormLabel>
                                       <Select
                                         items={[
-                                          { value: 'json', label: t('JSON') },
+                                          {
+                                            value: 'ak_sk',
+                                            label: t(
+                                              'AccessKey / SecretAccessKey'
+                                            ),
+                                          },
                                           {
                                             value: 'api_key',
                                             label: t('API Key'),
@@ -2625,15 +2536,19 @@ export function ChannelMutateDrawer({
                                       >
                                         <FormControl>
                                           <SelectTrigger>
-                                            <SelectValue />
+                                            <SelectValue
+                                              placeholder={t(
+                                                'Select key format'
+                                              )}
+                                            />
                                           </SelectTrigger>
                                         </FormControl>
                                         <SelectContent
                                           alignItemWithTrigger={false}
                                         >
                                           <SelectGroup>
-                                            <SelectItem value='json'>
-                                              {t('JSON')}
+                                            <SelectItem value='ak_sk'>
+                                              {t('AccessKey / SecretAccessKey')}
                                             </SelectItem>
                                             <SelectItem value='api_key'>
                                               {t('API Key')}
@@ -2642,989 +2557,96 @@ export function ChannelMutateDrawer({
                                         </SelectContent>
                                       </Select>
                                       <FormDescription>
-                                        {field.value === 'json'
-                                          ? t(
-                                              'JSON format supports service account JSON files'
-                                            )
+                                        {field.value === 'api_key'
+                                          ? t('API Key mode: use APIKey|Region')
                                           : t(
-                                              'API Key mode (does not support batch creation)'
+                                              'AK/SK mode: use AccessKey|SecretAccessKey|Region'
                                             )}
                                       </FormDescription>
                                       <FormMessage />
                                     </FormItem>
                                   )}
                                 />
-                                {vertexKeyType === 'json' && (
-                                  <FormItem>
-                                    <FormLabel>
-                                      {t('Service account JSON file(s)')}
-                                    </FormLabel>
-                                    <FormControl>
-                                      <Input
-                                        type='file'
-                                        accept='.json,application/json'
-                                        multiple={isBatchMode}
-                                        onChange={async (e) => {
-                                          const fileList = e.target.files
-                                          const files = fileList
-                                            ? [...fileList]
-                                            : []
-                                          // allow re-selecting the same file
-                                          e.target.value = ''
+                              )}
 
-                                          if (files.length === 0) {
-                                            toast.info(
-                                              t('Please upload key file(s)')
-                                            )
-                                            return
-                                          }
-
-                                          const keys: unknown[] = []
-                                          for (const file of files) {
-                                            try {
-                                              const txt = await file.text()
-                                              keys.push(JSON.parse(txt))
-                                            } catch {
-                                              toast.error(
-                                                t(
-                                                  'Failed to parse JSON file: {{name}}',
-                                                  {
-                                                    name: file.name,
-                                                  }
-                                                )
-                                              )
-                                              return
-                                            }
-                                          }
-
-                                          if (keys.length === 0) {
-                                            toast.info(
-                                              t('Please upload key file(s)')
-                                            )
-                                            return
-                                          }
-
-                                          const keyValue = isBatchMode
-                                            ? JSON.stringify(keys)
-                                            : JSON.stringify(keys[0])
-
-                                          form.setValue('key', keyValue, {
-                                            shouldDirty: true,
-                                            shouldValidate: true,
-                                          })
-
-                                          toast.success(
-                                            t(
-                                              'Parsed {{count}} service account file(s)',
-                                              {
-                                                count: keys.length,
-                                              }
-                                            )
-                                          )
-                                        }}
-                                      />
-                                    </FormControl>
-                                    <FormDescription>
-                                      {isBatchMode
-                                        ? t(
-                                            'Upload multiple JSON files in batch modes'
-                                          )
-                                        : t(
-                                            'Upload a single service account JSON file'
-                                          )}
-                                    </FormDescription>
-                                    <FormMessage />
-                                  </FormItem>
-                                )}
+                              {/* AI Proxy Library (type 21) */}
+                              {currentType === 21 && (
                                 <FormField
                                   control={form.control}
                                   name='other'
                                   render={({ field }) => (
                                     <FormItem>
                                       <FormLabel>
-                                        {t('Deployment Region *')}
+                                        {t('Knowledge Base ID *')}
                                       </FormLabel>
                                       <FormControl>
-                                        <Textarea
+                                        <Input
+                                          placeholder={t('e.g., 123456')}
+                                          {...field}
+                                        />
+                                      </FormControl>
+                                      <FormDescription>
+                                        {t('Enter the knowledge base ID')}
+                                      </FormDescription>
+                                      <FormMessage />
+                                    </FormItem>
+                                  )}
+                                />
+                              )}
+
+                              {/* FastGPT (type 22) */}
+                              {currentType === 22 && (
+                                <FormField
+                                  control={form.control}
+                                  name='base_url'
+                                  render={({ field }) => (
+                                    <FormItem>
+                                      <FormLabel>
+                                        {t('Private Deployment URL')}
+                                      </FormLabel>
+                                      <FormControl>
+                                        <Input
                                           placeholder={t(
-                                            'e.g., us-central1 or JSON format for model-specific regions'
+                                            'e.g., https://fastgpt.run/api/openapi'
                                           )}
-                                          rows={3}
                                           {...field}
                                         />
                                       </FormControl>
                                       <FormDescription>
                                         {t(
-                                          'Enter deployment region or JSON mapping:'
-                                        )}{' '}
-                                        {'{'}
-                                        {t(
-                                          '"default": "us-central1", "claude-3-5-sonnet-20240620": "europe-west1"'
+                                          'For private deployments, format: https://fastgpt.run/api/openapi'
                                         )}
-                                        {'}'}
                                       </FormDescription>
-                                      <FormMessage />
-                                    </FormItem>
-                                  )}
-                                />
-                              </>
-                            )}
-
-                            {/* VolcEngine (type 45) */}
-                            {currentType === 45 && !doubaoApiEditUnlocked && (
-                              <FormField
-                                control={form.control}
-                                name='base_url'
-                                render={({ field }) => (
-                                  <FormItem>
-                                    <FormLabel
-                                      className='cursor-pointer select-none'
-                                      onClick={handleApiConfigSecretClick}
-                                    >
-                                      {t('API Base URL *')}
-                                    </FormLabel>
-                                    <Select
-                                      items={[
-                                        {
-                                          value:
-                                            'https://ark.cn-beijing.volces.com',
-                                          label: t(
-                                            'https://ark.cn-beijing.volces.com'
-                                          ),
-                                        },
-                                        {
-                                          value:
-                                            'https://ark.ap-southeast.bytepluses.com',
-                                          label: t(
-                                            'https://ark.ap-southeast.bytepluses.com'
-                                          ),
-                                        },
-                                      ]}
-                                      onValueChange={field.onChange}
-                                      value={
-                                        field.value === 'doubao-coding-plan'
-                                          ? 'https://ark.cn-beijing.volces.com'
-                                          : field.value ||
-                                            'https://ark.cn-beijing.volces.com'
-                                      }
-                                    >
-                                      <FormControl>
-                                        <SelectTrigger>
-                                          <SelectValue />
-                                        </SelectTrigger>
-                                      </FormControl>
-                                      <SelectContent
-                                        alignItemWithTrigger={false}
-                                      >
-                                        <SelectGroup>
-                                          <SelectItem value='https://ark.cn-beijing.volces.com'>
-                                            {t(
-                                              'https://ark.cn-beijing.volces.com'
-                                            )}
-                                          </SelectItem>
-                                          <SelectItem value='https://ark.ap-southeast.bytepluses.com'>
-                                            {t(
-                                              'https://ark.ap-southeast.bytepluses.com'
-                                            )}
-                                          </SelectItem>
-                                        </SelectGroup>
-                                      </SelectContent>
-                                    </Select>
-                                    <FormDescription>
-                                      {t('Select the API endpoint region')}
-                                    </FormDescription>
-                                    <FormMessage />
-                                  </FormItem>
-                                )}
-                              />
-                            )}
-
-                            {/* VolcEngine (type 45) - Custom API URL (unlocked) */}
-                            {currentType === 45 && doubaoApiEditUnlocked && (
-                              <FormField
-                                control={form.control}
-                                name='base_url'
-                                render={({ field }) => (
-                                  <FormItem>
-                                    <FormLabel>{t('API Base URL *')}</FormLabel>
-                                    <FormControl>
-                                      <Input
-                                        placeholder={t(
-                                          'e.g., https://ark.cn-beijing.volces.com'
-                                        )}
-                                        {...field}
-                                      />
-                                    </FormControl>
-                                    <FormDescription>
-                                      {t('Enter custom API endpoint URL')}
-                                    </FormDescription>
-                                    <FormMessage />
-                                  </FormItem>
-                                )}
-                              />
-                            )}
-
-                            {/* Coze (type 49) */}
-                            {currentType === 49 && (
-                              <FormField
-                                control={form.control}
-                                name='other'
-                                render={({ field }) => (
-                                  <FormItem>
-                                    <FormLabel>{t('Agent ID *')}</FormLabel>
-                                    <FormControl>
-                                      <Input
-                                        placeholder={t('e.g., 7342866812345')}
-                                        {...field}
-                                      />
-                                    </FormControl>
-                                    <FormDescription>
-                                      {t('Enter the Coze agent ID')}
-                                    </FormDescription>
-                                    <FormMessage />
-                                  </FormItem>
-                                )}
-                              />
-                            )}
-
-                            {/* General base_url for other types */}
-                            {![3, 8, 22, 36, 45].includes(currentType) && (
-                              <FormField
-                                control={form.control}
-                                name='base_url'
-                                render={({ field }) => (
-                                  <FormItem>
-                                    <FormLabel>{t('Base URL')}</FormLabel>
-                                    <FormControl>
-                                      <Input
-                                        placeholder={t(
-                                          FIELD_PLACEHOLDERS.BASE_URL
-                                        )}
-                                        {...field}
-                                      />
-                                    </FormControl>
-                                    <FormDescription>
-                                      {t(
-                                        'Custom API base URL. For official channels, New API has built-in addresses. Only fill this for third-party proxy sites or special endpoints. Do not add /v1 or trailing slash.'
-                                      )}
-                                    </FormDescription>
-                                    <FormMessage />
-                                  </FormItem>
-                                )}
-                              />
-                            )}
-
-                            {currentType === CHANNEL_TYPE_ADVANCED_CUSTOM && (
-                              <FormField
-                                control={form.control}
-                                name='advanced_custom'
-                                render={({ field }) => (
-                                  <FormItem className='space-y-3 border-y py-4'>
-                                    <div className='flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between'>
-                                      <div className='space-y-2'>
-                                        <FormLabel>
-                                          {t('Advanced Custom Routes')}
-                                        </FormLabel>
-                                        <div className='flex flex-wrap gap-2'>
-                                          <Badge variant='secondary'>
-                                            {t('Routes')}:{' '}
-                                            {advancedCustomStats.routeCount}
-                                          </Badge>
-                                          {advancedCustomRouteTypeLabels.map(
-                                            (label) => (
-                                              <Badge
-                                                key={label}
-                                                variant='outline'
-                                                className='max-w-[12rem]'
-                                                title={label}
-                                              >
-                                                <span className='truncate'>
-                                                  {label}
-                                                </span>
-                                              </Badge>
-                                            )
-                                          )}
-                                          {hiddenAdvancedCustomRouteTypeCount >
-                                            0 && (
-                                            <Badge
-                                              variant='outline'
-                                              title={
-                                                advancedCustomRouteTypeTitle
-                                              }
-                                            >
-                                              +
-                                              {
-                                                hiddenAdvancedCustomRouteTypeCount
-                                              }
-                                            </Badge>
-                                          )}
-                                          {!advancedCustomStats.valid && (
-                                            <Badge variant='destructive'>
-                                              {t('Incomplete')}
-                                            </Badge>
-                                          )}
-                                        </div>
-                                      </div>
-                                      <Button
-                                        type='button'
-                                        variant='outline'
-                                        size='sm'
-                                        onClick={() =>
-                                          setAdvancedCustomEditorOpen(true)
-                                        }
-                                      >
-                                        <Route className='mr-2 h-4 w-4' />
-                                        {t('Configure routes')}
-                                      </Button>
-                                    </div>
-                                    <FormControl>
-                                      <input type='hidden' {...field} />
-                                    </FormControl>
-                                    <FormMessage />
-                                  </FormItem>
-                                )}
-                              />
-                            )}
-
-                            <ChannelAuthSection>
-                              {!isEditing && (
-                                <FormField
-                                  control={form.control}
-                                  name='multi_key_mode'
-                                  render={({ field }) => (
-                                    <FormItem className='flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between'>
-                                      <FormLabel className='text-muted-foreground text-xs font-medium'>
-                                        {t('Add Mode')}
-                                      </FormLabel>
-                                      <Select
-                                        items={addModeOptions.map((option) => ({
-                                          value: option.value,
-                                          label: t(option.label),
-                                        }))}
-                                        onValueChange={field.onChange}
-                                        value={field.value}
-                                      >
-                                        <FormControl>
-                                          <SelectTrigger
-                                            size='sm'
-                                            className='w-full sm:w-56'
-                                          >
-                                            <SelectValue />
-                                          </SelectTrigger>
-                                        </FormControl>
-                                        <SelectContent
-                                          alignItemWithTrigger={false}
-                                        >
-                                          <SelectGroup>
-                                            {addModeOptions.map((option) => (
-                                              <SelectItem
-                                                key={option.value}
-                                                value={option.value}
-                                              >
-                                                {t(option.label)}
-                                              </SelectItem>
-                                            ))}
-                                          </SelectGroup>
-                                        </SelectContent>
-                                      </Select>
                                       <FormMessage />
                                     </FormItem>
                                   )}
                                 />
                               )}
 
-                              {currentType === 63 ? (
-                                <div className='border-border/60 flex flex-col gap-3 rounded-lg border bg-muted/20 p-4'>
-                                  <div>
-                                    <div className='font-semibold text-sm'>{t('DeepSeek Web Credentials')}</div>
-                                    <div className='text-muted-foreground text-xs'>
-                                      {t('Converts your DeepSeek Web account into an API channel via reverse engineering.')}
-                                    </div>
-                                  </div>
-
-                                  <div className='space-y-2'>
-                                    <label className='text-xs font-medium block'>{t('User Token (chat.deepseek.com)')}</label>
-                                    <Input
-                                      placeholder='eyJhbGciOi... or {"value":"..."}'
-                                      value={deepseekUserToken}
-                                      onChange={(e) => {
-                                        const nextToken = e.target.value
-                                        setDeepseekUserToken(nextToken)
-                                        form.setValue('key', nextToken.trim(), { shouldValidate: true })
-                                        const currModels = form.getValues('models')
-                                        if (!currModels || currModels.length === 0) {
-                                          form.setValue('models', 'deepseek-chat,deepseek-reasoner')
-                                        }
-                                      }}
-                                      className='text-xs font-mono'
-                                    />
-                                    <div className='text-[11px] text-muted-foreground'>
-                                      💡 {t('Sign in to chat.deepseek.com in your browser. Press F12 -> Application -> Local Storage, copy the "userToken" value and paste it here. This completely bypasses CAPTCHA / 202 verification.')}
-                                    </div>
-                                  </div>
-                                </div>
-                              ) : isKeylessChannel ? (
-                                <div className='rounded-lg border border-border/60 bg-muted/20 p-3.5 text-xs text-muted-foreground flex items-center gap-2'>
-                                  <Info className='size-4 text-primary shrink-0' />
-                                  <span>{keylessChannelInfoText}</span>
-                                </div>
-                              ) : (
+                              {/* SunoAPI (type 36) */}
+                              {currentType === 36 && (
                                 <FormField
                                   control={form.control}
-                                  name='key'
-                                render={({ field }) => {
-                                  let keyPlaceholder = t(
-                                    getKeyPromptForType(currentType)
-                                  )
-                                  if (isEditing) {
-                                    keyPlaceholder = t(
-                                      'Leave empty to keep existing key'
-                                    )
-                                  } else if (
-                                    currentType === 33 &&
-                                    awsKeyType === 'api_key' &&
-                                    isBatchMode
-                                  ) {
-                                    keyPlaceholder = t(
-                                      'Enter API Key, one per line, format: APIKey|Region'
-                                    )
-                                  } else if (
-                                    currentType === 33 &&
-                                    awsKeyType === 'api_key'
-                                  ) {
-                                    keyPlaceholder = t(
-                                      'Enter API Key, format: APIKey|Region'
-                                    )
-                                  } else if (
-                                    currentType === 33 &&
-                                    isBatchMode
-                                  ) {
-                                    keyPlaceholder = t(
-                                      'Enter key, one per line, format: AccessKey|SecretAccessKey|Region'
-                                    )
-                                  } else if (currentType === 67) {
-                                    keyPlaceholder = t(
-                                      'Paste Claude Code OAuth access_token (sk-ant-oat01-...) or JSON credential {"access_token":"...","refresh_token":"..."}'
-                                    )
-                                  } else if (currentType === 33) {
-                                    keyPlaceholder = t(
-                                      'Enter key, format: AccessKey|SecretAccessKey|Region'
-                                    )
-                                  } else if (isBatchMode) {
-                                    keyPlaceholder = t(
-                                      'Enter one key per line for batch creation'
-                                    )
-                                  }
-
-                                  let keyDescription: ReactNode =
-                                    currentType === 67
-                                      ? t(
-                                          'Claude Subscription requires a Claude Code OAuth token (sk-ant-oat01-...) or full OAuth JSON credential. Standard Anthropic API keys (sk-ant-api...) are not supported on this channel.'
-                                        )
-                                      : t(FIELD_DESCRIPTIONS.KEY)
-                                  if (isEditing) {
-                                    let keyModeDescription = t(
-                                      'Append mode: New keys will be added to the end of the existing key list'
-                                    )
-                                    if (keyMode === 'replace') {
-                                      keyModeDescription = t(
-                                        'Replace mode: Will completely replace all existing keys'
-                                      )
-                                    }
-                                    keyDescription = (
-                                      <>
-                                        {t(
-                                          'Enter new key to update, or leave empty to keep current key'
-                                        )}
-                                        {isMultiKeyChannel && (
-                                          <span className='text-warning mt-1 block'>
-                                            {keyModeDescription}
-                                          </span>
-                                        )}
-                                      </>
-                                    )
-                                  } else if (isBatchMode) {
-                                    keyDescription = t(
-                                      'Enter one API key per line for batch creation'
-                                    )
-                                  }
-                                  return (
+                                  name='base_url'
+                                  render={({ field }) => (
                                     <FormItem>
                                       <FormLabel>
-                                        {currentType === 67
-                                          ? t('Claude Code OAuth Token / Session Key *')
-                                          : t('API Key *')}
+                                        {t(
+                                          'API Base URL (Important: Not Chat API) *'
+                                        )}
                                       </FormLabel>
                                       <FormControl>
-                                        <Textarea
-                                          placeholder={keyPlaceholder}
-                                          rows={isBatchMode ? 8 : 4}
+                                        <Input
+                                          placeholder={t(
+                                            'e.g., https://api.example.com (path before /suno)'
+                                          )}
                                           {...field}
                                         />
                                       </FormControl>
                                       <FormDescription>
-                                        <div className='flex flex-col gap-2'>
-                                          <span>{keyDescription}</span>
-                                          {isBatchMode && (
-                                            <Button
-                                              type='button'
-                                              variant='outline'
-                                              size='sm'
-                                              onClick={handleDeduplicateKeys}
-                                              className='w-fit'
-                                            >
-                                              <Trash2 className='mr-2 h-4 w-4' />
-                                              {t('Remove Duplicates')}
-                                            </Button>
-                                          )}
-                                        </div>
-                                      </FormDescription>
-                                      {isEditing && canRevealChannelKey && (
-                                        <div className='border-border/60 mt-4 flex flex-col gap-3 border-y border-dashed py-4'>
-                                          <div className='flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between'>
-                                            <div>
-                                              <p className='text-sm font-medium'>
-                                                {t('Current key')}
-                                              </p>
-                                              <p className='text-muted-foreground text-xs'>
-                                                {t(
-                                                  'Verification required to reveal the saved key.'
-                                                )}
-                                              </p>
-                                            </div>
-                                            <div className='flex items-center gap-2'>
-                                              <Button
-                                                type='button'
-                                                variant='outline'
-                                                size='sm'
-                                                onClick={handleRevealKey}
-                                                disabled={
-                                                  isChannelKeyLoading ||
-                                                  verificationState.loading
-                                                }
-                                              >
-                                                {isChannelKeyLoading ||
-                                                verificationState.loading ? (
-                                                  <Loader2 className='mr-2 h-4 w-4 animate-spin' />
-                                                ) : (
-                                                  <Eye className='mr-2 h-4 w-4' />
-                                                )}
-                                                {t('Reveal key')}
-                                              </Button>
-                                              <Button
-                                                type='button'
-                                                variant='ghost'
-                                                size='sm'
-                                                onClick={async () => {
-                                                  if (channelKey) {
-                                                    await copyToClipboard(
-                                                      channelKey
-                                                    )
-                                                  }
-                                                }}
-                                                disabled={!channelKey}
-                                              >
-                                                <Copy className='mr-2 h-4 w-4' />
-                                                {t('Copy')}
-                                              </Button>
-                                            </div>
-                                          </div>
-                                          <Textarea
-                                            readOnly
-                                            value={channelKey ?? ''}
-                                            placeholder={t(
-                                              'Hidden - verify to reveal'
-                                            )}
-                                            className='max-h-48 min-h-16 w-full overflow-y-auto font-mono text-xs'
-                                          />
-                                        </div>
-                                      )}
-                                      <FormMessage />
-                                    </FormItem>
-                                  )
-                                }}
-                              />
-                              )}
-
-                              {currentType === 57 && (
-                                <div className='border-border/60 flex flex-col gap-3 rounded-lg border bg-muted/20 p-4'>
-                                  <div className='flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between'>
-                                    <div>
-                                      <div className='font-semibold text-sm'>{t('ChatGPT (Codex) OAuth Integration')}</div>
-                                      <div className='text-muted-foreground text-xs'>
-                                        {t('Sign in with OpenAI and paste the redirected localhost link to obtain credentials.')}
-                                      </div>
-                                    </div>
-                                    <div className='flex flex-wrap items-center gap-2'>
-                                      <Button
-                                        type='button'
-                                        variant='default'
-                                        size='sm'
-                                        onClick={() => handleStartOAuth('codex')}
-                                      >
-                                        <Wand2 className='mr-2 h-4 w-4' />
-                                        {t('1. Start OAuth Login')}
-                                      </Button>
-                                      {isEditing && channelId && (
-                                        <Button
-                                          type='button'
-                                          variant='outline'
-                                          size='sm'
-                                          onClick={handleRefreshCodexCredential}
-                                          disabled={
-                                            sensitiveLocked ||
-                                            isCodexCredentialRefreshing
-                                          }
-                                        >
-                                          {isCodexCredentialRefreshing ? (
-                                            <Loader2 className='mr-2 h-4 w-4 animate-spin' />
-                                          ) : (
-                                            <RefreshCw className='mr-2 h-4 w-4' />
-                                          )}
-                                          {isCodexCredentialRefreshing
-                                            ? t('Refreshing...')
-                                            : t('Refresh credential')}
-                                        </Button>
-                                      )}
-                                    </div>
-                                  </div>
-                                  {oauthAuthUrl && oauthProvider === 'codex' && (
-                                    <div className='flex flex-col gap-2 pt-2 border-t'>
-                                      <div className='text-xs font-medium text-primary'>
-                                        <a href={oauthAuthUrl} target='_blank' rel='noopener noreferrer' className='hover:underline'>
-                                          {t('If the window did not open, click here to log in (New Tab)')}
-                                        </a>
-                                      </div>
-                                      <div className='flex items-center gap-2'>
-                                        <Input
-                                          placeholder='http://localhost:1455/auth/callback?code=...'
-                                          value={oauthCallbackUrl}
-                                          onChange={(e) => setOauthCallbackUrl(e.target.value)}
-                                          className='text-xs'
-                                        />
-                                        <Button
-                                          type='button'
-                                          size='sm'
-                                          onClick={handleExchangeOAuth}
-                                          disabled={isOauthExchanging || !oauthCallbackUrl}
-                                        >
-                                          {isOauthExchanging && <Loader2 className='mr-1.5 h-3.5 w-3.5 animate-spin' />}
-                                          {t('Verify and Get')}
-                                        </Button>
-                                      </div>
-                                    </div>
-                                  )}
-                                  <Alert className='border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-50'>
-                                    <AlertDescription>
-                                      {t(
-                                        "Disclaimer: Personal use only. Do not distribute or share any credentials. This channel has prerequisites and requires prior setup; use it only if you understand the flow and risks, and comply with OpenAI's terms and policies. Credentials and configuration are for Codex CLI integration only, and are not intended for any other client, platform, or channel."
-                                      )}
-                                    </AlertDescription>
-                                  </Alert>
-                                </div>
-                              )}
-
-                              {currentType === 61 && (
-                                <div className='border-border/60 flex flex-col gap-3 rounded-lg border bg-muted/20 p-4'>
-                                  <div className='flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between'>
-                                    <div>
-                                      <div className='font-semibold text-sm'>{t('Google Antigravity OAuth & Plan Integration')}</div>
-                                      <div className='text-muted-foreground text-xs'>
-                                        {t('Sign in with Google or use existing Key JSON credentials. The plan is auto-detected and can be customized.')}
-                                      </div>
-                                    </div>
-                                    <div className='flex flex-wrap items-center gap-2'>
-                                      <Button
-                                        type='button'
-                                        variant='default'
-                                        size='sm'
-                                        onClick={() => handleStartOAuth('antigravity')}
-                                      >
-                                        <Wand2 className='mr-2 h-4 w-4' />
-                                        {t('1. Start OAuth Login')}
-                                      </Button>
-                                    </div>
-                                  </div>
-                                  {oauthAuthUrl && oauthProvider === 'antigravity' && (
-                                    <div className='flex flex-col gap-2 pt-2 border-t'>
-                                      <div className='text-xs font-medium text-primary'>
-                                        <a href={oauthAuthUrl} target='_blank' rel='noopener noreferrer' className='hover:underline'>
-                                          {t('If the window did not open, click here to log in (New Tab)')}
-                                        </a>
-                                      </div>
-                                      <div className='flex items-center gap-2'>
-                                        <Input
-                                          placeholder='http://localhost:8085/callback?code=...'
-                                          value={oauthCallbackUrl}
-                                          onChange={(e) => setOauthCallbackUrl(e.target.value)}
-                                          className='text-xs'
-                                        />
-                                        <Button
-                                          type='button'
-                                          size='sm'
-                                          onClick={handleExchangeOAuth}
-                                          disabled={isOauthExchanging || !oauthCallbackUrl}
-                                        >
-                                          {isOauthExchanging && <Loader2 className='mr-1.5 h-3.5 w-3.5 animate-spin' />}
-                                          {t('Verify and Get')}
-                                        </Button>
-                                      </div>
-                                    </div>
-                                  )}
-
-                                  {/* Plan Selection for Antigravity */}
-                                  <div className='pt-2 border-t flex flex-col sm:flex-row sm:items-center justify-between gap-2'>
-                                    <div className='text-xs'>
-                                      <span className='font-medium text-foreground'>{t('Google AI Subscription Plan:')}</span>
-                                      <span className='text-muted-foreground ml-1.5'>
-                                        {t('(Auto-detected from token, can be customized here)')}
-                                      </span>
-                                    </div>
-                                    <div className='flex items-center gap-2'>
-                                      {(() => {
-                                        const rawKey = form.watch('key') || ''
-                                        let currentPlan = 'pro'
-                                        try {
-                                          if (rawKey.trim().startsWith('{')) {
-                                            const parsed = JSON.parse(rawKey)
-                                            if (parsed.plan) currentPlan = parsed.plan
-                                          }
-                                        } catch {}
-
-                                        const setPlan = (planVal: string) => {
-                                          try {
-                                            let parsed: any = {}
-                                            if (rawKey.trim().startsWith('{')) {
-                                              parsed = JSON.parse(rawKey)
-                                            } else if (rawKey.trim()) {
-                                              parsed = { access_token: rawKey.trim() }
-                                            }
-                                            parsed.plan = planVal
-                                            form.setValue('key', JSON.stringify(parsed, null, 2), { shouldValidate: true })
-                                          } catch {}
-                                        }
-
-                                        return (
-                                          <div className='flex items-center gap-1 bg-background/80 p-1 rounded-md border text-xs'>
-                                            <Button
-                                              type='button'
-                                              variant={currentPlan === 'pro' ? 'default' : 'ghost'}
-                                              size='sm'
-                                              className='h-7 px-2.5 text-xs'
-                                              onClick={() => setPlan('pro')}
-                                            >
-                                              AI Pro
-                                            </Button>
-                                            <Button
-                                              type='button'
-                                              variant={currentPlan === 'plus' ? 'default' : 'ghost'}
-                                              size='sm'
-                                              className='h-7 px-2.5 text-xs'
-                                              onClick={() => setPlan('plus')}
-                                            >
-                                              AI Plus
-                                            </Button>
-                                            <Button
-                                              type='button'
-                                              variant={currentPlan === 'ultra' ? 'default' : 'ghost'}
-                                              size='sm'
-                                              className='h-7 px-2.5 text-xs'
-                                              onClick={() => setPlan('ultra')}
-                                            >
-                                              AI Ultra
-                                            </Button>
-                                            <Button
-                                              type='button'
-                                              variant={currentPlan === 'free' ? 'default' : 'ghost'}
-                                              size='sm'
-                                              className='h-7 px-2.5 text-xs'
-                                              onClick={() => setPlan('free')}
-                                            >
-                                              Free
-                                            </Button>
-                                          </div>
-                                        )
-                                      })()}
-                                    </div>
-                                  </div>
-
-                                  {/* Thinking Level Selection for Antigravity */}
-                                  <div className='pt-2 border-t flex flex-col sm:flex-row sm:items-center justify-between gap-2'>
-                                    <div className='text-xs'>
-                                      <span className='font-medium text-foreground'>{t('Thinking Level:')}</span>
-                                      <span className='text-muted-foreground ml-1.5'>
-                                        {t('(None: untouched/disabled, Low, Medium, High)')}
-                                      </span>
-                                    </div>
-                                    <div className='flex items-center gap-2'>
-                                      {(() => {
-                                        const rawKey = form.watch('key') || ''
-                                        let currentThinking = 'low'
-                                        try {
-                                          if (rawKey.trim().startsWith('{')) {
-                                            const parsed = JSON.parse(rawKey)
-                                            if (parsed.thinking_level) currentThinking = parsed.thinking_level
-                                          }
-                                        } catch {}
-
-                                        const setThinking = (lvl: string) => {
-                                          try {
-                                            if (rawKey.trim().startsWith('{')) {
-                                              const parsed = JSON.parse(rawKey)
-                                              parsed.thinking_level = lvl
-                                              form.setValue('key', JSON.stringify(parsed), { shouldValidate: true })
-                                            }
-                                          } catch {}
-                                        }
-
-                                        return (
-                                          <div className='flex items-center gap-1 bg-background/80 p-1 rounded-md border text-xs'>
-                                            <Button
-                                              type='button'
-                                              variant={currentThinking === 'none' ? 'secondary' : 'ghost'}
-                                              size='sm'
-                                              className='h-7 px-2 text-xs'
-                                              onClick={() => setThinking('none')}
-                                            >
-                                              None
-                                            </Button>
-                                            <Button
-                                              type='button'
-                                              variant={currentThinking === 'low' ? 'secondary' : 'ghost'}
-                                              size='sm'
-                                              className='h-7 px-2 text-xs'
-                                              onClick={() => setThinking('low')}
-                                            >
-                                              Low
-                                            </Button>
-                                            <Button
-                                              type='button'
-                                              variant={currentThinking === 'medium' ? 'secondary' : 'ghost'}
-                                              size='sm'
-                                              className='h-7 px-2 text-xs'
-                                              onClick={() => setThinking('medium')}
-                                            >
-                                              Medium
-                                            </Button>
-                                            <Button
-                                              type='button'
-                                              variant={currentThinking === 'high' ? 'secondary' : 'ghost'}
-                                              size='sm'
-                                              className='h-7 px-2 text-xs'
-                                              onClick={() => setThinking('high')}
-                                            >
-                                              High
-                                            </Button>
-                                          </div>
-                                        )
-                                      })()}
-                                    </div>
-                                  </div>
-                                </div>
-                              )}
-
-                              {currentType === 67 && (
-                                <div className='border-border/60 flex flex-col gap-3 rounded-lg border bg-muted/20 p-4'>
-                                  <div className='flex flex-col sm:flex-row sm:items-center justify-between gap-3'>
-                                    <div>
-                                      <div className='font-semibold text-sm'>{t('Claude Code OAuth Integration')}</div>
-                                      <div className='text-muted-foreground text-xs'>
-                                        {t('Sign in with your Anthropic Claude account via one-click OAuth to obtain a session key.')}
-                                      </div>
-                                    </div>
-                                    <div className='flex flex-wrap items-center gap-2'>
-                                      <Button
-                                        type='button'
-                                        variant='default'
-                                        size='sm'
-                                        onClick={() => handleStartOAuth('claudesub')}
-                                      >
-                                        <Wand2 className='mr-2 h-4 w-4' />
-                                        {t('Start OAuth Login')}
-                                      </Button>
-                                    </div>
-                                  </div>
-                                  {oauthAuthUrl && oauthProvider === 'claudesub' && (
-                                    <div className='flex flex-col gap-2 pt-2 border-t'>
-                                      <div className='text-xs font-medium text-primary'>
-                                        <a href={oauthAuthUrl} target='_blank' rel='noopener noreferrer' className='hover:underline'>
-                                          {t('If the window did not open, click here to log in (New Tab)')}
-                                        </a>
-                                      </div>
-                                      <div className='flex items-center gap-2'>
-                                        <Input
-                                          placeholder='https://console.anthropic.com/oauth/code/callback?code=...'
-                                          value={oauthCallbackUrl}
-                                          onChange={(e) => setOauthCallbackUrl(e.target.value)}
-                                          className='text-xs'
-                                        />
-                                        <Button
-                                          type='button'
-                                          size='sm'
-                                          onClick={handleExchangeOAuth}
-                                          disabled={isOauthExchanging || !oauthCallbackUrl}
-                                        >
-                                          {isOauthExchanging && <Loader2 className='mr-1.5 h-3.5 w-3.5 animate-spin' />}
-                                          {t('Verify and Get')}
-                                        </Button>
-                                      </div>
-                                    </div>
-                                  )}
-                                </div>
-                              )}
-
-
-                              {isEditing && isMultiKeyChannel && (
-                                <FormField
-                                  control={form.control}
-                                  name='key_mode'
-                                  render={({ field }) => (
-                                    <FormItem>
-                                      <FormLabel>
-                                        {t('Key Update Mode')}
-                                      </FormLabel>
-                                      <Select
-                                        items={[
-                                          {
-                                            value: 'append',
-                                            label: t('Append to existing keys'),
-                                          },
-                                          {
-                                            value: 'replace',
-                                            label: t(
-                                              'Replace all existing keys'
-                                            ),
-                                          },
-                                        ]}
-                                        onValueChange={field.onChange}
-                                        value={field.value}
-                                      >
-                                        <FormControl>
-                                          <SelectTrigger>
-                                            <SelectValue />
-                                          </SelectTrigger>
-                                        </FormControl>
-                                        <SelectContent
-                                          alignItemWithTrigger={false}
-                                        >
-                                          <SelectGroup>
-                                            <SelectItem value='append'>
-                                              {t('Append to existing keys')}
-                                            </SelectItem>
-                                            <SelectItem value='replace'>
-                                              {t('Replace all existing keys')}
-                                            </SelectItem>
-                                          </SelectGroup>
-                                        </SelectContent>
-                                      </Select>
-                                      <FormDescription>
-                                        {field.value === 'replace'
-                                          ? t(
-                                              'Replace mode: Will completely replace all existing keys'
-                                            )
-                                          : t(
-                                              'Append mode: New keys will be added to the end of the existing key list'
-                                            )}
+                                        {t(
+                                          'Enter the path before /suno, usually just the domain'
+                                        )}
                                       </FormDescription>
                                       <FormMessage />
                                     </FormItem>
@@ -3632,25 +2654,67 @@ export function ChannelMutateDrawer({
                                 />
                               )}
 
-                              {!isEditing &&
-                                multiKeyMode === 'multi_to_single' && (
+                              {/* Cloudflare Workers AI (type 39) */}
+                              {currentType === 39 && (
+                                <FormField
+                                  control={form.control}
+                                  name='other'
+                                  render={({ field }) => (
+                                    <FormItem>
+                                      <FormLabel>{t('Account ID *')}</FormLabel>
+                                      <FormControl>
+                                        <Input
+                                          placeholder={t(
+                                            'e.g., d6b5da8hk1awo8nap34ube6gh'
+                                          )}
+                                          {...field}
+                                        />
+                                      </FormControl>
+                                      <FormDescription>
+                                        {t('Your Cloudflare Account ID')}
+                                      </FormDescription>
+                                      <FormMessage />
+                                    </FormItem>
+                                  )}
+                                />
+                              )}
+
+                              {/* SiliconFlow (type 40) */}
+                              {currentType === 40 && (
+                                <Alert>
+                                  <AlertDescription>
+                                    {t('Referral link:')}{' '}
+                                    <a
+                                      href='https://cloud.siliconflow.cn/i/hij0YNTZ'
+                                      target='_blank'
+                                      rel='noopener noreferrer'
+                                      className='text-primary underline'
+                                    >
+                                      {t(
+                                        'https://cloud.siliconflow.cn/i/hij0YNTZ'
+                                      )}
+                                    </a>
+                                  </AlertDescription>
+                                </Alert>
+                              )}
+
+                              {/* Vertex AI (type 41) */}
+                              {currentType === 41 && (
+                                <>
                                   <FormField
                                     control={form.control}
-                                    name='multi_key_type'
+                                    name='vertex_key_type'
                                     render={({ field }) => (
                                       <FormItem>
                                         <FormLabel>
-                                          {t('Multi-Key Strategy')}
+                                          {t('Vertex AI Key Format')}
                                         </FormLabel>
                                         <Select
                                           items={[
+                                            { value: 'json', label: t('JSON') },
                                             {
-                                              value: 'random',
-                                              label: t('Random'),
-                                            },
-                                            {
-                                              value: 'polling',
-                                              label: t('Polling'),
+                                              value: 'api_key',
+                                              label: t('API Key'),
                                             },
                                           ]}
                                           onValueChange={field.onChange}
@@ -3665,39 +2729,1257 @@ export function ChannelMutateDrawer({
                                             alignItemWithTrigger={false}
                                           >
                                             <SelectGroup>
-                                              <SelectItem value='random'>
-                                                {t('Random')}
+                                              <SelectItem value='json'>
+                                                {t('JSON')}
                                               </SelectItem>
-                                              <SelectItem value='polling'>
-                                                {t('Polling')}
+                                              <SelectItem value='api_key'>
+                                                {t('API Key')}
                                               </SelectItem>
                                             </SelectGroup>
                                           </SelectContent>
                                         </Select>
                                         <FormDescription>
-                                          {multiKeyType === 'polling' ? (
-                                            <span className='text-warning'>
-                                              {t(
-                                                'Polling mode requires Redis and memory cache, otherwise performance will be significantly degraded'
+                                          {field.value === 'json'
+                                            ? t(
+                                                'JSON format supports service account JSON files'
+                                              )
+                                            : t(
+                                                'API Key mode (does not support batch creation)'
                                               )}
-                                            </span>
-                                          ) : (
-                                            t(
-                                              'Randomly select a key from the pool for each request'
+                                        </FormDescription>
+                                        <FormMessage />
+                                      </FormItem>
+                                    )}
+                                  />
+                                  {vertexKeyType === 'json' && (
+                                    <FormItem>
+                                      <FormLabel>
+                                        {t('Service account JSON file(s)')}
+                                      </FormLabel>
+                                      <FormControl>
+                                        <Input
+                                          type='file'
+                                          accept='.json,application/json'
+                                          multiple={isBatchMode}
+                                          onChange={async (e) => {
+                                            const fileList = e.target.files
+                                            const files = fileList
+                                              ? [...fileList]
+                                              : []
+                                            // allow re-selecting the same file
+                                            e.target.value = ''
+
+                                            if (files.length === 0) {
+                                              toast.info(
+                                                t('Please upload key file(s)')
+                                              )
+                                              return
+                                            }
+
+                                            const keys: unknown[] = []
+                                            for (const file of files) {
+                                              try {
+                                                const txt = await file.text()
+                                                keys.push(JSON.parse(txt))
+                                              } catch {
+                                                toast.error(
+                                                  t(
+                                                    'Failed to parse JSON file: {{name}}',
+                                                    {
+                                                      name: file.name,
+                                                    }
+                                                  )
+                                                )
+                                                return
+                                              }
+                                            }
+
+                                            if (keys.length === 0) {
+                                              toast.info(
+                                                t('Please upload key file(s)')
+                                              )
+                                              return
+                                            }
+
+                                            const keyValue = isBatchMode
+                                              ? JSON.stringify(keys)
+                                              : JSON.stringify(keys[0])
+
+                                            form.setValue('key', keyValue, {
+                                              shouldDirty: true,
+                                              shouldValidate: true,
+                                            })
+
+                                            toast.success(
+                                              t(
+                                                'Parsed {{count}} service account file(s)',
+                                                {
+                                                  count: keys.length,
+                                                }
+                                              )
                                             )
+                                          }}
+                                        />
+                                      </FormControl>
+                                      <FormDescription>
+                                        {isBatchMode
+                                          ? t(
+                                              'Upload multiple JSON files in batch modes'
+                                            )
+                                          : t(
+                                              'Upload a single service account JSON file'
+                                            )}
+                                      </FormDescription>
+                                      <FormMessage />
+                                    </FormItem>
+                                  )}
+                                  <FormField
+                                    control={form.control}
+                                    name='other'
+                                    render={({ field }) => (
+                                      <FormItem>
+                                        <FormLabel>
+                                          {t('Deployment Region *')}
+                                        </FormLabel>
+                                        <FormControl>
+                                          <Textarea
+                                            placeholder={t(
+                                              'e.g., us-central1 or JSON format for model-specific regions'
+                                            )}
+                                            rows={3}
+                                            {...field}
+                                          />
+                                        </FormControl>
+                                        <FormDescription>
+                                          {t(
+                                            'Enter deployment region or JSON mapping:'
+                                          )}{' '}
+                                          {'{'}
+                                          {t(
+                                            '"default": "us-central1", "claude-3-5-sonnet-20240620": "europe-west1"'
                                           )}
+                                          {'}'}
+                                        </FormDescription>
+                                        <FormMessage />
+                                      </FormItem>
+                                    )}
+                                  />
+                                </>
+                              )}
+
+                              {/* VolcEngine (type 45) */}
+                              {currentType === 45 && !doubaoApiEditUnlocked && (
+                                <FormField
+                                  control={form.control}
+                                  name='base_url'
+                                  render={({ field }) => (
+                                    <FormItem>
+                                      <FormLabel
+                                        className='cursor-pointer select-none'
+                                        onClick={handleApiConfigSecretClick}
+                                      >
+                                        {t('API Base URL *')}
+                                      </FormLabel>
+                                      <Select
+                                        items={[
+                                          {
+                                            value:
+                                              'https://ark.cn-beijing.volces.com',
+                                            label: t(
+                                              'https://ark.cn-beijing.volces.com'
+                                            ),
+                                          },
+                                          {
+                                            value:
+                                              'https://ark.ap-southeast.bytepluses.com',
+                                            label: t(
+                                              'https://ark.ap-southeast.bytepluses.com'
+                                            ),
+                                          },
+                                        ]}
+                                        onValueChange={field.onChange}
+                                        value={
+                                          field.value === 'doubao-coding-plan'
+                                            ? 'https://ark.cn-beijing.volces.com'
+                                            : field.value ||
+                                              'https://ark.cn-beijing.volces.com'
+                                        }
+                                      >
+                                        <FormControl>
+                                          <SelectTrigger>
+                                            <SelectValue />
+                                          </SelectTrigger>
+                                        </FormControl>
+                                        <SelectContent
+                                          alignItemWithTrigger={false}
+                                        >
+                                          <SelectGroup>
+                                            <SelectItem value='https://ark.cn-beijing.volces.com'>
+                                              {t(
+                                                'https://ark.cn-beijing.volces.com'
+                                              )}
+                                            </SelectItem>
+                                            <SelectItem value='https://ark.ap-southeast.bytepluses.com'>
+                                              {t(
+                                                'https://ark.ap-southeast.bytepluses.com'
+                                              )}
+                                            </SelectItem>
+                                          </SelectGroup>
+                                        </SelectContent>
+                                      </Select>
+                                      <FormDescription>
+                                        {t('Select the API endpoint region')}
+                                      </FormDescription>
+                                      <FormMessage />
+                                    </FormItem>
+                                  )}
+                                />
+                              )}
+
+                              {/* VolcEngine (type 45) - Custom API URL (unlocked) */}
+                              {currentType === 45 && doubaoApiEditUnlocked && (
+                                <FormField
+                                  control={form.control}
+                                  name='base_url'
+                                  render={({ field }) => (
+                                    <FormItem>
+                                      <FormLabel>
+                                        {t('API Base URL *')}
+                                      </FormLabel>
+                                      <FormControl>
+                                        <Input
+                                          placeholder={t(
+                                            'e.g., https://ark.cn-beijing.volces.com'
+                                          )}
+                                          {...field}
+                                        />
+                                      </FormControl>
+                                      <FormDescription>
+                                        {t('Enter custom API endpoint URL')}
+                                      </FormDescription>
+                                      <FormMessage />
+                                    </FormItem>
+                                  )}
+                                />
+                              )}
+
+                              {/* Coze (type 49) */}
+                              {currentType === 49 && (
+                                <FormField
+                                  control={form.control}
+                                  name='other'
+                                  render={({ field }) => (
+                                    <FormItem>
+                                      <FormLabel>{t('Agent ID *')}</FormLabel>
+                                      <FormControl>
+                                        <Input
+                                          placeholder={t('e.g., 7342866812345')}
+                                          {...field}
+                                        />
+                                      </FormControl>
+                                      <FormDescription>
+                                        {t('Enter the Coze agent ID')}
+                                      </FormDescription>
+                                      <FormMessage />
+                                    </FormItem>
+                                  )}
+                                />
+                              )}
+
+                              {/* General base_url for other types */}
+                              {![3, 8, 22, 36, 45].includes(currentType) && (
+                                <FormField
+                                  control={form.control}
+                                  name='base_url'
+                                  render={({ field }) => (
+                                    <FormItem>
+                                      <FormLabel>{t('Base URL')}</FormLabel>
+                                      <FormControl>
+                                        <Input
+                                          placeholder={t(
+                                            FIELD_PLACEHOLDERS.BASE_URL
+                                          )}
+                                          {...field}
+                                        />
+                                      </FormControl>
+                                      <FormDescription>
+                                        {t(
+                                          'Custom API base URL. For official channels, New API has built-in addresses. Only fill this for third-party proxy sites or special endpoints. Do not add /v1 or trailing slash.'
+                                        )}
+                                      </FormDescription>
+                                      <FormMessage />
+                                    </FormItem>
+                                  )}
+                                />
+                              )}
+
+                              {currentType === CHANNEL_TYPE_ADVANCED_CUSTOM && (
+                                <FormField
+                                  control={form.control}
+                                  name='advanced_custom'
+                                  render={({ field }) => (
+                                    <FormItem className='space-y-3 border-y py-4'>
+                                      <div className='flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between'>
+                                        <div className='space-y-2'>
+                                          <FormLabel>
+                                            {t('Advanced Custom Routes')}
+                                          </FormLabel>
+                                          <div className='flex flex-wrap gap-2'>
+                                            <Badge variant='secondary'>
+                                              {t('Routes')}:{' '}
+                                              {advancedCustomStats.routeCount}
+                                            </Badge>
+                                            {advancedCustomRouteTypeLabels.map(
+                                              (label) => (
+                                                <Badge
+                                                  key={label}
+                                                  variant='outline'
+                                                  className='max-w-[12rem]'
+                                                  title={label}
+                                                >
+                                                  <span className='truncate'>
+                                                    {label}
+                                                  </span>
+                                                </Badge>
+                                              )
+                                            )}
+                                            {hiddenAdvancedCustomRouteTypeCount >
+                                              0 && (
+                                              <Badge
+                                                variant='outline'
+                                                title={
+                                                  advancedCustomRouteTypeTitle
+                                                }
+                                              >
+                                                +
+                                                {
+                                                  hiddenAdvancedCustomRouteTypeCount
+                                                }
+                                              </Badge>
+                                            )}
+                                            {!advancedCustomStats.valid && (
+                                              <Badge variant='destructive'>
+                                                {t('Incomplete')}
+                                              </Badge>
+                                            )}
+                                          </div>
+                                        </div>
+                                        <Button
+                                          type='button'
+                                          variant='outline'
+                                          size='sm'
+                                          onClick={() =>
+                                            setAdvancedCustomEditorOpen(true)
+                                          }
+                                        >
+                                          <Route className='mr-2 h-4 w-4' />
+                                          {t('Configure routes')}
+                                        </Button>
+                                      </div>
+                                      <FormControl>
+                                        <input type='hidden' {...field} />
+                                      </FormControl>
+                                      <FormMessage />
+                                    </FormItem>
+                                  )}
+                                />
+                              )}
+
+                              <ChannelAuthSection>
+                                {!isEditing && (
+                                  <FormField
+                                    control={form.control}
+                                    name='multi_key_mode'
+                                    render={({ field }) => (
+                                      <FormItem className='flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between'>
+                                        <FormLabel className='text-muted-foreground text-xs font-medium'>
+                                          {t('Add Mode')}
+                                        </FormLabel>
+                                        <Select
+                                          items={addModeOptions.map(
+                                            (option) => ({
+                                              value: option.value,
+                                              label: t(option.label),
+                                            })
+                                          )}
+                                          onValueChange={field.onChange}
+                                          value={field.value}
+                                        >
+                                          <FormControl>
+                                            <SelectTrigger
+                                              size='sm'
+                                              className='w-full sm:w-56'
+                                            >
+                                              <SelectValue />
+                                            </SelectTrigger>
+                                          </FormControl>
+                                          <SelectContent
+                                            alignItemWithTrigger={false}
+                                          >
+                                            <SelectGroup>
+                                              {addModeOptions.map((option) => (
+                                                <SelectItem
+                                                  key={option.value}
+                                                  value={option.value}
+                                                >
+                                                  {t(option.label)}
+                                                </SelectItem>
+                                              ))}
+                                            </SelectGroup>
+                                          </SelectContent>
+                                        </Select>
+                                        <FormMessage />
+                                      </FormItem>
+                                    )}
+                                  />
+                                )}
+
+                                {(() => {
+                                  if (currentType === 63) {
+                                    return (
+                                      <div className='border-border/60 bg-muted/20 flex flex-col gap-3 rounded-lg border p-4'>
+                                        <div>
+                                          <div className='text-sm font-semibold'>
+                                            {t('DeepSeek Web Credentials')}
+                                          </div>
+                                          <div className='text-muted-foreground text-xs'>
+                                            {t(
+                                              'Converts your DeepSeek Web account into an API channel via reverse engineering.'
+                                            )}
+                                          </div>
+                                        </div>
+
+                                        <div className='space-y-2'>
+                                          <label className='block text-xs font-medium'>
+                                            {t(
+                                              'User Token (chat.deepseek.com)'
+                                            )}
+                                          </label>
+                                          <Input
+                                            placeholder='eyJhbGciOi... or {"value":"..."}'
+                                            value={deepseekUserToken}
+                                            onChange={(e) => {
+                                              const nextToken = e.target.value
+                                              setDeepseekUserToken(nextToken)
+                                              form.setValue(
+                                                'key',
+                                                nextToken.trim(),
+                                                { shouldValidate: true }
+                                              )
+                                              const currModels =
+                                                form.getValues('models')
+                                              if (
+                                                !currModels ||
+                                                currModels.length === 0
+                                              ) {
+                                                form.setValue(
+                                                  'models',
+                                                  'deepseek-chat,deepseek-reasoner'
+                                                )
+                                              }
+                                            }}
+                                            className='font-mono text-xs'
+                                          />
+                                          <div className='text-muted-foreground text-[11px]'>
+                                            💡{' '}
+                                            {t(
+                                              'Sign in to chat.deepseek.com in your browser. Press F12 -> Application -> Local Storage, copy the "userToken" value and paste it here. This completely bypasses CAPTCHA / 202 verification.'
+                                            )}
+                                          </div>
+                                        </div>
+                                      </div>
+                                    )
+                                  }
+                                  if (isKeylessChannel) {
+                                    return (
+                                      <div className='border-border/60 bg-muted/20 text-muted-foreground flex items-center gap-2 rounded-lg border p-3.5 text-xs'>
+                                        <Info className='text-primary size-4 shrink-0' />
+                                        <span>{keylessChannelInfoText}</span>
+                                      </div>
+                                    )
+                                  }
+                                  return (
+                                    <FormField
+                                      control={form.control}
+                                      name='key'
+                                      render={({ field }) => {
+                                        let keyPlaceholder = t(
+                                          getKeyPromptForType(currentType)
+                                        )
+                                        if (isEditing) {
+                                          keyPlaceholder = t(
+                                            'Leave empty to keep existing key'
+                                          )
+                                        } else if (
+                                          currentType === 33 &&
+                                          awsKeyType === 'api_key' &&
+                                          isBatchMode
+                                        ) {
+                                          keyPlaceholder = t(
+                                            'Enter API Key, one per line, format: APIKey|Region'
+                                          )
+                                        } else if (
+                                          currentType === 33 &&
+                                          awsKeyType === 'api_key'
+                                        ) {
+                                          keyPlaceholder = t(
+                                            'Enter API Key, format: APIKey|Region'
+                                          )
+                                        } else if (
+                                          currentType === 33 &&
+                                          isBatchMode
+                                        ) {
+                                          keyPlaceholder = t(
+                                            'Enter key, one per line, format: AccessKey|SecretAccessKey|Region'
+                                          )
+                                        } else if (currentType === 67) {
+                                          keyPlaceholder = t(
+                                            'Paste Claude Code OAuth access_token (sk-ant-oat01-...) or JSON credential {"access_token":"...","refresh_token":"..."}'
+                                          )
+                                        } else if (currentType === 33) {
+                                          keyPlaceholder = t(
+                                            'Enter key, format: AccessKey|SecretAccessKey|Region'
+                                          )
+                                        } else if (isBatchMode) {
+                                          keyPlaceholder = t(
+                                            'Enter one key per line for batch creation'
+                                          )
+                                        }
+
+                                        let keyDescription: ReactNode =
+                                          currentType === 67
+                                            ? t(
+                                                'Claude Subscription requires a Claude Code OAuth token (sk-ant-oat01-...) or full OAuth JSON credential. Standard Anthropic API keys (sk-ant-api...) are not supported on this channel.'
+                                              )
+                                            : t(FIELD_DESCRIPTIONS.KEY)
+                                        if (isEditing) {
+                                          let keyModeDescription = t(
+                                            'Append mode: New keys will be added to the end of the existing key list'
+                                          )
+                                          if (keyMode === 'replace') {
+                                            keyModeDescription = t(
+                                              'Replace mode: Will completely replace all existing keys'
+                                            )
+                                          }
+                                          keyDescription = (
+                                            <>
+                                              {t(
+                                                'Enter new key to update, or leave empty to keep current key'
+                                              )}
+                                              {isMultiKeyChannel && (
+                                                <span className='text-warning mt-1 block'>
+                                                  {keyModeDescription}
+                                                </span>
+                                              )}
+                                            </>
+                                          )
+                                        } else if (isBatchMode) {
+                                          keyDescription = t(
+                                            'Enter one API key per line for batch creation'
+                                          )
+                                        }
+                                        return (
+                                          <FormItem>
+                                            <FormLabel>
+                                              {currentType === 67
+                                                ? t(
+                                                    'Claude Code OAuth Token / Session Key *'
+                                                  )
+                                                : t('API Key *')}
+                                            </FormLabel>
+                                            <FormControl>
+                                              <Textarea
+                                                placeholder={keyPlaceholder}
+                                                rows={isBatchMode ? 8 : 4}
+                                                {...field}
+                                              />
+                                            </FormControl>
+                                            <FormDescription>
+                                              <div className='flex flex-col gap-2'>
+                                                <span>{keyDescription}</span>
+                                                {isBatchMode && (
+                                                  <Button
+                                                    type='button'
+                                                    variant='outline'
+                                                    size='sm'
+                                                    onClick={
+                                                      handleDeduplicateKeys
+                                                    }
+                                                    className='w-fit'
+                                                  >
+                                                    <Trash2 className='mr-2 h-4 w-4' />
+                                                    {t('Remove Duplicates')}
+                                                  </Button>
+                                                )}
+                                              </div>
+                                            </FormDescription>
+                                            {isEditing &&
+                                              canRevealChannelKey && (
+                                                <div className='border-border/60 mt-4 flex flex-col gap-3 border-y border-dashed py-4'>
+                                                  <div className='flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between'>
+                                                    <div>
+                                                      <p className='text-sm font-medium'>
+                                                        {t('Current key')}
+                                                      </p>
+                                                      <p className='text-muted-foreground text-xs'>
+                                                        {t(
+                                                          'Verification required to reveal the saved key.'
+                                                        )}
+                                                      </p>
+                                                    </div>
+                                                    <div className='flex items-center gap-2'>
+                                                      <Button
+                                                        type='button'
+                                                        variant='outline'
+                                                        size='sm'
+                                                        onClick={
+                                                          handleRevealKey
+                                                        }
+                                                        disabled={
+                                                          isChannelKeyLoading ||
+                                                          verificationState.loading
+                                                        }
+                                                      >
+                                                        {isChannelKeyLoading ||
+                                                        verificationState.loading ? (
+                                                          <Loader2 className='mr-2 h-4 w-4 animate-spin' />
+                                                        ) : (
+                                                          <Eye className='mr-2 h-4 w-4' />
+                                                        )}
+                                                        {t('Reveal key')}
+                                                      </Button>
+                                                      <Button
+                                                        type='button'
+                                                        variant='ghost'
+                                                        size='sm'
+                                                        onClick={async () => {
+                                                          if (channelKey) {
+                                                            await copyToClipboard(
+                                                              channelKey
+                                                            )
+                                                          }
+                                                        }}
+                                                        disabled={!channelKey}
+                                                      >
+                                                        <Copy className='mr-2 h-4 w-4' />
+                                                        {t('Copy')}
+                                                      </Button>
+                                                    </div>
+                                                  </div>
+                                                  <Textarea
+                                                    readOnly
+                                                    value={channelKey ?? ''}
+                                                    placeholder={t(
+                                                      'Hidden - verify to reveal'
+                                                    )}
+                                                    className='max-h-48 min-h-16 w-full overflow-y-auto font-mono text-xs'
+                                                  />
+                                                </div>
+                                              )}
+                                            <FormMessage />
+                                          </FormItem>
+                                        )
+                                      }}
+                                    />
+                                  )
+                                })()}
+
+                                {currentType === 57 && (
+                                  <div className='border-border/60 bg-muted/20 flex flex-col gap-3 rounded-lg border p-4'>
+                                    <div className='flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between'>
+                                      <div>
+                                        <div className='text-sm font-semibold'>
+                                          {t(
+                                            'ChatGPT (Codex) OAuth Integration'
+                                          )}
+                                        </div>
+                                        <div className='text-muted-foreground text-xs'>
+                                          {t(
+                                            'Sign in with OpenAI and paste the redirected localhost link to obtain credentials.'
+                                          )}
+                                        </div>
+                                      </div>
+                                      <div className='flex flex-wrap items-center gap-2'>
+                                        <Button
+                                          type='button'
+                                          variant='default'
+                                          size='sm'
+                                          onClick={() =>
+                                            handleStartOAuth('codex')
+                                          }
+                                        >
+                                          <Wand2 className='mr-2 h-4 w-4' />
+                                          {t('1. Start OAuth Login')}
+                                        </Button>
+                                        {isEditing && channelId && (
+                                          <Button
+                                            type='button'
+                                            variant='outline'
+                                            size='sm'
+                                            onClick={
+                                              handleRefreshCodexCredential
+                                            }
+                                            disabled={
+                                              sensitiveLocked ||
+                                              isCodexCredentialRefreshing
+                                            }
+                                          >
+                                            {isCodexCredentialRefreshing ? (
+                                              <Loader2 className='mr-2 h-4 w-4 animate-spin' />
+                                            ) : (
+                                              <RefreshCw className='mr-2 h-4 w-4' />
+                                            )}
+                                            {isCodexCredentialRefreshing
+                                              ? t('Refreshing...')
+                                              : t('Refresh credential')}
+                                          </Button>
+                                        )}
+                                      </div>
+                                    </div>
+                                    {oauthAuthUrl &&
+                                      oauthProvider === 'codex' && (
+                                        <div className='flex flex-col gap-2 border-t pt-2'>
+                                          <div className='text-primary text-xs font-medium'>
+                                            <a
+                                              href={oauthAuthUrl}
+                                              target='_blank'
+                                              rel='noopener noreferrer'
+                                              className='hover:underline'
+                                            >
+                                              {t(
+                                                'If the window did not open, click here to log in (New Tab)'
+                                              )}
+                                            </a>
+                                          </div>
+                                          <div className='flex items-center gap-2'>
+                                            <Input
+                                              placeholder='http://localhost:1455/auth/callback?code=...'
+                                              value={oauthCallbackUrl}
+                                              onChange={(e) =>
+                                                setOauthCallbackUrl(
+                                                  e.target.value
+                                                )
+                                              }
+                                              className='text-xs'
+                                            />
+                                            <Button
+                                              type='button'
+                                              size='sm'
+                                              onClick={handleExchangeOAuth}
+                                              disabled={
+                                                isOauthExchanging ||
+                                                !oauthCallbackUrl
+                                              }
+                                            >
+                                              {isOauthExchanging && (
+                                                <Loader2 className='mr-1.5 h-3.5 w-3.5 animate-spin' />
+                                              )}
+                                              {t('Verify and Get')}
+                                            </Button>
+                                          </div>
+                                        </div>
+                                      )}
+                                    <Alert className='border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-50'>
+                                      <AlertDescription>
+                                        {t(
+                                          "Disclaimer: Personal use only. Do not distribute or share any credentials. This channel has prerequisites and requires prior setup; use it only if you understand the flow and risks, and comply with OpenAI's terms and policies. Credentials and configuration are for Codex CLI integration only, and are not intended for any other client, platform, or channel."
+                                        )}
+                                      </AlertDescription>
+                                    </Alert>
+                                  </div>
+                                )}
+
+                                {currentType === 61 && (
+                                  <div className='border-border/60 bg-muted/20 flex flex-col gap-3 rounded-lg border p-4'>
+                                    <div className='flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between'>
+                                      <div>
+                                        <div className='text-sm font-semibold'>
+                                          {t(
+                                            'Google Antigravity OAuth & Plan Integration'
+                                          )}
+                                        </div>
+                                        <div className='text-muted-foreground text-xs'>
+                                          {t(
+                                            'Sign in with Google or use existing Key JSON credentials. The plan is auto-detected and can be customized.'
+                                          )}
+                                        </div>
+                                      </div>
+                                      <div className='flex flex-wrap items-center gap-2'>
+                                        <Button
+                                          type='button'
+                                          variant='default'
+                                          size='sm'
+                                          onClick={() =>
+                                            handleStartOAuth('antigravity')
+                                          }
+                                        >
+                                          <Wand2 className='mr-2 h-4 w-4' />
+                                          {t('1. Start OAuth Login')}
+                                        </Button>
+                                      </div>
+                                    </div>
+                                    {oauthAuthUrl &&
+                                      oauthProvider === 'antigravity' && (
+                                        <div className='flex flex-col gap-2 border-t pt-2'>
+                                          <div className='text-primary text-xs font-medium'>
+                                            <a
+                                              href={oauthAuthUrl}
+                                              target='_blank'
+                                              rel='noopener noreferrer'
+                                              className='hover:underline'
+                                            >
+                                              {t(
+                                                'If the window did not open, click here to log in (New Tab)'
+                                              )}
+                                            </a>
+                                          </div>
+                                          <div className='flex items-center gap-2'>
+                                            <Input
+                                              placeholder='http://localhost:8085/callback?code=...'
+                                              value={oauthCallbackUrl}
+                                              onChange={(e) =>
+                                                setOauthCallbackUrl(
+                                                  e.target.value
+                                                )
+                                              }
+                                              className='text-xs'
+                                            />
+                                            <Button
+                                              type='button'
+                                              size='sm'
+                                              onClick={handleExchangeOAuth}
+                                              disabled={
+                                                isOauthExchanging ||
+                                                !oauthCallbackUrl
+                                              }
+                                            >
+                                              {isOauthExchanging && (
+                                                <Loader2 className='mr-1.5 h-3.5 w-3.5 animate-spin' />
+                                              )}
+                                              {t('Verify and Get')}
+                                            </Button>
+                                          </div>
+                                        </div>
+                                      )}
+
+                                    {/* Plan Selection for Antigravity */}
+                                    <div className='flex flex-col justify-between gap-2 border-t pt-2 sm:flex-row sm:items-center'>
+                                      <div className='text-xs'>
+                                        <span className='text-foreground font-medium'>
+                                          {t('Google AI Subscription Plan:')}
+                                        </span>
+                                        <span className='text-muted-foreground ml-1.5'>
+                                          {t(
+                                            '(Auto-detected from token, can be customized here)'
+                                          )}
+                                        </span>
+                                      </div>
+                                      <div className='flex items-center gap-2'>
+                                        {(() => {
+                                          const rawKey = form.watch('key') || ''
+                                          let currentPlan = 'pro'
+                                          try {
+                                            if (rawKey.trim().startsWith('{')) {
+                                              const parsed = JSON.parse(rawKey)
+                                              if (parsed.plan) {
+                                                currentPlan = parsed.plan
+                                              }
+                                            }
+                                          } catch {}
+
+                                          const setPlan = (planVal: string) => {
+                                            try {
+                                              let parsed: any = {}
+                                              if (
+                                                rawKey.trim().startsWith('{')
+                                              ) {
+                                                parsed = JSON.parse(rawKey)
+                                              } else if (rawKey.trim()) {
+                                                parsed = {
+                                                  access_token: rawKey.trim(),
+                                                }
+                                              }
+                                              parsed.plan = planVal
+                                              form.setValue(
+                                                'key',
+                                                JSON.stringify(parsed, null, 2),
+                                                { shouldValidate: true }
+                                              )
+                                            } catch {}
+                                          }
+
+                                          return (
+                                            <div className='bg-background/80 flex items-center gap-1 rounded-md border p-1 text-xs'>
+                                              <Button
+                                                type='button'
+                                                variant={
+                                                  currentPlan === 'pro'
+                                                    ? 'default'
+                                                    : 'ghost'
+                                                }
+                                                size='sm'
+                                                className='h-7 px-2.5 text-xs'
+                                                onClick={() => setPlan('pro')}
+                                              >
+                                                AI Pro
+                                              </Button>
+                                              <Button
+                                                type='button'
+                                                variant={
+                                                  currentPlan === 'plus'
+                                                    ? 'default'
+                                                    : 'ghost'
+                                                }
+                                                size='sm'
+                                                className='h-7 px-2.5 text-xs'
+                                                onClick={() => setPlan('plus')}
+                                              >
+                                                AI Plus
+                                              </Button>
+                                              <Button
+                                                type='button'
+                                                variant={
+                                                  currentPlan === 'ultra'
+                                                    ? 'default'
+                                                    : 'ghost'
+                                                }
+                                                size='sm'
+                                                className='h-7 px-2.5 text-xs'
+                                                onClick={() => setPlan('ultra')}
+                                              >
+                                                AI Ultra
+                                              </Button>
+                                              <Button
+                                                type='button'
+                                                variant={
+                                                  currentPlan === 'free'
+                                                    ? 'default'
+                                                    : 'ghost'
+                                                }
+                                                size='sm'
+                                                className='h-7 px-2.5 text-xs'
+                                                onClick={() => setPlan('free')}
+                                              >
+                                                Free
+                                              </Button>
+                                            </div>
+                                          )
+                                        })()}
+                                      </div>
+                                    </div>
+
+                                    {/* Thinking Level Selection for Antigravity */}
+                                    <div className='flex flex-col justify-between gap-2 border-t pt-2 sm:flex-row sm:items-center'>
+                                      <div className='text-xs'>
+                                        <span className='text-foreground font-medium'>
+                                          {t('Thinking Level:')}
+                                        </span>
+                                        <span className='text-muted-foreground ml-1.5'>
+                                          {t(
+                                            '(None: untouched/disabled, Low, Medium, High)'
+                                          )}
+                                        </span>
+                                      </div>
+                                      <div className='flex items-center gap-2'>
+                                        {(() => {
+                                          const rawKey = form.watch('key') || ''
+                                          let currentThinking = 'low'
+                                          try {
+                                            if (rawKey.trim().startsWith('{')) {
+                                              const parsed = JSON.parse(rawKey)
+                                              if (parsed.thinking_level) {
+                                                currentThinking =
+                                                  parsed.thinking_level
+                                              }
+                                            }
+                                          } catch {}
+
+                                          const setThinking = (lvl: string) => {
+                                            try {
+                                              if (
+                                                rawKey.trim().startsWith('{')
+                                              ) {
+                                                const parsed =
+                                                  JSON.parse(rawKey)
+                                                parsed.thinking_level = lvl
+                                                form.setValue(
+                                                  'key',
+                                                  JSON.stringify(parsed),
+                                                  { shouldValidate: true }
+                                                )
+                                              }
+                                            } catch {}
+                                          }
+
+                                          return (
+                                            <div className='bg-background/80 flex items-center gap-1 rounded-md border p-1 text-xs'>
+                                              <Button
+                                                type='button'
+                                                variant={
+                                                  currentThinking === 'none'
+                                                    ? 'secondary'
+                                                    : 'ghost'
+                                                }
+                                                size='sm'
+                                                className='h-7 px-2 text-xs'
+                                                onClick={() =>
+                                                  setThinking('none')
+                                                }
+                                              >
+                                                None
+                                              </Button>
+                                              <Button
+                                                type='button'
+                                                variant={
+                                                  currentThinking === 'low'
+                                                    ? 'secondary'
+                                                    : 'ghost'
+                                                }
+                                                size='sm'
+                                                className='h-7 px-2 text-xs'
+                                                onClick={() =>
+                                                  setThinking('low')
+                                                }
+                                              >
+                                                Low
+                                              </Button>
+                                              <Button
+                                                type='button'
+                                                variant={
+                                                  currentThinking === 'medium'
+                                                    ? 'secondary'
+                                                    : 'ghost'
+                                                }
+                                                size='sm'
+                                                className='h-7 px-2 text-xs'
+                                                onClick={() =>
+                                                  setThinking('medium')
+                                                }
+                                              >
+                                                Medium
+                                              </Button>
+                                              <Button
+                                                type='button'
+                                                variant={
+                                                  currentThinking === 'high'
+                                                    ? 'secondary'
+                                                    : 'ghost'
+                                                }
+                                                size='sm'
+                                                className='h-7 px-2 text-xs'
+                                                onClick={() =>
+                                                  setThinking('high')
+                                                }
+                                              >
+                                                High
+                                              </Button>
+                                            </div>
+                                          )
+                                        })()}
+                                      </div>
+                                    </div>
+                                  </div>
+                                )}
+
+                                {currentType === 67 && (
+                                  <div className='border-border/60 bg-muted/20 flex flex-col gap-3 rounded-lg border p-4'>
+                                    <div className='flex flex-col justify-between gap-3 sm:flex-row sm:items-center'>
+                                      <div>
+                                        <div className='text-sm font-semibold'>
+                                          {t('Claude Code OAuth Integration')}
+                                        </div>
+                                        <div className='text-muted-foreground text-xs'>
+                                          {t(
+                                            'Sign in with your Anthropic Claude account via one-click OAuth to obtain a session key.'
+                                          )}
+                                        </div>
+                                      </div>
+                                      <div className='flex flex-wrap items-center gap-2'>
+                                        <Button
+                                          type='button'
+                                          variant='default'
+                                          size='sm'
+                                          onClick={() =>
+                                            handleStartOAuth('claudesub')
+                                          }
+                                        >
+                                          <Wand2 className='mr-2 h-4 w-4' />
+                                          {t('Start OAuth Login')}
+                                        </Button>
+                                      </div>
+                                    </div>
+                                    {oauthAuthUrl &&
+                                      oauthProvider === 'claudesub' && (
+                                        <div className='flex flex-col gap-2 border-t pt-2'>
+                                          <div className='text-primary text-xs font-medium'>
+                                            <a
+                                              href={oauthAuthUrl}
+                                              target='_blank'
+                                              rel='noopener noreferrer'
+                                              className='hover:underline'
+                                            >
+                                              {t(
+                                                'If the window did not open, click here to log in (New Tab)'
+                                              )}
+                                            </a>
+                                          </div>
+                                          <div className='flex items-center gap-2'>
+                                            <Input
+                                              placeholder='https://console.anthropic.com/oauth/code/callback?code=...'
+                                              value={oauthCallbackUrl}
+                                              onChange={(e) =>
+                                                setOauthCallbackUrl(
+                                                  e.target.value
+                                                )
+                                              }
+                                              className='text-xs'
+                                            />
+                                            <Button
+                                              type='button'
+                                              size='sm'
+                                              onClick={handleExchangeOAuth}
+                                              disabled={
+                                                isOauthExchanging ||
+                                                !oauthCallbackUrl
+                                              }
+                                            >
+                                              {isOauthExchanging && (
+                                                <Loader2 className='mr-1.5 h-3.5 w-3.5 animate-spin' />
+                                              )}
+                                              {t('Verify and Get')}
+                                            </Button>
+                                          </div>
+                                        </div>
+                                      )}
+                                  </div>
+                                )}
+
+                                {isEditing && isMultiKeyChannel && (
+                                  <FormField
+                                    control={form.control}
+                                    name='key_mode'
+                                    render={({ field }) => (
+                                      <FormItem>
+                                        <FormLabel>
+                                          {t('Key Update Mode')}
+                                        </FormLabel>
+                                        <Select
+                                          items={[
+                                            {
+                                              value: 'append',
+                                              label: t(
+                                                'Append to existing keys'
+                                              ),
+                                            },
+                                            {
+                                              value: 'replace',
+                                              label: t(
+                                                'Replace all existing keys'
+                                              ),
+                                            },
+                                          ]}
+                                          onValueChange={field.onChange}
+                                          value={field.value}
+                                        >
+                                          <FormControl>
+                                            <SelectTrigger>
+                                              <SelectValue />
+                                            </SelectTrigger>
+                                          </FormControl>
+                                          <SelectContent
+                                            alignItemWithTrigger={false}
+                                          >
+                                            <SelectGroup>
+                                              <SelectItem value='append'>
+                                                {t('Append to existing keys')}
+                                              </SelectItem>
+                                              <SelectItem value='replace'>
+                                                {t('Replace all existing keys')}
+                                              </SelectItem>
+                                            </SelectGroup>
+                                          </SelectContent>
+                                        </Select>
+                                        <FormDescription>
+                                          {field.value === 'replace'
+                                            ? t(
+                                                'Replace mode: Will completely replace all existing keys'
+                                              )
+                                            : t(
+                                                'Append mode: New keys will be added to the end of the existing key list'
+                                              )}
                                         </FormDescription>
                                         <FormMessage />
                                       </FormItem>
                                     )}
                                   />
                                 )}
-                            </ChannelAuthSection>
-                          </fieldset>
-                        </div>
-                      </ChannelApiAccessSection>
-                    </div>
-                  )}
+
+                                {!isEditing &&
+                                  multiKeyMode === 'multi_to_single' && (
+                                    <FormField
+                                      control={form.control}
+                                      name='multi_key_type'
+                                      render={({ field }) => (
+                                        <FormItem>
+                                          <FormLabel>
+                                            {t('Multi-Key Strategy')}
+                                          </FormLabel>
+                                          <Select
+                                            items={[
+                                              {
+                                                value: 'random',
+                                                label: t('Random'),
+                                              },
+                                              {
+                                                value: 'polling',
+                                                label: t('Polling'),
+                                              },
+                                            ]}
+                                            onValueChange={field.onChange}
+                                            value={field.value}
+                                          >
+                                            <FormControl>
+                                              <SelectTrigger>
+                                                <SelectValue />
+                                              </SelectTrigger>
+                                            </FormControl>
+                                            <SelectContent
+                                              alignItemWithTrigger={false}
+                                            >
+                                              <SelectGroup>
+                                                <SelectItem value='random'>
+                                                  {t('Random')}
+                                                </SelectItem>
+                                                <SelectItem value='polling'>
+                                                  {t('Polling')}
+                                                </SelectItem>
+                                              </SelectGroup>
+                                            </SelectContent>
+                                          </Select>
+                                          <FormDescription>
+                                            {multiKeyType === 'polling' ? (
+                                              <span className='text-warning'>
+                                                {t(
+                                                  'Polling mode requires Redis and memory cache, otherwise performance will be significantly degraded'
+                                                )}
+                                              </span>
+                                            ) : (
+                                              t(
+                                                'Randomly select a key from the pool for each request'
+                                              )
+                                            )}
+                                          </FormDescription>
+                                          <FormMessage />
+                                        </FormItem>
+                                      )}
+                                    />
+                                  )}
+                              </ChannelAuthSection>
+                            </fieldset>
+                          </div>
+                        </ChannelApiAccessSection>
+                      </div>
+                    )}
 
                     {/* ── Models & Groups ── */}
                     <div
@@ -4718,7 +5000,8 @@ export function ChannelMutateDrawer({
                                           field.onChange(
                                             e.target.value === ''
                                               ? 0
-                                              : parseInt(e.target.value, 10) || 0
+                                              : parseInt(e.target.value, 10) ||
+                                                  0
                                           )
                                         }
                                       />
@@ -4854,6 +5137,216 @@ export function ChannelMutateDrawer({
                                 )
                               }}
                             />
+
+                            <div className='space-y-3 rounded-md border p-3'>
+                              <div className='text-sm font-medium'>
+                                {t('Channel Capabilities')}
+                              </div>
+
+                              <FormField
+                                control={form.control}
+                                name='capabilities_endpoint_mode'
+                                render={({ field }) => (
+                                  <FormItem>
+                                    <FormLabel>{t('Endpoint Mode')}</FormLabel>
+                                    <Select
+                                      items={[
+                                        { value: 'both', label: t('Both') },
+                                        {
+                                          value: 'chat_only',
+                                          label: t('Chat Completions only'),
+                                        },
+                                        {
+                                          value: 'responses_only',
+                                          label: t('Responses only'),
+                                        },
+                                      ]}
+                                      value={field.value || 'both'}
+                                      onValueChange={(value) =>
+                                        field.onChange(value)
+                                      }
+                                    >
+                                      <FormControl>
+                                        <SelectTrigger>
+                                          <SelectValue />
+                                        </SelectTrigger>
+                                      </FormControl>
+                                      <SelectContent
+                                        alignItemWithTrigger={false}
+                                      >
+                                        <SelectGroup>
+                                          <SelectItem value='both'>
+                                            {t('Both')}
+                                          </SelectItem>
+                                          <SelectItem value='chat_only'>
+                                            {t('Chat Completions only')}
+                                          </SelectItem>
+                                          <SelectItem value='responses_only'>
+                                            {t('Responses only')}
+                                          </SelectItem>
+                                        </SelectGroup>
+                                      </SelectContent>
+                                    </Select>
+                                    <FormDescription>
+                                      {t(
+                                        'Restrict which API family this channel may serve. Both accepts chat completions and Responses requests.'
+                                      )}
+                                    </FormDescription>
+                                    <FormMessage />
+                                  </FormItem>
+                                )}
+                              />
+
+                              <FormField
+                                control={form.control}
+                                name='capabilities_stream_only'
+                                render={({ field }) => (
+                                  <FormItem className='flex items-center justify-between'>
+                                    <div className='space-y-0.5'>
+                                      <FormLabel>{t('Stream Only')}</FormLabel>
+                                      <FormDescription>
+                                        {t(
+                                          'Upstream only accepts streaming. Non-stream chat requests are aggregated into one response when possible.'
+                                        )}
+                                      </FormDescription>
+                                    </div>
+                                    <FormControl>
+                                      <Switch
+                                        checked={field.value === true}
+                                        onCheckedChange={field.onChange}
+                                      />
+                                    </FormControl>
+                                  </FormItem>
+                                )}
+                              />
+
+                              <FormField
+                                control={form.control}
+                                name='capabilities_agent_only'
+                                render={({ field }) => (
+                                  <FormItem className='flex items-center justify-between'>
+                                    <div className='space-y-0.5'>
+                                      <FormLabel>{t('Agent Only')}</FormLabel>
+                                      <FormDescription>
+                                        {t(
+                                          'Only coding agent and CLI clients may use this channel. Regular clients are routed to other channels.'
+                                        )}
+                                      </FormDescription>
+                                    </div>
+                                    <FormControl>
+                                      <Switch
+                                        checked={field.value === true}
+                                        onCheckedChange={field.onChange}
+                                      />
+                                    </FormControl>
+                                  </FormItem>
+                                )}
+                              />
+
+                              <FormField
+                                control={form.control}
+                                name='capabilities_max_context_tokens'
+                                render={({ field }) => (
+                                  <FormItem>
+                                    <FormLabel>
+                                      {t('Maximum Context Tokens')}
+                                    </FormLabel>
+                                    <FormControl>
+                                      <Input
+                                        type='number'
+                                        min={0}
+                                        max={2147483647}
+                                        placeholder='0'
+                                        value={field.value ?? 0}
+                                        onChange={(e) =>
+                                          field.onChange(
+                                            e.target.value === ''
+                                              ? 0
+                                              : Math.max(
+                                                  0,
+                                                  parseInt(
+                                                    e.target.value,
+                                                    10
+                                                  ) || 0
+                                                )
+                                          )
+                                        }
+                                      />
+                                    </FormControl>
+                                    <FormDescription>
+                                      {t(
+                                        'Reject requests whose prompt plus requested output exceeds this channel context limit. 0 means no limit.'
+                                      )}
+                                    </FormDescription>
+                                    <FormMessage />
+                                  </FormItem>
+                                )}
+                              />
+                            </div>
+
+                            <div className='space-y-3 rounded-md border p-3'>
+                              <div className='text-sm font-medium'>
+                                {t('Upstream Client Identity')}
+                              </div>
+                              <p className='text-muted-foreground text-xs'>
+                                {t(
+                                  'Send the User-Agent and identity headers of a known client upstream. Custom headers override the preset; the channel header override still wins.'
+                                )}
+                              </p>
+
+                              <FormField
+                                control={form.control}
+                                name='client_profile'
+                                render={({ field }) => (
+                                  <FormItem>
+                                    <FormLabel>{t('Client Preset')}</FormLabel>
+                                    <ComboboxInput
+                                      options={clientProfileOptions}
+                                      value={field.value || 'custom'}
+                                      onValueChange={field.onChange}
+                                      placeholder={t(
+                                        'Search client presets...'
+                                      )}
+                                      emptyText={t('No client preset found.')}
+                                    />
+                                    <FormDescription>
+                                      {t(
+                                        'Presets cover coding agents, SDKs, desktop apps and browsers. Choose custom to send only the headers below.'
+                                      )}
+                                    </FormDescription>
+                                    <FormMessage />
+                                  </FormItem>
+                                )}
+                              />
+
+                              <FormField
+                                control={form.control}
+                                name='client_headers'
+                                render={({ field }) => (
+                                  <FormItem>
+                                    <FormLabel>
+                                      {t('Custom Client Headers (JSON)')}
+                                    </FormLabel>
+                                    <FormControl>
+                                      <Textarea
+                                        rows={4}
+                                        spellCheck={false}
+                                        placeholder={
+                                          '{"X-Client-Name": "My App", "X-Client-Version": "1.0.0"}'
+                                        }
+                                        {...field}
+                                      />
+                                    </FormControl>
+                                    <FormDescription>
+                                      {t(
+                                        'Optional JSON object of extra headers. Values support {client_header:Name} passthrough placeholders.'
+                                      )}
+                                    </FormDescription>
+                                    <FormMessage />
+                                  </FormItem>
+                                )}
+                              />
+                            </div>
 
                             <FormField
                               control={form.control}
@@ -5409,38 +5902,47 @@ export function ChannelMutateDrawer({
           <DialogHeader>
             <DialogTitle>{t('Complete OAuth Flow')}</DialogTitle>
             <DialogDescription>
-              {t('Please authenticate in the new window. After authentication, you will be redirected to a localhost URL. Copy the entire URL from the address bar and paste it below.')}
+              {t(
+                'Please authenticate in the new window. After authentication, you will be redirected to a localhost URL. Copy the entire URL from the address bar and paste it below.'
+              )}
             </DialogDescription>
           </DialogHeader>
-          <div className="flex flex-col gap-4 py-4">
+          <div className='flex flex-col gap-4 py-4'>
             {oauthAuthUrl && (
-              <div className="rounded-md border p-3 bg-muted/40 text-xs space-y-1.5">
-                <span className="font-semibold block text-foreground">{t('1. If the window did not open, click the link below to log in:')}</span>
+              <div className='bg-muted/40 space-y-1.5 rounded-md border p-3 text-xs'>
+                <span className='text-foreground block font-semibold'>
+                  {t(
+                    '1. If the window did not open, click the link below to log in:'
+                  )}
+                </span>
                 <a
                   href={oauthAuthUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-primary hover:underline font-mono break-all inline-block"
+                  target='_blank'
+                  rel='noopener noreferrer'
+                  className='text-primary inline-block font-mono break-all hover:underline'
                 >
                   {t('Open Login Page (New Tab)')}
                 </a>
               </div>
             )}
-            <div className="flex flex-col gap-2">
-              <label className="text-sm font-medium">{t('2. Redirected Localhost URL')}</label>
+            <div className='flex flex-col gap-2'>
+              <label className='text-sm font-medium'>
+                {t('2. Redirected Localhost URL')}
+              </label>
               <Input
-                placeholder="http://localhost:1455/auth/callback?code=... veya http://localhost:8085/callback?code=..."
+                placeholder='http://localhost:1455/auth/callback?code=... veya http://localhost:8085/callback?code=...'
                 value={oauthCallbackUrl}
                 onChange={(e) => setOauthCallbackUrl(e.target.value)}
               />
-              <p className="text-muted-foreground text-xs">{t('After logging in, copy the redirected localhost URL from your browser address bar and paste it here.')}</p>
+              <p className='text-muted-foreground text-xs'>
+                {t(
+                  'After logging in, copy the redirected localhost URL from your browser address bar and paste it here.'
+                )}
+              </p>
             </div>
           </div>
           <DialogFooter>
-            <Button
-              variant="outline"
-              onClick={() => setOauthDialogOpen(false)}
-            >
+            <Button variant='outline' onClick={() => setOauthDialogOpen(false)}>
               {t('Cancel')}
             </Button>
             <Button
@@ -5448,7 +5950,7 @@ export function ChannelMutateDrawer({
               disabled={isOauthExchanging || !oauthCallbackUrl}
             >
               {isOauthExchanging ? (
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                <Loader2 className='mr-2 h-4 w-4 animate-spin' />
               ) : null}
               {t('Submit')}
             </Button>
@@ -5458,4 +5960,3 @@ export function ChannelMutateDrawer({
     </>
   )
 }
-

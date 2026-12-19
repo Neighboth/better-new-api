@@ -8,13 +8,19 @@ import (
 type OnlineSearchSetting struct {
 	Engine         string  `json:"engine"`
 	SearXNGURL     string  `json:"searxng_url"`
+	SearXNGEngines string  `json:"searxng_engines"`
 	PricePerSearch float64 `json:"price_per_search"`
 	MaxSearches    int     `json:"max_searches"`
 }
 
+// bing and yahoo stay reachable on shared SearXNG instances where the default
+// google/brave/duckduckgo pool is frequently suspended or CAPTCHA-gated.
+const defaultSearXNGEngines = "bing,yahoo"
+
 var onlineSearchSetting = OnlineSearchSetting{
 	Engine:         "searxng",
 	SearXNGURL:     "",
+	SearXNGEngines: defaultSearXNGEngines,
 	PricePerSearch: 0,
 	MaxSearches:    10,
 }

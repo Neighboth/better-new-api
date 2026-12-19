@@ -102,6 +102,10 @@ const OPERATIONS_SECTIONS = [
             settings['relay_fallback_setting.fallback_video_models'] ?? '',
           fallback_system_prompt:
             settings['relay_fallback_setting.fallback_system_prompt'] ?? '',
+          first_token_timeout_seconds:
+            Number(
+              settings['relay_fallback_setting.first_token_timeout_seconds']
+            ) || 0,
         }}
       />
     ),
@@ -182,6 +186,8 @@ const OPERATIONS_SECTIONS = [
         defaultValues={{
           engine: settings['online_search_setting.engine'],
           searxngUrl: settings['online_search_setting.searxng_url'] ?? '',
+          searxngEngines:
+            settings['online_search_setting.searxng_engines'] ?? '',
           onlineSearchPrice: Number(
             settings['online_search_setting.price_per_search'] ?? 0
           ),

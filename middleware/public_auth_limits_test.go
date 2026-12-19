@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -133,7 +134,12 @@ func TestPublicAuthIPBudgetGroupsIPv6SubnetAndIPv4MappedAddresses(t *testing.T) 
 	} {
 		t.Run(pair.name, func(t *testing.T) {
 			useRateLimitMiniRedis(t)
-			t.Setenv("REGISTER_IP_DAILY_LIMIT", "1")
+			setting := operation_setting.GetPublicAuthSetting()
+			oldEnabled, oldLimit := setting.RegisterIPDailyEnabled, setting.RegisterIPDailyLimit
+			setting.RegisterIPDailyEnabled, setting.RegisterIPDailyLimit = true, 1
+			t.Cleanup(func() {
+				setting.RegisterIPDailyEnabled, setting.RegisterIPDailyLimit = oldEnabled, oldLimit
+			})
 			engine := gin.New()
 			require.NoError(t, engine.SetTrustedProxies(nil))
 			engine.GET("/register", PublicAuthRateLimit("register"), func(c *gin.Context) { c.Status(http.StatusNoContent) })
@@ -141,4 +147,18 @@ func TestPublicAuthIPBudgetGroupsIPv6SubnetAndIPv4MappedAddresses(t *testing.T) 
 			assert.Equal(t, http.StatusTooManyRequests, performRateLimitRequest(engine, "/register", pair.second).Code)
 		})
 	}
+}
+
+func TestPublicAuthRateLimitsCanBeDisabledWithoutRemovingInflightSafety(t *testing.T) {
+	useRateLimitMiniRedis(t)
+	setting := operation_setting.GetPublicAuthSetting()
+	previous := *setting
+	t.Cleanup(func() { *setting = previous })
+	setting.RegisterGlobalHourlyEnabled = false
+	setting.RegisterIPDailyEnabled = false
+	engine := gin.New()
+	engine.GET("/register", PublicAuthRateLimit("register"), func(c *gin.Context) { c.Status(http.StatusNoContent) })
+	require.NoError(t, engine.SetTrustedProxies(nil))
+	assert.Equal(t, http.StatusNoContent, performRateLimitRequest(engine, "/register", "192.0.2.20:12345").Code)
+	assert.Equal(t, http.StatusNoContent, performRateLimitRequest(engine, "/register", "192.0.2.20:12345").Code)
 }

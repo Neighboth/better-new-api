@@ -1,0 +1,112 @@
+package clientprofile
+
+import (
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestCatalogContainsUniqueValidatedProfiles(t *testing.T) {
+	all := All()
+	require.GreaterOrEqual(t, len(all), 250)
+
+	seen := make(map[string]struct{}, len(all))
+	categories := make(map[string]int)
+	for _, profile := range all {
+		_, duplicate := seen[profile.ID]
+		require.False(t, duplicate, "duplicate profile id %s", profile.ID)
+		seen[profile.ID] = struct{}{}
+		categories[profile.Category]++
+		assert.NotEmpty(t, profile.Name)
+		assert.NotEmpty(t, profile.Headers["User-Agent"], profile.ID)
+		require.NoError(t, Validate(profile.ID, profile.Headers), profile.ID)
+	}
+	for _, category := range []string{"Coding agents", "SDKs", "Desktop apps", "Browsers"} {
+		assert.NotZero(t, categories[category], category)
+	}
+
+	summarySeen := make(map[string]struct{})
+	for _, summary := range Summaries() {
+		_, duplicate := summarySeen[summary.ID]
+		require.False(t, duplicate, "duplicate summary id %s", summary.ID)
+		summarySeen[summary.ID] = struct{}{}
+	}
+	assert.Contains(t, summarySeen, CustomProfileID)
+}
+
+func TestApplyWritesPresetThenCustomHeaders(t *testing.T) {
+	header := http.Header{}
+	header.Set("User-Agent", "default-agent")
+	err := Apply("codex-windows-v0.55.0", map[string]string{
+		"User-Agent": "custom-agent",
+		"X-Trace":    "{client_header:X-Trace}",
+		"X-Skip":     "{client_header:X-Skip}",
+	}, header, func(value string) (string, bool, error) {
+		switch value {
+		case "{client_header:X-Trace}":
+			return "trace-1", true, nil
+		case "{client_header:X-Skip}":
+			return "", false, nil
+		default:
+			return value, true, nil
+		}
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "custom-agent", header.Get("User-Agent"))
+	assert.Equal(t, "trace-1", header.Get("X-Trace"))
+	assert.Empty(t, header.Get("X-Skip"))
+}
+
+func TestApplyWithCustomOnlyLeavesDefaultUserAgent(t *testing.T) {
+	header := http.Header{}
+	header.Set("User-Agent", "default-agent")
+	require.NoError(t, Apply(CustomProfileID, map[string]string{"X-Title": "My App"}, header, nil))
+	assert.Equal(t, "default-agent", header.Get("User-Agent"))
+	assert.Equal(t, "My App", header.Get("X-Title"))
+}
+
+func TestApplyWithoutConfigurationDoesNothing(t *testing.T) {
+	header := http.Header{}
+	header.Set("User-Agent", "default-agent")
+	require.NoError(t, Apply("", nil, header, nil))
+	assert.Equal(t, "default-agent", header.Get("User-Agent"))
+}
+
+func TestApplyRejectsUnknownProfile(t *testing.T) {
+	header := http.Header{}
+	err := Apply("does-not-exist", nil, header, nil)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "unknown client profile")
+}
+
+func TestValidateRejectsUnsafeHeaders(t *testing.T) {
+	longValue := strings.Repeat("a", 2049)
+	cases := []struct {
+		name    string
+		id      string
+		headers map[string]string
+		wantErr string
+	}{
+		{name: "unknown profile", id: "does-not-exist", wantErr: "unknown client_profile"},
+		{name: "invalid profile characters", id: "Bad/Profile", wantErr: "invalid client_profile"},
+		{name: "credential header", id: "custom", headers: map[string]string{"Authorization": "Bearer x"}, wantErr: "may not set"},
+		{name: "host header", id: "custom", headers: map[string]string{"Host": "evil.example"}, wantErr: "may not set"},
+		{name: "invalid name", id: "custom", headers: map[string]string{"Bad Header": "x"}, wantErr: "invalid client_headers name"},
+		{name: "line break value", id: "custom", headers: map[string]string{"X-Test": "a\r\nb"}, wantErr: "invalid characters"},
+		{name: "oversized value", id: "custom", headers: map[string]string{"X-Test": longValue}, wantErr: "exceeds"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := Validate(tc.id, tc.headers)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.wantErr)
+		})
+	}
+
+	require.NoError(t, Validate("", nil))
+	require.NoError(t, Validate(CustomProfileID, map[string]string{"X-Title": "ok"}))
+	require.NoError(t, Validate("claude-code-v2.0.30", nil))
+}

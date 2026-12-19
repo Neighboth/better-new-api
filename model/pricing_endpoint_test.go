@@ -78,6 +78,45 @@ func pricingEndpointTypesFromPricing(pricings []Pricing) map[string][]constant.E
 	return byModel
 }
 
+func TestPricingMarksModelsServedOnlyByAgentOnlyChannels(t *testing.T) {
+	resetPricingEndpointTestTables(t)
+
+	agentOnlySetting := `{"capabilities":{"agent_only":true}}`
+	normalSetting := `{}`
+	insertChannelWithSetting := func(id int, setting string) {
+		t.Helper()
+		channel := &Channel{
+			Id:      id,
+			Type:    constant.ChannelTypeOpenAI,
+			Key:     fmt.Sprintf("key-%d", id),
+			Status:  common.ChannelStatusEnabled,
+			Name:    fmt.Sprintf("channel-%d", id),
+			Setting: &setting,
+		}
+		require.NoError(t, DB.Create(channel).Error)
+	}
+	insertChannelWithSetting(201, agentOnlySetting)
+	insertChannelWithSetting(202, normalSetting)
+	insertChannelWithSetting(203, agentOnlySetting)
+	insertChannelWithSetting(204, normalSetting)
+
+	insertPricingEndpointAbility(t, 201, "agent-only-model")
+	insertPricingEndpointAbility(t, 202, "mixed-model")
+	insertPricingEndpointAbility(t, 203, "mixed-model")
+	insertPricingEndpointAbility(t, 204, "normal-model")
+
+	InitChannelCache()
+	byModel := make(map[string]Pricing)
+	for _, pricing := range GetPricing() {
+		byModel[pricing.ModelName] = pricing
+	}
+
+	require.Contains(t, byModel, "agent-only-model")
+	assert.True(t, byModel["agent-only-model"].AgentOnly)
+	assert.False(t, byModel["mixed-model"].AgentOnly)
+	assert.False(t, byModel["normal-model"].AgentOnly)
+}
+
 func TestPricingAdvancedCustomUsesConfiguredEndpointTypes(t *testing.T) {
 	resetPricingEndpointTestTables(t)
 

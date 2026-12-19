@@ -52,6 +52,7 @@ import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOptionsBulk } from '../hooks/use-update-option'
 import { sandboxUnitBytes, type SandboxBandwidthUnit } from '../types'
+import { PlaygroundJsonGuide } from './playground-json-guide'
 
 const bandwidthUnits = (
   Object.keys(sandboxUnitBytes) as SandboxBandwidthUnit[]
@@ -530,6 +531,36 @@ function ReferenceFileLimitFields(props: MediaModelBlockProps) {
           'Applies to uploads, source media, frames and fetched URLs. Default: 8 MiB; maximum: 256 MiB. Format values override the media limit.'
         )}
       </SettingsDescription>
+      <div className='space-y-1.5'>
+        <Label className='text-sm font-medium'>
+          {t('Allowed reference formats')}
+        </Label>
+        <MultiSelect
+          allowCreate={false}
+          aria-label={t('Allowed reference formats')}
+          onChange={(values) =>
+            props.onChange({
+              reference_file_limits: {
+                ...limits,
+                allowed_formats: values,
+              },
+            })
+          }
+          options={kinds.flatMap((kind) =>
+            kind.formats.map((format) => ({
+              value: format,
+              label: `${format} (${kind.key.split('_')[0]})`,
+            }))
+          )}
+          placeholder={t('All supported formats (default)')}
+          selected={limits.allowed_formats ?? []}
+        />
+        <SettingsDescription>
+          {t(
+            'Leave empty to allow every supported format. When selected, uploads, frames, and fetched URLs are limited to these formats for this model.'
+          )}
+        </SettingsDescription>
+      </div>
       {kinds.map((kind) => (
         <div className='space-y-2' key={kind.key}>
           <Label className='text-sm font-medium'>{kind.label}</Label>
@@ -1034,7 +1065,10 @@ function ModelCard(props: ModelCardProps) {
             {props.index + 1}
           </span>
           <span className='truncate font-mono text-sm font-semibold'>
-            {value.model.trim() || t('Untitled model')}
+            {props.modelOptions.find((model) => model.value === value.model)
+              ?.label ||
+              value.model.trim() ||
+              t('Untitled model')}
           </span>
           {value.tag?.trim() && (
             <Badge
@@ -1858,6 +1892,7 @@ export function PlaygroundSettingsSection({
 
         {jsonMode ? (
           <div data-settings-form-span='full' className='space-y-3'>
+            <PlaygroundJsonGuide />
             <JsonCodeEditor
               ariaLabel={t('Playground settings JSON')}
               onChange={setJsonDraft}
@@ -2453,11 +2488,13 @@ export function PlaygroundSettingsSection({
                     </IconBadge>
                     <div className='min-w-0 flex-1'>
                       <h3 className='text-sm font-semibold'>
-                        {t('Code Execution Sandbox (Wazero)')}
+                        {t(
+                          'Code Execution Sandbox (bubblewrap / OS isolation)'
+                        )}
                       </h3>
                       <SettingsDescription>
                         {t(
-                          'Allow Playground models to execute code in an embedded pure-Go sandbox (WebAssembly/WASI, JavaScript, TypeScript, Python, Go, Lua, SQL, virtual shell) with zero external dependencies.'
+                          'Allow Playground models to execute code in a bubblewrap-backed Linux OS-isolated worker. The worker is non-root, drops capabilities, checks outbound traffic and enforces workspace, CPU, memory, storage, timeout and bandwidth limits.'
                         )}
                       </SettingsDescription>
                     </div>

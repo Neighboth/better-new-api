@@ -58,36 +58,32 @@ afterEach(() => {
 
 describe('streamed tool boundaries', () => {
   it.each([
-    [400, 'sandbox_invalid_request', 'Invalid tool arguments', 2],
+    [400, 'sandbox_invalid_request', 'Invalid tool arguments'],
     [
       403,
       'sandbox_disabled',
       'Code execution is disabled by the administrator.',
-      1,
     ],
     [
       413,
       'sandbox_workspace_full',
       'Sandbox storage is full. Free space or start a new chat.',
-      1,
     ],
-    [429, 'rate_limit', 'Too many requests, please try again later.', 1],
-    [503, 'sandbox_busy', 'The sandbox is busy. Try again later.', 1],
+    [429, 'rate_limit', 'Too many requests, please try again later.'],
+    [503, 'sandbox_busy', 'The sandbox is busy. Try again later.'],
     [
       503,
       'sandbox_workspace_unavailable',
       'The sandbox workspace is unavailable. Ask an administrator to check storage and permissions.',
-      1,
     ],
     [
       503,
       'sandbox_unavailable',
       'OS isolation is required. Ask an administrator to check the sandbox worker.',
-      1,
     ],
   ] as const)(
-    'sends the declared execute_code payload and displays the HTTP %s reason',
-    async (status, code, message, rounds) => {
+    'reports the HTTP %s execute_code reason back to the model and continues the loop',
+    async (status, code, message) => {
       const expected = JSON.parse(
         readFileSync('../router/testdata/playground_execute.json', 'utf8')
       ) as { chat_uuid: string; language: string; code: string }
@@ -169,13 +165,12 @@ describe('streamed tool boundaries', () => {
         status: 'error',
         error: message,
       })
-      expect(network.requests).toHaveLength(rounds)
-      if (status === 400) {
-        expect(network.requests[1]?.messages.at(-1)).toMatchObject({
-          role: 'tool',
-          content: JSON.stringify({ error: message }),
-        })
-      }
+      expect(network.requests).toHaveLength(2)
+      expect(network.requests[1]?.messages.at(-1)).toMatchObject({
+        role: 'tool',
+        tool_call_id: 'code-1',
+        content: JSON.stringify({ error: message }),
+      })
     }
   )
 

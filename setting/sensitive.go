@@ -23,27 +23,49 @@ var ModerationEnabled = false
 
 // ModerationModels is the ordered list of model ids used to classify prompts.
 // Each entry is tried in order; a failing model (429/5xx/timeout/unreadable
-// answer) falls through to the next one. When every entry fails the request is
-// allowed through unchecked.
+// answer) falls through to the next one. When every entry fails,
+// ModerationPassThroughEnabled decides whether the request is allowed through
+// unchecked or rejected as moderation unavailable.
 var ModerationModels = []string{}
+
+// ModerationPassThroughEnabled allows the request to proceed unchecked when
+// every moderation model fails with an upstream/transport error. A content
+// verdict flagging the prompt is always blocked regardless of this switch.
+var ModerationPassThroughEnabled = true
 
 var ModerationExemptModels = []string{}
 var ModerationExemptGroups = []string{}
 var ModerationExemptUsers = []int{}
 
-// IsModerationExempt applies to both keyword filtering and model moderation.
+// SensitiveExempt* are intentionally separate from ModerationExempt*. A site
+// may trust a model for keyword filtering without bypassing the classifier, or
+// bypass the classifier for a model while still blocking configured keywords.
+var SensitiveExemptModels = []string{}
+var SensitiveExemptGroups = []string{}
+var SensitiveExemptUsers = []int{}
+
+// IsModerationExempt applies only to model-based moderation.
 func IsModerationExempt(userID int, group, modelName string) bool {
-	for _, id := range ModerationExemptUsers {
+	return matchesExemption(userID, group, modelName, ModerationExemptUsers, ModerationExemptGroups, ModerationExemptModels)
+}
+
+// IsSensitiveExempt applies only to the sensitive-keyword filter.
+func IsSensitiveExempt(userID int, group, modelName string) bool {
+	return matchesExemption(userID, group, modelName, SensitiveExemptUsers, SensitiveExemptGroups, SensitiveExemptModels)
+}
+
+func matchesExemption(userID int, group, modelName string, users []int, groups, models []string) bool {
+	for _, id := range users {
 		if id > 0 && id == userID {
 			return true
 		}
 	}
-	for _, exempt := range ModerationExemptGroups {
+	for _, exempt := range groups {
 		if strings.TrimSpace(exempt) != "" && strings.EqualFold(strings.TrimSpace(exempt), strings.TrimSpace(group)) {
 			return true
 		}
 	}
-	for _, exempt := range ModerationExemptModels {
+	for _, exempt := range models {
 		if strings.TrimSpace(exempt) != "" && strings.EqualFold(strings.TrimSpace(exempt), strings.TrimSpace(modelName)) {
 			return true
 		}

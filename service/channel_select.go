@@ -27,6 +27,37 @@ type RetryParam struct {
 	// settings; they are excluded exactly like the channels that already
 	// failed in this request.
 	BlockedChannelIds []int
+	// IsAgentClient marks a request from a known agent/CLI client so
+	// agent-only channels become eligible.
+	IsAgentClient bool
+	// StreamRequest marks a streaming client request.
+	StreamRequest bool
+	// RequiredContextTokens is the estimated prompt plus requested output
+	// tokens used to enforce per-channel context ceilings. Zero skips it.
+	RequiredContextTokens int
+}
+
+// SelectionOptions builds channel selection options from the retry parameters
+// and the current request context.
+func (p *RetryParam) SelectionOptions() model.ChannelSelectionOptions {
+	opts := model.ChannelSelectionOptions{
+		RequestPath:           p.RequestPath,
+		Model:                 p.ModelName,
+		IsAgentClient:         p.IsAgentClient,
+		StreamRequest:         p.StreamRequest,
+		RequiredContextTokens: p.RequiredContextTokens,
+	}
+	if p.Ctx != nil {
+		if p.Ctx.Request != nil && !opts.IsAgentClient {
+			opts.IsAgentClient = model.IsAgentClientUserAgent(p.Ctx.Request.UserAgent())
+		}
+		if isStream, ok := p.Ctx.Get(string(constant.ContextKeyIsStream)); ok {
+			if streamVal, ok := isStream.(bool); ok && streamVal {
+				opts.StreamRequest = true
+			}
+		}
+	}
+	return opts
 }
 
 // ignoredChannelIds returns the failed channels plus the channels the user
@@ -118,7 +149,8 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, 
 	selectGroup := param.TokenGroup
 	userGroup := common.GetContextKeyString(param.Ctx, constant.ContextKeyUserGroup)
 
-	if param.TokenGroup == "auto" {		autoGroups := GetRequestAutoGroups(param.Ctx, userGroup)
+	if param.TokenGroup == "auto" {
+		autoGroups := GetRequestAutoGroups(param.Ctx, userGroup)
 		if len(autoGroups) == 0 {
 			return nil, selectGroup, errors.New("auto groups is not enabled")
 		}
@@ -139,7 +171,7 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, 
 
 			logger.LogDebug(param.Ctx, "Auto selecting group: %s, ignored channels: %v", autoGroup, param.IgnoredChannelIds)
 
-			channel, _ = model.GetRandomSatisfiedChannel(autoGroup, param.ModelName, param.ignoredChannelIds(), param.RequestPath)
+			channel, _ = model.GetRandomSatisfiedChannelWithOptions(autoGroup, param.ModelName, param.ignoredChannelIds(), param.SelectionOptions())
 			if channel == nil {
 				// Current group has no available channel for this model, try next group
 				// 当前分组没有该模型的可用渠道，尝试下一个分组
@@ -163,7 +195,7 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, 
 			break
 		}
 	} else {
-		channel, err = model.GetRandomSatisfiedChannel(param.TokenGroup, param.ModelName, param.ignoredChannelIds(), param.RequestPath)
+		channel, err = model.GetRandomSatisfiedChannelWithOptions(param.TokenGroup, param.ModelName, param.ignoredChannelIds(), param.SelectionOptions())
 		if err != nil {
 			return nil, param.TokenGroup, err
 		}

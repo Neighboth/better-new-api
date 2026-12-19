@@ -99,21 +99,23 @@ type UnifiedTunnelSelection struct {
 }
 
 type vpngateTunnelSlot struct {
-	index      int
-	server     VPNGateServer
-	port       int
-	proxyURL   string
-	status     string // warming | connected | degraded | error
-	latencyMs  int64
-	inflight   int
-	lastUsedAt time.Time
-	startedAt  time.Time
-	lastProbed time.Time
-	lastError  string
-	cancel     context.CancelFunc
-	cmd        *exec.Cmd
-	readyCh    chan struct{}
-	onceReady  sync.Once
+	index         int
+	server        VPNGateServer
+	port          int
+	proxyURL      string
+	status        string // warming | connected | degraded | error
+	latencyMs     int64
+	inflight      int
+	lastUsedAt    time.Time
+	startedAt     time.Time
+	lastProbed    time.Time
+	lastError     string
+	probeFailures int
+	replacing     bool
+	cancel        context.CancelFunc
+	cmd           *exec.Cmd
+	readyCh       chan struct{}
+	onceReady     sync.Once
 }
 
 type vpngateSlotLauncher func(ctx context.Context, slotIdx int, srv VPNGateServer) (proxyURL string, port int, cmd *exec.Cmd, err error)
@@ -888,6 +890,8 @@ func (m *VPNGateManager) startSlot(slotIdx int, srv VPNGateServer) *vpngateTunne
 		slot.cmd = cmd
 		slot.status = "connected"
 		slot.lastError = ""
+		slot.probeFailures = 0
+		slot.replacing = false
 		if slot.latencyMs <= 0 {
 			slot.latencyMs = 150
 		}
@@ -911,7 +915,7 @@ func (m *VPNGateManager) RunHealthWatchdog(ctx context.Context) {
 			hasMissingOrErrored = true
 			continue
 		}
-		if s.status == "connected" && s.proxyURL != "" {
+		if s.status == "connected" && s.proxyURL != "" && !s.replacing {
 			snapshot = append(snapshot, s)
 		}
 	}
@@ -946,18 +950,34 @@ func (m *VPNGateManager) RunHealthWatchdog(ctx context.Context) {
 			probeCtx, cancel := context.WithTimeout(ctx, time.Duration(maxLatency+1000)*time.Millisecond)
 			defer cancel()
 			lat, err := prober(probeCtx, slot.proxyURL)
-			if err != nil || lat > maxLatency {
-				reason := "latency threshold exceeded"
-				if err != nil {
-					reason = err.Error()
+			if err != nil {
+				// One probe timeout on a long-haul relay is common; require two
+				// consecutive errors before replacing a slot. This keeps the
+				// observed connected count stable instead of churning several
+				// slots on a transient network hiccup.
+				replace := false
+				m.mu.Lock()
+				if m.slots[slot.index] == slot && !slot.replacing {
+					slot.probeFailures++
+					if slot.probeFailures >= 2 {
+						replace = true
+					}
 				}
-				m.ReplaceSlot(slot.index, reason)
+				m.mu.Unlock()
+				if replace {
+					m.ReplaceSlot(slot.index, err.Error())
+				}
+				return
+			}
+			if lat > maxLatency {
+				m.ReplaceSlot(slot.index, "latency threshold exceeded")
 				return
 			}
 			m.mu.Lock()
 			if m.slots[slot.index] == slot {
 				slot.latencyMs = lat
 				slot.lastProbed = time.Now()
+				slot.probeFailures = 0
 			}
 			m.mu.Unlock()
 		}(s)
@@ -969,10 +989,16 @@ func (m *VPNGateManager) RunHealthWatchdog(ctx context.Context) {
 // server from the current server list without disturbing other healthy slots.
 func (m *VPNGateManager) ReplaceSlot(slotIdx int, reason string) *vpngateTunnelSlot {
 	m.mu.Lock()
+	cur := m.slots[slotIdx]
+	if cur != nil && cur.replacing {
+		m.mu.Unlock()
+		return cur
+	}
+	if cur != nil {
+		cur.replacing = true
+	}
 	exclude := m.currentSlotIPsLocked()
-	if cur := m.slots[slotIdx]; cur != nil {
-		cur.status = "degraded"
-		cur.lastError = reason
+	if cur != nil {
 		exclude[cur.server.IP] = true
 	}
 	candidates, _, _ := SelectVPNGateCandidates(m.servers, 1, exclude)
@@ -987,8 +1013,18 @@ func (m *VPNGateManager) ReplaceSlot(slotIdx int, reason string) *vpngateTunnelS
 		candidates, _, _ = SelectVPNGateCandidates(m.servers, 1, activeOnly)
 	}
 	if len(candidates) == 0 {
+		if cur != nil {
+			cur.replacing = false
+		}
 		m.mu.Unlock()
 		return nil
+	}
+	if cur != nil {
+		// Only mark the old slot degraded once a replacement candidate is
+		// available; otherwise the pool permanently loses a live slot.
+		cur.status = "degraded"
+		cur.lastError = reason
+		cur.replacing = false
 	}
 	nextSrv := candidates[0]
 	m.triedIPs[nextSrv.IP] = time.Now()
@@ -1152,7 +1188,7 @@ func (m *VPNGateManager) ReportFailure(proxyURL string, reason string) {
 	m.mu.Lock()
 	targetIdx := -1
 	for idx, s := range m.slots {
-		if s != nil && s.proxyURL == trimmed {
+		if s != nil && s.proxyURL == trimmed && !s.replacing {
 			targetIdx = idx
 			break
 		}
@@ -1262,6 +1298,10 @@ func RefreshVPNGatePoolFeed(ctx context.Context) (VPNGatePoolStatus, error) {
 // StartUnifiedTunnelForChannel enables the unified embedded VPNGate + Psiphon pool for a channel.
 // Pure-Go embedded VPNGate starts immediately with zero external binaries; optional Psiphon warms in background.
 func StartUnifiedTunnelForChannel(channelID int) (PsiphonRuntimeStatus, VPNGatePoolStatus, error) {
+	if isUnifiedTunnelChannelDisabled(channelID) {
+		return PsiphonRuntimeStatus{Enabled: true, Status: "channel_disabled", LastError: errUnifiedTunnelChannelDisabled.Error()},
+			defaultVPNGateManager.Status(), errUnifiedTunnelChannelDisabled
+	}
 	defaultVPNGateManager.Start(channelID)
 	_ = model.SetChannelPsiphon(channelID, true, "", "vpngate_active", "", "")
 
@@ -1313,7 +1353,7 @@ func IsUnifiedTunnelEnabledForChannel(channelID int) bool {
 // AcquireUnifiedAnonTunnel selects an enabled Psiphon tunnel, a probed warm
 // VPNGate slot, or a fresh probed slot, subject to cooldown and capacity.
 func AcquireUnifiedAnonTunnel(channelID int, excludeProxies map[string]bool) (*UnifiedTunnelSelection, bool) {
-	if !IsUnifiedTunnelEnabledForChannel(channelID) {
+	if !IsUnifiedTunnelEnabledForChannel(channelID) || isUnifiedTunnelChannelDisabled(channelID) {
 		return nil, false
 	}
 	defaultVPNGateManager.Start(channelID)

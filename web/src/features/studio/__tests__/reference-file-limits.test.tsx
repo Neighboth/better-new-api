@@ -24,7 +24,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-function renderStudio() {
+function renderStudio(allowedFormats?: string[]) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
@@ -45,6 +45,7 @@ function renderStudio() {
             image_max_mib: 1,
             video_max_mib: 10,
             format_max_mib: { png: 2 },
+            ...(allowedFormats ? { allowed_formats: allowedFormats } : {}),
           },
         },
       ],
@@ -144,6 +145,54 @@ it('frame uploads reject files above the selected kind limit before posting', as
   await waitFor(() =>
     expect(error).toHaveBeenCalledWith(
       'Reference file exceeds the model limit (1 MiB).'
+    )
+  )
+  expect(post).not.toHaveBeenCalled()
+})
+
+it('reference uploads honor the model format allowlist before posting', async () => {
+  const post = renderStudio(['png'])
+  const error = vi.spyOn(toast, 'error')
+  fireEvent.change(screen.getByLabelText('Add media file'), {
+    target: {
+      files: [
+        new File([new Uint8Array(1024)], 'rejected.jpg', {
+          type: 'image/jpeg',
+        }),
+        new File([new Uint8Array(1024)], 'accepted.png', {
+          type: 'image/png',
+        }),
+      ],
+    },
+  })
+  await screen.findByRole('button', { name: 'Remove reference image 1' })
+  await waitFor(() =>
+    expect(error).toHaveBeenCalledWith(
+      '1 reference file(s) use a format that is not allowed for the selected model.'
+    )
+  )
+  expect(post).toHaveBeenCalledTimes(1)
+  expect(((post.mock.calls[0][1] as FormData).get('file') as File).name).toBe(
+    'accepted.png'
+  )
+})
+
+it('frame uploads reject a disallowed format before posting', async () => {
+  const post = renderStudio(['png'])
+  const error = vi.spyOn(toast, 'error')
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('button', { name: 'file-limits' }))
+  await user.click(
+    screen.getByRole('button', { name: /Advanced Frame & Negative Options/ })
+  )
+  fireEvent.change(screen.getAllByLabelText('Upload Image')[0], {
+    target: {
+      files: [new File(['jpeg'], 'frame.jpg', { type: 'image/jpeg' })],
+    },
+  })
+  await waitFor(() =>
+    expect(error).toHaveBeenCalledWith(
+      'This reference format is not allowed for the selected model.'
     )
   )
   expect(post).not.toHaveBeenCalled()

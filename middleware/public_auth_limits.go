@@ -7,7 +7,6 @@ import (
 	"errors"
 	"net/http"
 	"net/netip"
-	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -15,6 +14,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/i18n"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 )
@@ -70,14 +70,6 @@ redis.call('EXPIRE', KEYS[1], 120)
 return 1
 `
 
-func publicAuthPositiveEnv(name string, fallback int) int {
-	value, err := strconv.Atoi(strings.TrimSpace(os.Getenv(name)))
-	if err != nil || value <= 0 || value > 1000000 {
-		return fallback
-	}
-	return value
-}
-
 func publicAuthKey(kind, value string) string {
 	sum := sha256.Sum256([]byte(value))
 	return "rateLimit:{public-auth}:" + kind + ":" + hex.EncodeToString(sum[:])
@@ -98,6 +90,9 @@ func publicAuthIPKey(raw string) string {
 }
 
 func takePublicAuthBudget(ctx context.Context, rules []publicAuthRule) (int64, error) {
+	if len(rules) == 0 {
+		return 0, nil
+	}
 	if common.RedisEnabled {
 		if common.RDB == nil {
 			return 0, errors.New("public auth budget store is unavailable")
@@ -205,16 +200,24 @@ func PublicAuthRateLimit(scope string) gin.HandlerFunc {
 				_ = client.ZRem(ctx, key, leaseID).Err()
 			}()
 		}
-		maximum := publicAuthPositiveEnv("PUBLIC_MAIL_GLOBAL_HOURLY_LIMIT", 300)
-		ipMaximum := 20
+		setting := operation_setting.GetPublicAuthSetting()
+		rules := make([]publicAuthRule, 0, 2)
 		if scope == "register" {
-			maximum = publicAuthPositiveEnv("PUBLIC_REGISTER_GLOBAL_HOURLY_LIMIT", 100)
-			ipMaximum = publicAuthPositiveEnv("REGISTER_IP_DAILY_LIMIT", 8)
+			if setting.RegisterGlobalHourlyEnabled && setting.RegisterGlobalHourlyLimit > 0 {
+				rules = append(rules, publicAuthRule{key: publicAuthKey(scope+":global", "all"), maximum: setting.RegisterGlobalHourlyLimit, window: 3600})
+			}
+			if setting.RegisterIPDailyEnabled && setting.RegisterIPDailyLimit > 0 {
+				rules = append(rules, publicAuthRule{key: publicAuthKey(scope+":ip", publicAuthIPKey(c.ClientIP())), maximum: setting.RegisterIPDailyLimit, window: 86400})
+			}
+		} else {
+			if setting.MailGlobalHourlyEnabled && setting.MailGlobalHourlyLimit > 0 {
+				rules = append(rules, publicAuthRule{key: publicAuthKey(scope+":global", "all"), maximum: setting.MailGlobalHourlyLimit, window: 3600})
+			}
+			if setting.MailIPDailyEnabled && setting.MailIPDailyLimit > 0 {
+				rules = append(rules, publicAuthRule{key: publicAuthKey(scope+":ip", publicAuthIPKey(c.ClientIP())), maximum: setting.MailIPDailyLimit, window: 86400})
+			}
 		}
-		retryAfter, err := takePublicAuthBudget(c.Request.Context(), []publicAuthRule{
-			{key: publicAuthKey(scope+":global", "all"), maximum: maximum, window: 3600},
-			{key: publicAuthKey(scope+":ip", publicAuthIPKey(c.ClientIP())), maximum: ipMaximum, window: 86400},
-		})
+		retryAfter, err := takePublicAuthBudget(c.Request.Context(), rules)
 		if abortPublicAuthLimit(c, retryAfter, err) {
 			return
 		}
@@ -235,10 +238,15 @@ func PublicMailRecipientRateLimit() gin.HandlerFunc {
 		if parts[1] == "gmail.com" || parts[1] == "googlemail.com" {
 			email = strings.ReplaceAll(strings.SplitN(parts[0], "+", 2)[0], ".", "") + "@gmail.com"
 		}
-		retryAfter, err := takePublicAuthBudget(c.Request.Context(), []publicAuthRule{
-			{key: publicAuthKey("mail:recipient:cooldown", email), maximum: 1, window: 60},
-			{key: publicAuthKey("mail:recipient:daily", email), maximum: 5, window: 86400},
-		})
+		setting := operation_setting.GetPublicAuthSetting()
+		rules := make([]publicAuthRule, 0, 2)
+		if setting.RecipientCooldownEnabled && setting.RecipientCooldownSeconds > 0 {
+			rules = append(rules, publicAuthRule{key: publicAuthKey("mail:recipient:cooldown", email), maximum: 1, window: int64(setting.RecipientCooldownSeconds)})
+		}
+		if setting.RecipientDailyEnabled && setting.RecipientDailyLimit > 0 {
+			rules = append(rules, publicAuthRule{key: publicAuthKey("mail:recipient:daily", email), maximum: setting.RecipientDailyLimit, window: 86400})
+		}
+		retryAfter, err := takePublicAuthBudget(c.Request.Context(), rules)
 		if abortPublicAuthLimit(c, retryAfter, err) {
 			return
 		}

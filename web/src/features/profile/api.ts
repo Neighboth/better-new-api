@@ -197,6 +197,16 @@ export async function unbindCustomOAuth(
   return res.data
 }
 
+/** Remove one of the current user's built-in OAuth bindings. */
+export async function unbindSelfOAuthBinding(
+  bindingType: string
+): Promise<ApiResponse> {
+  const res = await api.delete(
+    `/api/user/bindings/${encodeURIComponent(bindingType)}`
+  )
+  return res.data
+}
+
 // ============================================================================
 // Checkin APIs
 // ============================================================================
@@ -226,7 +236,9 @@ export async function performCheckin(
     params.append('captcha_provider', captchaProvider)
   }
   const queryString = params.toString()
-  const url = queryString ? `/api/user/checkin?${queryString}` : '/api/user/checkin'
+  const url = queryString
+    ? `/api/user/checkin?${queryString}`
+    : '/api/user/checkin'
   const res = await api.post(url)
   return res.data
 }

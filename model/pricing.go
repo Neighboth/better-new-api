@@ -16,16 +16,16 @@ import (
 )
 
 type PricingChannel struct {
-	Id            int      `json:"id"`
-	Name          string   `json:"name"`
-	Type          int      `json:"type"`
-	Group         string   `json:"group"`
-	InputPrice    float64  `json:"input_price"`
-	OutputPrice   float64  `json:"output_price"`
-	CachePrice    *float64 `json:"cache_price,omitempty"`
-	ResponseTime  int      `json:"response_time"`
-	TPS           float64  `json:"tps,omitempty"`
-	TTFT          float64  `json:"ttft,omitempty"`
+	Id           int      `json:"id"`
+	Name         string   `json:"name"`
+	Type         int      `json:"type"`
+	Group        string   `json:"group"`
+	InputPrice   float64  `json:"input_price"`
+	OutputPrice  float64  `json:"output_price"`
+	CachePrice   *float64 `json:"cache_price,omitempty"`
+	ResponseTime int      `json:"response_time"`
+	TPS          float64  `json:"tps,omitempty"`
+	TTFT         float64  `json:"ttft,omitempty"`
 	// Uptime is the measured uptime of the model over the last day.
 	//
 	// The field is a pointer so that "the model served nothing" and "every
@@ -78,6 +78,10 @@ type Pricing struct {
 	// has no price of its own: the request is routed to a real model and billed
 	// as that model, so the square shows it without a price.
 	AutoModel bool `json:"auto_model,omitempty"`
+	// AgentOnly marks models served exclusively by channels restricted to
+	// coding agent / CLI clients. Such models are not reachable from regular
+	// SDKs or browsers.
+	AgentOnly bool `json:"agent_only,omitempty"`
 }
 
 type PricingVendor struct {
@@ -311,6 +315,23 @@ func updatePricing() {
 		groups.Add(ability.Group)
 	}
 
+	agentOnlyModels := make(map[string]bool)
+	nonAgentOnlyModels := make(map[string]bool)
+	for _, ability := range enableAbilities {
+		var channelSettings dto.ChannelSettings
+		if strings.TrimSpace(ability.ChannelSetting) != "" {
+			_ = common.Unmarshal([]byte(ability.ChannelSetting), &channelSettings)
+		}
+		if channelSettings.Capabilities != nil && channelSettings.Capabilities.AgentOnly {
+			agentOnlyModels[ability.Model] = true
+		} else {
+			nonAgentOnlyModels[ability.Model] = true
+		}
+	}
+	for agentModel := range nonAgentOnlyModels {
+		delete(agentOnlyModels, agentModel)
+	}
+
 	//这里使用切片而不是Set，因为一个模型可能支持多个端点类型，并且第一个端点是优先使用端点
 	modelSupportEndpointsStr := make(map[string][]string)
 	advancedCustomConfigs := loadPricingAdvancedCustomConfigs(enableAbilities)
@@ -408,7 +429,7 @@ func updatePricing() {
 	}
 	var chRows []channelAbilityRow
 	_ = DB.Table("abilities").
-		Select("abilities.model as model, channels.id as channel_id, channels.name as channel_name, channels.type as channel_type, channels.response_time as response_time, channels.model_ratio_override as model_ratio_override, channels." + commonGroupCol + " as " + commonGroupCol + ", channels.status as status").
+		Select("abilities.model as model, channels.id as channel_id, channels.name as channel_name, channels.type as channel_type, channels.response_time as response_time, channels.model_ratio_override as model_ratio_override, channels."+commonGroupCol+" as "+commonGroupCol+", channels.status as status").
 		Joins("JOIN channels ON abilities.channel_id = channels.id").
 		Where("abilities.enabled = ? AND channels.status = ?", true, 1).
 		Scan(&chRows).Error
@@ -481,6 +502,7 @@ func updatePricing() {
 			ModelName:              model,
 			EnableGroup:            groups.Items(),
 			SupportedEndpointTypes: modelSupportEndpointTypes[model],
+			AgentOnly:              agentOnlyModels[model],
 		}
 
 		// 补充模型元数据（描述、标签、供应商、状态、自定义展示）

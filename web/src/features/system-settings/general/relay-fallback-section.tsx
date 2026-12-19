@@ -12,6 +12,7 @@ import {
   FormItem,
   FormLabel,
 } from '@/components/ui/form'
+import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { useSiteModelOptions } from '@/features/channels/hooks/use-site-model-options'
@@ -36,6 +37,7 @@ const fallbackSchema = z.object({
   fallback_stt_models: z.string().optional().default(''),
   fallback_video_models: z.string().optional().default(''),
   fallback_system_prompt: z.string(),
+  first_token_timeout_seconds: z.coerce.number().int().min(0).max(3600),
 })
 
 type FallbackFormValues = z.infer<typeof fallbackSchema>
@@ -68,6 +70,8 @@ export function RelayFallbackSection({
       fallback_stt_models: 'relay_fallback_setting.fallback_stt_models',
       fallback_video_models: 'relay_fallback_setting.fallback_video_models',
       fallback_system_prompt: 'relay_fallback_setting.fallback_system_prompt',
+      first_token_timeout_seconds:
+        'relay_fallback_setting.first_token_timeout_seconds',
     }
 
     const updates = Object.entries(data).filter(
@@ -277,6 +281,42 @@ export function RelayFallbackSection({
                   {t(
                     'Prepended to system message. You can use variables ${modelid} and ${modelname} which will be automatically replaced with the requested model ID and display name.',
                     'Sistem mesajının önüne eklenir. İstenen model kimliği için ${modelid}, modelin görünen adı için ${modelname} değişkenlerini kullanabilirsiniz.'
+                  )}
+                </FormDescription>
+              </FormItem>
+            )}
+          />
+          <FormField
+            control={form.control}
+            name='first_token_timeout_seconds'
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>{t('First Token Timeout (Seconds)')}</FormLabel>
+                <FormControl>
+                  <Input
+                    {...field}
+                    type='number'
+                    min={0}
+                    max={3600}
+                    step={1}
+                    value={
+                      typeof field.value === 'number' ||
+                      typeof field.value === 'string'
+                        ? field.value
+                        : 0
+                    }
+                    onChange={(event) =>
+                      field.onChange(
+                        event.target.value === ''
+                          ? 0
+                          : Number(event.target.value)
+                      )
+                    }
+                  />
+                </FormControl>
+                <FormDescription>
+                  {t(
+                    'Stops a streaming attempt when no token arrives within this many seconds. Set 0 to disable the timer for long reasoning models.'
                   )}
                 </FormDescription>
               </FormItem>

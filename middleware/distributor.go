@@ -169,7 +169,7 @@ func Distribute() func(c *gin.Context) {
 						affinityUsable := false
 						preferred, err := model.CacheGetChannel(preferredChannelID)
 						if err == nil && preferred != nil && preferred.Status == common.ChannelStatusEnabled &&
-							channelSupportsRequestPath(preferred, c.Request.URL.Path, modelRequest.Model) {
+							channelSupportsRequestPath(c, preferred, c.Request.URL.Path, modelRequest.Model) {
 							if usingGroup == "auto" {
 								userGroup := common.GetContextKeyString(c, constant.ContextKeyUserGroup)
 								autoGroups := service.GetRequestAutoGroups(c, userGroup)
@@ -276,18 +276,28 @@ func isStreamContinuationRequest(c *gin.Context) bool {
 	return value == "1" || value == "true"
 }
 
-// channelSupportsRequestPath reports whether a channel can serve the request path.
-// Only Advanced Custom (type 58) channels are path-checked; all other channel types
-// always pass. A type-58 channel is usable only when one of its routes matches.
-func channelSupportsRequestPath(channel *model.Channel, requestPath string, requestModel string) bool {
+// channelSupportsRequestPath reports whether a channel can serve the request
+// path and model under its configured capabilities (Advanced Custom routes,
+// endpoint mode, agent/stream restrictions and context ceiling).
+func channelSupportsRequestPath(c *gin.Context, channel *model.Channel, requestPath string, requestModel string) bool {
 	if channel == nil {
 		return false
 	}
-	if channel.Type != constant.ChannelTypeAdvancedCustom {
-		return true
+	opts := model.ChannelSelectionOptions{
+		RequestPath: requestPath,
+		Model:       requestModel,
 	}
-	config := channel.GetOtherSettings().AdvancedCustom
-	return config != nil && config.SupportsPathForModel(requestPath, requestModel)
+	if c != nil {
+		if c.Request != nil {
+			opts.IsAgentClient = model.IsAgentClientUserAgent(c.Request.UserAgent())
+		}
+		if isStream, ok := c.Get(string(constant.ContextKeyIsStream)); ok {
+			if streamVal, ok := isStream.(bool); ok {
+				opts.StreamRequest = streamVal
+			}
+		}
+	}
+	return model.ChannelSupportsSelection(channel, opts)
 }
 
 // getModelFromRequest 从请求中读取模型信息

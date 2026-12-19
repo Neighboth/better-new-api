@@ -41,7 +41,7 @@ import {
   X,
   Timer,
 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   Area,
@@ -471,6 +471,7 @@ export function ProxyPool() {
     refetchInterval: (query) => {
       const data = query.state.data
       if (!data?.psiphon?.enabled) return false
+      if (data.psiphon.status === 'channel_disabled') return false
       const activeSlots = data.vpngate?.active_slots ?? 0
       const warmingSlots = data.vpngate?.warming_slots ?? 0
       return activeSlots === 0 || warmingSlots > 0 ? 5_000 : false
@@ -496,6 +497,9 @@ export function ProxyPool() {
   if (psiphonCount > 0) {
     psiphonBadgeClass = 'border-emerald-500/40 text-emerald-600'
     psiphonStatusLabel = t('Connected')
+  } else if (channelDetailData?.psiphon?.status === 'channel_disabled') {
+    psiphonBadgeClass = 'text-muted-foreground'
+    psiphonStatusLabel = t('Channel disabled')
   } else if (channelDetailData?.psiphon?.status === 'vpngate_only') {
     psiphonBadgeClass = 'text-muted-foreground'
     psiphonStatusLabel = t('Standby')
@@ -1317,10 +1321,13 @@ export function ProxyPool() {
                             channel.type === 69
                           const isPsiphon =
                             isAnon && Boolean(channel.psiphon_enabled)
+                          const channelDisabled = channel.status !== 1
                           const hasProxies = channel.assigned_keys > 0
                           let isComplete =
                             channel.assigned_keys === channel.multi_key_size
-                          if (isPsiphon) {
+                          if (channelDisabled) {
+                            isComplete = false
+                          } else if (isPsiphon) {
                             isComplete =
                               channel.psiphon_status === 'connected' ||
                               (channel.vpngate_active_slots ?? 0) > 0
@@ -1328,8 +1335,84 @@ export function ProxyPool() {
                             isComplete = hasProxies
                           }
                           const canRevert = hasProxies || isPsiphon
+                          let statusNode: ReactNode
+                          if (channelDisabled) {
+                            statusNode = (
+                              <Badge variant='secondary'>
+                                {t('Channel disabled')}
+                              </Badge>
+                            )
+                          } else if (isPsiphon) {
+                            const vgActive = channel.vpngate_active_slots ?? 0
+                            const vgTarget = channel.vpngate_target_slots ?? '—'
+                            const psCount =
+                              channel.psiphon_status === 'connected'
+                                ? (channel.psiphon_tunnel_count ?? 0)
+                                : 0
+                            const psConnected = psCount > 0
+                            const psError = channel.psiphon_status === 'error'
+                            const hasAnyHealthy = vgActive > 0 || psConnected
+                            let psShortLabel = t('Connecting...')
+                            if (psConnected && channel.psiphon_egress_ip) {
+                              psShortLabel = channel.psiphon_egress_ip
+                            } else if (psConnected) {
+                              psShortLabel = t('Connected')
+                            } else if (
+                              channel.psiphon_status === 'vpngate_only'
+                            ) {
+                              psShortLabel = t('Standby')
+                            } else if (
+                              channel.psiphon_status === 'reconnecting'
+                            ) {
+                              psShortLabel = t('Reconnecting...')
+                            } else if (psError) {
+                              psShortLabel = t('Unavailable')
+                            }
+                            let psBadgeClass =
+                              'border-amber-500/40 text-amber-600 dark:text-amber-400'
+                            if (hasAnyHealthy) {
+                              psBadgeClass =
+                                'border-emerald-500/40 bg-emerald-500/5 text-emerald-600 dark:text-emerald-400'
+                            } else if (psError) {
+                              psBadgeClass =
+                                'border-destructive/40 text-destructive'
+                            }
+                            statusNode = (
+                              <Badge
+                                variant='outline'
+                                className={cn(psBadgeClass)}
+                                title={
+                                  channel.psiphon_error ||
+                                  `Psiphon ${psCount} · VPNGate ${vgActive}/${vgTarget} · ${psShortLabel}`
+                                }
+                              >
+                                <Shield className='mr-1 h-3 w-3 shrink-0' />
+                                Psiphon {psCount} · VPNGate {vgActive}/
+                                {vgTarget}
+                              </Badge>
+                            )
+                          } else {
+                            statusNode = (
+                              <Badge
+                                variant={
+                                  channel.assigned_keys === 0
+                                    ? 'secondary'
+                                    : 'outline'
+                                }
+                                className={cn(
+                                  isComplete ? 'text-emerald-600' : undefined
+                                )}
+                              >
+                                {channel.assigned_keys} /{' '}
+                                {isAnon ? '∞' : channel.multi_key_size}
+                              </Badge>
+                            )
+                          }
                           return (
-                            <TableRow key={channel.id}>
+                            <TableRow
+                              key={channel.id}
+                              className={cn(channelDisabled && 'opacity-60')}
+                            >
                               <TableCell>
                                 <div className='font-medium'>
                                   {channel.name}
@@ -1341,83 +1424,7 @@ export function ProxyPool() {
                               <TableCell>
                                 {isAnon ? '∞' : channel.multi_key_size}
                               </TableCell>
-                              <TableCell>
-                                {isPsiphon ? (
-                                  (() => {
-                                    const vgActive =
-                                      channel.vpngate_active_slots ?? 0
-                                    const vgTarget =
-                                      channel.vpngate_target_slots ?? '—'
-                                    const psCount =
-                                      channel.psiphon_status === 'connected'
-                                        ? (channel.psiphon_tunnel_count ?? 0)
-                                        : 0
-                                    const psConnected = psCount > 0
-                                    const psError =
-                                      channel.psiphon_status === 'error'
-                                    const hasAnyHealthy =
-                                      vgActive > 0 || psConnected
-                                    let psShortLabel = t('Connecting...')
-                                    if (
-                                      psConnected &&
-                                      channel.psiphon_egress_ip
-                                    ) {
-                                      psShortLabel = channel.psiphon_egress_ip
-                                    } else if (psConnected) {
-                                      psShortLabel = t('Connected')
-                                    } else if (
-                                      channel.psiphon_status === 'vpngate_only'
-                                    ) {
-                                      psShortLabel = t('Standby')
-                                    } else if (
-                                      channel.psiphon_status === 'reconnecting'
-                                    ) {
-                                      psShortLabel = t('Reconnecting...')
-                                    } else if (psError) {
-                                      psShortLabel = t('Unavailable')
-                                    }
-                                    let psBadgeClass =
-                                      'border-amber-500/40 text-amber-600 dark:text-amber-400'
-                                    if (hasAnyHealthy) {
-                                      psBadgeClass =
-                                        'border-emerald-500/40 bg-emerald-500/5 text-emerald-600 dark:text-emerald-400'
-                                    } else if (psError) {
-                                      psBadgeClass =
-                                        'border-destructive/40 text-destructive'
-                                    }
-                                    return (
-                                      <Badge
-                                        variant='outline'
-                                        className={cn(psBadgeClass)}
-                                        title={
-                                          channel.psiphon_error ||
-                                          `Psiphon ${psCount} · VPNGate ${vgActive}/${vgTarget} · ${psShortLabel}`
-                                        }
-                                      >
-                                        <Shield className='mr-1 h-3 w-3 shrink-0' />
-                                        Psiphon {psCount} · VPNGate {vgActive}/
-                                        {vgTarget}
-                                      </Badge>
-                                    )
-                                  })()
-                                ) : (
-                                  <Badge
-                                    variant={
-                                      channel.assigned_keys === 0
-                                        ? 'secondary'
-                                        : 'outline'
-                                    }
-                                    className={cn(
-                                      isComplete
-                                        ? 'text-emerald-600'
-                                        : undefined
-                                    )}
-                                  >
-                                    {channel.assigned_keys} /{' '}
-                                    {isAnon ? '∞' : channel.multi_key_size}
-                                  </Badge>
-                                )}
-                              </TableCell>
+                              <TableCell>{statusNode}</TableCell>
                               <TableCell>
                                 <div className='flex justify-end gap-1'>
                                   <TooltipProvider>
@@ -1443,47 +1450,50 @@ export function ProxyPool() {
                                     </Tooltip>
 
                                     {/* Anonymous channels (OpenCode, Kilo Code, OHVCloud): Unified VPNGate + Psiphon button */}
-                                    {isAnon && !isPsiphon && !hasProxies && (
-                                      <Tooltip>
-                                        <TooltipTrigger
-                                          render={
-                                            <Button
-                                              size='icon'
-                                              variant='ghost'
-                                              disabled={
-                                                psiphonAssignMutation.isPending &&
+                                    {isAnon &&
+                                      !isPsiphon &&
+                                      !hasProxies &&
+                                      !channelDisabled && (
+                                        <Tooltip>
+                                          <TooltipTrigger
+                                            render={
+                                              <Button
+                                                size='icon'
+                                                variant='ghost'
+                                                disabled={
+                                                  psiphonAssignMutation.isPending &&
+                                                  psiphonAssignMutation.variables ===
+                                                    channel.id
+                                                }
+                                                onClick={() =>
+                                                  psiphonAssignMutation.mutate(
+                                                    channel.id
+                                                  )
+                                                }
+                                                aria-label={t(
+                                                  'Enable VPNGate + Psiphon'
+                                                )}
+                                              >
+                                                {psiphonAssignMutation.isPending &&
                                                 psiphonAssignMutation.variables ===
-                                                  channel.id
-                                              }
-                                              onClick={() =>
-                                                psiphonAssignMutation.mutate(
-                                                  channel.id
-                                                )
-                                              }
-                                              aria-label={t(
-                                                'Enable VPNGate + Psiphon'
-                                              )}
-                                            >
-                                              {psiphonAssignMutation.isPending &&
-                                              psiphonAssignMutation.variables ===
-                                                channel.id ? (
-                                                <Loader2 className='h-4 w-4 animate-spin' />
-                                              ) : (
-                                                <Shield className='h-4 w-4' />
-                                              )}
-                                            </Button>
-                                          }
-                                        />
-                                        <TooltipContent>
-                                          {t(
-                                            'Enable VPNGate + Psiphon (Multi-Tunnel Pool + Failover)'
-                                          )}
-                                        </TooltipContent>
-                                      </Tooltip>
-                                    )}
+                                                  channel.id ? (
+                                                  <Loader2 className='h-4 w-4 animate-spin' />
+                                                ) : (
+                                                  <Shield className='h-4 w-4' />
+                                                )}
+                                              </Button>
+                                            }
+                                          />
+                                          <TooltipContent>
+                                            {t(
+                                              'Enable VPNGate + Psiphon (Multi-Tunnel Pool + Failover)'
+                                            )}
+                                          </TooltipContent>
+                                        </Tooltip>
+                                      )}
 
                                     {/* Unified VPNGate + Psiphon active: Rotate IP button (Manual & Evenly hidden) */}
-                                    {isPsiphon && (
+                                    {isPsiphon && !channelDisabled && (
                                       <Tooltip>
                                         <TooltipTrigger
                                           render={
@@ -1520,8 +1530,8 @@ export function ProxyPool() {
                                       </Tooltip>
                                     )}
 
-                                    {/* Manual & Evenly assign hidden when Psiphon is bound */}
-                                    {!isPsiphon && (
+                                    {/* Manual & Evenly assign hidden when Psiphon is bound or the channel is disabled */}
+                                    {!isPsiphon && !channelDisabled && (
                                       <>
                                         <Tooltip>
                                           <TooltipTrigger
@@ -2752,30 +2762,89 @@ export function ProxyPool() {
                             {t('Rotate Exit IP')}
                           </Button>
                         </div>
-                        <Table aria-label={t('Psiphon Primary Tunnel Pool')}>
-                          <TableHeader>
-                            <TableRow>
-                              <TableHead>{t('tunnels')}</TableHead>
-                              <TableHead>{t('Psiphon Egress IP')}</TableHead>
-                              <TableHead>{t('Region')}</TableHead>
-                            </TableRow>
-                          </TableHeader>
-                          <TableBody>
-                            <TableRow>
-                              <TableCell>
+                        {(() => {
+                          let exits = channelDetailData.psiphon.exits ?? []
+                          if (
+                            exits.length === 0 &&
+                            psiphonCount > 0 &&
+                            channelDetailData.psiphon.egress_ip
+                          ) {
+                            exits = [
+                              {
+                                index: 0,
+                                egress_ip: channelDetailData.psiphon.egress_ip,
+                                region: channelDetailData.psiphon.region,
+                              },
+                            ]
+                          }
+                          return (
+                            <>
+                              <Table
+                                aria-label={t('Psiphon Primary Tunnel Pool')}
+                              >
+                                <TableHeader>
+                                  <TableRow>
+                                    <TableHead className='w-14'>#</TableHead>
+                                    <TableHead>{t('Exit IP')}</TableHead>
+                                    <TableHead>{t('Region')}</TableHead>
+                                    <TableHead>{t('Status')}</TableHead>
+                                  </TableRow>
+                                </TableHeader>
+                                <TableBody>
+                                  {exits.map((exit, index) => (
+                                    <TableRow
+                                      key={`${exit.index}:${exit.egress_ip}`}
+                                    >
+                                      <TableCell className='font-mono text-xs'>
+                                        #{index + 1}
+                                      </TableCell>
+                                      <TableCell className='font-mono text-xs'>
+                                        {exit.egress_ip}
+                                      </TableCell>
+                                      <TableCell className='text-xs'>
+                                        {exit.region ||
+                                          channelDetailData.psiphon?.region ||
+                                          '—'}
+                                      </TableCell>
+                                      <TableCell>
+                                        <Badge
+                                          variant='outline'
+                                          className='border-emerald-500/40 text-[10px] text-emerald-600'
+                                        >
+                                          {t('Connected')}
+                                        </Badge>
+                                      </TableCell>
+                                    </TableRow>
+                                  ))}
+                                  {exits.length === 0 && (
+                                    <TableRow>
+                                      <TableCell
+                                        colSpan={4}
+                                        className='text-muted-foreground text-xs'
+                                      >
+                                        {psiphonCount > 0
+                                          ? t('Measuring tunnel exits...')
+                                          : t('No observed tunnel exits yet')}
+                                      </TableCell>
+                                    </TableRow>
+                                  )}
+                                </TableBody>
+                              </Table>
+                              <p className='text-muted-foreground text-xs'>
                                 {psiphonCount} {t('tunnels')}
-                              </TableCell>
-                              <TableCell className='font-mono'>
-                                {(psiphonCount > 0 &&
-                                  channelDetailData.psiphon.egress_ip) ||
-                                  '—'}
-                              </TableCell>
-                              <TableCell>
-                                {channelDetailData.psiphon.region || '—'}
-                              </TableCell>
-                            </TableRow>
-                          </TableBody>
-                        </Table>
+                                {psiphonCount > 0
+                                  ? ` · ${t(
+                                      '{{observed}} of {{total}} tunnel exits observed',
+                                      {
+                                        observed: exits.length,
+                                        total: psiphonCount,
+                                      }
+                                    )}`
+                                  : ''}
+                              </p>
+                            </>
+                          )
+                        })()}
                         {channelDetailData.psiphon.last_error && (
                           <p className='text-muted-foreground text-xs'>
                             {channelDetailData.psiphon.last_error}

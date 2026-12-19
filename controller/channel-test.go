@@ -228,6 +228,32 @@ func testChannelInternal(ctx context.Context, channel *model.Channel, testUserID
 		}
 	}
 
+	// Honor channel capabilities before forcing stream or dispatching a test.
+	channelCapabilities := channel.GetSetting().Capabilities
+	if endpointType == "" && channelCapabilities != nil {
+		switch channelCapabilities.NormalizedEndpointMode() {
+		case dto.ChannelEndpointModeResponsesOnly:
+			requestPath = "/v1/responses"
+		case dto.ChannelEndpointModeChatOnly:
+			if !model.IsChatCompletionsRequestPath(requestPath) {
+				requestPath = "/v1/chat/completions"
+			}
+		}
+	}
+	if channelCapabilities != nil && channelCapabilities.StreamOnly {
+		isStream = true
+	}
+	if channelCapabilities != nil && !model.ChannelSupportsSelection(channel, model.ChannelSelectionOptions{
+		RequestPath:   requestPath,
+		Model:         testModel,
+		IsAgentClient: true,
+		StreamRequest: isStream,
+	}) {
+		return testResult{
+			localErr: fmt.Errorf("channel capabilities do not allow testing endpoint %s", requestPath),
+		}
+	}
+
 	// Codex backend requires streaming responses (Stream must be set to true)
 	if channel.Type == constant.ChannelTypeCodex || strings.Contains(strings.ToLower(testModel), "codex") {
 		isStream = true

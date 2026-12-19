@@ -54,9 +54,13 @@ const sensitiveSchema = z.object({
   SensitiveWords: z.string().optional(),
   ModerationEnabled: z.boolean(),
   ModerationModels: z.string().optional(),
+  ModerationPassThroughEnabled: z.boolean().optional(),
   ModerationExemptModels: z.string().optional(),
   ModerationExemptGroups: z.string().optional(),
   ModerationExemptUsers: z.string().optional(),
+  SensitiveExemptModels: z.string().optional(),
+  SensitiveExemptGroups: z.string().optional(),
+  SensitiveExemptUsers: z.string().optional(),
 })
 
 type SensitiveFormValues = z.infer<typeof sensitiveSchema>
@@ -194,7 +198,6 @@ export function SensitiveWordsSection({
                     <FormLabel>{t('Moderation models')}</FormLabel>
                     <FormControl>
                       <MultiSelect
-                        className='min-h-10 py-1.5'
                         aria-label={t('Moderation models')}
                         emptyText={modelEmptyText}
                         options={modelOptions}
@@ -214,6 +217,36 @@ export function SensitiveWordsSection({
                   </FormItem>
                 )}
               />
+              <FormField
+                control={form.control}
+                name='ModerationPassThroughEnabled'
+                render={({ field }) => (
+                  <SettingsSwitchItem>
+                    <SettingsSwitchContent>
+                      <FormLabel>
+                        {t(
+                          'Allow requests when the moderation provider is unavailable'
+                        )}
+                      </FormLabel>
+                      <FormDescription>
+                        {t(
+                          'Flagged content is always blocked. When enabled, upstream failures such as 429, 5xx, timeout, or an unreadable moderation verdict let the request continue unchecked. Disable to reject the request as moderation unavailable instead.'
+                        )}
+                      </FormDescription>
+                    </SettingsSwitchContent>
+                    <FormControl>
+                      <Switch
+                        checked={field.value ?? true}
+                        onCheckedChange={field.onChange}
+                      />
+                    </FormControl>
+                  </SettingsSwitchItem>
+                )}
+              />
+            </>
+          )}
+          {moderationEnabled && (
+            <>
               {(
                 ['ModerationExemptModels', 'ModerationExemptGroups'] as const
               ).map((name) => (
@@ -230,7 +263,6 @@ export function SensitiveWordsSection({
                       </FormLabel>
                       <FormControl>
                         <MultiSelect
-                          className='min-h-10 py-1.5'
                           aria-label={
                             name === 'ModerationExemptModels'
                               ? t('Exempt models')
@@ -258,10 +290,10 @@ export function SensitiveWordsSection({
                       <FormDescription>
                         {name === 'ModerationExemptModels'
                           ? t(
-                              'Requests for these models skip keyword filtering and model-based moderation.'
+                              'Requests for these models skip model-based moderation.'
                             )
                           : t(
-                              'Requests from these user groups skip keyword filtering and model-based moderation.'
+                              'Requests from these user groups skip model-based moderation.'
                             )}
                       </FormDescription>
                       <FormMessage />
@@ -277,7 +309,6 @@ export function SensitiveWordsSection({
                     <FormLabel>{t('Exempt users')}</FormLabel>
                     <FormControl>
                       <SettingsUserSelect
-                        className='min-h-10 py-1.5'
                         aria-label={t('Exempt users')}
                         selected={parseSettingList(field.value)
                           .map(Number)
@@ -288,8 +319,96 @@ export function SensitiveWordsSection({
                       />
                     </FormControl>
                     <FormDescription>
+                      {t('Exempt users skip model-based moderation.')}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </>
+          )}
+          {checkSensitiveEnabled && (
+            <>
+              <FormField
+                control={form.control}
+                name='SensitiveExemptModels'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('Keyword filter exempt models')}</FormLabel>
+                    <FormControl>
+                      <MultiSelect
+                        aria-label={t('Keyword filter exempt models')}
+                        emptyText={modelEmptyText}
+                        options={modelOptions}
+                        selected={parseSettingList(field.value)}
+                        onChange={(values) =>
+                          field.onChange(JSON.stringify(values))
+                        }
+                        placeholder={t(
+                          'Select models exempt from keyword filtering...'
+                        )}
+                      />
+                    </FormControl>
+                    <FormDescription>
                       {t(
-                        'Exemptions skip both sensitive keyword filtering and model-based moderation.'
+                        'Requests for these models skip the sensitive keyword filter but still go through model-based moderation.'
+                      )}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={form.control}
+                name='SensitiveExemptGroups'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('Keyword filter exempt groups')}</FormLabel>
+                    <FormControl>
+                      <MultiSelect
+                        aria-label={t('Keyword filter exempt groups')}
+                        options={(groups.data ?? []).map((group) => ({
+                          value: group,
+                          label: group,
+                        }))}
+                        selected={parseSettingList(field.value)}
+                        onChange={(values) =>
+                          field.onChange(JSON.stringify(values))
+                        }
+                        placeholder={t(
+                          'Select groups exempt from keyword filtering...'
+                        )}
+                      />
+                    </FormControl>
+                    <FormDescription>
+                      {t(
+                        'Requests from these groups skip the sensitive keyword filter but still go through model-based moderation.'
+                      )}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={form.control}
+                name='SensitiveExemptUsers'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('Keyword filter exempt users')}</FormLabel>
+                    <FormControl>
+                      <SettingsUserSelect
+                        aria-label={t('Keyword filter exempt users')}
+                        selected={parseSettingList(field.value)
+                          .map(Number)
+                          .filter((id) => Number.isSafeInteger(id) && id > 0)}
+                        onChange={(values) =>
+                          field.onChange(JSON.stringify(values))
+                        }
+                      />
+                    </FormControl>
+                    <FormDescription>
+                      {t(
+                        'These users skip the sensitive keyword filter but still go through model-based moderation.'
                       )}
                     </FormDescription>
                     <FormMessage />

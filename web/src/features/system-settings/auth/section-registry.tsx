@@ -23,6 +23,7 @@ import { BotProtectionSection } from './bot-protection-section'
 import { CustomOAuthSection } from './custom-oauth/custom-oauth-section'
 import { OAuthSection } from './oauth-section'
 import { PasskeySection } from './passkey-section'
+import { PublicAuthLimitsSection } from './public-auth-limits-section'
 
 const AUTH_SECTIONS = [
   {
@@ -105,22 +106,27 @@ const AUTH_SECTIONS = [
     id: 'bot-protection',
     titleKey: 'Bot Protection',
     build: (settings: AuthSettings) => (
-      <BotProtectionSection
-        defaultValues={{
-          CaptchaType: settings.CaptchaType || 'off',
-          TurnstileSiteKey: settings.TurnstileSiteKey,
-          TurnstileSecretKey: settings.TurnstileSecretKey,
-          RecaptchaSiteKey: settings.RecaptchaSiteKey,
-          RecaptchaSecretKey: settings.RecaptchaSecretKey,
-          HCaptchaSiteKey: settings.HCaptchaSiteKey,
-          MTCaptchaSiteKey: settings.MTCaptchaSiteKey,
-          MTCaptchaPrivateKey: settings.MTCaptchaPrivateKey,
-          AltchaHMACKey: settings.AltchaHMACKey,
-          HCaptchaSecretKey: settings.HCaptchaSecretKey,
-          CaptchaProviderOrder: settings.CaptchaProviderOrder || 'turnstile,recaptcha,hcaptcha,image',
-        }}
-        captchaFallbackEnabled={settings.CaptchaFallbackEnabled}
-      />
+      <>
+        <BotProtectionSection
+          defaultValues={{
+            CaptchaType: settings.CaptchaType || 'off',
+            TurnstileSiteKey: settings.TurnstileSiteKey,
+            TurnstileSecretKey: settings.TurnstileSecretKey,
+            RecaptchaSiteKey: settings.RecaptchaSiteKey,
+            RecaptchaSecretKey: settings.RecaptchaSecretKey,
+            HCaptchaSiteKey: settings.HCaptchaSiteKey,
+            MTCaptchaSiteKey: settings.MTCaptchaSiteKey,
+            MTCaptchaPrivateKey: settings.MTCaptchaPrivateKey,
+            AltchaHMACKey: settings.AltchaHMACKey,
+            HCaptchaSecretKey: settings.HCaptchaSecretKey,
+            CaptchaProviderOrder:
+              settings.CaptchaProviderOrder ||
+              'turnstile,recaptcha,hcaptcha,image',
+          }}
+          captchaFallbackEnabled={settings.CaptchaFallbackEnabled}
+        />
+        <PublicAuthLimitsSection settings={settings} />
+      </>
     ),
   },
   {

@@ -37,6 +37,7 @@ function renderFallback(chatModels = '', legacyModels = '') {
             fallback_stt_models: '',
             fallback_video_models: '',
             fallback_system_prompt: '',
+            first_token_timeout_seconds: 10,
           }}
         />
       </SettingsPageProvider>
@@ -122,6 +123,23 @@ describe('Relay fallback model selectors', () => {
     expect(
       screen.getByRole('combobox', { name: 'Video Fallback Models' })
     ).toBeEnabled()
+  })
+
+  it('saves a changed first token timeout and disables it with zero', async () => {
+    mockModels()
+    renderFallback()
+    const user = userEvent.setup()
+    const timeout = screen.getByLabelText('First Token Timeout (Seconds)')
+    expect(timeout).toHaveValue(10)
+    await user.clear(timeout)
+    await user.type(timeout, '0')
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await waitFor(() =>
+      expect(api.put).toHaveBeenCalledWith('/api/option/', {
+        key: 'relay_fallback_setting.first_token_timeout_seconds',
+        value: 0,
+      })
+    )
   })
 
   it('shows a catalogue error while retaining configured IDs', async () => {

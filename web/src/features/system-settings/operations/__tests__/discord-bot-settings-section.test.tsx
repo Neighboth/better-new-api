@@ -76,9 +76,9 @@ test('blocks a stale bot switch when Discord OAuth is off', () => {
   expect(toggle).toHaveAttribute('aria-disabled', 'true')
   fireEvent.click(toggle)
   expect(toggle).not.toBeChecked()
-  expect(
-    screen.getByText(/Discord OAuth Login is currently disabled/)
-  ).toBeVisible()
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    /Discord OAuth Login is currently disabled/
+  )
   client.clear()
 })
 

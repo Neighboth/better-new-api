@@ -17,13 +17,20 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Copy, Pin } from 'lucide-react'
-import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  memo,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Markdown } from '@/components/ui/markdown'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
-import { getLobeIcon } from '@/lib/lobe-icon'
 import { pickLocalizedValue } from '@/lib/content-language'
+import { getLobeIcon } from '@/lib/lobe-icon'
 import { getPinColorStyle } from '@/lib/pin-color'
 import { cn } from '@/lib/utils'
 
@@ -32,10 +39,7 @@ import { isTokenBasedModel } from '../lib/model-helpers'
 import { formatPrice, formatRequestPrice } from '../lib/price'
 import type { PricingModel, TokenUnit } from '../types'
 import { ModelBillingModeBadge } from './model-billing-mode-badge'
-import {
-  ModelCardTelemetry,
-  type ModelPerfBadgeData,
-} from './model-perf-badge'
+import { ModelCardTelemetry, type ModelPerfBadgeData } from './model-perf-badge'
 
 export interface ModelCardProps {
   model: PricingModel
@@ -65,7 +69,9 @@ function ModelAnnouncementHeader({
   useEffect(() => {
     const check = () => {
       if (containerRef.current && textRef.current) {
-        setIsOverflowing(textRef.current.scrollWidth > containerRef.current.clientWidth)
+        setIsOverflowing(
+          textRef.current.scrollWidth > containerRef.current.clientWidth
+        )
       }
     }
     check()
@@ -76,15 +82,15 @@ function ModelAnnouncementHeader({
   return (
     <div
       style={{ backgroundColor: bg, color }}
-      className='-mx-3.5 -mt-3.5 sm:-mx-5 sm:-mt-5 mb-3 px-3 py-1.5 rounded-t-xl overflow-hidden flex items-center justify-center text-xs font-semibold shadow-xs select-none'
+      className='-mx-3.5 -mt-3.5 mb-3 flex items-center justify-center overflow-hidden rounded-t-xl px-3 py-1.5 text-xs font-semibold shadow-xs select-none sm:-mx-5 sm:-mt-5'
     >
       <div
         ref={containerRef}
-        className='w-full overflow-hidden flex items-center justify-center'
+        className='flex w-full items-center justify-center overflow-hidden'
       >
         {isOverflowing ? (
           <div className='w-full overflow-hidden whitespace-nowrap group-hover:[animation-play-state:paused]'>
-            <div className='inline-flex items-center animate-marquee'>
+            <div className='animate-marquee inline-flex items-center'>
               <span ref={textRef} className='pr-8'>
                 {text}
               </span>
@@ -214,6 +220,170 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
     props.selectedGroup
   )
 
+  const perUnitBilling =
+    props.model.billing_mode === 'characters' ||
+    props.model.billing_mode === 'duration_second' ||
+    props.model.billing_mode === 'duration_minute' ||
+    props.model.billing_mode === 'duration_hour'
+  let billingUnit = 'hour'
+  if (props.model.billing_mode === 'characters') {
+    billingUnit = '1M chars'
+  } else if (props.model.billing_mode === 'duration_second') {
+    billingUnit = 'sec'
+  } else if (props.model.billing_mode === 'duration_minute') {
+    billingUnit = 'min'
+  }
+
+  let pricingContent: ReactNode
+  if (props.model.auto_model) {
+    // The auto model has no price: the request is billed as the model it
+    // picks, and a price on its card would be a number that never applies.
+    pricingContent = (
+      <p className='text-muted-foreground mt-3 text-xs'>
+        {t(
+          'No price of its own: every request is billed as the model the router picks for it.'
+        )}
+      </p>
+    )
+  } else if (perUnitBilling) {
+    pricingContent = (
+      <div className='mt-3 flex flex-col gap-0.5'>
+        <span className='text-muted-foreground font-sans text-[11px]'>
+          {t('Price')}
+        </span>
+        <div className='flex items-baseline gap-1 font-mono'>
+          <span className='text-foreground text-sm font-bold sm:text-base'>
+            {isTokenBased ? inputPrice : requestPrice}
+          </span>
+          <span className='text-muted-foreground/80 text-[11px]'>
+            / {billingUnit}
+          </span>
+        </div>
+      </div>
+    )
+  } else if (isTokenBased) {
+    pricingContent = hasCachedPrice ? (
+      <div className='mt-3 grid grid-cols-3 gap-2 sm:gap-4'>
+        <div className='flex min-w-0 flex-col gap-0.5'>
+          <span className='text-muted-foreground truncate font-sans text-[11px]'>
+            {t('Input')}
+          </span>
+          <div className='flex items-baseline gap-1 truncate font-mono'>
+            <span className='text-foreground text-sm font-bold sm:text-base'>
+              {inputPrice}
+            </span>
+            <span className='text-muted-foreground/80 shrink-0 text-[11px]'>
+              / {tokenUnitLabel}
+            </span>
+          </div>
+        </div>
+        <div className='flex min-w-0 flex-col gap-0.5'>
+          <span className='text-muted-foreground truncate font-sans text-[11px]'>
+            {t('Output')}
+          </span>
+          <div className='flex items-baseline gap-1 truncate font-mono'>
+            <span className='text-foreground text-sm font-bold sm:text-base'>
+              {outputPrice}
+            </span>
+            <span className='text-muted-foreground/80 shrink-0 text-[11px]'>
+              / {tokenUnitLabel}
+            </span>
+          </div>
+        </div>
+        <div className='flex min-w-0 flex-col gap-0.5'>
+          <span className='text-muted-foreground truncate font-sans text-[11px]'>
+            {t('Cache Read')}
+          </span>
+          <div className='flex items-baseline gap-1 truncate font-mono'>
+            <span className='text-foreground text-sm font-bold sm:text-base'>
+              {cachePrice}
+            </span>
+            <span className='text-muted-foreground/80 shrink-0 text-[11px]'>
+              / {tokenUnitLabel}
+            </span>
+          </div>
+        </div>
+      </div>
+    ) : (
+      <div className='mt-3 grid grid-cols-2 gap-2 sm:gap-4'>
+        <div className='flex min-w-0 flex-col gap-0.5'>
+          <span className='text-muted-foreground truncate font-sans text-[11px]'>
+            {t('Input')}
+          </span>
+          <div className='flex items-baseline gap-1 truncate font-mono'>
+            <span className='text-foreground text-sm font-bold sm:text-base'>
+              {inputPrice}
+            </span>
+            <span className='text-muted-foreground/80 shrink-0 text-[11px]'>
+              / {tokenUnitLabel}
+            </span>
+          </div>
+        </div>
+        <div className='flex min-w-0 flex-col gap-0.5'>
+          <span className='text-muted-foreground truncate font-sans text-[11px]'>
+            {t('Output')}
+          </span>
+          <div className='flex items-baseline gap-1 truncate font-mono'>
+            <span className='text-foreground text-sm font-bold sm:text-base'>
+              {outputPrice}
+            </span>
+            <span className='text-muted-foreground/80 shrink-0 text-[11px]'>
+              / {tokenUnitLabel}
+            </span>
+          </div>
+        </div>
+      </div>
+    )
+  } else if (props.model.billing_mode === 'input_only') {
+    pricingContent = (
+      <div className='mt-3 flex flex-col gap-0.5'>
+        <span className='text-muted-foreground font-sans text-[11px]'>
+          {t('Input')}
+        </span>
+        <div className='flex items-baseline gap-1 font-mono'>
+          <span className='text-foreground text-sm font-bold sm:text-base'>
+            {inputPrice}
+          </span>
+          <span className='text-muted-foreground/80 text-[11px]'>
+            / {tokenUnitLabel}
+          </span>
+        </div>
+      </div>
+    )
+  } else if (props.model.billing_mode === 'output_only') {
+    pricingContent = (
+      <div className='mt-3 flex flex-col gap-0.5'>
+        <span className='text-muted-foreground font-sans text-[11px]'>
+          {t('Output')}
+        </span>
+        <div className='flex items-baseline gap-1 font-mono'>
+          <span className='text-foreground text-sm font-bold sm:text-base'>
+            {outputPrice}
+          </span>
+          <span className='text-muted-foreground/80 text-[11px]'>
+            / {tokenUnitLabel}
+          </span>
+        </div>
+      </div>
+    )
+  } else {
+    pricingContent = (
+      <div className='mt-3 flex flex-col gap-0.5'>
+        <span className='text-muted-foreground font-sans text-[11px]'>
+          {t('Price')}
+        </span>
+        <div className='flex items-baseline gap-1 font-mono'>
+          <span className='text-foreground text-sm font-bold sm:text-base'>
+            {requestPrice}
+          </span>
+          <span className='text-muted-foreground/80 text-[11px]'>
+            / {t('request')}
+          </span>
+        </div>
+      </div>
+    )
+  }
+
   return (
     <div
       onClick={props.onClick}
@@ -243,7 +413,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
               )}
             </div>
             <div className='min-w-0 flex-1'>
-              <div className='flex items-center gap-2 flex-wrap'>
+              <div className='flex flex-wrap items-center gap-2'>
                 <h3 className='text-foreground truncate font-mono text-[15px] leading-tight font-bold'>
                   {props.model.display_name || props.model.model_name}
                 </h3>
@@ -262,15 +432,20 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
                 )}
                 <ModelBillingModeBadge
                   model={props.model}
-                  className='shrink-0 text-[10px] py-0 px-1.5 h-4.5'
+                  className='h-4.5 shrink-0 px-1.5 py-0 text-[10px]'
                 />
+                {props.model.agent_only && (
+                  <span className='inline-flex shrink-0 items-center rounded-full border border-violet-500/40 bg-violet-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-violet-700 dark:text-violet-300'>
+                    {t('Agent Only')}
+                  </span>
+                )}
               </div>
-              <div className='mt-1 flex items-center gap-1.5 text-xs text-muted-foreground/75 font-mono'>
+              <div className='text-muted-foreground/75 mt-1 flex items-center gap-1.5 font-mono text-xs'>
                 <span className='truncate'>{props.model.model_name}</span>
                 <button
                   type='button'
                   onClick={handleCopy}
-                  className='text-muted-foreground/50 hover:text-foreground p-0.5 rounded transition-colors inline-flex items-center cursor-pointer shrink-0'
+                  className='text-muted-foreground/50 hover:text-foreground inline-flex shrink-0 cursor-pointer items-center rounded p-0.5 transition-colors'
                   title={t('Copy ID')}
                 >
                   <Copy className='size-2.5' />
@@ -282,13 +457,13 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
 
         {/* Tagline / Extra Text (Shown on top of description or as extra callout) */}
         {props.model.tagline && (
-          <div className='text-xs font-semibold text-foreground/80 mt-2.5 line-clamp-1'>
+          <div className='text-foreground/80 mt-2.5 line-clamp-1 text-xs font-semibold'>
             {props.model.tagline}
           </div>
         )}
 
         {/* Description */}
-        <div className='text-muted-foreground mt-2 line-clamp-2 text-[13px] leading-relaxed prose prose-xs dark:prose-invert max-w-none'>
+        <div className='text-muted-foreground prose prose-xs dark:prose-invert mt-2 line-clamp-2 max-w-none text-[13px] leading-relaxed'>
           {props.model.description ? (
             <Markdown>{props.model.description}</Markdown>
           ) : (
@@ -298,16 +473,16 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
 
         {/* Property Boxes (Up to 8 custom boxes) */}
         {propertyBoxes.length > 0 && (
-          <div className='mt-2.5 grid grid-cols-2 sm:grid-cols-4 gap-2'>
-            {propertyBoxes.map((box, idx) => (
+          <div className='mt-2.5 grid grid-cols-2 gap-2 sm:grid-cols-4'>
+            {propertyBoxes.map((box) => (
               <div
-                key={idx}
-                className='rounded-xl border border-border/60 bg-muted/20 px-3 py-2 flex flex-col justify-between'
+                key={`${String(box.label)}-${String(box.value)}`}
+                className='border-border/60 bg-muted/20 flex flex-col justify-between rounded-xl border px-3 py-2'
               >
-                <span className='text-[10px] text-muted-foreground font-medium truncate leading-tight'>
+                <span className='text-muted-foreground truncate text-[10px] leading-tight font-medium'>
                   {box.label}
                 </span>
-                <span className='text-xs font-bold text-foreground truncate mt-1 leading-tight'>
+                <span className='text-foreground mt-1 truncate text-xs leading-tight font-bold'>
                   {box.value}
                 </span>
               </div>
@@ -317,162 +492,17 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
 
         {/* Dynamic Pricing Callout (Matching Image 2) */}
         {isDynamicPricing && (
-          <div className='text-xs font-semibold text-amber-600 dark:text-amber-400 mt-2.5'>
+          <div className='mt-2.5 text-xs font-semibold text-amber-600 dark:text-amber-400'>
             {t('Dynamic Pricing')}
           </div>
         )}
 
         {/* Pricing Grid: Matching Image 2 (Dedicated Input, Output, Cache Read columns) */}
-        {props.model.auto_model ? (
-          // The auto model has no price: the request is billed as the model it
-          // picks, and a price on its card would be a number that never applies.
-          <p className='text-muted-foreground mt-3 text-xs'>
-            {t('No price of its own: every request is billed as the model the router picks for it.')}
-          </p>
-        ) : props.model.billing_mode === 'characters' ||
-          props.model.billing_mode === 'duration_second' ||
-          props.model.billing_mode === 'duration_minute' ||
-          props.model.billing_mode === 'duration_hour' ? (
-          <div className='mt-3 flex flex-col gap-0.5'>
-            <span className='text-[11px] text-muted-foreground font-sans'>
-              {t('Price')}
-            </span>
-            <div className='flex items-baseline gap-1 font-mono'>
-              <span className='text-sm sm:text-base font-bold text-foreground'>
-                {isTokenBased ? inputPrice : requestPrice}
-              </span>
-              <span className='text-[11px] text-muted-foreground/80'>
-                /{' '}
-                {props.model.billing_mode === 'characters'
-                  ? '1M chars'
-                  : props.model.billing_mode === 'duration_second'
-                    ? 'sec'
-                    : props.model.billing_mode === 'duration_minute'
-                      ? 'min'
-                      : 'hour'}
-              </span>
-            </div>
-          </div>
-        ) : isTokenBased ? (
-          hasCachedPrice ? (
-            <div className='mt-3 grid grid-cols-3 gap-2 sm:gap-4'>
-              <div className='flex flex-col gap-0.5 min-w-0'>
-                <span className='text-[11px] text-muted-foreground font-sans truncate'>
-                  {t('Input')}
-                </span>
-                <div className='flex items-baseline gap-1 font-mono truncate'>
-                  <span className='text-sm sm:text-base font-bold text-foreground'>
-                    {inputPrice}
-                  </span>
-                  <span className='text-[11px] text-muted-foreground/80 shrink-0'>
-                    / {tokenUnitLabel}
-                  </span>
-                </div>
-              </div>
-              <div className='flex flex-col gap-0.5 min-w-0'>
-                <span className='text-[11px] text-muted-foreground font-sans truncate'>
-                  {t('Output')}
-                </span>
-                <div className='flex items-baseline gap-1 font-mono truncate'>
-                  <span className='text-sm sm:text-base font-bold text-foreground'>
-                    {outputPrice}
-                  </span>
-                  <span className='text-[11px] text-muted-foreground/80 shrink-0'>
-                    / {tokenUnitLabel}
-                  </span>
-                </div>
-              </div>
-              <div className='flex flex-col gap-0.5 min-w-0'>
-                <span className='text-[11px] text-muted-foreground font-sans truncate'>
-                  {t('Cache Read')}
-                </span>
-                <div className='flex items-baseline gap-1 font-mono truncate'>
-                  <span className='text-sm sm:text-base font-bold text-foreground'>
-                    {cachePrice}
-                  </span>
-                  <span className='text-[11px] text-muted-foreground/80 shrink-0'>
-                    / {tokenUnitLabel}
-                  </span>
-                </div>
-              </div>
-            </div>
-          ) : (
-            <div className='mt-3 grid grid-cols-2 gap-2 sm:gap-4'>
-              <div className='flex flex-col gap-0.5 min-w-0'>
-                <span className='text-[11px] text-muted-foreground font-sans truncate'>
-                  {t('Input')}
-                </span>
-                <div className='flex items-baseline gap-1 font-mono truncate'>
-                  <span className='text-sm sm:text-base font-bold text-foreground'>
-                    {inputPrice}
-                  </span>
-                  <span className='text-[11px] text-muted-foreground/80 shrink-0'>
-                    / {tokenUnitLabel}
-                  </span>
-                </div>
-              </div>
-              <div className='flex flex-col gap-0.5 min-w-0'>
-                <span className='text-[11px] text-muted-foreground font-sans truncate'>
-                  {t('Output')}
-                </span>
-                <div className='flex items-baseline gap-1 font-mono truncate'>
-                  <span className='text-sm sm:text-base font-bold text-foreground'>
-                    {outputPrice}
-                  </span>
-                  <span className='text-[11px] text-muted-foreground/80 shrink-0'>
-                    / {tokenUnitLabel}
-                  </span>
-                </div>
-              </div>
-            </div>
-          )
-        ) : props.model.billing_mode === 'input_only' ? (
-          <div className='mt-3 flex flex-col gap-0.5'>
-            <span className='text-[11px] text-muted-foreground font-sans'>
-              {t('Input')}
-            </span>
-            <div className='flex items-baseline gap-1 font-mono'>
-              <span className='text-sm sm:text-base font-bold text-foreground'>
-                {inputPrice}
-              </span>
-              <span className='text-[11px] text-muted-foreground/80'>
-                / {tokenUnitLabel}
-              </span>
-            </div>
-          </div>
-        ) : props.model.billing_mode === 'output_only' ? (
-          <div className='mt-3 flex flex-col gap-0.5'>
-            <span className='text-[11px] text-muted-foreground font-sans'>
-              {t('Output')}
-            </span>
-            <div className='flex items-baseline gap-1 font-mono'>
-              <span className='text-sm sm:text-base font-bold text-foreground'>
-                {outputPrice}
-              </span>
-              <span className='text-[11px] text-muted-foreground/80'>
-                / {tokenUnitLabel}
-              </span>
-            </div>
-          </div>
-        ) : (
-          <div className='mt-3 flex flex-col gap-0.5'>
-            <span className='text-[11px] text-muted-foreground font-sans'>
-              {t('Price')}
-            </span>
-            <div className='flex items-baseline gap-1 font-mono'>
-              <span className='text-sm sm:text-base font-bold text-foreground'>
-                {requestPrice}
-              </span>
-              <span className='text-[11px] text-muted-foreground/80'>
-                / {t('request')}
-              </span>
-            </div>
-          </div>
-        )}
+        {pricingContent}
 
         {/* Groups & Endpoints row (Matching Image 2) */}
-        <div className='mt-3 flex items-center justify-between text-xs text-muted-foreground font-mono gap-2'>
-          <div className='flex items-center gap-1.5 shrink-0'>
+        <div className='text-muted-foreground mt-3 flex items-center justify-between gap-2 font-mono text-xs'>
+          <div className='flex shrink-0 items-center gap-1.5'>
             <span className='text-muted-foreground/80'>{t('Groups')}</span>
             <span className='text-foreground font-medium'>
               {primaryGroup || 'default'}
@@ -484,16 +514,16 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
             )}
           </div>
           {endpoints.length > 0 ? (
-            <div className='flex items-center gap-1.5 min-w-0 truncate text-right'>
+            <div className='flex min-w-0 items-center gap-1.5 truncate text-right'>
               <span className='text-muted-foreground/80 shrink-0'>
                 {t('Endpoints')}
               </span>
-              <span className='text-foreground font-medium truncate'>
+              <span className='text-foreground truncate font-medium'>
                 {endpoints.join(', ')}
               </span>
             </div>
           ) : (
-            <span className='text-muted-foreground/60 text-[11px] shrink-0'>
+            <span className='text-muted-foreground/60 shrink-0 text-[11px]'>
               {tokenUnitLabel}
             </span>
           )}
@@ -502,7 +532,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
 
       <div>
         {/* Divider */}
-        <div className='border-t border-border/50 my-2.5' />
+        <div className='border-border/50 my-2.5 border-t' />
 
         {/* Footer: OpenRouter style metrics with dense vertical bars below Status */}
         <ModelCardTelemetry

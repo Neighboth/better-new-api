@@ -40,14 +40,28 @@ type TicketClientTimezone struct {
 	HasOffset bool
 }
 
+// TicketPresence is the ephemeral live-support presence of the user/visitor of
+// a ticket: the page they are on, whether the widget is open and the draft text
+// they are currently typing. It is intentionally kept in memory only and
+// expires automatically when the client stops reporting.
+type TicketPresence struct {
+	Page       string `json:"page,omitempty"`
+	WidgetOpen bool   `json:"widget_open"`
+	Draft      string `json:"draft,omitempty"`
+	IsTyping   bool   `json:"is_typing"`
+	UpdatedAt  int64  `json:"updated_at,omitempty"`
+}
+
 type TicketHub struct {
-	clients    map[*TicketClient]bool
-	register   chan *TicketClient
-	unregister chan *TicketClient
-	typing     map[int]time.Time
-	activity   map[int]string
-	timezones  map[int]TicketClientTimezone
-	mu         sync.RWMutex
+	clients      map[*TicketClient]bool
+	register     chan *TicketClient
+	unregister   chan *TicketClient
+	typing       map[int]time.Time
+	activity     map[int]string
+	timezones    map[int]TicketClientTimezone
+	presence     map[int]TicketPresence
+	presenceSeen map[int]time.Time
+	mu           sync.RWMutex
 }
 
 var GlobalTicketHub = NewTicketHub()
@@ -118,12 +132,14 @@ func cleanupExpiredLiveSupportTickets() {
 
 func NewTicketHub() *TicketHub {
 	hub := &TicketHub{
-		clients:    make(map[*TicketClient]bool),
-		register:   make(chan *TicketClient),
-		unregister: make(chan *TicketClient),
-		typing:     make(map[int]time.Time),
-		activity:   make(map[int]string),
-		timezones:  make(map[int]TicketClientTimezone),
+		clients:      make(map[*TicketClient]bool),
+		register:     make(chan *TicketClient),
+		unregister:   make(chan *TicketClient),
+		typing:       make(map[int]time.Time),
+		activity:     make(map[int]string),
+		timezones:    make(map[int]TicketClientTimezone),
+		presence:     make(map[int]TicketPresence),
+		presenceSeen: make(map[int]time.Time),
 	}
 	go hub.run()
 	return hub
@@ -156,6 +172,73 @@ func (h *TicketHub) GetTicketTimezone(ticketId int) (TicketClientTimezone, bool)
 }
 
 const ticketTypingTTL = 90 * time.Second
+
+const ticketPresenceTTL = 2 * time.Minute
+
+func sanitizePresenceText(value string, maxRunes int) string {
+	value = strings.TrimSpace(value)
+	if value == "" || maxRunes <= 0 {
+		return ""
+	}
+	var b strings.Builder
+	count := 0
+	for _, r := range value {
+		if r == '\n' || r == '\t' {
+			r = ' '
+		}
+		if r < 0x20 || r == 0x7f {
+			continue
+		}
+		if count >= maxRunes {
+			break
+		}
+		b.WriteRune(r)
+		count++
+	}
+	return strings.TrimSpace(b.String())
+}
+
+// SetUserPresence records the visitor's current page, widget state and draft
+// text, then broadcasts it to admins viewing this ticket.
+func (h *TicketHub) SetUserPresence(ticketId int, page string, widgetOpen bool, draft string, isTyping bool) {
+	if ticketId <= 0 {
+		return
+	}
+	presence := TicketPresence{
+		Page:       sanitizePresenceText(page, 300),
+		WidgetOpen: widgetOpen,
+		Draft:      sanitizePresenceText(draft, 500),
+		IsTyping:   isTyping && sanitizePresenceText(draft, 500) != "",
+		UpdatedAt:  time.Now().Unix(),
+	}
+	h.mu.Lock()
+	if h.presence == nil {
+		h.presence = make(map[int]TicketPresence)
+	}
+	if h.presenceSeen == nil {
+		h.presenceSeen = make(map[int]time.Time)
+	}
+	h.presence[ticketId] = presence
+	h.presenceSeen[ticketId] = time.Now().Add(ticketPresenceTTL)
+	h.mu.Unlock()
+	h.BroadcastToTicket(ticketId, "user_presence", presence)
+}
+
+// GetUserPresence returns the live presence of a ticket's visitor. Expired
+// entries are reported as empty so stale drafts/pages are never shown.
+func (h *TicketHub) GetUserPresence(ticketId int) TicketPresence {
+	if ticketId <= 0 {
+		return TicketPresence{}
+	}
+	h.mu.RLock()
+	presence, ok := h.presence[ticketId]
+	seen := h.presenceSeen[ticketId]
+	h.mu.RUnlock()
+	if !ok || (!seen.IsZero() && time.Now().After(seen)) {
+		return TicketPresence{}
+	}
+	return presence
+}
 
 func (h *TicketHub) SetTicketTyping(ticketId int, isTyping bool) {
 	if ticketId <= 0 {
@@ -398,6 +481,24 @@ func (c *TicketClient) readPump() {
 			if ticketId > 0 && c.Role >= common.RoleAdminUser {
 				c.Hub.SetTicketTyping(ticketId, isTyping)
 			}
+		case "presence":
+			// A visitor reports their current page, widget state and live draft.
+			ticketId := c.TicketId
+			if tid, ok := incoming["ticket_id"].(float64); ok && int(tid) > 0 {
+				ticketId = int(tid)
+			}
+			if ticketId <= 0 || c.Role >= common.RoleAdminUser || c.UserId <= 0 {
+				continue
+			}
+			ticket, tErr := model.GetTicketById(ticketId)
+			if tErr != nil || ticket == nil || ticket.UserId != c.UserId {
+				continue
+			}
+			page, _ := incoming["page"].(string)
+			widgetOpen, _ := incoming["widget_open"].(bool)
+			draft, _ := incoming["draft"].(string)
+			isTyping, _ := incoming["is_typing"].(bool)
+			c.Hub.SetUserPresence(ticketId, page, widgetOpen, draft, isTyping)
 		case "send_message":
 			// Live chat or ticket message sent over WebSocket
 			content, _ := incoming["content"].(string)

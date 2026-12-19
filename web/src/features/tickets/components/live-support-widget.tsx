@@ -54,6 +54,8 @@ import {
   getTicketConfig,
   getTicketDetail,
   getUserTickets,
+  setGuestTicketPresence,
+  setTicketPresence,
   uploadGuestTicketMedia,
   uploadTicketMedia,
 } from '../api'
@@ -335,6 +337,104 @@ export function LiveSupportWidget() {
   const guestToolActivity = guestTicketData?.tool_activity || ''
   const userIsTyping = Boolean(liveTicketDetail?.data?.is_typing)
   const userToolActivity = liveTicketDetail?.data?.tool_activity || ''
+
+  const presenceDraftRef = useRef('')
+  const presenceOpenRef = useRef(false)
+  const presenceTargetRef = useRef<
+    | { mode: 'guest'; sessionKey: string }
+    | { mode: 'user'; ticketId: number }
+    | null
+  >(null)
+  const presenceLastSentRef = useRef(0)
+  const presenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  let activeDraft = ''
+  if (open) {
+    activeDraft = auth.user ? quickMessage : guestReply
+  }
+  presenceDraftRef.current = activeDraft
+  presenceOpenRef.current = open
+  if (
+    isEnabled &&
+    !auth.user &&
+    guestSession &&
+    guestTicketData?.ticket?.id &&
+    guestTicketData.ticket.status !== 'closed'
+  ) {
+    presenceTargetRef.current = { mode: 'guest', sessionKey: guestSession }
+  } else if (isEnabled && auth.user && effectiveLiveTicketId) {
+    presenceTargetRef.current = {
+      mode: 'user',
+      ticketId: effectiveLiveTicketId,
+    }
+  } else {
+    presenceTargetRef.current = null
+  }
+  let presenceTargetKey = ''
+  const activePresenceTarget = presenceTargetRef.current
+  if (activePresenceTarget) {
+    presenceTargetKey =
+      activePresenceTarget.mode === 'guest'
+        ? `guest:${activePresenceTarget.sessionKey}`
+        : `user:${activePresenceTarget.ticketId}`
+  }
+
+  const sendPresence = useCallback(() => {
+    const target = presenceTargetRef.current
+    if (!isEnabled || !target) return
+    const isOpen = presenceOpenRef.current
+    const draft = isOpen ? presenceDraftRef.current.slice(0, 500) : ''
+    const page =
+      typeof window !== 'undefined'
+        ? `${window.location.pathname}${window.location.search}`.slice(0, 300)
+        : ''
+    const payload = {
+      page,
+      widget_open: isOpen,
+      draft,
+      is_typing: isOpen && draft.trim().length > 0,
+    }
+    presenceLastSentRef.current = Date.now()
+    if (target.mode === 'guest') {
+      void setGuestTicketPresence(target.sessionKey, payload).catch(() => {})
+    } else {
+      void setTicketPresence(target.ticketId, payload).catch(() => {})
+    }
+  }, [isEnabled])
+
+  useEffect(() => {
+    if (!presenceTargetKey) return
+    sendPresence()
+    const timer = setInterval(() => {
+      if (
+        typeof document !== 'undefined' &&
+        document.visibilityState === 'hidden'
+      ) {
+        return
+      }
+      sendPresence()
+    }, 3000)
+    return () => clearInterval(timer)
+  }, [presenceTargetKey, open, sendPresence])
+
+  useEffect(() => {
+    if (!presenceTargetKey || !open) return
+    if (presenceTimerRef.current) return
+    const wait = Math.max(0, 800 - (Date.now() - presenceLastSentRef.current))
+    if (wait === 0) {
+      sendPresence()
+      return
+    }
+    presenceTimerRef.current = setTimeout(() => {
+      presenceTimerRef.current = null
+      sendPresence()
+    }, wait)
+  }, [guestReply, quickMessage, open, presenceTargetKey, sendPresence])
+
+  useEffect(() => {
+    return () => {
+      if (presenceTimerRef.current) clearTimeout(presenceTimerRef.current)
+    }
+  }, [])
 
   useEffect(() => {
     if (open) {

@@ -1,7 +1,4 @@
-import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-
-import { Button } from '@/components/ui/button'
 
 import { apiTesterBody } from './api-tester-document'
 import type { InteractiveMode } from './interactive-fence'
@@ -18,82 +15,44 @@ export function BlogInteractiveExample(props: {
   mode: InteractiveMode
 }) {
   const { t } = useTranslation()
-  const [running, setRunning] = useState(false)
   const supported =
     typeof HTMLIFrameElement !== 'undefined' &&
     'credentialless' in HTMLIFrameElement.prototype
   const mode = props.mode
   const title =
     mode.kind === 'tester' ? t('API tester') : t('Interactive example')
-  let start = t('Run interactive example')
-  let notice = t(
-    'Interactive examples run in a credentialless, isolated frame without site data. Fetches and external resources are blocked; CORS is not bypassed.'
-  )
-  let destination = ''
-  if (mode.kind === 'online') {
-    start = t('Run online example')
-    notice = t(
-      'Author scripts can read your input and use external forms, frames and requests. Do not enter secrets. Destination:'
+
+  if (!supported) {
+    return (
+      <section
+        className='text-muted-foreground my-4 rounded-lg border p-3 text-xs'
+        aria-label={title}
+      >
+        {t(
+          'Interactive examples require a browser with credentialless frame support.'
+        )}
+      </section>
     )
-    destination = mode.url.origin
-  } else if (mode.kind === 'tester') {
-    start = t('Open API tester')
-    notice = t(
-      'Send shares your input and optional Bearer key with this endpoint. Verify it first. Never enter a site key.'
-    )
-    destination = mode.url.href
   }
 
   return (
-    <section
-      className='my-4 space-y-3 rounded-lg border p-3'
-      aria-label={title}
-    >
-      <p className='text-muted-foreground text-xs'>
-        {notice}
-        {destination && (
-          <code dir='ltr' className='text-foreground mt-1 block break-all'>
-            {destination}
-          </code>
+    <section className='my-4' aria-label={title}>
+      <iframe
+        title={title}
+        sandbox={
+          mode.kind === 'online' ? 'allow-scripts allow-forms' : 'allow-scripts'
+        }
+        referrerPolicy='no-referrer'
+        {...{ credentialless: '' }}
+        allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'; payment 'none'; usb 'none'; fullscreen 'none'"
+        srcDoc={exampleDocument(
+          mode,
+          mode.kind === 'tester'
+            ? apiTesterBody(mode.url.href, props.html, t)
+            : props.html
         )}
-      </p>
-      {!supported && (
-        <p className='text-muted-foreground text-xs'>
-          {t(
-            'Interactive examples require a browser with credentialless frame support.'
-          )}
-        </p>
-      )}
-      <Button
-        type='button'
-        size='sm'
-        variant='outline'
-        disabled={!supported}
-        onClick={() => setRunning(!running)}
-        aria-expanded={running}
-      >
-        {running ? t('Stop interactive example') : start}
-      </Button>
-      {supported && running && (
-        <iframe
-          title={title}
-          sandbox={
-            mode.kind === 'online'
-              ? 'allow-scripts allow-forms'
-              : 'allow-scripts'
-          }
-          referrerPolicy='no-referrer'
-          {...{ credentialless: '' }}
-          allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'; payment 'none'; usb 'none'; fullscreen 'none'"
-          srcDoc={exampleDocument(
-            mode,
-            mode.kind === 'tester'
-              ? apiTesterBody(mode.url.href, props.html, t)
-              : props.html
-          )}
-          className='h-96 w-full rounded-md border bg-white'
-        />
-      )}
+        className='h-96 w-full rounded-md border bg-white'
+      />
     </section>
   )
 }

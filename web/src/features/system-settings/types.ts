@@ -339,6 +339,23 @@ export type AuthSettings = {
   'passkey.allow_insecure_origin': boolean
   'passkey.user_verification': 'required' | 'preferred' | 'discouraged'
   'passkey.attachment_preference': '' | 'platform' | 'cross-platform'
+  'public_auth_setting.mail_global_hourly_enabled'?: boolean
+  'public_auth_setting.mail_global_hourly_limit'?: number
+  'public_auth_setting.mail_ip_daily_enabled'?: boolean
+  'public_auth_setting.mail_ip_daily_limit'?: number
+  'public_auth_setting.register_global_hourly_enabled'?: boolean
+  'public_auth_setting.register_global_hourly_limit'?: number
+  'public_auth_setting.register_ip_daily_enabled'?: boolean
+  'public_auth_setting.register_ip_daily_limit'?: number
+  'public_auth_setting.recipient_cooldown_enabled'?: boolean
+  'public_auth_setting.recipient_cooldown_seconds'?: number
+  'public_auth_setting.recipient_daily_enabled'?: boolean
+  'public_auth_setting.recipient_daily_limit'?: number
+  'public_auth_setting.email_verification_rate_enabled'?: boolean
+  'public_auth_setting.email_verification_rate_max'?: number
+  'public_auth_setting.email_verification_rate_window_seconds'?: number
+  'public_auth_setting.email_verification_daily_enabled'?: boolean
+  'public_auth_setting.email_verification_daily_max'?: number
 }
 
 export type ContentSettings = {
@@ -791,6 +808,7 @@ export type OperationsSettings = {
   'relay_fallback_setting.fallback_stt_models'?: string
   'relay_fallback_setting.fallback_video_models'?: string
   'relay_fallback_setting.fallback_system_prompt': string
+  'relay_fallback_setting.first_token_timeout_seconds'?: number
   'user_blocklist_setting.enabled': boolean
   'user_blocklist_setting.allow_channels': boolean
   'user_blocklist_setting.allow_models': boolean
@@ -809,6 +827,7 @@ export type OperationsSettings = {
   'byog_setting.enabled'?: boolean
   'online_search_setting.engine'?: string
   'online_search_setting.searxng_url'?: string
+  'online_search_setting.searxng_engines'?: string
   'online_search_setting.price_per_search'?: number
   'online_search_setting.max_searches'?: number
 
@@ -916,9 +935,13 @@ export type SecuritySettings = {
   SensitiveWords: string
   ModerationEnabled: boolean
   ModerationModels: string
+  ModerationPassThroughEnabled?: boolean
   ModerationExemptModels?: string
   ModerationExemptGroups?: string
   ModerationExemptUsers?: string
+  SensitiveExemptModels?: string
+  SensitiveExemptGroups?: string
+  SensitiveExemptUsers?: string
   'fetch_setting.enable_ssrf_protection': boolean
   'fetch_setting.allow_private_ip': boolean
   'fetch_setting.domain_filter_mode': boolean

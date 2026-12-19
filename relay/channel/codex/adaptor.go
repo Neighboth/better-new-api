@@ -134,6 +134,14 @@ func (a *Adaptor) ConvertOpenAIResponsesRequest(c *gin.Context, info *relaycommo
 	if isCompact {
 		return request, nil
 	}
+	// The Codex backend only supports streaming responses. A non-stream client
+	// request is still sent upstream as a stream and the response handler
+	// buffers the SSE events into one response in the client's format.
+	if info != nil && !info.IsStream {
+		stream := true
+		request.Stream = &stream
+		info.UpstreamStreamForced = true
+	}
 	// codex: store must be false
 	request.Store = json.RawMessage("false")
 	// rm max_output_tokens
@@ -159,10 +167,16 @@ func (a *Adaptor) DoResponse(c *gin.Context, resp *http.Response, info *relaycom
 		if info.IsStream {
 			return openai.OaiResponsesStreamHandler(c, info, resp)
 		}
+		if isEventStreamResponse(resp) {
+			return openai.OaiResponsesBufferedStreamHandler(c, info, resp)
+		}
 		return openai.OaiResponsesHandler(c, info, resp)
 	case relayconstant.RelayModeChatCompletions:
 		if info.IsStream {
 			return openai.OaiResponsesToChatStreamHandler(c, info, resp)
+		}
+		if isEventStreamResponse(resp) {
+			return openai.OaiResponsesToChatBufferedStreamHandler(c, info, resp)
 		}
 		return openai.OaiResponsesToChatHandler(c, info, resp)
 	default:
@@ -176,6 +190,13 @@ func (a *Adaptor) GetModelList() []string {
 
 func (a *Adaptor) GetChannelName() string {
 	return ChannelName
+}
+
+func isEventStreamResponse(resp *http.Response) bool {
+	if resp == nil {
+		return false
+	}
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Type"))), "text/event-stream")
 }
 
 func (a *Adaptor) GetRequestURL(info *relaycommon.RelayInfo) (string, error) {
@@ -230,7 +251,7 @@ func (a *Adaptor) SetupRequestHeader(c *gin.Context, req *http.Header, info *rel
 	// Clients may omit it or include parameters like `application/json; charset=utf-8`,
 	// which can be rejected by the upstream. Force the exact media type.
 	req.Set("Content-Type", "application/json")
-	if info.IsStream {
+	if info.IsStream || info.UpstreamStreamForced {
 		req.Set("Accept", "text/event-stream")
 	} else if req.Get("Accept") == "" {
 		req.Set("Accept", "application/json")

@@ -28,7 +28,6 @@ import {
   OPENAI_FIELD_PASSTHROUGH_TYPES,
 } from '../constants'
 import type { Channel } from '../types'
-import { formatModelsArray } from './model-mapping-validation'
 import {
   CHANNEL_TYPE_ADVANCED_CUSTOM,
   advancedCustomConfigUsesRelativeUpstreamPath,
@@ -37,6 +36,7 @@ import {
   stringifyAdvancedCustomConfig,
   validateAdvancedCustomConfig,
 } from './advanced-custom'
+import { formatModelsArray } from './model-mapping-validation'
 
 // ============================================================================
 // Form Validation Schema
@@ -206,7 +206,10 @@ export const channelFormSchema = z
     openai_organization: z.string().optional(),
     models: z.union([
       z.string().min(1, ERROR_MESSAGES.REQUIRED_MODELS),
-      z.array(z.string()).min(1, ERROR_MESSAGES.REQUIRED_MODELS).transform((arr) => arr.join(',')),
+      z
+        .array(z.string())
+        .min(1, ERROR_MESSAGES.REQUIRED_MODELS)
+        .transform((arr) => arr.join(',')),
     ]),
     group: z.array(z.string()).min(1, ERROR_MESSAGES.REQUIRED_GROUP),
     model_mapping: z
@@ -273,6 +276,24 @@ export const channelFormSchema = z
     pass_through_body_enabled: z.boolean().optional(),
     system_prompt: z.string().optional(),
     system_prompt_override: z.boolean().optional(),
+    // Channel capability restrictions (stored in setting JSON)
+    capabilities_endpoint_mode: z
+      .enum(['both', 'chat_only', 'responses_only'])
+      .optional(),
+    capabilities_stream_only: z.boolean().optional(),
+    capabilities_agent_only: z.boolean().optional(),
+    capabilities_max_context_tokens: z
+      .number()
+      .int()
+      .min(0)
+      .max(2147483647)
+      .optional(),
+    // Upstream client identity preset and custom headers (stored in setting JSON)
+    client_profile: z.string().optional(),
+    client_headers: z
+      .string()
+      .optional()
+      .refine(isOptionalModelMapping, ERROR_MESSAGES.INVALID_JSON),
     // Type-specific settings (stored in settings JSON)
     is_enterprise_account: z.boolean().optional(), // OpenRouter specific
     vertex_key_type: z.enum(['json', 'api_key']).optional(), // Vertex AI specific
@@ -447,6 +468,12 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   pass_through_body_enabled: false,
   system_prompt: '',
   system_prompt_override: false,
+  capabilities_endpoint_mode: 'both' as 'both' | 'chat_only' | 'responses_only',
+  capabilities_stream_only: false,
+  capabilities_agent_only: false,
+  capabilities_max_context_tokens: 0,
+  client_profile: 'custom',
+  client_headers: '',
   // Type-specific settings
   is_enterprise_account: false,
   vertex_key_type: 'json',
@@ -488,6 +515,15 @@ export function transformChannelToFormDefaults(
     pass_through_body_enabled: false,
     system_prompt: '',
     system_prompt_override: false,
+    capabilities_endpoint_mode: 'both' as
+      | 'both'
+      | 'chat_only'
+      | 'responses_only',
+    capabilities_stream_only: false,
+    capabilities_agent_only: false,
+    capabilities_max_context_tokens: 0,
+    client_profile: 'custom',
+    client_headers: '',
   }
 
   if (channel.setting) {
@@ -497,6 +533,28 @@ export function transformChannelToFormDefaults(
       const shards = normalizeHttp2ConnectionShards(
         parsed.http2_connection_shards
       )
+      const parsedCapabilities =
+        parsed.capabilities && typeof parsed.capabilities === 'object'
+          ? parsed.capabilities
+          : {}
+      const rawEndpointMode = parsedCapabilities.endpoint_mode
+      const endpointMode =
+        rawEndpointMode === 'chat_only' || rawEndpointMode === 'responses_only'
+          ? rawEndpointMode
+          : 'both'
+      const rawMaxContext = parsedCapabilities.max_context_tokens
+      const maxContextTokens =
+        typeof rawMaxContext === 'number' &&
+        Number.isInteger(rawMaxContext) &&
+        rawMaxContext > 0
+          ? rawMaxContext
+          : 0
+      const parsedClientHeaders =
+        parsed.client_headers &&
+        typeof parsed.client_headers === 'object' &&
+        !Array.isArray(parsed.client_headers)
+          ? parsed.client_headers
+          : null
       extraSettings = {
         force_format: parsed.force_format || false,
         thinking_to_content: parsed.thinking_to_content || false,
@@ -510,6 +568,18 @@ export function transformChannelToFormDefaults(
         pass_through_body_enabled: parsed.pass_through_body_enabled || false,
         system_prompt: parsed.system_prompt || '',
         system_prompt_override: parsed.system_prompt_override || false,
+        capabilities_endpoint_mode: endpointMode,
+        capabilities_stream_only: parsedCapabilities.stream_only === true,
+        capabilities_agent_only: parsedCapabilities.agent_only === true,
+        capabilities_max_context_tokens: maxContextTokens,
+        client_profile:
+          typeof parsed.client_profile === 'string' &&
+          parsed.client_profile.trim()
+            ? parsed.client_profile
+            : 'custom',
+        client_headers: parsedClientHeaders
+          ? JSON.stringify(parsedClientHeaders, null, 2)
+          : '',
       }
     } catch (error) {
       // eslint-disable-next-line no-console
@@ -642,6 +712,52 @@ export function buildSettingJSON(formData: ChannelFormValues): string {
     protocol === HTTP_PROTOCOL_HTTP1
       ? 1
       : normalizeHttp2ConnectionShards(formData.http2_connection_shards)
+
+  const capabilities: Record<string, unknown> = {}
+  if (
+    formData.capabilities_endpoint_mode === 'chat_only' ||
+    formData.capabilities_endpoint_mode === 'responses_only'
+  ) {
+    capabilities.endpoint_mode = formData.capabilities_endpoint_mode
+  }
+  if (formData.capabilities_stream_only) {
+    capabilities.stream_only = true
+  }
+  if (formData.capabilities_agent_only) {
+    capabilities.agent_only = true
+  }
+  if (
+    typeof formData.capabilities_max_context_tokens === 'number' &&
+    formData.capabilities_max_context_tokens > 0
+  ) {
+    capabilities.max_context_tokens = Math.min(
+      2147483647,
+      Math.trunc(formData.capabilities_max_context_tokens)
+    )
+  }
+  if (Object.keys(capabilities).length > 0) {
+    settingObj.capabilities = capabilities
+  }
+
+  const profile = formData.client_profile?.trim()
+  if (profile && profile !== 'custom') {
+    settingObj.client_profile = profile
+  }
+  if (formData.client_headers?.trim()) {
+    try {
+      const parsedHeaders = JSON.parse(formData.client_headers)
+      if (
+        parsedHeaders &&
+        typeof parsedHeaders === 'object' &&
+        !Array.isArray(parsedHeaders) &&
+        Object.keys(parsedHeaders).length > 0
+      ) {
+        settingObj.client_headers = parsedHeaders
+      }
+    } catch {
+      // Invalid JSON is rejected by the form schema before submit.
+    }
+  }
 
   // Omit defaults so unchanged channels keep equivalent JSON.
   if (protocol === HTTP_PROTOCOL_HTTP1) {
@@ -813,7 +929,10 @@ export function transformFormDataToCreatePayload(formData: ChannelFormValues): {
     base_url: normalizeBaseUrl(formData.base_url) || null,
     key: formData.key,
     openai_organization: formData.openai_organization || null,
-    models: typeof formData.models === 'string' ? formData.models : formatModelsArray(formData.models),
+    models:
+      typeof formData.models === 'string'
+        ? formData.models
+        : formatModelsArray(formData.models),
     group: formatGroups(formData.group),
     model_mapping: formData.model_mapping || null,
     priority: formData.priority || null,
@@ -862,7 +981,10 @@ export function transformFormDataToUpdatePayload(
     type: formData.type,
     base_url: normalizeBaseUrl(formData.base_url) || null,
     openai_organization: formData.openai_organization || null,
-    models: typeof formData.models === 'string' ? formData.models : formatModelsArray(formData.models),
+    models:
+      typeof formData.models === 'string'
+        ? formData.models
+        : formatModelsArray(formData.models),
     group: formatGroups(formData.group),
     model_mapping: formData.model_mapping || null,
     priority: formData.priority ?? 0,

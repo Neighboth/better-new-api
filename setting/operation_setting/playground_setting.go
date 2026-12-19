@@ -102,6 +102,36 @@ type ReferenceFileLimits struct {
 	AudioMaxMiB  int            `json:"audio_max_mib,omitempty"`
 	VideoMaxMiB  int            `json:"video_max_mib,omitempty"`
 	FormatMaxMiB map[string]int `json:"format_max_mib,omitempty"`
+	// AllowedFormats narrows every reference path to the listed lowercase
+	// extensions. Empty means every supported format stays available.
+	AllowedFormats []string `json:"allowed_formats,omitempty"`
+}
+
+// AllowsFormat reports whether the selected model accepts this reference
+// extension. Extensions are case-insensitive and an optional leading dot is
+// ignored. An empty allowlist preserves the historical behavior.
+func (limits ReferenceFileLimits) AllowsFormat(format string) bool {
+	if len(limits.AllowedFormats) == 0 {
+		return true
+	}
+	format = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(format)), ".")
+	for _, allowed := range limits.AllowedFormats {
+		if strings.TrimPrefix(strings.ToLower(strings.TrimSpace(allowed)), ".") == format {
+			return true
+		}
+	}
+	return false
+}
+
+// IsKnownStudioReferenceFormat reports whether the extension is one of the
+// reference formats validated by the Studio pipeline.
+func IsKnownStudioReferenceFormat(format string) bool {
+	switch strings.TrimPrefix(strings.ToLower(strings.TrimSpace(format)), ".") {
+	case "png", "jpg", "jpeg", "webp", "gif", "mp4", "webm", "mov", "mp3", "wav", "ogg", "m4a":
+		return true
+	default:
+		return false
+	}
 }
 
 // PlaygroundSetting is the administrator configuration of the playground and

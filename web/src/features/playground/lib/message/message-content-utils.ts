@@ -65,6 +65,27 @@ function shouldShowMessageContent(
   return versionContent.length > 0
 }
 
+/**
+ * User messages keep their literal whitespace (indentation, tabs, repeated
+ * spaces, blank lines) unless they contain Markdown the user asked to render.
+ * Markdown normalizes leading whitespace, which silently destroyed indented
+ * prompts and pasted snippets in the user bubble.
+ */
+export function shouldRenderUserMarkdown(text: string): boolean {
+  return (
+    /(^|\n)\s*(```|~~~)/.test(text) ||
+    /(^|\n)\s{0,3}#{1,6}\s/.test(text) ||
+    /(^|\n)\s{0,3}>\s/.test(text) ||
+    /(^|\n)\s{0,3}([-*+]|\d+[.)])\s+/.test(text) ||
+    /(^|\n)\s{0,3}([-*_])(?:\s*\2){2,}\s*(\n|$)/.test(text) ||
+    /(^|\n)\s*\|?(\s*:?-+:?\s*\|)+\s*:?-+:?\s*\|?\s*(\n|$)/.test(text) ||
+    /`[^`\n]+`/.test(text) ||
+    /\*\*[^*\n]+\*\*|__[^_\n]+__|~~[^~\n]+~~/.test(text) ||
+    /!?\[[^\]\n]+\]\([^)\n]+\)/.test(text) ||
+    /<[a-z][a-z0-9-]*(\s[^>]*)?>/i.test(text)
+  )
+}
+
 function getDisplayContent(message: Message, versionContent: string): string {
   if (message.from !== MESSAGE_ROLES.ASSISTANT) {
     return versionContent

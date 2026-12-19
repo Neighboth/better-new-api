@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 
 	"github.com/gin-gonic/gin"
 )
@@ -12,19 +13,20 @@ import (
 const (
 	EmailVerificationRateLimitMark      = "EV"
 	EmailVerificationDailyRateLimitMark = "EVD"
-	EmailVerificationMaxRequests        = 2     // 30秒内最多2次
-	EmailVerificationDuration           = 30    // 30秒时间窗口
-	EmailVerificationDailyMaxRequests   = 20    // 同一IP每天最多20封注册验证邮件
 	EmailVerificationDailyDuration      = 86400 // 24小时时间窗口
 )
 
 func checkDailyEmailVerificationLimit(c *gin.Context) bool {
+	limit := operation_setting.GetPublicAuthSetting().EmailVerificationDailyMax
+	if limit <= 0 {
+		return true
+	}
 	ip := c.ClientIP()
 	if common.RedisEnabled {
 		allowed, _, _, err := redisFixedWindowTake(
 			c.Request.Context(),
 			redisIPRateLimitKey(EmailVerificationDailyRateLimitMark, ip),
-			EmailVerificationDailyMaxRequests,
+			limit,
 			EmailVerificationDailyDuration,
 		)
 		if err == nil {
@@ -32,31 +34,40 @@ func checkDailyEmailVerificationLimit(c *gin.Context) bool {
 		}
 	}
 	key := EmailVerificationDailyRateLimitMark + ":" + ip
-	return inMemoryRateLimiter.Request(key, EmailVerificationDailyMaxRequests, EmailVerificationDailyDuration)
+	return inMemoryRateLimiter.Request(key, limit, EmailVerificationDailyDuration)
 }
 
 func abortDailyEmailVerificationLimit(c *gin.Context) {
 	c.JSON(http.StatusTooManyRequests, gin.H{
 		"success": false,
 		"code":    "EMAIL_VERIFICATION_DAILY_LIMIT",
-		"message": "Daily email verification limit reached for this IP address (max 20 per day). Please try again tomorrow.",
+		"message": "Daily email verification limit reached for this IP address. Please try again tomorrow.",
 	})
 	c.Abort()
 }
 
 func redisEmailVerificationRateLimiter(c *gin.Context) {
+	setting := operation_setting.GetPublicAuthSetting()
+	if !setting.EmailVerificationRateEnabled || setting.EmailVerificationRateMax <= 0 || setting.EmailVerificationRateWindowSec <= 0 {
+		if !setting.EmailVerificationDailyEnabled || setting.EmailVerificationDailyMax <= 0 || checkDailyEmailVerificationLimit(c) {
+			c.Next()
+		} else {
+			abortDailyEmailVerificationLimit(c)
+		}
+		return
+	}
 	allowed, _, ttlSeconds, err := redisFixedWindowTake(
 		c.Request.Context(),
 		redisIPRateLimitKey(EmailVerificationRateLimitMark, c.ClientIP()),
-		EmailVerificationMaxRequests,
-		EmailVerificationDuration,
+		setting.EmailVerificationRateMax,
+		int64(setting.EmailVerificationRateWindowSec),
 	)
 	if err != nil {
 		memoryEmailVerificationRateLimiter(c)
 		return
 	}
 	if !allowed {
-		waitSeconds := int64(EmailVerificationDuration)
+		waitSeconds := int64(setting.EmailVerificationRateWindowSec)
 		if ttlSeconds > 0 {
 			waitSeconds = ttlSeconds
 		}
@@ -68,7 +79,7 @@ func redisEmailVerificationRateLimiter(c *gin.Context) {
 		c.Abort()
 		return
 	}
-	if !checkDailyEmailVerificationLimit(c) {
+	if setting.EmailVerificationDailyEnabled && setting.EmailVerificationDailyMax > 0 && !checkDailyEmailVerificationLimit(c) {
 		abortDailyEmailVerificationLimit(c)
 		return
 	}
@@ -76,9 +87,18 @@ func redisEmailVerificationRateLimiter(c *gin.Context) {
 }
 
 func memoryEmailVerificationRateLimiter(c *gin.Context) {
+	setting := operation_setting.GetPublicAuthSetting()
+	if !setting.EmailVerificationRateEnabled || setting.EmailVerificationRateMax <= 0 || setting.EmailVerificationRateWindowSec <= 0 {
+		if !setting.EmailVerificationDailyEnabled || setting.EmailVerificationDailyMax <= 0 || checkDailyEmailVerificationLimit(c) {
+			c.Next()
+		} else {
+			abortDailyEmailVerificationLimit(c)
+		}
+		return
+	}
 	key := EmailVerificationRateLimitMark + ":" + c.ClientIP()
 
-	if !inMemoryRateLimiter.Request(key, EmailVerificationMaxRequests, EmailVerificationDuration) {
+	if !inMemoryRateLimiter.Request(key, setting.EmailVerificationRateMax, int64(setting.EmailVerificationRateWindowSec)) {
 		c.JSON(http.StatusTooManyRequests, gin.H{
 			"success": false,
 			"message": "发送过于频繁，请稍后再试",
@@ -86,7 +106,7 @@ func memoryEmailVerificationRateLimiter(c *gin.Context) {
 		c.Abort()
 		return
 	}
-	if !checkDailyEmailVerificationLimit(c) {
+	if setting.EmailVerificationDailyEnabled && setting.EmailVerificationDailyMax > 0 && !checkDailyEmailVerificationLimit(c) {
 		abortDailyEmailVerificationLimit(c)
 		return
 	}

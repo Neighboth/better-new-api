@@ -77,6 +77,23 @@ const defaultAuthSettings: AuthSettings = {
   'passkey.allow_insecure_origin': false,
   'passkey.user_verification': 'preferred',
   'passkey.attachment_preference': '',
+  'public_auth_setting.mail_global_hourly_enabled': true,
+  'public_auth_setting.mail_global_hourly_limit': 300,
+  'public_auth_setting.mail_ip_daily_enabled': true,
+  'public_auth_setting.mail_ip_daily_limit': 20,
+  'public_auth_setting.register_global_hourly_enabled': true,
+  'public_auth_setting.register_global_hourly_limit': 100,
+  'public_auth_setting.register_ip_daily_enabled': true,
+  'public_auth_setting.register_ip_daily_limit': 8,
+  'public_auth_setting.recipient_cooldown_enabled': true,
+  'public_auth_setting.recipient_cooldown_seconds': 60,
+  'public_auth_setting.recipient_daily_enabled': true,
+  'public_auth_setting.recipient_daily_limit': 5,
+  'public_auth_setting.email_verification_rate_enabled': true,
+  'public_auth_setting.email_verification_rate_max': 2,
+  'public_auth_setting.email_verification_rate_window_seconds': 30,
+  'public_auth_setting.email_verification_daily_enabled': true,
+  'public_auth_setting.email_verification_daily_max': 20,
 }
 
 export function AuthSettings() {

@@ -43,6 +43,9 @@ test('closing a ticket from the mobile selector saves the row without opening it
   const user = userEvent.setup()
   await user.pointer({ keys: '[TouchA]', target: trigger })
   const option = await screen.findByRole('option', { name: 'Closed' })
+  expect(
+    document.querySelector('[data-slot="select-content"]')
+  ).toHaveAttribute('data-align-trigger', 'false')
   await user.pointer({ keys: '[TouchA]', target: option })
   await waitFor(() => expect(trigger).toHaveTextContent('Closed'))
   expect(api.put).toHaveBeenCalledExactlyOnceWith('/api/admin/ticket/27', {

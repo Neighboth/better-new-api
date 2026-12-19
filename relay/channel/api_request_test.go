@@ -1,14 +1,41 @@
 package channel
 
 import (
+	"context"
+	"errors"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+type temporaryTimeoutError struct{}
+
+func (temporaryTimeoutError) Error() string   { return "i/o timeout" }
+func (temporaryTimeoutError) Timeout() bool   { return true }
+func (temporaryTimeoutError) Temporary() bool { return true }
+
+func TestUnifiedTunnelRetryClassifiesOnlyLiveTransportFailures(t *testing.T) {
+	live := context.Background()
+	assert.True(t, isRetryableUnifiedTunnelError(live, &url.Error{Op: "Post", URL: "https://upstream.invalid", Err: temporaryTimeoutError{}}))
+	assert.True(t, isRetryableUnifiedTunnelError(live, io.ErrUnexpectedEOF))
+	assert.True(t, isRetryableUnifiedTunnelError(live, errors.New("read tcp: connection reset by peer")))
+	assert.True(t, isRetryableUnifiedTunnelError(live, context.Canceled))
+	assert.False(t, isRetryableUnifiedTunnelError(live, errors.New("payload is not valid JSON")))
+	assert.False(t, isRetryableUnifiedTunnelError(live, nil))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	assert.False(t, isRetryableUnifiedTunnelError(ctx, &net.OpError{Op: "dial", Err: errors.New("connection refused")}),
+		"client cancellation must never trigger another exit")
+}
 
 func TestProcessHeaderOverride_ChannelTestSkipsPassthroughRules(t *testing.T) {
 	t.Parallel()

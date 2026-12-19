@@ -15,6 +15,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	relaychannel "github.com/QuantumNous/new-api/relay/channel"
 	"github.com/QuantumNous/new-api/relay/channel/ollama"
+	"github.com/QuantumNous/new-api/relay/clientprofile"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
@@ -414,6 +415,13 @@ func SearchChannels(c *gin.Context) {
 	return
 }
 
+// ListChannelClientProfiles returns the built-in upstream client identity
+// presets for the channel editor. Header values stay on the server and are
+// applied when the channel sends a request.
+func ListChannelClientProfiles(c *gin.Context) {
+	common.ApiSuccess(c, clientprofile.Summaries())
+}
+
 func GetChannel(c *gin.Context) {
 	id, err := strconv.Atoi(c.Param("id"))
 	if err != nil {
@@ -773,6 +781,7 @@ func DeleteChannel(c *gin.Context) {
 	} else {
 		channelLookupFailed = true
 	}
+	service.PauseUnifiedTunnelForChannel(id)
 	channel := model.Channel{Id: id}
 	err := channel.Delete()
 	if err != nil {
@@ -798,6 +807,8 @@ func DeleteChannel(c *gin.Context) {
 }
 
 func DeleteDisabledChannel(c *gin.Context) {
+	var disabledIds []int
+	_ = model.DB.Model(&model.Channel{}).Where("status != ?", common.ChannelStatusEnabled).Pluck("id", &disabledIds).Error
 	rows, err := model.DeleteDisabledChannel()
 	if err != nil {
 		common.ApiError(c, err)
@@ -806,6 +817,9 @@ func DeleteDisabledChannel(c *gin.Context) {
 	model.InitChannelCache()
 	if rows > 0 {
 		service.ResetProxyClientCache()
+	}
+	for _, id := range disabledIds {
+		service.PauseUnifiedTunnelForChannel(id)
 	}
 	recordManageAudit(c, "channel.delete_disabled", map[string]interface{}{
 		"count": rows,
@@ -986,6 +1000,9 @@ func DeleteChannelBatch(c *gin.Context) {
 			"message": "参数错误",
 		})
 		return
+	}
+	for _, id := range channelBatch.Ids {
+		service.PauseUnifiedTunnelForChannel(id)
 	}
 	deletedCount, err := model.BatchDeleteChannels(channelBatch.Ids)
 	if err != nil {
@@ -1220,6 +1237,10 @@ func UpdateChannelStatus(c *gin.Context) {
 	if changed {
 		model.InitChannelCache()
 		model.RefreshPricing()
+		if req.Status != common.ChannelStatusEnabled {
+			// Pause live tunnels immediately; persisted settings stay intact.
+			service.PauseUnifiedTunnelForChannel(id)
+		}
 	}
 	recordManageAudit(c, "channel.status_update", map[string]interface{}{
 		"id":      id,
@@ -1240,14 +1261,21 @@ func BatchUpdateChannelStatus(c *gin.Context) {
 		return
 	}
 	changedCount := 0
+	changedIds := make([]int, 0, len(req.Ids))
 	for _, id := range req.Ids {
 		if model.UpdateChannelStatus(id, "", req.Status, "manual batch operation") {
 			changedCount++
+			changedIds = append(changedIds, id)
 		}
 	}
 	if changedCount > 0 {
 		model.InitChannelCache()
 		model.RefreshPricing()
+		if req.Status != common.ChannelStatusEnabled {
+			for _, id := range changedIds {
+				service.PauseUnifiedTunnelForChannel(id)
+			}
+		}
 	}
 	recordManageAudit(c, "channel.status_update_batch", map[string]interface{}{
 		"count":  changedCount,

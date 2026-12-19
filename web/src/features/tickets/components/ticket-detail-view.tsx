@@ -50,13 +50,14 @@ import {
   downloadTicketTranscript,
   getTicketDetail,
   rateTicket,
+  setTicketPresence,
   uploadTicketMedia,
 } from '../api'
 import {
   classifyLocalFile,
   TICKET_MAX_MESSAGE_BYTES,
 } from '../lib/attachment-files'
-import type { Ticket, TicketMessage } from '../types'
+import type { Ticket, TicketMessage, TicketPresence } from '../types'
 import {
   TicketAttachmentPreviewBar,
   TicketMessageAttachments,
@@ -94,12 +95,37 @@ export function TicketDetailView({
   const [viewers, setViewers] = useState<
     Array<{ user_id: number; username: string }>
   >([])
+  const [supportTyping, setSupportTyping] = useState(false)
+  const [supportActivity, setSupportActivity] = useState('')
+  const [userPresence, setUserPresence] = useState<TicketPresence | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const messagesContainerRef = useRef<HTMLDivElement>(null)
   const wsRef = useRef<WebSocket | null>(null)
   const lastTypingSentRef = useRef(0)
   const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const replyTextRef = useRef('')
+  const presenceSentAtRef = useRef(0)
+  const presenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const userTypingResetRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  const sendUserPresence = useCallback(
+    (draft: string, isTyping: boolean) => {
+      if (isAdminView || !ticketId) return
+      const page =
+        typeof window !== 'undefined'
+          ? `${window.location.pathname}${window.location.search}`.slice(0, 300)
+          : ''
+      presenceSentAtRef.current = Date.now()
+      void setTicketPresence(ticketId, {
+        page,
+        widget_open: false,
+        draft: draft.slice(0, 500),
+        is_typing: isTyping,
+      }).catch(() => {})
+    },
+    [isAdminView, ticketId]
+  )
 
   const fetchDetail = useCallback(
     async (opts?: { silent?: boolean }) => {
@@ -110,6 +136,9 @@ export function TicketDetailView({
         if (res.success && res.data) {
           setTicket(res.data.ticket)
           setMessages(res.data.messages || [])
+          setSupportTyping(Boolean(res.data.is_typing))
+          setSupportActivity(res.data.tool_activity || '')
+          setUserPresence(res.data.user_presence ?? null)
         } else if (!silent) {
           toast.error(res.message || t('Failed to load ticket details'))
         }
@@ -217,6 +246,13 @@ export function TicketDetailView({
               ? payload.data.viewers
               : []
             setViewers(list)
+          } else if (payload.type === 'user_presence' && payload.data) {
+            setUserPresence(payload.data as TicketPresence)
+          } else if (payload.type === 'typing' && payload.data) {
+            if (!isAdminView) {
+              setSupportTyping(Boolean(payload.data.is_typing))
+              setSupportActivity(payload.data.tool_activity || '')
+            }
           }
         } catch {
           /* parse error */
@@ -247,11 +283,55 @@ export function TicketDetailView({
         wsRef.current = null
       }
     }
-  }, [ticketId, auth.accessToken, auth.session?.sid])
+  }, [ticketId, auth.accessToken, auth.session?.sid, isAdminView])
+
+  useEffect(() => {
+    if (isAdminView || !ticketId || ticket?.status === 'closed') return
+    sendUserPresence(replyTextRef.current, false)
+    const timer = setInterval(() => {
+      if (
+        typeof document !== 'undefined' &&
+        document.visibilityState === 'hidden'
+      ) {
+        return
+      }
+      sendUserPresence(replyTextRef.current, false)
+    }, 4000)
+    return () => clearInterval(timer)
+  }, [isAdminView, ticketId, ticket?.status, sendUserPresence])
+
+  useEffect(() => {
+    return () => {
+      if (presenceTimerRef.current) clearTimeout(presenceTimerRef.current)
+      if (userTypingResetRef.current) clearTimeout(userTypingResetRef.current)
+    }
+  }, [])
 
   const handleReplyChange = (value: string) => {
     setReplyText(value)
-    if (!isAdminView || !ticketId) return
+    replyTextRef.current = value
+    if (!isAdminView) {
+      const now = Date.now()
+      const sendNow = () => {
+        presenceTimerRef.current = null
+        sendUserPresence(value, value.trim().length > 0)
+      }
+      if (presenceTimerRef.current) clearTimeout(presenceTimerRef.current)
+      const wait = Math.max(0, 800 - (now - presenceSentAtRef.current))
+      if (wait === 0) {
+        sendNow()
+      } else {
+        presenceTimerRef.current = setTimeout(sendNow, wait)
+      }
+      if (userTypingResetRef.current) clearTimeout(userTypingResetRef.current)
+      if (value.trim()) {
+        userTypingResetRef.current = setTimeout(() => {
+          sendUserPresence(replyTextRef.current, false)
+        }, 3500)
+      }
+      return
+    }
+    if (!ticketId) return
     const now = Date.now()
     if (value.trim()) {
       if (now - lastTypingSentRef.current > 3000) {
@@ -351,7 +431,9 @@ export function TicketDetailView({
         : await addTicketMessage(ticketId, replyText.trim(), attachmentsJSON)
       if (res.success && res.data) {
         setReplyText('')
+        replyTextRef.current = ''
         clearPendingFiles()
+        if (!isAdminView) sendUserPresence('', false)
         setMessages((prev) => {
           if (prev.some((m) => m.id === res.data.id)) return prev
           return [...prev, res.data]
@@ -559,6 +641,40 @@ export function TicketDetailView({
         </div>
       )}
 
+      {isAdminView &&
+        ticket.is_live_support &&
+        (userPresence?.page ||
+          userPresence?.widget_open ||
+          userPresence?.is_typing ||
+          userPresence?.draft) && (
+          <div className='border-border bg-muted/20 flex flex-wrap items-center gap-2 rounded-none border px-4 py-2 text-xs'>
+            <span className='text-muted-foreground font-medium'>
+              {t('User live status')}:
+            </span>
+            {userPresence?.page && (
+              <span className='bg-background inline-flex max-w-full items-center gap-1 truncate rounded-md border px-2 py-0.5 font-mono'>
+                {t('Viewing page')}: {userPresence.page}
+              </span>
+            )}
+            <span className='bg-background inline-flex items-center gap-1 rounded-md border px-2 py-0.5'>
+              {userPresence?.widget_open
+                ? t('Widget open')
+                : t('Widget closed')}
+            </span>
+            {userPresence?.is_typing && (
+              <span className='inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-emerald-700 dark:text-emerald-300'>
+                <span className='h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500' />
+                {t('User is typing')}
+              </span>
+            )}
+            {userPresence?.draft && (
+              <span className='bg-background inline-flex max-w-full items-center gap-1 truncate rounded-md border px-2 py-0.5'>
+                {t('Typing draft')}: {userPresence.draft}
+              </span>
+            )}
+          </div>
+        )}
+
       {/* Info card for admin */}
       {isAdminView && ticket.user_name && (
         <div className='border-border bg-muted/30 flex items-center gap-4 rounded-none border px-4 py-2 text-sm'>
@@ -730,6 +846,16 @@ export function TicketDetailView({
               </div>
             )
           })}
+          {!isAdminView && supportTyping && (
+            <div className='bg-muted text-muted-foreground mr-auto flex items-center gap-2 rounded-md px-3 py-2 text-xs'>
+              <Loader2 className='h-3.5 w-3.5 shrink-0 animate-spin' />
+              <span>
+                {supportActivity
+                  ? t(supportActivity)
+                  : t('Support is typing...')}
+              </span>
+            </div>
+          )}
           <div ref={messagesEndRef} />
         </CardContent>
 

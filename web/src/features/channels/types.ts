@@ -91,6 +91,22 @@ export interface ChannelSettings {
   system_prompt_override?: boolean
   http_protocol?: 'auto' | 'http1' | string
   http2_connection_shards?: number
+  client_profile?: string
+  client_headers?: Record<string, string>
+  capabilities?: ChannelCapabilities
+}
+
+export interface ChannelClientProfile {
+  id: string
+  name: string
+  category: string
+}
+
+export interface ChannelCapabilities {
+  endpoint_mode?: 'both' | 'chat_only' | 'responses_only'
+  stream_only?: boolean
+  agent_only?: boolean
+  max_context_tokens?: number
 }
 
 export interface ChannelOtherSettings {

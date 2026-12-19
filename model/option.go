@@ -273,10 +273,14 @@ func InitOptionMap() {
 	common.OptionMap["StopOnSensitiveEnabled"] = strconv.FormatBool(setting.StopOnSensitiveEnabled)
 	common.OptionMap["SensitiveWords"] = setting.SensitiveWordsToString()
 	common.OptionMap["ModerationEnabled"] = strconv.FormatBool(setting.ModerationEnabled)
+	common.OptionMap["ModerationPassThroughEnabled"] = strconv.FormatBool(setting.ModerationPassThroughEnabled)
 	common.OptionMap["ModerationModels"] = setting.ModerationModelsToString()
 	common.OptionMap["ModerationExemptModels"] = "[]"
 	common.OptionMap["ModerationExemptGroups"] = "[]"
 	common.OptionMap["ModerationExemptUsers"] = "[]"
+	common.OptionMap["SensitiveExemptModels"] = "[]"
+	common.OptionMap["SensitiveExemptGroups"] = "[]"
+	common.OptionMap["SensitiveExemptUsers"] = "[]"
 	common.OptionMap["StreamCacheQueueLength"] = strconv.Itoa(setting.StreamCacheQueueLength)
 	common.OptionMap["AutomaticDisableKeywords"] = operation_setting.AutomaticDisableKeywordsToString()
 	common.OptionMap["AutomaticDisableStatusCodes"] = operation_setting.AutomaticDisableStatusCodesToString()
@@ -371,6 +375,25 @@ func SyncOptions(frequency int, afterSync func()) {
 }
 
 func validateOptionValue(key string, value string) error {
+	if strings.HasPrefix(key, "public_auth_setting.") {
+		field := strings.TrimPrefix(key, "public_auth_setting.")
+		if strings.HasSuffix(field, "_enabled") {
+			if value != "true" && value != "false" {
+				return fmt.Errorf("public auth limit switches must be true or false")
+			}
+			return nil
+		}
+		v, err := strconv.Atoi(value)
+		if err != nil || v < 0 || v > 1_000_000 {
+			return fmt.Errorf("public auth limit values must be between 0 and 1000000")
+		}
+		if strings.HasSuffix(field, "window_seconds") || strings.HasSuffix(field, "cooldown_seconds") {
+			if v > 86400 {
+				return fmt.Errorf("public auth time windows must be between 0 and 86400 seconds")
+			}
+		}
+		return nil
+	}
 	switch key {
 	case "playground_setting.studio_discord_gate_regex":
 		_, err := operation_setting.CompileModelAccessRegex(value)
@@ -389,6 +412,15 @@ func validateOptionValue(key string, value string) error {
 		default:
 			return fmt.Errorf("unknown web search engine")
 		}
+	case "online_search_setting.searxng_engines":
+		if len(value) > 256 {
+			return fmt.Errorf("SearXNG engines must be at most 256 characters")
+		}
+		for _, r := range value {
+			if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != ' ' && r != ',' && r != '-' && r != '_' && r != '.' {
+				return fmt.Errorf("SearXNG engines may only contain lowercase letters, numbers, spaces, commas, dots, dashes and underscores")
+			}
+		}
 	case "playground_setting.image_models", "playground_setting.video_models":
 		var models []operation_setting.MediaModel
 		if err := common.UnmarshalJsonStr(value, &models); err != nil {
@@ -402,13 +434,16 @@ func validateOptionValue(key string, value string) error {
 				}
 			}
 			for format, value := range limits.FormatMaxMiB {
-				switch format {
-				case "png", "jpg", "jpeg", "webp", "gif", "mp4", "webm", "mov", "mp3", "wav", "ogg", "m4a":
-				default:
+				if !operation_setting.IsKnownStudioReferenceFormat(format) {
 					return fmt.Errorf("invalid Studio reference format")
 				}
 				if value < 0 || value > 256 {
 					return fmt.Errorf("invalid Studio reference format or MiB limit")
+				}
+			}
+			for _, format := range limits.AllowedFormats {
+				if !operation_setting.IsKnownStudioReferenceFormat(format) {
+					return fmt.Errorf("invalid Studio reference format")
 				}
 			}
 		}
@@ -630,6 +665,8 @@ func updateOptionMap(key string, value string) (err error) {
 			setting.CheckSensitiveEnabled = boolValue
 		case "ModerationEnabled":
 			setting.ModerationEnabled = boolValue
+		case "ModerationPassThroughEnabled":
+			setting.ModerationPassThroughEnabled = boolValue
 		case "DemoSiteEnabled":
 			operation_setting.DemoSiteEnabled = boolValue
 		case "SelfUseModeEnabled":
@@ -934,6 +971,21 @@ func updateOptionMap(key string, value string) (err error) {
 		var users []int
 		if err = common.UnmarshalJsonStr(value, &users); err == nil {
 			setting.ModerationExemptUsers = users
+		}
+	case "SensitiveExemptModels":
+		var models []string
+		if err = common.UnmarshalJsonStr(value, &models); err == nil {
+			setting.SensitiveExemptModels = models
+		}
+	case "SensitiveExemptGroups":
+		var groups []string
+		if err = common.UnmarshalJsonStr(value, &groups); err == nil {
+			setting.SensitiveExemptGroups = groups
+		}
+	case "SensitiveExemptUsers":
+		var users []int
+		if err = common.UnmarshalJsonStr(value, &users); err == nil {
+			setting.SensitiveExemptUsers = users
 		}
 	case "AutomaticDisableKeywords":
 		operation_setting.AutomaticDisableKeywordsFromString(value)

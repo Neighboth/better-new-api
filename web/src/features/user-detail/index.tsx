@@ -80,6 +80,10 @@ import {
   type GovernanceActionMode,
 } from '@/features/users/components/user-governance-dialogs'
 import { USER_ROLE, USER_ROLES, USER_STATUS } from '@/features/users/constants'
+import {
+  ADMIN_PERMISSION_RESOURCES,
+  hasPermission,
+} from '@/lib/admin-permissions'
 import { api } from '@/lib/api'
 import { getUserAvatarStyle } from '@/lib/avatar'
 import { formatCurrencyFromUSD } from '@/lib/currency'
@@ -89,6 +93,7 @@ import {
   formatTimestampRelative,
 } from '@/lib/format'
 import { cn } from '@/lib/utils'
+import { useAuthStore } from '@/stores/auth-store'
 
 import {
   getUserDetail,
@@ -161,6 +166,7 @@ function MetricCard(props: {
 
 export function UserDetail() {
   const { t } = useTranslation()
+  const currentUser = useAuthStore((state) => state.auth.user)
   const navigate = useNavigate()
   const { id: rawId } = useParams({ from: '/_authenticated/users/$id' })
   const userId = Number(rawId)
@@ -171,6 +177,7 @@ export function UserDetail() {
   const [govMode, setGovMode] = useState<GovernanceActionMode>(null)
   const [warningToDelete, setWarningToDelete] =
     useState<UserDetailWarning | null>(null)
+  const [hardDeleteOpen, setHardDeleteOpen] = useState(false)
 
   // A stale/guest link such as /users/0 must not render an empty detail page
   // (or fire admin requests with an invalid id). Return to the user list.
@@ -262,11 +269,33 @@ export function UserDetail() {
     },
   })
 
+  const hardDeleteMutation = useMutation({
+    mutationFn: async () => {
+      const res = await api.delete(`/api/user/${userId}`)
+      if (!res.data?.success) {
+        throw new Error(
+          res.data?.message || t('Failed to permanently delete user')
+        )
+      }
+    },
+    onSuccess: () => {
+      toast.success(t('Deleted user permanently removed'))
+      setHardDeleteOpen(false)
+      void navigate({ to: '/users', replace: true })
+    },
+    onError: (err: Error) => {
+      toast.error(err.message || t('Failed to permanently delete user'))
+    },
+  })
+
   const handleDownloadFtModel = async (jobId: string) => {
     try {
-      const res = await api.get(`/api/user/fine_tuning/jobs/${jobId}/download`, {
-        responseType: 'blob',
-      })
+      const res = await api.get(
+        `/api/user/fine_tuning/jobs/${jobId}/download`,
+        {
+          responseType: 'blob',
+        }
+      )
       const url = window.URL.createObjectURL(new Blob([res.data]))
       const a = document.createElement('a')
       a.href = url
@@ -312,6 +341,12 @@ export function UserDetail() {
   const isSuspended = user.status === USER_STATUS.SUSPENDED
   const isEnabled = user.status === USER_STATUS.ENABLED && !isDeleted
   const canModerate = !isDeleted && user.role < USER_ROLE.ROOT
+  const canHardDelete =
+    isDeleted &&
+    currentUser !== null &&
+    currentUser !== undefined &&
+    currentUser.role > user.role &&
+    hasPermission(currentUser, ADMIN_PERMISSION_RESOURCES.USER, 'delete')
   const requestsBalance = user.requests_balance
   const tokensBalance = user.tokens_balance
   const fineTuningJobs = data.fine_tuning_jobs ?? []
@@ -334,7 +369,9 @@ export function UserDetail() {
   const usedQuota = user.used_quota ?? 0
   const totalQuota = remainingQuota + usedQuota
   const quotaUsedPct =
-    totalQuota > 0 ? Math.min(100, Math.round((usedQuota / totalQuota) * 100)) : 0
+    totalQuota > 0
+      ? Math.min(100, Math.round((usedQuota / totalQuota) * 100))
+      : 0
 
   const avatarStyle = getUserAvatarStyle(user.username || String(user.id))
   let heroAccentClass =
@@ -401,7 +438,7 @@ export function UserDetail() {
             <div className='flex min-w-0 items-start gap-4'>
               <div className='relative shrink-0'>
                 <div
-                  className='flex size-16 items-center justify-center rounded-2xl font-mono text-xl font-bold shadow-sm ring-4 ring-background'
+                  className='ring-background flex size-16 items-center justify-center rounded-2xl font-mono text-xl font-bold shadow-sm ring-4'
                   style={avatarStyle}
                 >
                   {user.username.slice(0, 2).toUpperCase()}
@@ -422,7 +459,7 @@ export function UserDetail() {
                   {roleConfig && (
                     <Badge
                       variant='secondary'
-                      className='gap-1 bg-primary/10 text-primary border border-primary/20'
+                      className='bg-primary/10 text-primary border-primary/20 gap-1 border'
                     >
                       <roleConfig.icon size={12} />
                       {t(roleConfig.labelKey)}
@@ -463,7 +500,7 @@ export function UserDetail() {
                 </div>
 
                 <div className='text-muted-foreground flex flex-wrap items-center gap-x-4 gap-y-1 text-xs'>
-                  <span className='font-mono font-medium text-foreground/80'>
+                  <span className='text-foreground/80 font-mono font-medium'>
                     @{user.username} · #{user.id}
                   </span>
                   {user.email && (
@@ -552,6 +589,16 @@ export function UserDetail() {
                 )}
               </div>
             )}
+            {canHardDelete && (
+              <Button
+                size='sm'
+                variant='destructive'
+                onClick={() => setHardDeleteOpen(true)}
+              >
+                <Trash2 className='size-3.5' />
+                {t('Permanently delete')}
+              </Button>
+            )}
           </div>
 
           {(isBanned || isSuspended) && (
@@ -617,7 +664,9 @@ export function UserDetail() {
             label={t('Active sessions')}
             value={String(data.active_sessions_count)}
             subtitle={
-              data.two_fa_enabled ? `2FA ${t('Enabled')}` : `2FA ${t('Disabled')}`
+              data.two_fa_enabled
+                ? `2FA ${t('Enabled')}`
+                : `2FA ${t('Disabled')}`
             }
           />
           <MetricCard
@@ -648,7 +697,10 @@ export function UserDetail() {
               <TabsTrigger value='usage' className='gap-1.5 px-3'>
                 {t('Usage Logs & API Keys')}
                 {data.recent_logs_total > 0 && (
-                  <Badge variant='secondary' className='px-1.5 py-0 text-[10px]'>
+                  <Badge
+                    variant='secondary'
+                    className='px-1.5 py-0 text-[10px]'
+                  >
                     {data.recent_logs_total}
                   </Badge>
                 )}
@@ -656,7 +708,10 @@ export function UserDetail() {
               <TabsTrigger value='security' className='gap-1.5 px-3'>
                 {t('Security & Sessions')}
                 {data.active_sessions_count > 0 && (
-                  <Badge variant='secondary' className='px-1.5 py-0 text-[10px]'>
+                  <Badge
+                    variant='secondary'
+                    className='px-1.5 py-0 text-[10px]'
+                  >
                     {data.active_sessions_count}
                   </Badge>
                 )}
@@ -664,7 +719,10 @@ export function UserDetail() {
               <TabsTrigger value='subscriptions' className='gap-1.5 px-3'>
                 {t('Subscriptions & Models')}
                 {data.subscriptions.length + fineTuningJobs.length > 0 && (
-                  <Badge variant='secondary' className='px-1.5 py-0 text-[10px]'>
+                  <Badge
+                    variant='secondary'
+                    className='px-1.5 py-0 text-[10px]'
+                  >
                     {data.subscriptions.length + fineTuningJobs.length}
                   </Badge>
                 )}
@@ -690,7 +748,9 @@ export function UserDetail() {
             <div className='grid items-start gap-4 xl:grid-cols-2'>
               <TitledCard
                 title={t('Account')}
-                description={t('Profile identity, access role, and linked providers')}
+                description={t(
+                  'Profile identity, access role, and linked providers'
+                )}
                 icon={<UserCircle2 />}
                 iconTone='info'
                 disableHoverEffect
@@ -711,10 +771,7 @@ export function UserDetail() {
                   <DetailRow
                     label={t('Group')}
                     value={
-                      <Badge
-                        variant='secondary'
-                        className='font-mono text-xs'
-                      >
+                      <Badge variant='secondary' className='font-mono text-xs'>
                         {user.group || 'default'}
                       </Badge>
                     }
@@ -750,13 +807,21 @@ export function UserDetail() {
                     mono
                   />
                   {user.github_id && (
-                    <DetailRow label={t('GitHub')} value={user.github_id} mono />
+                    <DetailRow
+                      label={t('GitHub')}
+                      value={user.github_id}
+                      mono
+                    />
                   )}
                   {user.oidc_id && (
                     <DetailRow label={t('OIDC')} value={user.oidc_id} mono />
                   )}
                   {user.wechat_id && (
-                    <DetailRow label={t('WeChat')} value={user.wechat_id} mono />
+                    <DetailRow
+                      label={t('WeChat')}
+                      value={user.wechat_id}
+                      mono
+                    />
                   )}
                   {user.telegram_id && (
                     <DetailRow
@@ -792,7 +857,9 @@ export function UserDetail() {
 
               <TitledCard
                 title={t('Quota & balance')}
-                description={t('Wallet funds, consumption progress, and referral balances')}
+                description={t(
+                  'Wallet funds, consumption progress, and referral balances'
+                )}
                 icon={<Wallet />}
                 iconTone='success'
                 disableHoverEffect
@@ -902,7 +969,9 @@ export function UserDetail() {
               Object.keys(user.admin_permissions).length > 0 && (
                 <TitledCard
                   title={t('Admin permissions')}
-                  description={t('Explicitly granted administrative capabilities')}
+                  description={t(
+                    'Explicitly granted administrative capabilities'
+                  )}
                   icon={<Shield />}
                   iconTone='primary'
                   disableHoverEffect
@@ -916,7 +985,7 @@ export function UserDetail() {
                             <Badge
                               key={`${resource}:${action}`}
                               variant='secondary'
-                              className='border border-primary/20 bg-primary/10 font-mono text-[11px] text-primary'
+                              className='border-primary/20 bg-primary/10 text-primary border font-mono text-[11px]'
                             >
                               {resource}:{action}
                             </Badge>
@@ -941,7 +1010,9 @@ export function UserDetail() {
             <div className='grid items-start gap-4 xl:grid-cols-2'>
               <TitledCard
                 title={t('Security')}
-                description={t('Two-factor authentication and active dashboard sessions')}
+                description={t(
+                  'Two-factor authentication and active dashboard sessions'
+                )}
                 icon={<ShieldCheck />}
                 iconTone='info'
                 disableHoverEffect
@@ -974,7 +1045,7 @@ export function UserDetail() {
                     </p>
                   ) : (
                     <div className='space-y-2.5'>
-                      <div className='text-muted-foreground text-xs font-semibold uppercase tracking-wide'>
+                      <div className='text-muted-foreground text-xs font-semibold tracking-wide uppercase'>
                         {t('Active sessions')} ({data.active_sessions_count})
                       </div>
                       {data.active_sessions.map((session) => (
@@ -994,7 +1065,7 @@ export function UserDetail() {
                                 {session.sid.slice(0, 10)}…
                               </span>
                             </div>
-                            <span className='font-mono text-muted-foreground'>
+                            <span className='text-muted-foreground font-mono'>
                               {session.ip || '-'}
                             </span>
                           </div>
@@ -1020,7 +1091,9 @@ export function UserDetail() {
 
               <TitledCard
                 title={t('OAuth bindings')}
-                description={t('External identity providers linked to this user')}
+                description={t(
+                  'External identity providers linked to this user'
+                )}
                 icon={<Link2 />}
                 iconTone='primary'
                 disableHoverEffect
@@ -1044,7 +1117,9 @@ export function UserDetail() {
                         </span>
                         <span className='text-muted-foreground text-[11px]'>
                           {binding.created_at
-                            ? formatTimestamp(Date.parse(binding.created_at) / 1000)
+                            ? formatTimestamp(
+                                Date.parse(binding.created_at) / 1000
+                              )
                             : '-'}
                         </span>
                       </div>
@@ -1076,7 +1151,9 @@ export function UserDetail() {
                       sub.amount_total > 0
                         ? Math.min(
                             100,
-                            Math.round((sub.amount_used / sub.amount_total) * 100)
+                            Math.round(
+                              (sub.amount_used / sub.amount_total) * 100
+                            )
                           )
                         : 0
                     const isActive = sub.status === 'active'
@@ -1276,7 +1353,9 @@ export function UserDetail() {
             <TabsContent value='moderation' className='space-y-4'>
               <TitledCard
                 title={`${t('Moderation & Warnings')} (${warningCount})`}
-                description={t('Account restrictions and recorded moderator warnings')}
+                description={t(
+                  'Account restrictions and recorded moderator warnings'
+                )}
                 icon={<AlertTriangle />}
                 iconTone='warning'
                 disableHoverEffect
@@ -1348,7 +1427,8 @@ export function UserDetail() {
                               {w.reason}
                             </div>
                             <div className='text-muted-foreground text-[11px]'>
-                              {t('Issued by')} {w.admin_name || `#${w.admin_id}`}
+                              {t('Issued by')}{' '}
+                              {w.admin_name || `#${w.admin_id}`}
                             </div>
                           </div>
                           <div className='flex shrink-0 items-center gap-2'>
@@ -1436,6 +1516,19 @@ export function UserDetail() {
           }
         }}
         confirmText={t('Delete')}
+      />
+
+      <ConfirmDialog
+        open={hardDeleteOpen}
+        onOpenChange={setHardDeleteOpen}
+        title={t('Permanently delete deleted user?')}
+        desc={t(
+          'This permanently removes the archived account and its remaining user-owned records. This action cannot be undone.'
+        )}
+        destructive
+        isLoading={hardDeleteMutation.isPending}
+        handleConfirm={() => hardDeleteMutation.mutate()}
+        confirmText={t('Permanently delete')}
       />
 
       {/* Delete Fine-Tuned Model Confirm Dialog */}

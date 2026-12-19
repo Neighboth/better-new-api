@@ -26,6 +26,7 @@ import type {
   TicketDetailResponse,
   TicketListResponse,
   TicketMessage,
+  TicketPresencePayload,
   TicketReplyTemplate,
 } from './types'
 
@@ -148,6 +149,18 @@ export async function uploadTicketMedia(
       },
       skipErrorHandler: options?.silent,
     }
+  )
+  return res.data
+}
+
+export async function setTicketPresence(
+  ticketId: number,
+  payload: TicketPresencePayload
+): Promise<ApiResponse<void>> {
+  const res = await api.post<ApiResponse<void>>(
+    `/api/ticket/${ticketId}/presence`,
+    payload,
+    { skipErrorHandler: true }
   )
   return res.data
 }
@@ -375,6 +388,18 @@ export async function getGuestTicket(
       headers: getClientTimezoneHeaders(),
       skipErrorHandler: true,
     }
+  )
+  return res.data
+}
+
+export async function setGuestTicketPresence(
+  sessionKey: string,
+  payload: TicketPresencePayload
+): Promise<ApiResponse<void>> {
+  const res = await api.post<ApiResponse<void>>(
+    `/api/ticket/guest/${encodeURIComponent(sessionKey)}/presence`,
+    payload,
+    { skipErrorHandler: true }
   )
   return res.data
 }

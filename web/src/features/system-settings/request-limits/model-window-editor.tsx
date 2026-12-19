@@ -40,17 +40,37 @@ export function ModelWindowEditor(props: {
     )
   return (
     <div className='space-y-3'>
-      <h3 className='font-medium'>{t('Model quotas')}</h3>
+      <div className='flex flex-wrap items-center justify-between gap-2'>
+        <h3 className='font-medium'>{t('Model quotas')}</h3>
+        <span className='text-muted-foreground text-xs'>
+          {t('{{count}} rules configured', { count: rules.length })}
+        </span>
+      </div>
       <p className='text-muted-foreground text-sm'>
         {t(
           'Each rule is active independently. Models matching the list or regex share a fixed window per account. Any positive limit can block a request. Zero disables that limit.'
         )}
       </p>
+      <p className='text-muted-foreground text-xs'>
+        {t(
+          'Rules require a group and either selected models or a regex. At least one limit must be greater than zero. The window is a fixed number of seconds; limits apply per account and group.'
+        )}
+      </p>
+      {rules.length === 0 && (
+        <p className='text-muted-foreground rounded-xl border border-dashed p-3 text-sm'>
+          {t(
+            'No model quota rules yet. Add a rule to limit requests or tokens for specific models per account.'
+          )}
+        </p>
+      )}
       {rules.map((rule, index) => (
         <fieldset
           key={keys[index] ?? `loaded-${index}`}
           className='grid min-w-0 gap-3 rounded-xl border p-3 sm:grid-cols-2'
         >
+          <legend className='px-1 text-sm font-medium'>
+            {t('Rule {{index}}', { index: index + 1 })}
+          </legend>
           <label>
             {t('Group')}
             <Input
@@ -84,10 +104,11 @@ export function ModelWindowEditor(props: {
               <Input
                 type='number'
                 min={key === 'seconds' ? 1 : 0}
+                max={key === 'seconds' ? 31536000 : 2147483647}
                 step={1}
                 aria-label={labels[key]}
                 value={rule[key] || ''}
-                placeholder='0'
+                placeholder={key === 'seconds' ? '60' : '0'}
                 onChange={(e) =>
                   update(index, { [key]: Number(e.target.value) })
                 }
@@ -98,6 +119,7 @@ export function ModelWindowEditor(props: {
             type='button'
             variant='outline'
             className='self-end'
+            aria-label={t('Remove rule {{index}}', { index: index + 1 })}
             onClick={() => {
               setKeys(keys.filter((_, i) => i !== index))
               props.onChange(
@@ -105,7 +127,7 @@ export function ModelWindowEditor(props: {
               )
             }}
           >
-            {t('Remove')}
+            {t('Remove rule')}
           </Button>
         </fieldset>
       ))}

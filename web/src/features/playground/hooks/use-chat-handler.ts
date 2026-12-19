@@ -525,10 +525,15 @@ export function useChatHandler({
           const { status, errorCode, errorMessage, restrictedModel } = details
           const sandboxError =
             toolName === 'execute_code' ? sandboxErrorKey(details) : undefined
-          if (
-            stopsModelRetry(status, errorCode) ||
-            (sandboxError && sandboxError !== ERROR_MESSAGES.TOOL_ARGS_INVALID)
-          ) {
+          // Sandbox failures are tool outcomes: the model gets the classified
+          // reason and decides how to explain or recover. Only access gates,
+          // request windows and non-sandbox relay failures stop the loop.
+          const fatalToolError =
+            errorCode === 'STUDIO_DISCORD_GATE_REQUIRED' ||
+            errorCode === 'DISCORD_GATE_UNAVAILABLE' ||
+            errorCode === 'model_window_exceeded' ||
+            (toolName !== 'execute_code' && stopsModelRetry(status, errorCode))
+          if (fatalToolError) {
             let message = sandboxError ?? errorMessage
             if (errorCode === 'STUDIO_DISCORD_GATE_REQUIRED') {
               void checkAccess(restrictedModel || config.model)

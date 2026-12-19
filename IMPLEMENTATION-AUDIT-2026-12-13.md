@@ -888,3 +888,130 @@
 | R48 | Donma sırasında yeniden başlatmadan önce iki zamanlı çağrı yığını, DB havuzu ve beklemeleri, cgroup/OOM ve kaynak ölçümleri ile istek zamanlarının karşılaştırılması. [Olay kılavuzu](docs/hang-investigation.md) |
 
 R02 için keyfi Gmail kutusunu sessizce ve kesin doğrulayan destekli API, R29 için dış altyapısız 24 bağımsız çıkış IP'si bulunmuyor. R44'te yerel hata sınıflandırması doğrulandı; bildirilen canlı 400'ü eşlemek için sürüm, zaman ve hata kodu eksik.
+
+## 2026-12-18 devam kaydı — R01, R05, binding deletion
+
+- R01: `public_auth_setting` DB-backed yapılandırması eklendi. Global e-posta
+  istekleri, e-posta IP bütçesi, kayıt global/IP bütçeleri, alıcı cooldown/günlük
+  bütçesi ve e-posta doğrulama burst/günlük limitlerinin her birinde ayrı enable
+  anahtarı ve sayı alanı var. Mevcut üç env değişkeni ilk kurulum varsayılanına
+  taşındı; DB ayarı kaydedildiğinde UI değeri çalışma zamanı kaynağıdır. Boş
+  sayaç kümesi hiçbir Redis anahtarı tüketmez. Sınırlı eşzamanlı işlem koruması
+  bilerek kapatılamaz; kullanıcı tarafından istenen sayaç kapatma, tüm abuse
+  korumasını ve kaynak sınırını ortadan kaldırmıyor. Option girişinde boolean,
+  limit ve zaman penceresi doğrulaması var.
+- R01 UI: Auth → Bot Protection altında limitler ve verification window alanı;
+  tek bulk save, durum ve eşik değerleri birlikte yazılır. Test, bir limiti
+  kapatıp sayıyı değiştirmenin aynı kayıtta gönderildiğini doğruluyor.
+- R01/R05 doğrulama (Windows, 2026-12-18): `go test ./... -count=1` PASS;
+  `go build ./...` PASS; `cd relaykit && go build ./...` PASS; `bun run typecheck`
+  PASS; `bun run build` PASS; ilgili UI testi 1/1 PASS; `oxlint` değişen TS/TSX
+  dosyalarında sıfır hata; `git diff --check` PASS. İlk paralel tam Go test
+  denemesi frontend build'in `web/dist` temizleme/yazma penceresiyle çakıştı ve
+  ayrıca env tabanlı iki test yeni DB config'ini kullanmadığı için FAIL oldu.
+  Testler konfigürasyon alanlarına geçirildi; build tamamlandıktan sonra tam
+  `go test ./... -count=1` PASS olarak tekrarlandı.
+- Frontend tam test denemesi: `bun run test --maxWorkers=1` 300 saniyede
+  zaman aşımına uğradı; bu sırada `operations/__tests__/media-model-rules.test.tsx`
+  dosyasında 5 testten 2'si FAIL görünüyordu. Dosya tek başına
+  `bun run test src/features/system-settings/operations/__tests__/media-model-rules.test.tsx
+  --maxWorkers=1 --testTimeout=20000` ile tekrar çalıştırıldı: 5/5 PASS. Bu,
+  suite sırasındaki geçici hata olabilir; tam suite yine de 300 saniyede
+  tamamlanmadığından genel frontend testleri PASS sayılamaz. Yeni R01 UI testi
+  tek başına 1/1 PASS.
+- i18n: tüm kaynak anahtarları `static-keys.ts` ve sekiz locale dosyasına eklendi
+  ve çevrildi; `bun run i18n:sync` missingCount=0 raporladı. Her non-English
+  locale'de sync taramasının raporladığı tek untranslated cümle, bu dilimden
+  bağımsız mevcut canlı-destek cümlesidir. Bu sadece yeni R01 UI metinlerinin
+  i18n dilimidir; kullanıcının istediği geniş Playground/Studio i18n sweep'i
+  henüz yapılmadı.
+- Binding deletion: built-in UI key'i (`discord_id`, `github_id` vb.) API'nin
+  kabul ettiği binding türüne (`discord`, `github` vb.) eşlendi; custom OAuth
+  ayrı admin endpoint'ini kullanmaya devam ediyor. Derleme/typecheck/lint var,
+  fakat bu kullanıcı akışı için ayrı React etkileşim testi henüz eklenmedi.
+- R05/CasaOS: `docs/watermark-storage.md` sağlanan compose eşlemesini
+  `/DATA/AppData/pixrouter:/data`, UID/GID `10001:10001` olarak açıklıyor ve
+  yalnız watermark alt dizini için okuma teşhisi/hedefli host repair komutları
+  ekliyor. Compose değiştirilmedi; `privileged`, root veya ağ modu değişikliği
+  yapılmadı. Alt klasörün farklı owner/mode olması olası kök neden, ancak mount
+  flag/ACL/SELinux/disk ve gerçek host upload doğrulaması kullanıcı hostunda
+  yapılmalı; bu yüzden production R05 BLOCKED kalıyor.
+- Bu devam dilimi commit/push edilmedi. Geniş Aralık 18 isteğinin diğer
+  bağımsız UI/backend maddeleri, untranslated dil değerleri ve gerçek-host
+  kanıtları açık kalıyor; bu dilim tüm isteğin tamamlandığı anlamına gelmiyor.
+
+
+## 2026-12-18 continuation - JSON guide, sandbox wording and separate exemption scopes
+
+- Playground and Studio settings now show an expandable JSON Mode guide covering model fields, media capabilities, prompt and reference limits, conditional rules, optimizer, Discord gate, bubblewrap OS isolation, resource limits and safe editing. A copyable JSON example is included and clipboard failure reports an error.
+- Model cards use catalog display_name when available and fall back to the model ID. Sandbox text now describes the actual bubblewrap/Linux OS-isolated worker, non-root execution, dropped capabilities, checked egress and resource limits rather than Wazero.
+- Keyword-filter exemptions are separate from model-moderation exemptions. SensitiveExemptModels/Groups/Users bypass only the keyword filter; ModerationExempt* bypass only classifier moderation. The relay calls both scopes independently.
+- Verification: targeted Go tests PASS; sensitive-words UI test 11/11 PASS; frontend typecheck PASS; changed-file oxfmt and oxlint report no errors; i18n sync reports missingCount=0 for all eight locales.
+- These changes are not committed or pushed yet. Relay/channel capability work, blog renderer, live support, hard delete, proxy limitations, production evidence and full-suite verification remain open.
+
+- User detail now exposes a confirmed hard-delete action for archived/deleted accounts. It calls the existing admin DELETE endpoint and navigates to the user list only after success; complete mail/activity field coverage and a deleted-user row action remain open.
+- Hard-delete regression initially failed: the deleted account was reported successful but remained in the database; a deleted root account was also accepted by direct controller invocation. `DeleteUser` now uses `GetUserProfileForAdmin` (unscoped, no password/token fields), preserving the existing role hierarchy check before calling `HardDeleteUserById`. New backend regression verifies archived user removal and archived-root preservation. The user list's deleted row no longer disappears: Details remains available, while permanent deletion appears only with `user:delete` and a strictly higher operator role. User detail has the same UI permission/role gate and confirms before deletion.
+- Latest verification (Windows/SQLite): `go test ./controller -run 'TestAdminCan(ReadDeletedUserProfile|HardDeleteArchivedUserButCannotHardDeleteRoot)$' -count=1`, `go build ./...`, `git diff --check` PASS; UI deleted-row test 2/2 PASS; `bun run typecheck`, focused oxlint and oxfmt check PASS. Complete archived-account mail/activity coverage and a dedicated user-detail React test remain open.
+
+- Hard-delete detail verification completed: added web/src/features/user-detail/__tests__/hard-delete.test.tsx covering archived-user action visibility, confirmation dialog, successful DELETE to /api/user/42, redirect to /users, and hidden action for missing permission or equal role. Focused UI tests are 4/4; bun run typecheck, focused oxlint/oxfmt, targeted Go regression, go build ./..., and git diff --check pass.
+- Archived detail completeness remains partial by evidence, not code omission: GetUserDetail exposes the unscoped profile without password/access token, last-known IP, recent usage logs, active sessions, 2FA state, OAuth bindings, subscriptions, tickets, fine-tuning jobs, warnings, and rate-limit status. A repository search found no email-delivery log model or API, so mail history was not fabricated; a real mail-log source is still required to close that acceptance item.
+
+- Relay rate-limit evidence: the provider-429 branch preserves 429 response semantics and the skip-retry option while returning a channel-aware message with normalized channel name and numeric ID, or ID only when unnamed. The serving attempt is stored in relayInfo.LastError and FallbackAttempt, so admin usage-log metadata retains model, channel and status even though cooldown still terminates fallback. Focused controller tests, go build ./..., and git diff --check PASS.
+
+- Model pricing provider table: added web/src/features/pricing/lib/pricing-channels.ts and wired model details to remove only exact duplicate rows after normalized provider name + channel type and equal group/pricing/measurements. Same provider with different prices, groups, metrics or channel types remains visible. Focused Vitest covers duplicate removal and the three preservation boundaries; typecheck, formatting and focused lint pass with only pre-existing model-details warnings.
+
+- Dilim 46 (18 Aralık devamı) — kanal yetenekleri: `setting.capabilities` altında `endpoint_mode` (`both`/`chat_only`/`responses_only`), `stream_only`, `agent_only`, `max_context_tokens` eklendi. `ChannelSettings.ValidateCapabilities` kaydetme öncesi enum ve 0..2^31-1 sınırını doğrular. Seçim yolu (`GetRandomSatisfiedChannelWithOptions`, `GetChannelWithOptions`, `GetSatisfiedChannelsWithOptions`), middleware affinity ve controller geri dönüşü yetenekleri uygular; `RetryParam.SelectionOptions` agent UA'sını ve `ContextKeyIsStream` değerini okur. Stream-only OpenAI uyumlu sohbet kanalı non-stream istemcide upstream `stream=true` ister; `OaiStreamToNonStreamHandler` SSE parçalarını (metin, reasoning, araç çağrıları, usage) tek `chat.completion` yanıtında birleştirir ve normal `OpenaiHandler` yolundan işler. Responses/Claude/Gemini non-stream istemciler stream-only kanaldan seçilmez. `max_context_tokens` aşımında başka uygun kanal yoksa 400 `invalid_request_error`, varsa diğer kanala geçiş yapılır. Kanal düzenleme UI'sı alanları kaydeder; kanal test popup'ı uyumsuz endpoint'leri filtreler ve stream-only kanalda akışı zorunlu/kilitli gösterir; backend test yolu da yeteneksiz endpointi reddeder. 14 yeni UI metni 8 locale'e eklendi, `i18n:sync` `missingCount=0`. Doğrulama: `go test ./model ./controller ./relay/channel/openai -run 'TestChannelCapabilit|TestIsAgentClient|TestChannelTestCapabilities|TestChannelRequiredContextTokens|TestOaiStreamToNonStream'` PASS; `go build ./...` ve `cd relaykit && GOWORK=off go build ./...` PASS; `bun run test src/features/channels` 9 dosya/24 test PASS; `bun run typecheck`, değişen dosyalarda `oxlint` 0 error, `oxfmt --check` PASS. Sınırlama: stream-only toplama yalnız OpenAI uyumlu sohbet adaptöründe; canlı sağlayıcı/agent UA matrisi üretimde doğrulanmadı.
+
+## 2026-12-19 kapanış kaydı — Aralık 18 istek listesi
+
+Ortam: Windows host, Go + SQLite, Bun/Node/Vitest; başlangıç HEAD `b0a7cfd`. CasaOS compose dosyası değiştirilmedi; privileged, host-network, root çalıştırma, yeni mount/port veya compose değişikliği yapılmadı. 429 yanıtını aşmak için IP/kimlik döndürme yok; Retry-After/cooldown korunuyor. Gmail kutusu için SMTP/RCPT/enumerasyon yok. Sağlanan CasaOS YAML'indaki sırlar rapora/loga yazılmadı; rotasyon önerilir.
+
+### İstek listesi — yapılanlar
+
+- **R01 — bot koruması limitleri:** `public_auth_setting` DB tabanlı ayar; global mail istekleri, mail/IP, kayıt global/IP, alıcı cooldown/günlük, e-posta doğrulama burst/günlük limitlerinin her biri için ayrı enable anahtarı ve sayısal değer. Auth > Bot Protection altında tek kayıtla kaydedilen UI; env değerleri ilk kurulum varsayılanı. Kapatılamayan sabit in-flight eşzamanlılık güvenlik tavanı korunuyor. Backend ve UI regresyon testleri PASS.
+- **R02 — Gmail kutusu varlığı:** `NOT_SUPPORTED`. Mail göndermeden keyfi Gmail adresini kesin doğrulayan destekli public API yok; resmi Google ID-token doğrulaması alternatifi korunuyor, SMTP/RCPT enumerasyonu eklenmedi.
+- **R05 — filigran yükleme hatası:** `docs/watermark-storage.md` sağlanan CasaOS eşlemesini (`/DATA/AppData/pixrouter:/data`, UID/GID `10001:10001`) ve yalnız hedef alt dizin için okuma teşhisi/onarım komutlarını açıklıyor. Compose değiştirilmedi; 0777/host-root workaround yok. Gerçek host mount/ACL/SELinux/disk kanıtı olmadan production kök nedeni `BLOCKED`.
+- **Playground/Studio Sistem Ayarları i18n:** Bu dilimde eklenen tüm yeni metinler sekiz locale'e eklendi; ayrıca önceki eklemelerde `translation` dışında kalan 3 anahtar taşındı ve taramada çıkan 26 eksik anahtar (proxy-pool çıkışları, referans formatları, Studio, canlı destek, blog etkileşimli içerik, reklamlar, bot koruması) sekiz dile çevrildi. `static-keys.ts` 663 anahtarın tamamı `en.translation` içinde. `bun run i18n:sync`: sekiz locale için `missingCount=0`, `extrasCount=0`, `untranslatedCount=0`; `web/src` genelinde `t('...')` taramasında eksik anahtar 0.
+- **JSON Mode kullanım kılavuzu:** Playground/Studio ayarlarında yalnız JSON mode açıkken görünen, bölümlere ayrılmış, kopyalanabilir JSON örneği olan detaylı rehber (`playground-json-guide.tsx`); model alanları, medya yetenekleri, referans/prompt limitleri, koşul kuralları, optimizer, Discord gate, bubblewrap OS izolasyonu, kaynak limitleri ve güvenli düzenleme akışı dahil; kopyalama hatası bildiriliyor; sekiz dilde.
+- **Modele göre referans formatı:** `reference_file_limits.allowed_formats` backend doğrulaması; upload, frame, URL getirme, reuse, optimizer ve form kabul/doğrulama yollarında uygulanıyor; boş liste önceki desteklenen-format davranışını koruyor. Playground ayarlarında model başına format seçimi; frontend ve backend testleri PASS.
+- **Blog API / Dosya Yöneticisi API popupları:** `HighlightedCode` ile renkli kod blokları, başıboş ``` fence davranışı düzeltildi, `interactive-html` / `api-tester` tag'leri ve bekleyen önizleme uyarısı olmadan doğrudan sandbox'lı credentialless iframe/CSP ile render; API test aracı; React testleri PASS.
+- **R16 — ağır JS güvenli renderer:** 429 bekleme kontrolü ve Linux worker entegrasyon testi eklendi; Linux Docker servisi/gerçek host CPU-RAM-PID, süre aşımı, egress ve cleanup kanıtı olmadığı için `BLOCKED`.
+- **Arama motorları + test butonu:** `search.pixrouter.com` SearXNG entegrasyonu düzeltildi: varsayılan `engines=bing,yahoo`, `/search` URL normalizasyonu, yanıtsız motor hata mesajları, DuckDuckGo tarayıcı UA düzeltmesi; üç motor canlı doğrulandı. Ayarlardaki test butonu kaydedilmemiş draft ayarlarla ortak korumalı arama mantığını çalıştırıyor; kaydetme/fallback/istek limiti atlaması yok; UI + backend testleri PASS.
+- **Studio referans/frame ve hata sınıflandırma:** Referans upload hatası sınıflandırıldı (`415` içerik, `413` boyut, `500` güvenli mesaj + `common.SysError` gerçek neden); upload/frame/URL aynı format ve MiB sınırlarını uyguluyor; düzenleme popup'ında referans ve ilk/son frame yükleme, kural motoru, karakter limiti ve gri arka plan/ikon renk düzeltmeleri mevcut; testler PASS.
+- **Aepi video saklama:** Sonuç hattı yeniden denetlendi; `uploads/videos` için startup preflight eklendi, video storage loglarına güvenli `cause_class` eklendi ve `docs/video-storage-diagnostics.md` aşama/hata sınıfı teşhis kılavuzu yazıldı. Gerçek production volume/disk/DB kanıtı olmadan kök neden `BLOCKED` (R43).
+- **Moderasyon:** Kelime filtresi muafiyetleri (`SensitiveExemptModels/Groups/Users`) ile model-tabanlı moderasyon muafiyetleri (`ModerationExemptModels/Groups/Users`) ayrı kapsamlar ve bağımsız UI seçicileri. `ModerationPassThroughEnabled` (varsayılan `true`) yalnız upstream/transport hatalarında isteği geçirir; kötü içerik verdict'i her zaman engellenir. Backend ve UI testleri PASS.
+- **Seçici yükseklikleri:** Moderasyon/ayarlar sayfalarındaki seçiciler `min-h-8` ile standartlaştırıldı; testler güncellendi.
+- **Discord Bot OAuth uyarısı:** OAuth kapalıyken Discord Bot ayarlarının en üstünde sarı uyarı kutusu; UI testi PASS.
+- **Bağlı hesap kaldırma:** Profilde kullanıcı yalnız kendi bağlantısını `/api/user/bindings/:binding_type` ile kaldırıyor; admin `/api/user/:id/bindings/:binding_type` kullanıyor; `discord_id` → `discord` gibi tür eşlemesi, Discord kullanıcı adı temizleme ve custom OAuth unbind eklendi; "invalid binding type" düzeltildi. Backend + React testleri PASS.
+- **R29 / R30 — dış proxy kaynakları:** R29 `NOT_SUPPORTED` (yetkili dış altyapı olmadan 24 bağımsız IP sağlanamaz; yeni tünel/liste eklenmedi). R30 `BLOCKED`: yönetici envanteri üzerinde saatlik kontrol, dedup, sınırlı eşzamanlılık ve gecikme/hız/kapasite sıralaması korunuyor; yetkili harici kaynak/sözleşme, dış yenileme, belleğe almadan yeniden atama ve çoklu süreç atomik dedup kanıtı bekleniyor.
+- **Proxy havuzu — Psiphon / VPNGate:** `PsiphonRuntimeStatus.Exits` ile tünel başına farklı gözlenen çıkış IP'leri arka plan probe'uyla keşfediliyor; UI tablosu her exit IP'yi sırasıyla listeliyor. VPNGate watchdog bir slotu değiştirmek için art arda 2 başarısız probe bekliyor. Devre dışı kanal `PauseUnifiedTunnelForChannel` ile canlı tünelleri durduruyor, DB atamasını koruyor ve `channel_disabled` durumuyla rotalamadan çıkarılıyor. Unified tünel çağrıları transport hatalarında (timeout, reset, EOF, context canceled) 3 denemeye kadar tekrar deniyor; başarısız exit'ler raporlanıp sonraki denemeden çıkarılıyor. UI testleri dahil PASS.
+- **Custom navigation ikonları:** Çözülmüş ikonların senkron önbelleği ile sayfa yenilemede geç yükleme/parlama düzeltildi; React testi PASS.
+- **Canlı destek admin görünürlüğü:** Admin, kullanıcının yazma durumunu, yazdığı taslağı, bulunduğu sayfayı ve widget'ın açık/kapalı olduğunu WebSocket presence üzerinden görüyor; kullanıcı ve misafir presence API'leri eklendi; `live-support-widget` testleri 12/12 PASS.
+- **Destek talebi yönetimi seçici konumu:** Durum seçici popup'ı `side='bottom'`, `align='start'`, `alignItemWithTrigger={false}` ile tetikleyicinin altında açılıyor; test PASS.
+- **Model görünen adları / Agent Only etiketi:** `useSiteModelOptions` ve model kartları katalog `display_name` varsa onu, yoksa model ID'sini gösteriyor; Agent Only kanallarda model kartında `Agent Only` etiketi; test PASS.
+- **İlk token timeout + Relay Fallback:** İlk token zaman aşımı Relay Fallback ayarlarına taşındı (`relay_fallback_setting.first_token_timeout_seconds`, varsayılan 10 sn, 0 = kapalı, 0-3600 doğrulaması); `FirstTokenTimeout()` yardımcısı ve stream scanner kullanıyor. Terminal istek hataları fallback zincirini durduruyor; upstream 400/429/cancelled hatalarında aynı model için kanal fallback'i devam ediyor. Controller fallback testleri PASS.
+- **Rate limit / model kotaları UI:** Model kotası düzenleyicisi sadeleştirildi/düzenlendi; testler güncellendi.
+- **Playground mesaj girintileri:** Markdown olmayan kullanıcı metni `whitespace-pre-wrap` ile boşlukları koruyor; Markdown list/vurgu render'ı korunuyor; test PASS.
+- **Playground sandbox tool devamı:** `execute_code` hataları tool sonucu olarak `{error}` dönüp modele iletiliyor ve döngü devam ediyor; gate/pencere hataları ise duruyor; test PASS.
+- **Silinen kullanıcılar:** Arşivlenmiş kullanıcı adları DB ID/zaman damgası içermeyen opak `_del_<12 rastgele alnum>` ile saklanıyor. Hard delete `GetUserProfileForAdmin` (unscoped, admin-safe), rol hiyerarşisi ve root koruması ile çalışıyor; kullanıcı listesinde ve detayda `user:delete` + kesin üst rol şartıyla onaylı "Kalıcı sil" aksiyonu var. Backend ve React testleri PASS. E-posta teslim logu modeli/API'si repoda bulunmadığı için mail geçmişi bölümü uydurulmadı; gerçek mail-log kaynağı hâlâ açık.
+- **Rate-limit hata kanal bilgisi:** `providerRateLimitedError` kanal adını normalize edip ad + ID'yi mesaja ekliyor, 429 ve skip-retry semantiğini koruyor, denemeyi `FallbackAttempt` içine yazıyor; controller testleri PASS.
+- **Model pricing provider tablosu:** `deduplicatePricingChannels` yalnız normalize sağlayıcı adı + kanal tipi + eşit grup/fiyat/ölçüm satırlarını tekilleştiriyor; farklı fiyat/grup/ölçüm/tip korunuyor; 3 Vitest vakası PASS.
+- **Kanal yetenekleri / stream-only / agent-only:** `setting.capabilities` altında `endpoint_mode` (`both`/`chat_only`/`responses_only`), `stream_only`, `agent_only`, `max_context_tokens`; kaydetme zamanı doğrulaması; cache/DB seçimi, middleware affinity, controller retry döngüsü ve kanal test popup'ında uygulama. OpenAI uyumlu chat adaptöründe stream-only/Codex (tip 57) kanallar upstream'e stream isteği gönderip `OaiStreamToNonStreamHandler` ile tek `chat.completion` yanıtına topluyor; Responses/Claude/Gemini non-stream istekleri stream-only kanaldan seçilmiyor. Agent-only kanallar yalnız bilinen agent/CLI UA'larına açık; max context aşımında uygun kanal yoksa 400 `invalid_request_error`, varsa diğer kanala geçiş. UI alanları, test popup filtreleme/kilitli stream görünümü ve backend test reddi eklendi; backend/frontend testleri PASS.
+- **Upstream istemci kimliği:** `relay/clientprofile/catalog.go` ~266 hazır profil (coding agent/CLI, SDK, masaüstü uygulama, tarayıcı) + custom JSON header desteği; yasak header doğrulaması; adaptör header'larından sonra, kanal header override'ından önce uygulanıyor; testler PASS. Canlı sağlayıcı/agent UA matrisi production'da doğrulanmadı.
+- **Temizlik / güvenlik:** `scratch/format_benchmark.py` ve `scratch/run_full_aepi_benchmark.py` repodan kaldırıldı. İkinci dosyada sabit bir API anahtarı bulunuyordu; değer rapora yazılmadı. Anahtar git geçmişinde kaldığı için iptal/rotasyon gerekir.
+
+### Doğrulama (bu makinede, 2026-12-19)
+
+- **Go tam test:** `go test ./... -count=1 -timeout 12m`: ilk paralel koşuda yalnız `common/TestSMTPStalledGreetingAndTLSHandshakeReturnTimeoutAndCloseConnection/implicit_tls_false` "SMTP fixture did not terminate" zaman aşımı verdı; aynı test izole edilerek PASS (0.02s), ardından tam Go suite tekrarı `GO_TEST_EXIT=0` PASS. `controller` paketi 223.7s içinde `TestRealClients150ScenariosStress` dahil PASS; stress testi izole koşuda 7.17s PASS. Önceki 10 dakikalık zaman aşımı yeniden üretilemedi.
+- **Go build:** `go build ./...` PASS; `cd relaykit && GOWORK=off go build ./...` PASS. (İlk paralel build `web/dist/index.html` henüz üretilmediği için embed hatası verdi; frontend build tamamlandıktan sonra tekrar `go build ./...` PASS.)
+- **Frontend tam test:** `vitest run --maxWorkers=4` ilk koşu: 155 test dosyası, 711 test PASS (426.41s, exit 0). `live-support-widget.test.tsx` mock eksikliği (`setTicketPresence`/`setGuestTicketPresence`) düzeltildikten sonra ikinci koşu: 154 dosya/710 test PASS, 1 test (`models/.../hf-endpoints-panel.test.tsx` "keeps the test video and its link reachable on small screens") paralel yük altında zaman aşımına uğradı; aynı dosya izole koşuda 5/5 PASS (flaky, bu dilimle ilgisiz). Değişen/eklenen 24 test dosyası ayrıca `--maxWorkers=1` ile 104/104 PASS; `live-support-widget` izole testi tip düzeltmesinden sonra 12/12 PASS.
+- **Frontend typecheck:** `bun run typecheck` PASS (exit 0).
+- **Frontend lint:** değişen 79 TS/TSX dosyasında `oxlint -c .oxlintrc.json` 0 error; yalnız mevcut uyarılar (`studio/index.tsx` prefer-template, `model-details.tsx` no-explicit-any).
+- **Frontend format:** değişen 87 TS/TSX/JSON/CSS dosyasında yerel `oxfmt 0.57.0 -c .oxfmtrc.json --check` PASS. (Repo genelindeki `format:check`, bu dilimden bağımsız yüzlerce eski dosyada import sırası farkı veriyor; değişen dosyalarda sorun yok.)
+- **Frontend build:** `bun run build` PASS (exit 0).
+- **i18n:** `bun run i18n:sync` sekiz locale için missing=0, extras=0, untranslated=0; `web/src` genelinde eksik `t()` anahtarı 0; `static-keys.ts` 663/663 anahtar `en.translation` içinde.
+- **Diff:** `git diff --check` PASS.
+
+### Açık / engelli maddeler (özet)
+
+R02 `NOT_SUPPORTED`; R05 production mount/ACL kanıtı; R16 ve R45 gerçek Linux host/Docker izolasyon, kaynak, egress ve cleanup kanıtı; R29 `NOT_SUPPORTED`; R30 yetkili dış kaynak/ölçek/atomics; R43 (Aepi dahil) production volume/DB/disk kök neden kanıtı; R48 production olay kanıtı; silinen kullanıcıda e-posta teslim geçmişi için gerçek mail-log kaynağı. Stream-only toplama yalnız OpenAI uyumlu chat adaptöründe; canlı sağlayıcı ve agent UA matrisi production'da doğrulanmadı. Sağlanan CasaOS YAML'ındaki sırlar kullanılmadı/loglanmadı; rotasyon önerilir.

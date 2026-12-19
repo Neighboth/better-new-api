@@ -12,6 +12,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/logger"
+	"github.com/QuantumNous/new-api/relay/clientprofile"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 
@@ -51,7 +52,7 @@ type Channel struct {
 	HeaderOverride    *string `json:"header_override" gorm:"type:text"`
 	// Optional per-model price multiplier, e.g. {"gpt-4o":0.5}. 1.0 = no discount.
 	ModelRatioOverride *string `json:"model_ratio_override" gorm:"type:text"`
-	Remark            *string `json:"remark" gorm:"type:varchar(255)" validate:"max=255"`
+	Remark             *string `json:"remark" gorm:"type:varchar(255)" validate:"max=255"`
 	// add after v0.8.5
 	ChannelInfo ChannelInfo `json:"channel_info" gorm:"type:json"`
 
@@ -1059,6 +1060,15 @@ func (channel *Channel) ValidateSettings() error {
 		return fmt.Errorf("invalid channel proxy: %w", err)
 	}
 	if err := channelParams.ValidateHTTPTransport(); err != nil {
+		return err
+	}
+	if err := channelParams.ValidateCapabilities(); err != nil {
+		return err
+	}
+	if err := channelParams.ValidateClientProfile(); err != nil {
+		return err
+	}
+	if err := clientprofile.Validate(channelParams.ClientProfile, channelParams.ClientHeaders); err != nil {
 		return err
 	}
 	channelOtherSettings := &dto.ChannelOtherSettings{}

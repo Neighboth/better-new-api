@@ -17,6 +17,7 @@ func TestStudioReferenceSettingsRejectInvalidLimitsBeforeSaving(t *testing.T) {
 	for _, limits := range []string{
 		`{"image_max_mib":-1}`, `{"audio_max_mib":257}`, `{"video_max_mib":1.5}`,
 		`{"format_max_mib":{"png":999}}`, `{"format_max_mib":{"html":1}}`,
+		`{"allowed_formats":["html"]}`, `{"allowed_formats":["png","exe"]}`,
 	} {
 		t.Run(limits, func(t *testing.T) {
 			body, err := common.Marshal(map[string]interface{}{"options": map[string]string{

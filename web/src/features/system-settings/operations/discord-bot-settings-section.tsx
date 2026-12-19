@@ -187,6 +187,16 @@ export function DiscordBotSettingsSection({
 
   return (
     <SettingsSection title={t('Discord Bot Integration')}>
+      {!oauthEnabled && (
+        <div
+          role='alert'
+          className='mb-4 rounded-md border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-900 dark:text-amber-200'
+        >
+          {t(
+            'Discord OAuth Login is currently disabled. Enable Discord Login in Auth → OAuth to unlock this feature.'
+          )}
+        </div>
+      )}
       <Form {...form}>
         <SettingsForm onSubmit={form.handleSubmit(onSubmit)}>
           <FormField

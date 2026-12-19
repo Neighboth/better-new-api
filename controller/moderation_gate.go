@@ -38,7 +38,7 @@ func (w *moderationGate) resolve(verdict moderationVerdict) {
 	w.verdict = verdict
 	close(w.done)
 	w.mu.Unlock()
-	if verdict.Flagged {
+	if verdict.Flagged || verdict.Unavailable {
 		w.cancel()
 	}
 }
@@ -46,7 +46,16 @@ func (w *moderationGate) resolve(verdict moderationVerdict) {
 func (w *moderationGate) blocked() bool {
 	select {
 	case <-w.done:
-		return w.verdict.Flagged
+		return w.verdict.Flagged || w.verdict.Unavailable
+	default:
+		return false
+	}
+}
+
+func (w *moderationGate) unavailable() bool {
+	select {
+	case <-w.done:
+		return w.verdict.Unavailable
 	default:
 		return false
 	}
@@ -55,7 +64,7 @@ func (w *moderationGate) blocked() bool {
 func (w *moderationGate) wait() error {
 	select {
 	case <-w.done:
-		if w.verdict.Flagged {
+		if w.verdict.Flagged || w.verdict.Unavailable {
 			return context.Canceled
 		}
 		return nil
@@ -88,7 +97,7 @@ func (w *moderationGate) WriteHeaderNow() {
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.verdict.Flagged || w.ctx.Err() != nil {
+	if w.verdict.Flagged || w.verdict.Unavailable || w.ctx.Err() != nil {
 		return
 	}
 	w.ResponseWriter.WriteHeader(w.status)
@@ -104,7 +113,7 @@ func (w *moderationGate) Write(data []byte) (int, error) {
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.verdict.Flagged {
+	if w.verdict.Flagged || w.verdict.Unavailable {
 		return 0, context.Canceled
 	}
 	if err := w.ctx.Err(); err != nil {
@@ -128,7 +137,7 @@ func (w *moderationGate) Flush() {
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.verdict.Flagged || w.ctx.Err() != nil {
+	if w.verdict.Flagged || w.verdict.Unavailable || w.ctx.Err() != nil {
 		return
 	}
 	w.ResponseWriter.WriteHeader(w.status)

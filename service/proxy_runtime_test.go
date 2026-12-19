@@ -2,11 +2,13 @@ package service
 
 import (
 	"context"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 	"os/exec"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestVPNGateReadinessRequiresTrafficProbeAndRespectsCooldown(t *testing.T) {
@@ -73,6 +75,113 @@ func TestVPNGateCapacityLeaseIsIdempotent(t *testing.T) {
 	sel.Release()
 	sel.Release()
 	assert.Equal(t, 3, m.Status().Slots[0].Inflight)
+}
+
+func TestPsiphonStatusReportsOnlyObservedDistinctExits(t *testing.T) {
+	const id = 98202
+	inst := &psiphonTunnelInstance{
+		status:      "connected",
+		tunnelCount: 3,
+		egressIPs:   []string{"192.0.2.7", "198.51.100.4", "203.0.113.9"},
+	}
+	psiphonMu.Lock()
+	psiphonInstances[id] = inst
+	psiphonMu.Unlock()
+	t.Cleanup(func() {
+		psiphonMu.Lock()
+		delete(psiphonInstances, id)
+		psiphonMu.Unlock()
+	})
+	st := GetPsiphonStatus(id)
+	require.Len(t, st.Exits, 3)
+	assert.Equal(t, "192.0.2.7", st.EgressIP)
+	assert.Equal(t, "198.51.100.4", st.Exits[1].EgressIP)
+	assert.Equal(t, "203.0.113.9", st.Exits[2].EgressIP)
+	assert.Equal(t, 2, st.Exits[2].Index)
+
+	psiphonMu.Lock()
+	recordPsiphonExitLocked(inst, "203.0.113.9")
+	recordPsiphonExitLocked(inst, "192.0.2.99")
+	require.Len(t, inst.egressIPs, 3)
+	psiphonMu.Unlock()
+
+	psiphonMu.Lock()
+	inst.tunnelCount = 2
+	status := inst.runtimeStatusLocked()
+	psiphonMu.Unlock()
+	require.Len(t, status.Exits, 2)
+	assert.Equal(t, 2, status.TunnelCount)
+}
+
+func TestVPNGateWatchdogToleratesOneProbeErrorBeforeReplacing(t *testing.T) {
+	m := NewVPNGateManager()
+	m.targetSlots = 1
+	m.servers = []VPNGateServer{
+		{IP: "203.0.113.1", HostName: "one", NumVpnSessions: 1, Ping: 10, OVPNConfig: "x"},
+		{IP: "203.0.113.2", HostName: "two", NumVpnSessions: 2, Ping: 20, OVPNConfig: "y"},
+	}
+	var launches []string
+	m.launcher = func(_ context.Context, _ int, srv VPNGateServer) (string, int, *exec.Cmd, error) {
+		launches = append(launches, srv.IP)
+		return "vpngate://" + srv.IP, 0, nil, nil
+	}
+	m.prober = func(_ context.Context, proxyURL string) (int64, error) {
+		return 20, nil
+	}
+	slot := m.startSlot(0, m.servers[0])
+	require.Equal(t, "connected", slot.status)
+
+	m.prober = func(_ context.Context, proxyURL string) (int64, error) {
+		if strings.Contains(proxyURL, "203.0.113.1") {
+			return 0, context.DeadlineExceeded
+		}
+		return 25, nil
+	}
+	m.mu.Lock()
+	slot.lastProbed = time.Now().Add(-2 * time.Minute)
+	m.mu.Unlock()
+	m.RunHealthWatchdog(context.Background())
+	st := m.Status()
+	require.Equal(t, 1, st.ActiveSlots)
+	require.Len(t, launches, 1, "first probe error must keep the live slot")
+
+	m.RunHealthWatchdog(context.Background())
+	st = m.Status()
+	require.Equal(t, 1, st.ActiveSlots)
+	require.Len(t, launches, 2, "second consecutive error replaces only this slot")
+	assert.Equal(t, "203.0.113.2", m.slots[0].server.IP)
+}
+
+func TestVPNGateReplaceWithoutCandidateDoesNotDegradeLiveSlot(t *testing.T) {
+	m := NewVPNGateManager()
+	m.targetSlots = 1
+	m.servers = nil
+	m.slots[0] = &vpngateTunnelSlot{
+		index: 0, status: "connected", proxyURL: "vpngate://only", latencyMs: 20,
+		lastProbed: time.Now(), server: VPNGateServer{IP: "203.0.113.1"},
+	}
+	replaced := m.ReplaceSlot(0, "test")
+	assert.Nil(t, replaced)
+	m.mu.Lock()
+	slot := m.slots[0]
+	m.mu.Unlock()
+	require.NotNil(t, slot)
+	assert.Equal(t, "connected", slot.status)
+	assert.False(t, slot.replacing)
+	assert.Equal(t, "vpngate://only", slot.proxyURL)
+	assert.Equal(t, 1, m.Status().ActiveSlots)
+}
+
+func TestPauseUnifiedTunnelRemovesLiveInstance(t *testing.T) {
+	const id = 98203
+	psiphonMu.Lock()
+	psiphonInstances[id] = &psiphonTunnelInstance{status: "connected", tunnelCount: 1, socksPort: 12345}
+	psiphonMu.Unlock()
+	PauseUnifiedTunnelForChannel(id)
+	psiphonMu.Lock()
+	_, exists := psiphonInstances[id]
+	psiphonMu.Unlock()
+	assert.False(t, exists)
 }
 
 func TestVPNGateFreshSlotLeaseIsIdempotent(t *testing.T) {

@@ -3,6 +3,7 @@ package helper
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -38,6 +39,20 @@ func getScannerBufferSize() int {
 		return constant.StreamScannerMaxBufferMB << 20
 	}
 	return DefaultMaxScannerBufferSize
+}
+
+// FirstTokenTimeout is the configured wait before a silent stream attempt is
+// stopped. Zero disables the timer; values above one hour are clamped.
+func FirstTokenTimeout() time.Duration {
+	setting := operation_setting.GetRelayFallbackSetting()
+	if setting == nil || setting.FirstTokenTimeoutSeconds <= 0 {
+		return 0
+	}
+	seconds := setting.FirstTokenTimeoutSeconds
+	if seconds > 3600 {
+		seconds = 3600
+	}
+	return time.Duration(seconds) * time.Second
 }
 
 func NewStreamScanner(reader io.Reader) *bufio.Scanner {
@@ -86,8 +101,12 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 	ctx, cancel := context.WithCancel(context.Background())
 
 	streamingTimeout := time.Duration(constant.StreamingTimeout) * time.Second
+	firstTokenTimeout := FirstTokenTimeout()
 
-	firstTokenTimer := time.NewTimer(10 * time.Second)
+	firstTokenTimer := time.NewTimer(firstTokenTimeout)
+	if firstTokenTimeout <= 0 {
+		firstTokenTimer.Stop()
+	}
 
 	var (
 		stopChan    = make(chan bool, 3) // 增加缓冲区避免阻塞
@@ -151,23 +170,27 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 
 	ctx = context.WithValue(ctx, "stop_chan", stopChan)
 
-	// 10 second first token timeout goroutine
-	wg.Add(1)
-	gopool.Go(func() {
-		defer wg.Done()
-		select {
-		case <-firstTokenTimer.C:
-			if info.ReceivedResponseCount == 0 && !info.HasSendResponse() {
-				logger.LogWarn(c, "first token timeout (10s), triggering fallback")
-				info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonTimeout, fmt.Errorf("first token timeout (10s)"))
-				stop()
+	// Configurable first token timeout: stop an attempt that has not emitted any
+	// token yet (0 disables the timer so long reasoning models are not cut off).
+	if firstTokenTimeout > 0 {
+		wg.Add(1)
+		gopool.Go(func() {
+			defer wg.Done()
+			select {
+			case <-firstTokenTimer.C:
+				if info.ReceivedResponseCount == 0 && !info.HasSendResponse() {
+					reason := fmt.Sprintf("first token timeout (%s)", firstTokenTimeout)
+					logger.LogWarn(c, reason+", stopping attempt")
+					info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonTimeout, errors.New(reason))
+					stop()
+				}
+			case <-ctx.Done():
+				return
+			case <-stopChan:
+				return
 			}
-		case <-ctx.Done():
-			return
-		case <-stopChan:
-			return
-		}
-	})
+		})
+	}
 
 	// Handle ping data sending with improved error handling
 	if pingEnabled && pingTicker != nil {

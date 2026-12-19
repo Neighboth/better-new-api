@@ -84,3 +84,21 @@ func TestStreamingModerationGateContinuesAfterSafeVerdict(t *testing.T) {
 	assert.Equal(t, "prefix and suffix", w.Body.String())
 	assert.NoError(t, ctx.Err())
 }
+
+func TestModerationGateBlocksUnavailableOutputAndCancelsUpstream(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	gate := newModerationGate(c.Writer, ctx, cancel, false)
+	gate.resolve(moderationVerdict{Unavailable: true})
+
+	gate.WriteHeader(http.StatusOK)
+	n, err := gate.Write([]byte("must not be delivered"))
+	assert.Zero(t, n)
+	require.ErrorIs(t, err, context.Canceled)
+	assert.ErrorIs(t, ctx.Err(), context.Canceled)
+	assert.Empty(t, w.Body.String())
+	assert.True(t, gate.blocked())
+	assert.True(t, gate.unavailable())
+}

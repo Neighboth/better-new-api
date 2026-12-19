@@ -24,7 +24,16 @@ vi.mock('@/components/layout', () => {
 
 const clients: QueryClient[] = []
 
-function renderPool(tunnelCount?: number, target: number | null = 4) {
+function renderPool(
+  tunnelCount?: number,
+  target: number | null = 4,
+  channelStatus = 1
+) {
+  const connected = (tunnelCount ?? 0) > 0 && channelStatus === 1
+  let psiphonStatus = 'channel_disabled'
+  if (channelStatus === 1) {
+    psiphonStatus = connected ? 'connected' : 'reconnecting'
+  }
   vi.mocked(api.get).mockImplementation(async (url) => {
     if (url === '/api/proxy-pool/channels') {
       return {
@@ -35,16 +44,15 @@ function renderPool(tunnelCount?: number, target: number | null = 4) {
               id: 1,
               name: 'Authorized tunnel channel',
               type: 65,
-              status: 1,
+              status: channelStatus,
               group: 'default',
               multi_key_size: 1,
               assigned_keys: 0,
               psiphon_enabled: true,
-              psiphon_status:
-                (tunnelCount ?? 0) > 0 ? 'connected' : 'reconnecting',
-              psiphon_tunnel_count: tunnelCount,
+              psiphon_status: psiphonStatus,
+              psiphon_tunnel_count: connected ? tunnelCount : 0,
               psiphon_target_tunnels: 24,
-              vpngate_active_slots: 2,
+              vpngate_active_slots: channelStatus === 1 ? 2 : 0,
               vpngate_target_slots: target ?? undefined,
             },
           ],
@@ -60,7 +68,7 @@ function renderPool(tunnelCount?: number, target: number | null = 4) {
               id: 1,
               name: 'Authorized tunnel channel',
               type: 65,
-              status: 1,
+              status: channelStatus,
               group: 'default',
               multi_key_size: 1,
             },
@@ -73,13 +81,22 @@ function renderPool(tunnelCount?: number, target: number | null = 4) {
             global_events: [],
             psiphon: {
               enabled: true,
-              status: (tunnelCount ?? 0) > 0 ? 'connected' : 'reconnecting',
-              tunnel_count: tunnelCount,
-              egress_ip: '192.0.2.7',
+              status: psiphonStatus,
+              tunnel_count: connected ? tunnelCount : 0,
+              egress_ip: connected ? '192.0.2.7' : '',
+              region: 'US',
               target_tunnels: 24,
+              exits:
+                connected && tunnelCount && tunnelCount > 0
+                  ? [
+                      { index: 0, egress_ip: '192.0.2.7', region: 'US' },
+                      { index: 1, egress_ip: '198.51.100.4', region: 'US' },
+                      { index: 2, egress_ip: '203.0.113.9', region: 'US' },
+                    ].slice(0, tunnelCount)
+                  : [],
             },
             vpngate: {
-              active_slots: 2,
+              active_slots: channelStatus === 1 ? 2 : 0,
               target_slots: target ?? undefined,
               warming_slots: 0,
               slots: [],
@@ -108,7 +125,7 @@ afterEach(() => {
 })
 
 describe('Observed tunnel counts', () => {
-  it('shows observed Psiphon tunnels in the row and detail without presenting a configured target as active', async () => {
+  it('shows observed Psiphon tunnels in the row and per-exit detail rows instead of a configured target', async () => {
     renderPool(3)
     const row = await screen.findByRole('row', {
       name: /Authorized tunnel channel/,
@@ -120,12 +137,15 @@ describe('Observed tunnel counts', () => {
       within(row).getByRole('button', { name: 'Channel detail' })
     )
     const dialog = await screen.findByRole('dialog')
-    expect(await within(dialog).findByText('3 tunnels')).toBeVisible()
+    expect(await within(dialog).findByText(/3 tunnels/)).toBeVisible()
     const table = within(dialog).getByRole('table', {
       name: 'Psiphon Primary Tunnel Pool',
     })
     expect(within(table).getByText('192.0.2.7')).toBeVisible()
-    expect(within(table).getByText('3 tunnels')).toBeVisible()
+    expect(within(table).getByText('198.51.100.4')).toBeVisible()
+    expect(within(table).getByText('203.0.113.9')).toBeVisible()
+    expect(within(table).getByText('Exit IP')).toBeVisible()
+    expect(within(table).getAllByRole('row')).toHaveLength(4)
     expect(dialog).not.toHaveTextContent('3 / 24')
   })
 
@@ -140,6 +160,9 @@ describe('Observed tunnel counts', () => {
       .click(within(row).getByRole('button', { name: 'Channel detail' }))
     const dialog = await screen.findByRole('dialog')
     expect(await within(dialog).findByText('0 tunnels')).toBeVisible()
+    expect(
+      within(dialog).getByText('No observed tunnel exits yet')
+    ).toBeVisible()
     expect(dialog).not.toHaveTextContent('192.0.2.7')
     expect(dialog).not.toHaveTextContent('2 / 24')
   })
@@ -151,5 +174,22 @@ describe('Observed tunnel counts', () => {
     })
     expect(within(row).getByText(/Psiphon 0 · VPNGate 2\/4/)).toBeVisible()
     expect(row).not.toHaveTextContent('Psiphon 24')
+  })
+
+  it('marks a disabled channel and hides tunnel actions without inventing live exits', async () => {
+    renderPool(3, 4, 2)
+    const row = await screen.findByRole('row', {
+      name: /Authorized tunnel channel/,
+    })
+    expect(within(row).getByText('Channel disabled')).toBeVisible()
+    expect(row).not.toHaveTextContent('Psiphon 3')
+    expect(
+      within(row).queryByRole('button', {
+        name: 'Rotate VPNGate + Psiphon IP',
+      })
+    ).not.toBeInTheDocument()
+    expect(
+      within(row).queryByRole('button', { name: 'Enable VPNGate + Psiphon' })
+    ).not.toBeInTheDocument()
   })
 })

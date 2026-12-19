@@ -56,7 +56,11 @@ import {
   type CustomOAuthBinding,
 } from '@/lib/oauth'
 
-import { getSelfOAuthBindings, unbindCustomOAuth } from '../../api'
+import {
+  getSelfOAuthBindings,
+  unbindCustomOAuth,
+  unbindSelfOAuthBinding,
+} from '../../api'
 import type { UserProfile, BindingItem } from '../../types'
 import { EmailBindDialog } from '../dialogs/email-bind-dialog'
 import { TelegramBindDialog } from '../dialogs/telegram-bind-dialog'
@@ -72,6 +76,10 @@ interface AccountBindingsTabProps {
 }
 
 type DialogKey = 'email' | 'wechat' | 'telegram'
+
+type UnbindTarget =
+  | { kind: 'builtin'; bindingType: string; providerName: string }
+  | { kind: 'custom'; binding: CustomOAuthBinding }
 
 interface PendingOAuthBinding {
   provider: string
@@ -97,9 +105,7 @@ export function AccountBindingsTab({
   const dialogs = useDialogs<DialogKey>()
   const { status, loading } = useStatus()
   const [customBindings, setCustomBindings] = useState<CustomOAuthBinding[]>([])
-  const [unbindTarget, setUnbindTarget] = useState<CustomOAuthBinding | null>(
-    null
-  )
+  const [unbindTarget, setUnbindTarget] = useState<UnbindTarget | null>(null)
   const [unbinding, setUnbinding] = useState(false)
   const [linkCode, setLinkCode] = useState(pendingDiscordCode)
   const [startingLink, setStartingLink] = useState(false)
@@ -146,11 +152,17 @@ export function AccountBindingsTab({
     if (!unbindTarget) return
     setUnbinding(true)
     try {
-      const res = await unbindCustomOAuth(unbindTarget.provider_id)
+      const res =
+        unbindTarget.kind === 'custom'
+          ? await unbindCustomOAuth(unbindTarget.binding.provider_id)
+          : await unbindSelfOAuthBinding(unbindTarget.bindingType)
       if (res.success) {
         toast.success(
           t('Unbound {{provider}}', {
-            provider: unbindTarget.provider_name,
+            provider:
+              unbindTarget.kind === 'custom'
+                ? unbindTarget.binding.provider_name
+                : unbindTarget.providerName,
           })
         )
         await fetchCustomBindings()
@@ -432,7 +444,7 @@ export function AccountBindingsTab({
           }
         },
       },
-    ].filter((binding) => binding.isEnabled)
+    ].filter((binding) => binding.isEnabled || binding.isBound)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [profile, status, t])
 
@@ -517,23 +529,41 @@ export function AccountBindingsTab({
                   </p>
                 </div>
               </div>
-              <Button
-                variant='outline'
-                size='sm'
-                className='h-7 shrink-0 px-2.5 text-xs'
-                onClick={binding.onBind}
-                aria-label={
-                  binding.id === 'discord' && !binding.isBound
-                    ? t('Connect your Discord account')
-                    : undefined
-                }
-                disabled={
-                  (binding.isBound && binding.id !== 'email') ||
-                  (binding.id === 'discord' && (!discordClient || startingLink))
-                }
-              >
-                {actionLabel}
-              </Button>
+              {binding.isBound && binding.id !== 'email' ? (
+                <Button
+                  variant='ghost'
+                  size='sm'
+                  className='text-destructive h-7 shrink-0 px-2.5 text-xs'
+                  onClick={() =>
+                    setUnbindTarget({
+                      kind: 'builtin',
+                      bindingType: binding.id,
+                      providerName: binding.label,
+                    })
+                  }
+                  aria-label={`${t('Unbind')} ${binding.label}`}
+                >
+                  <Unlink className='mr-1 h-3 w-3' />
+                  {t('Unbind')}
+                </Button>
+              ) : (
+                <Button
+                  variant='outline'
+                  size='sm'
+                  className='h-7 shrink-0 px-2.5 text-xs'
+                  onClick={binding.onBind}
+                  aria-label={
+                    binding.id === 'discord' && !binding.isBound
+                      ? t('Connect your Discord account')
+                      : undefined
+                  }
+                  disabled={
+                    binding.id === 'discord' && (!discordClient || startingLink)
+                  }
+                >
+                  {actionLabel}
+                </Button>
+              )}
             </div>
           )
         })}
@@ -582,7 +612,9 @@ export function AccountBindingsTab({
                       variant='ghost'
                       size='sm'
                       className='text-destructive h-7 shrink-0 px-2.5 text-xs'
-                      onClick={() => setUnbindTarget(binding)}
+                      onClick={() =>
+                        setUnbindTarget({ kind: 'custom', binding })
+                      }
                     >
                       <Unlink className='mr-1 h-3 w-3' />
                       {t('Unbind')}
@@ -604,7 +636,7 @@ export function AccountBindingsTab({
         </>
       )}
 
-      {/* Custom OAuth Unbind Confirmation */}
+      {/* OAuth Unbind Confirmation */}
       <ConfirmDialog
         open={!!unbindTarget}
         onOpenChange={(open) => !open && setUnbindTarget(null)}
@@ -612,7 +644,10 @@ export function AccountBindingsTab({
         desc={t(
           'Are you sure you want to unbind {{provider}}? You will no longer be able to log in via this method.',
           {
-            provider: unbindTarget?.provider_name || '',
+            provider:
+              unbindTarget?.kind === 'custom'
+                ? unbindTarget.binding.provider_name
+                : (unbindTarget?.providerName ?? ''),
           }
         )}
         confirmText={t('Confirm Unbind')}

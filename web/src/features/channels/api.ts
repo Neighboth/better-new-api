@@ -25,6 +25,7 @@ import type {
   BatchSetTagParams,
   Channel,
   ChannelBalanceResponse,
+  ChannelClientProfile,
   ChannelOpsResponse,
   ChannelTestResponse,
   CopyChannelParams,
@@ -130,6 +131,18 @@ export async function searchChannels(
  */
 export async function getChannel(id: number): Promise<GetChannelResponse> {
   const res = await api.get(`/api/channel/${id}`)
+  return res.data
+}
+
+/**
+ * Get built-in upstream client identity presets for the channel editor.
+ */
+export async function getChannelClientProfiles(): Promise<{
+  success: boolean
+  message?: string
+  data?: ChannelClientProfile[]
+}> {
+  const res = await api.get('/api/channel/client_profiles')
   return res.data
 }
 

@@ -44,6 +44,42 @@ permissions rather than recursively changing the entire data mount. For custom
 UID mappings, rootless Docker or shared storage, use the mapped UID/GID instead.
 Do not delete uploads, databases, logs, worker distributions or volumes.
 
+## CasaOS deployment from the supplied compose file
+
+The supplied deployment maps `/DATA/AppData/pixrouter` to `/data` and runs the
+service as UID/GID `10001:10001`. That mapping and non-root identity are
+compatible with watermark uploads; the compose file does not need `privileged`,
+root, or a different network mode. The reported error is specific to the
+watermark subdirectory: sibling upload folders being writable does not prove
+that `/DATA/AppData/pixrouter/uploads/videos/watermark` exists or is writable.
+An old directory or its files can have different ownership/mode from the rest
+of the volume. A read-only mount, ACL, full filesystem/inodes, or SELinux policy
+can also produce the same symptom, so inspect before repair.
+
+For the supplied container name, first run these read-only checks on the host:
+
+```sh
+docker exec better-new-api id
+docker exec better-new-api sh -c 'stat -c "%u:%g %a %F %n" /data/uploads/videos/watermark'
+docker exec better-new-api sh -c 'df -h /data; df -i /data'
+```
+
+If the directory is missing or owned by another UID, and the bind mount really
+is `/DATA/AppData/pixrouter:/data`, repair only that target on the CasaOS host:
+
+```sh
+sudo install -d -o 10001 -g 10001 -m 0755 /DATA/AppData/pixrouter/uploads/videos/watermark
+sudo chown 10001:10001 /DATA/AppData/pixrouter/uploads/videos/watermark
+sudo chmod 0755 /DATA/AppData/pixrouter/uploads/videos/watermark
+```
+
+This targeted directory fix intentionally does not recursively change the
+uploads tree or modify the compose file. If the diagnostic shows the correct
+owner and writable mode, do not apply `chown` blindly; investigate mount flags,
+ACL/SELinux, and disk/inode availability instead. Verify by retrying an upload
+as the existing container user and confirm the saved logo appears under the
+watermark directory.
+
 At startup the application tests create/write/rename/remove using a uniquely
 named disposable probe, logs a diagnostic on failure and continues serving
 unrelated features. Upload/render repeats the probe and returns a path-free

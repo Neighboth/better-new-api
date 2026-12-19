@@ -29,17 +29,27 @@ Do not flag benign, educational, fictional, medical, or borderline content.
 Respond with strict JSON and nothing else: {"flagged": true|false, "reason": "<short reason, empty when safe>"}`
 
 type moderationVerdict struct {
-	Flagged bool   `json:"flagged"`
-	Reason  string `json:"reason"`
+	Flagged     bool   `json:"flagged"`
+	Reason      string `json:"reason"`
+	Unavailable bool   `json:"-"`
+}
+
+// Test seam: production uses the real internal relay, tests can inject an
+// unavailable or flagged classifier without booting a channel.
+var moderationChatCompletion func(*gin.Context, int, string, []byte, time.Duration) ([]byte, int, error)
+
+func init() {
+	moderationChatCompletion = runInternalChatCompletion
 }
 
 // moderatePromptContent classifies text with the configured moderation models
 // in order. A model that errors, times out, or answers with an unreadable body
-// falls through to the next one. When every model is exhausted the request is
-// allowed through unchecked: moderation must never take the gateway down.
-func moderatePromptContent(c *gin.Context, userID int, group string, text string) (bool, string) {
+// falls through to the next one. When every model is exhausted, the last return
+// value reports that the moderation provider was unavailable; callers only
+// allow the request through if ModerationPassThroughEnabled is enabled.
+func moderatePromptContent(c *gin.Context, userID int, group string, text string) (flagged bool, reason string, unavailable bool) {
 	if len(setting.ModerationModels) == 0 || strings.TrimSpace(text) == "" {
-		return false, ""
+		return false, "", false
 	}
 	content := text
 	if runes := []rune(content); len(runes) > moderationPromptMaxRunes {
@@ -48,7 +58,7 @@ func moderatePromptContent(c *gin.Context, userID int, group string, text string
 
 	for _, modelName := range setting.ModerationModels {
 		if c.Request.Context().Err() != nil {
-			return false, ""
+			return false, "", false
 		}
 		modelName = strings.TrimSpace(modelName)
 		if modelName == "" {
@@ -64,7 +74,7 @@ func moderatePromptContent(c *gin.Context, userID int, group string, text string
 		if err != nil {
 			continue
 		}
-		resp, statusCode, callErr := runInternalChatCompletion(c, userID, group, body, moderationCallTimeout)
+		resp, statusCode, callErr := moderationChatCompletion(c, userID, group, body, moderationCallTimeout)
 		if callErr != nil {
 			logger.LogWarn(c, fmt.Sprintf("moderation model %s failed: %s", modelName, callErr.Error()))
 			continue
@@ -78,11 +88,15 @@ func moderatePromptContent(c *gin.Context, userID int, group string, text string
 			logger.LogWarn(c, fmt.Sprintf("moderation model %s returned an unreadable verdict: %s", modelName, parseErr.Error()))
 			continue
 		}
-		return verdict.Flagged, strings.TrimSpace(verdict.Reason)
+		return verdict.Flagged, strings.TrimSpace(verdict.Reason), false
 	}
 
-	logger.LogWarn(c, "all moderation models failed; the request is allowed through unchecked")
-	return false, ""
+	if setting.ModerationPassThroughEnabled {
+		logger.LogWarn(c, "all moderation models failed; pass-through is enabled, the request is allowed through unchecked")
+		return false, "", false
+	}
+	logger.LogWarn(c, "all moderation models failed; pass-through is disabled, rejecting the request because moderation is unavailable")
+	return false, "", true
 }
 
 func parseModerationVerdict(resp []byte) (*moderationVerdict, error) {

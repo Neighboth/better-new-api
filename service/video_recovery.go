@@ -226,7 +226,7 @@ func runVideoStorageJob(ctx context.Context, adaptor TaskPollingAdaptor, ch *mod
 		task.SetData(model.VideoStorageResult{ID: task.TaskID, Status: "error", Progress: 100, Duration: duration, Error: task.FailReason})
 		markHeldTaskRefundPending(task)
 	}
-	common.SysError(fmt.Sprintf("video storage task_row=%d attempt=%d stage=%s upstream_status=%d bytes=%d elapsed_ms=%d status=%s", task.ID, job.Attempts, job.LastStage, job.LastHTTP, asset.Size, time.Since(started).Milliseconds(), task.Status))
+	common.SysError(fmt.Sprintf("video storage task_row=%d attempt=%d stage=%s upstream_status=%d bytes=%d elapsed_ms=%d status=%s cause_class=%s", task.ID, job.Attempts, job.LastStage, job.LastHTTP, asset.Size, time.Since(started).Milliseconds(), task.Status, videoStorageCauseClass(issue.Stage, issue.Cause)))
 	won, err = task.FinishVideoStorage(lease, nil, 0)
 	if err != nil {
 		return errors.New("could not persist video storage failure")

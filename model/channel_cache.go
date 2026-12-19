@@ -139,27 +139,39 @@ func SyncChannelCache(frequency int) {
 }
 
 func GetRandomSatisfiedChannel(group string, model string, ignoredChannelIds []int, requestPath string) (*Channel, error) {
+	return GetRandomSatisfiedChannelWithOptions(group, model, ignoredChannelIds, ChannelSelectionOptions{
+		RequestPath: requestPath,
+		Model:       model,
+	})
+}
+
+// GetRandomSatisfiedChannelWithOptions selects a channel honoring both
+// Advanced Custom routes and per-channel capabilities.
+func GetRandomSatisfiedChannelWithOptions(group string, model string, ignoredChannelIds []int, opts ChannelSelectionOptions) (*Channel, error) {
+	if opts.Model == "" {
+		opts.Model = model
+	}
 	// if memory cache is disabled, get channel directly from database
 	if !common.MemoryCacheEnabled {
-		return GetChannel(group, model, ignoredChannelIds, requestPath)
+		return GetChannelWithOptions(group, model, ignoredChannelIds, opts)
 	}
 
 	channelSyncLock.RLock()
 	defer channelSyncLock.RUnlock()
 
 	// First, try to find channels with the exact model name.
-	channels := filterChannelsByRequestPathAndModel(group2model2channels[group][model], requestPath, model)
+	channels := filterChannelsBySelection(group2model2channels[group][model], opts)
 
 	// If no channels found, try to find channels with the normalized model name.
 	if len(channels) == 0 {
 		normalizedModel := ratio_setting.FormatMatchingModelName(model)
-		channels = filterChannelsByRequestPathAndModel(group2model2channels[group][normalizedModel], requestPath, model)
+		channels = filterChannelsBySelection(group2model2channels[group][normalizedModel], opts)
 	}
 
 	// Fallback to direct DB query if memory cache missed (e.g. channel added/updated without cache sync)
 	if len(channels) == 0 {
 		channelSyncLock.RUnlock()
-		dbChan, dbErr := GetChannel(group, model, ignoredChannelIds, requestPath)
+		dbChan, dbErr := GetChannelWithOptions(group, model, ignoredChannelIds, opts)
 		channelSyncLock.RLock()
 		if dbErr == nil && dbChan != nil {
 			return dbChan, nil
@@ -256,12 +268,23 @@ func GetRandomSatisfiedChannel(group string, model string, ignoredChannelIds []i
 // GetSatisfiedChannels returns all usable channels for group+model,
 // excluding ignored ids. Used by :floor/:nitro routing.
 func GetSatisfiedChannels(group string, model string, ignoredChannelIds []int, requestPath string) []*Channel {
+	return GetSatisfiedChannelsWithOptions(group, model, ignoredChannelIds, ChannelSelectionOptions{
+		RequestPath: requestPath,
+		Model:       model,
+	})
+}
+
+// GetSatisfiedChannelsWithOptions is GetSatisfiedChannels with capability filters.
+func GetSatisfiedChannelsWithOptions(group string, model string, ignoredChannelIds []int, opts ChannelSelectionOptions) []*Channel {
+	if opts.Model == "" {
+		opts.Model = model
+	}
 	if !common.MemoryCacheEnabled {
 		return nil
 	}
 	channelSyncLock.RLock()
 	defer channelSyncLock.RUnlock()
-	channels := filterChannelsByRequestPathAndModel(group2model2channels[group][model], requestPath, model)
+	channels := filterChannelsBySelection(group2model2channels[group][model], opts)
 	if len(channels) == 0 {
 		return nil
 	}
@@ -281,13 +304,14 @@ func GetSatisfiedChannels(group string, model string, ignoredChannelIds []int, r
 	return out
 }
 
-// filterChannelsByRequestPathAndModel restricts candidates by request path and
-// model. Only Advanced Custom (type 58) channels are path-checked: they are kept
-// only when one of their configured routes matches requestPath and model. All
-// other channel types always pass. When requestPath is empty, filtering is skipped.
-// Caller must hold channelSyncLock (read lock). The cached slice is never mutated.
-func filterChannelsByRequestPathAndModel(channels []int, requestPath string, model string) []int {
-	if requestPath == "" || len(channels) == 0 {
+// filterChannelsBySelection restricts candidates by request path, model and
+// configured channel capabilities. Caller must hold channelSyncLock (read
+// lock). The cached slice is never mutated.
+func filterChannelsBySelection(channels []int, opts ChannelSelectionOptions) []int {
+	if len(channels) == 0 {
+		return channels
+	}
+	if opts.RequestPath == "" && !opts.IsAgentClient && !opts.StreamRequest && opts.RequiredContextTokens == 0 {
 		return channels
 	}
 	filtered := make([]int, 0, len(channels))
@@ -298,11 +322,7 @@ func filterChannelsByRequestPathAndModel(channels []int, requestPath string, mod
 			filtered = append(filtered, channelId)
 			continue
 		}
-		if channel.Type != constant.ChannelTypeAdvancedCustom {
-			filtered = append(filtered, channelId)
-			continue
-		}
-		if config := channel2advancedCustomConfig[channelId]; config != nil && config.SupportsPathForModel(requestPath, model) {
+		if ChannelSupportsSelection(channel, opts) {
 			filtered = append(filtered, channelId)
 		}
 	}

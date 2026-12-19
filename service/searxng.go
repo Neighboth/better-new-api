@@ -27,7 +27,13 @@ var searchLimits = &webRequestLimits{hosts: make(map[string]*webHostState)}
 
 // A query is only disclosed to the selected engine. No fallback or automatic retry.
 func SearchOnline(query string, maxResults int) ([]SearchResult, error) {
-	return searchSelectedEngine(query, maxResults, false)
+	return searchOnlineWithSetting(query, maxResults, false, *operation_setting.GetOnlineSearchSetting())
+}
+
+// SearchOnlineWithSetting tests an unsaved engine draft using the same guarded
+// transport, parsing and cooldown policy as normal online search.
+func SearchOnlineWithSetting(query string, maxResults int, setting operation_setting.OnlineSearchSetting) ([]SearchResult, error) {
+	return searchOnlineWithSetting(query, maxResults, false, setting)
 }
 
 func SearchImages(query string, maxResults int) ([]SearchResult, error) {
@@ -35,11 +41,14 @@ func SearchImages(query string, maxResults int) ([]SearchResult, error) {
 }
 
 func searchSelectedEngine(query string, maxResults int, images bool) ([]SearchResult, error) {
+	return searchOnlineWithSetting(query, maxResults, images, *operation_setting.GetOnlineSearchSetting())
+}
+
+func searchOnlineWithSetting(query string, maxResults int, images bool, setting operation_setting.OnlineSearchSetting) ([]SearchResult, error) {
 	query = strings.TrimSpace(query)
 	if query == "" {
 		return nil, fmt.Errorf("search query is empty")
 	}
-	setting := *operation_setting.GetOnlineSearchSetting()
 	if images && !setting.SupportsImages() {
 		return nil, errors.New("image search requires a configured searxng engine")
 	}
@@ -71,15 +80,27 @@ func searchSelectedEngine(query string, maxResults int, images bool) ([]SearchRe
 	case "duckduckgo":
 		return searchDuckDuckGoHTML(query, maxResults)
 	default:
-		return querySearXNG(strings.TrimSpace(setting.SearXNGURL), query, maxResults, images)
+		return querySearXNG(strings.TrimSpace(setting.SearXNGURL), strings.TrimSpace(setting.SearXNGEngines), query, maxResults, images)
 	}
 }
 
-func querySearXNG(base, query string, maxResults int, images bool) ([]SearchResult, error) {
-	endpoint := strings.TrimRight(base, "/") + "/search"
+func searXNGBaseURL(raw string) string {
+	base := strings.TrimRight(strings.TrimSpace(raw), "/")
+	// Accept a full results URL (…/search) as well as the instance root.
+	if strings.HasSuffix(base, "/search") {
+		base = strings.TrimSuffix(base, "/search")
+	}
+	return strings.TrimRight(base, "/")
+}
+
+func querySearXNG(base, engines, query string, maxResults int, images bool) ([]SearchResult, error) {
+	endpoint := searXNGBaseURL(base) + "/search"
 	params := url.Values{}
 	params.Set("q", query)
 	params.Set("format", "json")
+	if engines != "" {
+		params.Set("engines", engines)
+	}
 	if images {
 		params.Set("language", "all")
 		params.Set("categories", "images")
@@ -102,6 +123,7 @@ func querySearXNG(base, query string, maxResults int, images bool) ([]SearchResu
 				URL   string `json:"url"`
 			} `json:"urls"`
 		} `json:"infoboxes"`
+		UnresponsiveEngines [][]string `json:"unresponsive_engines"`
 	}
 	if err := common.Unmarshal(body, &parsed); err != nil {
 		return nil, err
@@ -156,6 +178,19 @@ func querySearXNG(base, query string, maxResults int, images bool) ([]SearchResu
 	}
 
 	if len(out) == 0 {
+		if len(parsed.UnresponsiveEngines) > 0 {
+			reasons := make([]string, 0, len(parsed.UnresponsiveEngines))
+			for _, entry := range parsed.UnresponsiveEngines {
+				if len(entry) >= 2 {
+					reasons = append(reasons, entry[0]+": "+entry[1])
+				} else if len(entry) == 1 {
+					reasons = append(reasons, entry[0])
+				}
+			}
+			if len(reasons) > 0 {
+				return nil, fmt.Errorf("search returned no results; unresponsive engines: %s", strings.Join(reasons, "; "))
+			}
+		}
 		return nil, nil
 	}
 	return out, nil
@@ -167,13 +202,26 @@ var (
 	ddgTagRe     = regexp.MustCompile(`(?is)<[^>]+>`)
 )
 
+const webSearchUserAgent = "NewAPIWebSearch/1.0 (+https://github.com/QuantumNous/new-api)"
+
+// DuckDuckGo's HTML endpoint answers non-browser clients with a 202 challenge
+// page instead of results, so the DuckDuckGo engine identifies as a browser.
+const searchBrowserUserAgent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36"
+
 func searchResponse(endpoint, accept string, maxBytes int64) ([]byte, error) {
+	return searchResponseAs(endpoint, accept, webSearchUserAgent, maxBytes)
+}
+
+func searchResponseAs(endpoint, accept, userAgent string, maxBytes int64) ([]byte, error) {
 	req, err := http.NewRequest(http.MethodGet, endpoint, nil)
 	if err != nil || req.URL.User != nil || req.URL.Hostname() == "" || (req.URL.Scheme != "http" && req.URL.Scheme != "https") {
 		return nil, errors.New("invalid search endpoint")
 	}
-	req.Header.Set("User-Agent", "NewAPIWebSearch/1.0 (+https://github.com/QuantumNous/new-api)")
+	req.Header.Set("User-Agent", userAgent)
 	req.Header.Set("Accept", accept)
+	if userAgent == searchBrowserUserAgent {
+		req.Header.Set("Accept-Language", "en-US,en;q=0.9")
+	}
 	client := &http.Client{Transport: http.DefaultTransport, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := searchLimits.get(client, req)
 	if err != nil {
@@ -199,7 +247,7 @@ func searchResponse(endpoint, accept string, maxBytes int64) ([]byte, error) {
 
 func searchDuckDuckGoHTML(query string, limit int) ([]SearchResult, error) {
 	u := "https://html.duckduckgo.com/html/?q=" + url.QueryEscape(query)
-	raw, err := searchResponse(u, "text/html,application/xhtml+xml", 512*1024)
+	raw, err := searchResponseAs(u, "text/html,application/xhtml+xml", searchBrowserUserAgent, 512*1024)
 	if err != nil {
 		return nil, err
 	}

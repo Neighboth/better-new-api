@@ -104,7 +104,7 @@ it('uses compact, described exemption controls and saves only site IDs alongside
     const input = screen.getByRole('combobox', { name })
     expect(input).toHaveAccessibleDescription()
     expect(input.closest('[data-slot="combobox-chips"]')).toHaveClass(
-      'min-h-10',
+      'min-h-8',
       'flex-wrap',
       'w-full'
     )

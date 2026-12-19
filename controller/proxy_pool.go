@@ -323,7 +323,7 @@ func ListProxyPoolChannels(c *gin.Context) {
 			item.PsiphonError = ps.LastError
 			item.PsiphonTunnelCount = ps.TunnelCount
 			item.PsiphonTargetTunnels = ps.TargetTunnels
-			if ps.Enabled {
+			if ps.Enabled && channel.Status == common.ChannelStatusEnabled {
 				item.VPNGateActiveSlots = vgPool.ActiveSlots
 				item.VPNGateTargetSlots = vgPool.TargetSlots
 				item.VPNGateTotalCandidates = vgPool.TotalCandidates

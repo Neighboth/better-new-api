@@ -13,28 +13,32 @@ import (
 // arbitrary enabled models so the user still gets an answer.
 type RelayFallbackSetting struct {
 	// Ordered comma-separated fallback model names attempted after the original model.
-	FallbackModels       string `json:"fallback_models"`
-	FallbackChatModels   string `json:"fallback_chat_models"`
-	FallbackImageModels  string `json:"fallback_image_models"`
-	FallbackTTSModels    string `json:"fallback_tts_models"`
-	FallbackSTTModels    string `json:"fallback_stt_models"`
-	FallbackVideoModels  string `json:"fallback_video_models"`
+	FallbackModels      string `json:"fallback_models"`
+	FallbackChatModels  string `json:"fallback_chat_models"`
+	FallbackImageModels string `json:"fallback_image_models"`
+	FallbackTTSModels   string `json:"fallback_tts_models"`
+	FallbackSTTModels   string `json:"fallback_stt_models"`
+	FallbackVideoModels string `json:"fallback_video_models"`
 	// System prompt text prepended to every attempt (original + fallback).
 	FallbackSystemPrompt string `json:"fallback_system_prompt"`
 	// EnableFallback toggles whether the relay fallback chain is active at all.
 	EnableFallback bool `json:"enable_fallback"`
+	// FirstTokenTimeoutSeconds bounds how long a streaming response may stay
+	// silent before its attempt is stopped. 0 disables the first-token timer.
+	FirstTokenTimeoutSeconds int `json:"first_token_timeout_seconds"`
 }
 
 // 默认配置
 var relayFallbackSetting = RelayFallbackSetting{
-	EnableFallback:       false,
-	FallbackModels:       "",
-	FallbackChatModels:   "",
-	FallbackImageModels:  "",
-	FallbackTTSModels:    "",
-	FallbackSTTModels:    "",
-	FallbackVideoModels:  "",
-	FallbackSystemPrompt: "",
+	EnableFallback:           false,
+	FallbackModels:           "",
+	FallbackChatModels:       "",
+	FallbackImageModels:      "",
+	FallbackTTSModels:        "",
+	FallbackSTTModels:        "",
+	FallbackVideoModels:      "",
+	FallbackSystemPrompt:     "",
+	FirstTokenTimeoutSeconds: 10,
 }
 
 func init() {

@@ -223,6 +223,12 @@ export interface VPNGatePoolStatus {
   slots?: VPNGateSlotSummary[]
 }
 
+export interface PsiphonTunnelExit {
+  index: number
+  egress_ip: string
+  region?: string
+}
+
 export interface ProxyChannelDetailData {
   channel: {
     id: number
@@ -250,6 +256,7 @@ export interface ProxyChannelDetailData {
     last_error?: string
     tunnel_count?: number
     target_tunnels?: number
+    exits?: PsiphonTunnelExit[]
   }
   vpngate?: VPNGatePoolStatus | null
 }

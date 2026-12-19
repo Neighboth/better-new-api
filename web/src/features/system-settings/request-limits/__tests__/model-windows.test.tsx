@@ -49,7 +49,18 @@ test('saves a group quota with a site model ID and regex, rejecting empty rules'
     </QueryClientProvider>
   )
   const user = userEvent.setup()
+  expect(
+    screen.getByText(
+      'No model quota rules yet. Add a rule to limit requests or tokens for specific models per account.'
+    )
+  ).toBeVisible()
   await user.click(screen.getByRole('button', { name: 'Add rule' }))
+  expect(screen.getByRole('group', { name: 'Rule 1' })).toBeVisible()
+  expect(
+    screen.queryByText(
+      'No model quota rules yet. Add a rule to limit requests or tokens for specific models per account.'
+    )
+  ).not.toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: 'Save rate limits' }))
   expect(
     await screen.findByText(

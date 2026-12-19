@@ -18,6 +18,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
@@ -209,7 +210,12 @@ func TestPublicVerificationCanonicalRecipientBudgetStopsCrossIPGmailAliasSpam(t 
 }
 
 func TestPublicAuthGlobalBudgetStopsNewIPsBeforeSiteverify(t *testing.T) {
-	t.Setenv("PUBLIC_MAIL_GLOBAL_HOURLY_LIMIT", "1")
+	setting := operation_setting.GetPublicAuthSetting()
+	previousEnabled, previousLimit := setting.MailGlobalHourlyEnabled, setting.MailGlobalHourlyLimit
+	setting.MailGlobalHourlyEnabled, setting.MailGlobalHourlyLimit = true, 1
+	t.Cleanup(func() {
+		setting.MailGlobalHourlyEnabled, setting.MailGlobalHourlyLimit = previousEnabled, previousLimit
+	})
 	engine, _, transport := publicAuthRouter(t)
 	publicAuthRequest(engine, http.MethodGet, "/api/verification?email=invalid&turnstile=token-one", "192.0.2.4", "")
 	response := publicAuthRequest(engine, http.MethodGet, "/api/verification?email=another@example.com&turnstile=token-two", "198.51.100.4", "")
@@ -219,7 +225,12 @@ func TestPublicAuthGlobalBudgetStopsNewIPsBeforeSiteverify(t *testing.T) {
 }
 
 func TestPublicRegistrationBudgetIsAtomicWithoutAsyncIPActivityLogs(t *testing.T) {
-	t.Setenv("REGISTER_IP_DAILY_LIMIT", "1")
+	setting := operation_setting.GetPublicAuthSetting()
+	previousEnabled, previousLimit := setting.RegisterIPDailyEnabled, setting.RegisterIPDailyLimit
+	setting.RegisterIPDailyEnabled, setting.RegisterIPDailyLimit = true, 1
+	t.Cleanup(func() {
+		setting.RegisterIPDailyEnabled, setting.RegisterIPDailyLimit = previousEnabled, previousLimit
+	})
 	engine, _, transport := publicAuthRouter(t)
 	publicAuthRequest(engine, http.MethodPost, "/api/user/register?turnstile=token-one", "192.0.2.5", `{}`)
 	response := publicAuthRequest(engine, http.MethodPost, "/api/user/register?turnstile=token-two", "192.0.2.5", `{}`)

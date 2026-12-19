@@ -98,6 +98,8 @@ export type PricingModel = {
    * as the model the router picks for it.
    */
   auto_model?: boolean
+  /** Served only by agent-only channels (coding CLI clients). */
+  agent_only?: boolean
   /**
    * Optional model metadata fields reserved for backend-provided catalog data.
    * Keep them data-driven; do not synthesize display values on the client.

@@ -26,4 +26,19 @@ describe('Custom navigation icons', () => {
       )
     )
   })
+
+  it('reuses a resolved icon synchronously after the sidebar remounts', async () => {
+    const CustomIcon = getCustomNavIcon('LuHouse')
+    const first = render(<CustomIcon data-testid='custom-nav-icon' />)
+    await waitFor(() =>
+      expect(screen.getByTestId('custom-nav-icon')).not.toHaveAttribute(
+        'data-icon-fallback'
+      )
+    )
+    first.unmount()
+    render(<CustomIcon data-testid='custom-nav-icon' />)
+    expect(screen.getByTestId('custom-nav-icon')).not.toHaveAttribute(
+      'data-icon-fallback'
+    )
+  })
 })

@@ -54,3 +54,45 @@ func TestConvertOpenAIResponsesRequestDropsPenalties(t *testing.T) {
 	assert.Nil(t, request.FrequencyPenalty)
 	assert.Nil(t, request.PresencePenalty)
 }
+
+func TestConvertOpenAIResponsesRequestForcesStreamForNonStreamClient(t *testing.T) {
+	adaptor := &Adaptor{}
+	info := &relaycommon.RelayInfo{
+		ChannelMeta: &relaycommon.ChannelMeta{ChannelType: constant.ChannelTypeCodex},
+		RelayMode:   relayconstant.RelayModeResponses,
+		IsStream:    false,
+	}
+
+	converted, err := adaptor.ConvertOpenAIResponsesRequest(nil, info, dto.OpenAIResponsesRequest{
+		Model: "gpt-5-codex",
+		Input: json.RawMessage(`"hello"`),
+	})
+	require.NoError(t, err)
+	request, ok := converted.(dto.OpenAIResponsesRequest)
+	require.True(t, ok)
+	require.NotNil(t, request.Stream)
+	assert.True(t, *request.Stream)
+	assert.True(t, info.UpstreamStreamForced)
+}
+
+func TestConvertOpenAIResponsesRequestKeepsStreamingClientStream(t *testing.T) {
+	adaptor := &Adaptor{}
+	stream := true
+	info := &relaycommon.RelayInfo{
+		ChannelMeta: &relaycommon.ChannelMeta{ChannelType: constant.ChannelTypeCodex},
+		RelayMode:   relayconstant.RelayModeResponses,
+		IsStream:    true,
+	}
+
+	converted, err := adaptor.ConvertOpenAIResponsesRequest(nil, info, dto.OpenAIResponsesRequest{
+		Model:  "gpt-5-codex",
+		Input:  json.RawMessage(`"hello"`),
+		Stream: &stream,
+	})
+	require.NoError(t, err)
+	request, ok := converted.(dto.OpenAIResponsesRequest)
+	require.True(t, ok)
+	require.NotNil(t, request.Stream)
+	assert.True(t, *request.Stream)
+	assert.False(t, info.UpstreamStreamForced)
+}

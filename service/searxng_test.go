@@ -64,6 +64,9 @@ func TestSearchOnlineUsesOnlySelectedEngineIncludingLiveSupport(t *testing.T) {
 				} else {
 					assert.Equal(t, "fixture", r.URL.Query().Get("q"))
 				}
+				if tc.engine == "duckduckgo" {
+					assert.Contains(t, r.Header.Get("User-Agent"), "Mozilla/5.0")
+				}
 				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
 			})
 			got := ExecuteLiveSupportTool(nil, "web_search", `{"query":"fixture"}`)
@@ -85,4 +88,63 @@ func TestSearchOnlineUsesOnlySelectedEngineIncludingLiveSupport(t *testing.T) {
 			require.Error(t, err)
 		})
 	}
+}
+
+func TestSearXNGSendsConfiguredEnginesAndAcceptsSearchSuffix(t *testing.T) {
+	settings := operation_setting.GetOnlineSearchSetting()
+	old, transport := *settings, http.DefaultTransport
+	t.Cleanup(func() { *settings = old; http.DefaultTransport = transport })
+	*settings = operation_setting.OnlineSearchSetting{Engine: "searxng", SearXNGURL: "https://search.pixrouter.com/search/", SearXNGEngines: "bing,yahoo", MaxSearches: 3}
+	var gotQuery string
+	http.DefaultTransport = webpageRenderTransport(func(r *http.Request) (*http.Response, error) {
+		assert.Equal(t, "/search", r.URL.Path)
+		gotQuery = r.URL.RawQuery
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Body:       io.NopCloser(strings.NewReader(`{"results":[{"title":"Article","url":"https://result.example/","content":"Summary"}]}`)),
+		}, nil
+	})
+	results, err := SearchOnline("fixture", 3)
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	assert.Contains(t, gotQuery, "engines=bing%2Cyahoo")
+	assert.Contains(t, gotQuery, "format=json")
+}
+
+func TestSearXNGReportsUnresponsiveEnginesInsteadOfSilentEmptyResults(t *testing.T) {
+	settings := operation_setting.GetOnlineSearchSetting()
+	old, transport := *settings, http.DefaultTransport
+	t.Cleanup(func() { *settings = old; http.DefaultTransport = transport })
+	*settings = operation_setting.OnlineSearchSetting{Engine: "searxng", SearXNGURL: "https://search.example", SearXNGEngines: "bing,yahoo", MaxSearches: 3}
+	http.DefaultTransport = webpageRenderTransport(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Body:       io.NopCloser(strings.NewReader(`{"query":"fixture","results":[],"unresponsive_engines":[["bing","timeout"],["yahoo","CAPTCHA"]]}`)),
+		}, nil
+	})
+	results, err := SearchOnline("fixture", 3)
+	assert.Nil(t, results)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "bing: timeout")
+	assert.Contains(t, err.Error(), "yahoo: CAPTCHA")
+}
+
+func TestSearchOnlineWithSettingUsesUnsavedDraftWithoutChangingRuntimeSettings(t *testing.T) {
+	settings := operation_setting.GetOnlineSearchSetting()
+	previous, transport := *settings, http.DefaultTransport
+	t.Cleanup(func() { *settings = previous; http.DefaultTransport = transport })
+	*settings = operation_setting.OnlineSearchSetting{Engine: "disabled"}
+	http.DefaultTransport = webpageRenderTransport(func(r *http.Request) (*http.Response, error) {
+		assert.Equal(t, "en.wikipedia.org", r.URL.Hostname())
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Body:       io.NopCloser(strings.NewReader(`["fixture",["Article"],["Summary"],["https://result.example/"]]`)),
+		}, nil
+	})
+	results, err := SearchOnlineWithSetting("fixture", 3, operation_setting.OnlineSearchSetting{
+		Engine: "wikipedia", MaxSearches: 3,
+	})
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	assert.Equal(t, "disabled", settings.Engine)
 }

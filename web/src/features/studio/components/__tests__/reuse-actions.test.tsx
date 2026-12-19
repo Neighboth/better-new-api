@@ -6,12 +6,17 @@ import {
   within,
 } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import type { MediaModelRuntime } from '@/features/playground/types'
 
+import { uploadStudioReference } from '../../api'
 import type { StudioItem } from '../../types'
 import { StudioReuseActions } from '../studio-reuse-actions'
+
+vi.mock('../../api', () => ({
+  uploadStudioReference: vi.fn(),
+}))
 
 const item: StudioItem = {
   id: 'saved-video',
@@ -49,6 +54,9 @@ const models: MediaModelRuntime[] = [
   },
 ]
 afterEach(cleanup)
+beforeEach(() => {
+  vi.mocked(uploadStudioReference).mockReset()
+})
 
 it('requires confirmation and a compatible model before starting persisted inputs', async () => {
   const user = userEvent.setup()
@@ -208,6 +216,62 @@ it('editing prefers the original submitted model and uses instruction limits ins
   await user.type(instructions, 'Blue sky and more')
   expect(instructions).toHaveValue('Blue sky')
   expect(screen.getByRole('button', { name: 'Start editing' })).toBeEnabled()
+})
+
+it('edit dialog uploads references with model limits and applies rule-engine prompt limits', async () => {
+  const user = userEvent.setup()
+  vi.mocked(uploadStudioReference).mockResolvedValue(
+    '/uploads/videos/42/extra.png'
+  )
+  const constrained: MediaModelRuntime = {
+    model: 'constrained-editor',
+    display_name: 'Constrained editor',
+    edit_mode: 'supported',
+    reference_image: true,
+    audio_reference: true,
+    video_reference: true,
+    reference_file_limits: { allowed_formats: ['png'] },
+    durations: [5],
+    max_reference_images: 3,
+    max_prompt_length: 50,
+    constraints: [{ durations: [5], max_prompt_length: 10 }],
+  }
+  const onConfirm = vi.fn().mockResolvedValue(undefined)
+  render(
+    <StudioReuseActions
+      item={item}
+      models={[constrained]}
+      resultUrl={item.urls[0]}
+      onConfirm={onConfirm}
+    />
+  )
+  await user.click(screen.getByRole('button', { name: 'Edit' }))
+  expect(screen.getByRole('dialog')).toHaveClass('bg-muted')
+  const instructions = screen.getByRole('textbox', {
+    name: 'Editing instructions',
+  })
+  expect(instructions).toHaveAttribute('maxlength', '10')
+  await user.type(instructions, 'Blue sky and more')
+  expect(instructions).toHaveValue('Blue sky a')
+  expect(screen.getByText('10 / 10')).toBeVisible()
+  const upload = screen.getByLabelText('Reference images Upload')
+  expect(upload).toHaveAttribute('accept', '.png')
+  await user.upload(
+    upload,
+    new File(['png'], 'extra.png', { type: 'image/png' })
+  )
+  expect(uploadStudioReference).toHaveBeenCalledWith(
+    expect.objectContaining({ name: 'extra.png' }),
+    { model: 'constrained-editor', mode: 'video' }
+  )
+  expect(await screen.findByText('/uploads/videos/42/extra.png')).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Start editing' }))
+  await waitFor(() => expect(onConfirm).toHaveBeenCalledOnce())
+  expect(onConfirm.mock.calls[0][0].details.referenceImages).toEqual([
+    ...(item.details?.referenceImages ?? []),
+    '/uploads/videos/42/extra.png',
+  ])
+  expect(onConfirm.mock.calls[0][0].prompt).toBe('Blue sky a')
 })
 
 it('a pending confirmation cannot be submitted twice or closed with Escape', async () => {

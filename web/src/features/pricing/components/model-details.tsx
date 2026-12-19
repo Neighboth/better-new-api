@@ -74,6 +74,7 @@ import {
 import { parseTags } from '../lib/filters'
 import { getAvailableGroups, isTokenBasedModel } from '../lib/model-helpers'
 import { formatFixedPrice, formatGroupPrice } from '../lib/price'
+import { deduplicatePricingChannels } from '../lib/pricing-channels'
 import { barsFromHistory, NO_REQUEST_RATE } from '../lib/uptime'
 import type {
   ModelCapability,
@@ -616,7 +617,7 @@ function ModelProvidersTable(props: {
   showRechargePrice: boolean
 }) {
   const { t } = useTranslation()
-  const channels = props.model.channels || []
+  const channels = deduplicatePricingChannels(props.model.channels || [])
   if (channels.length === 0) {
     return null
   }

@@ -32,6 +32,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { HighlightedCode } from '@/components/ui/highlighted-code'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -581,9 +582,7 @@ curl -X DELETE "${apiBase}?path=docs/changelog.md" -H "Authorization: Bearer ${s
                       </h4>
                       <CopySnippetButton text={blogCreateExample} />
                     </div>
-                    <pre className='bg-muted/60 max-w-full overflow-x-auto rounded-lg border p-3 font-mono text-[11px] leading-relaxed whitespace-pre'>
-                      {blogCreateExample}
-                    </pre>
+                    <HighlightedCode code={blogCreateExample} language='bash' />
                   </div>
                 </>
               ) : (
@@ -595,9 +594,7 @@ curl -X DELETE "${apiBase}?path=docs/changelog.md" -H "Authorization: Bearer ${s
                       </h4>
                       <CopySnippetButton text={fileUploadExample} />
                     </div>
-                    <pre className='bg-muted/60 max-w-full overflow-x-auto rounded-lg border p-3 font-mono text-[11px] leading-relaxed whitespace-pre'>
-                      {fileUploadExample}
-                    </pre>
+                    <HighlightedCode code={fileUploadExample} language='bash' />
                   </div>
 
                   <div className='min-w-0 space-y-1.5'>
@@ -609,9 +606,7 @@ curl -X DELETE "${apiBase}?path=docs/changelog.md" -H "Authorization: Bearer ${s
                       </h4>
                       <CopySnippetButton text={fileOpsExample} />
                     </div>
-                    <pre className='bg-muted/60 max-w-full overflow-x-auto rounded-lg border p-3 font-mono text-[11px] leading-relaxed whitespace-pre'>
-                      {fileOpsExample}
-                    </pre>
+                    <HighlightedCode code={fileOpsExample} language='bash' />
                   </div>
                 </>
               )}

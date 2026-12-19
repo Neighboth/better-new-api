@@ -410,6 +410,15 @@ func (a *Adaptor) ConvertOpenAIRequest(c *gin.Context, info *relaycommon.RelayIn
 		}
 	}
 
+	// A stream-only channel rejects non-stream chat requests from the upstream.
+	// Force the upstream request to stream; the response is buffered back into
+	// one regular response in OaiStreamToNonStreamHandler.
+	if info.RelayMode == relayconstant.RelayModeChatCompletions && streamOnlyConfigured(info) && !info.IsStream {
+		stream := true
+		request.Stream = &stream
+		info.UpstreamStreamForced = true
+	}
+
 	return request, nil
 }
 
@@ -749,7 +758,9 @@ func (a *Adaptor) DoResponse(c *gin.Context, resp *http.Response, info *relaycom
 	case relayconstant.RelayModeResponsesCompact:
 		usage, err = OaiResponsesCompactionHandler(c, resp)
 	default:
-		if info.IsStream {
+		if !info.IsStream && streamOnlyConfigured(info) {
+			usage, err = OaiStreamToNonStreamHandler(c, info, resp)
+		} else if info.IsStream {
 			usage, err = OaiStreamHandler(c, info, resp)
 		} else {
 			usage, err = OpenaiHandler(c, info, resp)

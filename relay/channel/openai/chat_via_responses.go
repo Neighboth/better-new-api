@@ -180,6 +180,7 @@ func OaiResponsesToChatBufferedStreamHandler(c *gin.Context, info *relaycommon.R
 	if err != nil {
 		return nil, types.NewOpenAIError(err, types.ErrorCodeJsonMarshalFailed, http.StatusInternalServerError)
 	}
+	resp.Header.Set("Content-Type", "application/json")
 
 	service.IOCopyBytesGracefully(c, resp, responseBody)
 	return usage, nil

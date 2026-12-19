@@ -1,3 +1,4 @@
+import { useNavigate } from '@tanstack/react-router'
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -17,7 +18,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import type { Row } from '@tanstack/react-table'
-import { useNavigate } from '@tanstack/react-router'
 import {
   Pencil,
   Eye,
@@ -53,7 +53,10 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { UserSubscriptionsDialog } from '@/features/subscriptions/components/dialogs/user-subscriptions-dialog'
-import { ADMIN_PERMISSION_RESOURCES, hasPermission } from '@/lib/admin-permissions'
+import {
+  ADMIN_PERMISSION_RESOURCES,
+  hasPermission,
+} from '@/lib/admin-permissions'
 import { api } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -81,8 +84,16 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
   const { t } = useTranslation()
   const user = row.original
   const currentUser = useAuthStore((s) => s.auth.user)
-  const canWrite = hasPermission(currentUser, ADMIN_PERMISSION_RESOURCES.USER, 'write')
-  const canDelete = hasPermission(currentUser, ADMIN_PERMISSION_RESOURCES.USER, 'delete')
+  const canWrite = hasPermission(
+    currentUser,
+    ADMIN_PERMISSION_RESOURCES.USER,
+    'write'
+  )
+  const canDelete = hasPermission(
+    currentUser,
+    ADMIN_PERMISSION_RESOURCES.USER,
+    'delete'
+  )
   const { setOpen, setCurrentRow, triggerRefresh } = useUsers()
   const navigate = useNavigate()
   const [resetPasskeyOpen, setResetPasskeyOpen] = useState(false)
@@ -171,7 +182,33 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
   const isRoot = user.role === USER_ROLE.ROOT
 
   if (isUserDeleted(user)) {
-    return null
+    return (
+      <div className='-ml-1.5 flex items-center gap-1'>
+        <Button
+          variant='ghost'
+          size='sm'
+          className='h-8 gap-1.5 px-2 text-xs'
+          onClick={() =>
+            navigate({ to: '/users/$id', params: { id: String(user.id) } })
+          }
+          aria-label={t('User details')}
+        >
+          <Eye className='size-3.5' />
+          {t('Details')}
+        </Button>
+        {canDelete && currentUser && currentUser.role > user.role && (
+          <Button
+            variant='ghost'
+            size='sm'
+            className='text-destructive h-8 gap-1.5 px-2 text-xs'
+            onClick={handleDelete}
+          >
+            <Trash2 className='size-3.5' />
+            {t('Permanently delete')}
+          </Button>
+        )}
+      </div>
+    )
   }
 
   return (
@@ -180,7 +217,9 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
         variant='ghost'
         size='sm'
         className='h-8 gap-1.5 px-2 text-xs'
-        onClick={() => navigate({ to: '/users/$id', params: { id: String(user.id) } })}
+        onClick={() =>
+          navigate({ to: '/users/$id', params: { id: String(user.id) } })
+        }
         aria-label={t('User details')}
       >
         <Eye className='size-3.5' />
@@ -230,23 +269,28 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
           </DropdownMenuItem>
         )}
 
-        {canWrite && !isRoot && (user.role === USER_ROLE.ADMIN || user.role === USER_ROLE.RESELLER) && (
-          <DropdownMenuItem onClick={() => handleManage('demote')}>
-            {t('Demote')}
-            <DropdownMenuShortcut>
-              <ArrowDown size={16} />
-            </DropdownMenuShortcut>
-          </DropdownMenuItem>
-        )}
+        {canWrite &&
+          !isRoot &&
+          (user.role === USER_ROLE.ADMIN ||
+            user.role === USER_ROLE.RESELLER) && (
+            <DropdownMenuItem onClick={() => handleManage('demote')}>
+              {t('Demote')}
+              <DropdownMenuShortcut>
+                <ArrowDown size={16} />
+              </DropdownMenuShortcut>
+            </DropdownMenuItem>
+          )}
 
-        {canWrite && (user.role === USER_ROLE.USER || user.role === USER_ROLE.RESELLER) && (
-          <DropdownMenuItem onClick={() => handleManage('promote')}>
-            {t('Promote')}
-            <DropdownMenuShortcut>
-              <ArrowUp size={16} />
-            </DropdownMenuShortcut>
-          </DropdownMenuItem>
-        )}
+        {canWrite &&
+          (user.role === USER_ROLE.USER ||
+            user.role === USER_ROLE.RESELLER) && (
+            <DropdownMenuItem onClick={() => handleManage('promote')}>
+              {t('Promote')}
+              <DropdownMenuShortcut>
+                <ArrowUp size={16} />
+              </DropdownMenuShortcut>
+            </DropdownMenuItem>
+          )}
 
         <DropdownMenuItem
           onSelect={(event) => {
@@ -289,7 +333,9 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
             </DropdownMenuItem>
 
             {user.status === USER_STATUS.SUSPENDED ? (
-              <DropdownMenuItem onClick={() => void handleLiftRestriction('unsuspend')}>
+              <DropdownMenuItem
+                onClick={() => void handleLiftRestriction('unsuspend')}
+              >
                 {t('Unsuspend')}
                 <DropdownMenuShortcut>
                   <CheckCircle2 size={16} />
@@ -310,7 +356,9 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
             )}
 
             {user.status === USER_STATUS.BANNED ? (
-              <DropdownMenuItem onClick={() => void handleLiftRestriction('unban')}>
+              <DropdownMenuItem
+                onClick={() => void handleLiftRestriction('unban')}
+              >
                 {t('Unban')}
                 <DropdownMenuShortcut>
                   <CheckCircle2 size={16} />
@@ -425,7 +473,6 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
         }}
         onSuccess={triggerRefresh}
       />
-
     </div>
   )
 }

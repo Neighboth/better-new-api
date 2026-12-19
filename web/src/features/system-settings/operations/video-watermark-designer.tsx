@@ -1273,7 +1273,6 @@ export function VideoWatermarkDesigner({
                       id='watermark-exempt-models'
                       aria-label={t('Watermark-Free Models')}
                       aria-describedby='watermark-exempt-models-help'
-                      className='min-h-10 py-1.5'
                       emptyText={modelEmptyText}
                       options={modelOptions}
                       selected={cfg.exempt_models}
@@ -1299,7 +1298,6 @@ export function VideoWatermarkDesigner({
                       id='watermark-exempt-groups'
                       aria-label={t('Watermark-Free User Groups')}
                       aria-describedby='watermark-exempt-groups-help'
-                      className='min-h-10 py-1.5'
                       emptyText={groupEmptyText}
                       options={groupOptions}
                       selected={cfg.exempt_groups}
@@ -1325,7 +1323,6 @@ export function VideoWatermarkDesigner({
                       id='watermark-exempt-users'
                       aria-label={t('Watermark-Free Users')}
                       aria-describedby='watermark-exempt-users-help'
-                      className='min-h-10 py-1.5'
                       selected={cfg.exempt_users}
                       onChange={(exempt_users) => update({ exempt_users })}
                     />

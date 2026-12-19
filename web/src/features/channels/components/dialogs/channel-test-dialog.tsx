@@ -94,6 +94,10 @@ import {
   formatResponseTime,
   handleTestChannel,
 } from '../../lib'
+import {
+  isEndpointAllowedByCapabilities,
+  parseChannelCapabilities,
+} from '../../lib/channel-capabilities'
 import type {
   Channel,
   GetChannelsResponse,
@@ -382,13 +386,33 @@ function ChannelTestDialogContent({
     pageIndex: 0,
     pageSize: 30,
   })
+  const channelCapabilities = useMemo(
+    () => parseChannelCapabilities(currentRow.setting),
+    [currentRow.setting]
+  )
+  const availableEndpointTypeOptions = useMemo(
+    () =>
+      endpointTypeOptions.filter((option) => {
+        if (
+          channelCapabilities.stream_only &&
+          STREAM_INCOMPATIBLE_ENDPOINTS.has(option.value)
+        ) {
+          return false
+        }
+        return isEndpointAllowedByCapabilities(
+          option.value,
+          channelCapabilities
+        )
+      }),
+    [channelCapabilities]
+  )
   const endpointSelectItems = useMemo(
     () =>
-      endpointTypeOptions.map((option) => ({
+      availableEndpointTypeOptions.map((option) => ({
         value: option.value,
         label: t(option.label),
       })),
-    [t]
+    [availableEndpointTypeOptions, t]
   )
 
   const dismissBatchProgressToast = useCallback(() => {
@@ -442,9 +466,28 @@ function ChannelTestDialogContent({
     setPagination({ pageIndex: 0, pageSize: 30 })
   }, [])
 
-  const isCodexChannel = currentRow?.type === 57 || currentRow?.name?.toLowerCase().includes('codex')
-  const streamDisabled = STREAM_INCOMPATIBLE_ENDPOINTS.has(endpointType) || isCodexChannel
-  const effectiveStreamTest = isCodexChannel ? true : (!streamDisabled && isStreamTest)
+  const isCodexChannel =
+    currentRow?.type === 57 || currentRow?.name?.toLowerCase().includes('codex')
+  const streamRequired =
+    isCodexChannel || channelCapabilities.stream_only === true
+  const streamDisabled =
+    STREAM_INCOMPATIBLE_ENDPOINTS.has(endpointType) || streamRequired
+  const effectiveStreamTest = streamRequired
+    ? true
+    : !streamDisabled && isStreamTest
+  let streamRequiredBadge = ''
+  if (isCodexChannel) {
+    streamRequiredBadge = 'Required for Codex'
+  } else if (channelCapabilities.stream_only) {
+    streamRequiredBadge = 'Required by Stream Only channel'
+  }
+  let streamModeHint = 'Enable streaming mode for the test request.'
+  if (isCodexChannel) {
+    streamModeHint =
+      'Codex channels require responses to be tested in stream mode.'
+  } else if (channelCapabilities.stream_only) {
+    streamModeHint = 'Stream Only channels can only be tested in stream mode.'
+  }
 
   const handleEndpointTypeChange = useCallback((value: string | null) => {
     if (value === null) return
@@ -1072,17 +1115,15 @@ function ChannelTestDialogContent({
                 />
                 <span className='text-sm'>
                   {effectiveStreamTest ? t('Enabled') : t('Disabled')}
-                  {isCodexChannel && (
-                    <span className='ml-1 text-xs text-amber-500 font-medium'>
-                      ({t('Required for Codex')})
+                  {streamRequiredBadge ? (
+                    <span className='ml-1 text-xs font-medium text-amber-500'>
+                      ({t(streamRequiredBadge)})
                     </span>
-                  )}
+                  ) : null}
                 </span>
               </div>
               <p className='text-muted-foreground text-xs'>
-                {isCodexChannel
-                  ? t('Codex channels require responses to be tested in stream mode.')
-                  : t('Enable streaming mode for the test request.')}
+                {t(streamModeHint)}
               </p>
             </div>
           </div>
@@ -1300,7 +1341,7 @@ function TestResultCell({
               })
             }}
           >
-            <Info className='size-3.5 mr-1' />
+            <Info className='mr-1 size-3.5' />
             {t('Detay')}
           </Button>
         ) : null}
@@ -1376,7 +1417,9 @@ function FailureResultContent({
 }
 
 function extractFirstMediaLink(text: string): string | null {
-  const match = text.match(/(?:https?:\/\/[^\s"'<>]+|\/api\/test-media\/[a-f0-9]+)/i)
+  const match = text.match(
+    /(?:https?:\/\/[^\s"'<>]+|\/api\/test-media\/[a-f0-9]+)/i
+  )
   return match ? match[0] : null
 }
 
@@ -1398,7 +1441,7 @@ function renderDetailsWithLinks(text: string) {
           href={part}
           target='_blank'
           rel='noopener noreferrer'
-          className='text-primary underline underline-offset-2 break-all hover:opacity-80'
+          className='text-primary break-all underline underline-offset-2 hover:opacity-80'
         >
           {part}
         </a>
@@ -1468,7 +1511,9 @@ function FailureDetailsSheet({
                   type='button'
                   variant='default'
                   className='w-full sm:w-auto'
-                  onClick={() => window.open(mediaLink, '_blank', 'noopener,noreferrer')}
+                  onClick={() =>
+                    window.open(mediaLink, '_blank', 'noopener,noreferrer')
+                  }
                 >
                   <ExternalLink className='mr-2 h-4 w-4' />
                   {t('Open Media')}
