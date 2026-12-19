@@ -231,12 +231,14 @@ func (r *Router) DispatchInference(c *gin.Context, session *NodeSession, modelDe
 	startTime := time.Now()
 	reqId := payload.RequestId
 	if reqId == "" {
-		reqId = fmt.Sprintf("req_%d", time.Now().UnixNano())
+		reqId = newTunnelRequestID("req")
 		payload.RequestId = reqId
 	}
 
 	respChan := make(chan *TunnelFrame, 1024)
-	session.PendingRequests.Store(reqId, respChan)
+	if _, loaded := session.PendingRequests.LoadOrStore(reqId, respChan); loaded {
+		return fmt.Errorf("duplicate BYOG request id: %s", reqId)
+	}
 	defer session.PendingRequests.Delete(reqId)
 
 	var authorization *byogAuthorization

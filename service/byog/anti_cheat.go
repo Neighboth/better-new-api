@@ -59,7 +59,7 @@ func (ac *AntiCheatManager) RunOnboardingInterview(session *NodeSession, modelDe
 		return true, nil // No test configured
 	}
 
-	reqId := fmt.Sprintf("interview_%d", time.Now().UnixNano())
+	reqId := newTunnelRequestID("interview")
 	payload := map[string]interface{}{
 		"request_id":  reqId,
 		"model_id":    modelDef.ModelId,
@@ -123,7 +123,7 @@ func (ac *AntiCheatManager) ExecuteCanaryTest(session *NodeSession, modelDef *mo
 		seed = modelDef.AntiCheatSigSeed
 	}
 
-	reqId := fmt.Sprintf("canary_%d", time.Now().UnixNano())
+	reqId := newTunnelRequestID("canary")
 	payload := map[string]interface{}{
 		"request_id":  reqId,
 		"model_id":    modelDef.ModelId,
@@ -195,7 +195,7 @@ func (ac *AntiCheatManager) RunByteSpotCheck(session *NodeSession, modelDef *mod
 	offsetBig, _ := rand.Int(rand.Reader, big.NewInt(maxOffset))
 	offset := offsetBig.Int64()
 
-	reqId := fmt.Sprintf("probe_%d", time.Now().UnixNano())
+	reqId := newTunnelRequestID("probe")
 	payload := map[string]interface{}{
 		"request_id": reqId,
 		"model_id":   modelDef.ModelId,
@@ -251,7 +251,7 @@ func (ac *AntiCheatManager) RunByteSpotCheck(session *NodeSession, modelDef *mod
 
 // Physical Latency VRAM Pinning Verification (Section 3.4)
 func (ac *AntiCheatManager) VerifyVramPinning(session *NodeSession, modelDef *model.ByogModel) bool {
-	reqId := fmt.Sprintf("vram_pin_%d", time.Now().UnixNano())
+	reqId := newTunnelRequestID("vram_pin")
 	payload := map[string]interface{}{
 		"request_id":  reqId,
 		"model_id":    modelDef.ModelId,

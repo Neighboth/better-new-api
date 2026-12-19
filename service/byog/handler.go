@@ -238,7 +238,7 @@ func TryHandleByogRelay(c *gin.Context, requestedModel string) bool {
 	}
 
 	inferencePayload := InferencePayload{
-		RequestId:   fmt.Sprintf("byog_%d", time.Now().UnixNano()),
+		RequestId:   newTunnelRequestID("byog"),
 		ModelId:     byogModel.ModelId,
 		Messages:    messagesJson,
 		Prompt:      transcript,
