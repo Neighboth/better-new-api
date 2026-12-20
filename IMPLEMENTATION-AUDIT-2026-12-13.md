@@ -1428,3 +1428,32 @@ kullanılmadı veya rapora aktarılmadı. 429 sonrası proxy/kimlik değiştirer
   bir satırı geçerek 257. uygun gözlemin doğru sayfada kalmasını doğrular.
   `go test ./service -run '^TestPublicProxyObservations' -count=2 -timeout 60s`:
   PASS. Bu ek testten sonra üretim kodu değişmedi.
+- **Kod teslimi:** `2fec743997769ebfb810377f061adcbfd4d456c7` commit edildi,
+  `git push origin main` başarılı. `git ls-remote`, `origin/main` ve HEAD
+  eşitliği, temiz çalışma ağacı ve `git diff --check 617eef0..HEAD` doğrulandı.
+  Commit sonrası dört pakette odaklı proxy/public/Anon/429/VPNGate koşusu PASS.
+- Son sayfalama testi dahil, commit üzerindeki tam
+  `go test ./... -count=1 -timeout 12m` **tüm paketlerde tekrar PASS**:
+  common 9.020 s, model 24.711 s, controller 90.482 s.
+- **Tam frontend koşusu tamamlandı: FAIL (exit 1).**
+  `bun run test --maxWorkers=1 --testTimeout=20000`: **158 dosyada 157 PASS /
+  1 FAIL; 717 testte 716 PASS / 1 FAIL**, 888.20 s. Tek hata
+  `site-statistics/__tests__/statistics.test.tsx:226`,
+  `sends numeric search input to the statistics user lookup`:
+  `searchSiteStatsOptions('user', '17')` beklenirken sıfır çağrı gözlendi.
+  Beş jsdom `Window.scrollTo` uyarısı da çıktı; uyarılar hata nedeni olarak
+  kanıtlanmış değildir.
+- Aynı statistics dosyası izole koşuda **5/5 PASS** (14.37 s). Ardından
+  `bun run test src/features/proxy-pool
+  src/features/system-settings/operations/__tests__/proxy-settings.test.tsx
+  src/features/site-statistics/__tests__/statistics.test.tsx --maxWorkers=1
+  --testTimeout=20000`: **5 dosya / 16 test PASS** (29.41 s).
+  Statistics, popover, test setup ve Vitest config için `617eef0..HEAD`
+  aralığında değişiklik yok. İncelenen NamePicker yolu 300 ms gerçek-zaman
+  debounce kullanıyor; test `waitFor` ile çağrı bekliyor. Geniş koşudaki
+  sıfır çağrının timer gecikmesi, kapanan popover veya başka bir nedenden
+  kaynaklandığı kanıtlanmadı. İlgisiz üretim/test kodu ve timeout değiştirilmedi;
+  kalıcı düzeltme iddia edilmez. Dar tekrarların başarısı tam suite
+  başarısızlığını silmez; genel frontend test kapısı açık kalır.
+- Bu takip değişikliği yalnız rapordur. R29–R32, gerçek tünel entegrasyonu,
+  kanal/model-hedefi kabul kapısı ve 24 farklı canlı IP kanıtı için açık kalır.
