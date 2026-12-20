@@ -25,8 +25,7 @@ import (
 )
 
 const (
-	videoUploadsDir   = "uploads/videos"
-	videoAssetDirPerm = 0o755
+	videoUploadsDir = "uploads/videos"
 )
 
 // ErrVideoStorageQuotaExceeded is returned by StoreVideoFromURL when the user
@@ -271,7 +270,7 @@ func downloadVideoAsset(ctx context.Context, asset *model.VideoAsset, upstreamUR
 
 	dstPath, _ := storedAssetLocation(userID, *asset)
 	dir := filepath.Dir(dstPath)
-	if err := os.MkdirAll(dir, videoAssetDirPerm); err != nil {
+	if err := EnsureWritableStorageDir(dir); err != nil {
 		return &VideoStorageError{Stage: "disk", Cause: err}
 	}
 	partial := dstPath + ".part"
@@ -538,7 +537,7 @@ func sendVideoExpiryWarning(asset *model.VideoAsset) {
 		"video_url":  videoURL,
 		"expires_at": expiresAt,
 	})
-	if err := common.SendEmail(subject, cache.Email, content); err != nil {
+	if err := common.SendEmailKind("video_expiry", "", asset.UserId, subject, cache.Email, content); err != nil {
 		common.SysError(fmt.Sprintf("video expiry warning mail failed for user %d: %s", asset.UserId, err.Error()))
 	}
 }

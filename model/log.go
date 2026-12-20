@@ -91,6 +91,7 @@ const (
 	LogTypeError   = 5
 	LogTypeRefund  = 6
 	LogTypeLogin   = 7
+	LogTypeMail    = 8
 )
 
 func ensureLogRequestId(log *Log) {

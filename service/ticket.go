@@ -633,7 +633,7 @@ func NotifyAdminNewTicketEmail(ticket *model.Ticket, initialMessage string) {
 			"priority":     ticket.Priority,
 			"message":      initialMessage,
 		})
-		_ = common.SendEmail(subject, rootUser.Email, content)
+		_ = common.SendEmailKind("ticket_created", "", rootUser.Id, subject, rootUser.Email, content)
 	}()
 }
 
@@ -664,6 +664,6 @@ func NotifyUserTicketReplyEmail(ticket *model.Ticket, replyMessage string) {
 			"reply_message":  replyMessage,
 			"dashboard_link": PaymentReturnURL("/tickets"),
 		})
-		_ = common.SendEmail(subject, ticket.UserEmail, content)
+		_ = common.SendEmailKind("ticket_replied", "", ticket.UserId, subject, ticket.UserEmail, content)
 	}()
 }

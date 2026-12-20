@@ -39,6 +39,23 @@ type MailMessage struct {
 	// message that says that it is bulk better than a message that looks like
 	// a personal one.
 	Bulk bool
+	// Kind, UserId and IP are delivery metadata for the usage-log observer.
+	// They are never written into the message itself.
+	Kind   string
+	UserId int
+	IP     string
+}
+
+// MailDeliveryEvent is one outbound mail attempt. It deliberately carries no
+// body, verification code, token or SMTP credential: only routing metadata and
+// a coarse error class, so it is safe to persist in usage logs.
+type MailDeliveryEvent struct {
+	Kind       string
+	Recipient  string
+	UserID     int
+	IP         string
+	Success    bool
+	ErrorClass string
 }
 
 // BuildMailMessage writes the message with its headers.

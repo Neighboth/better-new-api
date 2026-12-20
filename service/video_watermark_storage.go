@@ -13,30 +13,11 @@ import (
 // uploads have unique names and never modify the active design.
 var VideoWatermarkSaveMu sync.Mutex
 
-// PreflightVideoWatermarkStorage checks actual create/write/rename/delete rights
-// as the runtime user. It neither changes permissions nor falls back elsewhere.
+// PreflightVideoWatermarkStorage checks actual create/write/delete rights as
+// the runtime user. Watermark upload writers do not rename files, so the probe
+// intentionally does not require rename support from the backing filesystem.
 func PreflightVideoWatermarkStorage() error {
-	if err := os.MkdirAll(VideoWatermarkDir, 0755); err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(VideoWatermarkDir, ".write-probe-*")
-	if err != nil {
-		return err
-	}
-	name := f.Name()
-	defer os.Remove(name)
-	if _, err := f.Write([]byte("watermark storage probe")); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(name, name+".renamed"); err != nil {
-		return err
-	}
-	defer os.Remove(name + ".renamed")
-	return os.Remove(name + ".renamed")
+	return EnsureWritableStorageDir(VideoWatermarkDir)
 }
 
 // Check new manifest references before committing them. Legacy settings without

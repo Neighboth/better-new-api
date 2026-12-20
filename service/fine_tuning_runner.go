@@ -630,7 +630,7 @@ func sendFineTuningExpiryWarningEmail(job *model.FineTuningJob) {
 		"expires_at":   expiresAtStr,
 		"download_url": downloadURL,
 	})
-	if err := common.SendEmail(subject, cache.Email, content); err != nil {
+	if err := common.SendEmailKind("fine_tuning_expiry", "", job.UserId, subject, cache.Email, content); err != nil {
 		common.SysError(fmt.Sprintf("fine-tuning expiry warning mail failed for user %d (job %s): %s", job.UserId, job.JobID, err.Error()))
 	}
 }

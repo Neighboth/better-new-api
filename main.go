@@ -299,10 +299,10 @@ func InitResources() error {
 
 	logger.SetupLogger()
 	if err := service.PreflightVideoWatermarkStorage(); err != nil {
-		common.SysError("watermark storage preflight failed; verify the uploads volume ownership for the runtime UID/GID: " + err.Error())
+		common.SysError("watermark storage is unavailable for the runtime UID/GID; watermark uploads will report a storage error: " + err.Error())
 	}
 	if err := service.PreflightUploadsStorage(); err != nil {
-		common.SysError("uploads storage preflight failed; video results and Studio references cannot be saved. Verify /data/uploads/videos ownership for the runtime UID/GID (CasaOS: /DATA/AppData/pixrouter/uploads/videos, 10001:10001): " + err.Error())
+		common.SysError("uploads storage preflight failed; video results and Studio references cannot be saved. Verify /data/uploads/videos ownership for the runtime UID/GID: " + err.Error())
 	}
 
 	// Initialize model settings

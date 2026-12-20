@@ -38,6 +38,7 @@ const AUTH_SECTIONS = [
           RegisterEnabled: settings.RegisterEnabled,
           EmailDomainRestrictionEnabled: settings.EmailDomainRestrictionEnabled,
           EmailAliasRestrictionEnabled: settings.EmailAliasRestrictionEnabled,
+          EmailGmailVerifierEnabled: settings.EmailGmailVerifierEnabled,
           EmailDomainWhitelist: settings.EmailDomainWhitelist,
         }}
       />

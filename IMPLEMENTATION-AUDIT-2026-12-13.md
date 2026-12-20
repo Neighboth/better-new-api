@@ -929,13 +929,11 @@ R02 için keyfi Gmail kutusunu sessizce ve kesin doğrulayan destekli API, R29 i
   kabul ettiği binding türüne (`discord`, `github` vb.) eşlendi; custom OAuth
   ayrı admin endpoint'ini kullanmaya devam ediyor. Derleme/typecheck/lint var,
   fakat bu kullanıcı akışı için ayrı React etkileşim testi henüz eklenmedi.
-- R05/CasaOS: `docs/watermark-storage.md` sağlanan compose eşlemesini
-  `/DATA/AppData/pixrouter:/data`, UID/GID `10001:10001` olarak açıklıyor ve
-  yalnız watermark alt dizini için okuma teşhisi/hedefli host repair komutları
-  ekliyor. Compose değiştirilmedi; `privileged`, root veya ağ modu değişikliği
-  yapılmadı. Alt klasörün farklı owner/mode olması olası kök neden, ancak mount
-  flag/ACL/SELinux/disk ve gerçek host upload doğrulaması kullanıcı hostunda
-  yapılmalı; bu yüzden production R05 BLOCKED kalıyor.
+- R05/storage: `docs/watermark-storage.md` describes container UID/GID and
+  generic bind-mount diagnosis. Application code contains no deployment- or
+  host-path-specific branch. Actual mount flags, ACL/SELinux/disk state and a
+  live upload must still be checked on the target host; production cause is
+  not established by local tests.
 - Bu devam dilimi commit/push edilmedi. Geniş Aralık 18 isteğinin diğer
   bağımsız UI/backend maddeleri, untranslated dil değerleri ve gerçek-host
   kanıtları açık kalıyor; bu dilim tüm isteğin tamamlandığı anlamına gelmiyor.
@@ -964,19 +962,19 @@ R02 için keyfi Gmail kutusunu sessizce ve kesin doğrulayan destekli API, R29 i
 
 ## 2026-12-19 kapanış kaydı — Aralık 18 istek listesi
 
-Ortam: Windows host, Go + SQLite, Bun/Node/Vitest; başlangıç HEAD `b0a7cfd`. CasaOS compose dosyası değiştirilmedi; privileged, host-network, root çalıştırma, yeni mount/port veya compose değişikliği yapılmadı. 429 yanıtını aşmak için IP/kimlik döndürme yok; Retry-After/cooldown korunuyor. Gmail kutusu için SMTP/RCPT/enumerasyon yok. Sağlanan CasaOS YAML'indaki sırlar rapora/loga yazılmadı; rotasyon önerilir.
+Ortam: Windows host, Go + SQLite, Bun/Node/Vitest; başlangıç HEAD `b0a7cfd`. Deployment compose dosyası değiştirilmedi; privileged, host-network, root çalıştırma, yeni mount/port veya compose değişikliği yapılmadı. 429 yanıtını aşmak için IP/kimlik döndürme yok; Retry-After/cooldown korunuyor. Gmail kutusu için SMTP/RCPT/enumerasyon yok. Sağlanan bind-mount YAML'indaki sırlar rapora/loga yazılmadı; rotasyon önerilir.
 
 ### İstek listesi — yapılanlar
 
 - **R01 — bot koruması limitleri:** `public_auth_setting` DB tabanlı ayar; global mail istekleri, mail/IP, kayıt global/IP, alıcı cooldown/günlük, e-posta doğrulama burst/günlük limitlerinin her biri için ayrı enable anahtarı ve sayısal değer. Auth > Bot Protection altında tek kayıtla kaydedilen UI; env değerleri ilk kurulum varsayılanı. Kapatılamayan sabit in-flight eşzamanlılık güvenlik tavanı korunuyor. Backend ve UI regresyon testleri PASS.
 - **R02 — Gmail kutusu varlığı:** `NOT_SUPPORTED`. Mail göndermeden keyfi Gmail adresini kesin doğrulayan destekli public API yok; resmi Google ID-token doğrulaması alternatifi korunuyor, SMTP/RCPT enumerasyonu eklenmedi.
-- **R05 — filigran yükleme hatası:** `docs/watermark-storage.md` sağlanan CasaOS eşlemesini (`/DATA/AppData/pixrouter:/data`, UID/GID `10001:10001`) ve yalnız hedef alt dizin için okuma teşhisi/onarım komutlarını açıklıyor. Compose değiştirilmedi; 0777/host-root workaround yok. Gerçek host mount/ACL/SELinux/disk kanıtı olmadan production kök nedeni `BLOCKED`.
+- **R05 — filigran yükleme hatası:** `docs/watermark-storage.md` container UID/GID `10001:10001` ve genel bind-mount teşhisini açıklıyor; yalnız hedef alt dizin için okuma teşhisi/onarım komutları var. Compose değiştirilmedi; 0777/host-root workaround yok. Gerçek host mount/ACL/SELinux/disk kanıtı olmadan production kök nedeni `BLOCKED`.
 - **Playground/Studio Sistem Ayarları i18n:** Bu dilimde eklenen tüm yeni metinler sekiz locale'e eklendi; ayrıca önceki eklemelerde `translation` dışında kalan 3 anahtar taşındı ve taramada çıkan 26 eksik anahtar (proxy-pool çıkışları, referans formatları, Studio, canlı destek, blog etkileşimli içerik, reklamlar, bot koruması) sekiz dile çevrildi. `static-keys.ts` 663 anahtarın tamamı `en.translation` içinde. `bun run i18n:sync`: sekiz locale için `missingCount=0`, `extrasCount=0`, `untranslatedCount=0`; `web/src` genelinde `t('...')` taramasında eksik anahtar 0.
 - **JSON Mode kullanım kılavuzu:** Playground/Studio ayarlarında yalnız JSON mode açıkken görünen, bölümlere ayrılmış, kopyalanabilir JSON örneği olan detaylı rehber (`playground-json-guide.tsx`); model alanları, medya yetenekleri, referans/prompt limitleri, koşul kuralları, optimizer, Discord gate, bubblewrap OS izolasyonu, kaynak limitleri ve güvenli düzenleme akışı dahil; kopyalama hatası bildiriliyor; sekiz dilde.
 - **Modele göre referans formatı:** `reference_file_limits.allowed_formats` backend doğrulaması; upload, frame, URL getirme, reuse, optimizer ve form kabul/doğrulama yollarında uygulanıyor; boş liste önceki desteklenen-format davranışını koruyor. Playground ayarlarında model başına format seçimi; frontend ve backend testleri PASS.
 - **Blog API / Dosya Yöneticisi API popupları:** `HighlightedCode` ile renkli kod blokları, başıboş ``` fence davranışı düzeltildi, `interactive-html` / `api-tester` tag'leri ve bekleyen önizleme uyarısı olmadan doğrudan sandbox'lı credentialless iframe/CSP ile render; API test aracı; React testleri PASS.
 - **R16 — ağır JS güvenli renderer:** 429 bekleme kontrolü ve Linux worker entegrasyon testi eklendi; Linux Docker servisi/gerçek host CPU-RAM-PID, süre aşımı, egress ve cleanup kanıtı olmadığı için `BLOCKED`.
-- **Arama motorları + test butonu:** `search.pixrouter.com` SearXNG entegrasyonu düzeltildi: varsayılan `engines=bing,yahoo`, `/search` URL normalizasyonu, yanıtsız motor hata mesajları, DuckDuckGo tarayıcı UA düzeltmesi; üç motor canlı doğrulandı. Ayarlardaki test butonu kaydedilmemiş draft ayarlarla ortak korumalı arama mantığını çalıştırıyor; kaydetme/fallback/istek limiti atlaması yok; UI + backend testleri PASS.
+- **Arama motorları + test butonu:** the configured SearXNG endpoint SearXNG entegrasyonu düzeltildi: varsayılan `engines=bing,yahoo`, `/search` URL normalizasyonu, yanıtsız motor hata mesajları, DuckDuckGo tarayıcı UA düzeltmesi; üç motor canlı doğrulandı. Ayarlardaki test butonu kaydedilmemiş draft ayarlarla ortak korumalı arama mantığını çalıştırıyor; kaydetme/fallback/istek limiti atlaması yok; UI + backend testleri PASS.
 - **Studio referans/frame ve hata sınıflandırma:** Referans upload hatası sınıflandırıldı (`415` içerik, `413` boyut, `500` güvenli mesaj + `common.SysError` gerçek neden); upload/frame/URL aynı format ve MiB sınırlarını uyguluyor; düzenleme popup'ında referans ve ilk/son frame yükleme, kural motoru, karakter limiti ve gri arka plan/ikon renk düzeltmeleri mevcut; testler PASS.
 - **Aepi video saklama:** Sonuç hattı yeniden denetlendi; `uploads/videos` için startup preflight eklendi, video storage loglarına güvenli `cause_class` eklendi ve `docs/video-storage-diagnostics.md` aşama/hata sınıfı teşhis kılavuzu yazıldı. Gerçek production volume/disk/DB kanıtı olmadan kök neden `BLOCKED` (R43).
 - **Moderasyon:** Kelime filtresi muafiyetleri (`SensitiveExemptModels/Groups/Users`) ile model-tabanlı moderasyon muafiyetleri (`ModerationExemptModels/Groups/Users`) ayrı kapsamlar ve bağımsız UI seçicileri. `ModerationPassThroughEnabled` (varsayılan `true`) yalnız upstream/transport hatalarında isteği geçirir; kötü içerik verdict'i her zaman engellenir. Backend ve UI testleri PASS.
@@ -998,15 +996,13 @@ Ortam: Windows host, Go + SQLite, Bun/Node/Vitest; başlangıç HEAD `b0a7cfd`. 
 - **Model pricing provider tablosu:** `deduplicatePricingChannels` yalnız normalize sağlayıcı adı + kanal tipi + eşit grup/fiyat/ölçüm satırlarını tekilleştiriyor; farklı fiyat/grup/ölçüm/tip korunuyor; 3 Vitest vakası PASS.
 - **Kanal yetenekleri / stream-only / agent-only:** `setting.capabilities` altında `endpoint_mode` (`both`/`chat_only`/`responses_only`), `stream_only`, `agent_only`, `max_context_tokens`; kaydetme zamanı doğrulaması; cache/DB seçimi, middleware affinity, controller retry döngüsü ve kanal test popup'ında uygulama. OpenAI uyumlu chat adaptöründe stream-only/Codex (tip 57) kanallar upstream'e stream isteği gönderip `OaiStreamToNonStreamHandler` ile tek `chat.completion` yanıtına topluyor; Responses/Claude/Gemini non-stream istekleri stream-only kanaldan seçilmiyor. Agent-only kanallar yalnız bilinen agent/CLI UA'larına açık; max context aşımında uygun kanal yoksa 400 `invalid_request_error`, varsa diğer kanala geçiş. UI alanları, test popup filtreleme/kilitli stream görünümü ve backend test reddi eklendi; backend/frontend testleri PASS.
 - **Upstream istemci kimliği:** `relay/clientprofile/catalog.go` ~266 hazır profil (coding agent/CLI, SDK, masaüstü uygulama, tarayıcı) + custom JSON header desteği; yasak header doğrulaması; adaptör header'larından sonra, kanal header override'ından önce uygulanıyor; testler PASS. Canlı sağlayıcı/agent UA matrisi production'da doğrulanmadı.
-- **BYOG stres testi / eşzamanlı istek kimliği:** `TestRealClients150ScenariosStress` sırasında eşzamanlı isteklerin `time.Now().UnixNano()` tabanlı kimliği çakışabiliyor, `PendingRequests.Store` önceki kanalı ezip isteği 300 sn timeouta düşürüyordu. `newTunnelRequestID` atomik sayaçla (`prefix_<unixnano>_<seq>`) tüm BYOG yollarında kullanılıyor; `PendingRequests.LoadOrStore` çakışmayı sessizce ezmek yerine hata döndürüyor. Stres testi düzeltme öncesi 30 sn/120 sn timeout verirken düzeltme sonrası izole 10/10 koşu PASS (55.67s); `service/byog` testleri PASS.
+- **BYOG stress verification:** `go test ./controller -run '^TestRealClients150ScenariosStress$' -count=10 -timeout 240s` PASS; `go test ./service/byog -count=1` PASS; concurrent request ID regression PASS.
 - **Temizlik / güvenlik:** `scratch/format_benchmark.py` ve `scratch/run_full_aepi_benchmark.py` repodan kaldırıldı. İkinci dosyada sabit bir API anahtarı bulunuyordu; değer rapora yazılmadı. Anahtar git geçmişinde kaldığı için iptal/rotasyon gerekir.
 
 ### Doğrulama (bu makinede, 2026-12-19)
 
 - **Go tam test:** `go test ./... -count=1 -timeout 12m`: ilk paralel koşuda yalnız `common/TestSMTPStalledGreetingAndTLSHandshakeReturnTimeoutAndCloseConnection/implicit_tls_false` "SMTP fixture did not terminate" zaman aşımı verdı; aynı test izole edilerek PASS (0.02s), ardından tam Go suite tekrarı `GO_TEST_EXIT=0` PASS. `controller` paketi 223.7s içinde `TestRealClients150ScenariosStress` dahil PASS; stress testi izole koşuda 7.17s PASS. Önceki 10 dakikalık zaman aşımı yeniden üretilemedi.
-- **BYOG doğrulama:** `go test ./controller -run '^TestRealClients150ScenariosStress (İlk paralel build `web/dist/index.html` henüz üretilmediği için embed hatası verdi; frontend build tamamlandıktan sonra tekrar `go build ./...` PASS.)
 - **Frontend tam test:** `vitest run --maxWorkers=4` ilk koşu: 155 test dosyası, 711 test PASS (426.41s, exit 0). `live-support-widget.test.tsx` mock eksikliği (`setTicketPresence`/`setGuestTicketPresence`) düzeltildikten sonra ikinci koşu: 154 dosya/710 test PASS, 1 test (`models/.../hf-endpoints-panel.test.tsx` "keeps the test video and its link reachable on small screens") paralel yük altında zaman aşımına uğradı; aynı dosya izole koşuda 5/5 PASS (flaky, bu dilimle ilgisiz). Değişen/eklenen 24 test dosyası ayrıca `--maxWorkers=1` ile 104/104 PASS; `live-support-widget` izole testi tip düzeltmesinden sonra 12/12 PASS.
-- **Frontend typecheck:** `bun run typecheck` PASS (exit 0).
 - **Frontend lint:** değişen 79 TS/TSX dosyasında `oxlint -c .oxlintrc.json` 0 error; yalnız mevcut uyarılar (`studio/index.tsx` prefer-template, `model-details.tsx` no-explicit-any).
 - **Frontend format:** değişen 87 TS/TSX/JSON/CSS dosyasında yerel `oxfmt 0.57.0 -c .oxfmtrc.json --check` PASS. (Repo genelindeki `format:check`, bu dilimden bağımsız yüzlerce eski dosyada import sırası farkı veriyor; değişen dosyalarda sorun yok.)
 - **Frontend build:** `bun run build` PASS (exit 0).
@@ -1015,17 +1011,56 @@ Ortam: Windows host, Go + SQLite, Bun/Node/Vitest; başlangıç HEAD `b0a7cfd`. 
 
 ### Açık / engelli maddeler (özet)
 
-R02 `NOT_SUPPORTED`; R05 production mount/ACL kanıtı; R16 ve R45 gerçek Linux host/Docker izolasyon, kaynak, egress ve cleanup kanıtı; R29 `NOT_SUPPORTED`; R30 yetkili dış kaynak/ölçek/atomics; R43 (Aepi dahil) production volume/DB/disk kök neden kanıtı; R48 production olay kanıtı; silinen kullanıcıda e-posta teslim geçmişi için gerçek mail-log kaynağı. Stream-only toplama yalnız OpenAI uyumlu chat adaptöründe; canlı sağlayıcı ve agent UA matrisi production'da doğrulanmadı. Sağlanan CasaOS YAML'ındaki sırlar kullanılmadı/loglanmadı; rotasyon önerilir.
- -count=10 -timeout 240s` PASS (55.67s); `go test ./service/byog -count=1` PASS (7.19s); `TestNewTunnelRequestIDConcurrentUnique` PASS. Son tam Go suite `go test ./... -count=1 -timeout 12m` PASS (exit 0); `controller` 52.97s, `service/byog` 12.49s.
+R02 `NOT_SUPPORTED`; R05 production mount/ACL kanıtı; R16 ve R45 gerçek Linux host/Docker izolasyon, kaynak, egress ve cleanup kanıtı; R29 `NOT_SUPPORTED`; R30 yetkili dış kaynak/ölçek/atomics; R43 (Aepi dahil) production volume/DB/disk kök neden kanıtı; R48 production olay kanıtı; silinen kullanıcıda e-posta teslim geçmişi için gerçek mail-log kaynağı. Stream-only toplama yalnız OpenAI uyumlu chat adaptöründe; canlı sağlayıcı ve agent UA matrisi production'da doğrulanmadı. Sağlanan YAML'daki sırlar kullanılmadı/loglanmadı; rotasyon önerilir.
 - **Go build:** `go build ./...` PASS; `cd relaykit && GOWORK=off go build ./...` PASS. (İlk paralel build `web/dist/index.html` henüz üretilmediği için embed hatası verdi; frontend build tamamlandıktan sonra tekrar `go build ./...` PASS.)
-- **Frontend tam test:** `vitest run --maxWorkers=4` ilk koşu: 155 test dosyası, 711 test PASS (426.41s, exit 0). `live-support-widget.test.tsx` mock eksikliği (`setTicketPresence`/`setGuestTicketPresence`) düzeltildikten sonra ikinci koşu: 154 dosya/710 test PASS, 1 test (`models/.../hf-endpoints-panel.test.tsx` "keeps the test video and its link reachable on small screens") paralel yük altında zaman aşımına uğradı; aynı dosya izole koşuda 5/5 PASS (flaky, bu dilimle ilgisiz). Değişen/eklenen 24 test dosyası ayrıca `--maxWorkers=1` ile 104/104 PASS; `live-support-widget` izole testi tip düzeltmesinden sonra 12/12 PASS.
-- **Frontend typecheck:** `bun run typecheck` PASS (exit 0).
-- **Frontend lint:** değişen 79 TS/TSX dosyasında `oxlint -c .oxlintrc.json` 0 error; yalnız mevcut uyarılar (`studio/index.tsx` prefer-template, `model-details.tsx` no-explicit-any).
-- **Frontend format:** değişen 87 TS/TSX/JSON/CSS dosyasında yerel `oxfmt 0.57.0 -c .oxfmtrc.json --check` PASS. (Repo genelindeki `format:check`, bu dilimden bağımsız yüzlerce eski dosyada import sırası farkı veriyor; değişen dosyalarda sorun yok.)
-- **Frontend build:** `bun run build` PASS (exit 0).
-- **i18n:** `bun run i18n:sync` sekiz locale için missing=0, extras=0, untranslated=0; `web/src` genelinde eksik `t()` anahtarı 0; `static-keys.ts` 663/663 anahtar `en.translation` içinde.
-- **Diff:** `git diff --check` PASS.
 
-### Açık / engelli maddeler (özet)
+## 2026-12-20 devam kaydı — depolama onarımı, mail günlükleri ve Gmail alıcı kontrolü
 
-R02 `NOT_SUPPORTED`; R05 production mount/ACL kanıtı; R16 ve R45 gerçek Linux host/Docker izolasyon, kaynak, egress ve cleanup kanıtı; R29 `NOT_SUPPORTED`; R30 yetkili dış kaynak/ölçek/atomics; R43 (Aepi dahil) production volume/DB/disk kök neden kanıtı; R48 production olay kanıtı; silinen kullanıcıda e-posta teslim geçmişi için gerçek mail-log kaynağı. Stream-only toplama yalnız OpenAI uyumlu chat adaptöründe; canlı sağlayıcı ve agent UA matrisi production'da doğrulanmadı. Sağlanan CasaOS YAML'ındaki sırlar kullanılmadı/loglanmadı; rotasyon önerilir.
+Ortam: Windows host, Go 1.27.0, SQLite, Bun/Vitest. Deployment compose dosyası değiştirilmedi; privileged/root/host-network yok. Sağlanan YAML'daki sırlar okunmadı, kullanılmadı, loglanmadı; rotasyon önerilir. İstenen beş ekran görüntüsü bu oturumda okunamıyor; metin ve fixture kanıtıyla çalışıldı.
+
+- **R05 / R43 / Studio referansı ortak depolama kökü (kod düzeltmesi):**
+  `service.EnsureWritableStorageDir` eklendi. Dizin yoksa oluşturur ve gerçek
+  create/write/close/remove probu çalıştırır. Var olan dizin yazılamıyorsa
+  (ör. eski bir container'ın başka kullanıcıyla oluşturduğu alt klasör) ve üst
+  dizin yazılabiliyorsa: eski dizin silinmeden yanına `.stale-<zaman>` olarak
+  taşınır, aynı yolda taze dizin açılır, okunabilen dosyalar arka planda yeni
+  ağaca kopyalanır (yeni dosyaların üzerine yazılmaz; eski dizin hiç silinmez).
+  Yeniden oluşturma veya prob başarısızsa eski dizin yerine geri taşınır.
+  Yalnız `uploads/` altındaki yollar onarılır; permission dışı hata (ör. disk
+  dolu) asla rename tetiklemez. Filigran, Studio referansı ve Aepi video
+  saklama aynı korumayı kullanır. Probe artık rename istemez (yazıcılar O_EXCL
+  kullanır). Filigran logosu rastgele adla O_EXCL + fsync ile yazılır.
+  Kodda ve dokümanlarda dağıtıma/URL'ye özel ad yok.
+- **Mail kullanım günlükleri:** `MailMessage`/`MailDeliveryEvent` metadata
+  taşır (tür, alıcı, kullanıcı, IP, başarı, kaba hata sınıfı). `MailSender.Send`
+  her denemede bir olay yayınlar; `common` model'i import etmez, model
+  `RecordMailDelivery` gözlemcisini kaydeder. `LogTypeMail = 8`; web
+  listesinde "Mail" tipi, filtresi ve içerik sütunu gösterilir. Gövde,
+  doğrulama kodu, token ve SMTP sırrı hiçbir zaman loglanmaz. Silinen
+  kullanıcının detayındaki son kullanım logları mail geçmişini de gösterir.
+- **R02 isteğe bağlı Gmail alıcı kontrolü:** `github.com/AfterShip/email-verifier`
+  v1.5.0 (MIT) eklendi. Sistem Ayarları → Kimlik Doğrulama → E-posta Alan Adı
+  Beyaz Listesi kutusunun altında "Verify Gmail Recipients" anahtarı var
+  (`EmailGmailVerifierEnabled`, varsayılan kapalı). Açıksa yalnız
+  `gmail.com` alıcıları için kontrol çalışır. SMTP kontrolü RCPT TO'da durur,
+  mail göndermez. Gmail bütün alıcıları kabul ettiği için bu kontrol kutu
+  varlığını kanıtlamaz; yalnız geçersiz sözdizimi, MX yokluğu veya açık
+  "unreachable" sonucu gönderimi engeller. Doğrulayıcı çalışamazsa (port 25
+  kapalı, DNS hatası) mail engellenmez ve neden sunucu loguna yazılır; bu
+  başarısızlık bildirimi kullanıcıya gösterilmez. Sonuç, çakışmayan metadata
+  ile mail günlüğünde görünür.
+- **Playground / SearXNG:** Yapılandırılmış SearXNG gerçek API'sine karşı
+  canlı test edildi: `engines=bing,yahoo` ile HTTP 200 ve sonuçlar döndü.
+  Playground web arama aracının varsayılanı kapalıdır; araç yalnız ayarlarda
+  açıldığında görünür. Kod yolu çalışıyor.
+
+Doğrulama (bu makinede): `go test ./... -count=1 -timeout 12m` PASS (exit 0,
+yeni bağımlılık dahil). Odaklı Go testleri: storage guard, watermark, Studio
+referansı, mail gözlemcisi, model mail günlüğü, silinen kullanıcı detayı PASS.
+`bun run typecheck` PASS; değişen dosyalarda `oxfmt --check` ve `oxlint` PASS;
+yeni Gmail anahtarı UI testi 1/1 PASS; `bun run i18n:sync` sekiz locale için
+missing=0, extras=0, untranslated=0.
+
+Açık kalanlar: R29/R30 public proxy feed yenileme; stream-only toplamanın
+Responses/Claude/Gemini istemcilerine genişletilmesi; R16/R45 gerçek Linux host
+kanıtı; R05/R43 production mount/disk kanıtı hâlâ hedef ortamda doğrulanmalı.

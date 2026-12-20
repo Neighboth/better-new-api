@@ -38,7 +38,7 @@ func TestShouldApplyVideoWatermarkModelExemption(t *testing.T) {
 	})
 
 	rawCfg, err := common.Marshal(operation_setting.VideoWatermarkConfig{
-		Text:         "PixRouter Studio",
+		Text:         "Studio Watermark",
 		ExemptModels: []string{"veo-3-pro", "sora-2"},
 	})
 	require.NoError(t, err)

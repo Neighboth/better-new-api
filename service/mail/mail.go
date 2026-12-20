@@ -237,6 +237,8 @@ func BuildMessage(subject string, body string, isHtml bool, promotional bool, re
 		HTML:    htmlBody,
 		Text:    textBody,
 		Bulk:    promotional,
+		Kind:    "campaign",
+		UserId:  recipient.Id,
 	}
 	if promotional {
 		message.UnsubscribeURL = UnsubscribeURL(recipient.Id)
@@ -446,5 +448,7 @@ func SendTest(subject string, content string, isHtml bool, promotional bool, ema
 		Language:    "",
 	}
 	message := BuildMessage(subject, content, isHtml, promotional, recipient)
+	message.Kind = "campaign_test"
+	message.UserId = userId
 	return common.SendMailMessage(message)
 }

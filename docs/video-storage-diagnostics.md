@@ -2,8 +2,7 @@
 
 Generated videos and Studio reference files are written under `uploads/videos`
 inside the process working directory. The container image sets `WORKDIR /data`
-and runs as UID/GID `10001:10001`; the Compose bind mount is `./data:/data` and
-the CasaOS bind mount is `/DATA/AppData/pixrouter:/data`.
+and runs as UID/GID `10001:10001`; the configured bind mount target is `/data`.
 
 If Studio shows "The upstream link may have expired, or the file could not be
 stored on the server", first check whether the generated video was actually
@@ -48,11 +47,11 @@ sudo chown 10001:10001 ./data/uploads/videos
 docker compose up -d new-api
 ```
 
-CasaOS mount (`/DATA/AppData/pixrouter:/data`):
+Other bind mount (replace the source with the path reported by inspection):
 
 ```sh
-sudo install -d -o 10001 -g 10001 -m 0755 /DATA/AppData/pixrouter/uploads/videos
-sudo chown 10001:10001 /DATA/AppData/pixrouter/uploads/videos
+sudo install -d -o 10001 -g 10001 -m 0755 /path/from/mount-inspection/uploads/videos
+sudo chown 10001:10001 /path/from/mount-inspection/uploads/videos
 ```
 
 Then regenerate once and confirm a new file appears in

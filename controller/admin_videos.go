@@ -16,7 +16,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
@@ -79,10 +78,30 @@ func UploadVideoWatermarkLogo(c *gin.Context) {
 		watermarkStorageError(c, err)
 		return
 	}
-	fileName := fmt.Sprintf("logo_%d_%s%s", time.Now().Unix(), common.GetRandomString(6), ext)
-	dst := filepath.Join(service.VideoWatermarkDir, fileName)
-	if err := os.WriteFile(dst, raw, 0o644); err != nil {
+	var id [16]byte
+	if _, err := rand.Read(id[:]); err != nil {
 		watermarkStorageError(c, err)
+		return
+	}
+	fileName := "logo_" + hex.EncodeToString(id[:]) + ext
+	dst := filepath.Join(service.VideoWatermarkDir, fileName)
+	file, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		watermarkStorageError(c, err)
+		return
+	}
+	_, writeErr := file.Write(raw)
+	if writeErr == nil {
+		writeErr = file.Sync()
+	}
+	closeErr := file.Close()
+	if writeErr != nil || closeErr != nil {
+		_ = os.Remove(dst)
+		if writeErr != nil {
+			watermarkStorageError(c, writeErr)
+			return
+		}
+		watermarkStorageError(c, closeErr)
 		return
 	}
 	common.ApiSuccess(c, gin.H{

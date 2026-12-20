@@ -346,8 +346,8 @@ func storeStudioReference(userID int, source io.Reader, format string, limit int
 		return "", &studioStorageError{op: "generate file name", err: err}
 	}
 	userDir := filepath.Join(studioReferenceRoot, strconv.Itoa(userID))
-	if err := os.MkdirAll(userDir, 0o755); err != nil {
-		return "", &studioStorageError{op: "create directory", err: err}
+	if err := service.EnsureWritableStorageDir(userDir); err != nil {
+		return "", &studioStorageError{op: "prepare directory", err: err}
 	}
 	name := "studio-ref-" + hex.EncodeToString(randomID[:]) + "." + format
 	path := filepath.Join(userDir, name)

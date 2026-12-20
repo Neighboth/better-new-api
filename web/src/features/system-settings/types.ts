@@ -292,6 +292,7 @@ export type AuthSettings = {
   RegisterEnabled: boolean
   EmailDomainRestrictionEnabled: boolean
   EmailAliasRestrictionEnabled: boolean
+  EmailGmailVerifierEnabled: boolean
   EmailDomainWhitelist: string
   ServerAddress: string
   GitHubOAuthEnabled: boolean

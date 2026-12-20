@@ -51,6 +51,7 @@ const basicAuthSchema = z.object({
   RegisterEnabled: z.boolean(),
   EmailDomainRestrictionEnabled: z.boolean(),
   EmailAliasRestrictionEnabled: z.boolean(),
+  EmailGmailVerifierEnabled: z.boolean(),
   EmailDomainWhitelist: z.string(),
 })
 
@@ -260,6 +261,29 @@ export function BasicAuthSection({ defaultValues }: BasicAuthSectionProps) {
                 </FormDescription>
                 <FormMessage />
               </FormItem>
+            )}
+          />
+
+          <FormField
+            control={form.control}
+            name='EmailGmailVerifierEnabled'
+            render={({ field }) => (
+              <SettingsSwitchItem>
+                <SettingsSwitchContent>
+                  <FormLabel>{t('Verify Gmail Recipients')}</FormLabel>
+                  <FormDescription>
+                    {t(
+                      'Check gmail.com addresses with email-verifier before sending. The SMTP check stops at RCPT TO and never sends the message; Gmail accepts all recipients, so this cannot prove a mailbox exists.'
+                    )}
+                  </FormDescription>
+                </SettingsSwitchContent>
+                <FormControl>
+                  <Switch
+                    checked={field.value}
+                    onCheckedChange={field.onChange}
+                  />
+                </FormControl>
+              </SettingsSwitchItem>
             )}
           />
         </SettingsForm>

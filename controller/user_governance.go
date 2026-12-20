@@ -53,7 +53,7 @@ func sendGovernanceEmailAsync(user *model.User, templateType string, vars map[st
 	}
 	go func() {
 		subject, body := service.RenderEmail(templateType, lang, allVars)
-		if err := common.SendEmail(subject, email, body); err != nil {
+		if err := common.SendEmailKind(templateType, "", user.Id, subject, email, body); err != nil {
 			common.SysError(fmt.Sprintf("failed to send %s email to %s: %v", templateType, email, err))
 		}
 	}()

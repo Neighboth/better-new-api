@@ -94,7 +94,7 @@ func TestSearXNGSendsConfiguredEnginesAndAcceptsSearchSuffix(t *testing.T) {
 	settings := operation_setting.GetOnlineSearchSetting()
 	old, transport := *settings, http.DefaultTransport
 	t.Cleanup(func() { *settings = old; http.DefaultTransport = transport })
-	*settings = operation_setting.OnlineSearchSetting{Engine: "searxng", SearXNGURL: "https://search.pixrouter.com/search/", SearXNGEngines: "bing,yahoo", MaxSearches: 3}
+	*settings = operation_setting.OnlineSearchSetting{Engine: "searxng", SearXNGURL: "https://search.example.com/search/", SearXNGEngines: "bing,yahoo", MaxSearches: 3}
 	var gotQuery string
 	http.DefaultTransport = webpageRenderTransport(func(r *http.Request) (*http.Response, error) {
 		assert.Equal(t, "/search", r.URL.Path)

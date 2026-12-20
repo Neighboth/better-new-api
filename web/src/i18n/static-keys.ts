@@ -159,6 +159,9 @@ export const STATIC_I18N_KEYS = [
   'Integrations',
   'Models',
   'Routing Reliability',
+  'Mail',
+  'Verify Gmail Recipients',
+  'Check gmail.com addresses with email-verifier before sending. The SMTP check stops at RCPT TO and never sends the message; Gmail accepts all recipients, so this cannot prove a mailbox exists.',
   'Maintenance',
 
   // System info

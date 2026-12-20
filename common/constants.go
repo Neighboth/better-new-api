@@ -76,6 +76,7 @@ var RegisterEnabled = true
 
 var EmailDomainRestrictionEnabled = false // 是否启用邮箱域名限制
 var EmailAliasRestrictionEnabled = false  // 是否启用邮箱别名限制
+var EmailGmailVerifierEnabled = false     // 是否对 gmail.com 收件人执行可选校验
 var EmailDomainWhitelist = []string{
 	"gmail.com",
 	"163.com",

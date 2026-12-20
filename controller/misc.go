@@ -497,7 +497,11 @@ func SendEmailVerification(c *gin.Context) {
 		"email": email,
 		"link":  verifyLink,
 	})
-	err := common.SendEmail(subject, email, content)
+	userID := 0
+	if existing, lookupErr := model.GetUniqueUserByEmail(email); lookupErr == nil && existing != nil {
+		userID = existing.Id
+	}
+	err := common.SendEmailKind("verification", c.ClientIP(), userID, subject, email, content)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -532,7 +536,7 @@ func SendPasswordResetEmail(c *gin.Context) {
 		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
 		return
 	}
-	if _, err := model.GetUniqueUserByEmail(email); err == nil {
+	if user, err := model.GetUniqueUserByEmail(email); err == nil && user != nil {
 		code := common.GenerateVerificationCode(0)
 		if err := common.RegisterVerificationCodeWithKey(email, code, common.PasswordResetPurpose); err != nil {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"success": false, "code": "PUBLIC_AUTH_UNAVAILABLE", "message": i18n.T(c, i18n.MsgRetryLater)})
@@ -544,7 +548,7 @@ func SendPasswordResetEmail(c *gin.Context) {
 			"link":  link,
 			"email": email,
 		})
-		err := common.SendEmail(subject, email, content)
+		err := common.SendEmailKind("password_reset", c.ClientIP(), user.Id, subject, email, content)
 		if err != nil {
 			logger.LogError(c.Request.Context(), fmt.Sprintf("failed to send password reset email to %s: %s", email, err.Error()))
 		}
@@ -578,7 +582,7 @@ func SendTestEmail(c *gin.Context) {
 		"email": email,
 		"link":  verifyLink,
 	})
-	err := common.SendEmail(subject, email, content)
+	err := common.SendEmailKind("test", c.ClientIP(), c.GetInt("id"), subject, email, content)
 	if err != nil {
 		c.JSON(http.StatusOK, gin.H{"success": false, "message": err.Error()})
 		return

@@ -121,9 +121,9 @@ func TestWatermarkStagedRenderSurvivesCommitAndFailedSaveKeepsActiveAssets(t *te
 
 func TestWatermarkStorageFailureDoesNotDiscloseServerPath(t *testing.T) {
 	t.Chdir(t.TempDir())
-	require.NoError(t, os.MkdirAll("uploads/videos", 0755))
-	// Deterministic on Windows too: an existing file blocks creation of the directory.
-	require.NoError(t, os.WriteFile(service.VideoWatermarkDir, []byte("not a directory"), 0644))
+	// A file at the uploads root cannot be repaired (the uploads root itself is
+	// never renamed), so the handler must fail with a path-free message.
+	require.NoError(t, os.WriteFile("uploads", []byte("not a directory"), 0644))
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
 	part, err := writer.CreateFormFile("file", "logo.png")
@@ -138,4 +138,31 @@ func TestWatermarkStorageFailureDoesNotDiscloseServerPath(t *testing.T) {
 	UploadVideoWatermarkLogo(c)
 	assert.Contains(t, response.Body.String(), `"success":false`)
 	assert.NotContains(t, strings.ReplaceAll(response.Body.String(), `\\`, "/"), "uploads/videos")
+}
+
+func TestWatermarkLogoUploadCreatesExclusiveFileInWatermarkStorage(t *testing.T) {
+	t.Chdir(t.TempDir())
+	raw := watermarkPNG(t)
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	part, err := writer.CreateFormFile("file", "logo.png")
+	require.NoError(t, err)
+	_, err = part.Write(raw)
+	require.NoError(t, err)
+	require.NoError(t, writer.Close())
+	response := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(response)
+	c.Request = httptest.NewRequest(http.MethodPost, "/watermark/logo", &body)
+	c.Request.Header.Set("Content-Type", writer.FormDataContentType())
+
+	UploadVideoWatermarkLogo(c)
+
+	require.Contains(t, response.Body.String(), `"success":true`)
+	files, err := os.ReadDir(service.VideoWatermarkDir)
+	require.NoError(t, err)
+	require.Len(t, files, 1, "the write probe must be removed after upload")
+	assert.True(t, strings.HasPrefix(files[0].Name(), "logo_"))
+	stored, err := os.ReadFile(filepath.Join(service.VideoWatermarkDir, files[0].Name()))
+	require.NoError(t, err)
+	assert.Equal(t, raw, stored)
 }
