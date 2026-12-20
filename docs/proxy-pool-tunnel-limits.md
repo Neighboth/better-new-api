@@ -70,12 +70,16 @@ above.
 
 ## Public-list observations and the channel admission gap
 
-Public sources are scheduled every 12 hours (first check one minute after
+Public sources are scheduled hourly (first check one minute after
 startup). This is a process-local timer, not a persistent wall-clock job.
 Disabled refresh, stale files, source failures and rate limits may skip work.
-At most 500 parsed endpoints per source and 4000 unique candidates per sweep
-are admitted to inventory; 4000 is not a database-size limit. Up to four source
-downloads run concurrently. Health probes are separately serialized and budgeted.
+There is no per-source or per-sweep endpoint-count cap. Plain-text feeds stream
+to private temporary spool files, and candidates are imported in 500-row database
+transactions. Individual malformed lines are bounded; individual JSON API pages
+retain a size guard. Geonode pagination follows its advertised `total/page/limit`
+and fails closed if that metadata is incomplete or pages end early. Up to four
+source downloads run concurrently. Health probes are separately serialized and
+walk due records in keyset batches; entries in cooldown do not starve later pages.
 
 The anonymous-channel detail API exposes a separately paginated `public_lists`
 section with `check_scope: "egress_only"`. It lists recent successful generic
@@ -89,21 +93,25 @@ configured channel proxies remain supported. **The requested per-channel/model
 pre-admission probe is not implemented yet**: the existing assignment path still
 accepts generic egress health. The UI warning is not a replacement for that gate.
 
-## Dependency packaging is still incomplete
+## Psiphon runtime packaging and limits
 
-Psiphon runs an external `psiphon-tunnel-core` executable found by
-`findPsiphonBinary` (environment path, PATH, `data/bin`, or standard binary paths).
-It is not embedded in the gateway executable, and the runtime does not download
-it into `uploads`.
+Psiphon remains an external `psiphon-tunnel-core` process, not a Go library
+embedded in the gateway. On supported Linux amd64 and Windows 386/amd64 hosts,
+the service now provisions the executable and its upstream `LICENSE` under
+`uploads/psiphon/runtime/<revision>/<platform>` on demand. Downloads use HTTPS
+without redirect following, a three-minute deadline, exact byte-count/SHA-256
+verification, private files/directories, and atomic publication. Cached bytes
+are rehashed before use. An explicit operator `PSIPHON_BINARY_PATH` is still
+accepted; unpinned PATH and Dockerfile binaries are no longer discovered.
 
-The existing `Dockerfile` already attempts to compile Psiphon during the image
-build and copy it into the same image at `/usr/local/bin/psiphon-tunnel-core`.
-If that optional step succeeds, no manual binary download or extra container is
-needed. Build failure is tolerated with an empty placeholder, removed from the
-final image, so an otherwise successful image build does not prove Psiphon is
-included. The source checkout is unpinned. This delivery does not change the
-Dockerfile or verify an actual image build; reliable automatic packaging across
-supported platforms remains open.
+The artifact repository revision is pinned, but its commit is not publisher
+signed. SHA-256 pins detect changed bytes; they do not prove publisher identity.
+Only Linux amd64 and Windows 386/amd64 artifacts were found. Linux ARM and other
+platforms fail explicitly. Windows download/install/CLI interoperability was
+tested; Linux bytes and hash were checked, but Linux CLI execution and a real
+Linux image/runtime were not verified here. Runtime install requires outbound
+HTTPS and a writable persistent `uploads` path. No additional container, host
+port, privileged setting, root mode, or Docker build-time dependency was added.
 
 VPNGate uses the existing embedded pure-Go client; that does not establish live
 diversity or channel compatibility.

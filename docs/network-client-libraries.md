@@ -9,19 +9,22 @@ limitation, not a silently skipped feature.
 ## Baseline: what this gateway already runs in-process
 
 - **Psiphon** runs as an external `psiphon-tunnel-core` binary started with
-  `os/exec` (`service/psiphon.go`). It is not a Go library integration; the
-  gateway only parses notices and probes the local SOCKS port. The existing
-  `Dockerfile` optionally builds and ships this binary in the same image; that
-  step can fail without failing the image build. The runtime itself neither
-  embeds nor downloads it. Actual image inclusion was not verified here.
+  `os/exec` (`service/psiphon.go`), not as a Go library integration. On supported
+  Linux amd64 and Windows 386/amd64, `service/psiphon_runtime.go` automatically
+  provisions the pinned upstream binary and LICENSE beneath the private
+  `uploads/psiphon/runtime` tree. The gateway itself does not embed the binary.
+  The upstream revision is pinned but unsigned; SHA-256 pins are integrity
+  checks, not publisher signatures. Other platforms fail explicitly. Windows
+  install/CLI interoperability passed; Linux artifact execution and image build
+  were not verified. See `docs/proxy-pool-tunnel-limits.md`.
 - **VPNGate** runs fully in-process: the OpenVPN-style client under
   `third_party/minivpn` plus `service/vpngate_embedded.go` register a dialer
   for `vpngate://` URIs, so no extra binary and no extra host port are used
   (`service/http_client.go` routes the dial through it).
 
 Any new tunnel type has to clear the same bar as those two: no privileged
-mode, no host networking, no extra published port, no new external binary
-without a review.
+mode, no host networking, no extra published port, and a reviewed dependency
+source, license and lifecycle.
 
 ## Tor
 
@@ -77,8 +80,9 @@ handling and address routing implemented by us.
 
 ## Why none of them landed in this round
 
-1. **No user-visible behavior was requested beyond research** — this round's
-   deliverable is the answer and this record.
+1. **Tor/WARP/WireGuard are not being integrated in this round.** Research does
+   not supply authorized peer credentials, WARP registration/redistribution
+   rights, or measured distinct exits.
 2. **Every candidate adds either an external binary (Tor), a CGo/WASM toolchain
    (Arti), or a userspace network stack (WARP/WireGuard)**. Each needs a
    license audit, a supply-chain review and a security review before it can

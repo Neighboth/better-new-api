@@ -13,7 +13,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -138,40 +137,6 @@ func ensurePsiphonDirWritable(dir string) bool {
 	return true
 }
 
-// findPsiphonBinary locates the psiphon-tunnel-core executable on the host.
-func findPsiphonBinary() (string, error) {
-	if envPath := strings.TrimSpace(os.Getenv("PSIPHON_BINARY_PATH")); envPath != "" {
-		if _, err := os.Stat(envPath); err == nil {
-			return envPath, nil
-		}
-	}
-	candidates := []string{
-		"psiphon-tunnel-core",
-		"psiphon-tunnel-core-x86_64",
-		"psiphon",
-	}
-	if runtime.GOOS == "windows" {
-		candidates = append([]string{"psiphon-tunnel-core.exe", "psiphon.exe"}, candidates...)
-	}
-	for _, name := range candidates {
-		if p, err := exec.LookPath(name); err == nil {
-			return p, nil
-		}
-	}
-	localPaths := []string{
-		filepath.Join("data", "bin", "psiphon-tunnel-core"),
-		filepath.Join("data", "bin", "psiphon-tunnel-core.exe"),
-		"/usr/local/bin/psiphon-tunnel-core",
-		"/usr/bin/psiphon-tunnel-core",
-	}
-	for _, lp := range localPaths {
-		if _, err := os.Stat(lp); err == nil {
-			return lp, nil
-		}
-	}
-	return "", fmt.Errorf("psiphon-tunnel-core binary not found (install psiphon-tunnel-core in PATH, /usr/local/bin/psiphon-tunnel-core, or set PSIPHON_BINARY_PATH)")
-}
-
 func allocateLocalPort() (int, error) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -220,7 +185,6 @@ func psiphonURLEntries(urls []string) []map[string]any {
 		}
 		if i > 0 {
 			entry["OnlyAfterAttempts"] = 2
-			entry["SkipVerify"] = true
 		}
 		entries = append(entries, entry)
 	}
@@ -306,14 +270,7 @@ func writePsiphonConfig(dir string, socksPort int, region string) (string, error
 	return cfgPath, nil
 }
 
-func startPsiphonInstanceLocked(channelID int, regionIdx int) (*psiphonTunnelInstance, error) {
-	binPath, err := findPsiphonBinary()
-	if err != nil {
-		// Psiphon is an optional fallback alongside the pure-Go embedded VPNGate pool.
-		// Keep status in vpngate_only standby rather than red "error/unavailable" when binary is absent.
-		_ = model.SetChannelPsiphon(channelID, true, "", "vpngate_only", "", err.Error())
-		return nil, err
-	}
+func startPsiphonInstanceLocked(channelID int, regionIdx int, binPath string) (*psiphonTunnelInstance, error) {
 	port, err := allocateLocalPort()
 	if err != nil {
 		_ = model.SetChannelPsiphon(channelID, true, "", "error", "", err.Error())
@@ -495,6 +452,9 @@ var (
 // schedulePsiphonAutoRecovery attempts automatic clean restart (clearing stale boltdb
 // and falling back to auto-region "") when psiphon-tunnel-core times out or exits.
 func schedulePsiphonAutoRecovery(channelID int, failedInst *psiphonTunnelInstance) {
+	psiphonMu.Lock()
+	epoch := psiphonLifecycleEpoch[channelID]
+	psiphonMu.Unlock()
 	psiphonRecoveryMu.Lock()
 	attempts := psiphonRecoveryAttempts[channelID]
 	if attempts >= 3 {
@@ -511,8 +471,16 @@ func schedulePsiphonAutoRecovery(channelID int, failedInst *psiphonTunnelInstanc
 	if !model.IsChannelPsiphonEnabled(channelID) {
 		return
 	}
+	binPath, err := provisionPsiphonRuntime(context.Background())
+	if err != nil || !model.IsChannelPsiphonEnabled(channelID) || isUnifiedTunnelChannelDisabled(channelID) {
+		return
+	}
 
 	psiphonMu.Lock()
+	if epoch != psiphonLifecycleEpoch[channelID] || !model.IsChannelPsiphonEnabled(channelID) || isUnifiedTunnelChannelDisabled(channelID) {
+		psiphonMu.Unlock()
+		return
+	}
 	if cur := psiphonInstances[channelID]; cur != failedInst {
 		psiphonMu.Unlock()
 		return
@@ -521,7 +489,7 @@ func schedulePsiphonAutoRecovery(channelID int, failedInst *psiphonTunnelInstanc
 	dataDir := psiphonChannelDataDir(channelID)
 	_ = os.Remove(filepath.Join(dataDir, "psiphon.boltdb"))
 	// Always fall back to region index 0 (auto-select best region) during recovery
-	nextInst, err := startPsiphonInstanceLocked(channelID, 0)
+	nextInst, err := startPsiphonInstanceLocked(channelID, 0, binPath)
 	psiphonMu.Unlock()
 	if err != nil || nextInst == nil {
 		return
@@ -739,6 +707,29 @@ func stopPsiphonInstanceLocked(channelID int) {
 
 var errUnifiedTunnelChannelDisabled = errors.New("channel is disabled; tunnel traffic paused")
 
+var psiphonLifecycleEpoch = make(map[int]uint64) // guarded by psiphonMu
+var psiphonWarmPending = make(map[int]bool)      // guarded by psiphonMu
+
+func warmPsiphonForChannel(channelID int) {
+	psiphonMu.Lock()
+	if psiphonWarmPending[channelID] {
+		psiphonMu.Unlock()
+		return
+	}
+	psiphonWarmPending[channelID] = true
+	psiphonMu.Unlock()
+	go func() {
+		defer func() {
+			psiphonMu.Lock()
+			delete(psiphonWarmPending, channelID)
+			psiphonMu.Unlock()
+		}()
+		if model.IsChannelPsiphonEnabled(channelID) {
+			_, _ = StartPsiphonForChannel(channelID)
+		}
+	}()
+}
+
 // PauseUnifiedTunnelForChannel stops live tunnels for a disabled channel while
 // preserving the persisted assignment so re-enabling the channel can re-arm it.
 // It never deletes the DB record.
@@ -747,6 +738,7 @@ func PauseUnifiedTunnelForChannel(channelID int) {
 		return
 	}
 	psiphonMu.Lock()
+	psiphonLifecycleEpoch[channelID]++
 	inst := psiphonInstances[channelID]
 	delete(psiphonInstances, channelID)
 	psiphonMu.Unlock()
@@ -763,20 +755,45 @@ func PauseUnifiedTunnelForChannel(channelID int) {
 	defaultVPNGateManager.StopChannel(channelID)
 }
 
-// StartPsiphonForChannel enables and launches a psiphon-tunnel-core proxy for an OpenCode channel.
+// StartPsiphonForChannel provisions and launches Psiphon for an assigned channel.
 func StartPsiphonForChannel(channelID int) (PsiphonRuntimeStatus, error) {
 	if isUnifiedTunnelChannelDisabled(channelID) {
 		return PsiphonRuntimeStatus{Enabled: true, Status: "channel_disabled", LastError: errUnifiedTunnelChannelDisabled.Error()}, errUnifiedTunnelChannelDisabled
 	}
 	psiphonMu.Lock()
+	if !model.IsChannelPsiphonEnabled(channelID) {
+		psiphonMu.Unlock()
+		return PsiphonRuntimeStatus{Status: "stopped"}, errors.New("Psiphon is not assigned to this channel")
+	}
+	epoch := psiphonLifecycleEpoch[channelID]
 	existing := psiphonInstances[channelID]
 	if existing != nil && (existing.status == "connected" || existing.status == "starting") {
 		st := existing.runtimeStatusLocked()
 		psiphonMu.Unlock()
 		return st, nil
 	}
+	psiphonMu.Unlock()
+	binPath, err := provisionPsiphonRuntime(context.Background())
+	if isUnifiedTunnelChannelDisabled(channelID) {
+		return PsiphonRuntimeStatus{Enabled: true, Status: "channel_disabled"}, errUnifiedTunnelChannelDisabled
+	}
+	psiphonMu.Lock()
+	if epoch != psiphonLifecycleEpoch[channelID] || !model.IsChannelPsiphonEnabled(channelID) {
+		psiphonMu.Unlock()
+		return PsiphonRuntimeStatus{Status: "stopped"}, errors.New("Psiphon start cancelled by a lifecycle change")
+	}
+	if err != nil {
+		_ = model.SetChannelPsiphon(channelID, true, "", "error", "", err.Error())
+		psiphonMu.Unlock()
+		return PsiphonRuntimeStatus{Enabled: true, Status: "error", LastError: err.Error()}, err
+	}
+	if existing = psiphonInstances[channelID]; existing != nil && (existing.status == "connected" || existing.status == "starting") {
+		st := existing.runtimeStatusLocked()
+		psiphonMu.Unlock()
+		return st, nil
+	}
 	stopPsiphonInstanceLocked(channelID)
-	inst, err := startPsiphonInstanceLocked(channelID, 0)
+	inst, err := startPsiphonInstanceLocked(channelID, 0, binPath)
 	psiphonMu.Unlock()
 	if err != nil {
 		return PsiphonRuntimeStatus{
@@ -797,8 +814,9 @@ func StartPsiphonForChannel(channelID int) (PsiphonRuntimeStatus, error) {
 
 // StopPsiphonForChannel terminates the psiphon-tunnel-core process for a channel and clears DB state immediately.
 func StopPsiphonForChannel(channelID int) {
-	_ = model.DeleteChannelPsiphon(channelID)
 	psiphonMu.Lock()
+	psiphonLifecycleEpoch[channelID]++
+	_ = model.DeleteChannelPsiphon(channelID)
 	inst, ok := psiphonInstances[channelID]
 	if ok {
 		delete(psiphonInstances, channelID)
@@ -827,6 +845,16 @@ func RotatePsiphonForChannel(channelID int, failedProxyURL ...string) (string, e
 	if isUnifiedTunnelChannelDisabled(channelID) {
 		return "", errUnifiedTunnelChannelDisabled
 	}
+	if !model.IsChannelPsiphonEnabled(channelID) {
+		return "", errors.New("Psiphon is not assigned to this channel")
+	}
+	psiphonMu.Lock()
+	epoch := psiphonLifecycleEpoch[channelID]
+	psiphonMu.Unlock()
+	binPath, err := provisionPsiphonRuntime(context.Background())
+	if err != nil {
+		return "", err
+	}
 
 	failed := ""
 	if len(failedProxyURL) > 0 {
@@ -834,6 +862,10 @@ func RotatePsiphonForChannel(channelID int, failedProxyURL ...string) (string, e
 	}
 
 	psiphonMu.Lock()
+	if epoch != psiphonLifecycleEpoch[channelID] || !model.IsChannelPsiphonEnabled(channelID) {
+		psiphonMu.Unlock()
+		return "", errors.New("Psiphon rotation cancelled by a lifecycle change")
+	}
 	nextRegionIdx := 1
 	if cur, ok := psiphonInstances[channelID]; ok && cur != nil {
 		curProxy := fmt.Sprintf("socks5://127.0.0.1:%d", cur.socksPort)
@@ -848,7 +880,7 @@ func RotatePsiphonForChannel(channelID int, failedProxyURL ...string) (string, e
 	dataDir := psiphonChannelDataDir(channelID)
 	_ = os.Remove(filepath.Join(dataDir, "psiphon.boltdb"))
 
-	inst, err := startPsiphonInstanceLocked(channelID, nextRegionIdx)
+	inst, err := startPsiphonInstanceLocked(channelID, nextRegionIdx, binPath)
 	psiphonMu.Unlock()
 	if err != nil {
 		return "", err
@@ -1014,25 +1046,7 @@ func GetPsiphonStatus(channelID int) PsiphonRuntimeStatus {
 	// so the proxy-pool page does not report "Connecting..." forever and the
 	// next relay request does not pay the cold-start cost.
 	defaultVPNGateManager.Start(channelID)
-	_, binErr := findPsiphonBinary()
-	if binErr != nil {
-		// Binary is not installed on this host: report clean standby instead of red error.
-		if rec.Status == "error" || rec.Status == "" || rec.Status == "starting" {
-			_ = model.SetChannelPsiphon(channelID, true, "", "vpngate_only", "", "Optional psiphon-tunnel-core binary not installed; running embedded pure-Go VPNGate multi-tunnel pool")
-		}
-		return PsiphonRuntimeStatus{
-			Enabled:       true,
-			Status:        "vpngate_only",
-			LastError:     "Optional psiphon-tunnel-core binary not installed; running embedded pure-Go VPNGate multi-tunnel pool",
-			TargetTunnels: 0,
-		}
-	}
-	switch rec.Status {
-	case "stopped", "starting", "reconnecting", "error", "vpngate_only", "":
-		go func(id int) {
-			_, _ = StartPsiphonForChannel(id)
-		}(channelID)
-	}
+	warmPsiphonForChannel(channelID)
 
 	if rec.Status == "connected" {
 		rec.Status = "reconnecting"

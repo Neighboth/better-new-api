@@ -1,13 +1,16 @@
 package service
 
 import (
+	"bufio"
 	"context"
 	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -24,14 +27,13 @@ import (
 // feeding dead proxies. Live API sources have no history to check, so they
 // are validated by parsing instead and cooled down after repeated failures.
 const (
-	proxySourceRefreshInterval = 12 * time.Hour
+	proxySourceRefreshInterval = time.Hour
 	proxySourceInitialDelay    = time.Minute
 	proxySourceFreshnessWindow = 72 * time.Hour
 	proxySourceMaxConcurrency  = 4
-	proxySourceMaxPerSource    = 500
-	proxySourceMaxTotal        = 4000
-	proxySourceMaxBytes        = 4 << 20
-	proxySourceFetchTimeout    = 25 * time.Second
+	proxySourceBatchSize       = 500
+	proxySourceMetadataBytes   = 4 << 20 // Atom feeds and individual JSON API pages only.
+	proxySourceFetchTimeout    = 2 * time.Minute
 	proxySourceFailureLimit    = 3
 	proxySourceFailureCooldown = 6 * time.Hour
 )
@@ -347,10 +349,10 @@ const (
 )
 
 type proxySourceOutcome struct {
-	source  ProxySource
-	state   proxySourceOutcomeState
-	entries []string
-	err     error
+	source ProxySource
+	state  proxySourceOutcomeState
+	path   string // private disk spool; never retain an entire list in memory
+	err    error
 }
 
 // proxySourceFetch is a test seam: unit tests never touch the network.
@@ -360,37 +362,30 @@ var proxySourceFetch = fetchProxySourceURL
 // small fixture set instead of the public defaults.
 var proxySourceInventory = DefaultProxySources
 
-func fetchProxySourceURL(ctx context.Context, rawURL string) (int, []byte, error) {
+func fetchProxySourceURL(ctx context.Context, rawURL string, consume func(io.Reader) error) (int, error) {
 	reqCtx, cancel := context.WithTimeout(ctx, proxySourceFetchTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, rawURL, nil)
 	if err != nil {
-		return 0, nil, err
+		return 0, err
 	}
 	req.Header.Set("User-Agent", "new-api-proxy-inventory/1.0")
 	resp, err := DoProviderRequest(&http.Client{}, req)
 	if err != nil {
 		var limited *WebRateLimitError
 		if errors.As(err, &limited) {
-			return http.StatusTooManyRequests, nil, limited
+			return http.StatusTooManyRequests, limited
 		}
-		return 0, nil, err
+		return 0, err
 	}
 	defer func() {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		_ = resp.Body.Close()
 	}()
 	if resp.StatusCode != http.StatusOK {
-		return resp.StatusCode, nil, nil
+		return resp.StatusCode, nil
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, proxySourceMaxBytes+1))
-	if err != nil {
-		return resp.StatusCode, nil, err
-	}
-	if len(body) > proxySourceMaxBytes {
-		return resp.StatusCode, nil, errors.New("proxy source response exceeds the size limit")
-	}
-	return resp.StatusCode, body, nil
+	return resp.StatusCode, consume(resp.Body)
 }
 
 type proxySourceAtomFeed struct {
@@ -457,11 +452,21 @@ func proxySourceRecordOutcome(name string, failed bool, now time.Time) {
 }
 
 func loadProxySource(ctx context.Context, source ProxySource, now time.Time, aborted *atomic.Bool) proxySourceOutcome {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
 	if proxySourceCooledDown(source.Name, now) {
 		return proxySourceOutcome{source: source, state: proxySourceStateCooledDown}
 	}
 	if source.Feed != "" {
-		status, feed, err := proxySourceFetch(ctx, source.Feed)
+		var feed []byte
+		status, err := proxySourceFetch(ctx, source.Feed, func(reader io.Reader) error {
+			var err error
+			feed, err = io.ReadAll(io.LimitReader(reader, proxySourceMetadataBytes+1))
+			if len(feed) > proxySourceMetadataBytes {
+				return errors.New("commits feed exceeds metadata size limit")
+			}
+			return err
+		})
 		if status == http.StatusTooManyRequests {
 			aborted.Store(true)
 		}
@@ -480,24 +485,84 @@ func loadProxySource(ctx context.Context, source ProxySource, now time.Time, abo
 	if aborted.Load() {
 		return proxySourceOutcome{source: source, state: proxySourceStateAborted}
 	}
-	status, body, err := proxySourceFetch(ctx, source.URL)
-	if status == http.StatusTooManyRequests {
-		aborted.Store(true)
-	}
-	if err != nil || status != http.StatusOK {
-		proxySourceRecordOutcome(source.Name, true, now)
-		if err == nil {
-			err = fmt.Errorf("list returned HTTP %d", status)
-		}
+	file, err := os.CreateTemp("", "new-api-proxy-source-*")
+	if err != nil {
 		return proxySourceOutcome{source: source, state: proxySourceStateFailed, err: err}
 	}
-	entries := parseProxySource(source.Format, body, source.Scheme)
-	if len(entries) == 0 {
+	path := file.Name()
+	complete := false
+	defer func() {
+		_ = file.Close()
+		if !complete {
+			_ = os.Remove(path)
+		}
+	}()
+	writer := bufio.NewWriter(file)
+	count := 0
+	emit := func(entry string) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if _, err := writer.WriteString(entry + "\n"); err != nil {
+			return err
+		}
+		count++
+		return nil
+	}
+	rawURL := source.URL
+	page := 1
+	for {
+		if err := ctx.Err(); err != nil {
+			return proxySourceOutcome{source: source, state: proxySourceStateFailed, err: err}
+		}
+		if aborted.Load() {
+			return proxySourceOutcome{source: source, state: proxySourceStateAborted}
+		}
+		var next bool
+		status, fetchErr := proxySourceFetch(ctx, rawURL, func(reader io.Reader) error {
+			if source.Format == ProxySourceFormatGeonode {
+				var err error
+				next, err = streamGeonodeProxySource(reader, page, emit)
+				return err
+			}
+			return streamProxyList(ctx, reader, source.Scheme, emit)
+		})
+		if status == http.StatusTooManyRequests {
+			aborted.Store(true)
+		}
+		if fetchErr != nil || status != http.StatusOK {
+			proxySourceRecordOutcome(source.Name, true, now)
+			if fetchErr == nil {
+				fetchErr = fmt.Errorf("list returned HTTP %d", status)
+			}
+			return proxySourceOutcome{source: source, state: proxySourceStateFailed, err: fetchErr}
+		}
+		if !next {
+			break
+		}
+		page++
+		u, err := url.Parse(source.URL)
+		if err != nil {
+			return proxySourceOutcome{source: source, state: proxySourceStateFailed, err: err}
+		}
+		query := u.Query()
+		query.Set("page", strconv.Itoa(page))
+		u.RawQuery = query.Encode()
+		rawURL = u.String()
+	}
+	if count == 0 {
 		proxySourceRecordOutcome(source.Name, true, now)
 		return proxySourceOutcome{source: source, state: proxySourceStateFailed, err: errors.New("no valid proxies in response")}
 	}
+	if err := writer.Flush(); err != nil {
+		return proxySourceOutcome{source: source, state: proxySourceStateFailed, err: err}
+	}
+	if err := file.Close(); err != nil {
+		return proxySourceOutcome{source: source, state: proxySourceStateFailed, err: err}
+	}
+	complete = true
 	proxySourceRecordOutcome(source.Name, false, now)
-	return proxySourceOutcome{source: source, state: proxySourceStateFresh, entries: entries}
+	return proxySourceOutcome{source: source, state: proxySourceStateFresh, path: path}
 }
 
 // proxySourceTokenSeparators split the loose line formats public lists use:
@@ -506,14 +571,16 @@ func proxySourceTokenSeparators(r rune) bool {
 	return r == ',' || r == ';' || r == ' ' || r == '\t' || r == '\r'
 }
 
-func parseProxySource(format string, body []byte, scheme string) []string {
-	if format == ProxySourceFormatGeonode {
-		return parseGeonodeProxySource(body)
-	}
-	seen := make(map[string]bool)
-	entries := make([]string, 0, 512)
-	for _, line := range strings.Split(string(body), "\n") {
-		line = strings.TrimSpace(line)
+// Total file size and endpoint count are unbounded; a single malformed line is
+// bounded to 1 MiB and reported as a failure, never silently truncated.
+func streamProxyList(ctx context.Context, reader io.Reader, scheme string, emit func(string) error) error {
+	scanner := bufio.NewScanner(reader)
+	scanner.Buffer(make([]byte, 4096), 1<<20)
+	for scanner.Scan() {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		line := strings.TrimSpace(scanner.Text())
 		// A captive portal or an HTML error page is not a proxy list.
 		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "<") {
 			continue
@@ -523,58 +590,88 @@ func parseProxySource(format string, body []byte, scheme string) []string {
 				token = scheme + "://" + token
 			}
 			normalized, ok := normalizeProxyURL(token)
-			if !ok || seen[normalized] {
+			if !ok {
 				continue
 			}
-			seen[normalized] = true
-			entries = append(entries, normalized)
-			if len(entries) >= proxySourceMaxPerSource {
-				return entries
+			if err := emit(normalized); err != nil {
+				return err
 			}
 		}
 	}
-	return entries
+	return scanner.Err()
 }
 
-func parseGeonodeProxySource(body []byte) []string {
+func streamGeonodeProxySource(reader io.Reader, page int, emit func(string) error) (bool, error) {
 	var payload struct {
-		Data []struct {
+		Total *int `json:"total"`
+		Page  *int `json:"page"`
+		Limit *int `json:"limit"`
+		Data  []struct {
 			IP        string   `json:"ip"`
 			Port      any      `json:"port"`
 			Protocols []string `json:"protocols"`
 		} `json:"data"`
 	}
-	if err := common.Unmarshal(body, &payload); err != nil {
-		return nil
+	body, err := io.ReadAll(io.LimitReader(reader, proxySourceMetadataBytes+1))
+	if err != nil {
+		return false, err
 	}
-	seen := make(map[string]bool)
-	entries := make([]string, 0, 512)
+	if len(body) > proxySourceMetadataBytes {
+		return false, errors.New("JSON proxy page exceeds metadata size limit")
+	}
+	if err := common.Unmarshal(body, &payload); err != nil {
+		return false, err
+	}
+	if payload.Page != nil && *payload.Page != page {
+		return false, errors.New("proxy API returned an unexpected page")
+	}
 	for _, item := range payload.Data {
 		var port string
 		switch value := item.Port.(type) {
 		case string:
 			port = value
 		case float64:
-			port = strconv.Itoa(int(value))
+			if value > 0 && value <= 65535 && value == float64(int(value)) {
+				port = strconv.Itoa(int(value))
+			}
 		}
 		if port == "" || item.IP == "" {
 			continue
 		}
 		scheme := "http"
-		if len(item.Protocols) > 0 && item.Protocols[0] != "" {
-			scheme = item.Protocols[0]
+		for _, protocol := range item.Protocols {
+			switch strings.ToLower(protocol) {
+			case "socks4", "socks5", "socks5h", "http", "https":
+				scheme = strings.ToLower(protocol)
+				break
+			}
+			if scheme != "http" {
+				break
+			}
 		}
-		normalized, ok := normalizeProxyURL(scheme + "://" + item.IP + ":" + port)
-		if !ok || seen[normalized] {
+		host := item.IP
+		if ip := net.ParseIP(host); ip != nil && strings.Contains(host, ":") {
+			host = "[" + host + "]"
+		}
+		normalized, ok := normalizeProxyURL(scheme + "://" + host + ":" + port)
+		if !ok {
 			continue
 		}
-		seen[normalized] = true
-		entries = append(entries, normalized)
-		if len(entries) >= proxySourceMaxPerSource {
-			break
+		if err := emit(normalized); err != nil {
+			return false, err
 		}
 	}
-	return entries
+	if payload.Total == nil || payload.Limit == nil {
+		return false, errors.New("proxy API omitted pagination metadata")
+	}
+	if *payload.Total < 0 || *payload.Limit <= 0 {
+		return false, errors.New("proxy API returned invalid pagination metadata")
+	}
+	lastPage := (*payload.Total - 1) / *payload.Limit
+	if len(payload.Data) == 0 && page <= lastPage {
+		return false, errors.New("proxy API returned an empty page before its advertised total")
+	}
+	return page <= lastPage, nil
 }
 
 // normalizeProxyURL rewrites one list token into a proxy URL the relay can
@@ -661,11 +758,19 @@ func RefreshProxySources(ctx context.Context) ProxySourceRefreshResult {
 	defer proxySourceRefreshRunning.Store(false)
 
 	started := time.Now()
+	sweep := strconv.FormatInt(started.UnixNano(), 36) + "-" + common.GetRandomString(16)
 	result := ProxySourceRefreshResult{StartedAt: started.Unix()}
 	sources := proxySourceInventory()
 	result.Sources = len(sources)
 
 	outcomes := make([]proxySourceOutcome, len(sources))
+	defer func() {
+		for _, outcome := range outcomes {
+			if outcome.path != "" {
+				_ = os.Remove(outcome.path)
+			}
+		}
+	}()
 	semaphore := make(chan struct{}, proxySourceMaxConcurrency)
 	var aborted atomic.Bool
 	var wg sync.WaitGroup
@@ -689,8 +794,20 @@ func RefreshProxySources(ctx context.Context) ProxySourceRefreshResult {
 	}
 	wg.Wait()
 
-	seen := make(map[string]bool)
-	queued := make([]model.ProxyPoolProxy, 0, proxySourceMaxPerSource)
+	queued := make([]model.ProxyPoolProxy, 0, proxySourceBatchSize)
+	flush := func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		candidates, added, err := model.ImportProxySourceBatch(ctx, sweep, queued)
+		if err != nil {
+			return err
+		}
+		result.Candidates += candidates
+		result.Added += added
+		queued = queued[:0]
+		return nil
+	}
 	for index := range outcomes {
 		outcome := &outcomes[index]
 		switch outcome.state {
@@ -708,34 +825,42 @@ func RefreshProxySources(ctx context.Context) ProxySourceRefreshResult {
 			result.Errors = append(result.Errors, outcome.source.Name+": "+outcome.err.Error())
 			common.SysError("proxy source " + outcome.source.Name + " failed: " + outcome.err.Error())
 		}
-		for _, entry := range outcome.entries {
-			if seen[entry] {
-				continue
-			}
-			seen[entry] = true
-			if len(queued) >= proxySourceMaxTotal {
-				break
-			}
+		if outcome.path == "" {
+			continue
+		}
+		file, err := os.Open(outcome.path)
+		if err != nil {
+			result.Errors = append(result.Errors, "inventory spool open failed: "+err.Error())
+			break
+		}
+		scanner := bufio.NewScanner(file)
+		scanner.Buffer(make([]byte, 4096), 1<<20)
+		for scanner.Scan() {
 			queued = append(queued, model.ProxyPoolProxy{
 				Name:       outcome.source.Name,
 				SourceName: outcome.source.Name,
-				URL:        entry,
+				URL:        scanner.Text(),
 				ProxyType:  "standard",
 				Enabled:    true,
 			})
+			if len(queued) == proxySourceBatchSize {
+				if err = flush(); err != nil {
+					break
+				}
+			}
 		}
-	}
-	result.Candidates = len(queued)
-
-	for start := 0; start < len(queued); start += proxySourceMaxPerSource {
-		end := min(start+proxySourceMaxPerSource, len(queued))
-		added, err := model.BatchCreateProxyPoolProxies(queued[start:end])
+		if err == nil {
+			err = scanner.Err()
+		}
+		_ = file.Close()
+		if err == nil {
+			err = flush()
+		}
 		if err != nil {
 			result.Errors = append(result.Errors, "inventory insert failed: "+err.Error())
 			common.SysError("proxy source inventory insert failed: " + err.Error())
 			break
 		}
-		result.Added += added
 	}
 
 	result.FinishedAt = time.Now().Unix()
@@ -749,7 +874,7 @@ func RefreshProxySources(ctx context.Context) ProxySourceRefreshResult {
 	return result
 }
 
-// ProxySourceRefreshEnabled reports whether the twelve-hour sweep runs.
+// ProxySourceRefreshEnabled reports whether the hourly sweep runs.
 func ProxySourceRefreshEnabled() bool {
 	common.OptionMapRWMutex.RLock()
 	defer common.OptionMapRWMutex.RUnlock()
@@ -814,7 +939,7 @@ func runProxySourceRefreshLoop(ctx context.Context, ticks <-chan time.Time, refr
 	}
 }
 
-// StartProxySourceRefresh runs the twelve-hour inventory sweep for the process
+// StartProxySourceRefresh runs the hourly inventory sweep for the process
 // lifetime.
 func StartProxySourceRefresh() {
 	ctx := context.Background()

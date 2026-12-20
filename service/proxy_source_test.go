@@ -2,8 +2,11 @@ package service
 
 import (
 	"context"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -40,7 +43,13 @@ func resetProxySourceState(t *testing.T) {
 func swapProxySourceFetch(t *testing.T, fake func(context.Context, string) (int, []byte, error)) {
 	t.Helper()
 	previous := proxySourceFetch
-	proxySourceFetch = fake
+	proxySourceFetch = func(ctx context.Context, rawURL string, consume func(io.Reader) error) (int, error) {
+		status, data, err := fake(ctx, rawURL)
+		if err != nil || status != http.StatusOK {
+			return status, err
+		}
+		return status, consume(strings.NewReader(string(data)))
+	}
 	t.Cleanup(func() { proxySourceFetch = previous })
 }
 
@@ -53,6 +62,27 @@ func swapProxySourceInventory(t *testing.T, sources []ProxySource) {
 
 func atomFeed(updated time.Time) []byte {
 	return []byte(`<feed><entry><updated>` + updated.UTC().Format(time.RFC3339) + `</updated></entry></feed>`)
+}
+
+func parseProxySource(format string, body []byte, scheme string) []string {
+	var entries []string
+	seen := make(map[string]bool)
+	emit := func(entry string) error {
+		if !seen[entry] {
+			entries = append(entries, entry)
+			seen[entry] = true
+		}
+		return nil
+	}
+	reader := strings.NewReader(string(body))
+	if format == ProxySourceFormatGeonode {
+		if _, err := streamGeonodeProxySource(reader, 1, emit); err != nil {
+			return nil
+		}
+	} else if err := streamProxyList(context.Background(), reader, scheme, emit); err != nil {
+		return nil
+	}
+	return entries
 }
 
 func TestProxySourceFreshnessGateUsesNewestCommit(t *testing.T) {
@@ -135,7 +165,7 @@ func TestParseProxySourceDropsHTMLPagesAndDuplicates(t *testing.T) {
 }
 
 func TestParseGeonodeProxySourceNormalizesProtocolAndPort(t *testing.T) {
-	body := []byte(`{"data":[
+	body := []byte(`{"page":1,"limit":500,"total":4,"data":[
 		{"ip":"1.2.3.4","port":8080,"protocols":["socks5"]},
 		{"ip":"5.6.7.8","port":"3128","protocols":["http"]},
 		{"ip":"9.9.9.9","port":0,"protocols":["http"]},
@@ -384,26 +414,112 @@ func TestProxySourceRefreshDisabledSkipsCycle(t *testing.T) {
 	assert.False(t, hasRun)
 }
 
-func TestProxySourceScheduleWaitsTwelveHoursBetweenPeriodicRefreshes(t *testing.T) {
+func TestProxySourceScheduleRefreshesHourly(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		ticks := proxySourceTicks(ctx)
+		started := time.Now()
 		time.Sleep(time.Minute)
 		<-ticks // startup refresh
-		time.Sleep(11 * time.Hour)
+		time.Sleep(58 * time.Minute)
 		select {
 		case <-ticks:
-			t.Fatal("periodic refresh ran before twelve hours")
+			t.Fatal("periodic refresh ran before one hour")
 		default:
 		}
-		time.Sleep(time.Hour - time.Minute)
-		<-ticks
+		time.Sleep(time.Minute)
+		next := <-ticks
+		assert.Equal(t, started.Add(time.Hour), next)
 		cancel()
 		synctest.Wait()
 		_, open := <-ticks
 		assert.False(t, open)
 	})
+}
+
+func TestRefreshProxySourcesImportsPastFormerSourceAndSweepCaps(t *testing.T) {
+	healthTestDB(t)
+	resetProxySourceState(t)
+	swapProxySourceInventory(t, []ProxySource{
+		{Name: "large-a", URL: "https://fixture.test/a", Format: ProxySourceFormatList},
+		{Name: "large-b", URL: "https://fixture.test/b", Format: ProxySourceFormatList},
+	})
+	var body strings.Builder
+	for port := 1; port <= 5001; port++ {
+		body.WriteString("192.0.2.1:" + strconv.Itoa(port) + "\n")
+	}
+	swapProxySourceFetch(t, func(context.Context, string) (int, []byte, error) {
+		return http.StatusOK, []byte(body.String()), nil
+	})
+	for turn := range 2 {
+		result := RefreshProxySources(t.Context())
+		require.Empty(t, result.Errors)
+		assert.Equal(t, 5001, result.Candidates)
+		if turn == 0 {
+			assert.Equal(t, 5001, result.Added)
+		} else {
+			assert.Zero(t, result.Added)
+		}
+	}
+	var count int64
+	require.NoError(t, model.DB.Model(&model.ProxyPoolProxy{}).Count(&count).Error)
+	assert.EqualValues(t, 5001, count)
+}
+
+func TestProxySourceStreamingReadsBeyondFourMiBAndReportsReadErrors(t *testing.T) {
+	var entries []string
+	emit := func(entry string) error { entries = append(entries, entry); return nil }
+	reader := io.MultiReader(strings.NewReader(strings.Repeat("# padding\n", 500000)), strings.NewReader("192.0.2.9:8080"))
+	require.NoError(t, streamProxyList(t.Context(), reader, "http", emit))
+	assert.Equal(t, []string{"http://192.0.2.9:8080"}, entries, "the last endpoint beyond the former 4 MiB cap is read through EOF")
+	readErr := errors.New("fixture read failure")
+	require.ErrorIs(t, streamProxyList(t.Context(), io.MultiReader(strings.NewReader("192.0.2.1:80\n"), proxySourceErrorReader{readErr}), "http", emit), readErr)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	require.ErrorIs(t, streamProxyList(ctx, strings.NewReader("192.0.2.1:80\n"), "http", emit), context.Canceled)
+	emitErr := errors.New("fixture disk write failure")
+	require.ErrorIs(t, streamProxyList(t.Context(), strings.NewReader("192.0.2.1:80\n"), "http", func(string) error { return emitErr }), emitErr)
+}
+
+type proxySourceErrorReader struct{ err error }
+
+func (r proxySourceErrorReader) Read([]byte) (int, error) { return 0, r.err }
+
+func TestRefreshProxySourcesWalksAllGeonodePages(t *testing.T) {
+	healthTestDB(t)
+	resetProxySourceState(t)
+	swapProxySourceInventory(t, []ProxySource{{Name: "paged", URL: "https://fixture.test/list?limit=1&page=1", Format: ProxySourceFormatGeonode}})
+	var calls []string
+	swapProxySourceFetch(t, func(_ context.Context, rawURL string) (int, []byte, error) {
+		calls = append(calls, rawURL)
+		if strings.Contains(rawURL, "page=2") {
+			return 200, []byte(`{"page":2,"limit":1,"total":2,"data":[{"ip":"192.0.2.2","port":1080,"protocols":["socks5"]}]}`), nil
+		}
+		return 200, []byte(`{"page":1,"limit":1,"total":2,"data":[{"ip":"192.0.2.1","port":80,"protocols":["http"]}]}`), nil
+	})
+	result := RefreshProxySources(t.Context())
+	require.Empty(t, result.Errors)
+	assert.Equal(t, 2, result.Candidates)
+	assert.Equal(t, 2, result.Added)
+	assert.Equal(t, []string{"https://fixture.test/list?limit=1&page=1", "https://fixture.test/list?limit=1&page=2"}, calls)
+}
+
+func TestProxySourceRejectsIncompleteGeonodePagination(t *testing.T) {
+	_, err := streamGeonodeProxySource(strings.NewReader(`{"page":2,"limit":500,"total":5001,"data":[]}`), 2, func(string) error { return nil })
+	require.ErrorContains(t, err, "empty page")
+	_, err = streamGeonodeProxySource(strings.NewReader(`{"page":1,"limit":500,"total":5001,"data":[]}`), 2, func(string) error { return nil })
+	require.ErrorContains(t, err, "unexpected page")
+}
+
+func TestGeonodeRejectsInvalidPortsAndMissingPaginationMetadata(t *testing.T) {
+	var entries []string
+	emit := func(entry string) error { entries = append(entries, entry); return nil }
+	_, err := streamGeonodeProxySource(strings.NewReader(`{"page":1,"limit":500,"total":3,"data":[{"ip":"192.0.2.1","port":80.5},{"ip":"192.0.2.2","port":65536},{"ip":"2001:db8::1","port":1080,"protocols":["socks5"]}]}`), 1, emit)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"socks5://[2001:db8::1]:1080"}, entries)
+	_, err = streamGeonodeProxySource(strings.NewReader(`{"total":5001,"data":[{"ip":"192.0.2.1","port":80}]}`), 1, emit)
+	require.ErrorContains(t, err, "pagination metadata")
 }
 
 func TestProxySourceBareSOCKSEntriesKeepTheFeedProtocol(t *testing.T) {
@@ -417,7 +533,10 @@ func TestProxySourceBareSOCKSEntriesKeepTheFeedProtocol(t *testing.T) {
 		var aborted atomic.Bool
 		outcome := loadProxySource(t.Context(), source, time.Now(), &aborted)
 		require.NoError(t, outcome.err)
-		assert.Equal(t, []string{protocol + "://192.0.2.4:1080", "http://192.0.2.5:8080"}, outcome.entries)
+		data, err := os.ReadFile(outcome.path)
+		require.NoError(t, err)
+		require.NoError(t, os.Remove(outcome.path))
+		assert.Equal(t, []string{protocol + "://192.0.2.4:1080", "http://192.0.2.5:8080"}, strings.Fields(string(data)))
 	}
 }
 
@@ -447,7 +566,7 @@ func TestProxySourceFetchHonoursRetryAfterAcrossRefreshCalls(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	for range 2 {
-		status, _, _ := fetchProxySourceURL(t.Context(), server.URL)
+		status, _ := fetchProxySourceURL(t.Context(), server.URL, func(io.Reader) error { return nil })
 		assert.Equal(t, http.StatusTooManyRequests, status)
 	}
 	assert.EqualValues(t, 1, calls.Load(), "manual refresh must not bypass the source host's cooldown")

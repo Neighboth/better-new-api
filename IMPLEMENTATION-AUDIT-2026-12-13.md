@@ -1,6 +1,6 @@
 # 13 Aralık 2026 — kullanıcı isteği, yeniden denetim ve devam kaydı
 
-**Güncel kapsam notu (Dilim 49):** 20 Aralık'taki genişletilmiş proxy/tünel isteği nedeniyle R29–R32 yeniden `IN_PROGRESS`. Aşağıdaki eski dilimler tarihsel kanıttır; yeni Tor/WARP/WireGuard entegrasyonu, otomatik Psiphon paketleme, kanal-hedefi kabul kapısı ve 24 farklı canlı IP kanıtı tamamlanmış değildir. `VERIFIED_LOCAL` yalnız ilgili dilimde belirtilen ortam ve davranış için geçerlidir. GitHub'a gönderim canlı ortama dağıtım anlamına gelmez.
+**Güncel kapsam notu (Dilim 50):** 20 Aralık'taki genişletilmiş proxy/tünel isteği nedeniyle R29–R32 yeniden `IN_PROGRESS`. Hourly uncapped public-list ingestion, automatic pinned Psiphon runtime provisioning, and the SMTP timeout-fixture repair are implemented and pass local Go/build checks. The full frontend suite remains 1 test short of green. Tor/WARP/WireGuard transports, channel-target admission, and live evidence of 24 distinct exits remain incomplete. `VERIFIED_LOCAL` applies only to the stated environment and behavior. GitHub push is not production deployment.
 
 [Madde bazında sonuçlar](#kabul-listesi-yeniden-gönderilen-isteğin-tekrarları-birleştirildi) · [Eski rapordaki düzeltmeler](#eski-raporla-karşılaştırma) · [Engeller ve gereken kanıt](#devam-kaydı)
 
@@ -56,8 +56,8 @@
 | R26 | VERIFIED_LOCAL | Görüntü/video kanalındaki yeni mesajlardan sonra yönerge altta yeniden gönderilir ve sabitlenir; ardından eski bot yönergesi silinir. Yeniden bağlanma, izin ve 429 davranışı yerel Discord REST taklidiyle doğrulandı. |
 | R27 | VERIFIED_LOCAL | Discord OAuth kapalıysa UI ve backend botu etkinleştirmez. OAuth kapatılınca bot bayrağı aynı işlemde kapanır ve yerel bot durur. |
 | R28 | VERIFIED_LOCAL | Discord /link özel yanıtı, beş dakikalık tek kullanımlık kod ve bağlantı, profil kod girişi ve OAuth doğrulaması. Yanlış hesap, oturum, tekrar ve ikinci sahip reddi yerelde doğrulandı. Canlı Discord denenmedi. |
-| R29 | IN_PROGRESS | **222 kaynak** (206 GitHub URL'si / 32 depo + 16 API) korunuyor. Dilim 49: 12 saatlik yenileme, bare SOCKS protokolü ve kalıcı kaynak kökeni; public listeler popup'ta ayrı sayfalı bölümde. Tor/WARP/WireGuard entegrasyonu yok; mevcut Dockerfile'ın opsiyonel Psiphon paketlemesinin başarılı image kanıtı ve güvenilir otomatik bağımlılık yönetimi eksik. Araştırma entegrasyon değildir. Dört API ailesi bu makinede canlı doğrulanamadı. |
-| R30 | IN_PROGRESS | Kaynak başına 500 / tur başına 4000 benzersiz aday, ≤4 eşzamanlı **kaynak indirme**, Atom/raw 429'da yeni işi durdurma ve manuel çağrılar arasında Retry-After. Sağlık kontrolleri ayrıca tek slot, en çok 64 aday/dakika ve 55 s bütçe kullanır; ≤4 sağlık kontrolü ifadesi yanlıştı. Public gözlemler 256 satırlık keyset batch ile sayfalanır; tüm yeniden atamanın ve çoklu süreç dedup'unun ölçek kanıtı yok. |
+| R29 | IN_PROGRESS | **222 kaynak** (206 GitHub URL'si / 32 depo + 16 API) korunuyor. Dilim 50 WIP: listeler saatlik yenileniyor; public liste toplamında/kaynak başına aday sayısında tavan yok, akışlı özel geçici spool + 500 satırlık kalıcı DB transaction batch kullanılıyor. Geonode advertised pagination metadata zorunlu. Automatic Psiphon process-runtime installer is implemented but not yet fully released; it is not embedded Go. Tor/WARP/WireGuard integration remains absent. Four public API families weren't live-verified from this machine. |
+| R30 | IN_PROGRESS | Source acquisition is capped by concurrency (≤4 simultaneous source downloads), per-source duration and page/malformed-record guards, not by the number of endpoints per source or sweep. HTTP 429 halts pending requests; Retry-After is preserved. Health checks use serialized 64-row due-queue keyset batches and a 55-second cycle budget (no hourly-per-record guarantee under load). DB spool import is transactional in batches; cross-process uniqueness/scaling remains unproven. |
 | R31 | IN_PROGRESS | Yönetilen havuz atamaları yalnız Anon kanallarda; legacy non-Anon key binding'i fail-closed. Normal elle ayarlanan kanal proxy'si korunur. Güncel ipify çıkış kontrolü gerçek kanal yanıtı değildir: kanal/model-hedefi ön doğrulama ve tüm transportlarda kabul kapısı hâlâ eksik. 429 beklemesi korunur; sıfır hata/dağıtık cooldown garantisi yok. |
 | R32 | IN_PROGRESS | Public bölüm gerçek egress/protokol/host/port/gecikme ve yalnız mevcutsa pasif uygulama hızını gösterir; kapsam açıkça `egress_only`. Psiphon gözlenen farklı IP'leri, VPNGate slotları gösterir; hedef 24 gerçek farklı IP'yi kanıtlamaz. Tor/WARP/WireGuard için canlı bölüm/ölçüm henüz uygulanmadı; eksik satır veya hız üretilmez. |
 | R33 | VERIFIED_LOCAL | Altı relay fallback alanında aramalı site modeli seçimi; görünen ad/ID, sıralama ve katalogdan kaldırılmış ID'ler korunuyor. |
@@ -876,7 +876,7 @@
 
 ## Devam kaydı
 
-**39 VERIFIED_LOCAL, 4 IN_PROGRESS, 5 BLOCKED, 1 NOT_SUPPORTED.** R29–R32 genişletilmiş istek için yeniden açık; güncel kısmi teslim ve kalan işler Dilim 49'da. Yeni kanıt geldiğinde ilgili satırı ve doğrulama kaydını birlikte güncelle. Aşağıdaki beş production engeli sürüyor:
+**39 VERIFIED_LOCAL, 4 IN_PROGRESS, 5 BLOCKED, 1 NOT_SUPPORTED.** R29–R32 genişletilmiş istek için yeniden açık; güncel kısmi teslim ve kalan işler Dilim 50 WIP'te. Yeni kanıt geldiğinde ilgili satırı ve doğrulama kaydını birlikte güncelle. Aşağıdaki beş production engeli sürüyor:
 
 | ID | Devam için gereken bilgi veya çalışma |
 | --- | --- |
@@ -1457,3 +1457,124 @@ kullanılmadı veya rapora aktarılmadı. 429 sonrası proxy/kimlik değiştirer
   başarısızlığını silmez; genel frontend test kapısı açık kalır.
 - Bu takip değişikliği yalnız rapordur. R29–R32, gerçek tünel entegrasyonu,
   kanal/model-hedefi kabul kapısı ve 24 farklı canlı IP kanıtı için açık kalır.
+
+## 2026-12-20/21 devam kaydı — sınırsız listeler, otomatik Psiphon ve doğrulama (Dilim 50, sürüyor)
+
+Başlangıçta uzak `main` `3223fd2ee66d2014acbee073eb1a7a3ca7b8644f` idi. Compose/privileged/root/host network/published port
+değişikliği yok; YAML sırları kullanılmadı veya rapora alınmadı. Gerçek proxy
+çıkışlarını veya üretim kanal yanıtlarını uydurmak yok.
+
+### Proxy listeleri (R29/R30)
+
+- `service/proxy_source.go`: eski 500/kaynak ve 4000/tur proxy-aday kesmeleri
+  kaldırıldı. Saatlik tick ve ilk tur için bir dakika gecikme var; bunlar process
+  timer'ıdır, kaynakların başarıyla her saat yenileneceği garantisi değildir.
+- Düz metin response satır satır parse edilip 0600 `os.CreateTemp` spool'una
+  akar; tüm feed bellekte tutulmaz. Tek satır 1 MiB ile sınırlıdır ve taşınca
+  kaynak başarısız sayılır. Geonode her API sayfasında 4 MiB metadata guard'ı
+  tutar, ama `total` ve `limit` zorunlu; sayfa sayısı advertised total'dan
+  hesaplanır. Eksik metadata, beklenmeyen sayfa veya advertised total'dan önce
+  boş sayfa tam/eksik inventory'yi karıştırmamak için hata verir.
+- Kaynak sırası korunarak 500 satırlık DB transaction'larıyla import yapılır.
+  Kalıcı gizli `SourceSweep` aynı tarama içinde cross-batch/source tekrarını
+  saymadan atlar; ilk kaynağın provenance'ı ve manuel isim/disable/health/
+  assignment değerleri korunur. Bu batch boyutu endpoint adedi tavanı değildir.
+  Birden çok süreçte eşzamanlı insert için unique URL index veya atomik dedup
+  garantisi ayrıca kanıtlanmamıştır.
+- Sağlık kontrolü, due kayıtları `(last_tested_at,id)` keyset'iyle 64'lü
+  sayfalar üzerinden yürür; ilk sayfadaki cooldown proxy'leri sonraki due
+  kayıtları aç bırakmaz. Tek global sağlık slotu/55 saniye çevrim bütçesi durur;
+  yoğun havuzda her satırın aynı saat içinde test edileceği söylenemez.
+- Regression kanıtı: eski 500 sınırı 5001 expected/500 actual olarak tekrar
+  üretildi; yeni 5001 aday, iki kaynak dedup ve tekrar refresh `Added=0`
+  senaryoları geçiyor. >4 MiB EOF, read error, context cancellation, yazma
+  hatası, Geonode sayfaları, malformed pagination ve 64 cooldown başından sonra
+  sağlıklı kuyruğun devamı testleri var.
+- Son odaklı sonuç: `go test ./service ./model -run
+  'Test.*ProxySource|TestRefreshProxySources|TestProxyHealth' -count=2
+  -timeout 120s` PASS (latest service 5.006s, model no matching tests); the
+  opt-in official-artifact Psiphon integration suite PASS (31.856s). The fresh
+  full `go test ./... -count=1 -timeout 12m` after the health-fixture isolation
+  change PASSed all packages (service 24.787s; no failures). Root build and
+  `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build ./...` pass; independent
+  `relaykit` build with `GOWORK=off` passes. `go vet ./service ./model ./common`
+  passes; whole-repository `go vet ./...` still reports seven existing unsafe
+  pointer diagnostics in Windows desktop files. Affected UI 4 files/11 tests
+  pass; `bun run typecheck`, affected oxlint/oxfmt pass. `i18n:sync` eight
+  locales: missing/extras/untranslated all 0. Frontend build passed in 28.7s.
+  Full frontend suite remains failed as documented below. No production image
+  build or remote delivery has occurred.
+
+### Psiphon runtime (R29; not a library embedding)
+
+- Existing optional unpinned Dockerfile clone/build/copy path removed. On demand,
+  `service/psiphon_runtime.go` downloads upstream official binary plus LICENSE
+  beneath `uploads/psiphon/runtime/<revision>/<platform>`. Pins support Linux
+  amd64 and Windows 386/amd64; unsupported platform fails explicitly. It uses
+  HTTPS, does not follow redirects, limits transfer to 3 minutes, enforces exact
+  size/SHA-256, publishes via private staging file and atomic rename, rechecks
+  cached content and refuses symlink/private-directory violations. Concurrent
+  installers share a flight; retry failures back off at least 5 minutes and
+  respect long provider Retry-After. Explicit operator `PSIPHON_BINARY_PATH`
+  remains supported; unpinned PATH candidates are no longer trusted.
+- Startup/status and unified tunnel warm-up provision asynchronously, without
+  holding `psiphonMu`. Assignment checks and lifecycle epochs prevent a slow
+  install from starting after stop/disable. This remains an external subprocess,
+  not an embedded Go library. Revision `5ef8dc79...` is unsigned; SHA-256 pins
+  provide integrity, not publisher authentication. Downloaded upstream LICENSE
+  accompanies the runtime. Windows official executable installed and `-h`
+  interoperability passed; Linux artifact bytes/hash were checked but Linux
+  CLI/runtime/image was not executed here. No real Psiphon tunnel or exit was
+  established, so this is not 24-IP proof.
+- `PSIPHON_RUNTIME_INTEGRATION=1 go test ./service -run
+  'TestPsiphon|TestVPNGate|TestProxyHealth|Test.*ProxySource|TestRefreshProxySources'
+  -count=1 -timeout 120s`: latest PASS, 31.856s, including real official Windows
+  artifact install/CLI interoperability after Geonode changes. No live Psiphon
+  tunnel was established.
+
+### SMTP full-suite regression investigation
+
+- The full Go run failed only `common/TestSMTPStalledGreetingAndTLSHandshakeReturnTimeoutAndCloseConnection/implicit_tls_false` at the 2-second fixture wait. A diagnostic-only change recorded whether `Accept` completed, the client error and all goroutine stacks. Reproduction showed `accepted=false` and `dial tcp 127.0.0.1:<listener-port>: i/o timeout`; server goroutine was still in `Accept`. The test set `smtpOperationTimeout=5ms`, and production used that same 5ms as the TCP dial timeout, so a slow Windows loopback connect expired before a socket existed. This explains why the test was sporadic; the SMTP handler never reached its greeting/TLS timeout path.
+- `smtpDialTimeout` is now separate (default 30s like the existing operation timeout), and the regression fixture gives loopback dial 1s while keeping the SMTP operation timeout at 5ms. It also uses the listener's actual ephemeral port rather than port 0. The greeting/TLS timeout close test passed 30 isolated repetitions. Full `go test ./... -count=1 -timeout 12m` was rerun after the first diagnostic change, before the separate dial-timeout correction: the same failure recurred with accepted=false. A fresh full-suite result after the correction is pending; no full-suite PASS is claimed.
+
+- After the dial-timeout correction, fresh `go test ./... -count=1 -timeout 12m` completed with **all packages PASS**: common 15.630 s, controller 95.202 s, model 30.599 s, service 21.608 s, no FAIL. `go build ./...` also PASS. This is local Windows evidence only.
+
+### Proxy-health repeated-test fixture isolation
+
+- Repeated focused proxy-health tests exposed failures that were not production
+  queue starvation: `probeProxy` checks egress through an HTTP worker, but the
+  request-limit key is the logical destination `api.ipify.org`, not the local
+  worker URL. In `go test -count=N`, an earlier case can leave this process-global
+  provider cooldown active; a later worker fixture is then correctly rejected
+  locally before its handler runs. The test fixtures were not isolated from
+  shared provider cooldown state.
+- `TestProxyHealthDueQueueContinuesPastCooledDownFirstBatch` now installs and
+  restores a fresh provider-limit table, as the existing cross-worker 429 test
+  already does. That test's error assertion reports handler call count and URL
+  on failure. Both repeated failing cases pass together for 10 repetitions.
+  This is test-fixture isolation; production provider cooldown semantics were
+  not loosened. The broader focused run passed twice and the fresh full Go suite
+  passed after this fixture change.
+
+### Frontend full-suite result (supersedes prior single-failure location)
+
+- The newest full run `bun run test --maxWorkers=1 --testTimeout=20000` took
+  1404.68 seconds and failed: **157/158 files passed; 716/717 tests passed**.
+  `models/components/__tests__/hf-endpoints-panel.test.tsx` failed only its
+  small-screen video/link case before the deployment row appeared; the rendered
+  DOM showed the table still empty. The same file immediately passed in isolation
+  (5/5, 8.90 seconds). This run failed in HF Endpoints, not the older
+  site-statistics test location. No unrelated test timeout was increased and no
+  cause is yet proven. Full frontend gate therefore remains open.
+
+### Still open
+
+- No Tor/WARP/WireGuard dialer/lifecycle/popup transport; WireGuard peers/keys
+  and distinct egress infrastructure and authorized WARP registration/usage
+  remain unavailable. No per-channel/model-target admission gate or proof that
+  every entry works against a configured target. No 24 distinct live IPs per
+  provider.
+- Production Linux image/runtime, Linux CLI execution, public API families,
+  MySQL/PostgreSQL migration execution for this change, multi-instance source
+  dedup, remote live channel calls and all production storage/network evidence
+  remain unverified. These are not made complete by Windows/SQLite fixture tests.

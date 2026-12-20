@@ -6,6 +6,17 @@ It is an engineering compliance artifact and should be kept with Docker images, 
 Scope: direct dependencies from `go.mod`, `web/package.json`, and `electron/package.json`.
 Transitive dependencies should be audited before a final external release.
 
+## Automatically Provisioned Psiphon Runtime
+
+On supported platforms the service downloads `psiphon-tunnel-core` and the
+upstream `LICENSE` from `Psiphon-Labs/psiphon-tunnel-core-binaries` at pinned
+revision `5ef8dc79dc7cb19b0db998bbe6c595e856f49439`, then stores both under the
+private runtime directory. The exact artifact sizes and SHA-256 pins are in
+`service/psiphon_runtime.go`. The repository revision was not publisher-signed;
+the hashes provide byte-integrity checks, not publisher authentication. The
+upstream license file accompanies the downloaded executable. Review its terms
+and the upstream source before redistributing a build or artifact.
+
 ## Dependency Inventory
 
 | Area        | Scope       | Ecosystem | Dependency                                            | Version                              | License                                            |

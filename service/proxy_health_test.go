@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -73,6 +74,41 @@ func TestProxyHealthScheduledInventoryOnlyChecksDueRowsAndSharesManualSlot(t *te
 	assert.True(t, saved.Enabled)
 	assert.False(t, saved.AutoDisabled)
 	assert.Equal(t, "192.0.2.33", saved.EgressIP)
+}
+
+func TestProxyHealthDueQueueContinuesPastCooledDownFirstBatch(t *testing.T) {
+	db := healthTestDB(t)
+	previousLimits := providerLimits
+	providerLimits = &webRequestLimits{hosts: make(map[string]*webHostState)}
+	t.Cleanup(func() { providerLimits = previousLimits })
+	common.OptionMapRWMutex.Lock()
+	previous := common.OptionMap
+	common.OptionMap = map[string]string{"ProxyPoolEnabled": "true"}
+	common.OptionMapRWMutex.Unlock()
+	t.Cleanup(func() {
+		common.OptionMapRWMutex.Lock()
+		common.OptionMap = previous
+		common.OptionMapRWMutex.Unlock()
+	})
+	var calls atomic.Int32
+	worker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		_, _ = w.Write([]byte(`{"ip":"192.0.2.33"}`))
+	}))
+	defer worker.Close()
+	for port := 1; port <= 64; port++ {
+		raw := "http://192.0.2.1:" + strconv.Itoa(port)
+		proxy429Cooldown.Store(raw, time.Now().Add(time.Hour))
+		t.Cleanup(func() { proxy429Cooldown.Delete(raw) })
+		require.NoError(t, db.Create(&model.ProxyPoolProxy{URL: raw, Enabled: true}).Error)
+	}
+	row := model.ProxyPoolProxy{URL: worker.URL, ProxyType: "cloudflare_worker", Enabled: true}
+	require.NoError(t, db.Create(&row).Error)
+	require.NoError(t, checkDueProxies(t.Context(), time.Now()))
+	assert.EqualValues(t, 1, calls.Load(), "cooldown entries must not starve the next page")
+	saved, err := model.GetProxyPoolProxy(row.Id)
+	require.NoError(t, err)
+	assert.Equal(t, "ok", saved.LastTestStatus)
 }
 
 func TestProxyHealthAssignmentPrefersMeasuredTransferAtEqualLoadAndLatency(t *testing.T) {
@@ -160,7 +196,8 @@ func TestProxyHealthProviderCooldownStopsChecksAcrossWorkers(t *testing.T) {
 		p := model.ProxyPoolProxy{URL: worker.URL, ProxyType: "cloudflare_worker", Enabled: true, LastTestStatus: "ok", EgressIP: "192.0.2.4", LastTestedAt: 151}
 		require.NoError(t, db.Create(&p).Error)
 		var limited *WebRateLimitError
-		require.ErrorAs(t, CheckProxyHealth(t.Context(), &p, true), &limited)
+		checkErr := CheckProxyHealth(t.Context(), &p, true)
+		require.ErrorAs(t, checkErr, &limited, "worker 429 should remain observable; handler calls=%d, worker=%s", calls.Load(), worker.URL)
 		assert.Positive(t, limited.Seconds)
 		assert.Equal(t, i == 0, IsProxyRateLimited(worker.URL))
 		saved, err := model.GetProxyPoolProxy(p.Id)

@@ -15,6 +15,7 @@ import (
 )
 
 var smtpOperationTimeout = 30 * time.Second
+var smtpDialTimeout = 30 * time.Second
 
 // mailDeliveryObserver receives one event per outbound mail attempt. The model
 // layer registers it at startup, so common never imports model (no cycle).
@@ -144,7 +145,7 @@ func newSMTPClient(addr string) (*smtp.Client, error) {
 }
 
 func openSMTPConnection(addr string) (*smtp.Client, net.Conn, error) {
-	conn, err := (&net.Dialer{Timeout: smtpOperationTimeout}).Dial("tcp", addr)
+	conn, err := (&net.Dialer{Timeout: smtpDialTimeout}).Dial("tcp", addr)
 	if err != nil {
 		return nil, nil, err
 	}

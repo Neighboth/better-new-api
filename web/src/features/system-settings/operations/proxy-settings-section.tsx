@@ -145,11 +145,11 @@ export function ProxySettingsSection({
           <SettingsSwitchItem>
             <SettingsSwitchContent>
               <Label htmlFor={sourceRefreshSwitchId}>
-                {t('Refresh Public Proxy Lists Every 12 Hours')}
+                {t('Refresh Public Proxy Lists Hourly')}
               </Label>
               <SettingsDescription>
                 {t(
-                  'Fetches maintained public proxy lists every 12 hours, with a startup check after one minute. GitHub files require a commit within 3 days. Rate limits, stale files and failing sources may skip a refresh; downloaded entries still need health checks.'
+                  'Fetches maintained public proxy lists hourly without an entry-count cap. First check: one minute after startup. GitHub files need a commit within 3 days. Rate limits or source failures can delay refreshes; health checks run in a bounded queue.'
                 )}
               </SettingsDescription>
             </SettingsSwitchContent>

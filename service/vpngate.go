@@ -1305,29 +1305,10 @@ func StartUnifiedTunnelForChannel(channelID int) (PsiphonRuntimeStatus, VPNGateP
 	defaultVPNGateManager.Start(channelID)
 	_ = model.SetChannelPsiphon(channelID, true, "", "vpngate_active", "", "")
 
-	// Warm optional Psiphon fallback asynchronously if psiphon-tunnel-core is available.
-	if _, binErr := findPsiphonBinary(); binErr == nil {
-		go func(chID int) {
-			_, _ = StartPsiphonForChannel(chID)
-		}(channelID)
-		psStatus := GetPsiphonStatus(channelID)
-		psStatus.Enabled = true
-		if psStatus.Status == "stopped" || psStatus.Status == "" {
-			psStatus.Status = "starting"
-		}
-		return psStatus, defaultVPNGateManager.Status(), nil
-	}
-
-	psStatus := PsiphonRuntimeStatus{
-		Enabled:   true,
-		Status:    "vpngate_only",
-		LastError: "Optional psiphon-tunnel-core binary not installed; running embedded pure-Go VPNGate multi-tunnel pool",
-		// Psiphon reports observed tunnel notices only; no configured target is
-		// exposed as an active connection count.
-		TargetTunnels: 0,
-	}
-	_ = model.SetChannelPsiphon(channelID, true, "", "vpngate_only", "", psStatus.LastError)
-	return psStatus, defaultVPNGateManager.Status(), nil
+	// Runtime provisioning is automatic and asynchronous; it never delays the
+	// embedded VPNGate pool or holds the global channel lifecycle mutex.
+	warmPsiphonForChannel(channelID)
+	return PsiphonRuntimeStatus{Enabled: true, Status: "starting"}, defaultVPNGateManager.Status(), nil
 }
 
 // StopUnifiedTunnelForChannel disables both VPNGate and Psiphon for a channel.

@@ -27,15 +27,6 @@ RUN go mod download
 COPY . .
 COPY --from=builder /build/web/dist ./web/dist
 RUN go build -ldflags "-s -w -X 'github.com/QuantumNous/new-api/common.Version=$(cat VERSION)'" -o new-api
-# Optional psiphon-tunnel-core binary for OpenCode Psiphon proxy support
-RUN apk add --no-cache git \
-    && (git clone --depth 1 https://github.com/Psiphon-Labs/psiphon-tunnel-core.git /tmp/psiphon-tunnel-core \
-        && cd /tmp/psiphon-tunnel-core/ConsoleClient \
-        && (GOTOOLCHAIN=local CGO_ENABLED=0 GOEXPERIMENT="" go build -tags "PSIPHON_DISABLE_QUIC,PSIPHON_DISABLE_INPROXY" -ldflags "-s -w" -o /build/psiphon-tunnel-core . \
-            || GOTOOLCHAIN=local CGO_ENABLED=0 GOEXPERIMENT="" go build -tags "PSIPHON_DISABLE_QUIC" -ldflags "-s -w" -o /build/psiphon-tunnel-core . \
-            || GOTOOLCHAIN=local CGO_ENABLED=0 GOEXPERIMENT="" go build -tags "PSIPHON_DISABLE_INPROXY" -ldflags "-s -w" -o /build/psiphon-tunnel-core . \
-            || GOTOOLCHAIN=local CGO_ENABLED=0 GOEXPERIMENT="" go build -ldflags "-s -w" -o /build/psiphon-tunnel-core .) \
-        && rm -rf /tmp/psiphon-tunnel-core) || touch /build/psiphon-tunnel-core
 
 FROM debian:bookworm-slim@sha256:f06537653ac770703bc45b4b113475bd402f451e85223f0f2837acbf89ab020a
 ENV GODEBUG=tlsrsakex=1,x509sha1=1,tls10server=1,x509negativeserial=1
@@ -49,8 +40,6 @@ RUN apt-get update \
     && chown -R 10001:10001 /data /app/logs
 
 COPY --from=builder2 /build/new-api /
-COPY --from=builder2 /build/psiphon-tunnel-core /usr/local/bin/psiphon-tunnel-core
-RUN if [ -s /usr/local/bin/psiphon-tunnel-core ]; then chmod +x /usr/local/bin/psiphon-tunnel-core; else rm -f /usr/local/bin/psiphon-tunnel-core; fi
 COPY --from=builder2 /build/worker/binaries /worker/binaries
 COPY --from=builder2 /build/worker/binaries /data/worker/binaries
 COPY LICENSE NOTICE THIRD-PARTY-LICENSES.md /licenses/

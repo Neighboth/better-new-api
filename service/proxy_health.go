@@ -125,23 +125,30 @@ func checkDueProxies(ctx context.Context, now time.Time) error {
 	if !enabled {
 		return nil
 	}
-	proxies, err := model.ListProxyPoolProxiesForAutoTest(64)
-	if err != nil {
-		return err
-	}
-	for i := range proxies {
-		p := &proxies[i]
-		if p.LastTestedAt > now.Add(-interval).Unix() || IsProxyRateLimited(p.URL) {
-			continue
-		}
-		if on, _, _ := proxyPoolSettings(); !on {
-			return nil
-		}
-		if err := CheckProxyHealth(ctx, p, true); err != nil {
+	var afterTestedAt int64
+	afterID := 0
+	for {
+		proxies, err := model.ProxyAutoTestBatch(ctx, now.Add(-interval).Unix(), afterTestedAt, afterID)
+		if err != nil || len(proxies) == 0 {
 			return err
 		}
+		for i := range proxies {
+			p := &proxies[i]
+			afterTestedAt, afterID = p.LastTestedAt, p.Id
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if IsProxyRateLimited(p.URL) {
+				continue
+			}
+			if on, _, _ := proxyPoolSettings(); !on {
+				return nil
+			}
+			if err := CheckProxyHealth(ctx, p, true); err != nil {
+				return err
+			}
+		}
 	}
-	return nil
 }
 
 func StartProxyPoolAutoTester() {

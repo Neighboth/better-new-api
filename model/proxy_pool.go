@@ -1,6 +1,7 @@
 package model
 
 import (
+	"context"
 	"errors"
 	"sync"
 	"time"
@@ -21,6 +22,7 @@ type ProxyPoolProxy struct {
 	ProxyType      string `json:"proxy_type" gorm:"type:varchar(32);default:'standard'"`
 	SourceName     string `json:"source_name,omitempty" gorm:"type:varchar(191);not null;default:''"`
 	SourceSeenAt   int64  `json:"source_seen_at,omitempty" gorm:"not null;default:0"`
+	SourceSweep    string `json:"-" gorm:"type:varchar(64);not null;default:''"`
 	Enabled        bool   `json:"enabled" gorm:"not null"`
 	AutoDisabled   bool   `json:"auto_disabled" gorm:"not null;default:false"`
 	LastTestStatus string `json:"last_test_status" gorm:"type:varchar(32);default:''"`
@@ -225,57 +227,78 @@ func ListProxyPoolProxiesPaged(page, pageSize int, keyword string, status string
 var proxyImportMu sync.Mutex
 
 func BatchCreateProxyPoolProxies(proxies []ProxyPoolProxy) (int, error) {
+	_, added, err := ImportProxySourceBatch(context.Background(), "", proxies)
+	return added, err
+}
+
+// ImportProxySourceBatch uses a persistent sweep marker for bounded-memory
+// cross-source deduplication. Empty sweep retains the manual import contract.
+func ImportProxySourceBatch(ctx context.Context, sweep string, proxies []ProxyPoolProxy) (int, int, error) {
 	if DB == nil || len(proxies) == 0 {
-		return 0, nil
+		return 0, 0, nil
 	}
 	if len(proxies) > 500 {
-		return 0, errors.New("proxy import limit exceeded")
+		return 0, 0, errors.New("proxy import batch limit exceeded")
 	}
 	proxyImportMu.Lock()
 	defer proxyImportMu.Unlock()
+	tx := DB.WithContext(ctx).Begin()
+	if tx.Error != nil {
+		return 0, 0, tx.Error
+	}
+	defer tx.Rollback()
 	urls := make([]string, 0, len(proxies))
 	for _, p := range proxies {
 		urls = append(urls, p.URL)
 	}
-	var existing []string
-	if err := DB.Model(&ProxyPoolProxy{}).Distinct("url").Where("url IN ?", urls).Limit(len(urls)).Pluck("url", &existing).Error; err != nil {
-		return 0, err
+	var existing []ProxyPoolProxy
+	if err := tx.Distinct("url", "source_sweep").Where("url IN ?", urls).Find(&existing).Error; err != nil {
+		return 0, 0, err
 	}
 	seen := make(map[string]bool, len(urls))
-	for _, raw := range existing {
-		seen[raw] = true
+	counted := make(map[string]bool, len(urls))
+	for _, p := range existing {
+		seen[p.URL] = true
+		counted[p.URL] = sweep != "" && p.SourceSweep == sweep
 	}
 	now := common.GetTimestamp()
 	// Re-observation updates provenance only. Never re-enable a manually
 	// disabled endpoint or overwrite its health/name/assignments on refresh.
-	for _, p := range proxies {
-		if seen[p.URL] && p.SourceName != "" {
-			if err := DB.Model(&ProxyPoolProxy{}).Where("url = ?", p.URL).Updates(map[string]any{
-				"source_name": p.SourceName, "source_seen_at": now,
-			}).Error; err != nil {
-				return 0, err
-			}
-		}
-	}
+	candidates := 0
 	fresh := make([]ProxyPoolProxy, 0, len(proxies))
 	for _, p := range proxies {
+		if counted[p.URL] {
+			continue
+		}
+		counted[p.URL] = true
+		candidates++
+		if seen[p.URL] && p.SourceName != "" {
+			if err := tx.Model(&ProxyPoolProxy{}).Where("url = ?", p.URL).Updates(map[string]any{
+				"source_name": p.SourceName, "source_seen_at": now, "source_sweep": sweep,
+			}).Error; err != nil {
+				return 0, 0, err
+			}
+		}
 		if seen[p.URL] {
 			continue
 		}
 		seen[p.URL] = true
+		p.SourceSweep = sweep
 		p.CreatedAt, p.UpdatedAt = now, now
 		if p.SourceName != "" {
 			p.SourceSeenAt = now
 		}
 		fresh = append(fresh, p)
 	}
-	if len(fresh) == 0 {
-		return 0, nil
+	if len(fresh) > 0 {
+		if err := tx.CreateInBatches(fresh, 50).Error; err != nil {
+			return 0, 0, err
+		}
 	}
-	if err := DB.CreateInBatches(fresh, 50).Error; err != nil {
-		return 0, err
+	if err := tx.Commit().Error; err != nil {
+		return 0, 0, err
 	}
-	return len(fresh), nil
+	return candidates, len(fresh), nil
 }
 
 // PublicProxyHealthBatch bounds memory while the service filters live cooldowns
@@ -414,6 +437,19 @@ func ListProxyPoolProxiesForAutoTest(limit int) ([]ProxyPoolProxy, error) {
 	var proxies []ProxyPoolProxy
 	err := DB.Where("enabled = ? OR auto_disabled = ?", true, true).Order("last_tested_at ASC, id ASC").Limit(limit).Find(&proxies).Error
 	return proxies, err
+}
+
+// ProxyAutoTestBatch walks the due queue by keyset. Cooldown rows at the head
+// must not hide later candidates, and database reads share the cycle deadline.
+func ProxyAutoTestBatch(ctx context.Context, dueAt, afterTestedAt int64, afterID int) ([]ProxyPoolProxy, error) {
+	rows := []ProxyPoolProxy{}
+	if DB == nil {
+		return rows, nil
+	}
+	err := DB.WithContext(ctx).Where("(enabled = ? OR auto_disabled = ?) AND last_tested_at <= ?", true, true, dueAt).
+		Where("last_tested_at > ? OR (last_tested_at = ? AND id > ?)", afterTestedAt, afterTestedAt, afterID).
+		Order("last_tested_at ASC, id ASC").Limit(64).Find(&rows).Error
+	return rows, err
 }
 
 func UnassignProxyPoolProxy(id int) error {

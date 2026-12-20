@@ -14,6 +14,7 @@ import (
 	"math/big"
 	"net"
 	"net/smtp"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -326,12 +327,15 @@ func TestSMTPStalledGreetingAndTLSHandshakeReturnTimeoutAndCloseConnection(t *te
 		t.Run(fmt.Sprintf("implicit_tls_%t", implicitTLS), func(t *testing.T) {
 			withSMTPSettings(t)
 			oldTimeout := smtpOperationTimeout
+			oldDialTimeout := smtpDialTimeout
 			smtpOperationTimeout = 5 * time.Millisecond
-			t.Cleanup(func() { smtpOperationTimeout = oldTimeout })
+			smtpDialTimeout = time.Second
+			t.Cleanup(func() { smtpOperationTimeout = oldTimeout; smtpDialTimeout = oldDialTimeout })
 			listener, err := net.Listen("tcp", "127.0.0.1:0")
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = listener.Close() })
 			closed := make(chan error, 1)
+			accepted := make(chan struct{}, 1)
 			go func() {
 				conn, err := listener.Accept()
 				if err != nil {
@@ -339,12 +343,17 @@ func TestSMTPStalledGreetingAndTLSHandshakeReturnTimeoutAndCloseConnection(t *te
 					return
 				}
 				defer conn.Close()
+				accepted <- struct{}{}
 				// A safety deadline bounds the fixture even when production lacks one.
 				_ = conn.SetDeadline(time.Now().Add(time.Second))
 				_, err = io.Copy(io.Discard, conn)
 				closed <- err
 			}()
-			SMTPServer, SMTPPort, SMTPSSLEnabled, SMTPStartTLSEnabled = "127.0.0.1", 0, implicitTLS, false
+			_, portText, err := net.SplitHostPort(listener.Addr().String())
+			require.NoError(t, err)
+			port, err := strconv.Atoi(portText)
+			require.NoError(t, err)
+			SMTPServer, SMTPPort, SMTPSSLEnabled, SMTPStartTLSEnabled = "127.0.0.1", port, implicitTLS, false
 			client, err := newSMTPClient(listener.Addr().String())
 			if client != nil {
 				_ = client.Close()
@@ -356,7 +365,9 @@ func TestSMTPStalledGreetingAndTLSHandshakeReturnTimeoutAndCloseConnection(t *te
 			case err := <-closed:
 				require.NoError(t, err, "client must close the abandoned socket")
 			case <-time.After(2 * time.Second):
-				t.Fatal("SMTP fixture did not terminate")
+				stack := make([]byte, 32768)
+				n := runtime.Stack(stack, true)
+				t.Fatalf("SMTP fixture did not terminate; accepted=%t; client error=%v\n%s", len(accepted) != 0, err, stack[:n])
 			}
 		})
 	}
