@@ -5349,6 +5349,7 @@
     "Mail": "メール",
     "Verify Gmail Recipients": "Gmail 受信者を検証",
     "Check gmail.com addresses with email-verifier before sending. The SMTP check stops at RCPT TO and never sends the message; Gmail accepts all recipients, so this cannot prove a mailbox exists.": "送信前に email-verifier で gmail.com アドレスを確認します。SMTP チェックは RCPT TO で停止し、メールは送信しません。Gmail はすべての受信者を受け入れるため、メールボックスの存在は証明できません。",
+    "Last measured exit": "最後に測定された出口",
     "Maintenance": "メンテナンス",
     "Make extra groups visible to, or hide default groups from, users of a specific group.": "特定グループのユーザーに追加のグループを表示したり、デフォルトのグループを非表示にしたりします。",
     "Make it easier for teammates to pick the right group.": "チームメイトが適切なグループを選択しやすくする。",

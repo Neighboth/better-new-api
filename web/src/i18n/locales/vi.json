@@ -5349,6 +5349,7 @@
     "Mail": "Thư",
     "Verify Gmail Recipients": "Xác minh người nhận Gmail",
     "Check gmail.com addresses with email-verifier before sending. The SMTP check stops at RCPT TO and never sends the message; Gmail accepts all recipients, so this cannot prove a mailbox exists.": "Kiểm tra địa chỉ gmail.com bằng email-verifier trước khi gửi. Kiểm tra SMTP dừng ở RCPT TO và không bao giờ gửi thư; Gmail chấp nhận mọi người nhận nên không thể chứng minh hộp thư tồn tại.",
+    "Last measured exit": "Lối ra đo gần nhất",
     "Maintenance": "Bảo trì",
     "Make extra groups visible to, or hide default groups from, users of a specific group.": "Hiển thị thêm nhóm cho người dùng của một nhóm cụ thể, hoặc ẩn các nhóm mặc định khỏi họ.",
     "Make it easier for teammates to pick the right group.": "Giúp đồng đội dễ dàng chọn đúng nhóm hơn.",

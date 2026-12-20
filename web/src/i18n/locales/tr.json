@@ -5349,6 +5349,7 @@
     "Mail": "E-posta",
     "Verify Gmail Recipients": "Gmail Alıcılarını Doğrula",
     "Check gmail.com addresses with email-verifier before sending. The SMTP check stops at RCPT TO and never sends the message; Gmail accepts all recipients, so this cannot prove a mailbox exists.": "Göndermeden önce gmail.com adreslerini email-verifier ile kontrol et. SMTP kontrolü RCPT TO aşamasında durur ve mesajı asla göndermez; Gmail tüm alıcıları kabul ettiği için bu, kutunun var olduğunu kanıtlayamaz.",
+    "Last measured exit": "Son ölçülen çıkış",
     "Maintenance": "Bakım",
     "Make extra groups visible to, or hide default groups from, users of a specific group.": "Belirli bir grubun kullanıcılarına ekstra grupları görünür kılın veya varsayılan grupları gizleyin.",
     "Make it easier for teammates to pick the right group.": "Takım arkadaşlarının doğru grubu seçmesini kolaylaştırın.",

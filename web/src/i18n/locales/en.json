@@ -5349,6 +5349,7 @@
     "Mail": "Mail",
     "Verify Gmail Recipients": "Verify Gmail Recipients",
     "Check gmail.com addresses with email-verifier before sending. The SMTP check stops at RCPT TO and never sends the message; Gmail accepts all recipients, so this cannot prove a mailbox exists.": "Check gmail.com addresses with email-verifier before sending. The SMTP check stops at RCPT TO and never sends the message; Gmail accepts all recipients, so this cannot prove a mailbox exists.",
+    "Last measured exit": "Last measured exit",
     "Maintenance": "Maintenance",
     "Make extra groups visible to, or hide default groups from, users of a specific group.": "Make extra groups visible to, or hide default groups from, users of a specific group.",
     "Make it easier for teammates to pick the right group.": "Make it easier for teammates to pick the right group.",

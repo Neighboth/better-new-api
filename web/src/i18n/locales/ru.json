@@ -5349,6 +5349,7 @@
     "Mail": "Почта",
     "Verify Gmail Recipients": "Проверять получателей Gmail",
     "Check gmail.com addresses with email-verifier before sending. The SMTP check stops at RCPT TO and never sends the message; Gmail accepts all recipients, so this cannot prove a mailbox exists.": "Проверять адреса gmail.com через email-verifier перед отправкой. SMTP-проверка останавливается на RCPT TO и никогда не отправляет письмо; Gmail принимает всех получателей, поэтому существование ящика доказать нельзя.",
+    "Last measured exit": "Последний измеренный выход",
     "Maintenance": "Обслуживание",
     "Make extra groups visible to, or hide default groups from, users of a specific group.": "Показать дополнительные группы пользователям определённой группы или скрыть от них группы по умолчанию.",
     "Make it easier for teammates to pick the right group.": "Упростите выбор правильной группы для товарищей по команде.",

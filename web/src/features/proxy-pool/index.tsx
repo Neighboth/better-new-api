@@ -2763,20 +2763,7 @@ export function ProxyPool() {
                           </Button>
                         </div>
                         {(() => {
-                          let exits = channelDetailData.psiphon.exits ?? []
-                          if (
-                            exits.length === 0 &&
-                            psiphonCount > 0 &&
-                            channelDetailData.psiphon.egress_ip
-                          ) {
-                            exits = [
-                              {
-                                index: 0,
-                                egress_ip: channelDetailData.psiphon.egress_ip,
-                                region: channelDetailData.psiphon.region,
-                              },
-                            ]
-                          }
+                          const exits = channelDetailData.psiphon.exits ?? []
                           return (
                             <>
                               <Table
@@ -2842,6 +2829,17 @@ export function ProxyPool() {
                                     )}`
                                   : ''}
                               </p>
+                              {exits.length === 0 &&
+                                psiphonCount > 0 &&
+                                channelDetailData.psiphon.egress_ip && (
+                                  <p className='text-muted-foreground text-xs'>
+                                    {t('Last measured exit')}:{' '}
+                                    {channelDetailData.psiphon.egress_ip}
+                                    {channelDetailData.psiphon.region
+                                      ? ` (${channelDetailData.psiphon.region})`
+                                      : ''}
+                                  </p>
+                                )}
                             </>
                           )
                         })()}

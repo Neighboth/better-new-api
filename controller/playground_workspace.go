@@ -231,7 +231,7 @@ func UploadPlaygroundWorkspaceFile(c *gin.Context) {
 	}
 
 	workspaceDir := playgroundWorkspacePath(userId, chatUUID)
-	if err := os.MkdirAll(workspaceDir, 0o755); err != nil {
+	if err := service.EnsureWritableStorageDir(workspaceDir); err != nil {
 		common.ApiError(c, err)
 		return
 	}
@@ -332,13 +332,18 @@ func ExecutePlaygroundCode(c *gin.Context) {
 		chatUUID = "default"
 	}
 
+	workspaceDir := playgroundWorkspacePath(userId, chatUUID)
+	if err := service.EnsureWritableStorageDir(workspaceDir); err != nil {
+		playgroundExecutionError(c, http.StatusServiceUnavailable, "sandbox_workspace_unavailable", "The sandbox workspace is unavailable. Ask an administrator to check storage and permissions.")
+		return
+	}
 	res, err := service.ExecutePlaygroundCode(c.Request.Context(), service.SandboxExecRequest{
 		UserID:       userId,
 		ChatUUID:     chatUUID,
 		Language:     req.Language,
 		Code:         req.Code,
 		WasmBase64:   req.WasmBase64,
-		WorkspaceDir: playgroundWorkspacePath(userId, chatUUID),
+		WorkspaceDir: workspaceDir,
 		Env:          req.Env,
 	})
 	if err != nil {
@@ -460,7 +465,7 @@ func CreatePlaygroundDownloadFile(c *gin.Context) {
 
 	fileUUID := model.GenerateShortPlaygroundID(12)
 	userDir := filepath.Join(playgroundDownloadsRootDir, fmt.Sprintf("%d", userId))
-	if err := os.MkdirAll(userDir, 0o755); err != nil {
+	if err := service.EnsureWritableStorageDir(userDir); err != nil {
 		common.ApiError(c, err)
 		return
 	}
