@@ -56,7 +56,7 @@
 | R26 | VERIFIED_LOCAL | Görüntü/video kanalındaki yeni mesajlardan sonra yönerge altta yeniden gönderilir ve sabitlenir; ardından eski bot yönergesi silinir. Yeniden bağlanma, izin ve 429 davranışı yerel Discord REST taklidiyle doğrulandı. |
 | R27 | VERIFIED_LOCAL | Discord OAuth kapalıysa UI ve backend botu etkinleştirmez. OAuth kapatılınca bot bayrağı aynı işlemde kapanır ve yerel bot durur. |
 | R28 | VERIFIED_LOCAL | Discord /link özel yanıtı, beş dakikalık tek kullanımlık kod ve bağlantı, profil kod girişi ve OAuth doğrulaması. Yanlış hesap, oturum, tekrar ve ikinci sahip reddi yerelde doğrulandı. Canlı Discord denenmedi. |
-| R29 | VERIFIED_LOCAL | Otomatik public proxy listesi alımı eklendi (Dilim 47): 19 GitHub deposu + 6 public proxy API'si, 72 saat Atom tazelik kapısı, saatlik yenileme, çapraz kaynak/DB dedup, eşzamanlılık sınırı 4 ve devre kesici; yüzlerce proxy bağlantısı havuza alınıyor. Tor/WARP/WireGuard ile 24 bağımsız çıkış IP'si dış altyapısız sağlanamaz; bu ve gözlenen çıkış davranışı [docs/proxy-pool-tunnel-limits.md](docs/proxy-pool-tunnel-limits.md) içinde belgelendi. Bu makinede erişilemeyen dört API canlı doğrulanamadı (devre kesiciyle izleniyor); erişilebilen Atom kaynakları 2026-12-20 taze. |
+| R29 | VERIFIED_LOCAL | Otomatik public proxy listesi alımı eklendi (Dilim 47): 206 GitHub liste URL'si (32 depo) + 16 public proxy API'si = **222 kaynak**, 72 saat Atom tazelik kapısı, saatlik yenileme, çapraz kaynak/DB dedup, eşzamanlılık sınırı 4 ve devre kesici; SOCKS4/SOCKS5/HTTP/HTTPS karışık **yüzlerce** proxy bağlantısı havuza alınıyor (Dilim 48). Tor/WARP/WireGuard Go seçenekleri [docs/network-client-libraries.md](docs/network-client-libraries.md) içinde, 24 bağımsız çıkış IP'si ve gözlenen çıkış davranışı [docs/proxy-pool-tunnel-limits.md](docs/proxy-pool-tunnel-limits.md) içinde belgelendi. Bu makinede erişilemeyen dört API ailesi (16 URL) canlı doğrulanamadı (devre kesiciyle izleniyor); 187 yeni GitHub URL'si 2026-12-20/21'de HTTP 200 + geçerli ip:port içeriğiyle doğrulandı, Atom tazelikleri ≤72 saat. |
 | R30 | VERIFIED_LOCAL | Saatlik yenileme tick'i, dedup, ≤4 eşzamanlı sağlık kontrolü, gecikme/hız/kapasite sıralaması ve 500 satırlık batch atama testlerle çalıştırılıyor (Dilim 47; `service/proxy_source_test.go`). Manuel tetikleme endpoint'i ve UI anahtarı (`ProxySourceRefreshEnabled`) var. Bu makinede erişilemeyen GitHub dışı API'ler devre kesiciyle 6 sa soğutma alıyor; çoklu süreç atomik dedup'u iddia edilmiyor. |
 | R31 | VERIFIED_LOCAL | Proxy atama, ortak HTTP relay sağlık kontrolü, 429 beklemesi ve kullanıcıya açık sebep Dilim 22–23'te yerel doğrulandı. Sıfır hata veya dağıtık cooldown garantisi yok. |
 | R32 | VERIFIED_LOCAL | Psiphon detay tablosunda bağlı havuzun gözlenen sayısı ve en çok bir ölçülmüş IP; VPNGate rozetinde aktif/hedef, bilinmeyen hedef —. 24 tünelin 24 ayrı IP olduğu iddia edilmez; sınırlar [docs/proxy-pool-tunnel-limits.md](docs/proxy-pool-tunnel-limits.md) içinde. Canlı ağ ve tünel başına ayrı IP kanıtı bu makinede yok. |
@@ -1170,3 +1170,116 @@ Doğrulama (2026-12-20, bu dilimin sonuçları):
   `proxy-settings.test.tsx`, `maxWorkers=1`) 3 dosya / 9 test PASS.
 - Tam frontend suite `bun run test --maxWorkers=1` → **157 dosya / 715 test
   PASS (exit 0)**; `bun run build` → **exit 0** (dist üretildi).
+
+## 2026-12-20/21 devam kaydı — proxy kaynağı genişlemesi, Tor/WARP/WireGuard araştırması, stream-only ve 24 çıkış soruları (Dilim 48)
+
+Ortam: Windows host, Go 1.27.0, SQLite. Başlangıç HEAD `ada00e1` (uzak main ile
+eşit), çalışma ağacı temiz. Deployment compose değiştirilmedi; privileged,
+host-network, root çalıştırma, ek konteyner/port/mount yok. 429 bypass için
+IP/kimlik döndürme yok. Sağlanan YAML'daki sırlar okunmadı, kullanılmadı,
+loglanmadı; rotasyon önerilir. Bu oturumda okunamayan beş ekran görüntüsü yerine
+metin/fixture kanıtı kullanıldı. Frontend bu turda değiştirilmedi.
+
+- **R29 — kaynak genişlemesi (yüzlerce link):** `service/proxy_source.go`
+  `DefaultProxySources()` **206 GitHub liste URL'si (32 depo) + 16 public proxy
+  API'si = 222 kaynak** tanımlar (önceki tur: 19 + 6 = 25). Yeni 187 GitHub
+  URL'si üç aşamalı bir araştırma ile bulundu ve doğrulandı:
+  1. **Aday toplama:** GitHub repo arama API'si 10 sorgu ile 952 aday
+     (`proxy-candidates2.json`); açıklama/ad filtresiyle 323 uygun depo.
+  2. **Yapı + tazelik taraması:** depo kök sayfası ve 1–2 dizin katmanı
+     (`proxies|protocols|txt|list|data|raw|http|socks`) taranıp `.txt` blob
+     yolları çıkarıldı; her raw URL `HEAD` ile 200, `commits/{branch}/{path}.atom`
+     feed'i ≤72 saat tazelik ile doğrulandı. Sonuç: 270 doğrulanmış URL.
+  3. **İçerik doğrulaması:** her aday `GET` ile indirildi; ilk 60 tokenın
+     ≥%60'ı `ip:port` / `scheme://ip:port` / `ip:port:user:pass` biçiminde
+     olmayanlar (boş dosya, HTML, hedefli Google/Instagram/Telegram listeleri,
+     `no-ports`/`summary` dosyaları) elendi. `stormsia/proxy-list socks4.txt`
+     boş olduğu için çıkarıldı; kalan **187 URL canlı olarak doğrulandı**
+     (HTTP 200 + geçerli proxy tokenı). Ülke/kapsül dosyaları (hproxy
+     `by-country/*`, FusionProxies `proxies/countries/*`, litportnet
+     `proxies/countries/*`) taze ve geçerli oldukları için alındı.
+  Kaynak adları `depo + dosya yolu` ile benzersiz üretiliyor
+  (`TestDefaultProxySourcesAreAllMaintainedEntries` mükerrer adı reddeder).
+  GitHub kaynakları eskisi gibi dosya başına Atom tazelik kapısından geçer;
+  500/kaynak ve 4000 toplam sınırlar, ≤4 eşzamanlılık, 429'da turu bitirme ve
+  3 hatada 6 saat devre kesici değişmedi. GitHub dışı API'lere protokol
+  çeşitliliği için varyant eklendi: ProxyScrape (http/https/socks4/socks5),
+  Proxy List Download (http/https/socks4/socks5 → mevcut http/socks5 + https/socks4),
+  Geonode (http/https/socks4/socks5), OpenProxyList (http/https/socks4/socks5).
+  Bu 16 URL'nin ait olduğu dört API ailesi bu makinede hâlâ erişilemiyor
+  (`api.proxyscrape.com`, `www.proxy-list.download`, `proxylist.geonode.com`,
+  `api.openproxylist.xyz`); erişim hatası + devre kesici davranışları daha önce
+  belgelendiği gibi sürer, yeni iddia edilmez.
+  Sonuç: havuz SOCKS4, SOCKS5, HTTP ve HTTPS karışık listelerden besleniyor;
+  önceki 19 URL'ye karşılık 206 GitHub URL'si = **yüzlerce link**.
+- **Tor / WARP / WireGuard araştırması:** bulgular
+  [docs/network-client-libraries.md](docs/network-client-libraries.md) dosyasına
+  yazıldı. Özet: Tor için gerçekçi iki yol `cretz/bine` + `tor` binary'si veya
+  `gen2brain/go-arti` (Arti → WASM/wazero, CGo yok); WARP her yerde
+  `wireguard-go`'ya iniyor (`canalpeer.com/core/warp`, `iprodev/LightWarp`
+  çoklu-tünel SOCKS5 havuzu, `ViRb3/wgcf` yapı üreteci); WireGuard için
+  userspace tek yol resmi `golang.zx2c4.com/wireguard` + gVisor netstack,
+  `wgctrl` ise kök yetki/kernel arayüzü gerektirdiği için eleniyor. Hiçbiri bu
+  turda entegre edilmedi: her aday ya yeni bir dış binary (Tor), ya CGo/WASM
+  zinciri (Arti) ya da süreç içinde kullanıcı-uzayı ağ yığını (WARP/WireGuard)
+  getiriyor; lisans/tedarik zinciri/güvenlik incelemesi ve havuzun `ip:port`
+  sözleşmesine yeni yaşam döngüsü kodu gerektiriyor. Sıralama önerisi dokümanda.
+- **Soru 3 — StreamOnly kanalında istemcinin non-stream isteği:** iki durum
+  var. (a) Yol toplanamazsa (ör. StreamOnly kanalında `/v1/embeddings`,
+  `:embedContent`, `:countTokens`) `ChannelSupportsSelection`
+  (`model/channel_capability.go:173-187`) seçimi reddeder; seçici
+  `middleware/distributor.go:227-243` istemciye **503 + `model_not_found`**
+  döner ve bu noktada faturalama başlamamıştır. (b) Yol toplanabiliyorsa
+  (`channelCanAggregateStream`: OpenAI/Anthropic chat, Codex chat+responses,
+  Gemini chat+responses+native generate) non-stream istek **upstream'e stream
+  olarak gönderilir ve tek JSON yanıta katlanır**: `openai/adaptor.go:413-420`,
+  `claude/adaptor.go:28-39`, `codex/adaptor.go:143` ve
+  `gemini/adaptor.go:228-255` `UpstreamStreamForced` işaretler; yanıt
+  `GeminiStreamToNonStreamResponse` / `ClaudeStreamToNonStreamHandler` /
+  `OaiStreamToNonStreamHandler` ile birleştirilir. Akış eksik/kesik bitiyorsa
+  (`scanner.Err()` veya bütünlük ölçütü sağlanamıyorsa) **hard hata (500) ve
+  faturalama yok**; istemci yarım gövde almaz. `relay/{gemini,claude,compatible}_handler.go`
+  SSE algılamasını `UpstreamStreamForced` ile korumaya alır.
+- **Soru 4 — Psiphon/VPNGate 24 farklı IP ve 24 satır:** **hayır, garanti
+  edilmez.** Psiphon'da `psiphonTunnelPoolSize = 24` yalnızca core'a verilen
+  yapılandırma tavanıdır; `PsiphonRuntimeStatus.Exits` yalnızca probe ile
+  **gözlenen** çıkışları içerir, tekrar eden IP tek satıra düşer
+  (`service/psiphon.go:612-620` dedup + `maxExits`), `runtimeStatusLocked`
+  (`:926-958`) listeyi `min(tunnelCount, 24)` ile sınırlar ve yeniden
+  bağlanınca sıfırlanır (`:425`). Yani satırlar ilerleyeli, gözlemsel ve
+  tavanı `min(tunnelCount,24)` olan satırlardır; 24 satır ancak core 24 canlı
+  tünel bildirir ve probe 24 **farklı** IP gözlerse görünür. VPNGate'de
+  `vpngateDefaultWarmPoolSize = 24` sıcak slot hedefidir; UI'da slot başına tek
+  satır (`VPNGateSlotSummary`, `service/vpngate.go:1241-1253`) gösterilir ve bu
+  satırların IP'leri provider/NAT tarafından belirlenir — 24 slot = 24 farklı
+  IP anlamına gelmez. Kanıt ve test kapsamı
+  [docs/proxy-pool-tunnel-limits.md](docs/proxy-pool-tunnel-limits.md);
+  UI sözleşmesi `web/src/features/proxy-pool/__tests__/observed-tunnels.test.tsx`
+  ("observed ... per-exit detail rows instead of a configured target").
+  Canlı 24 farklı IP kanıtı bu ortamda `psiphon-tunnel-core` binary'si ve dış
+  erişim olmadığı için üretilmedi (engelli madde tablosunda).
+
+Doğrulama (2026-12-20/21, bu dilimin sonuçları):
+
+- **Kaynak sayısı:** `DefaultProxySources()` 206 `githubProxySource` girdisi
+  (32 depo) + 16 API girdisi = **222 kaynak**; mükerrer ad yok
+  (`TestDefaultProxySourcesAreAllMaintainedEntries` PASS). `gofmt -l
+  service/proxy_source.go` temiz; `git diff --check` exit 0.
+- **Canlı kaynak doğrulaması (yerel):** 187 yeni GitHub URL'sinin tamamı `GET`
+  200 + geçerli `ip:port` token oranı ≥%60 ile doğrulandı; 270 adayın Atom
+  feed'i ≤72 saat taze bulundu (2026-12-20/21 taraması). `TuanMinPay` depo
+  dalı `master` (raw URL'ler `master` üzerindedir), `stormsia socks4.txt` boş
+  olduğu için elendi. API varyantları (10 yeni URL) bu makinede erişilemeyen
+  dört ailededir: iddia edilmedi, devre kesici ile izleniyor.
+- **Go tam test:** `go test ./... -count=1 -timeout 12m` ikinci koşuda **tüm
+  paketler `ok`, exit 0, hiç FAIL yok**. İlk koşuda yalnız bilinen yürek
+  kaynaklı iki flake çıktı: `TestByogEndToEndLifecycle` (Windows loopback
+  geçici port çakışması) ve `TestManual300DetailedScenarios`; ikisi de izole
+  koşuda ve `go test ./controller/ -count=1` paket koşusunda PASS (34s).
+  `go test ./service/ -count=1` PASS; `go vet ./service/` PASS.
+- **Değişmeyenler:** frontend bu turda dokunulmadı (typecheck/i18n/oxfmt/oxlint
+  ve vitest/build bu turda çalıştırılmadı, dosya değişikliği yok);
+  `relaykit/` değiştirilmedi. Deployment compose, privileged/host-network/root,
+  ek konteyner/port/mount, 429 bypass değişmedi. Sağlanan YAML sırları
+  okunmadı/kullanılmadı/loglanmadı; **rotasyon önerilir**. Bu turda okunamayan
+  beş ekran görüntüsü yerine metin/fixture kanıtı kullanıldı.
