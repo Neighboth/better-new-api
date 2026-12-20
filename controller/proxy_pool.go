@@ -276,8 +276,7 @@ func isPsiphonSupportedChannel(channelType int) bool {
 		channelType == constant.ChannelTypeOHVCloudAnon
 }
 
-// ListProxyPoolChannels exposes multi-key channels together with their key
-// count and current assignment state so the admin UI can bind proxies per key.
+// ListProxyPoolChannels exposes only anonymous channels eligible for the pool.
 func ListProxyPoolChannels(c *gin.Context) {
 	channels, err := model.ListMultiKeyChannels()
 	if err != nil {
@@ -439,6 +438,10 @@ func AssignProxyPoolManual(c *gin.Context) {
 		common.ApiErrorMsg(c, "channel not found")
 		return
 	}
+	if !isPsiphonSupportedChannel(ch.Type) {
+		common.ApiErrorMsg(c, "Proxy pools are only available for anonymous channels")
+		return
+	}
 	if model.IsChannelPsiphonEnabled(id) {
 		common.ApiErrorMsg(c, "channel is assigned to Psiphon; revert assignment first")
 		return
@@ -515,6 +518,10 @@ func AutoAssignProxyPool(c *gin.Context) {
 	ch, err := model.GetChannelById(req.ChannelId, true)
 	if err != nil {
 		common.ApiErrorMsg(c, "channel not found")
+		return
+	}
+	if !isPsiphonSupportedChannel(ch.Type) {
+		common.ApiErrorMsg(c, "Proxy pools are only available for anonymous channels")
 		return
 	}
 	if model.IsChannelPsiphonEnabled(req.ChannelId) {
@@ -614,6 +621,16 @@ func GetProxyChannelDetail(c *gin.Context) {
 			vpngateInfo = &vg
 		}
 	}
+	var publicLists *service.PublicProxyObservationPage
+	if isPsiphonSupportedChannel(ch.Type) {
+		publicPage, _ := strconv.Atoi(c.DefaultQuery("public_page", "1"))
+		publicPageSize, _ := strconv.Atoi(c.DefaultQuery("public_page_size", "20"))
+		publicLists, err = service.ListPublicProxyObservations(publicPage, publicPageSize)
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+	}
 	common.ApiSuccess(c, gin.H{
 		"channel": gin.H{
 			"id":             ch.Id,
@@ -632,6 +649,7 @@ func GetProxyChannelDetail(c *gin.Context) {
 		"global_events":         globalEvents,
 		"psiphon":               psiphonInfo,
 		"vpngate":               vpngateInfo,
+		"public_lists":          publicLists,
 	})
 }
 

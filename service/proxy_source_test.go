@@ -3,11 +3,13 @@ package service
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -126,10 +128,10 @@ func TestNormalizeProxyURLAcceptsOnlyDialableEntries(t *testing.T) {
 
 func TestParseProxySourceDropsHTMLPagesAndDuplicates(t *testing.T) {
 	htmlBody := "<html>\n<head><title>Access denied</title></head>\n<body>blocked</body>\n</html>"
-	assert.Empty(t, parseProxySource(ProxySourceFormatList, []byte(htmlBody)))
+	assert.Empty(t, parseProxySource(ProxySourceFormatList, []byte(htmlBody), ""))
 
 	list := "# comment line\n1.2.3.4:8080\n\n1.2.3.4:8080\nsocks5://5.6.7.8:1080\nnot-a-proxy\n"
-	assert.Equal(t, []string{"http://1.2.3.4:8080", "socks5://5.6.7.8:1080"}, parseProxySource(ProxySourceFormatList, []byte(list)))
+	assert.Equal(t, []string{"http://1.2.3.4:8080", "socks5://5.6.7.8:1080"}, parseProxySource(ProxySourceFormatList, []byte(list), ""))
 }
 
 func TestParseGeonodeProxySourceNormalizesProtocolAndPort(t *testing.T) {
@@ -141,8 +143,8 @@ func TestParseGeonodeProxySourceNormalizesProtocolAndPort(t *testing.T) {
 	]}`)
 	assert.Equal(t,
 		[]string{"socks5://1.2.3.4:8080", "http://5.6.7.8:3128"},
-		parseProxySource(ProxySourceFormatGeonode, body))
-	assert.Empty(t, parseProxySource(ProxySourceFormatGeonode, []byte(`<html>blocked</html>`)))
+		parseProxySource(ProxySourceFormatGeonode, body, ""))
+	assert.Empty(t, parseProxySource(ProxySourceFormatGeonode, []byte(`<html>blocked</html>`), ""))
 }
 
 func TestProxySourceCircuitBreakerCoolsDownAfterRepeatedFailures(t *testing.T) {
@@ -159,7 +161,7 @@ func TestProxySourceCircuitBreakerCoolsDownAfterRepeatedFailures(t *testing.T) {
 }
 
 func TestRefreshProxySourcesDeduplicatesAcrossSourcesAndSkipsStale(t *testing.T) {
-	healthTestDB(t)
+	db := healthTestDB(t)
 	resetProxySourceState(t)
 	swapProxySourceInventory(t, []ProxySource{
 		{Name: "fixture-a", URL: "http://fixture.test/a.txt", Format: ProxySourceFormatList, Feed: "http://fixture.test/a.atom"},
@@ -206,6 +208,8 @@ func TestRefreshProxySourcesDeduplicatesAcrossSourcesAndSkipsStale(t *testing.T)
 	for _, row := range rows {
 		assert.True(t, row.Enabled)
 		assert.Equal(t, "standard", row.ProxyType)
+		assert.Equal(t, row.Name, row.SourceName)
+		assert.Positive(t, row.SourceSeenAt)
 	}
 
 	events, err := model.ListProxyPoolEvents(0, 10)
@@ -220,6 +224,27 @@ func TestRefreshProxySourcesDeduplicatesAcrossSourcesAndSkipsStale(t *testing.T)
 	var total int64
 	require.NoError(t, model.DB.Model(&model.ProxyPoolProxy{}).Count(&total).Error)
 	assert.EqualValues(t, 3, total)
+	require.NoError(t, db.AutoMigrate(&model.ProxyPoolAssignment{}))
+	require.NoError(t, model.ReplaceProxyPoolAssignments(101, map[int]int{0: rows[0].Id}))
+	require.NoError(t, model.DB.Model(&rows[0]).Updates(map[string]any{
+		"enabled": false, "name": "operator label", "source_seen_at": 1,
+		"last_test_status": "ok", "egress_ip": "203.0.113.12", "last_tested_at": 1234, "latency_ms": 17,
+	}).Error)
+	third := RefreshProxySources(t.Context())
+	require.Empty(t, third.Errors)
+	saved, err := model.GetProxyPoolProxy(rows[0].Id)
+	require.NoError(t, err)
+	assert.False(t, saved.Enabled, "refresh must not undo manual disable")
+	assert.Equal(t, "operator label", saved.Name)
+	assert.Greater(t, saved.SourceSeenAt, int64(1), "existing endpoints are re-observed without creating rows")
+	assert.Equal(t, "ok", saved.LastTestStatus)
+	assert.Equal(t, "203.0.113.12", saved.EgressIP)
+	assert.EqualValues(t, 1234, saved.LastTestedAt)
+	assert.EqualValues(t, 17, saved.LatencyMs)
+	assignments, err := model.ListProxyPoolAssignments(101)
+	require.NoError(t, err)
+	require.Len(t, assignments, 1)
+	assert.Equal(t, rows[0].Id, assignments[0].ProxyId)
 }
 
 func TestRefreshProxySourcesBoundsConcurrentFetches(t *testing.T) {
@@ -357,6 +382,75 @@ func TestProxySourceRefreshDisabledSkipsCycle(t *testing.T) {
 	assert.Zero(t, calls.Load(), "the hourly sweep honours the option switch")
 	_, hasRun := LastProxySourceRefresh()
 	assert.False(t, hasRun)
+}
+
+func TestProxySourceScheduleWaitsTwelveHoursBetweenPeriodicRefreshes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		ticks := proxySourceTicks(ctx)
+		time.Sleep(time.Minute)
+		<-ticks // startup refresh
+		time.Sleep(11 * time.Hour)
+		select {
+		case <-ticks:
+			t.Fatal("periodic refresh ran before twelve hours")
+		default:
+		}
+		time.Sleep(time.Hour - time.Minute)
+		<-ticks
+		cancel()
+		synctest.Wait()
+		_, open := <-ticks
+		assert.False(t, open)
+	})
+}
+
+func TestProxySourceBareSOCKSEntriesKeepTheFeedProtocol(t *testing.T) {
+	resetProxySourceState(t)
+	swapProxySourceFetch(t, func(_ context.Context, _ string) (int, []byte, error) {
+		return http.StatusOK, []byte("192.0.2.4:1080\nhttp://192.0.2.5:8080"), nil
+	})
+	for _, protocol := range []string{"socks4", "socks5"} {
+		source := githubProxySource("fixture "+protocol, "https://raw.githubusercontent.com/fixture/list/main/"+protocol+".txt")
+		source.Feed = ""
+		var aborted atomic.Bool
+		outcome := loadProxySource(t.Context(), source, time.Now(), &aborted)
+		require.NoError(t, outcome.err)
+		assert.Equal(t, []string{protocol + "://192.0.2.4:1080", "http://192.0.2.5:8080"}, outcome.entries)
+	}
+}
+
+func TestProxySourceFeedRateLimitAbortsBeforeListFetch(t *testing.T) {
+	resetProxySourceState(t)
+	var calls atomic.Int32
+	swapProxySourceFetch(t, func(_ context.Context, _ string) (int, []byte, error) {
+		calls.Add(1)
+		return http.StatusTooManyRequests, nil, nil
+	})
+	var aborted atomic.Bool
+	outcome := loadProxySource(t.Context(), ProxySource{Name: "feed-limit", Feed: "https://fixture.test/feed", URL: "https://fixture.test/list"}, time.Now(), &aborted)
+	assert.True(t, aborted.Load(), "Atom and raw-list limits must both stop pending work")
+	assert.Error(t, outcome.err)
+	assert.EqualValues(t, 1, calls.Load())
+}
+
+func TestProxySourceFetchHonoursRetryAfterAcrossRefreshCalls(t *testing.T) {
+	prior := providerLimits
+	providerLimits = &webRequestLimits{hosts: make(map[string]*webHostState)}
+	t.Cleanup(func() { providerLimits = prior })
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Retry-After", "90001")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	t.Cleanup(server.Close)
+	for range 2 {
+		status, _, _ := fetchProxySourceURL(t.Context(), server.URL)
+		assert.Equal(t, http.StatusTooManyRequests, status)
+	}
+	assert.EqualValues(t, 1, calls.Load(), "manual refresh must not bypass the source host's cooldown")
 }
 
 func TestDefaultProxySourcesAreAllMaintainedEntries(t *testing.T) {

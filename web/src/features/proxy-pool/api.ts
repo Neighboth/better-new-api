@@ -229,6 +229,25 @@ export interface PsiphonTunnelExit {
   region?: string
 }
 
+export interface PublicProxyObservationPage {
+  items: Array<{
+    id: number
+    source_name: string
+    protocol: string
+    host: string
+    port: string
+    egress_ip: string
+    latency_ms: number
+    last_tested_at: number
+    throughput_mbps: number | null
+    speed_measured_at?: number
+  }>
+  total: number
+  page: number
+  page_size: number
+  check_scope: 'egress_only'
+}
+
 export interface ProxyChannelDetailData {
   channel: {
     id: number
@@ -259,15 +278,17 @@ export interface ProxyChannelDetailData {
     exits?: PsiphonTunnelExit[]
   }
   vpngate?: VPNGatePoolStatus | null
+  public_lists?: PublicProxyObservationPage | null
 }
 
 export async function getChannelDetail(
   channelId: number,
   assignmentsPage = 1,
-  assignmentsPageSize = 20
+  assignmentsPageSize = 20,
+  publicPage = 1
 ): Promise<ApiEnvelope<ProxyChannelDetailData>> {
   const res = await api.get<ApiEnvelope<ProxyChannelDetailData>>(
-    `/api/proxy-pool/channels/${channelId}/detail?assignments_page=${assignmentsPage}&assignments_page_size=${assignmentsPageSize}`
+    `/api/proxy-pool/channels/${channelId}/detail?assignments_page=${assignmentsPage}&assignments_page_size=${assignmentsPageSize}&public_page=${publicPage}&public_page_size=20`
   )
   return res.data
 }

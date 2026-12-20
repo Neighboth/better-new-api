@@ -51,7 +51,7 @@ it('saves the public proxy list refresh switch state in the portal save action',
       </SettingsPageProvider>
     )
     const sourceRefresh = screen.getByRole('switch', {
-      name: 'Refresh Public Proxy Lists Hourly',
+      name: 'Refresh Public Proxy Lists Every 12 Hours',
     })
     expect(sourceRefresh).toBeChecked()
     const button = screen.getByRole('button', { name: 'Save Changes' })
@@ -82,7 +82,9 @@ it('exposes an accessible name for every proxy setting switch', () => {
       screen.getByRole('switch', { name: 'Auto-Disable Failing Proxies' })
     ).not.toBeChecked()
     expect(
-      screen.getByRole('switch', { name: 'Refresh Public Proxy Lists Hourly' })
+      screen.getByRole('switch', {
+        name: 'Refresh Public Proxy Lists Every 12 Hours',
+      })
     ).toBeChecked()
   } finally {
     portal.remove()

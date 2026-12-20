@@ -199,3 +199,26 @@ func TestBatchProviderCooldownStopsBeforeLocalFallback(t *testing.T) {
 	}
 	assert.EqualValues(t, 1, calls.Load())
 }
+
+func TestProxyPoolLegacyNonAnonymousAssignmentFailsClosed(t *testing.T) {
+	db := healthTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.ProxyPoolAssignment{}))
+	common.OptionMapRWMutex.Lock()
+	prior := common.OptionMap
+	common.OptionMap = map[string]string{"ProxyPoolEnabled": "true"}
+	common.OptionMapRWMutex.Unlock()
+	t.Cleanup(func() {
+		common.OptionMapRWMutex.Lock()
+		common.OptionMap = prior
+		common.OptionMapRWMutex.Unlock()
+	})
+	p := model.ProxyPoolProxy{Enabled: true, URL: "http://192.0.2.42:8080", LastTestStatus: "ok", LastTestedAt: time.Now().Unix(), EgressIP: "203.0.113.42"}
+	require.NoError(t, db.Create(&p).Error)
+	require.NoError(t, model.ReplaceProxyPoolAssignments(101, map[int]int{0: p.Id}))
+	route, err := AcquireRelayProxy(101, 0, false, "")
+	if route.Release != nil {
+		route.Release()
+	}
+	require.Error(t, err)
+	assert.Empty(t, route.URL, "a legacy binding must not leak traffic through the pool or direct egress")
+}

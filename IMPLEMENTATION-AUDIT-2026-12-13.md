@@ -1,6 +1,6 @@
 # 13 Aralık 2026 — kullanıcı isteği, yeniden denetim ve devam kaydı
 
-**14 Aralık 2026 sonucu:** 49 maddenin 41'i bu rapor (R49) dahil yerelde doğrulandı. Altı madde engelli, ikisi desteklenmiyor. `VERIFIED_LOCAL` yalnız ilgili dilimde belirtilen ortam ve davranış için geçerlidir. GitHub'a gönderim canlı ortama dağıtım anlamına gelmez.
+**Güncel kapsam notu (Dilim 49):** 20 Aralık'taki genişletilmiş proxy/tünel isteği nedeniyle R29–R32 yeniden `IN_PROGRESS`. Aşağıdaki eski dilimler tarihsel kanıttır; yeni Tor/WARP/WireGuard entegrasyonu, otomatik Psiphon paketleme, kanal-hedefi kabul kapısı ve 24 farklı canlı IP kanıtı tamamlanmış değildir. `VERIFIED_LOCAL` yalnız ilgili dilimde belirtilen ortam ve davranış için geçerlidir. GitHub'a gönderim canlı ortama dağıtım anlamına gelmez.
 
 [Madde bazında sonuçlar](#kabul-listesi-yeniden-gönderilen-isteğin-tekrarları-birleştirildi) · [Eski rapordaki düzeltmeler](#eski-raporla-karşılaştırma) · [Engeller ve gereken kanıt](#devam-kaydı)
 
@@ -56,10 +56,10 @@
 | R26 | VERIFIED_LOCAL | Görüntü/video kanalındaki yeni mesajlardan sonra yönerge altta yeniden gönderilir ve sabitlenir; ardından eski bot yönergesi silinir. Yeniden bağlanma, izin ve 429 davranışı yerel Discord REST taklidiyle doğrulandı. |
 | R27 | VERIFIED_LOCAL | Discord OAuth kapalıysa UI ve backend botu etkinleştirmez. OAuth kapatılınca bot bayrağı aynı işlemde kapanır ve yerel bot durur. |
 | R28 | VERIFIED_LOCAL | Discord /link özel yanıtı, beş dakikalık tek kullanımlık kod ve bağlantı, profil kod girişi ve OAuth doğrulaması. Yanlış hesap, oturum, tekrar ve ikinci sahip reddi yerelde doğrulandı. Canlı Discord denenmedi. |
-| R29 | VERIFIED_LOCAL | Otomatik public proxy listesi alımı eklendi (Dilim 47): 206 GitHub liste URL'si (32 depo) + 16 public proxy API'si = **222 kaynak**, 72 saat Atom tazelik kapısı, saatlik yenileme, çapraz kaynak/DB dedup, eşzamanlılık sınırı 4 ve devre kesici; SOCKS4/SOCKS5/HTTP/HTTPS karışık **yüzlerce** proxy bağlantısı havuza alınıyor (Dilim 48). Tor/WARP/WireGuard Go seçenekleri [docs/network-client-libraries.md](docs/network-client-libraries.md) içinde, 24 bağımsız çıkış IP'si ve gözlenen çıkış davranışı [docs/proxy-pool-tunnel-limits.md](docs/proxy-pool-tunnel-limits.md) içinde belgelendi. Bu makinede erişilemeyen dört API ailesi (16 URL) canlı doğrulanamadı (devre kesiciyle izleniyor); 187 yeni GitHub URL'si 2026-12-20/21'de HTTP 200 + geçerli ip:port içeriğiyle doğrulandı, Atom tazelikleri ≤72 saat. |
-| R30 | VERIFIED_LOCAL | Saatlik yenileme tick'i, dedup, ≤4 eşzamanlı sağlık kontrolü, gecikme/hız/kapasite sıralaması ve 500 satırlık batch atama testlerle çalıştırılıyor (Dilim 47; `service/proxy_source_test.go`). Manuel tetikleme endpoint'i ve UI anahtarı (`ProxySourceRefreshEnabled`) var. Bu makinede erişilemeyen GitHub dışı API'ler devre kesiciyle 6 sa soğutma alıyor; çoklu süreç atomik dedup'u iddia edilmiyor. |
-| R31 | VERIFIED_LOCAL | Proxy atama, ortak HTTP relay sağlık kontrolü, 429 beklemesi ve kullanıcıya açık sebep Dilim 22–23'te yerel doğrulandı. Sıfır hata veya dağıtık cooldown garantisi yok. |
-| R32 | VERIFIED_LOCAL | Psiphon detay tablosunda bağlı havuzun gözlenen sayısı ve en çok bir ölçülmüş IP; VPNGate rozetinde aktif/hedef, bilinmeyen hedef —. 24 tünelin 24 ayrı IP olduğu iddia edilmez; sınırlar [docs/proxy-pool-tunnel-limits.md](docs/proxy-pool-tunnel-limits.md) içinde. Canlı ağ ve tünel başına ayrı IP kanıtı bu makinede yok. |
+| R29 | IN_PROGRESS | **222 kaynak** (206 GitHub URL'si / 32 depo + 16 API) korunuyor. Dilim 49: 12 saatlik yenileme, bare SOCKS protokolü ve kalıcı kaynak kökeni; public listeler popup'ta ayrı sayfalı bölümde. Tor/WARP/WireGuard entegrasyonu yok; mevcut Dockerfile'ın opsiyonel Psiphon paketlemesinin başarılı image kanıtı ve güvenilir otomatik bağımlılık yönetimi eksik. Araştırma entegrasyon değildir. Dört API ailesi bu makinede canlı doğrulanamadı. |
+| R30 | IN_PROGRESS | Kaynak başına 500 / tur başına 4000 benzersiz aday, ≤4 eşzamanlı **kaynak indirme**, Atom/raw 429'da yeni işi durdurma ve manuel çağrılar arasında Retry-After. Sağlık kontrolleri ayrıca tek slot, en çok 64 aday/dakika ve 55 s bütçe kullanır; ≤4 sağlık kontrolü ifadesi yanlıştı. Public gözlemler 256 satırlık keyset batch ile sayfalanır; tüm yeniden atamanın ve çoklu süreç dedup'unun ölçek kanıtı yok. |
+| R31 | IN_PROGRESS | Yönetilen havuz atamaları yalnız Anon kanallarda; legacy non-Anon key binding'i fail-closed. Normal elle ayarlanan kanal proxy'si korunur. Güncel ipify çıkış kontrolü gerçek kanal yanıtı değildir: kanal/model-hedefi ön doğrulama ve tüm transportlarda kabul kapısı hâlâ eksik. 429 beklemesi korunur; sıfır hata/dağıtık cooldown garantisi yok. |
+| R32 | IN_PROGRESS | Public bölüm gerçek egress/protokol/host/port/gecikme ve yalnız mevcutsa pasif uygulama hızını gösterir; kapsam açıkça `egress_only`. Psiphon gözlenen farklı IP'leri, VPNGate slotları gösterir; hedef 24 gerçek farklı IP'yi kanıtlamaz. Tor/WARP/WireGuard için canlı bölüm/ölçüm henüz uygulanmadı; eksik satır veya hız üretilmez. |
 | R33 | VERIFIED_LOCAL | Altı relay fallback alanında aramalı site modeli seçimi; görünen ad/ID, sıralama ve katalogdan kaldırılmış ID'ler korunuyor. |
 | R34 | VERIFIED_LOCAL | Custom nav sidebar ve ayar önizlemesi aynı lazy icon wrapper'ını kullanır; paket yüklenene/isim geçersiz olana kadar Link2 fallback'i ilk boyamada görünür. |
 | R35 | VERIFIED_LOCAL | Destek/admin ve reklam seçicileri, dokunarak closed PUT ve ayrı SQLite okuması, portal/z-index/odak ve kart tıklaması Dilim 27. Fiziksel telefon denenmedi. |
@@ -876,7 +876,7 @@
 
 ## Devam kaydı
 
-**43 VERIFIED_LOCAL, 5 BLOCKED, 1 NOT_SUPPORTED.** Yeni kanıt geldiğinde ilgili satırı ve doğrulama kaydını birlikte güncelle. Aşağıdaki beş engel sürüyor:
+**39 VERIFIED_LOCAL, 4 IN_PROGRESS, 5 BLOCKED, 1 NOT_SUPPORTED.** R29–R32 genişletilmiş istek için yeniden açık; güncel kısmi teslim ve kalan işler Dilim 49'da. Yeni kanıt geldiğinde ilgili satırı ve doğrulama kaydını birlikte güncelle. Aşağıdaki beş production engeli sürüyor:
 
 | ID | Devam için gereken bilgi veya çalışma |
 | --- | --- |
@@ -886,7 +886,7 @@
 | R45 | Hedef ortamda host, ana site ve eşzamanlı kullanıcı ayrımı, toplam kaynak ve ağ çıkışı sınırlarının ölçümü. MicroVM yalnız tasarım aşamasında. [İzolasyon notu](docs/playground-isolation.md) |
 | R48 | Donma sırasında yeniden başlatmadan önce iki zamanlı çağrı yığını, DB havuzu ve beklemeleri, cgroup/OOM ve kaynak ölçümleri ile istek zamanlarının karşılaştırılması. [Olay kılavuzu](docs/hang-investigation.md) |
 
-R02 için keyfi Gmail kutusunu sessizce ve kesin doğrulayan destekli API bulunmuyor. R29/R30 bu devam kaydında otomatik public liste alımı ve testlerle kapatıldı; 24 bağımsız çıkış IP'si ve canlı olmayan API'ler `docs/proxy-pool-tunnel-limits.md` ile belgelenen sınırlamalar olarak kalıyor. R44'te yerel hata sınıflandırması doğrulandı; bildirilen canlı 400'ü eşlemek için sürüm, zaman ve hata kodu eksik.
+R02 için keyfi Gmail kutusunu sessizce ve kesin doğrulayan destekli API bulunmuyor. R29/R30'un önceki liste-alımı kapsamı doğrulanmış olsa da yeni kanal-hedefi doğrulama/tünel/24-IP kabulü tamamlanmadı; R29–R32 bu nedenle açık. R44'te yerel hata sınıflandırması doğrulandı; bildirilen canlı 400'ü eşlemek için sürüm, zaman ve hata kodu eksik.
 
 ## 2026-12-18 devam kaydı — R01, R05, binding deletion
 
@@ -1283,3 +1283,148 @@ Doğrulama (2026-12-20/21, bu dilimin sonuçları):
   ek konteyner/port/mount, 429 bypass değişmedi. Sağlanan YAML sırları
   okunmadı/kullanılmadı/loglanmadı; **rotasyon önerilir**. Bu turda okunamayan
   beş ekran görüntüsü yerine metin/fixture kanıtı kullanıldı.
+
+## 2026-12-20 devam kaydı — 12 saatlik public listeler, ölçüm tablosu ve Anon sınırı (Dilim 49)
+
+Başlangıç `617eef0d7557744265ca1b8679d310d3e728c942`. Bu dilim genişletilmiş isteğin
+**kısmi teslimidir**; R29–R32 yeniden açık tutuldu. Compose, host/root/privileged,
+host-network, ek konteyner/published port değiştirilmedi. Sağlanan YAML sırları
+kullanılmadı veya rapora aktarılmadı. 429 sonrası proxy/kimlik değiştirerek aşma yok.
+
+### Yapılanlar ve kanıtlanan davranış
+
+- `service/proxy_source.go`: saatlik kaynak indirme **12 saate** geçirildi;
+  başlangıç kontrolü bir dakika sonra. `ProxySourceRefreshEnabled` kapalıysa
+  otomatik tur yok. Tick süreç ömrüne bağlıdır, kalıcı UTC cron değildir;
+  restart, stale dosya, cooldown, hata veya 429 nedeniyle her kaynağın tam
+  12 saatte başarıyla indirileceği garantisi yoktur.
+- Bare SOCKS4/SOCKS5 listeleri URL'deki protokol tokenından türünü korur;
+  açık endpoint şeması ezilmez. HTTPS adlı bare listeler HTTP CONNECT
+  adresleri olabileceğinden TLS-to-proxy varsayılmaz.
+- `ProxyPoolProxy.SourceName/SourceSeenAt` kökeni kalıcıdır. Mevcut endpoint
+  yeniden görüldüğünde yalnız köken güncellenir; elle disable, ad, sağlık,
+  ölçüm ve atamalar korunur. Eski kayıtlar ancak yeniden keşfedilince bu
+  metadata'yı alır; geçmiş köken uyduran migration yoktur.
+- Atom feed'inin 429'u da bekleyen turu durdurur. Kaynak HTTP istekleri ortak
+  `DoProviderRequest` yoluyla host Retry-After kaydına uyar; manuel refresh
+  bunu aşamaz. Redirect/otomatik tekrar eklenmedi. Devam eden en çok dört
+  istek o anda zaten gönderilmiş olabilir; durdurma geçmiş çağrıyı geri almaz.
+- `service/proxy_public_lists.go` + `model.PublicProxyHealthBatch`: kaynak
+  kökenli güncel başarılı çıkış gözlemleri 256 satırlık keyset batch ile
+  sayılır/sayfalanır. Disabled/auto-disabled, stale/future, geçersiz egress IP,
+  bozuk proxy şema/port ve cooldown'daki kayıtlar gösterilmez. Detail API
+  `public_page/public_page_size` alır; endpoint credentials'ı değil yalnız
+  protokol/host/port, çıkış IP, gecikme ve kontrol zamanını döndürür.
+- Anon detay popup'ında ayrı **Proxy Listeleri** bölümü ve bağımsız sayfalama
+  vardır. API `check_scope: egress_only`, UI kanal doğrulamasının beklediğini
+  açıkça söyler. Bu tablo kanalda başarıyla yanıt alınmış aktif çıkış listesi
+  diye sunulmaz. Kanal değişiminde önceki kanalın placeholder'ı kullanılmaz.
+- Hız yalnız tamamlanmış başarılı en az 64 KiB uygulama yanıtının gerçek
+  byte/süre gözleminden gelir; kbps/Mbps/Gbps gösterilir, yoksa `null` / **—**.
+  Tüketici gecikmesini içerir; hat kapasitesi veya sentetik speed-test değildir.
+  Örnek process içi bellektedir, bir kontrol aralığında yaşlanır ve son sağlık
+  kontrolünden eskiyse gösterilmez; restart sonrası kaybolur.
+- Manuel/otomatik pool ataması ve rebalance listesi yalnız üç Anon kanal
+  tipine (OpenCode/KiloCodeAnon/OHVCloudAnon) açıktır. Legacy non-Anon key
+  binding'i relay'de fail-closed reddedilir; normal açıkça ayarlanmış kanal
+  proxy'si yasaklanmaz. Yeni UI metinleri sekiz dile çevrildi.
+
+### Dört sınırın anlamı
+
+1. **4000 toplam:** tüm DB'nin veya çalışan proxy'lerin sınırı değil,
+   **tek yenileme turunun benzersiz aday üst sınırı**; kaynak başına en çok
+   500 geçerli adres işlenir. Daha fazla kaynak indirilse de tüm adreslerin
+   aynı turda envantere alınacağı söylenemez.
+2. **≤4 eşzamanlılık:** kaynak indirme görevlerinin tavanı; dört aktif VPN
+   veya dört sağlık testi anlamına gelmez. Sağlık kontrolleri tek slot,
+   en çok 64 due kayıt/dakika ve tur başına 55 saniye bütçeyle ayrıdır.
+3. **429'da turu bitirme:** rate-limit görüldüğünde bekleyen yeni kaynak işi
+   başlatılmaz; aynı host Retry-After dolmadan manuel/scheduled çağrı da
+   gönderilmez. Çıkış değiştirip tekrar deneme yapılmaz. Cooldown process içi;
+   dağıtık/restart-persistent kayıt iddia edilmez.
+4. **72 saat Atom kapısı:** her GitHub **dosyasının** son commit zamanı
+   kontrol edilir; depo genelinin aktif görünmesi yeterli değildir. Dosya
+   eskiyse raw listesi çekilmez. Bu, proxy'nin 72 saat çalıştığı veya 72
+   saatte bir yenilendiği anlamına gelmez. API kaynaklarında Atom yoktur.
+
+### Açık kalan kabul ölçütleri
+
+- **Psiphon otomatik kurulum / image ayrımı:** gateway executable'ına gömülü
+  değildir ve runtime kendiliğinden `uploads` altına indirmez.
+  `findPsiphonBinary`, `PSIPHON_BINARY_PATH`, PATH, `data/bin` ve standart
+  binary konumlarında dış executable arar. Ancak **mevcut Dockerfile zaten**
+  image build sırasında Psiphon kaynağını klonlayıp birkaç build-tag birleşimiyle
+  derlemeyi ve aynı image'a `/usr/local/bin/psiphon-tunnel-core` olarak koymayı
+  dener; başarılıysa kullanıcı ayrıca elle dosya indirmez veya ikinci container
+  kurmaz. Bu işlem opsiyoneldir: hata boş dosyayla tolere edilir, final aşaması
+  boş dosyayı siler; image Psiphon olmadan da oluşabilir. Kaynak commit'i
+  pinlenmemiştir. Bu dilimde Dockerfile değiştirilmedi, image build/canlı Psiphon
+  başarısı doğrulanmadı; her platformda kurulum gerektirmeyen güvenilir paketleme
+  tamamlandı sayılamaz. Önceki koşulsuz "paketleme yok" ifadesi bu ayrımla düzeltildi.
+- **Tor/WARP/WireGuard:** araştırma var; gerçek dialer/lifecycle/otomatik
+  bağımlılık yönetimi ve ayrı canlı tablolar bu dilimde uygulanmadı.
+  WireGuard için yetkili peer/config/anahtar ve farklı çıkış altyapısı gerekir;
+  WARP kayıt/yetkili kullanım ve dağıtım koşulları çözülmelidir. Sırlar rapora
+  yazılmamalıdır; bilinen TLS/imza doğrulaması kapatılmamalıdır.
+- **Kanal-hedefi kabul kapısı:** ipify kontrolü gerçek kanal/model başarısı
+  değildir. Generic sağlık sonucu mevcut atama/relay yolunda hâlâ yeterlidir;
+  tüm public/tünel transportlarında kanal isteği öncesi doğrulama uygulanmış
+  değildir. UI uyarısı bu kabul ölçütünün yerine geçmez.
+- **Her sağlayıcıda 24 farklı IP:** canlı kanıt yok. Slot/devre/bağlantı sayısı
+  farklı public IP sayısı değildir. Az gözlem varsa satır/hız uydurulmaz;
+  başarılı bir kontrol gelecek isteklerin hatasız olacağını garanti etmez.
+- Dört public API ailesinin canlı erişimi, Linux/production tünel, çoklu
+  instance, bu değişikliğin MySQL/PostgreSQL runtime ve gerçek kanal
+  çağrıları bu yerel dilimle doğrulanmış sayılmaz.
+
+### Regresyon ve doğrulama kaydı
+
+- Önce 12h tick ve bare SOCKS testleri FAIL; düzeltme sonrası PASS.
+- Public detail API testi önce eksik `public_lists` nedeniyle FAIL; sonra
+  pagination/egress-only/null speed sözleşmesi PASS.
+- Anon-only manuel/auto ve legacy relay testleri önce FAIL; sonra PASS.
+  Relay sağlık fixture'ı OpenAI multi-key yerine yeni kontrata uygun Anon
+  kanalına geçirildi; eksik Psiphon tablosu ve tek SQLite bağlantısı eklendi.
+- Atom429 abort ve manuel ikinci fetch Retry-After testleri önce FAIL;
+  ortak cooldown ve abort düzeltmesinden sonra PASS.
+- Public observation sınır testi önce legacy FTP/99999 portunu gösterdiği
+  için FAIL; strict proxy parser sonrası PASS. Gerçek leased-body byte/süre,
+  hız expiry ve son sağlık kontrolünden eski hızın gizlenmesi sanal saatle
+  doğrulandı. Köken yenilenirken manuel ayar/sağlık/atama korunması PASS.
+- `go test ./controller ./service ./model ./relay/channel -run 'Test.*Proxy|TestAnonymous|TestRelay429|TestVPNGate|TestRefreshProxySources' -count=2 -timeout 120s`: dört paket PASS.
+- `bun run typecheck`: PASS; altı değişen TS/TSX'te oxlint sıfır hata;
+  14 değişen TS/TSX/JSON'da oxfmt check PASS. `bun run i18n:sync`: sekiz
+  locale missing/extras/untranslated=0. `git diff --check`: PASS.
+- Tam test/derleme ve gönderim kanıtı aşağıya, yalnız gerçek sonuç görüldükten
+  sonra eklenir; yukarıdaki odaklı testler canlı 24-IP kanıtı değildir.
+- İlk tam `go test ./... -count=1 -timeout 12m` koşusu **FAIL**: SMTP'nin
+  5 ms timeout fixture'ı `implicit_tls_false` kolunda sona ermedi; ayrıca
+  `TestReleaseSoftDeletedUsernameAlsoUsesOpaqueSuffix`, geçerli rastgele suffix
+  `1` ile başladığı için `_del_1` substring yasağına takıldı. Üretim arşivleme
+  kodu değiştirilmedi: test, 12 alnum tam desenini koruyarak yalnız eski tam
+  deterministik ID adını reddeder hâle getirildi (iki arşivleme testi PASS).
+  SMTP testi izole tekrarında iki kol da PASS (0.02 s); 5 ms dial bütçesi
+  bağlantı kurulmadan dolarsa Accept fixture'ı bekleyebilir, fakat bu koşuda
+  stack/iz kanıtı olmadığı için kesin kök neden veya kalıcı onarım iddia edilmez.
+- Güncel etkilenen frontend koşusu: `bun run test src/features/proxy-pool
+  src/features/system-settings/operations/__tests__/proxy-settings.test.tsx
+  --maxWorkers=1 --testTimeout=20000`: **4 dosya / 11 test PASS**.
+- Arşivleme testindeki yanlış substring koşulu düzeltildikten sonra tam
+  `go test ./... -count=1 -timeout 12m` tekrarı **tüm paketlerde PASS**;
+  common 6.186 s, model 26.481 s, controller 66.942 s. İlk başarısız koşu
+  yukarıda korunur; başarılı tekrar SMTP fixture'ının kalıcı onarıldığını kanıtlamaz.
+- `go vet ./controller ./service ./model ./relay/channel`: PASS;
+  `relaykit/` içinde `GOWORK=off go build ./...`: PASS. Değişen 12 Go
+  dosyasında `gofmt -l` boş. Python yerel denetimi 49 benzersiz maddeyi,
+  39/4/5/1 durum dağılımını ve 12 yeni anahtarın sekiz locale'de çevirisini
+  doğruladı; sync raporunda missing/extras/untranslated sıfır.
+- Son tekrar `bun run typecheck`, altı değişen TS/TSX dosyasında oxlint ve
+  14 TS/TSX/JSON dosyasında oxfmt check: PASS. `bun run i18n:sync` sonrası
+  sekiz locale'de missing/extras/untranslated=0 yeniden okundu.
+- `bun run build`: PASS (34.9 s; bütün lazy chunk'lar dahil 64493.8 kB,
+  gzip 18638.0 kB). Dist yazımı bittikten sonra `go build ./...`: PASS.
+  Bunlar Docker image derlemesi veya canlı tünel başarısı kanıtı değildir.
+- Ek sayfalama regresyonu, 256 satırlık SQL batch sınırını ve servisçe elenen
+  bir satırı geçerek 257. uygun gözlemin doğru sayfada kalmasını doğrular.
+  `go test ./service -run '^TestPublicProxyObservations' -count=2 -timeout 60s`:
+  PASS. Bu ek testten sonra üretim kodu değişmedi.

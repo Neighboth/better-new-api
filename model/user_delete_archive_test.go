@@ -31,8 +31,10 @@ func TestDeleteUserArchivesUsernameWithOpaqueSuffix(t *testing.T) {
 	require.NotEqual(t, "predictable-user", archived.Username)
 	assert.Regexp(t, regexp.MustCompile(`^predictable-user_del_[A-Za-z0-9]{12}$`), archived.Username)
 	assert.NotContains(t, archived.Username, "_del_"+strconv.Itoa(user.Id)+"_")
-	assert.NotContains(t, archived.Username, "_del_"+strconv.Itoa(user.Id))
-	assert.NotContains(t, archived.Username, "_del_"+strconv.FormatInt(time.Now().Unix(), 10))
+	// A random token may start with the ID's digits; reject the old full
+	// deterministic name, not a valid prefix of an opaque token.
+	assert.NotEqual(t, user.Username+"_del_"+strconv.Itoa(user.Id), archived.Username)
+	assert.NotEqual(t, user.Username+"_del_"+strconv.FormatInt(time.Now().Unix(), 10), archived.Username)
 }
 
 func TestReleaseSoftDeletedUsernameAlsoUsesOpaqueSuffix(t *testing.T) {
@@ -55,5 +57,5 @@ func TestReleaseSoftDeletedUsernameAlsoUsesOpaqueSuffix(t *testing.T) {
 	var archived User
 	require.NoError(t, DB.Unscoped().First(&archived, user.Id).Error)
 	assert.Regexp(t, regexp.MustCompile(`^legacy-deleted-user_del_[A-Za-z0-9]{12}$`), archived.Username)
-	assert.NotContains(t, archived.Username, "_del_"+strconv.Itoa(user.Id))
+	assert.NotEqual(t, user.Username+"_del_"+strconv.Itoa(user.Id), archived.Username)
 }

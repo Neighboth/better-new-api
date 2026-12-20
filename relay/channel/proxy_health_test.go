@@ -26,6 +26,7 @@ func TestProxyHealthStopsUnreadyAndBusyRoutesUntilBodyCloses(t *testing.T) {
 	require.NoError(t, err)
 	sqlDB, err := db.DB()
 	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
 	before := model.DB
 	model.DB = db
 	common.OptionMapRWMutex.Lock()
@@ -39,7 +40,7 @@ func TestProxyHealthStopsUnreadyAndBusyRoutesUntilBodyCloses(t *testing.T) {
 		model.DB = before
 		_ = sqlDB.Close()
 	})
-	require.NoError(t, db.AutoMigrate(&model.ProxyPoolProxy{}, &model.ProxyPoolAssignment{}))
+	require.NoError(t, db.AutoMigrate(&model.ProxyPoolProxy{}, &model.ProxyPoolAssignment{}, &model.ProxyPoolChannelPsiphon{}))
 	var direct, proxied atomic.Int32
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { direct.Add(1) }))
 	defer up.Close()
@@ -51,7 +52,7 @@ func TestProxyHealthStopsUnreadyAndBusyRoutesUntilBodyCloses(t *testing.T) {
 	send := func(want int) *http.Response {
 		ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
 		ctx.Request = httptest.NewRequest(http.MethodPost, "/relay", strings.NewReader("{}"))
-		info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{ChannelId: 555, ChannelType: constant.ChannelTypeOpenAI, ChannelIsMultiKey: true, ChannelMultiKeyIndex: 0}}
+		info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{ChannelId: 555, ChannelType: constant.ChannelTypeKiloCodeAnon}}
 		req, err := http.NewRequest(http.MethodPost, up.URL, strings.NewReader("{}"))
 		require.NoError(t, err)
 		resp, err := doRequest(ctx, req, info)

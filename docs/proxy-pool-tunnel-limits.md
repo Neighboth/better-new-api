@@ -67,3 +67,50 @@ budget), and compare `exits[].egress_ip` against the tunnel count reported by
 the core's notices. Distinct rows at or below `min(tunnelCount, 24)` confirm
 the contract; identical rows confirm the NAT/provider constraint described
 above.
+
+## Public-list observations and the channel admission gap
+
+Public sources are scheduled every 12 hours (first check one minute after
+startup). This is a process-local timer, not a persistent wall-clock job.
+Disabled refresh, stale files, source failures and rate limits may skip work.
+At most 500 parsed endpoints per source and 4000 unique candidates per sweep
+are admitted to inventory; 4000 is not a database-size limit. Up to four source
+downloads run concurrently. Health probes are separately serialized and budgeted.
+
+The anonymous-channel detail API exposes a separately paginated `public_lists`
+section with `check_scope: "egress_only"`. It lists recent successful generic
+egress observations, not confirmed working responses from that channel. A
+completed application response of at least 64 KiB may supply passive throughput;
+it includes consumer delays, expires, and is not line capacity. Missing samples
+are represented as `null` (displayed as an em dash), never as an estimated speed.
+
+Managed pool assignments are restricted to anonymous channels. Ordinary explicitly
+configured channel proxies remain supported. **The requested per-channel/model
+pre-admission probe is not implemented yet**: the existing assignment path still
+accepts generic egress health. The UI warning is not a replacement for that gate.
+
+## Dependency packaging is still incomplete
+
+Psiphon runs an external `psiphon-tunnel-core` executable found by
+`findPsiphonBinary` (environment path, PATH, `data/bin`, or standard binary paths).
+It is not embedded in the gateway executable, and the runtime does not download
+it into `uploads`.
+
+The existing `Dockerfile` already attempts to compile Psiphon during the image
+build and copy it into the same image at `/usr/local/bin/psiphon-tunnel-core`.
+If that optional step succeeds, no manual binary download or extra container is
+needed. Build failure is tolerated with an empty placeholder, removed from the
+final image, so an otherwise successful image build does not prove Psiphon is
+included. The source checkout is unpinned. This delivery does not change the
+Dockerfile or verify an actual image build; reliable automatic packaging across
+supported platforms remains open.
+
+VPNGate uses the existing embedded pure-Go client; that does not establish live
+diversity or channel compatibility.
+
+Tor, WARP and WireGuard have research notes in `network-client-libraries.md`, not
+working lifecycle/dialer integrations or live popup sections. WireGuard also needs
+authorized peer configuration and egress infrastructure; WARP registration and
+authorized server/redistribution use must be resolved. No arbitrary keys, invented
+peers, unmeasured exit rows, or disabled TLS/signature checks should stand in for
+those requirements.

@@ -10,7 +10,10 @@ limitation, not a silently skipped feature.
 
 - **Psiphon** runs as an external `psiphon-tunnel-core` binary started with
   `os/exec` (`service/psiphon.go`). It is not a Go library integration; the
-  gateway only parses notices and probes the local SOCKS port.
+  gateway only parses notices and probes the local SOCKS port. The existing
+  `Dockerfile` optionally builds and ships this binary in the same image; that
+  step can fail without failing the image build. The runtime itself neither
+  embeds nor downloads it. Actual image inclusion was not verified here.
 - **VPNGate** runs fully in-process: the OpenVPN-style client under
   `third_party/minivpn` plus `service/vpngate_embedded.go` register a dialer
   for `vpngate://` URIs, so no extra binary and no extra host port are used

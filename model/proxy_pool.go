@@ -19,6 +19,8 @@ type ProxyPoolProxy struct {
 	Name           string `json:"name" gorm:"type:varchar(191);not null;default:''"`
 	URL            string `json:"url" gorm:"type:text;not null"`
 	ProxyType      string `json:"proxy_type" gorm:"type:varchar(32);default:'standard'"`
+	SourceName     string `json:"source_name,omitempty" gorm:"type:varchar(191);not null;default:''"`
+	SourceSeenAt   int64  `json:"source_seen_at,omitempty" gorm:"not null;default:0"`
 	Enabled        bool   `json:"enabled" gorm:"not null"`
 	AutoDisabled   bool   `json:"auto_disabled" gorm:"not null;default:false"`
 	LastTestStatus string `json:"last_test_status" gorm:"type:varchar(32);default:''"`
@@ -244,6 +246,17 @@ func BatchCreateProxyPoolProxies(proxies []ProxyPoolProxy) (int, error) {
 		seen[raw] = true
 	}
 	now := common.GetTimestamp()
+	// Re-observation updates provenance only. Never re-enable a manually
+	// disabled endpoint or overwrite its health/name/assignments on refresh.
+	for _, p := range proxies {
+		if seen[p.URL] && p.SourceName != "" {
+			if err := DB.Model(&ProxyPoolProxy{}).Where("url = ?", p.URL).Updates(map[string]any{
+				"source_name": p.SourceName, "source_seen_at": now,
+			}).Error; err != nil {
+				return 0, err
+			}
+		}
+	}
 	fresh := make([]ProxyPoolProxy, 0, len(proxies))
 	for _, p := range proxies {
 		if seen[p.URL] {
@@ -251,6 +264,9 @@ func BatchCreateProxyPoolProxies(proxies []ProxyPoolProxy) (int, error) {
 		}
 		seen[p.URL] = true
 		p.CreatedAt, p.UpdatedAt = now, now
+		if p.SourceName != "" {
+			p.SourceSeenAt = now
+		}
 		fresh = append(fresh, p)
 	}
 	if len(fresh) == 0 {
@@ -260,6 +276,18 @@ func BatchCreateProxyPoolProxies(proxies []ProxyPoolProxy) (int, error) {
 		return 0, err
 	}
 	return len(fresh), nil
+}
+
+// PublicProxyHealthBatch bounds memory while the service filters live cooldowns
+// and paginates observations. Keyset iteration avoids loading the whole pool.
+func PublicProxyHealthBatch(afterID int, notBefore int64) ([]ProxyPoolProxy, error) {
+	rows := []ProxyPoolProxy{}
+	if DB == nil {
+		return rows, nil
+	}
+	err := DB.Where("id > ? AND source_name <> ? AND enabled = ? AND auto_disabled = ? AND last_test_status = ? AND last_tested_at >= ?",
+		afterID, "", true, false, "ok", notBefore).Order("id ASC").Limit(256).Find(&rows).Error
+	return rows, err
 }
 
 // ListProxyPoolProxiesByIDs returns the proxies with the given ids, ordered
@@ -621,7 +649,7 @@ type MultiKeyChannelSummary struct {
 	MultiKeySize int    `json:"multi_key_size"`
 }
 
-// ListMultiKeyChannels returns every multi-key channel ordered by id.
+// ListMultiKeyChannels retains its API name but lists only anonymous channels.
 func ListMultiKeyChannels() ([]MultiKeyChannelSummary, error) {
 	var channels []Channel
 	if err := DB.Order("id ASC").Find(&channels).Error; err != nil {
@@ -629,7 +657,7 @@ func ListMultiKeyChannels() ([]MultiKeyChannelSummary, error) {
 	}
 	summaries := make([]MultiKeyChannelSummary, 0, len(channels))
 	for _, ch := range channels {
-		isPoolEligible := ch.ChannelInfo.IsMultiKey || ch.Type == constant.ChannelTypeOpenCode || ch.Type == constant.ChannelTypeKiloCodeAnon || ch.Type == constant.ChannelTypeOHVCloudAnon
+		isPoolEligible := ch.Type == constant.ChannelTypeOpenCode || ch.Type == constant.ChannelTypeKiloCodeAnon || ch.Type == constant.ChannelTypeOHVCloudAnon
 		if !isPoolEligible {
 			continue
 		}

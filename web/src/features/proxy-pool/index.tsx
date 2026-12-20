@@ -122,6 +122,7 @@ import {
   type ProxyPoolChannel,
   type ProxyPoolProxy,
 } from './api'
+import { PublicProxyLists } from './components/public-proxy-lists'
 
 function getProxyProtocol(proxy: {
   url?: string
@@ -444,6 +445,7 @@ export function ProxyPool() {
 
   const [detailChannelId, setDetailChannelId] = useState<number | null>(null)
   const [assignmentsPage, setAssignmentsPage] = useState(1)
+  const [publicPage, setPublicPage] = useState(1)
 
   const channelsQuery = useQuery({
     queryKey: ['proxy-pool-channels'],
@@ -457,10 +459,20 @@ export function ProxyPool() {
   })
 
   const channelDetailQuery = useQuery({
-    queryKey: ['proxy-pool-channel-detail', detailChannelId, assignmentsPage],
+    queryKey: [
+      'proxy-pool-channel-detail',
+      detailChannelId,
+      assignmentsPage,
+      publicPage,
+    ],
     queryFn: async () => {
       if (detailChannelId === null) return null
-      const res = await getChannelDetail(detailChannelId, assignmentsPage, 20)
+      const res = await getChannelDetail(
+        detailChannelId,
+        assignmentsPage,
+        20,
+        publicPage
+      )
       if (!res.success) {
         throw new Error(res.message || 'failed to load channel detail')
       }
@@ -476,7 +488,8 @@ export function ProxyPool() {
       const warmingSlots = data.vpngate?.warming_slots ?? 0
       return activeSlots === 0 || warmingSlots > 0 ? 5_000 : false
     },
-    placeholderData: (previous) => previous,
+    placeholderData: (previous) =>
+      previous?.channel.id === detailChannelId ? previous : undefined,
   })
   const channelDetailData = channelDetailQuery.data
   const assignmentsPageCount = channelDetailData
@@ -1253,10 +1266,10 @@ export function ProxyPool() {
             <Card>
               <CardHeader className='flex flex-row flex-wrap items-center justify-between gap-3'>
                 <div>
-                  <CardTitle>{t('Multi-key channel assignments')}</CardTitle>
+                  <CardTitle>{t('Anonymous channel assignments')}</CardTitle>
                   <CardDescription className='mt-1.5'>
                     {t(
-                      'Keys are handed out round-robin across enabled proxies. If a channel has more keys than you have proxies, each proxy serves multiple keys.'
+                      'Managed proxy pools are available only for anonymous channels. Assignments require a recent successful egress check; this does not confirm a successful response from the channel.'
                     )}
                   </CardDescription>
                 </div>
@@ -1296,7 +1309,7 @@ export function ProxyPool() {
                     return (
                       <p className='text-muted-foreground text-sm'>
                         {t(
-                          'No multi-key channels found. Create one from the Channels page first.'
+                          'No anonymous channels found. Create one from the Channels page first.'
                         )}
                       </p>
                     )
@@ -2498,6 +2511,7 @@ export function ProxyPool() {
           if (!open) {
             setDetailChannelId(null)
             setAssignmentsPage(1)
+            setPublicPage(1)
           }
         }}
       >
@@ -2530,6 +2544,13 @@ export function ProxyPool() {
             )}
             {channelDetailData && (
               <>
+                {channelDetailData.public_lists && (
+                  <PublicProxyLists
+                    data={channelDetailData.public_lists}
+                    busy={channelDetailQuery.isFetching}
+                    onPageChange={setPublicPage}
+                  />
+                )}
                 <section className='space-y-2'>
                   <h3 className='text-muted-foreground text-xs font-semibold tracking-wide uppercase'>
                     {t('Assigned proxies')}

@@ -195,6 +195,7 @@ func ReadyProxyAssignments(proxies []model.ProxyPoolProxy) []model.ProxyPoolProx
 
 var ErrProxyUnavailable = errors.New("assigned proxy needs a successful health check")
 var ErrProxyBusy = errors.New("proxy capacity is busy")
+var ErrProxyAnonymousOnly = errors.New("Proxy pools are only available for anonymous channels")
 
 type RelayProxy struct {
 	URL     string
@@ -224,6 +225,9 @@ func AcquireRelayProxy(channelID, keyIndex int, anonymous bool, configured strin
 			return RelayProxy{}, ErrProxyUnavailable
 		}
 		if p.Id > 0 {
+			if !anonymous {
+				return RelayProxy{}, ErrProxyAnonymousOnly
+			}
 			if delay := ProxyCooldownSeconds(p.URL); delay > 0 {
 				return RelayProxy{}, &WebRateLimitError{Seconds: delay}
 			}

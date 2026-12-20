@@ -24,7 +24,7 @@ import (
 // feeding dead proxies. Live API sources have no history to check, so they
 // are validated by parsing instead and cooled down after repeated failures.
 const (
-	proxySourceRefreshInterval = time.Hour
+	proxySourceRefreshInterval = 12 * time.Hour
 	proxySourceInitialDelay    = time.Minute
 	proxySourceFreshnessWindow = 72 * time.Hour
 	proxySourceMaxConcurrency  = 4
@@ -49,12 +49,26 @@ type ProxySource struct {
 	URL    string
 	Format string
 	Feed   string
+	Scheme string // Default for bare endpoints; an explicit URL scheme wins.
 }
 
 // githubProxySource derives the per-file commits feed of a raw GitHub URL so
 // every GitHub list is gated by its own commit history.
 func githubProxySource(name, rawURL string) ProxySource {
-	return ProxySource{Name: name, URL: rawURL, Format: ProxySourceFormatList, Feed: githubCommitsFeedURL(rawURL)}
+	return ProxySource{Name: name, URL: rawURL, Format: ProxySourceFormatList, Feed: githubCommitsFeedURL(rawURL), Scheme: proxySourceScheme(rawURL)}
+}
+
+// HTTPS lists commonly advertise HTTP CONNECT capability, not TLS-to-proxy.
+// Infer only SOCKS protocol tokens; preserve explicit endpoint schemes.
+func proxySourceScheme(rawURL string) string {
+	for _, token := range strings.FieldsFunc(strings.ToLower(rawURL), func(r rune) bool {
+		return !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9'))
+	}) {
+		if token == "socks4" || token == "socks5" {
+			return token
+		}
+	}
+	return "http"
 }
 
 func githubCommitsFeedURL(rawURL string) string {
@@ -75,7 +89,7 @@ func githubCommitsFeedURL(rawURL string) string {
 // when the list was written; a source that stops working is cooled down
 // instead of blocking the rest of the sweep.
 func DefaultProxySources() []ProxySource {
-	return []ProxySource{
+	sources := []ProxySource{
 		githubProxySource("TheSpeedX/PROXY-List http", "https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt"),
 		githubProxySource("TheSpeedX/PROXY-List socks4", "https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/socks4.txt"),
 		githubProxySource("TheSpeedX/PROXY-List socks5", "https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/socks5.txt"),
@@ -299,6 +313,12 @@ func DefaultProxySources() []ProxySource {
 		{Name: "OpenProxyList socks4", URL: "https://api.openproxylist.xyz/socks4.txt", Format: ProxySourceFormatList},
 		{Name: "OpenProxyList socks5", URL: "https://api.openproxylist.xyz/socks5.txt", Format: ProxySourceFormatList},
 	}
+	for i := range sources {
+		if sources[i].Scheme == "" {
+			sources[i].Scheme = proxySourceScheme(sources[i].URL)
+		}
+	}
+	return sources
 }
 
 // ProxySourceRefreshResult is the audit summary of one sweep.
@@ -348,8 +368,12 @@ func fetchProxySourceURL(ctx context.Context, rawURL string) (int, []byte, error
 		return 0, nil, err
 	}
 	req.Header.Set("User-Agent", "new-api-proxy-inventory/1.0")
-	resp, err := (&http.Client{}).Do(req)
+	resp, err := DoProviderRequest(&http.Client{}, req)
 	if err != nil {
+		var limited *WebRateLimitError
+		if errors.As(err, &limited) {
+			return http.StatusTooManyRequests, nil, limited
+		}
 		return 0, nil, err
 	}
 	defer func() {
@@ -438,6 +462,9 @@ func loadProxySource(ctx context.Context, source ProxySource, now time.Time, abo
 	}
 	if source.Feed != "" {
 		status, feed, err := proxySourceFetch(ctx, source.Feed)
+		if status == http.StatusTooManyRequests {
+			aborted.Store(true)
+		}
 		if err != nil || status != http.StatusOK {
 			proxySourceRecordOutcome(source.Name, true, now)
 			if err == nil {
@@ -450,6 +477,9 @@ func loadProxySource(ctx context.Context, source ProxySource, now time.Time, abo
 			return proxySourceOutcome{source: source, state: proxySourceStateStale}
 		}
 	}
+	if aborted.Load() {
+		return proxySourceOutcome{source: source, state: proxySourceStateAborted}
+	}
 	status, body, err := proxySourceFetch(ctx, source.URL)
 	if status == http.StatusTooManyRequests {
 		aborted.Store(true)
@@ -461,7 +491,7 @@ func loadProxySource(ctx context.Context, source ProxySource, now time.Time, abo
 		}
 		return proxySourceOutcome{source: source, state: proxySourceStateFailed, err: err}
 	}
-	entries := parseProxySource(source.Format, body)
+	entries := parseProxySource(source.Format, body, source.Scheme)
 	if len(entries) == 0 {
 		proxySourceRecordOutcome(source.Name, true, now)
 		return proxySourceOutcome{source: source, state: proxySourceStateFailed, err: errors.New("no valid proxies in response")}
@@ -476,7 +506,7 @@ func proxySourceTokenSeparators(r rune) bool {
 	return r == ',' || r == ';' || r == ' ' || r == '\t' || r == '\r'
 }
 
-func parseProxySource(format string, body []byte) []string {
+func parseProxySource(format string, body []byte, scheme string) []string {
 	if format == ProxySourceFormatGeonode {
 		return parseGeonodeProxySource(body)
 	}
@@ -489,6 +519,9 @@ func parseProxySource(format string, body []byte) []string {
 			continue
 		}
 		for _, token := range strings.FieldsFunc(line, proxySourceTokenSeparators) {
+			if scheme != "" && !strings.Contains(token, "://") {
+				token = scheme + "://" + token
+			}
 			normalized, ok := normalizeProxyURL(token)
 			if !ok || seen[normalized] {
 				continue
@@ -684,10 +717,11 @@ func RefreshProxySources(ctx context.Context) ProxySourceRefreshResult {
 				break
 			}
 			queued = append(queued, model.ProxyPoolProxy{
-				Name:      outcome.source.Name,
-				URL:       entry,
-				ProxyType: "standard",
-				Enabled:   true,
+				Name:       outcome.source.Name,
+				SourceName: outcome.source.Name,
+				URL:        entry,
+				ProxyType:  "standard",
+				Enabled:    true,
 			})
 		}
 	}
@@ -715,7 +749,7 @@ func RefreshProxySources(ctx context.Context) ProxySourceRefreshResult {
 	return result
 }
 
-// ProxySourceRefreshEnabled reports whether the hourly sweep runs.
+// ProxySourceRefreshEnabled reports whether the twelve-hour sweep runs.
 func ProxySourceRefreshEnabled() bool {
 	common.OptionMapRWMutex.RLock()
 	defer common.OptionMapRWMutex.RUnlock()
@@ -780,7 +814,7 @@ func runProxySourceRefreshLoop(ctx context.Context, ticks <-chan time.Time, refr
 	}
 }
 
-// StartProxySourceRefresh runs the hourly inventory sweep for the process
+// StartProxySourceRefresh runs the twelve-hour inventory sweep for the process
 // lifetime.
 func StartProxySourceRefresh() {
 	ctx := context.Background()
