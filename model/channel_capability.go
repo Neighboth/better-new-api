@@ -54,6 +54,18 @@ func IsResponsesRequestPath(path string) bool {
 	return p == "/v1/responses" || strings.HasPrefix(p, "/v1/responses/")
 }
 
+// IsGeminiGenerateContentRequestPath reports whether the path targets a native
+// Gemini text generation endpoint (":generateContent" or
+// ":streamGenerateContent"). Embedding, token counting and prediction
+// endpoints are deliberately excluded.
+func IsGeminiGenerateContentRequestPath(path string) bool {
+	p := normalizeSelectionRequestPath(path)
+	if p == "" {
+		return false
+	}
+	return strings.HasSuffix(p, ":generateContent") || strings.HasSuffix(p, ":streamGenerateContent")
+}
+
 var agentClientUserAgentTokens = []string{
 	"codex",
 	"claude-code",
@@ -103,7 +115,9 @@ func IsAgentClientUserAgent(userAgent string) bool {
 // channelCanAggregateStream reports whether a non-stream client request for
 // requestPath can be served by forcing a stream upstream and buffering the SSE
 // events into one response. OpenAI-compatible adaptors aggregate chat
-// completions; Codex channels aggregate both chat completions and Responses API.
+// completions; Codex channels aggregate both chat completions and Responses
+// API; the Anthropic adaptor aggregates Claude messages; the Gemini adaptor
+// aggregates chat completions, Responses API and native generateContent.
 func channelCanAggregateStream(channel *Channel, requestPath string) bool {
 	if channel == nil {
 		return false
@@ -112,7 +126,16 @@ func channelCanAggregateStream(channel *Channel, requestPath string) bool {
 		return IsChatCompletionsRequestPath(requestPath) || IsResponsesRequestPath(requestPath)
 	}
 	apiType, _ := common.ChannelType2APIType(channel.Type)
-	return apiType == constant.APITypeOpenAI && IsChatCompletionsRequestPath(requestPath)
+	switch apiType {
+	case constant.APITypeOpenAI, constant.APITypeAnthropic:
+		return IsChatCompletionsRequestPath(requestPath)
+	case constant.APITypeGemini:
+		return IsChatCompletionsRequestPath(requestPath) ||
+			IsResponsesRequestPath(requestPath) ||
+			IsGeminiGenerateContentRequestPath(requestPath)
+	default:
+		return false
+	}
 }
 
 // ChannelSupportsSelection reports whether a channel's configured capabilities
@@ -148,10 +171,14 @@ func ChannelSupportsSelection(channel *Channel, opts ChannelSelectionOptions) bo
 		return false
 	}
 	if caps.StreamOnly {
-		if opts.RequestPath != "" &&
-			!IsChatCompletionsRequestPath(opts.RequestPath) &&
-			!IsResponsesRequestPath(opts.RequestPath) {
-			return false
+		if opts.RequestPath != "" {
+			apiType, _ := common.ChannelType2APIType(channel.Type)
+			nativeGeminiText := apiType == constant.APITypeGemini && IsGeminiGenerateContentRequestPath(opts.RequestPath)
+			if !nativeGeminiText &&
+				!IsChatCompletionsRequestPath(opts.RequestPath) &&
+				!IsResponsesRequestPath(opts.RequestPath) {
+				return false
+			}
 		}
 		if !opts.StreamRequest &&
 			!channelCanAggregateStream(channel, opts.RequestPath) {

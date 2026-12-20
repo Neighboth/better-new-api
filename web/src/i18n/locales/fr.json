@@ -5350,6 +5350,8 @@
     "Verify Gmail Recipients": "Vérifier les destinataires Gmail",
     "Check gmail.com addresses with email-verifier before sending. The SMTP check stops at RCPT TO and never sends the message; Gmail accepts all recipients, so this cannot prove a mailbox exists.": "Contrôler les adresses gmail.com avec email-verifier avant l'envoi. La vérification SMTP s'arrête à RCPT TO et n'envoie jamais le message ; Gmail accepte tous les destinataires, ce contrôle ne peut donc pas prouver qu'une boîte existe.",
     "Last measured exit": "Dernière sortie mesurée",
+    "Refresh Public Proxy Lists Hourly": "Actualiser les listes de proxies publiques chaque heure",
+    "Fetches maintained public proxy lists into the pool once an hour. GitHub lists are used only when their file was committed within the last 3 days, and sources that keep failing are skipped for 6 hours.": "Récupère les listes de proxies publiques entretenues dans le pool une fois par heure. Les listes GitHub ne sont utilisées que si leur fichier a été commité au cours des 3 derniers jours, et les sources qui échouent en continu sont ignorées pendant 6 heures.",
     "Maintenance": "Maintenance",
     "Make extra groups visible to, or hide default groups from, users of a specific group.": "Rendre des groupes supplémentaires visibles pour les utilisateurs d’un groupe donné, ou leur masquer des groupes par défaut.",
     "Make it easier for teammates to pick the right group.": "Faciliter le choix du bon groupe pour les coéquipiers.",

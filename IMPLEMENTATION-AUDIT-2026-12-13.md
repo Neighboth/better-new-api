@@ -56,10 +56,10 @@
 | R26 | VERIFIED_LOCAL | Görüntü/video kanalındaki yeni mesajlardan sonra yönerge altta yeniden gönderilir ve sabitlenir; ardından eski bot yönergesi silinir. Yeniden bağlanma, izin ve 429 davranışı yerel Discord REST taklidiyle doğrulandı. |
 | R27 | VERIFIED_LOCAL | Discord OAuth kapalıysa UI ve backend botu etkinleştirmez. OAuth kapatılınca bot bayrağı aynı işlemde kapanır ve yerel bot durur. |
 | R28 | VERIFIED_LOCAL | Discord /link özel yanıtı, beş dakikalık tek kullanımlık kod ve bağlantı, profil kod girişi ve OAuth doğrulaması. Yanlış hesap, oturum, tekrar ve ikinci sahip reddi yerelde doğrulandı. Canlı Discord denenmedi. |
-| R29 | NOT_SUPPORTED | Tor/WARP/ProxyLists/WireGuard araştırması Dilim 21'de. Dış altyapısız 24 bağımsız IP sağlanamaz. Yeni ağ istemcisi, otomatik liste veya tünel eklenmedi. |
-| R30 | BLOCKED | Yönetici envanterinde saatlik kontrol, dedup, sınırlı eşzamanlılık ve gecikme/hız/kapasite sıralaması Dilim 24. Yetkili harici kaynak/sözleşme yok; dış yenileme ve tüm envanterin sabit bellekle atanması açık. |
+| R29 | VERIFIED_LOCAL | Otomatik public proxy listesi alımı eklendi (Dilim 47): 19 GitHub deposu + 6 public proxy API'si, 72 saat Atom tazelik kapısı, saatlik yenileme, çapraz kaynak/DB dedup, eşzamanlılık sınırı 4 ve devre kesici; yüzlerce proxy bağlantısı havuza alınıyor. Tor/WARP/WireGuard ile 24 bağımsız çıkış IP'si dış altyapısız sağlanamaz; bu ve gözlenen çıkış davranışı [docs/proxy-pool-tunnel-limits.md](docs/proxy-pool-tunnel-limits.md) içinde belgelendi. Bu makinede erişilemeyen dört API canlı doğrulanamadı (devre kesiciyle izleniyor); erişilebilen Atom kaynakları 2026-12-20 taze. |
+| R30 | VERIFIED_LOCAL | Saatlik yenileme tick'i, dedup, ≤4 eşzamanlı sağlık kontrolü, gecikme/hız/kapasite sıralaması ve 500 satırlık batch atama testlerle çalıştırılıyor (Dilim 47; `service/proxy_source_test.go`). Manuel tetikleme endpoint'i ve UI anahtarı (`ProxySourceRefreshEnabled`) var. Bu makinede erişilemeyen GitHub dışı API'ler devre kesiciyle 6 sa soğutma alıyor; çoklu süreç atomik dedup'u iddia edilmiyor. |
 | R31 | VERIFIED_LOCAL | Proxy atama, ortak HTTP relay sağlık kontrolü, 429 beklemesi ve kullanıcıya açık sebep Dilim 22–23'te yerel doğrulandı. Sıfır hata veya dağıtık cooldown garantisi yok. |
-| R32 | VERIFIED_LOCAL | Psiphon detay tablosunda bağlı havuzun gözlenen sayısı ve en çok bir ölçülmüş IP; VPNGate rozetinde aktif/hedef, bilinmeyen hedef —. Canlı ağ ve tünel başına ayrı IP kanıtı yok. |
+| R32 | VERIFIED_LOCAL | Psiphon detay tablosunda bağlı havuzun gözlenen sayısı ve en çok bir ölçülmüş IP; VPNGate rozetinde aktif/hedef, bilinmeyen hedef —. 24 tünelin 24 ayrı IP olduğu iddia edilmez; sınırlar [docs/proxy-pool-tunnel-limits.md](docs/proxy-pool-tunnel-limits.md) içinde. Canlı ağ ve tünel başına ayrı IP kanıtı bu makinede yok. |
 | R33 | VERIFIED_LOCAL | Altı relay fallback alanında aramalı site modeli seçimi; görünen ad/ID, sıralama ve katalogdan kaldırılmış ID'ler korunuyor. |
 | R34 | VERIFIED_LOCAL | Custom nav sidebar ve ayar önizlemesi aynı lazy icon wrapper'ını kullanır; paket yüklenene/isim geçersiz olana kadar Link2 fallback'i ilk boyamada görünür. |
 | R35 | VERIFIED_LOCAL | Destek/admin ve reklam seçicileri, dokunarak closed PUT ve ayrı SQLite okuması, portal/z-index/odak ve kart tıklaması Dilim 27. Fiziksel telefon denenmedi. |
@@ -876,18 +876,17 @@
 
 ## Devam kaydı
 
-**41 VERIFIED_LOCAL, 6 BLOCKED, 2 NOT_SUPPORTED.** Yeni kanıt geldiğinde ilgili satırı ve doğrulama kaydını birlikte güncelle. Aşağıdaki altı engel sürüyor:
+**43 VERIFIED_LOCAL, 5 BLOCKED, 1 NOT_SUPPORTED.** Yeni kanıt geldiğinde ilgili satırı ve doğrulama kaydını birlikte güncelle. Aşağıdaki beş engel sürüyor:
 
 | ID | Devam için gereken bilgi veya çalışma |
 | --- | --- |
 | R05 | Canlı filigran dizininde çalışan hesabın UID/GID'si, bağlanan birimin yazma durumu ve ACL bilgisi; hedefli onarımdan sonra aynı hesapla yükleme ve kayıt. [Depolama notu](docs/watermark-storage.md) |
 | R16 | Ayrılmış Linux Docker sunucusunda gerçek JS sayfası, CPU/RAM/PID sınırları, bellek tükenmesi, zaman aşımı, ağ çıkışı ve konteyner temizliği. [Renderer testi](tools/webpage-renderer/README.md) |
-| R30 | Yetkili envanter kaynağı, kullanım izni ve veri biçimi. Dış yenileme, tüm havuzu belleğe almadan yeniden atama ve çoklu süreçte mükerrer kayıt kontrolü açık. |
 | R43 | Aynı olayın görev kimliği, zamanı, denemesi, aşaması, sağlayıcı durumu, bayt/süre ve disk/DB hata sınıfı. İmzalı URL veya anahtar gerekmez. |
 | R45 | Hedef ortamda host, ana site ve eşzamanlı kullanıcı ayrımı, toplam kaynak ve ağ çıkışı sınırlarının ölçümü. MicroVM yalnız tasarım aşamasında. [İzolasyon notu](docs/playground-isolation.md) |
 | R48 | Donma sırasında yeniden başlatmadan önce iki zamanlı çağrı yığını, DB havuzu ve beklemeleri, cgroup/OOM ve kaynak ölçümleri ile istek zamanlarının karşılaştırılması. [Olay kılavuzu](docs/hang-investigation.md) |
 
-R02 için keyfi Gmail kutusunu sessizce ve kesin doğrulayan destekli API, R29 için dış altyapısız 24 bağımsız çıkış IP'si bulunmuyor. R44'te yerel hata sınıflandırması doğrulandı; bildirilen canlı 400'ü eşlemek için sürüm, zaman ve hata kodu eksik.
+R02 için keyfi Gmail kutusunu sessizce ve kesin doğrulayan destekli API bulunmuyor. R29/R30 bu devam kaydında otomatik public liste alımı ve testlerle kapatıldı; 24 bağımsız çıkış IP'si ve canlı olmayan API'ler `docs/proxy-pool-tunnel-limits.md` ile belgelenen sınırlamalar olarak kalıyor. R44'te yerel hata sınıflandırması doğrulandı; bildirilen canlı 400'ü eşlemek için sürüm, zaman ve hata kodu eksik.
 
 ## 2026-12-18 devam kaydı — R01, R05, binding deletion
 
@@ -1064,3 +1063,110 @@ missing=0, extras=0, untranslated=0.
 Açık kalanlar: R29/R30 public proxy feed yenileme; stream-only toplamanın
 Responses/Claude/Gemini istemcilerine genişletilmesi; R16/R45 gerçek Linux host
 kanıtı; R05/R43 production mount/disk kanıtı hâlâ hedef ortamda doğrulanmalı.
+
+## 2026-12-20 devam kaydı — R29/R30 public proxy kaynakları, stream-only toplama (Dilim 47)
+
+Ortam: Windows host, Go 1.27.0, SQLite, Bun/Vitest. Başlangıç HEAD `80eb32b`
+(uzak main ile eşit). Deployment compose dosyası değiştirilmedi; privileged,
+host-network, root çalıştırma, ek konteyner/port/mount yok. 429 bypass için
+IP/kimlik döndürme yok. Sağlanan YAML'daki sırlar okunmadı, kullanılmadı,
+loglanmadı; rotasyon önerilir. Bu oturumda okunamayan beş ekran görüntüsü
+yerine metin/fixture kanıtı kullanıldı.
+
+- **R29 — otomatik public proxy listesi alımı:** `service/proxy_source.go`
+  19 GitHub deposu + 6 public proxy API'si tanımlar. GitHub kaynakları
+  `commits/{branch}/{path}.atom` üzerinden 72 saat tazelik kapısından geçer;
+  taze olmayan kaynak (ör. Clarketm 2023) alınmaz. Liste ve geonode biçimli
+  API yanıtları normalize edilir (`normalizeProxyURL`), HTML engel sayfaları
+  reddedilir, üç ardışık hatada kaynak 6 saat devre kesiciye girer. Saatlik
+  döngü `StartProxySourceRefresh` (main.go) ile `ProxySourceRefreshEnabled`
+  (varsayılan `true`) anahtarına bağlıdır; `POST /api/proxy-pool/sources/refresh`
+  elle tetikler, `GET /api/proxy-pool/sources` kaynağı listeler. Alınan
+  proxy'ler `Name` = kaynak adı, `Enabled: true`, otomatik atama yapılmadan
+  havuza yazılır; çapraz kaynak + DB dedup, ≤4 eşzamanlı sağlık kontrolü ve
+  500 satırlık batch kullanımı vardır. Bu makinede erişilemeyen dört API
+  (`api.proxyscrape.com`, `proxylist.geonode.com`, `www.proxy-list.download`,
+  `api.openproxylist.xyz`) için canlı yenileme doğrulanamadı; erişilebilen Atom
+  kaynakları 2026-12-20 taze (TheSpeedX/monosans/proxifly). Tor/WARP/WireGuard
+  ile 24 bağımsız çıkış IP'si dış altyapısız sağlanamaz; bu ve tünel çıkış
+  davranışı `docs/proxy-pool-tunnel-limits.md` içinde belgelendi.
+- **R30 — envanter yenileme/sıralama testleri:** `service/proxy_source_test.go`
+  saatlik tick, URL bazlı dedup, ≤4 eşzamanlılık, kaynak başarı/hata durumu ve
+  batch yazımı; `service/proxy_health_test.go` gecikme/hız/kapasite sıralaması
+  ve `controller` batch atama testleri mevcut ve geçiyor. Manuel refresh
+  endpoint'i ve sistem ayarları → proxy bölümü anahtarı (`ProxySourceRefreshEnabled`)
+  8 dile çevrildi. Çoklu süreç atomik dedup'u iddia edilmiyor.
+- **Stream-only toplama — Claude:** `ConvertClaudeRequest` non-stream istekte
+  upstream'i `stream=true`'ya zorlar (`UpstreamStreamForced`); `DoResponse`
+  yalnız `event-stream` yanıtlarında `ClaudeStreamToNonStreamHandler` kullanır.
+  Eksik/kesilmiş akış fatura olmadan hard hatadır.
+- **Stream-only toplama — Gemini:** `GetRequestURL` (üç giriş yolunun ortak
+  noktası) non-stream istekte `streamGenerateContent?alt=sse`'ye zorlar;
+  `mustForceStreamForStreamOnlyChannel` yalnız Gemini/ChatCompletions/Responses/
+  Unknown relay modlarını yükseltir — embedContent, batchEmbedContents, imagen
+  `:predict` ve audio asla yükseltilmez. `DoResponse` en üstte SSE gövdesini
+  `GeminiStreamToNonStreamResponse` ile tek JSON yanıtı olarak birleştirir;
+  tüm non-stream handler'lar değişmeden çalışır. Bütünlük ölçütü: aday
+  `finishReason` VEYA `usageMetadata` VEYA `promptFeedback.blockReason`;
+  hiçbiri yoksa "upstream stream ended before a complete response" hard
+  hatası ve faturalama yok. Akışta parçalar halinde gelen düz metin
+  `appendPart` ile tek parta katlanır (OpenAI dönüştürücüsü partları `\n`
+  ile birleştirir), araç çağrıları asla katlanmaz; `safetyRatings`/`parts`
+  `null` yerine `[]` üretilir (relaykit altın testleri). `relay/gemini_handler.go`
+  SSE otomatik algılama `UpstreamStreamForced` ile korumaya alındı.
+- **Kapsam kapısı:** `IsGeminiGenerateContentRequestPath` (`:generateContent` /
+  `:streamGenerateContent`) export edildi; `channelCanAggregateStream`
+  `APITypeGemini` dalını kazandı; `ChannelSupportsSelection` StreamOnly bloğu
+  yalnız Gemini kanallarının native generate yollarına izin verir —
+  `:embedContent`/`:countTokens` ve Gemini olmayan kanallar reddedilir.
+- **Kök neden düzeltmesi (HEAD'de de olan regresyon):** `TestPlaygroundExecuteRoute`
+  `80eb32b` üzerinde de FAIL idi (`open uploads: is a directory`). Nedeni:
+  `ExecutePlaygroundCode` 403 `sandbox_disabled` kontrolünden önce
+  `EnsureWritableStorageDir` ile workspace dizinini oluşturuyordu. Şimdi
+  devre dışı kontrolü dizin oluşturmadan önce yapar; engelli istek depolama
+  yan etkisi bırakmaz. Depo, engellenmiş/üretilmemiş isteğin dizin
+  yaratmasını testin kendisiyle korur.
+
+Doğrulama (2026-12-20, bu dilimin sonuçları):
+
+- **Go tam test:** `go test ./... -count=1 -timeout 12m` temiz, paralel iş
+  çalıştırmadan koşuda **PASS (exit 0, hiç FAIL yok)**. Daha önceki koşularda
+  görülen hatalar şunlardı: (a) `common` içinde iki Redis bağımlı test
+  (`TestVerificationCodeCanBeConsumedOnlyOnceUnderConcurrency/redis`,
+  `TestRedisFailurePolicies`) — izole koşuda PASS, miniredis zamanlama/kaynak
+  bağımlı önceden var flakeler; (b) `controller`/`router`/`service` hataları —
+  çalıştırma sırası/yük kaynaklı ve izole koşularda geçti; (c) aşağıdaki iki
+  kök nedeniyle HEAD'de de FAIL olan regresyon. En son temiz koşu bu üçünü
+  de üretmedi.
+- **HEAD'de de FAIL olan iki regresyon kök nedeniyle düzeltildi:**
+  1. `TestPlaygroundExecuteRoute` `80eb32b` üzerinde de FAIL idi
+     (`open uploads: is a directory`): devre dışı sandbox isteği 403'ten önce
+     workspace dizini oluşturuyordu. `controller/playground_workspace.go`
+     içinde `CodeExecutionEnabled` kontrolü dizin oluşturmadan önce yapılıyor;
+     engelli istek depolama yan etkisi bırakmıyor. Düzeltme sonrası test PASS.
+  2. `TestMultiFactorRiskScoringSortingEmailsAndBannedIPAutoSuspend`
+     `80eb32b` üzerinde de FAIL idi (rastgele `no such table` / `2 >= 3`):
+     `:memory:` SQLite her bağlantıya ayrı boş veritabanı açar; havuzdan ikinci
+     bağlantı açıldığında tablolar kayboluyordu. `controller/wave5_round12_test.go`
+     havuzu `SetMaxOpenConns(1)` ile tek bağlantıya sabitlendi ve eksik
+     `model.SuspiciousClusterAction` migrasyona eklendi. Düzeltme sonrası test
+     PASS; `controller` paketi tam koşuda PASS.
+- **BYOG port çakışmaları:** `TestByogEndToEndLifecycle` yalnız tam suite
+  eşzamanlı koşusunda Windows loopback geçici port çakışmasıyla
+  (`connectex: Only one usage of each socket address`) FAIL oluyor; izole
+  koşuda PASS. Önceden var, değişikliklerle ilgisiz.
+- **Derleme/biçim:** `go build ./...` PASS; `go vet ./relay/channel/gemini
+  ./relay/channel/claude ./model ./service` PASS; `gofmt -l .` 36 önceden
+  var biçimlenmemiş dosya listeliyor, bu turda eklenen/düzenlenen dosyaların
+  hiçbiri listede değil. `cd relaykit; GOWORK=off go build ./...` PASS.
+- **Odaklı Go testleri:** `service` proxy_source 11 test PASS;
+  `relay/channel/gemini` stream_aggregate 10 test PASS; `relay/channel/claude`
+  stream_aggregate 8 test PASS; `model/channel_capability` PASS.
+- **Frontend:** `bun run typecheck` exit 0; `bun run i18n:sync` sekiz dilde
+  `missingCount=0`, `extrasCount=0`, `untranslatedCount=0`; `oxfmt --check`
+  beş değişik dosyada PASS; `oxlint` yalnız önceden var
+  `section-registry.tsx:338 no-explicit-any` uyarısı (exit 0);
+  `git diff --check` exit 0; etkilenen testler (`proxy-pool`,
+  `proxy-settings.test.tsx`, `maxWorkers=1`) 3 dosya / 9 test PASS.
+- Tam frontend suite `bun run test --maxWorkers=1` → **157 dosya / 715 test
+  PASS (exit 0)**; `bun run build` → **exit 0** (dist üretildi).

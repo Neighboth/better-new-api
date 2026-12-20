@@ -302,6 +302,7 @@ const OPERATIONS_SECTIONS = [
             : 60,
           ProxyAutoDisableUnhealthy:
             settings.ProxyAutoDisableUnhealthy ?? false,
+          ProxySourceRefreshEnabled: settings.ProxySourceRefreshEnabled ?? true,
         }}
       />
     ),

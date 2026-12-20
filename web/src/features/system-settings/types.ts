@@ -636,6 +636,7 @@ export type OperationsSettings = {
   ProxyPoolEnabled?: boolean
   ProxyAutoTestIntervalMinutes?: string | number
   ProxyAutoDisableUnhealthy?: boolean
+  ProxySourceRefreshEnabled?: boolean
   DefaultCollapseSidebar: boolean
   DemoSiteEnabled: boolean
   SelfUseModeEnabled: boolean

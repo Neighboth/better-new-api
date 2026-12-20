@@ -23,7 +23,12 @@ func TestMultiFactorRiskScoringSortingEmailsAndBannedIPAutoSuspend(t *testing.T)
 	}()
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&model.User{}, &model.UserIPActivity{}, &model.SuspiciousEvent{}, &model.BannedIP{}, &model.Log{}))
+	// An :memory: database is per connection. A second pooled connection would
+	// be a fresh empty database, so pin the test to exactly one connection.
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.UserIPActivity{}, &model.SuspiciousEvent{}, &model.SuspiciousClusterAction{}, &model.BannedIP{}, &model.Log{}))
 	model.DB = db
 	model.LOG_DB = db
 

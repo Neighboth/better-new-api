@@ -26,6 +26,15 @@ func (a *Adaptor) ConvertGeminiRequest(*gin.Context, *relaycommon.RelayInfo, *dt
 }
 
 func (a *Adaptor) ConvertClaudeRequest(c *gin.Context, info *relaycommon.RelayInfo, request *dto.ClaudeRequest) (any, error) {
+	// A stream-only channel rejects non-stream upstream requests. Send the
+	// request upstream as a stream; DoResponse buffers the events back into
+	// one regular response for the client.
+	if info != nil && !info.IsStream && info.ChannelSetting.Capabilities != nil &&
+		info.ChannelSetting.Capabilities.StreamOnly {
+		stream := true
+		request.Stream = &stream
+		info.UpstreamStreamForced = true
+	}
 	return request, nil
 }
 
@@ -125,9 +134,11 @@ func (a *Adaptor) DoResponse(c *gin.Context, resp *http.Response, info *relaycom
 	info.FinalRequestRelayFormat = types.RelayFormatClaude
 	if info.IsStream {
 		return ClaudeStreamHandler(c, resp, info)
-	} else {
-		return ClaudeHandler(c, resp, info)
 	}
+	if info.UpstreamStreamForced && isEventStreamResponse(resp) {
+		return ClaudeStreamToNonStreamHandler(c, resp, info)
+	}
+	return ClaudeHandler(c, resp, info)
 }
 
 func (a *Adaptor) GetModelList() []string {

@@ -39,3 +39,52 @@ it('defaults to hourly checks and prevents invalid intervals in the portal save 
     portal.remove()
   }
 })
+
+it('saves the public proxy list refresh switch state in the portal save action', async () => {
+  const user = userEvent.setup()
+  const portal = document.createElement('div')
+  document.body.append(portal)
+  try {
+    render(
+      <SettingsPageProvider actionsContainer={portal}>
+        <ProxySettingsSection />
+      </SettingsPageProvider>
+    )
+    const sourceRefresh = screen.getByRole('switch', {
+      name: 'Refresh Public Proxy Lists Hourly',
+    })
+    expect(sourceRefresh).toBeChecked()
+    const button = screen.getByRole('button', { name: 'Save Changes' })
+    await user.click(sourceRefresh)
+    expect(sourceRefresh).not.toBeChecked()
+    await user.click(button)
+    expect(save).toHaveBeenCalledWith(
+      expect.objectContaining({ ProxySourceRefreshEnabled: 'false' })
+    )
+  } finally {
+    portal.remove()
+  }
+})
+
+it('exposes an accessible name for every proxy setting switch', () => {
+  const portal = document.createElement('div')
+  document.body.append(portal)
+  try {
+    render(
+      <SettingsPageProvider actionsContainer={portal}>
+        <ProxySettingsSection />
+      </SettingsPageProvider>
+    )
+    expect(
+      screen.getByRole('switch', { name: 'Enable Proxy Pool' })
+    ).toBeChecked()
+    expect(
+      screen.getByRole('switch', { name: 'Auto-Disable Failing Proxies' })
+    ).not.toBeChecked()
+    expect(
+      screen.getByRole('switch', { name: 'Refresh Public Proxy Lists Hourly' })
+    ).toBeChecked()
+  } finally {
+    portal.remove()
+  }
+})

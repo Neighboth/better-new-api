@@ -163,6 +163,8 @@ export const STATIC_I18N_KEYS = [
   'Verify Gmail Recipients',
   'Check gmail.com addresses with email-verifier before sending. The SMTP check stops at RCPT TO and never sends the message; Gmail accepts all recipients, so this cannot prove a mailbox exists.',
   'Last measured exit',
+  'Refresh Public Proxy Lists Hourly',
+  'Fetches maintained public proxy lists into the pool once an hour. GitHub lists are used only when their file was committed within the last 3 days, and sources that keep failing are skipped for 6 hours.',
   'Maintenance',
 
   // System info

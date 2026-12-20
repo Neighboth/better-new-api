@@ -259,6 +259,7 @@ func InitOptionMap() {
 	common.OptionMap["ProxyPoolEnabled"] = "true"
 	common.OptionMap["ProxyAutoTestIntervalMinutes"] = "60"
 	common.OptionMap["ProxyAutoDisableUnhealthy"] = "false"
+	common.OptionMap["ProxySourceRefreshEnabled"] = "true"
 	common.OptionMap["DefaultCollapseSidebar"] = strconv.FormatBool(common.DefaultCollapseSidebar)
 	common.OptionMap["MjNotifyEnabled"] = strconv.FormatBool(setting.MjNotifyEnabled)
 	common.OptionMap["MjAccountFilterEnabled"] = strconv.FormatBool(setting.MjAccountFilterEnabled)

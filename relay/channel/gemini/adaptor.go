@@ -225,8 +225,33 @@ func (a *Adaptor) GetRequestURL(info *relaycommon.RelayInfo) (string, error) {
 		if info.RelayMode == constant.RelayModeGemini {
 			info.DisablePing = true
 		}
+	} else if mustForceStreamForStreamOnlyChannel(info) {
+		// A stream-only channel does not expose plain generateContent. Send
+		// the SSE endpoint instead; DoResponse merges the chunks back into one
+		// response for the non-stream client.
+		action = "streamGenerateContent?alt=sse"
+		info.UpstreamStreamForced = true
 	}
 	return fmt.Sprintf("%s/%s/models/%s:%s", info.ChannelBaseUrl, version, info.UpstreamModelName, action), nil
+}
+
+// mustForceStreamForStreamOnlyChannel reports whether a non-stream client
+// request has to be upgraded to an upstream stream because the channel only
+// accepts streaming text generation requests. Only the text generation relay
+// modes qualify; embeddings, images, TTS and rerank keep their own endpoints.
+func mustForceStreamForStreamOnlyChannel(info *relaycommon.RelayInfo) bool {
+	if info == nil || info.IsStream {
+		return false
+	}
+	if info.ChannelSetting.Capabilities == nil || !info.ChannelSetting.Capabilities.StreamOnly {
+		return false
+	}
+	switch info.RelayMode {
+	case constant.RelayModeGemini, constant.RelayModeChatCompletions,
+		constant.RelayModeResponses, constant.RelayModeUnknown:
+		return true
+	}
+	return false
 }
 
 func (a *Adaptor) SetupRequestHeader(c *gin.Context, req *http.Header, info *relaycommon.RelayInfo) error {
@@ -314,6 +339,15 @@ func (a *Adaptor) DoRequest(c *gin.Context, info *relaycommon.RelayInfo, request
 }
 
 func (a *Adaptor) DoResponse(c *gin.Context, resp *http.Response, info *relaycommon.RelayInfo) (usage any, err *types.NewAPIError) {
+	// A forced upstream stream must be served to the non-stream client as one
+	// regular response, so every non-stream branch below keeps working.
+	if info.UpstreamStreamForced && isEventStreamResponse(resp) {
+		synthetic, apiErr := GeminiStreamToNonStreamResponse(resp)
+		if apiErr != nil {
+			return nil, apiErr
+		}
+		resp = synthetic
+	}
 	if info.RelayMode == constant.RelayModeResponses {
 		if info.IsStream {
 			return GeminiResponsesStreamHandler(c, info, resp)

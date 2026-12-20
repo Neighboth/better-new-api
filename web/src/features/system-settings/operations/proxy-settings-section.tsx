@@ -6,7 +6,7 @@ it under the terms of the GNU Affero General Public License as
 published by the Free Software Foundation, either version 3 of the
 License, or (at your option) any later version.
 */
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -28,6 +28,7 @@ export interface ProxySettingsDefaults {
   ProxyPoolEnabled?: boolean
   ProxyAutoTestIntervalMinutes?: number
   ProxyAutoDisableUnhealthy?: boolean
+  ProxySourceRefreshEnabled?: boolean
 }
 
 export function ProxySettingsSection({
@@ -49,6 +50,12 @@ export function ProxySettingsSection({
   const [autoDisable, setAutoDisable] = useState(
     defaultValues?.ProxyAutoDisableUnhealthy ?? false
   )
+  const [sourceRefresh, setSourceRefresh] = useState(
+    defaultValues?.ProxySourceRefreshEnabled ?? true
+  )
+  const poolSwitchId = useId()
+  const autoDisableSwitchId = useId()
+  const sourceRefreshSwitchId = useId()
 
   const handleSave = async () => {
     if (!validInterval) return
@@ -57,6 +64,7 @@ export function ProxySettingsSection({
         ProxyPoolEnabled: String(enabled),
         ProxyAutoTestIntervalMinutes: String(interval),
         ProxyAutoDisableUnhealthy: String(autoDisable),
+        ProxySourceRefreshEnabled: String(sourceRefresh),
       })
       toast.success(t('Proxy settings saved successfully'))
     } catch {
@@ -81,14 +89,18 @@ export function ProxySettingsSection({
         <div className='space-y-4'>
           <SettingsSwitchItem>
             <SettingsSwitchContent>
-              <Label>{t('Enable Proxy Pool')}</Label>
+              <Label htmlFor={poolSwitchId}>{t('Enable Proxy Pool')}</Label>
               <SettingsDescription>
                 {t(
                   'Activates proxy pool sticky balancing and routing for multi-key channels.'
                 )}
               </SettingsDescription>
             </SettingsSwitchContent>
-            <Switch checked={enabled} onCheckedChange={setEnabled} />
+            <Switch
+              id={poolSwitchId}
+              checked={enabled}
+              onCheckedChange={setEnabled}
+            />
           </SettingsSwitchItem>
 
           <div className='space-y-2'>
@@ -114,14 +126,38 @@ export function ProxySettingsSection({
 
           <SettingsSwitchItem>
             <SettingsSwitchContent>
-              <Label>{t('Auto-Disable Failing Proxies')}</Label>
+              <Label htmlFor={autoDisableSwitchId}>
+                {t('Auto-Disable Failing Proxies')}
+              </Label>
               <SettingsDescription>
                 {t(
                   'Automatically disables failing proxies when automated test encounters connection timeout or errors, and re-enables them when healthy.'
                 )}
               </SettingsDescription>
             </SettingsSwitchContent>
-            <Switch checked={autoDisable} onCheckedChange={setAutoDisable} />
+            <Switch
+              id={autoDisableSwitchId}
+              checked={autoDisable}
+              onCheckedChange={setAutoDisable}
+            />
+          </SettingsSwitchItem>
+
+          <SettingsSwitchItem>
+            <SettingsSwitchContent>
+              <Label htmlFor={sourceRefreshSwitchId}>
+                {t('Refresh Public Proxy Lists Hourly')}
+              </Label>
+              <SettingsDescription>
+                {t(
+                  'Fetches maintained public proxy lists into the pool once an hour. GitHub lists are used only when their file was committed within the last 3 days, and sources that keep failing are skipped for 6 hours.'
+                )}
+              </SettingsDescription>
+            </SettingsSwitchContent>
+            <Switch
+              id={sourceRefreshSwitchId}
+              checked={sourceRefresh}
+              onCheckedChange={setSourceRefresh}
+            />
           </SettingsSwitchItem>
         </div>
       </SettingsForm>

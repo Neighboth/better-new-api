@@ -1126,6 +1126,34 @@ func RefreshVPNGateSlot(c *gin.Context) {
 	common.ApiSuccess(c, status)
 }
 
+// ListProxySources exposes the configured public inventory feeds, the hourly
+// refresh switch and the result of the last sweep.
+func ListProxySources(c *gin.Context) {
+	sources := service.DefaultProxySources()
+	items := make([]map[string]any, 0, len(sources))
+	for _, source := range sources {
+		items = append(items, map[string]any{
+			"name":   source.Name,
+			"url":    source.URL,
+			"format": source.Format,
+			"github": source.Feed != "",
+		})
+	}
+	last, hasRun := service.LastProxySourceRefresh()
+	common.ApiSuccess(c, gin.H{
+		"enabled": service.ProxySourceRefreshEnabled(),
+		"sources": items,
+		"last":    last,
+		"has_run": hasRun,
+	})
+}
+
+// RefreshProxySourceInventory runs one inventory sweep immediately instead of
+// waiting for the hourly tick. Only one sweep runs at a time.
+func RefreshProxySourceInventory(c *gin.Context) {
+	common.ApiSuccess(c, service.RefreshProxySources(c.Request.Context()))
+}
+
 func splitKeyLines(raw string) []string {
 	lines := strings.Split(raw, "\n")
 	keys := make([]string, 0, len(lines))

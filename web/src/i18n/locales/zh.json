@@ -5350,6 +5350,8 @@
     "Verify Gmail Recipients": "验证 Gmail 收件人",
     "Check gmail.com addresses with email-verifier before sending. The SMTP check stops at RCPT TO and never sends the message; Gmail accepts all recipients, so this cannot prove a mailbox exists.": "发送前使用 email-verifier 检查 gmail.com 地址。SMTP 检查止于 RCPT TO，绝不会发送邮件；Gmail 接受所有收件人，因此无法证明邮箱存在。",
     "Last measured exit": "最近测量的出口",
+    "Refresh Public Proxy Lists Hourly": "每小时刷新公共代理列表",
+    "Fetches maintained public proxy lists into the pool once an hour. GitHub lists are used only when their file was committed within the last 3 days, and sources that keep failing are skipped for 6 hours.": "每小时将维护中的公共代理列表抓取到代理池。GitHub 列表仅在其文件最近 3 天内提交时使用，持续失败的来源将跳过 6 小时。",
     "Maintenance": "维护",
     "Make extra groups visible to, or hide default groups from, users of a specific group.": "让特定分组的用户额外看到某些分组，或对其屏蔽默认可选的分组。",
     "Make it easier for teammates to pick the right group.": "让队友更容易选择正确的分组。",

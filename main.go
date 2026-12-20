@@ -147,6 +147,10 @@ func main() {
 	// Proxy pool periodic egress test & auto-disable/enable task
 	service.StartProxyPoolAutoTester()
 
+	// Public proxy inventory: refresh maintained GitHub lists and public
+	// proxy APIs hourly so the pool keeps receiving live entries
+	service.StartProxySourceRefresh()
+
 	// Aepi capacity queue: admit queued submissions FIFO when a slot frees
 	controller.StartAepiTaskQueueDispatcher()
 

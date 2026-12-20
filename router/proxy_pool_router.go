@@ -39,6 +39,8 @@ var proxyPoolRoutes = []proxyPoolRoute{
 	{http.MethodPost, "/channels/:id/psiphon/rotate", authz.ProxyPoolWrite, controller.RotateChannelPsiphon},
 	{http.MethodPost, "/vpngate/refresh", authz.ProxyPoolWrite, controller.RefreshVPNGateFeed},
 	{http.MethodPost, "/vpngate/slots/:index/refresh", authz.ProxyPoolWrite, controller.RefreshVPNGateSlot},
+	{http.MethodGet, "/sources", authz.ProxyPoolRead, controller.ListProxySources},
+	{http.MethodPost, "/sources/refresh", authz.ProxyPoolWrite, controller.RefreshProxySourceInventory},
 	{http.MethodGet, "/cloudflare-worker/script", authz.ProxyPoolRead, controller.GetCloudflareWorkerScript},
 	{http.MethodGet, "/cloudflare-script", authz.ProxyPoolRead, controller.GetCloudflareWorkerScript},
 	{http.MethodPost, "/cloudflare-worker/deploy", authz.ProxyPoolWrite, controller.DeployCloudflareWorkerProxy},

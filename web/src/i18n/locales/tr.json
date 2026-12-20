@@ -5350,6 +5350,8 @@
     "Verify Gmail Recipients": "Gmail Alıcılarını Doğrula",
     "Check gmail.com addresses with email-verifier before sending. The SMTP check stops at RCPT TO and never sends the message; Gmail accepts all recipients, so this cannot prove a mailbox exists.": "Göndermeden önce gmail.com adreslerini email-verifier ile kontrol et. SMTP kontrolü RCPT TO aşamasında durur ve mesajı asla göndermez; Gmail tüm alıcıları kabul ettiği için bu, kutunun var olduğunu kanıtlayamaz.",
     "Last measured exit": "Son ölçülen çıkış",
+    "Refresh Public Proxy Lists Hourly": "Her Saatlik Public Proxy Listelerini Yenile",
+    "Fetches maintained public proxy lists into the pool once an hour. GitHub lists are used only when their file was committed within the last 3 days, and sources that keep failing are skipped for 6 hours.": "Bakımda olan public proxy listelerini havuza saatte bir kez çeker. GitHub listeleri yalnızca dosyaları son 3 gün içinde commit edildiğinde kullanılır ve tekrar tekrar başarısız olan kaynaklar 6 saat boyunca atlanır.",
     "Maintenance": "Bakım",
     "Make extra groups visible to, or hide default groups from, users of a specific group.": "Belirli bir grubun kullanıcılarına ekstra grupları görünür kılın veya varsayılan grupları gizleyin.",
     "Make it easier for teammates to pick the right group.": "Takım arkadaşlarının doğru grubu seçmesini kolaylaştırın.",

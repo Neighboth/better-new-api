@@ -332,6 +332,13 @@ func ExecutePlaygroundCode(c *gin.Context) {
 		chatUUID = "default"
 	}
 
+	// Reject a disabled sandbox before creating any workspace directory, so a
+	// request that cannot run leaves no storage side effect behind.
+	if !operation_setting.GetPlaygroundSetting().CodeExecutionEnabled {
+		playgroundExecutionError(c, http.StatusForbidden, "sandbox_disabled", "Code execution is disabled by the administrator.")
+		return
+	}
+
 	workspaceDir := playgroundWorkspacePath(userId, chatUUID)
 	if err := service.EnsureWritableStorageDir(workspaceDir); err != nil {
 		playgroundExecutionError(c, http.StatusServiceUnavailable, "sandbox_workspace_unavailable", "The sandbox workspace is unavailable. Ask an administrator to check storage and permissions.")
