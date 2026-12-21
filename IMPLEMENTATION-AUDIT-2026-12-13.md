@@ -1743,3 +1743,12 @@ uygun olmayan tekrar çıkışları gözlemlenebilir biçimde reddetmektir. Bu �
   bağımsız 24 route olarak pinlenmiyor; 24 ayrı, gözlemlenmiş egress ve her
   kanal hedefinde per-IP başarı ölçütü sağlanmadı. SQLite fixture dışındaki
   MySQL/PostgreSQL migration çalıştırması da bu dilimde yapılmadı.
+
+### Dilim 52 teslim kaydı
+
+- Kod, araştırma notları ve bu audit güncellemesi `9b326fe3c34bc56fcadfca9a4b72e7e4e70fe0ae`
+  (`feat(proxy): report measured VPNGate egress distinctly`) olarak `main`'e
+  commit edilip `origin/main`'e push edildi; push sonrası `git ls-remote` SHA'sı
+  ve yerel `HEAD` aynıydı. Bu teslim kaydı ayrı bir audit-only commit ile push
+  ediliyor. Bu SHA ve push, açık kalan 24×5 canlı-IP veya eksik tünel türlerini
+  tamamlanmış yapmaz.
