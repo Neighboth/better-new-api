@@ -63,7 +63,9 @@ export function PublicProxyLists(props: {
                   <TableCell className='max-w-44 text-xs break-words whitespace-normal'>
                     {row.source_name}
                   </TableCell>
-                  <TableCell>{row.protocol.toUpperCase()}</TableCell>
+                  <TableCell>
+                    {row.protocol ? row.protocol.toUpperCase() : ''}
+                  </TableCell>
                   <TableCell className='font-mono text-xs'>
                     {row.host}
                   </TableCell>

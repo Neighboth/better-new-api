@@ -1,5 +1,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { toast } from 'sonner'
@@ -78,4 +84,12 @@ it('reports the retry delay instead of marking an individual proxy unreachable',
     expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('90001'))
   )
   expect(api.delete).not.toHaveBeenCalled()
+})
+
+it('shows no inferred type when an inventory proxy has no protocol metadata', async () => {
+  renderPool()
+  const row = await screen.findByRole('row', { name: /Proxy 1/ })
+  const cells = within(row).getAllByRole('cell')
+  expect((cells[3].textContent ?? '').trim()).toBe('')
+  expect(within(cells[3]).queryByText(/[a-z0-9]/i)).toBeNull()
 })

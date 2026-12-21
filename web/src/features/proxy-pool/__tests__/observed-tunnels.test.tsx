@@ -99,7 +99,24 @@ function renderPool(
               active_slots: channelStatus === 1 ? 2 : 0,
               target_slots: target ?? undefined,
               warming_slots: 0,
-              slots: [],
+              slots:
+                channelStatus === 1
+                  ? [
+                      {
+                        slot_index: 0,
+                        proxy_url: 'vpngate://slot-0',
+                        host_name: 'feed-server',
+                        ip: '203.0.113.50',
+                        egress_ip: '198.51.100.50',
+                        country: 'US',
+                        sessions: 1,
+                        latency_ms: 30,
+                        inflight: 0,
+                        status: 'connected',
+                        cooldown_sec: 0,
+                      },
+                    ]
+                  : [],
             },
           },
         },
@@ -147,6 +164,13 @@ describe('Observed tunnel counts', () => {
     expect(within(table).getByText('Exit IP')).toBeVisible()
     expect(within(table).getAllByRole('row')).toHaveLength(4)
     expect(dialog).not.toHaveTextContent('3 / 24')
+    const vpnTable = within(dialog).getByRole('table', {
+      name: 'VPNGate Backup Tunnel Pool',
+    })
+    expect(within(vpnTable).getByText('Server IP')).toBeVisible()
+    expect(within(vpnTable).getByText('Egress IP')).toBeVisible()
+    expect(within(vpnTable).getByText('203.0.113.50')).toBeVisible()
+    expect(within(vpnTable).getByText('198.51.100.50')).toBeVisible()
   })
 
   it('does not invent a VPNGate target or show a stale IP when there are no observations', async () => {

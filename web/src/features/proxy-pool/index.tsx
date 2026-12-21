@@ -125,17 +125,17 @@ import {
 import { PublicProxyLists } from './components/public-proxy-lists'
 
 function getProxyProtocol(proxy: {
-  url?: string
   is_cf_worker?: boolean
+  proxy_protocol?: string
 }): string {
   if (proxy.is_cf_worker) return 'Worker'
-  const u = (proxy.url || '').toLowerCase()
-  if (u.startsWith('socks5h://')) return 'Socks5H'
-  if (u.startsWith('socks5://')) return 'Socks5'
-  if (u.startsWith('socks4://')) return 'Socks4'
-  if (u.startsWith('https://')) return 'HTTPS'
-  if (u.startsWith('http://')) return 'HTTP'
-  return 'HTTP'
+  const protocol = proxy.proxy_protocol?.toLowerCase()
+  if (protocol === 'socks5h') return 'Socks5H'
+  if (protocol === 'socks5') return 'Socks5'
+  if (protocol === 'socks4' || protocol === 'socks4a') return 'Socks4'
+  if (protocol === 'https') return 'HTTPS'
+  if (protocol === 'http') return 'HTTP'
+  return ''
 }
 
 type ProxyFormState = {
@@ -964,12 +964,14 @@ export function ProxyPool() {
                               </TableCell>
                               <TableCell>
                                 <div className='flex items-center gap-1.5'>
-                                  <Badge
-                                    variant='outline'
-                                    className='px-1.5 py-0 font-mono text-[10px] uppercase'
-                                  >
-                                    {getProxyProtocol(proxy)}
-                                  </Badge>
+                                  {getProxyProtocol(proxy) ? (
+                                    <Badge
+                                      variant='outline'
+                                      className='px-1.5 py-0 font-mono text-[10px] uppercase'
+                                    >
+                                      {getProxyProtocol(proxy)}
+                                    </Badge>
+                                  ) : null}
                                   {proxy.country_code ? (
                                     <img
                                       src={`https://flagcdn.com/20x15/${proxy.country_code.toLowerCase()}.png`}
@@ -2290,12 +2292,14 @@ export function ProxyPool() {
                         {t('Protocol / Type')}
                       </div>
                       <div className='mt-1 text-sm font-semibold'>
-                        <Badge
-                          variant='outline'
-                          className='font-mono text-xs uppercase'
-                        >
-                          {getProxyProtocol(detailQuery.data.proxy)}
-                        </Badge>
+                        {getProxyProtocol(detailQuery.data.proxy) ? (
+                          <Badge
+                            variant='outline'
+                            className='font-mono text-xs uppercase'
+                          >
+                            {getProxyProtocol(detailQuery.data.proxy)}
+                          </Badge>
+                        ) : null}
                       </div>
                     </div>
                     <div className='bg-muted/20 rounded-lg border p-3'>
@@ -2630,12 +2634,13 @@ export function ProxyPool() {
                         {channelDetailData.vpngate?.slots &&
                         channelDetailData.vpngate.slots.length > 0 ? (
                           <div className='bg-background/80 max-h-64 overflow-y-auto rounded-md border'>
-                            <Table>
+                            <Table aria-label={t('VPNGate Backup Tunnel Pool')}>
                               <TableHeader>
                                 <TableRow>
                                   <TableHead className='w-14'>#</TableHead>
                                   <TableHead>{t('Country')}</TableHead>
-                                  <TableHead>{t('Exit IP')}</TableHead>
+                                  <TableHead>{t('Server IP')}</TableHead>
+                                  <TableHead>{t('Egress IP')}</TableHead>
                                   <TableHead className='text-right'>
                                     {t('Sessions')}
                                   </TableHead>
@@ -2676,6 +2681,9 @@ export function ProxyPool() {
                                       </TableCell>
                                       <TableCell className='font-mono text-xs'>
                                         {slot.ip || '-'}
+                                      </TableCell>
+                                      <TableCell className='font-mono text-xs'>
+                                        {slot.egress_ip || '—'}
                                       </TableCell>
                                       <TableCell className='text-right font-mono text-xs'>
                                         {slot.sessions}

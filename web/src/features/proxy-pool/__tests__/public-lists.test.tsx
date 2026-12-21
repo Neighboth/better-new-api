@@ -24,7 +24,7 @@ vi.mock('@/components/layout', () => {
 
 let client: QueryClient | undefined
 
-function renderPool(empty = false) {
+function renderPool(empty = false, unknownProtocol = false) {
   const channel = {
     id: 101,
     name: 'Anonymous fixture',
@@ -64,7 +64,7 @@ function renderPool(empty = false) {
                 {
                   id: page,
                   source_name: 'Maintained SOCKS feed',
-                  protocol: 'socks5',
+                  protocol: unknownProtocol ? '' : 'socks5',
                   host: `192.0.2.${page}`,
                   port: '1080',
                   egress_ip: `203.0.113.${page}`,
@@ -137,5 +137,25 @@ describe('Public proxy list observations in channel details', () => {
     ).toBeVisible()
     expect(within(section).queryByRole('table')).not.toBeInTheDocument()
     expect(within(section).getByRole('button', { name: 'Next' })).toBeDisabled()
+  })
+
+  it('leaves the type cell blank when the source does not establish a protocol', async () => {
+    renderPool(false, true)
+    const channelRow = await screen.findByRole('row', {
+      name: /Anonymous fixture/,
+    })
+    await userEvent
+      .setup()
+      .click(within(channelRow).getByRole('button', { name: 'Channel detail' }))
+    const section = await screen.findByRole('region', { name: 'Proxy Lists' })
+    const proxyRow = within(
+      within(section).getByRole('table', { name: 'Proxy Lists' })
+    )
+      .getByText('203.0.113.1')
+      .closest('tr')
+    expect(proxyRow).not.toBeNull()
+    expect(
+      within(proxyRow as HTMLElement).getAllByRole('cell')[1]
+    ).toBeEmptyDOMElement()
   })
 })

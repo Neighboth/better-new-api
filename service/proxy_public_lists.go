@@ -63,7 +63,7 @@ func ListPublicProxyObservations(page, pageSize int) (*PublicProxyObservationPag
 				continue
 			}
 			row := PublicProxyObservation{
-				ID: p.Id, SourceName: p.SourceName, Protocol: u.Scheme,
+				ID: p.Id, SourceName: p.SourceName, Protocol: p.ProxyProtocol,
 				Host: u.Hostname(), Port: u.Port(), EgressIP: p.EgressIP,
 				LatencyMs: p.LatencyMs, LastTestedAt: p.LastTestedAt,
 			}

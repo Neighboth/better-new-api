@@ -23,6 +23,7 @@ export interface ProxyPoolProxy {
   name: string
   url: string
   proxy_type?: string
+  proxy_protocol?: string
   auto_disabled?: boolean
   enabled: boolean
   last_test_status: string
@@ -201,6 +202,7 @@ export interface VPNGateSlotSummary {
   proxy_url: string
   host_name: string
   ip: string
+  egress_ip?: string
   country: string
   sessions: number
   latency_ms: number

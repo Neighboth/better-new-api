@@ -119,6 +119,34 @@ func TestProxyHealthBatchDeduplicatesAndKeepsManualDisable(t *testing.T) {
 	assert.Empty(t, jobs)
 }
 
+func TestProxyPoolCreateKeepsBareTransportFallbackOutOfDisplayedProtocol(t *testing.T) {
+	db := proxyTestDB(t)
+	for _, request := range []struct {
+		body     string
+		protocol string
+	}{
+		{body: `{"name":"bare","url":"192.0.2.31:8080"}`},
+		{body: `{"name":"known","url":"socks5://192.0.2.32:1080"}`, protocol: "socks5"},
+	} {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodPost, "/proxy", strings.NewReader(request.body))
+		CreateProxyPoolProxy(c)
+		var result struct {
+			Success bool                 `json:"success"`
+			Data    model.ProxyPoolProxy `json:"data"`
+		}
+		require.NoError(t, common.Unmarshal(w.Body.Bytes(), &result))
+		require.True(t, result.Success, w.Body.String())
+		assert.Equal(t, request.protocol, result.Data.ProxyProtocol)
+	}
+	var proxies []model.ProxyPoolProxy
+	require.NoError(t, db.Order("id ASC").Find(&proxies).Error)
+	require.Len(t, proxies, 2)
+	assert.Empty(t, proxies[0].ProxyProtocol)
+	assert.Equal(t, "socks5", proxies[1].ProxyProtocol)
+}
+
 func TestProxyHealthURLChangeInvalidatesMeasurements(t *testing.T) {
 	db := proxyTestDB(t)
 	p := model.ProxyPoolProxy{URL: "http://one.invalid:80", Enabled: true, LastTestStatus: "ok", LastTestedAt: time.Now().Unix(), EgressIP: "192.0.2.5"}

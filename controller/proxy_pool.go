@@ -108,10 +108,11 @@ func BatchCreateProxyPoolProxies(c *gin.Context) {
 			}
 		}
 		toCreate = append(toCreate, model.ProxyPoolProxy{
-			Name:      name,
-			URL:       normalized,
-			ProxyType: "standard",
-			Enabled:   enabled,
+			Name:          name,
+			URL:           normalized,
+			ProxyType:     "standard",
+			ProxyProtocol: proxyPoolKnownProtocol(rawURL),
+			Enabled:       enabled,
 		})
 	}
 
@@ -158,6 +159,17 @@ func proxyPoolURL(raw string) (string, error) {
 	return u.String(), nil
 }
 
+func proxyPoolKnownProtocol(raw string) string {
+	if !strings.Contains(raw, "://") {
+		return ""
+	}
+	u, err := common.ParseProxyURLStrict(raw)
+	if err != nil || u == nil {
+		return ""
+	}
+	return u.Scheme
+}
+
 func CreateProxyPoolProxy(c *gin.Context) {
 	var req proxyPoolProxyRequest
 	if err := common.DecodeJson(c.Request.Body, &req); err != nil {
@@ -174,9 +186,10 @@ func CreateProxyPoolProxy(c *gin.Context) {
 		enabled = *req.Enabled
 	}
 	proxy := &model.ProxyPoolProxy{
-		Name:    strings.TrimSpace(req.Name),
-		URL:     normalized,
-		Enabled: enabled,
+		Name:          strings.TrimSpace(req.Name),
+		URL:           normalized,
+		ProxyProtocol: proxyPoolKnownProtocol(req.URL),
+		Enabled:       enabled,
 	}
 	if err := model.CreateProxyPoolProxy(proxy); err != nil {
 		common.ApiError(c, err)
@@ -208,6 +221,7 @@ func UpdateProxyPoolProxy(c *gin.Context) {
 			return
 		}
 		proxy.URL = normalized
+		proxy.ProxyProtocol = proxyPoolKnownProtocol(url)
 	}
 	if req.Name != "" {
 		proxy.Name = strings.TrimSpace(req.Name)

@@ -18,7 +18,7 @@ func TestPublicProxyObservationsExcludeUnusableHealthAndHideCredentials(t *testi
 	db := healthTestDB(t)
 	now := time.Now()
 	rows := []model.ProxyPoolProxy{
-		{URL: "socks5://fixture-user:fixture-password@192.0.2.1:1080", SourceName: "fixture", Enabled: true, LastTestStatus: "ok", LastTestedAt: now.Unix(), EgressIP: "203.0.113.1"},
+		{URL: "socks5://fixture-user:fixture-password@192.0.2.1:1080", SourceName: "fixture", ProxyProtocol: "socks5", Enabled: true, LastTestStatus: "ok", LastTestedAt: now.Unix(), EgressIP: "203.0.113.1"},
 		{URL: "http://192.0.2.2:8080", SourceName: "fixture", Enabled: false, LastTestStatus: "ok", LastTestedAt: now.Unix(), EgressIP: "203.0.113.2"},
 		{URL: "http://192.0.2.3:8080", SourceName: "fixture", Enabled: true, AutoDisabled: true, LastTestStatus: "ok", LastTestedAt: now.Unix(), EgressIP: "203.0.113.3"},
 		{URL: "http://192.0.2.4:8080", SourceName: "fixture", Enabled: true, LastTestStatus: "ok", LastTestedAt: now.Add(25 * time.Hour).Unix(), EgressIP: "203.0.113.4"},
@@ -37,6 +37,7 @@ func TestPublicProxyObservationsExcludeUnusableHealthAndHideCredentials(t *testi
 	require.Len(t, page.Items, 1)
 	assert.Equal(t, "192.0.2.1", page.Items[0].Host)
 	assert.Equal(t, "1080", page.Items[0].Port)
+	assert.Equal(t, "socks5", page.Items[0].Protocol)
 	body, err := common.Marshal(page)
 	require.NoError(t, err)
 	assert.NotContains(t, string(body), "fixture-user")

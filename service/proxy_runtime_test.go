@@ -15,8 +15,8 @@ func TestVPNGateReadinessRequiresTrafficProbeAndRespectsCooldown(t *testing.T) {
 	m := NewVPNGateManager()
 	m.slots = map[int]*vpngateTunnelSlot{
 		0: {index: 0, status: "connected", proxyURL: "vpngate://unprobed", latencyMs: 1},
-		1: {index: 1, status: "connected", proxyURL: "vpngate://ready", latencyMs: 50, lastProbed: time.Now()},
-		2: {index: 2, status: "connected", proxyURL: "vpngate://cooled", latencyMs: 20, lastProbed: time.Now()},
+		1: {index: 1, status: "connected", proxyURL: "vpngate://ready", egressIP: "198.51.100.1", latencyMs: 50, lastProbed: time.Now()},
+		2: {index: 2, status: "connected", proxyURL: "vpngate://cooled", egressIP: "198.51.100.2", latencyMs: 20, lastProbed: time.Now()},
 	}
 	proxy429Cooldown.Store("vpngate://cooled", time.Now().Add(time.Minute))
 	t.Cleanup(func() { proxy429Cooldown.Delete("vpngate://cooled") })
@@ -55,9 +55,9 @@ func TestPsiphonStatusOnlyReportsLiveObservations(t *testing.T) {
 func TestVPNGateSlotsUseMeasuredLatencyOrderWithUnknownLast(t *testing.T) {
 	m := NewVPNGateManager()
 	m.slots = map[int]*vpngateTunnelSlot{
-		0: {index: 0, status: "connected", proxyURL: "vpngate://slow", latencyMs: 80, lastProbed: time.Now()},
+		0: {index: 0, status: "connected", proxyURL: "vpngate://slow", egressIP: "198.51.100.3", latencyMs: 80, lastProbed: time.Now()},
 		1: {index: 1, status: "warming", latencyMs: 1},
-		2: {index: 2, status: "connected", proxyURL: "vpngate://fast", latencyMs: 20, lastProbed: time.Now()},
+		2: {index: 2, status: "connected", proxyURL: "vpngate://fast", egressIP: "198.51.100.4", latencyMs: 20, lastProbed: time.Now()},
 	}
 	st := m.Status()
 	require.Len(t, st.Slots, 3)
@@ -67,7 +67,7 @@ func TestVPNGateSlotsUseMeasuredLatencyOrderWithUnknownLast(t *testing.T) {
 
 func TestVPNGateCapacityLeaseIsIdempotent(t *testing.T) {
 	m := NewVPNGateManager()
-	m.slots[0] = &vpngateTunnelSlot{status: "connected", proxyURL: "vpngate://capacity", latencyMs: 20, lastProbed: time.Now(), inflight: 3}
+	m.slots[0] = &vpngateTunnelSlot{status: "connected", proxyURL: "vpngate://capacity", egressIP: "198.51.100.5", latencyMs: 20, lastProbed: time.Now(), inflight: 3}
 	sel, ok := m.AcquireTunnel(nil)
 	require.True(t, ok)
 	_, ok = m.AcquireTunnel(nil)
@@ -125,17 +125,17 @@ func TestVPNGateWatchdogToleratesOneProbeErrorBeforeReplacing(t *testing.T) {
 		launches = append(launches, srv.IP)
 		return "vpngate://" + srv.IP, 0, nil, nil
 	}
-	m.prober = func(_ context.Context, proxyURL string) (int64, error) {
-		return 20, nil
+	m.prober = func(_ context.Context, proxyURL string) (int64, string, error) {
+		return 20, "198.51.100.1", nil
 	}
 	slot := m.startSlot(0, m.servers[0])
 	require.Equal(t, "connected", slot.status)
 
-	m.prober = func(_ context.Context, proxyURL string) (int64, error) {
+	m.prober = func(_ context.Context, proxyURL string) (int64, string, error) {
 		if strings.Contains(proxyURL, "203.0.113.1") {
-			return 0, context.DeadlineExceeded
+			return 0, "", context.DeadlineExceeded
 		}
-		return 25, nil
+		return 25, "198.51.100.2", nil
 	}
 	m.mu.Lock()
 	slot.lastProbed = time.Now().Add(-2 * time.Minute)
@@ -157,7 +157,7 @@ func TestVPNGateReplaceWithoutCandidateDoesNotDegradeLiveSlot(t *testing.T) {
 	m.targetSlots = 1
 	m.servers = nil
 	m.slots[0] = &vpngateTunnelSlot{
-		index: 0, status: "connected", proxyURL: "vpngate://only", latencyMs: 20,
+		index: 0, status: "connected", proxyURL: "vpngate://only", egressIP: "198.51.100.7", latencyMs: 20,
 		lastProbed: time.Now(), server: VPNGateServer{IP: "203.0.113.1"},
 	}
 	replaced := m.ReplaceSlot(0, "test")
@@ -191,7 +191,7 @@ func TestVPNGateFreshSlotLeaseIsIdempotent(t *testing.T) {
 	m.launcher = func(context.Context, int, VPNGateServer) (string, int, *exec.Cmd, error) {
 		return "vpngate://fresh-lease", 0, nil, nil
 	}
-	m.prober = func(context.Context, string) (int64, error) { return 20, nil }
+	m.prober = func(context.Context, string) (int64, string, error) { return 20, "198.51.100.20", nil }
 	fresh, ok := m.SpinUpFreshUntestedTunnel(nil)
 	require.True(t, ok)
 	another, ok := m.AcquireTunnel(nil)
@@ -208,12 +208,12 @@ func TestVPNGateFreshTunnelDoesNotReplaceLeasedSlot(t *testing.T) {
 	m.servers = []VPNGateServer{{IP: "192.0.2.2"}}
 	m.slots[0] = &vpngateTunnelSlot{
 		index: 0, status: "connected", proxyURL: "vpngate://busy", inflight: vpngateMaxInflightPerSlot,
-		lastProbed: time.Now(),
+		lastProbed: time.Now(), egressIP: "198.51.100.8",
 	}
 	m.launcher = func(context.Context, int, VPNGateServer) (string, int, *exec.Cmd, error) {
 		return "vpngate://replacement", 0, nil, nil
 	}
-	m.prober = func(context.Context, string) (int64, error) { return 10, nil }
+	m.prober = func(context.Context, string) (int64, string, error) { return 10, "198.51.100.10", nil }
 
 	selection, ok := m.SpinUpFreshUntestedTunnel(map[string]bool{"vpngate://busy": true})
 	assert.False(t, ok)

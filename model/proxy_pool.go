@@ -20,6 +20,7 @@ type ProxyPoolProxy struct {
 	Name           string `json:"name" gorm:"type:varchar(191);not null;default:''"`
 	URL            string `json:"url" gorm:"type:text;not null"`
 	ProxyType      string `json:"proxy_type" gorm:"type:varchar(32);default:'standard'"`
+	ProxyProtocol  string `json:"proxy_protocol" gorm:"type:varchar(16);not null;default:''"`
 	SourceName     string `json:"source_name,omitempty" gorm:"type:varchar(191);not null;default:''"`
 	SourceSeenAt   int64  `json:"source_seen_at,omitempty" gorm:"not null;default:0"`
 	SourceSweep    string `json:"-" gorm:"type:varchar(64);not null;default:''"`
@@ -273,9 +274,13 @@ func ImportProxySourceBatch(ctx context.Context, sweep string, proxies []ProxyPo
 		counted[p.URL] = true
 		candidates++
 		if seen[p.URL] && p.SourceName != "" {
-			if err := tx.Model(&ProxyPoolProxy{}).Where("url = ?", p.URL).Updates(map[string]any{
+			updates := map[string]any{
 				"source_name": p.SourceName, "source_seen_at": now, "source_sweep": sweep,
-			}).Error; err != nil {
+			}
+			if p.ProxyProtocol != "" {
+				updates["proxy_protocol"] = p.ProxyProtocol
+			}
+			if err := tx.Model(&ProxyPoolProxy{}).Where("url = ?", p.URL).Updates(updates).Error; err != nil {
 				return 0, 0, err
 			}
 		}

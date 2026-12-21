@@ -122,6 +122,16 @@ func TestGitHubProxySourceDerivesPerFileCommitFeed(t *testing.T) {
 	assert.Empty(t, truncated.Feed)
 }
 
+func TestProxySourceKeepsUnknownProtocolSeparateFromTransportFallback(t *testing.T) {
+	unknown := githubProxySource("fixture all-proxies", "https://raw.githubusercontent.com/example/list/main/all.txt")
+	assert.Empty(t, unknown.Protocol)
+	assert.Equal(t, "http", unknown.Scheme, "bare entries still need a transport fallback")
+
+	known := githubProxySource("fixture socks5", "https://raw.githubusercontent.com/example/list/main/socks5.txt")
+	assert.Equal(t, "socks5", known.Protocol)
+	assert.Equal(t, "socks5", known.Scheme)
+}
+
 func TestNormalizeProxyURLAcceptsOnlyDialableEntries(t *testing.T) {
 	cases := []struct {
 		raw    string
@@ -238,6 +248,7 @@ func TestRefreshProxySourcesDeduplicatesAcrossSourcesAndSkipsStale(t *testing.T)
 	for _, row := range rows {
 		assert.True(t, row.Enabled)
 		assert.Equal(t, "standard", row.ProxyType)
+		assert.Empty(t, row.ProxyProtocol, "generic fixture names do not establish protocol")
 		assert.Equal(t, row.Name, row.SourceName)
 		assert.Positive(t, row.SourceSeenAt)
 	}

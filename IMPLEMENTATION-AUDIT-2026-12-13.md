@@ -1,6 +1,6 @@
 # 13 Aralık 2026 — kullanıcı isteği, yeniden denetim ve devam kaydı
 
-**Güncel kapsam notu (Dilim 50):** 20 Aralık'taki genişletilmiş proxy/tünel isteği nedeniyle R29–R32 yeniden `IN_PROGRESS`. Hourly uncapped public-list ingestion, automatic pinned Psiphon runtime provisioning, and the SMTP timeout-fixture repair are implemented and pass local Go/build checks. The full frontend suite remains 1 test short of green. Tor/WARP/WireGuard transports, channel-target admission, and live evidence of 24 distinct exits remain incomplete. `VERIFIED_LOCAL` applies only to the stated environment and behavior. GitHub push is not production deployment.
+**Güncel kapsam notu (Dilim 51):** 20 Aralık'taki genişletilmiş proxy/tünel isteği nedeniyle R29–R32 yeniden `IN_PROGRESS`. Hourly uncapped public-list ingestion, automatic pinned Psiphon runtime provisioning, and the SMTP timeout-fixture repair are implemented and pass local Go/build checks. Psiphon clientlib Go-kütüphanesi gömme araştırması 21 Aralık'ta tamamlandı ve **uygulanmadı**: process-global notice writer/datastore per-channel yaşam döngüsüyle çakışıyor, kurulu Go 1.27.0'da runtime panic var, GPL-3.0 kararı çözülmedi; üretim alt süreç olarak kalıyor. Bilinmeyen proxy türleri artık ayrı `proxy_protocol` metadatasından gelir ve tür hücresi boş gösterilir (URL scheme'den türetilmez). The full frontend suite remains 1 test short of green. Tor/WARP/WireGuard transports, channel-target admission, and live evidence of 24 distinct exits remain incomplete. `VERIFIED_LOCAL` applies only to the stated environment and behavior. GitHub push is not production deployment.
 
 [Madde bazında sonuçlar](#kabul-listesi-yeniden-gönderilen-isteğin-tekrarları-birleştirildi) · [Eski rapordaki düzeltmeler](#eski-raporla-karşılaştırma) · [Engeller ve gereken kanıt](#devam-kaydı)
 
@@ -56,7 +56,7 @@
 | R26 | VERIFIED_LOCAL | Görüntü/video kanalındaki yeni mesajlardan sonra yönerge altta yeniden gönderilir ve sabitlenir; ardından eski bot yönergesi silinir. Yeniden bağlanma, izin ve 429 davranışı yerel Discord REST taklidiyle doğrulandı. |
 | R27 | VERIFIED_LOCAL | Discord OAuth kapalıysa UI ve backend botu etkinleştirmez. OAuth kapatılınca bot bayrağı aynı işlemde kapanır ve yerel bot durur. |
 | R28 | VERIFIED_LOCAL | Discord /link özel yanıtı, beş dakikalık tek kullanımlık kod ve bağlantı, profil kod girişi ve OAuth doğrulaması. Yanlış hesap, oturum, tekrar ve ikinci sahip reddi yerelde doğrulandı. Canlı Discord denenmedi. |
-| R29 | IN_PROGRESS | **222 kaynak** (206 GitHub URL'si / 32 depo + 16 API) korunuyor. Dilim 50 WIP: listeler saatlik yenileniyor; public liste toplamında/kaynak başına aday sayısında tavan yok, akışlı özel geçici spool + 500 satırlık kalıcı DB transaction batch kullanılıyor. Geonode advertised pagination metadata zorunlu. Automatic Psiphon process-runtime installer is implemented but not yet fully released; it is not embedded Go. Tor/WARP/WireGuard integration remains absent. Four public API families weren't live-verified from this machine. |
+| R29 | IN_PROGRESS | **222 kaynak** (206 GitHub URL'si / 32 depo + 16 API) korunuyor. Dilim 50 WIP: listeler saatlik yenileniyor; public liste toplamında/kaynak başına aday sayısında tavan yok, akışlı özel geçici spool + 500 satırlık kalıcı DB transaction batch kullanılıyor. Geonode advertised pagination metadata zorunlu. Automatic Psiphon process-runtime installer is implemented but not yet fully released; it is not embedded Go. Clientlib embedding was investigated on 2026-12-21 and is blocked: package-global notice writer/datastore conflict with the per-channel lifecycle, the pinned clientlib test binary panics under installed Go 1.27.0 (`tls.ConnectionState doesn't match`), and the GPL-3.0 licensing decision is unresolved — no production dependency on psiphon-tunnel-core was added. Unknown proxy protocols are stored separately (`proxy_protocol`) and displayed blank instead of inferred from the URL scheme. Tor/WARP/WireGuard integration remains absent. Four public API families weren't live-verified from this machine. |
 | R30 | IN_PROGRESS | Source acquisition is capped by concurrency (≤4 simultaneous source downloads), per-source duration and page/malformed-record guards, not by the number of endpoints per source or sweep. HTTP 429 halts pending requests; Retry-After is preserved. Health checks use serialized 64-row due-queue keyset batches and a 55-second cycle budget (no hourly-per-record guarantee under load). DB spool import is transactional in batches; cross-process uniqueness/scaling remains unproven. |
 | R31 | IN_PROGRESS | Yönetilen havuz atamaları yalnız Anon kanallarda; legacy non-Anon key binding'i fail-closed. Normal elle ayarlanan kanal proxy'si korunur. Güncel ipify çıkış kontrolü gerçek kanal yanıtı değildir: kanal/model-hedefi ön doğrulama ve tüm transportlarda kabul kapısı hâlâ eksik. 429 beklemesi korunur; sıfır hata/dağıtık cooldown garantisi yok. |
 | R32 | IN_PROGRESS | Public bölüm gerçek egress/protokol/host/port/gecikme ve yalnız mevcutsa pasif uygulama hızını gösterir; kapsam açıkça `egress_only`. Psiphon gözlenen farklı IP'leri, VPNGate slotları gösterir; hedef 24 gerçek farklı IP'yi kanıtlamaz. Tor/WARP/WireGuard için canlı bölüm/ölçüm henüz uygulanmadı; eksik satır veya hız üretilmez. |
@@ -876,7 +876,7 @@
 
 ## Devam kaydı
 
-**39 VERIFIED_LOCAL, 4 IN_PROGRESS, 5 BLOCKED, 1 NOT_SUPPORTED.** R29–R32 genişletilmiş istek için yeniden açık; güncel kısmi teslim ve kalan işler Dilim 50 WIP'te. Yeni kanıt geldiğinde ilgili satırı ve doğrulama kaydını birlikte güncelle. Aşağıdaki beş production engeli sürüyor:
+**39 VERIFIED_LOCAL, 4 IN_PROGRESS, 5 BLOCKED, 1 NOT_SUPPORTED.** R29–R32 genişletilmiş istek için yeniden açık; güncel kısmi teslim ve kalan işler Dilim 51 WIP'te. Yeni kanıt geldiğinde ilgili satırı ve doğrulama kaydını birlikte güncelle. Aşağıdaki beş production engeli sürüyor:
 
 | ID | Devam için gereken bilgi veya çalışma |
 | --- | --- |
@@ -1578,3 +1578,168 @@ değişikliği yok; YAML sırları kullanılmadı veya rapora alınmadı. Gerçe
   MySQL/PostgreSQL migration execution for this change, multi-instance source
   dedup, remote live channel calls and all production storage/network evidence
   remain unverified. These are not made complete by Windows/SQLite fixture tests.
+
+## 2026-12-21 devam kaydı — Psiphon clientlib gömme araştırması ve bilinmeyen proxy türü boş gösterimi (Dilim 51)
+
+Başlangıçta uzak `main` `7c282b93aca573242c6984ac7ac4dcae74fb091b` idi. Compose/privileged/root/host network değişikliği yok; IP veya kimlik rotasyonuyla 429/limit aşımı yok; canlı çıkış veya kanal hedefi başarısı uydurulmadı.
+
+### Psiphon'u Go içine gömme araştırması (R29; sonuç: üretimde uygulanmadı)
+
+- Aday: `github.com/Psiphon-Labs/psiphon-tunnel-core/ClientLibrary/clientlib`
+  v1.0.11-0.20240424194431-3612a5a6fb4c (commit
+  `3612a5a6fb4c48e4ab6693f8c18a6b57eea8793e`), GPL-3.0, go 1.21, DTLS için
+  `replace github.com/mingyech/dtls/v2`. Güncel upstream master Go
+  1.26.0/toolchain go1.26.11 istiyor; bu ortamdaki kurulu araç zinciri Go 1.27.0.
+- **Global durum çakışması (uygulama engeli):** `clientlib.StartTunnel` her
+  çağrıda paket-global `psiphon.SetNoticeWriter` yazıyor; `psiphon.OpenDataStore`/
+  `CloseDataStore` process-global ve refcount'lu (`psiphon/dataStore.go` satır
+  59–72 ve 163); `PsiphonTunnel.Stop()` "Not safe to call concurrently with
+  Start" diyor ve global datastore'yu kapatıyor. `service/psiphon.go`'daki
+  kanal başına bağımsız Start/Stop yaşam döngüsüyle (tunnel başına datastore,
+  eşzamanlı kanallar) doğrudan çakışıyor; tek bir notice writer/yazar adayı
+  vardır. Gömme, mevcut yaşam döngüsü değiştirilmeden güvenli değil.
+- **Runtime engeli:** `go test -mod=mod ./ClientLibrary/clientlib -run '^$'`
+  derleniyor ancak test binary'si çalışma anında panik veriyor:
+  `panic: tls.ConnectionState doesn't match` (`psiphon-tls/unsafe.go:42`,
+  kurulu Go 1.27.0). `-mod=vendor` çalıştırması eksik vendor bağımlılıklarıyla
+  başarısız. Compile-only `go test -c` çapraz derlemeleri `linux/arm64` ve
+  `windows/arm64` için başarılı (artefaktlar `%TEMP%\opencode\`) — bu yalnız
+  derleme kanıtıdır, çalışma zamanı kanıtı değildir.
+- **Lisans:** upstream clientlib kaynağı GPL-3.0; gömme lisans kararı çözülmedi.
+- **Sonuç:** `psiphon-tunnel-core` için üretim bağımlılığı eklenmedi;
+  `service/psiphon.go` alt süreç olarak, `service/psiphon_runtime.go`
+  indirici olarak yerinde bırakıldı. Güvenli ilerleme yolları: (a) global
+  notice writer/datastore'yu kanal başına duruma taşıyan yetkili fork, (b) Go
+  1.27 uyum düzeltmesi + runtime kanıtı, (c) lisans onayı — üçü de yetkili
+  karar gerektiriyor.
+
+### Bilinmeyen proxy türü boş gösterimi (R29)
+
+- `model/proxy_pool.go`: yeni `ProxyProtocol string` alanı (varchar(16), not
+  null, default '') AutoMigrate ile sütun ekleyerek geliyor;
+  `ImportProxySourceBatch` yalnız `proxy_protocol` non-empty olduğunda güncelliyor, böylece provenansı olmayan eski satırlar boş kalıyor.
+- `service/proxy_source.go`: `ProxySource.Protocol`; `proxySourceProtocol`
+  yalnız kaynak *adındaki* exact `http`/`https`/`socks4`/`socks5` token'ını
+  sözleşme olarak alıyor, aksi halde "". `Scheme` "http" transport fallback
+  olarak kalmaya devam ediyor; bare liste girişleri fallback şemayla
+  normalize ediliyor, import `ProxyProtocol: outcome.source.Protocol` yazıyor.
+- `controller/proxy_pool.go`: `proxyPoolKnownProtocol` — batch create/create/
+  update protokolü yalnız raw URL'de açık `://` şeması varsa saklıyor.
+- `service/proxy_public_lists.go`: `PublicProxyObservation.Protocol` artık
+  `p.ProxyProtocol`'den geliyor, URL scheme'den türetilmiyor.
+- UI: `web/src/features/proxy-pool/api.ts` `proxy_protocol?: string`;
+  `index.tsx` `getProxyProtocol` yalnız `proxy_protocol`'ten okuyup yoksa `''`
+  döndürüyor (URL scheme'den infüzyon yok); bilinmeyen türde badge hiç render
+  edilmiyor — envanter satırı ve detay paneli boş kalıyor (boş pill yok);
+  `components/public-proxy-lists.tsx` type hücresi boşta iken boş.
+- Regression testleri: `controller/proxy_health_test.go`
+  `TestProxyPoolCreateKeepsBareTransportFallbackOutOfDisplayedProtocol` (bare →
+  blank, `socks5://` → socks5); `service/proxy_source_test.go`
+  `TestProxySourceKeepsUnknownProtocolSeparateFromTransportFallback` + refresh
+  satırları boş `ProxyProtocol` assert ediyor; `service/proxy_public_lists_test.go`
+  `ProxyProtocol` set/assert; `web/.../__tests__/public-lists.test.tsx` ve
+  `health.test.tsx` blank-type vakaları (envanter hücresi görünür metinde boş).
+
+### Dilim 51 doğrulama
+
+- `go test ./service ./model ./controller -run
+  'TestProxySource|TestRefreshProxySources|TestPublicProxyObservations|TestProxyHealth|TestProxyPoolCreate'
+  -count=1` PASS; `go build ./...` PASS;
+  `cd relaykit && GOWORK=off go build ./...` PASS; `git diff --check` clean.
+- `bun run typecheck` PASS; değişen dosyalarda `oxlint`/`oxfmt --check` PASS;
+  `bun run test` ile proxy-pool üç dosyası (public-lists, health,
+  observed-tunnels) **3 dosya / 10 test PASS, exit 0**.
+- Full frontend suite bu turda koşulmadı; son bilinen sonuç Dilim 50'de
+  belgelendiği gibi 157/158 dosya, 716/717 test (HF Endpoints small-screen).
+  Full Go suite bu turda yeniden koşulmadı; son bilinen PASS Dilim 50'de.
+- Commit: kod + bu rapor `main` üzerinde commit/push sonrası uzak SHA ile
+  güncellenecek.
+
+### Dilim 51 — hâlâ açık
+
+- Gömülü Psiphon yok (yukarıdaki üç engel); 24 farklı canlı çıkış yok;
+  per-IP kanal hedefi kabulü yok; Tor/WARP/WireGuard yok.
+- MySQL/PostgreSQL AutoMigrate sütun ekleme bu turda çalıştırılmadı (SQLite
+  fixture testleriyle doğrulandı); production image/runtime kanıtı yok.
+
+## 2026-12-21 devam kaydı — tünel aday araştırması ve ölçülen VPNGate egress (Dilim 52)
+
+Bu dilim önceki kirli çalışma ağacını korur; commit/push yapılmadı. Amaç,
+VPNGate slotunda sunucu IP'si ile gerçekten tünelden çıkan IP'yi ayırmak ve
+uygun olmayan tekrar çıkışları gözlemlenebilir biçimde reddetmektir. Bu çalışma
+5 türün her birinde 24 farklı canlı çıkışı kanıtlamaz.
+
+### VPNGate egress gözlemi ve tekilleştirme
+
+- `service/vpngate.go`: VPNGate sağlık probe'u artık
+  `https://api.ipify.org?format=json` cevabını 1 KiB sınırıyla okur; IP'yi
+  `net/netip` ile parse edip global-unicast/özel/loopback/multicast/unspecified
+  kontrollerinden geçirir. Probe sonucu gecikme + gözlenen egress IP'dir;
+  cevap yoksa/bozuksa slot kullanıma açılmaz.
+- `VPNGateSlotSummary.IP` feed'deki VPNGate sunucusunu (`server IP`) göstermeye
+  devam eder; yeni `egress_ip` yalnız probe ile ölçülen dış IP'dir. `Status`
+  çıktısı da iki alanı ayrı sunar. `AcquireTunnel` ve unified selection
+  `EgressIP` alanı artık ölçülen değeri döndürür.
+- Slot başlangıcında mevcut slotlarla aynı ölçülen IP dönmüşse kurulan proxy
+  kapatılır (embedded listener ayrıca kapatılır; dış process varsa öldürülür)
+  ve feed'deki farklı sunucu adayı denenir. Deneme adedi aday sayısı ile 24
+  warm-pool hedefinin küçüğüyle sınırlıdır; feed yetersizse sonsuz döngü yoktur.
+  Watchdog yeni ölçümde başka slotla çakışma görürse yalnız o slotu
+  değiştirmeyi dener. Bu, sağlayıcının yeni bir IP vereceğini garanti etmez.
+- UI VPNGate tablosunda `Server IP` ile `Egress IP` sütunları farklıdır.
+  Eksik ölçüm `—` gösterir; server adresi çıkış IP'si diye sunulmaz.
+- Regression: `TestParseVPNGateProbeEgressIPRequiresValidPublicAddress`;
+  `TestStartSlotRejectsDuplicateObservedEgressIPAndTriesAnotherRelay`, aynı
+  zamanda `AcquireTunnel`, status API ve satır alanlarını doğrular. Mevcut
+  VPNGate watchdog/feed/weighted-selection regression'ları da güncellendi.
+
+### Psiphon, WARP ve Tor araştırması
+
+- Psiphon mevcut uygulamada bölge ayarı (ör. TR/US) alabiliyor; ancak kanal
+  başına bir dış Psiphon prosesi ve tek yerel SOCKS endpoint'i var.
+  `TunnelPoolSize=24` Psiphon çekirdeğinin pool ayarıdır; kanal başına 24 ayrı,
+  uygulamanın tek tek pinleyebildiği public çıkış IP'si değildir. Bölge seçimi
+  sunucu/aday tercihi sağlar, egress IP garantisi vermez. Mevcut bağımlılık
+  gömme engelleri Dilim 51'de kayıtlıdır.
+- Cloudflare resmi tüketici Linux rehberi `cloudflare-warp` paket kurulumu,
+  `warp-cli registration new` ve `warp-cli connect` adımlarını belgeliyor.
+  Zero Trust ekip girişi tüketici kaydında gösterilmese de cihaz kaydı ve
+  istemci/runtime gereksinimi ortadan kalkmıyor. Resmi consumer Local Proxy
+  masaüstü istemci modudur; Cloudflare One Local Proxy ise ayrı Zero Trust
+  özelliğidir ve MASQUE/HTTP/3/UDP kullanır. Ayrıntılar
+  `docs/network-client-libraries.md` içinde.
+- `python273/cf-warp-dialcontext` MIT v0.1.0 (commit
+  `3484e0ac87debf38d585d771359d47c5f9e83326`) Windows testinde 0600 dosya modu
+  beklentisi yüzünden başarısız oldu; yeni ve tek unsigned commitli resmi
+  olmayan istemci olarak üretime alınmadı. `SlasshyOverhere/warp-sdk` MIT,
+  commit `9007c319bfc6a1824669993575c5ae1a650313ae` offline short testlerini
+  geçti ancak yeni/resmi olmayan; canlı kayıt yapılmadı, `go.mod`'a eklenmedi.
+  Rotation API veya ayrı WARP device kayıtları 24 benzersiz çıkış kanıtı
+  değildir; sağlayıcı kayıt limitlerini aşmak amacıyla toplu kayıt yapılmadı.
+- `n0madic/go-tor-client` MIT commit
+  `7a54ef6d2b7a62424167180f035c6afbfc72efa3` offline `go test -short ./...`
+  geçti; proje kendi tanımında modern protokol altkümesine sahip minimal,
+  resmi olmayan Go istemcisidir. Güvenlik/anonymity değerlendirmesi veya 24
+  canlı Tor exit IP garantisi olmadığı için eklenmedi.
+- WireGuard için yetkilendirilmiş peer/config veya 24 ayrı exit sağlayan
+  altyapı verilmedi; WARP ve WireGuard ayrı kavramlardır (WARP istemcisi
+  WireGuard tüneli kullanabilir, bu da bağımsız public exits sağlamaz).
+
+### Dilim 52 doğrulama ve açık kabul ölçütleri
+
+- Root `go build ./...` PASS. Derlenmiş service test binary'siyle
+  `TestProxySource|TestRefreshProxySources|TestPublicProxyObservations|TestStartSlot|TestVPNGate|TestWave7VPNGate|TestPauseUnified|TestParseVPNGateProbeEgressIP` PASS;
+  derlenmiş controller test binary'siyle `TestProxyHealth|TestProxyPoolCreate`
+  PASS. Windows `go test` bazen test binary'si process tarafından kullanımda iken
+  unlink hatası verdiğinden doğrulamada derleyip binary'yi doğrudan çalıştırma kullanıldı.
+- UI'de `health.test.tsx`, `observed-tunnels.test.tsx` ve `public-lists.test.tsx`
+  **3 dosya / 10 test PASS**; `bun run typecheck`, değişen altı dosyada `oxlint`
+  ve `oxfmt --check` PASS.
+- `git diff --check` PASS. Tam Go/frontend suite ve 24×5 canlı çıkış kabulü bu dilimde
+  çalıştırılmadı/doğrulanmadı. `go build` çevrimdışı/derleme kanıtıdır, canlı
+  VPN bağlantı kanıtı değildir.
+- Hâlâ açık: Tor/WARP/WireGuard runtime entegrasyonu yok; VPNGate feed'in
+  farklı IP sağlayacağı garanti edilemez; Psiphon egress'i kanal başına
+  bağımsız 24 route olarak pinlenmiyor; 24 ayrı, gözlemlenmiş egress ve her
+  kanal hedefinde per-IP başarı ölçütü sağlanmadı. SQLite fixture dışındaki
+  MySQL/PostgreSQL migration çalıştırması da bu dilimde yapılmadı.

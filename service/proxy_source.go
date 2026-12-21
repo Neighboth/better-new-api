@@ -47,30 +47,37 @@ const (
 // ProxySource is one public inventory feed. Feed is the GitHub commits Atom
 // feed of the same file and acts as the freshness gate.
 type ProxySource struct {
-	Name   string
-	URL    string
-	Format string
-	Feed   string
-	Scheme string // Default for bare endpoints; an explicit URL scheme wins.
+	Name     string
+	URL      string
+	Format   string
+	Feed     string
+	Scheme   string // Transport fallback for bare endpoints.
+	Protocol string // Contract-known protocol; empty means mixed/unspecified.
 }
 
 // githubProxySource derives the per-file commits feed of a raw GitHub URL so
 // every GitHub list is gated by its own commit history.
 func githubProxySource(name, rawURL string) ProxySource {
-	return ProxySource{Name: name, URL: rawURL, Format: ProxySourceFormatList, Feed: githubCommitsFeedURL(rawURL), Scheme: proxySourceScheme(rawURL)}
+	protocol := proxySourceProtocol(name)
+	scheme := protocol
+	if scheme == "" {
+		scheme = "http"
+	}
+	return ProxySource{Name: name, URL: rawURL, Format: ProxySourceFormatList, Feed: githubCommitsFeedURL(rawURL), Scheme: scheme, Protocol: protocol}
 }
 
-// HTTPS lists commonly advertise HTTP CONNECT capability, not TLS-to-proxy.
-// Infer only SOCKS protocol tokens; preserve explicit endpoint schemes.
-func proxySourceScheme(rawURL string) string {
-	for _, token := range strings.FieldsFunc(strings.ToLower(rawURL), func(r rune) bool {
+// A bare endpoint still uses HTTP as its dialing fallback, but that fallback
+// is not displayed as a known protocol.
+func proxySourceProtocol(sourceName string) string {
+	for _, token := range strings.FieldsFunc(strings.ToLower(sourceName), func(r rune) bool {
 		return !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9'))
 	}) {
-		if token == "socks4" || token == "socks5" {
+		switch token {
+		case "http", "https", "socks4", "socks5":
 			return token
 		}
 	}
-	return "http"
+	return ""
 }
 
 func githubCommitsFeedURL(rawURL string) string {
@@ -316,8 +323,14 @@ func DefaultProxySources() []ProxySource {
 		{Name: "OpenProxyList socks5", URL: "https://api.openproxylist.xyz/socks5.txt", Format: ProxySourceFormatList},
 	}
 	for i := range sources {
+		if sources[i].Protocol == "" {
+			sources[i].Protocol = proxySourceProtocol(sources[i].Name)
+		}
 		if sources[i].Scheme == "" {
-			sources[i].Scheme = proxySourceScheme(sources[i].URL)
+			sources[i].Scheme = sources[i].Protocol
+			if sources[i].Scheme == "" {
+				sources[i].Scheme = "http"
+			}
 		}
 	}
 	return sources
@@ -837,11 +850,12 @@ func RefreshProxySources(ctx context.Context) ProxySourceRefreshResult {
 		scanner.Buffer(make([]byte, 4096), 1<<20)
 		for scanner.Scan() {
 			queued = append(queued, model.ProxyPoolProxy{
-				Name:       outcome.source.Name,
-				SourceName: outcome.source.Name,
-				URL:        scanner.Text(),
-				ProxyType:  "standard",
-				Enabled:    true,
+				Name:          outcome.source.Name,
+				SourceName:    outcome.source.Name,
+				URL:           scanner.Text(),
+				ProxyType:     "standard",
+				ProxyProtocol: outcome.source.Protocol,
+				Enabled:       true,
 			})
 			if len(queued) == proxySourceBatchSize {
 				if err = flush(); err != nil {

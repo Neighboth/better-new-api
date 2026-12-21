@@ -12,6 +12,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -63,7 +64,8 @@ type VPNGateSlotSummary struct {
 	SlotIndex   int    `json:"slot_index"`
 	ProxyURL    string `json:"proxy_url"`
 	HostName    string `json:"host_name"`
-	IP          string `json:"ip"`
+	IP          string `json:"ip"` // VPNGate server address, not the observed Internet egress.
+	EgressIP    string `json:"egress_ip"`
 	Country     string `json:"country"`
 	Sessions    int    `json:"sessions"`
 	LatencyMs   int64  `json:"latency_ms"`
@@ -101,6 +103,7 @@ type UnifiedTunnelSelection struct {
 type vpngateTunnelSlot struct {
 	index         int
 	server        VPNGateServer
+	egressIP      string
 	port          int
 	proxyURL      string
 	status        string // warming | connected | degraded | error
@@ -119,7 +122,7 @@ type vpngateTunnelSlot struct {
 }
 
 type vpngateSlotLauncher func(ctx context.Context, slotIdx int, srv VPNGateServer) (proxyURL string, port int, cmd *exec.Cmd, err error)
-type vpngateSlotProber func(ctx context.Context, proxyURL string) (latencyMs int64, err error)
+type vpngateSlotProber func(ctx context.Context, proxyURL string) (latencyMs int64, egressIP string, err error)
 type vpngateFeedFetcher func(ctx context.Context) ([]VPNGateServer, error)
 
 // VPNGateManager maintains a scheduled 10-minute server feed, pre-warmed
@@ -524,26 +527,51 @@ func launchVPNGateSlotProcess(ctx context.Context, slotIdx int, srv VPNGateServe
 	return "", 0, nil, fmt.Errorf("vpngate slot %d (%s) did not open local SOCKS5 port %d within timeout", slotIdx, srv.IP, port)
 }
 
-func probeVPNGateSlotLatency(ctx context.Context, proxyURL string) (int64, error) {
+func probeVPNGateSlotLatency(ctx context.Context, proxyURL string) (int64, string, error) {
 	client, err := GetHttpClientWithProxy(proxyURL)
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.ipify.org?format=json", nil)
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	start := time.Now()
 	resp, err := client.Do(req)
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1024))
-	if resp.StatusCode < 200 || resp.StatusCode >= 400 {
-		return 0, fmt.Errorf("probe status %d", resp.StatusCode)
+	if resp.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1024))
+		return 0, "", fmt.Errorf("probe status %d", resp.StatusCode)
 	}
-	return time.Since(start).Milliseconds(), nil
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1025))
+	if err != nil {
+		return 0, "", err
+	}
+	if len(body) > 1024 {
+		return 0, "", errors.New("probe response too large")
+	}
+	egressIP, err := parseVPNGateProbeEgressIP(body)
+	if err != nil {
+		return 0, "", err
+	}
+	return time.Since(start).Milliseconds(), egressIP, nil
+}
+
+func parseVPNGateProbeEgressIP(body []byte) (string, error) {
+	var payload struct {
+		IP string `json:"ip"`
+	}
+	if err := common.Unmarshal(body, &payload); err != nil {
+		return "", fmt.Errorf("parse egress probe response: %w", err)
+	}
+	ip, err := netip.ParseAddr(strings.TrimSpace(payload.IP))
+	if err != nil || !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsMulticast() || ip.IsUnspecified() {
+		return "", errors.New("egress probe returned an invalid public IP")
+	}
+	return ip.Unmap().String(), nil
 }
 
 // Start registers channelID as an active consumer and boots the scheduled
@@ -799,7 +827,15 @@ func (m *VPNGateManager) startSlot(slotIdx int, srv VPNGateServer) *vpngateTunne
 		err      error
 	)
 	currentSrv := srv
-	const maxSlotAttempts = 3
+	m.mu.Lock()
+	maxSlotAttempts := len(m.servers)
+	m.mu.Unlock()
+	if maxSlotAttempts > vpngateDefaultWarmPoolSize {
+		maxSlotAttempts = vpngateDefaultWarmPoolSize
+	}
+	if maxSlotAttempts < 1 {
+		maxSlotAttempts = 1
+	}
 	for attempt := 0; attempt < maxSlotAttempts; attempt++ {
 		if ctx.Err() != nil {
 			err = ctx.Err()
@@ -814,23 +850,43 @@ func (m *VPNGateManager) startSlot(slotIdx int, srv VPNGateServer) *vpngateTunne
 			// "connected" while every request through it times out.
 			if m.prober != nil {
 				probeCtx, probeCancel := context.WithTimeout(ctx, 8*time.Second)
-				latency, probeErr := m.prober(probeCtx, proxyURL)
+				latency, egressIP, probeErr := m.prober(probeCtx, proxyURL)
 				probeCancel()
 				if probeErr == nil {
 					m.mu.Lock()
 					if m.slots[slotIdx] == slot {
-						slot.latencyMs = latency
-						slot.lastProbed = time.Now()
+						duplicateEgress := false
+						for otherIndex, other := range m.slots {
+							if egressIP != "" && otherIndex != slotIdx && other != nil && other.egressIP == egressIP && other.status != "error" {
+								duplicateEgress = true
+								break
+							}
+						}
+						if duplicateEgress {
+							err = fmt.Errorf("duplicate observed VPNGate egress IP %s", egressIP)
+						} else {
+							slot.egressIP = egressIP
+							slot.latencyMs = latency
+							slot.lastProbed = time.Now()
+						}
 					}
 					m.mu.Unlock()
-					break
+					if err == nil {
+						break
+					}
+					if cmd != nil && cmd.Process != nil {
+						_ = cmd.Process.Kill()
+					}
+					CloseEmbeddedVPNGateSlot(proxyURL)
+					proxyURL = ""
+				} else {
+					err = fmt.Errorf("traffic probe failed: %w", probeErr)
+					if cmd != nil && cmd.Process != nil {
+						_ = cmd.Process.Kill()
+					}
+					CloseEmbeddedVPNGateSlot(proxyURL)
+					proxyURL = ""
 				}
-				err = fmt.Errorf("traffic probe failed: %w", probeErr)
-				if cmd != nil && cmd.Process != nil {
-					_ = cmd.Process.Kill()
-				}
-				CloseEmbeddedVPNGateSlot(proxyURL)
-				proxyURL = ""
 			} else {
 				m.mu.Lock()
 				if m.slots[slotIdx] == slot {
@@ -949,7 +1005,7 @@ func (m *VPNGateManager) RunHealthWatchdog(ctx context.Context) {
 			}
 			probeCtx, cancel := context.WithTimeout(ctx, time.Duration(maxLatency+1000)*time.Millisecond)
 			defer cancel()
-			lat, err := prober(probeCtx, slot.proxyURL)
+			lat, egressIP, err := prober(probeCtx, slot.proxyURL)
 			if err != nil {
 				// One probe timeout on a long-haul relay is common; require two
 				// consecutive errors before replacing a slot. This keeps the
@@ -973,13 +1029,26 @@ func (m *VPNGateManager) RunHealthWatchdog(ctx context.Context) {
 				m.ReplaceSlot(slot.index, "latency threshold exceeded")
 				return
 			}
+			duplicateEgress := false
 			m.mu.Lock()
 			if m.slots[slot.index] == slot {
-				slot.latencyMs = lat
-				slot.lastProbed = time.Now()
-				slot.probeFailures = 0
+				for otherIndex, other := range m.slots {
+					if egressIP != "" && otherIndex != slot.index && other != nil && other.egressIP == egressIP && other.status != "error" {
+						duplicateEgress = true
+						break
+					}
+				}
+				if !duplicateEgress {
+					slot.egressIP = egressIP
+					slot.latencyMs = lat
+					slot.lastProbed = time.Now()
+					slot.probeFailures = 0
+				}
 			}
 			m.mu.Unlock()
+			if duplicateEgress {
+				m.ReplaceSlot(slot.index, "duplicate observed egress IP")
+			}
 		}(s)
 	}
 	wg.Wait()
@@ -1049,7 +1118,7 @@ func (m *VPNGateManager) AcquireTunnel(excludeProxies map[string]bool) (*Unified
 		// A slot is usable only after its traffic probe has passed. The
 		// connected state alone only describes the VPN handshake and is not
 		// evidence that relay traffic can leave the tunnel.
-		if slot.lastProbed.IsZero() || slot.inflight >= vpngateMaxInflightPerSlot {
+		if slot.lastProbed.IsZero() || slot.egressIP == "" || slot.inflight >= vpngateMaxInflightPerSlot {
 			continue
 		}
 		if excludeProxies != nil && excludeProxies[slot.proxyURL] {
@@ -1077,7 +1146,7 @@ func (m *VPNGateManager) AcquireTunnel(excludeProxies map[string]bool) (*Unified
 	sel := &UnifiedTunnelSelection{
 		ProxyURL:  proxyURL,
 		Provider:  "vpngate",
-		EgressIP:  best.server.IP,
+		EgressIP:  best.egressIP,
 		Country:   best.server.CountryShort,
 		Sessions:  best.server.NumVpnSessions,
 		SlotIndex: best.index,
@@ -1154,7 +1223,7 @@ func (m *VPNGateManager) SpinUpFreshUntestedTunnel(excludeProxies map[string]boo
 	if slot.status != "connected" || slot.proxyURL == "" || (excludeProxies != nil && excludeProxies[slot.proxyURL]) {
 		return nil, false
 	}
-	if slot.lastProbed.IsZero() || slot.inflight >= vpngateMaxInflightPerSlot {
+	if slot.lastProbed.IsZero() || slot.egressIP == "" || slot.inflight >= vpngateMaxInflightPerSlot {
 		return nil, false
 	}
 	slot.inflight++
@@ -1163,7 +1232,7 @@ func (m *VPNGateManager) SpinUpFreshUntestedTunnel(excludeProxies map[string]boo
 	return &UnifiedTunnelSelection{
 		ProxyURL:  slot.proxyURL,
 		Provider:  "vpngate",
-		EgressIP:  slot.server.IP,
+		EgressIP:  slot.egressIP,
 		Country:   slot.server.CountryShort,
 		Sessions:  slot.server.NumVpnSessions,
 		SlotIndex: slot.index,
@@ -1227,7 +1296,7 @@ func (m *VPNGateManager) Status() VPNGatePoolStatus {
 		}
 		switch s.status {
 		case "connected":
-			if s.lastProbed.IsZero() || IsProxyRateLimited(s.proxyURL) {
+			if s.lastProbed.IsZero() || s.egressIP == "" || IsProxyRateLimited(s.proxyURL) {
 				break
 			}
 			st.ActiveSlots++
@@ -1243,6 +1312,7 @@ func (m *VPNGateManager) Status() VPNGatePoolStatus {
 			ProxyURL:    s.proxyURL,
 			HostName:    s.server.HostName,
 			IP:          s.server.IP,
+			EgressIP:    s.egressIP,
 			Country:     s.server.CountryShort,
 			Sessions:    s.server.NumVpnSessions,
 			LatencyMs:   latency,

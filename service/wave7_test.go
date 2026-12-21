@@ -71,8 +71,8 @@ func TestWave7VPNGateWeightedLoadBalancingAndIsolatedSlotReplacement(t *testing.
 		p := int(atomic.AddInt32(&nextPort, 1))
 		return fmt.Sprintf("socks5://127.0.0.1:%d", p), p, nil, nil
 	}
-	mgr.prober = func(ctx context.Context, proxyURL string) (int64, error) {
-		return 50, nil
+	mgr.prober = func(ctx context.Context, proxyURL string) (int64, string, error) {
+		return 50, proxyURL, nil
 	}
 
 	require.NoError(t, mgr.RefreshServerList(context.Background()))
@@ -103,11 +103,11 @@ func TestWave7VPNGateWeightedLoadBalancingAndIsolatedSlotReplacement(t *testing.
 	slot1Before := before.Slots[1].ProxyURL
 	slot2Before := before.Slots[2].ProxyURL
 
-	mgr.prober = func(ctx context.Context, proxyURL string) (int64, error) {
+	mgr.prober = func(ctx context.Context, proxyURL string) (int64, string, error) {
 		if proxyURL == slot1Before {
-			return 5500, nil // exceeds 2000ms threshold
+			return 5500, proxyURL, nil // exceeds 2000ms threshold
 		}
-		return 80, nil
+		return 80, proxyURL, nil
 	}
 	mgr.mu.Lock()
 	for _, s := range mgr.slots {
@@ -138,8 +138,8 @@ func TestWave7VPNGateSpinUpFreshUntestedServerWhenExcluded(t *testing.T) {
 		p := int(atomic.AddInt32(&nextPort, 1))
 		return fmt.Sprintf("socks5://127.0.0.1:%d", p), p, nil, nil
 	}
-	mgr.prober = func(ctx context.Context, proxyURL string) (int64, error) {
-		return 50, nil
+	mgr.prober = func(ctx context.Context, proxyURL string) (int64, string, error) {
+		return 50, proxyURL, nil
 	}
 
 	require.NoError(t, mgr.RefreshServerList(context.Background()))
@@ -160,7 +160,7 @@ func TestWave7VPNGateSpinUpFreshUntestedServerWhenExcluded(t *testing.T) {
 
 	fresh, ok3 := mgr.SpinUpFreshUntestedTunnel(excluded)
 	require.True(t, ok3)
-	assert.Equal(t, "10.1.0.2", fresh.EgressIP)
+	assert.Equal(t, fresh.ProxyURL, fresh.EgressIP)
 	assert.NotEqual(t, first.ProxyURL, fresh.ProxyURL)
 	fresh.Release()
 }

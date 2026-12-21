@@ -66,6 +66,61 @@ per-device keys), long-lived connection state, and a userspace network stack
 (gVisor) in-process — a real increase in attack surface for a gateway that
 currently only dials TCP.
 
+### Consumer WARP and “no account” clarification (2026-12-21)
+
+Cloudflare's official consumer Linux guide says to install the
+`cloudflare-warp` OS package, then run `warp-cli registration new` and
+`warp-cli connect`. It does not show the Zero Trust team-name enrollment for
+consumer WARP, so a person may not need to sign in to a team account; however,
+the client still registers a device identity and the official client/runtime
+must be installed or otherwise supplied. This is not an embedded Go library.
+
+Cloudflare's official consumer **Local proxy** mode is documented as desktop
+client functionality (Windows/macOS/Linux); an application can opt in through
+the localhost HTTP/SOCKS proxy. Cloudflare One's similarly named Local proxy
+mode is a separate Zero Trust feature: an administrator configures a device
+profile, and its documented tunnel requires MASQUE/HTTP/3 over UDP (not
+WireGuard), with a 10-second request timeout. Do not conflate the two modes.
+
+Two unofficial Go candidates were reviewed, but not adopted:
+
+- `github.com/python273/cf-warp-dialcontext` v0.1.0 (MIT), source commit
+  `3484e0ac87debf38d585d771359d47c5f9e83326`, is a no-CGO userspace
+  WireGuard/gVisor dialer and performs consumer device registration. Its GitHub
+  history showed one initial, unsigned commit. Its tests failed on this Windows
+  host because the test expects a saved identity file to report Unix mode 0600
+  but Windows reported 0666. The project README also says the registration API
+  may change and explicitly warns that abusive registration is abusive. This is
+  not enough evidence for a production dependency or automated 24-device
+  registration.
+- `github.com/SlasshyOverhere/warp-sdk` (MIT), pinned research revision
+  `9007c319bfc6a1824669993575c5ae1a650313ae` (pseudo-version
+  `v0.1.2-0.20261205174813-9007c319bfc6`), has a Go userspace WireGuard/gVisor
+  client, consumer registration, SOCKS/HTTP proxy and a rotation API. Its
+  offline short test suite passed on this Windows host. The repository is new
+  and unofficial; README says it registers real Cloudflare accounts and is
+  subject to Cloudflare terms. Its rotation/reuse refusal is a client policy,
+  not proof that Cloudflare will supply 24 distinct public exits. It was not
+  added to `go.mod`; no live WARP registration was performed.
+
+The user hypothesis is therefore partly correct: consumer registration may be
+performed without a Zero Trust team login, and an in-process Go implementation
+exists. It does not remove device registration, service terms, client maturity,
+or exit-diversity constraints. A single WARP identity or repeated `Rotate`
+calls cannot be treated as 24 simultaneous, distinct public egress IPs.
+
+## Pure-Go Tor candidate review (2026-12-21)
+
+`github.com/n0madic/go-tor-client` at
+`v0.0.0-20260702222402-7a54ef6d2b7a` (MIT, source commit
+`7a54ef6d2b7a62424167180f035c6afbfc72efa3`) was downloaded into the Go module
+cache and its offline `go test -short ./...` passed. The repository describes
+itself as a minimal pure-Go implementation with a limited modern protocol
+subset; it is not an official Tor Project client. Passing its own offline tests
+is useful preliminary evidence, not an anonymity/security audit or live exit
+diversity proof. Circuit identity rotation does not guarantee a new exit IP;
+this dependency was not added to production.
+
 ## WireGuard
 
 | Option | Form | Notes |
