@@ -18,10 +18,12 @@ var gmailRecipientVerifier = verifyGmailMailbox
 // VerifyGmailRecipient runs the optional email-verifier check for gmail.com
 // recipients only. It never sends mail: the SMTP lookup stops at RCPT TO.
 //
-// Gmail accepts every recipient at RCPT TO, so a positive SMTP answer proves
-// the address is syntactically valid and the domain accepts mail; it does not
-// prove that the individual mailbox exists. Only clear rejections (invalid
-// syntax, missing MX records or an explicit unreachable verdict) block a send.
+// Gmail rejects nonexistent mailboxes at RCPT TO, so an unreachable verdict
+// blocks the send for that recipient; existing mailboxes pass and the message
+// is delivered normally. A positive answer proves the domain accepted the
+// recipient for this connection, not permanent mailbox existence. When the
+// check cannot run (blocked port 25, DNS hiccup), the message is still sent
+// and the reason is logged.
 func VerifyGmailRecipient(email string) error {
 	if !EmailGmailVerifierEnabled {
 		return nil

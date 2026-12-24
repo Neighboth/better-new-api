@@ -346,10 +346,38 @@
 | R43 Aepi/video storage | `BLOCKED` | Production volume/DB/disk ve canlı Aepi sağlayıcı kanıtı yok. |
 | R45 root/host-network'süz sandbox | `BLOCKED` | Firecracker/cgroup/broker gerçek Linux host üzerinde ölçülmedi; microVM tasarımı belgede. |
 | R48 production hang | `BLOCKED` | Üretim ortamından canlı döküm/log yok. |
-| R29-R32 24 bağımsız çıkış IP'si | `IN_PROGRESS` | Psiphon/VPNGate/Tor/WARP/WireGuard için canlı 24 farklı public IP ölçümü yok; Tor/WARP/WireGuard entegrasyonu yetkili altyapı/peer ve lisans kararı gerektiriyor. |
+| R29-R32 24 bağımsız çıkış IP'si | `IN_PROGRESS` | Psiphon/VPNGate için canlı 24 farklı public IP ölçümü yok; Tor backend çekirdeği bu turda eklendi (aşağıda), canlı egress kanıtı Linux gerektirir; WARP/WireGuard için yetkili peer/anahtar altyapısı ve lisans kararı gerekir. |
 | R30 büyük ölçekli dış envanter | `IN_PROGRESS` | Yetkili kaynak/izin ve çoklu süreç atomik dedup ölçek kanıtı yok. |
 | MySQL/PostgreSQL migration | `BLOCKED` | Testler SQLite fixture'larıyla yapıldı; gerçek MySQL/PostgreSQL sunucularında AutoMigrate çalıştırılmadı. |
 | Sağlayıcı/agent UA matrisi | `VERIFIED_LOCAL` (katalog) / production açık | Katalog ve header uygulaması test edildi; gerçek Sub2API/OpenCode sağlayıcı yanıtları production'da doğrulanmadı. |
 | Silinen kullanıcı mail geçmişi | `VERIFIED_LOCAL` (model) | Kod mail log modelini destekliyor; gerçek production mail kaydı yok. |
+
+---
+
+## 12. İkinci tur eklemeleri (24 Aralık, commit sonrası tur)
+
+### 12.1 JSON Mode rehberinin genişletilmesi — `VERIFIED_LOCAL`
+**İstenen:** Rehberin "çok daha detaylı, aşırı uzun" olması ve tüm dillerde yerelleştirilmesi.
+
+**Yapılan:** `web/src/features/system-settings/operations/playground-json-guide.tsx` 13 bölümden 19 bölüme çıkarıldı. Yeni bölümler: üst düzey belge anahtarları, referans bütçesi ve ağırlıklar (`reference_*_weight`, `min_*_references`, 50 birim üst sınırı), referans dosya sınırları (256 MiB üst sınırı, `allowed_formats`), Playground varsayılan/gizli modeller, kod çalıştırma limitleri (gerçek sunucu doğrulama aralıklarıyla: RAM 32–65536, depolama 16–102400, CPU 5–6400; global 128–262144 / 128–1048576 / 10–6400), sandbox bant genişliği (9 birim: kbps…GiB/s, 0 = sınırsız), indirmeler depolaması (`max_global_gb`, `retention_hours`), genişletilmiş sorun giderme. Kopyalanabilir örnek artık ağırlıklar, varsayılanlar, koşullu kural, Discord kapısı ve sandbox limit alanlarını içeriyor.
+
+**Doğrulama ve sınır:** Rehberin 86 `t('...')` anahtarının 8 locale dosyasında da bulunduğu ve İngilizce ile aynı olmayan gerçek çeviriler içerdiği Python taramasıyla doğrulandı (`check_guide2.py`: 0 missing / 0 same, en dahil 8 dil). `bun run i18n:sync` temiz rapor verdi; `tsgo -b` PASS; rehber dosyasında oxlint 0 error; ilgili 5 test dosyası / 26 test PASS (media-model-rules, media-model-rules-i18n, sandbox-bandwidth, sandbox-bandwidth-i18n, model-access); `bun run build` PASS (64.711,6 kB). Çeviriler otomatik dilbilgisi denetiminden geçmedi; her anahtar elle yazıldı.
+
+### 12.2 Yönetilen Tor transport çekirdeği — backend `VERIFIED_LOCAL`, canlı egress `BLOCKED`
+**İstenen:** Tor/WARP/WireGuard'ın "entegre edilebilir olanının" entegre edilmesi.
+
+**Yapılan:** En düşük ayrıcalık gereksinimi taşıyan transport olan Tor için tam backend çekirdeği eklendi: `service/tor_runtime.go` ayrıcalıksız bir `tor` sürecini (`TOR_BINARY_PATH` veya PATH), 0700 özel veri diziniyle (`os.TempDir()/new-api-tor`) rastgele bir geri döngü SOCKS5 portunda başlatır; stdout'tan `Bootstrapped 100%` satırını bekler (120 s sn üst sınır); gerçek genel çıkışı paylaşılan ipify sonda yolu (`probeProxy`, socks5) ile doğrular; başarılıysa `model.UpsertTorPoolProxy` satırını (`proxy_type=tor`, `socks5://127.0.0.1:<port>`, etkin, `last_test_status=ok`) oluşturur/günceller. Süreç beklenmeden ölürse durum `running=false` olur ve kayıt bayat olarak loglanır. `StopTorRuntime` süreci durdurur ve havuz satırını siler. Admin API: `POST /api/proxy-pool/tor/start`, `POST /api/proxy-pool/tor/stop`, `GET /api/proxy-pool/tor/status` (router + controller, `authz.ProxyPoolWrite/Read`). Tor satırı mevcut atama/yeniden dengeleme makineleriyle anonim kanallara atanabilir; süreç yeniden başlatmak yeni devre (yeni çıkış kimliği) demektir. Root, TUN, privileged, host network, ek container yok.
+
+**Doğrulama ve sınır:** `tor_runtime_test.go` 4 test (sahte süreç seam'i ile): başarıda kayıt + tekrar başlatma no-op; durdurunca satır silinir; binary yokken hata; egress doğrulanamazsa fail-closed ve havuza hiçbir satır yazılmaz. Testler Windows'ta PASS; tam `go test ./service` paketi PASS. **Canlı tor binary'si bu Windows makinesinde yok**; gerçek Linux'ta bootstrap/egress ölçümü production kanıtı olarak açık kaldı (`BLOCKED`). Proxy havuzu sayfasında Tor başlat/durdur UI düğmesi henüz eklenmedi (endpoint'ler API üzerinden kullanılabilir); WARP/WireGuard için `third_party/minivpn` (userspace WireGuard, TUN gerektirmez) zaten go.mod'da vendor'landı, ancak kayıt/peer altyapısı ve lisans kararı nedeniyle entegrasyon yapılmadı — kimse "WARP/WireGuard hazır" denmez.
+
+### 12.3 Gmail doğrulayıcı açıklaması — kaynakta güncel, yorum düzeltildi
+**İstenen:** Kullanıcının testine uymayan "kutunun var olduğunu kanıtlayamaz" metninin tüm dillerde düzeltilmesi.
+
+**Bulgular:** UI metni zaten 5ec1434'te güncellmişti ("var olmayan posta kutuları reddedilir, var olanlar geçer"); 8 locale dosyasında da güncel olduğu bu turda Python taramasıyla doğrulandı ve eski "kanıtlayamaz" kalıntısı hiçbir dilde kalmadı. Bu turda ayrıca `common/email_verify.go` içindeki artık yanlış olan yorum ("Gmail accepts every recipient at RCPT TO... does not prove the mailbox exists") kullanıcı testiyle uyumlu gerçeğe (Gmail var olmayan kutuları RCPT TO'da reddeder; kontrol çalışamıyorsa mesaj yine gönderilir) çevrildi. Kullanıcının görünen eski metin, dağıtım derlemesinin kaynak gerisinde kalmasındandır.
+
+### 12.4 Diğer ikinci tur bulguları
+- Boş, yanlışlıkla depoya girmiş 0 baytlık `=` dosyası depodan silindi (`git rm`).
+- Tam `go test ./...` koşusunda `TestStudioReferenceFetchUsesPublicPinnedSocketAndHonors429Cooldown` ve `TestCampaignOpensASessionWhenTheServerClosesTheOldOne` tam paket paralel yükü altında bir kez flaşladı; her ikisi de paket tek başına ve `-count=3` tekrarla PASS. Bu zamanlama duyarlılığı değişiklikten kaynaklanmadı; dürüstçe not edilir.
+- Tor testleri, SEO testleri, VPNGate/Psiphon/public-proxy testleri, controller ve router paketleri bu turda yeniden PASS edildi.
 
 **Teslim notu:** Bu rapor ve yapılan değişiklikler commit/push edildiğinde uzak `main` SHA'sı ile doğrulanacaktır; push production deployment değildir.

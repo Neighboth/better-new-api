@@ -3,6 +3,7 @@ package model
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
@@ -722,6 +723,59 @@ func PruneProxySourceSweep(sweep string, freshSources []string) (int, error) {
 			return removed, nil
 		}
 	}
+}
+
+// UpsertTorPoolProxy registers the managed tor SOCKS endpoint as a single
+// pool row keyed by URL, refreshing its health fields when it already exists.
+func UpsertTorPoolProxy(socksPort int, egressIP string) (*ProxyPoolProxy, error) {
+	if DB == nil {
+		return nil, errors.New("proxy inventory unavailable")
+	}
+	rawURL := fmt.Sprintf("socks5://127.0.0.1:%d", socksPort)
+	now := common.GetTimestamp()
+	var existing ProxyPoolProxy
+	err := DB.Where("url = ?", rawURL).First(&existing).Error
+	if err == nil {
+		existing.ProxyType = "tor"
+		existing.Enabled = true
+		existing.AutoDisabled = false
+		existing.LastTestStatus = "ok"
+		existing.LastTestError = ""
+		existing.LastTestedAt = now
+		existing.EgressIP = egressIP
+		existing.UpdatedAt = now
+		if saveErr := DB.Model(&existing).Updates(map[string]any{
+			"proxy_type":       "tor",
+			"enabled":          true,
+			"auto_disabled":    false,
+			"last_test_status": "ok",
+			"last_test_error":  "",
+			"last_tested_at":   now,
+			"egress_ip":        egressIP,
+			"updated_at":       now,
+		}).Error; saveErr != nil {
+			return nil, saveErr
+		}
+		return &existing, nil
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, err
+	}
+	rec := ProxyPoolProxy{
+		Name:           "Tor (managed)",
+		URL:            rawURL,
+		ProxyType:      "tor",
+		Enabled:        true,
+		LastTestStatus: "ok",
+		LastTestedAt:   now,
+		EgressIP:       egressIP,
+		CreatedAt:      now,
+		UpdatedAt:      now,
+	}
+	if err := DB.Create(&rec).Error; err != nil {
+		return nil, err
+	}
+	return &rec, nil
 }
 
 func ListProxyPoolAssignments(channelId int) ([]ProxyPoolAssignment, error) {

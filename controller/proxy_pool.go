@@ -1271,3 +1271,31 @@ func DeleteAllProxyPoolProxies(c *gin.Context) {
 		"deleted": deleted,
 	})
 }
+
+// StartManagedTor starts the managed tor transport: an unprivileged tor
+// process with a local SOCKS5 port, verified public egress, and a proxy-pool
+// row that the existing assign/rebalance machinery can bind to anonymous
+// channels. No privileged mode, host networking or new container is involved.
+func StartManagedTor(c *gin.Context) {
+	status, err := service.StartTorRuntime(c.Request.Context())
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, status)
+}
+
+// StopManagedTor stops the managed tor transport and removes its pool row so
+// no channel keeps routing through a dead endpoint.
+func StopManagedTor(c *gin.Context) {
+	if _, err := service.StopTorRuntime(); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, service.GetTorRuntimeStatus())
+}
+
+// GetManagedTorStatus reports the managed tor transport state.
+func GetManagedTorStatus(c *gin.Context) {
+	common.ApiSuccess(c, service.GetTorRuntimeStatus())
+}
