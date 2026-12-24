@@ -128,6 +128,7 @@ describe('channel form capabilities serialization', () => {
     const setting = JSON.stringify({
       client_profile: 'codex-windows-v0.55.0',
       client_headers: {
+        'User-Agent': 'My Agent/1.0',
         'X-Client-Name': 'My App',
         'X-Trace': '{client_header:X-Trace}',
       },
@@ -136,26 +137,63 @@ describe('channel form capabilities serialization', () => {
       ...baseChannel,
       setting,
     })
-    expect(defaults.client_profile).toBe('codex-windows-v0.55.0')
-    expect(defaults.client_headers).toBeDefined()
+    expect(defaults.client_profiles).toEqual([
+      'codex-windows-v0.55.0',
+      'custom',
+    ])
+    expect(defaults.client_user_agent).toBe('My Agent/1.0')
     expect(JSON.parse(defaults.client_headers ?? '')).toEqual({
       'X-Client-Name': 'My App',
       'X-Trace': '{client_header:X-Trace}',
     })
 
     const built = JSON.parse(buildSettingJSON(defaults))
-    expect(built.client_profile).toBe('codex-windows-v0.55.0')
+    expect(built.client_profiles).toEqual(['codex-windows-v0.55.0'])
     expect(built.client_headers).toEqual({
+      'User-Agent': 'My Agent/1.0',
       'X-Client-Name': 'My App',
       'X-Trace': '{client_header:X-Trace}',
     })
   })
 
+  test('supports multi-select profiles and custom user agent overrides', () => {
+    const defaults = transformChannelToFormDefaults({
+      ...baseChannel,
+      setting: JSON.stringify({
+        client_profiles: [
+          'codex-windows-v0.55.0',
+          'roo-code-v3.30.0',
+          'custom',
+        ],
+        client_headers: { 'X-Client-Name': 'My App' },
+      }),
+    })
+    expect(defaults.client_profiles).toEqual([
+      'codex-windows-v0.55.0',
+      'roo-code-v3.30.0',
+      'custom',
+    ])
+    const built = JSON.parse(
+      buildSettingJSON({
+        ...defaults,
+        client_user_agent: 'Custom Agent/2.0',
+      })
+    )
+    expect(built.client_profiles).toEqual([
+      'codex-windows-v0.55.0',
+      'roo-code-v3.30.0',
+    ])
+    expect(built.client_headers).toEqual({
+      'X-Client-Name': 'My App',
+      'User-Agent': 'Custom Agent/2.0',
+    })
+  })
+
   test('omits custom profile defaults and rejects invalid header JSON', () => {
     const defaults = transformChannelToFormDefaults(baseChannel)
-    expect(defaults.client_profile).toBe('custom')
+    expect(defaults.client_profiles).toEqual([])
     const built = JSON.parse(buildSettingJSON(defaults))
-    expect(built.client_profile).toBeUndefined()
+    expect(built.client_profiles).toBeUndefined()
     expect(built.client_headers).toBeUndefined()
 
     const invalid = channelFormSchema.safeParse({
@@ -163,6 +201,19 @@ describe('channel form capabilities serialization', () => {
       client_headers: '{"X-Test": 42}',
     })
     expect(invalid.success).toBe(false)
+  })
+
+  test('forces stream_only on Codex channels', () => {
+    const codex = transformChannelToFormDefaults({
+      ...baseChannel,
+      type: 57,
+      setting: JSON.stringify({
+        capabilities: { stream_only: false },
+      }),
+    })
+    expect(codex.capabilities_stream_only).toBe(true)
+    const built = JSON.parse(buildSettingJSON(codex))
+    expect(built.capabilities.stream_only).toBe(true)
   })
 
   test('rejects out-of-range max context tokens in schema validation', () => {

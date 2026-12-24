@@ -12,6 +12,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import type { MediaModelRuntime } from '@/features/playground/types'
 
@@ -402,7 +409,7 @@ export function StudioReuseActions(props: {
           if (!open && !busy) setAction(null)
         }}
       >
-        <DialogContent className='bg-muted max-h-[85vh] overflow-y-auto sm:max-w-md'>
+        <DialogContent className='max-h-[85vh] overflow-y-auto sm:max-w-md'>
           <DialogHeader>
             <DialogTitle>
               {action === 'edit'
@@ -419,25 +426,35 @@ export function StudioReuseActions(props: {
                   )}
             </DialogDescription>
           </DialogHeader>
-          <label className='flex min-w-0 flex-col gap-2 text-sm'>
-            {t('Model')}
-            <select
-              aria-label={t('Model')}
-              className='bg-background h-9 w-full min-w-0 rounded-md border px-2'
+          <div className='flex min-w-0 flex-col gap-2 text-sm'>
+            <span id='studio-reuse-model-label'>{t('Model')}</span>
+            <Select
               value={selected?.model ?? ''}
               disabled={busy || models.length === 0}
-              onChange={(event) => setModelId(event.target.value)}
+              onValueChange={(value) => setModelId(String(value ?? ''))}
             >
-              {models.map((model) => (
-                <option key={model.model} value={model.model}>
-                  {model.display_name?.trim() || model.model}
-                </option>
-              ))}
-            </select>
-          </label>
+              <SelectTrigger
+                aria-labelledby='studio-reuse-model-label'
+                className='border-border/60 bg-background h-9 w-full rounded-xl border px-3 text-sm font-medium'
+              >
+                <SelectValue placeholder={t('Select Model')}>
+                  {selected
+                    ? selected.display_name?.trim() || selected.model
+                    : t('Select Model')}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                {models.map((model) => (
+                  <SelectItem key={model.model} value={model.model}>
+                    {model.display_name?.trim() || model.model}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
           {action === 'edit' && (
             <>
-              <div className='bg-background/70 space-y-2 rounded-lg border p-3 text-xs'>
+              <div className='border-border/60 bg-muted/30 space-y-2 rounded-lg border p-3 text-xs'>
                 <p className='text-foreground font-medium'>
                   {t(
                     'Saved reference inputs are preserved for this generation.'

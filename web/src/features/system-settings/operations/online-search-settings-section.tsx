@@ -17,6 +17,13 @@ import {
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { api } from '@/lib/api'
 
@@ -32,6 +39,12 @@ import { SettingsSection } from '../components/settings-section'
 import { useUpdateOptionsBulk } from '../hooks/use-update-option'
 
 const searchEngine = z.enum(['disabled', 'searxng', 'duckduckgo', 'wikipedia'])
+const searchEngineLabels = {
+  disabled: 'Disabled',
+  searxng: 'SearXNG',
+  duckduckgo: 'DuckDuckGo HTML',
+  wikipedia: 'Wikipedia (EN)',
+} as const
 const schema = z.object({
   engine: searchEngine,
   searxngUrl: z.string().optional(),
@@ -182,45 +195,58 @@ export function OnlineSearchSettingsSection({
               control={form.control}
               name='engine'
               render={({ field }) => (
-                <FormItem>
+                <FormItem className='lg:col-span-2'>
                   <FormLabel>{t('Web search engine')}</FormLabel>
-                  <FormControl>
-                    <select
-                      className='border-input bg-background h-9 w-full rounded-md border px-3 text-sm'
-                      {...field}
+                  <div className='flex min-w-0 items-center gap-2'>
+                    <Select value={field.value} onValueChange={field.onChange}>
+                      <FormControl className='min-w-0 flex-1'>
+                        <SelectTrigger className='w-full min-w-0'>
+                          <SelectValue>
+                            {t(searchEngineLabels[field.value])}
+                          </SelectValue>
+                        </SelectTrigger>
+                      </FormControl>
+                      <SelectContent>
+                        <SelectItem value='disabled'>
+                          {t(searchEngineLabels.disabled)}
+                        </SelectItem>
+                        <SelectItem value='searxng'>
+                          {t(searchEngineLabels.searxng)}
+                        </SelectItem>
+                        <SelectItem value='duckduckgo'>
+                          {t(searchEngineLabels.duckduckgo)}
+                        </SelectItem>
+                        <SelectItem value='wikipedia'>
+                          {t(searchEngineLabels.wikipedia)}
+                        </SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <Button
+                      type='button'
+                      variant='outline'
+                      className='shrink-0'
+                      onClick={() => void testSearchEngine()}
+                      disabled={testingSearch || engine === 'disabled'}
                     >
-                      <option value='disabled'>{t('Disabled')}</option>
-                      <option value='searxng'>SearXNG</option>
-                      <option value='duckduckgo'>DuckDuckGo HTML</option>
-                      <option value='wikipedia'>Wikipedia (EN)</option>
-                    </select>
-                  </FormControl>
+                      {testingSearch
+                        ? t('Testing search...')
+                        : t('Test search engine')}
+                    </Button>
+                  </div>
                   <FormDescription>
                     {t(
                       'All enabled tools and :online use this engine. Only SearXNG supports image search. Queries are never forwarded to a fallback engine.'
                     )}
                   </FormDescription>
+                  <p className='text-muted-foreground text-xs'>
+                    {t(
+                      'Runs a real query against the selected engine without saving settings.'
+                    )}
+                  </p>
                   <FormMessage />
                 </FormItem>
               )}
             />
-            <div className='flex flex-col justify-end gap-2'>
-              <Button
-                type='button'
-                variant='outline'
-                onClick={() => void testSearchEngine()}
-                disabled={testingSearch || engine === 'disabled'}
-              >
-                {testingSearch
-                  ? t('Testing search...')
-                  : t('Test search engine')}
-              </Button>
-              <p className='text-muted-foreground text-xs'>
-                {t(
-                  'Runs a real query against the selected engine without saving settings.'
-                )}
-              </p>
-            </div>
             {engine === 'searxng' && (
               <>
                 <FormField
@@ -322,6 +348,45 @@ export function OnlineSearchSettingsSection({
             />
           </SettingsFormGrid>
 
+          {(searchTestResult || searchTestError) && (
+            <div
+              role={searchTestError ? 'alert' : 'status'}
+              className='space-y-2 rounded-md border p-3 text-sm'
+            >
+              {searchTestError && (
+                <p className='text-destructive'>{searchTestError}</p>
+              )}
+              {!searchTestError && searchTestResult && (
+                <>
+                  <p>
+                    {t('Received {{count}} results in {{latency}} ms.', {
+                      count: searchTestResult.count,
+                      latency: searchTestResult.latency_ms,
+                    })}
+                  </p>
+                  {searchTestResult.results.map((result) => (
+                    <a
+                      key={result.url}
+                      href={result.url}
+                      target='_blank'
+                      rel='noreferrer noopener'
+                      className='text-primary block truncate underline'
+                    >
+                      {result.title || result.url}
+                    </a>
+                  ))}
+                  {searchTestResult.count === 0 && (
+                    <p className='text-muted-foreground'>
+                      {t(
+                        'The search request succeeded but returned no results.'
+                      )}
+                    </p>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+
           <div className='space-y-1'>
             <Label>{t('Where the search tool is available')}</Label>
             <SettingsDescription>
@@ -375,45 +440,6 @@ export function OnlineSearchSettingsSection({
               </p>
             )}
           </div>
-
-          {(searchTestResult || searchTestError) && (
-            <div
-              role={searchTestError ? 'alert' : 'status'}
-              className='space-y-2 rounded-md border p-3 text-sm'
-            >
-              {searchTestError && (
-                <p className='text-destructive'>{searchTestError}</p>
-              )}
-              {!searchTestError && searchTestResult && (
-                <>
-                  <p>
-                    {t('Received {{count}} results in {{latency}} ms.', {
-                      count: searchTestResult.count,
-                      latency: searchTestResult.latency_ms,
-                    })}
-                  </p>
-                  {searchTestResult.results.map((result) => (
-                    <a
-                      key={result.url}
-                      href={result.url}
-                      target='_blank'
-                      rel='noreferrer noopener'
-                      className='text-primary block truncate underline'
-                    >
-                      {result.title || result.url}
-                    </a>
-                  ))}
-                  {searchTestResult.count === 0 && (
-                    <p className='text-muted-foreground'>
-                      {t(
-                        'The search request succeeded but returned no results.'
-                      )}
-                    </p>
-                  )}
-                </>
-              )}
-            </div>
-          )}
 
           <div className='flex min-w-0 flex-col gap-1.5'>
             <SettingsSwitchRow>

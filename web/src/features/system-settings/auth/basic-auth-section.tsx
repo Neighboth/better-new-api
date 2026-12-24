@@ -273,7 +273,7 @@ export function BasicAuthSection({ defaultValues }: BasicAuthSectionProps) {
                   <FormLabel>{t('Verify Gmail Recipients')}</FormLabel>
                   <FormDescription>
                     {t(
-                      'Check gmail.com addresses with email-verifier before sending. The SMTP check stops at RCPT TO and never sends the message; Gmail accepts all recipients, so this cannot prove a mailbox exists.'
+                      'Check gmail.com addresses with email-verifier before sending. The SMTP check stops at RCPT TO and never sends the message; nonexistent mailboxes are rejected while existing mailboxes pass. If the check cannot run (for example port 25 is blocked), the message is still sent and the reason is logged.'
                     )}
                   </FormDescription>
                 </SettingsSwitchContent>

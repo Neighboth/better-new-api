@@ -9,7 +9,10 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
+
+	"github.com/tidwall/gjson"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -53,6 +56,65 @@ func FirstTokenTimeout() time.Duration {
 		seconds = 3600
 	}
 	return time.Duration(seconds) * time.Second
+}
+
+// isFirstStreamToken reports whether an SSE chunk carries the first generated
+// output token: text, a tool call, or a reasoning/thinking token. A reasoning
+// model often streams its thinking before any visible answer, so a thinking
+// token must satisfy the first-token timer exactly like a content token.
+// Metadata-only chunks (role announcements, ids, usage, keepalive frames) are
+// not tokens and must not stop the timer.
+func isFirstStreamToken(data string) bool {
+	data = strings.TrimSpace(data)
+	if data == "" {
+		return false
+	}
+	if !gjson.Valid(data) {
+		return true
+	}
+	for _, path := range []string{
+		"choices.0.delta.content",
+		"choices.0.delta.reasoning_content",
+		"choices.0.delta.reasoning",
+		"choices.0.delta.thinking",
+		"choices.0.delta.audio.transcript",
+		"choices.0.text",
+		"choices.0.message.content",
+		"choices.0.message.reasoning_content",
+		"delta",
+		"delta.text",
+		"delta.thinking",
+		"delta.reasoning",
+		"delta.partial_json",
+		"content_block.text",
+		"content_block.thinking",
+		"text",
+		"content",
+		"reasoning_content",
+	} {
+		value := gjson.Get(data, path)
+		if value.Type == gjson.String && value.Str != "" {
+			return true
+		}
+	}
+	if calls := gjson.Get(data, "choices.0.delta.tool_calls"); calls.IsArray() && len(calls.Array()) > 0 {
+		return true
+	}
+	if gjson.Get(data, "choices.0.delta.function_call").Exists() ||
+		gjson.Get(data, "choices.0.message.tool_calls").Exists() ||
+		gjson.Get(data, "content_block.type").String() == "tool_use" {
+		return true
+	}
+	if parts := gjson.Get(data, "candidates.0.content.parts"); parts.IsArray() {
+		for _, part := range parts.Array() {
+			if part.Get("text").String() != "" ||
+				part.Get("functionCall").Exists() ||
+				part.Get("function_call").Exists() {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func NewStreamScanner(reader io.Reader) *bufio.Scanner {
@@ -102,6 +164,7 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 
 	streamingTimeout := time.Duration(constant.StreamingTimeout) * time.Second
 	firstTokenTimeout := FirstTokenTimeout()
+	var firstTokenSeen atomic.Bool
 
 	firstTokenTimer := time.NewTimer(firstTokenTimeout)
 	if firstTokenTimeout <= 0 {
@@ -171,14 +234,16 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 	ctx = context.WithValue(ctx, "stop_chan", stopChan)
 
 	// Configurable first token timeout: stop an attempt that has not emitted any
-	// token yet (0 disables the timer so long reasoning models are not cut off).
+	// output token yet (0 disables the timer so long reasoning models are not
+	// cut off). Reasoning/thinking tokens count as the first token; metadata
+	// chunks alone do not satisfy the timer.
 	if firstTokenTimeout > 0 {
 		wg.Add(1)
 		gopool.Go(func() {
 			defer wg.Done()
 			select {
 			case <-firstTokenTimer.C:
-				if info.ReceivedResponseCount == 0 && !info.HasSendResponse() {
+				if !firstTokenSeen.Load() {
 					reason := fmt.Sprintf("first token timeout (%s)", firstTokenTimeout)
 					logger.LogWarn(c, reason+", stopping attempt")
 					info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonTimeout, errors.New(reason))
@@ -311,7 +376,8 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 			if !strings.HasPrefix(data, "[DONE]") {
 				info.SetFirstResponseTime()
 				info.ReceivedResponseCount++
-				if firstTokenTimer != nil {
+				if firstTokenTimeout > 0 && isFirstStreamToken(data) &&
+					firstTokenSeen.CompareAndSwap(false, true) {
 					firstTokenTimer.Stop()
 				}
 

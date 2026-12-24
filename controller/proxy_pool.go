@@ -237,6 +237,31 @@ func UpdateProxyPoolProxy(c *gin.Context) {
 	common.ApiSuccess(c, proxy)
 }
 
+func BatchDeleteProxyPoolProxies(c *gin.Context) {
+	var req struct {
+		Ids []int `json:"ids"`
+	}
+	if err := common.DecodeJson(c.Request.Body, &req); err != nil {
+		common.ApiErrorMsg(c, "invalid request body")
+		return
+	}
+	if len(req.Ids) == 0 {
+		common.ApiErrorMsg(c, "choose at least one proxy")
+		return
+	}
+	if len(req.Ids) > 1000 {
+		common.ApiErrorMsg(c, "too many proxies in one delete request")
+		return
+	}
+	deleted, err := model.DeleteProxyPoolProxies(req.Ids)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	model.RecordProxyPoolEvent(0, -1, 0, "", "delete_batch", fmt.Sprintf("Deleted %d selected proxies", deleted))
+	common.ApiSuccess(c, gin.H{"deleted": deleted})
+}
+
 func DeleteProxyPoolProxy(c *gin.Context) {
 	id, err := strconv.Atoi(c.Param("id"))
 	if err != nil || id <= 0 {
@@ -636,7 +661,8 @@ func GetProxyChannelDetail(c *gin.Context) {
 		}
 	}
 	var publicLists *service.PublicProxyObservationPage
-	if isPsiphonSupportedChannel(ch.Type) {
+	includePublic := c.Query("include_public") != "0"
+	if includePublic && isPsiphonSupportedChannel(ch.Type) {
 		publicPage, _ := strconv.Atoi(c.DefaultQuery("public_page", "1"))
 		publicPageSize, _ := strconv.Atoi(c.DefaultQuery("public_page_size", "20"))
 		publicLists, err = service.ListPublicProxyObservations(publicPage, publicPageSize)
@@ -665,6 +691,19 @@ func GetProxyChannelDetail(c *gin.Context) {
 		"vpngate":               vpngateInfo,
 		"public_lists":          publicLists,
 	})
+}
+
+// ListProxyPoolPublicLists serves the standalone egress-observation table so
+// opening or polling the heavy channel detail view does not rescan the pool.
+func ListProxyPoolPublicLists(c *gin.Context) {
+	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+	pageSize, _ := strconv.Atoi(c.DefaultQuery("page_size", "20"))
+	lists, err := service.ListPublicProxyObservations(page, pageSize)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, lists)
 }
 
 type ProxyAssignmentDetail struct {
@@ -1222,12 +1261,13 @@ func DeleteAllProxyPoolProxies(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	if err := model.DB.Where("id > ?", 0).Delete(&model.ProxyPoolProxy{}).Error; err != nil {
+	deleted, err := model.DeleteAllProxyPoolProxies()
+	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	model.RecordProxyPoolEvent(0, -1, 0, "", "clear_all", fmt.Sprintf("Deleted all %d proxies and cleared all pool assignments", count))
+	model.RecordProxyPoolEvent(0, -1, 0, "", "clear_all", fmt.Sprintf("Deleted all %d proxies and cleared all pool assignments", deleted))
 	common.ApiSuccess(c, gin.H{
-		"deleted": count,
+		"deleted": deleted,
 	})
 }

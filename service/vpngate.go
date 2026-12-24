@@ -40,6 +40,10 @@ const (
 	vpngateDefaultMaxLatencyMs = 8000
 	vpngateSlotConnectTimeout  = 15 * time.Second
 	vpngateMaxInflightPerSlot  = 4
+	// Keep the watchdog from probing or replacing the entire pool in one burst:
+	// a brief local network hiccup must not drop all healthy exits at once.
+	vpngateMaxConcurrentProbes        = 4
+	vpngateMaxReplacementsPerWatchdog = 4
 )
 
 // VPNGateServer represents one relay parsed from VPNGate's public CSV feed.
@@ -988,70 +992,88 @@ func (m *VPNGateManager) RunHealthWatchdog(ctx context.Context) {
 		m.EnsureWarmSlots()
 	}
 
-	var wg sync.WaitGroup
-	for _, s := range snapshot {
-		wg.Add(1)
-		go func(slot *vpngateTunnelSlot) {
-			defer wg.Done()
-			// Slots that just passed the start-up traffic probe get a grace
-			// window: the first HTTPS probe through a cold tunnel is slow even
-			// on healthy long-haul relays, and degrading them immediately
-			// caused the pool to churn forever.
-			m.mu.Lock()
-			recentlyProbed := !slot.lastProbed.IsZero() && time.Since(slot.lastProbed) < 60*time.Second
-			m.mu.Unlock()
-			if recentlyProbed {
-				return
-			}
-			probeCtx, cancel := context.WithTimeout(ctx, time.Duration(maxLatency+1000)*time.Millisecond)
-			defer cancel()
-			lat, egressIP, err := prober(probeCtx, slot.proxyURL)
-			if err != nil {
-				// One probe timeout on a long-haul relay is common; require two
-				// consecutive errors before replacing a slot. This keeps the
-				// observed connected count stable instead of churning several
-				// slots on a transient network hiccup.
-				replace := false
+	var replaceMu sync.Mutex
+	replacements := 0
+	tryReplace := func(slotIdx int, reason string) {
+		replaceMu.Lock()
+		if replacements >= vpngateMaxReplacementsPerWatchdog {
+			replaceMu.Unlock()
+			return
+		}
+		replacements++
+		replaceMu.Unlock()
+		m.ReplaceSlot(slotIdx, reason)
+	}
+	for start := 0; start < len(snapshot); start += vpngateMaxConcurrentProbes {
+		end := start + vpngateMaxConcurrentProbes
+		if end > len(snapshot) {
+			end = len(snapshot)
+		}
+		var wg sync.WaitGroup
+		for _, s := range snapshot[start:end] {
+			wg.Add(1)
+			go func(slot *vpngateTunnelSlot) {
+				defer wg.Done()
+				// Slots that just passed the start-up traffic probe get a grace
+				// window: the first HTTPS probe through a cold tunnel is slow even
+				// on healthy long-haul relays, and degrading them immediately
+				// caused the pool to churn forever.
 				m.mu.Lock()
-				if m.slots[slot.index] == slot && !slot.replacing {
-					slot.probeFailures++
-					if slot.probeFailures >= 2 {
-						replace = true
+				recentlyProbed := !slot.lastProbed.IsZero() && time.Since(slot.lastProbed) < 60*time.Second
+				m.mu.Unlock()
+				if recentlyProbed {
+					return
+				}
+				probeCtx, cancel := context.WithTimeout(ctx, time.Duration(maxLatency+1000)*time.Millisecond)
+				defer cancel()
+				lat, egressIP, err := prober(probeCtx, slot.proxyURL)
+				if err != nil {
+					// One probe timeout on a long-haul relay is common; require two
+					// consecutive errors before replacing a slot. This keeps the
+					// observed connected count stable instead of churning several
+					// slots on a transient network hiccup.
+					replace := false
+					m.mu.Lock()
+					if m.slots[slot.index] == slot && !slot.replacing {
+						slot.probeFailures++
+						if slot.probeFailures >= 2 {
+							replace = true
+						}
+					}
+					m.mu.Unlock()
+					if replace {
+						tryReplace(slot.index, err.Error())
+					}
+					return
+				}
+				if lat > maxLatency {
+					tryReplace(slot.index, "latency threshold exceeded")
+					return
+				}
+				duplicateEgress := false
+				m.mu.Lock()
+				if m.slots[slot.index] == slot {
+					for otherIndex, other := range m.slots {
+						if egressIP != "" && otherIndex != slot.index && other != nil && other.egressIP == egressIP && other.status != "error" {
+							duplicateEgress = true
+							break
+						}
+					}
+					if !duplicateEgress {
+						slot.egressIP = egressIP
+						slot.latencyMs = lat
+						slot.lastProbed = time.Now()
+						slot.probeFailures = 0
 					}
 				}
 				m.mu.Unlock()
-				if replace {
-					m.ReplaceSlot(slot.index, err.Error())
+				if duplicateEgress {
+					tryReplace(slot.index, "duplicate observed egress IP")
 				}
-				return
-			}
-			if lat > maxLatency {
-				m.ReplaceSlot(slot.index, "latency threshold exceeded")
-				return
-			}
-			duplicateEgress := false
-			m.mu.Lock()
-			if m.slots[slot.index] == slot {
-				for otherIndex, other := range m.slots {
-					if egressIP != "" && otherIndex != slot.index && other != nil && other.egressIP == egressIP && other.status != "error" {
-						duplicateEgress = true
-						break
-					}
-				}
-				if !duplicateEgress {
-					slot.egressIP = egressIP
-					slot.latencyMs = lat
-					slot.lastProbed = time.Now()
-					slot.probeFailures = 0
-				}
-			}
-			m.mu.Unlock()
-			if duplicateEgress {
-				m.ReplaceSlot(slot.index, "duplicate observed egress IP")
-			}
-		}(s)
+			}(s)
+		}
+		wg.Wait()
 	}
-	wg.Wait()
 }
 
 // ReplaceSlot replaces ONLY the single degraded/dead slot index with a fresh
@@ -1070,12 +1092,20 @@ func (m *VPNGateManager) ReplaceSlot(slotIdx int, reason string) *vpngateTunnelS
 	if cur != nil {
 		exclude[cur.server.IP] = true
 	}
+	for ip := range m.triedIPs {
+		exclude[ip] = true
+	}
 	candidates, _, _ := SelectVPNGateCandidates(m.servers, 1, exclude)
 	if len(candidates) == 0 {
-		// Allow recycling servers not currently active on another slot.
+		// Allow recycling servers not currently held by another slot (or by
+		// another concurrent replacement), keeping the failed slot's own server
+		// excluded so a dead relay is not immediately reused.
 		activeOnly := map[string]bool{}
+		if cur != nil && cur.server.IP != "" {
+			activeOnly[cur.server.IP] = true
+		}
 		for idx, s := range m.slots {
-			if idx != slotIdx && s != nil && s.status == "connected" {
+			if idx != slotIdx && s != nil && s.status != "error" && s.server.IP != "" {
 				activeOnly[s.server.IP] = true
 			}
 		}

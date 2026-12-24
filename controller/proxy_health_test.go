@@ -189,3 +189,65 @@ func TestProxyPoolAssignmentRejectsNonAnonymousChannelsAndPreservesBindings(t *t
 	require.NoError(t, err)
 	assert.Empty(t, eligible, "non-anonymous multi-key channels cannot be rebalanced into the pool")
 }
+
+func TestBatchDeleteProxyPoolProxiesHandlerRemovesSelection(t *testing.T) {
+	db := proxyTestDB(t)
+	rows := []model.ProxyPoolProxy{
+		{Name: "one", URL: "http://192.0.2.61:8080", Enabled: true},
+		{Name: "two", URL: "http://192.0.2.62:8080", Enabled: true},
+		{Name: "keep", URL: "http://192.0.2.63:8080", Enabled: true},
+	}
+	require.NoError(t, db.Create(&rows).Error)
+	require.NoError(t, model.ReplaceProxyPoolAssignments(101, map[int]int{0: rows[0].Id, 1: rows[2].Id}))
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodDelete, "/api/proxy-pool/batch", strings.NewReader(`{"ids":[`+strconv.Itoa(rows[0].Id)+`,`+strconv.Itoa(rows[1].Id)+`]}`))
+	BatchDeleteProxyPoolProxies(c)
+	require.Equal(t, http.StatusOK, w.Code)
+	var result struct {
+		Success bool `json:"success"`
+		Data    struct {
+			Deleted int64 `json:"deleted"`
+		} `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(w.Body.Bytes(), &result))
+	require.True(t, result.Success, w.Body.String())
+	assert.EqualValues(t, 2, result.Data.Deleted)
+
+	var remaining []model.ProxyPoolProxy
+	require.NoError(t, db.Order("id ASC").Find(&remaining).Error)
+	require.Len(t, remaining, 1)
+	assert.Equal(t, "keep", remaining[0].Name)
+	var assignments []model.ProxyPoolAssignment
+	require.NoError(t, db.Find(&assignments).Error)
+	require.Len(t, assignments, 1)
+	assert.Equal(t, rows[2].Id, assignments[0].ProxyId)
+}
+
+func TestListProxyPoolProxiesHandlerShowsOnlyManualRows(t *testing.T) {
+	db := proxyTestDB(t)
+	rows := []model.ProxyPoolProxy{
+		{Name: "manual", URL: "http://192.0.2.71:8080", Enabled: true},
+		{Name: "public", URL: "http://192.0.2.72:8080", SourceName: "fixture-source", Enabled: true},
+	}
+	require.NoError(t, db.Create(&rows).Error)
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodGet, "/api/proxy-pool/?page=1&page_size=20", nil)
+	ListProxyPoolProxies(c)
+	var result struct {
+		Success bool `json:"success"`
+		Data    struct {
+			Items []model.ProxyPoolProxy `json:"items"`
+			Total int64                  `json:"total"`
+		} `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(w.Body.Bytes(), &result))
+	require.True(t, result.Success, w.Body.String())
+	assert.EqualValues(t, 1, result.Data.Total)
+	require.Len(t, result.Data.Items, 1)
+	assert.Equal(t, "manual", result.Data.Items[0].Name)
+	assert.Empty(t, result.Data.Items[0].SourceName)
+}

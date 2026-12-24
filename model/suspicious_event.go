@@ -126,6 +126,10 @@ type SuspiciousIPCluster struct {
 	// RenewedViolationCount is > 0 when the same account group was already
 	// handled/ignored and then generated fresh activity.
 	RenewedViolationCount int `json:"renewed_violation_count"`
+	// signatureAccounts keeps every linked account (including hidden banned
+	// or deleted accounts) so the cluster decision key stays stable while the
+	// visible account list omits them.
+	signatureAccounts []SuspiciousIPClusterAccount
 }
 
 // SuspiciousClusterAction stores the operator decision for one connected
@@ -1038,6 +1042,53 @@ func buildUnifiedAccountIPClusters(search string) ([]SuspiciousIPCluster, int64,
 		return []SuspiciousIPCluster{}, 0, nil
 	}
 
+	// Load user metadata and admin-used IPs before linking accounts. Admin
+	// activity is trusted operator activity: neither the admin account nor IPs
+	// an admin uses belong in suspicious cluster boxes, and admin activity
+	// must not connect ordinary users into one cluster.
+	allUIDs := make([]int, 0, len(acts))
+	seenUIDs := map[int]bool{}
+	for _, a := range acts {
+		if !seenUIDs[a.UserId] {
+			seenUIDs[a.UserId] = true
+			allUIDs = append(allUIDs, a.UserId)
+		}
+	}
+	userMap := map[int]User{}
+	if len(allUIDs) > 0 {
+		var users []User
+		_ = DB.Unscoped().Select("id, username, email, status, role, deleted_at").Where("id IN ?", allUIDs).Find(&users).Error
+		for _, u := range users {
+			userMap[u.Id] = u
+		}
+	}
+	adminIPSet := map[string]bool{}
+	var adminIDs []int
+	_ = DB.Unscoped().Model(&User{}).Where("role >= ?", common.RoleAdminUser).Pluck("id", &adminIDs).Error
+	if len(adminIDs) > 0 {
+		var adminIPs []string
+		_ = DB.Model(&UserIPActivity{}).Where("user_id IN ?", adminIDs).Distinct("ip").Pluck("ip", &adminIPs).Error
+		for _, ip := range adminIPs {
+			if strings.TrimSpace(ip) != "" {
+				adminIPSet[ip] = true
+			}
+		}
+	}
+	clusteringActs := make([]UserIPActivity, 0, len(acts))
+	for _, a := range acts {
+		if u, ok := userMap[a.UserId]; ok && u.Role >= common.RoleAdminUser {
+			continue
+		}
+		if adminIPSet[a.IP] {
+			continue
+		}
+		clusteringActs = append(clusteringActs, a)
+	}
+	acts = clusteringActs
+	if len(acts) == 0 {
+		return []SuspiciousIPCluster{}, 0, nil
+	}
+
 	// Union-Find over user_id nodes connected by shared IPs
 	parent := map[int]int{}
 	var find func(int) int
@@ -1071,35 +1122,6 @@ func buildUnifiedAccountIPClusters(search string) ([]SuspiciousIPCluster, int64,
 		for i := 1; i < len(uids); i++ {
 			union(uids[0], uids[i])
 		}
-	}
-
-	// Load full user metadata for all involved accounts
-	allUIDs := make([]int, 0, len(parent))
-	for uid := range parent {
-		allUIDs = append(allUIDs, uid)
-	}
-	userMap := map[int]User{}
-	if len(allUIDs) > 0 {
-		var users []User
-		_ = DB.Unscoped().Select("id, username, email, status, role").Where("id IN ?", allUIDs).Find(&users).Error
-		for _, u := range users {
-			userMap[u.Id] = u
-		}
-	}
-	// Administrators are trusted operators, not suspicious accounts. Drop
-	// their activity before the connected components are formed so an admin
-	// who logs in from a shared office IP cannot pull ordinary users into a
-	// cluster or appear in the list themselves.
-	nonAdminActs := acts[:0]
-	for _, a := range acts {
-		if u, ok := userMap[a.UserId]; ok && u.Role >= common.RoleAdminUser {
-			continue
-		}
-		nonAdminActs = append(nonAdminActs, a)
-	}
-	acts = nonAdminActs
-	if len(acts) == 0 {
-		return []SuspiciousIPCluster{}, 0, nil
 	}
 
 	// Group activities by connected-component root
@@ -1188,6 +1210,7 @@ func buildUnifiedAccountIPClusters(search string) ([]SuspiciousIPCluster, int64,
 			return ips[i].LastSeenAt > ips[j].LastSeenAt
 		})
 
+		allAccounts := make([]SuspiciousIPClusterAccount, 0, len(b.accMap))
 		accounts := make([]SuspiciousIPClusterAccount, 0, len(b.accMap))
 		hasBanned := false
 		for uid, acc := range b.accMap {
@@ -1200,8 +1223,18 @@ func buildUnifiedAccountIPClusters(search string) ([]SuspiciousIPCluster, int64,
 			}
 			sort.Strings(accIPs)
 			acc.IPs = accIPs
+			allAccounts = append(allAccounts, *acc)
+			// Banned and soft-deleted accounts stay in the cluster signature
+			// and account count but are not shown as account cards.
+			u, ok := userMap[uid]
+			if !ok || u.Status == common.UserStatusBanned || u.DeletedAt.Valid {
+				continue
+			}
 			accounts = append(accounts, *acc)
 		}
+		sort.Slice(allAccounts, func(i, j int) bool {
+			return allAccounts[i].LastSeenAt > allAccounts[j].LastSeenAt
+		})
 		sort.Slice(accounts, func(i, j int) bool {
 			return accounts[i].LastSeenAt > accounts[j].LastSeenAt
 		})
@@ -1229,7 +1262,7 @@ func buildUnifiedAccountIPClusters(search string) ([]SuspiciousIPCluster, int64,
 			}
 		}
 
-		if len(accounts) < 2 {
+		if len(allAccounts) < 2 {
 			continue
 		}
 		primaryIP := ""
@@ -1237,14 +1270,15 @@ func buildUnifiedAccountIPClusters(search string) ([]SuspiciousIPCluster, int64,
 			primaryIP = ips[0].IP
 		}
 		clusters = append(clusters, SuspiciousIPCluster{
-			ClusterID:    fmt.Sprintf("cluster-%d", b.root),
-			IP:           primaryIP,
-			IPs:          ips,
-			AccountCount: len(accounts),
-			HasBanned:    hasBanned,
-			IsIPBanned:   anyIPBanned,
-			LastSeenAt:   b.lastSeen,
-			Accounts:     accounts,
+			ClusterID:         fmt.Sprintf("cluster-%d", b.root),
+			IP:                primaryIP,
+			IPs:               ips,
+			AccountCount:      len(allAccounts),
+			HasBanned:         hasBanned,
+			IsIPBanned:        anyIPBanned,
+			LastSeenAt:        b.lastSeen,
+			Accounts:          accounts,
+			signatureAccounts: allAccounts,
 		})
 	}
 
@@ -1319,7 +1353,11 @@ func applyClusterActionVisibility(clusters []SuspiciousIPCluster) []SuspiciousIP
 	}
 	visible := make([]SuspiciousIPCluster, 0, len(clusters))
 	for _, cluster := range clusters {
-		key := ClusterSignature(cluster.Accounts)
+		keyAccounts := cluster.signatureAccounts
+		if len(keyAccounts) == 0 {
+			keyAccounts = cluster.Accounts
+		}
+		key := ClusterSignature(keyAccounts)
 		cluster.ClusterID = key
 		if action, ok := byKey[key]; ok {
 			cluster.RenewedViolationCount = action.ViolationCount

@@ -311,10 +311,14 @@ func applyClientProfile(c *gin.Context, info *common.RelayInfo, header http.Head
 		return nil
 	}
 	settings := info.ChannelSetting
-	if strings.TrimSpace(settings.ClientProfile) == "" && len(settings.ClientHeaders) == 0 {
+	profileIDs := settings.ClientProfiles
+	if len(profileIDs) == 0 && strings.TrimSpace(settings.ClientProfile) != "" {
+		profileIDs = []string{settings.ClientProfile}
+	}
+	if len(profileIDs) == 0 && len(settings.ClientHeaders) == 0 {
 		return nil
 	}
-	return clientprofile.Apply(settings.ClientProfile, settings.ClientHeaders, header, func(value string) (string, bool, error) {
+	return clientprofile.ApplyProfiles(profileIDs, settings.ClientHeaders, header, func(value string) (string, bool, error) {
 		return applyHeaderOverridePlaceholders(value, c, info.ApiKey)
 	})
 }

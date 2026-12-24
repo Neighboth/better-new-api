@@ -45,11 +45,12 @@ type TicketClientTimezone struct {
 // they are currently typing. It is intentionally kept in memory only and
 // expires automatically when the client stops reporting.
 type TicketPresence struct {
-	Page       string `json:"page,omitempty"`
-	WidgetOpen bool   `json:"widget_open"`
-	Draft      string `json:"draft,omitempty"`
-	IsTyping   bool   `json:"is_typing"`
-	UpdatedAt  int64  `json:"updated_at,omitempty"`
+	Page             string `json:"page,omitempty"`
+	WidgetOpen       bool   `json:"widget_open"`
+	Draft            string `json:"draft,omitempty"`
+	AttachmentsCount int    `json:"attachments_count,omitempty"`
+	IsTyping         bool   `json:"is_typing"`
+	UpdatedAt        int64  `json:"updated_at,omitempty"`
 }
 
 type TicketHub struct {
@@ -200,16 +201,23 @@ func sanitizePresenceText(value string, maxRunes int) string {
 
 // SetUserPresence records the visitor's current page, widget state and draft
 // text, then broadcasts it to admins viewing this ticket.
-func (h *TicketHub) SetUserPresence(ticketId int, page string, widgetOpen bool, draft string, isTyping bool) {
+func (h *TicketHub) SetUserPresence(ticketId int, page string, widgetOpen bool, draft string, isTyping bool, attachmentsCount int) {
 	if ticketId <= 0 {
 		return
 	}
+	if attachmentsCount < 0 {
+		attachmentsCount = 0
+	}
+	if attachmentsCount > 99 {
+		attachmentsCount = 99
+	}
 	presence := TicketPresence{
-		Page:       sanitizePresenceText(page, 300),
-		WidgetOpen: widgetOpen,
-		Draft:      sanitizePresenceText(draft, 500),
-		IsTyping:   isTyping && sanitizePresenceText(draft, 500) != "",
-		UpdatedAt:  time.Now().Unix(),
+		Page:             sanitizePresenceText(page, 300),
+		WidgetOpen:       widgetOpen,
+		Draft:            sanitizePresenceText(draft, 500),
+		AttachmentsCount: attachmentsCount,
+		IsTyping:         (isTyping && sanitizePresenceText(draft, 500) != "") || attachmentsCount > 0,
+		UpdatedAt:        time.Now().Unix(),
 	}
 	h.mu.Lock()
 	if h.presence == nil {
@@ -498,7 +506,11 @@ func (c *TicketClient) readPump() {
 			widgetOpen, _ := incoming["widget_open"].(bool)
 			draft, _ := incoming["draft"].(string)
 			isTyping, _ := incoming["is_typing"].(bool)
-			c.Hub.SetUserPresence(ticketId, page, widgetOpen, draft, isTyping)
+			attachmentsCount := 0
+			if rawCount, ok := incoming["attachments_count"].(float64); ok && rawCount > 0 {
+				attachmentsCount = int(rawCount)
+			}
+			c.Hub.SetUserPresence(ticketId, page, widgetOpen, draft, isTyping, attachmentsCount)
 		case "send_message":
 			// Live chat or ticket message sent over WebSocket
 			content, _ := incoming["content"].(string)

@@ -82,16 +82,18 @@ it('requires confirmation and a compatible model before starting persisted input
   await user.keyboard('{Enter}')
   const dialog = screen.getByRole('dialog')
   expect(onConfirm).not.toHaveBeenCalled()
+  const modelSelect = within(dialog).getByRole('combobox', { name: 'Model' })
+  expect(modelSelect).toHaveAttribute('aria-expanded', 'false')
+  await user.click(modelSelect)
+  expect(modelSelect).toHaveAttribute('aria-expanded', 'true')
   expect(
-    within(dialog).queryByRole('option', { name: 'text-only' })
+    screen.queryByRole('option', { name: 'text-only' })
   ).not.toBeInTheDocument()
   expect(
-    within(dialog).getByRole('option', { name: 'Lake editor' })
-  ).toBeInTheDocument()
-  await user.selectOptions(
-    within(dialog).getByRole('combobox', { name: 'Model' }),
-    'fallback-id'
-  )
+    await screen.findByRole('option', { name: 'Lake editor' })
+  ).toBeVisible()
+  await user.click(screen.getByRole('option', { name: 'fallback-id' }))
+  expect(modelSelect).toHaveTextContent('fallback-id')
   await user.click(within(dialog).getByRole('button', { name: 'Recreate now' }))
   await waitFor(() =>
     expect(onConfirm).toHaveBeenCalledWith(
@@ -207,7 +209,7 @@ it('editing prefers the original submitted model and uses instruction limits ins
     />
   )
   await user.click(screen.getByRole('button', { name: 'Edit' }))
-  expect(screen.getByRole('combobox', { name: 'Model' })).toHaveValue(
+  expect(screen.getByRole('combobox', { name: 'Model' })).toHaveTextContent(
     original.model
   )
   const instructions = screen.getByRole('textbox', {
@@ -246,7 +248,12 @@ it('edit dialog uploads references with model limits and applies rule-engine pro
     />
   )
   await user.click(screen.getByRole('button', { name: 'Edit' }))
-  expect(screen.getByRole('dialog')).toHaveClass('bg-muted')
+  const dialog = screen.getByRole('dialog')
+  expect(dialog).not.toHaveClass('bg-muted')
+  expect(dialog).toHaveClass('bg-popover')
+  expect(screen.getByRole('combobox', { name: 'Model' })).toHaveTextContent(
+    'Constrained editor'
+  )
   const instructions = screen.getByRole('textbox', {
     name: 'Editing instructions',
   })

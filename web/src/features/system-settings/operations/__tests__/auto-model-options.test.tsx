@@ -13,11 +13,14 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-it('offers site IDs with display names and excludes the auto router from its own rankings', async () => {
+it('offers site IDs with display names and keeps an unknown configured routing model visible', async () => {
   vi.spyOn(api, 'get').mockImplementation(async (url, config) => {
     if (url === '/api/option/auto_model_meta') {
       return {
-        data: { success: true, data: { dimensions: ['smartest_first'] } },
+        data: {
+          success: true,
+          data: { default_prompt: 'Return only one candidate ID.' },
+        },
       }
     }
     return {
@@ -44,13 +47,12 @@ it('offers site IDs with display names and excludes the auto router from its own
   )
   const user = userEvent.setup()
   expect(screen.getByText('retired')).toBeVisible()
-  for (const name of ['Routing model', 'Smartest to dumbest']) {
-    await user.click(screen.getByRole('combobox', { name }))
-    expect(
-      await screen.findByRole('option', { name: 'Site Chat' })
-    ).toBeVisible()
-    expect(screen.queryByRole('option', { name: 'auto' })).toBeNull()
-    await user.keyboard('{Escape}')
-  }
+  expect(
+    screen.queryByRole('combobox', { name: 'Smartest to dumbest' })
+  ).toBeNull()
+  await user.click(screen.getByRole('combobox', { name: 'Routing model' }))
+  expect(await screen.findByRole('option', { name: 'Site Chat' })).toBeVisible()
+  expect(screen.queryByRole('option', { name: 'auto' })).toBeNull()
+  await user.keyboard('{Escape}')
   client.clear()
 })

@@ -116,6 +116,7 @@ export interface TicketPresence {
   page?: string
   widget_open?: boolean
   draft?: string
+  attachments_count?: number
   is_typing?: boolean
   updated_at?: number
 }
@@ -132,5 +133,6 @@ export interface TicketPresencePayload {
   page: string
   widget_open: boolean
   draft: string
+  attachments_count?: number
   is_typing: boolean
 }

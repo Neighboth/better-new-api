@@ -3,7 +3,7 @@ package controller
 import (
 	"errors"
 	"github.com/QuantumNous/new-api/constant"
-	"github.com/QuantumNous/new-api/model"
+	taskdto "github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 	"net/http"
@@ -27,25 +27,34 @@ func TestIsUserFacingNoRetryError(t *testing.T) {
 	assert.False(t, isUserFacingNoRetryError(upstream500))
 }
 
-func TestAnonymousRateLimitStopsChannelAndModelFallback(t *testing.T) {
+func TestRateLimitRetriesAnotherChannelAndModelFallback(t *testing.T) {
 	for _, channelType := range []int{constant.ChannelTypeOpenCode, constant.ChannelTypeKiloCodeAnon, constant.ChannelTypeOHVCloudAnon} {
 		c, _ := gin.CreateTestContext(httptest.NewRecorder())
 		c.Set("channel_type", channelType)
 		rateLimit := types.NewErrorWithStatusCode(errors.New("rate limited"), types.ErrorCodeBadResponse, http.StatusTooManyRequests)
-		assert.False(t, shouldRetryOtherChannel(c, rateLimit))
-		assert.True(t, shouldStopAnonymousRateLimit(c, rateLimit))
+		assert.True(t, shouldRetryOtherChannel(c, rateLimit))
+		assert.False(t, shouldStopAnonymousRateLimit(c, rateLimit))
 		c.Set(service.AnonymousRateLimitContextKey, true)
-		rateLimit.StatusCode = http.StatusServiceUnavailable
-		assert.True(t, shouldStopAnonymousRateLimit(c, rateLimit), "status mappings cannot bypass upstream cooldown")
+		assert.False(t, shouldStopAnonymousRateLimit(c, rateLimit), "a channel cooldown must not terminate other channels/models")
 	}
 }
 
-func TestProviderRateLimitedErrorIncludesSafeChannelIdentityAndSkipsRetry(t *testing.T) {
-	err := providerRateLimitedError(&model.Channel{Id: 23, Name: "  Primary\nProvider  "})
+func TestProviderRateLimitedErrorHidesChannelIdentityAndSkipsSameChannelRetry(t *testing.T) {
+	err := providerRateLimitedError()
 
 	assert.Equal(t, http.StatusTooManyRequests, err.StatusCode)
-	assert.Contains(t, err.Error(), `provider rate limited by channel "Primary Provider" (#23)`)
+	assert.Equal(t, "provider rate limited", err.Error())
+	assert.NotContains(t, err.Error(), "#")
+	assert.NotContains(t, err.Error(), "Primary")
+	assert.NotContains(t, err.Error(), "channel")
 	assert.True(t, types.IsSkipRetryError(err))
+}
+
+func TestTaskRelayRetriesAnotherKeyAfterRateLimitWhenRetriesRemain(t *testing.T) {
+	c := nilContextForRetry()
+	rateLimited := &taskdto.TaskError{StatusCode: http.StatusTooManyRequests, Message: "provider rate limited", Error: errors.New("provider rate limited")}
+	assert.True(t, shouldRetryTaskRelay(c, 1, rateLimited, 1))
+	assert.False(t, shouldRetryTaskRelay(c, 1, rateLimited, 0))
 }
 
 func TestTerminalRelayRequestErrorsStopChannelAndModelFallback(t *testing.T) {
@@ -73,11 +82,4 @@ func TestAffinitySkipRetryStillTriesAnotherChannelForSameModel(t *testing.T) {
 	channelCanceled := types.NewError(errors.New("context canceled"), types.ErrorCodeDoRequestFailed)
 	require.True(t, shouldRetryOtherChannel(c, channelCanceled))
 	assert.True(t, types.IsSkipRetryError(types.NewErrorWithStatusCode(errors.New("bad"), types.ErrorCodeBadResponse, http.StatusBadRequest, types.ErrOptionWithSkipRetry())))
-}
-
-func TestProviderRateLimitedErrorHasChannelIdWhenNameIsEmpty(t *testing.T) {
-	err := providerRateLimitedError(&model.Channel{Id: 23})
-
-	assert.Equal(t, `provider rate limited (channel #23)`, err.Error())
-	assert.Equal(t, http.StatusTooManyRequests, err.StatusCode)
 }

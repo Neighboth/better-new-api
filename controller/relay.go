@@ -595,25 +595,19 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			windowSuccess = true
 			return
 		}
-		// A rate limit terminates this request before channel/key/model fallback.
+		// A rate limit is specific to the channel that answered it. Replace the
+		// provider error with a safe message that never names the channel (names
+		// and IDs are private routing detail), then let the shared failure path
+		// exclude this channel so other channels of the model and configured
+		// fallback models still get their turn.
 		if c.GetBool(channelapi.ProviderRateLimited) || newAPIError.StatusCode == http.StatusTooManyRequests {
-			newAPIError = providerRateLimitedError(channel)
-			relayInfo.LastError = newAPIError
-			relayInfo.AddFallbackAttempt(relaycommon.FallbackAttempt{
-				Model:       relayInfo.OriginModelName,
-				ChannelId:   channel.Id,
-				ChannelName: channel.Name,
-				ChannelType: channel.Type,
-				Error:       common.LocalLogPreview(newAPIError.Error()),
-				StatusCode:  newAPIError.StatusCode,
-			})
-			break
+			newAPIError = providerRateLimitedError()
 		}
 		if reason := c.GetString(channelapi.ProxyUnavailable); reason != "" {
 			newAPIError = types.NewErrorWithStatusCode(errors.New(reason), types.ErrorCodeDoRequestFailed, http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry())
 			break
 		}
-		if shouldStopAnonymousRateLimit(c, newAPIError) || channelapi.DiscordRelay(c) {
+		if channelapi.DiscordRelay(c) {
 			break
 		}
 
@@ -740,24 +734,10 @@ func isUserFacingNoRetryError(apiErr *types.NewAPIError) bool {
 }
 
 func shouldStopAnonymousRateLimit(c *gin.Context, apiErr *types.NewAPIError) bool {
-	if c.GetBool(service.AnonymousRateLimitContextKey) {
-		return true
-	}
-	if apiErr == nil || apiErr.StatusCode != http.StatusTooManyRequests {
-		return false
-	}
-	switch common.GetContextKeyInt(c, constant.ContextKeyChannelType) {
-	case constant.ChannelTypeOpenCode, constant.ChannelTypeKiloCodeAnon, constant.ChannelTypeOHVCloudAnon:
-		return true
-	default:
-		return false
-	}
+	return false
 }
 
 func shouldRetryOtherChannel(c *gin.Context, apiErr *types.NewAPIError) bool {
-	if shouldStopAnonymousRateLimit(c, apiErr) {
-		return false
-	}
 	if apiErr == nil {
 		return false
 	}
@@ -993,21 +973,13 @@ func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service
 	return channel, nil
 }
 
-func providerRateLimitedError(channel *model.Channel) *types.NewAPIError {
-	channelID := 0
-	channelName := ""
-	if channel != nil {
-		channelID = channel.Id
-		// Channel names are administrator-provided and can otherwise inject
-		// newlines into a public error or structured log preview.
-		channelName = strings.Join(strings.Fields(channel.Name), " ")
-	}
-	message := fmt.Sprintf("provider rate limited (channel #%d)", channelID)
-	if channelName != "" {
-		message = fmt.Sprintf("provider rate limited by channel %q (#%d)", channelName, channelID)
-	}
+// providerRateLimitedError is the public relay answer when an upstream answers
+// 429 or the proxy pool is cooling down. It deliberately carries no channel
+// name or ID: those are private routing details and previously leaked into
+// client-visible errors and usage logs.
+func providerRateLimitedError() *types.NewAPIError {
 	return types.NewErrorWithStatusCode(
-		errors.New(message),
+		errors.New("provider rate limited"),
 		types.ErrorCodeBadResponseStatusCode,
 		http.StatusTooManyRequests,
 		types.ErrOptionWithSkipRetry(),
@@ -1344,20 +1316,27 @@ func RelayTask(c *gin.Context) {
 				break
 			}
 			if c.GetBool(channelapi.ProviderRateLimited) || taskErr.StatusCode == http.StatusTooManyRequests || taskErr.UpstreamStatusCode == http.StatusTooManyRequests {
-				taskErr = service.TaskErrorWrapperLocal(errors.New("provider rate limited"), "rate_limited", http.StatusTooManyRequests)
-				respondTaskError(c, taskErr)
-				return
-			}
-			if reason := c.GetString(channelapi.ProxyUnavailable); reason != "" {
+				// A 429 belongs to one channel (or proxy exit). Surface a safe
+				// message without channel identity and let the shared task
+				// failure path exclude the channel and try the next one or the
+				// configured fallback model.
+				taskErr = &taskdto.TaskError{
+					Code:               "rate_limited",
+					Message:            "provider rate limited",
+					StatusCode:         http.StatusTooManyRequests,
+					Error:              errors.New("provider rate limited"),
+					UpstreamStatusCode: http.StatusTooManyRequests,
+				}
+			} else if reason := c.GetString(channelapi.ProxyUnavailable); reason != "" {
 				taskErr = service.TaskErrorWrapperLocal(errors.New(reason), "proxy_unavailable", http.StatusServiceUnavailable)
 				respondTaskError(c, taskErr)
 				return
-			}
-			if channelapi.DiscordRelay(c) {
+			} else if channelapi.DiscordRelay(c) {
 				respondTaskError(c, taskErr)
 				return
 			}
 
+			channelIgnored := false
 			if !taskErr.LocalError {
 				previousTaskErr = taskErr
 				if constant.ErrorLogEnabled {
@@ -1383,9 +1362,18 @@ func RelayTask(c *gin.Context) {
 				}
 				if !chTaskErr.IsMultiKey || retryParam.AttemptedKeys[channel.Id] >= channel.ChannelInfo.MultiKeySize {
 					retryParam.IgnoredChannelIds = append(retryParam.IgnoredChannelIds, channel.Id)
+					channelIgnored = true
 				}
 			}
 
+			if channelIgnored {
+				// The failed channel is excluded for this request; reset the
+				// retry counter so the next channel of the same model is tried
+				// before giving up on the model. The post statement increments
+				// -1 back to 0.
+				retryParam.SetRetry(-1)
+				continue
+			}
 			if !shouldRetryTaskRelay(c, channel.Id, taskErr, common.RetryTimes-retryParam.GetRetry()) {
 				break
 			}
@@ -1502,7 +1490,7 @@ func shouldRetryTaskRelay(c *gin.Context, channelId int, taskErr *taskdto.TaskEr
 		return false
 	}
 	if taskErr.StatusCode == http.StatusTooManyRequests {
-		return false
+		return true
 	}
 	if taskErr.StatusCode == 307 {
 		return true

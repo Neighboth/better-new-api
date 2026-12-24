@@ -122,6 +122,8 @@ export function UsersMutateDrawer({
   const currentUser = useAuthStore((s) => s.auth.user)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [quotaDialogOpen, setQuotaDialogOpen] = useState(false)
+  const [tokenBalance, setTokenBalance] = useState(0)
+  const [requestBalance, setRequestBalance] = useState(0)
   // The blocklist of the target user. An administrator decides which channels
   // and models one account may not use; the user cannot lift it.
   const [blockedChannels, setBlockedChannels] = useState<number[]>([])
@@ -186,6 +188,8 @@ export function UsersMutateDrawer({
             return
           }
           form.reset(transformUserToFormDefaults(result.data))
+          setTokenBalance(result.data.tokens_balance ?? 0)
+          setRequestBalance(result.data.requests_balance ?? 0)
           setReferralReal(quotaUnitsToDollars(result.data.referral_quota ?? 0))
           setReferralDisplay(
             quotaUnitsToDollars(result.data.referral_display ?? 0)
@@ -202,6 +206,8 @@ export function UsersMutateDrawer({
       form.reset(USER_FORM_DEFAULT_VALUES)
       setBlockedChannels([])
       setBlockedModels([])
+      setTokenBalance(0)
+      setRequestBalance(0)
       setReferralReal(0)
       setReferralDisplay(0)
     }
@@ -319,6 +325,8 @@ export function UsersMutateDrawer({
     const result = await getUser(currentRow.id)
     if (result.success && result.data) {
       form.reset(transformUserToFormDefaults(result.data))
+      setTokenBalance(result.data.tokens_balance ?? 0)
+      setRequestBalance(result.data.requests_balance ?? 0)
     }
     triggerRefresh()
   }
@@ -837,6 +845,8 @@ export function UsersMutateDrawer({
           onOpenChange={setQuotaDialogOpen}
           userId={currentRow.id}
           currentQuota={parseQuotaFromDollars(currentQuotaRaw || 0)}
+          currentTokens={tokenBalance}
+          currentRequests={requestBalance}
           onSuccess={refreshUserData}
         />
       )}

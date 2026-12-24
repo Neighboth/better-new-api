@@ -660,7 +660,10 @@ function ModelProvidersTable(props: {
                 getLobeIcon(ch.name, 18)
               const typeName = t(getChannelTypeLabel(ch.type))
               return (
-                <tr key={ch.id} className='hover:bg-muted/30 transition-colors'>
+                <tr
+                  key={`${ch.id}:${ch.group}`}
+                  className='hover:bg-muted/30 transition-colors'
+                >
                   <td className='flex items-center gap-2 p-2.5 font-sans'>
                     <div className='flex size-5 shrink-0 items-center justify-center'>
                       {icon || (
@@ -673,11 +676,6 @@ function ModelProvidersTable(props: {
                     <span className='bg-muted text-muted-foreground rounded px-1.5 py-0.5 font-mono text-[10px]'>
                       {typeName}
                     </span>
-                    {ch.group && (
-                      <span className='bg-primary/10 text-primary rounded px-1.5 py-0.5 font-mono text-[10px]'>
-                        {ch.group}
-                      </span>
-                    )}
                   </td>
                   <td className='text-foreground p-2.5 font-semibold'>
                     ${ch.input_price.toFixed(2)}

@@ -25,8 +25,8 @@ import { PublicLayout } from '@/components/layout'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
-import { useStatus } from '@/hooks/use-status'
 import { useSeoMeta } from '@/hooks/use-seo-meta'
+import { useStatus } from '@/hooks/use-status'
 
 import { fetchBlogPosts, type BlogPost } from './api'
 
@@ -87,22 +87,11 @@ export function BlogListPage() {
 
   const posts = [...(data?.items ?? [])].reverse()
 
-  // Language-aware SEO for the blog index: the render already chooses the
-  // requesting user's language,and the per-language hreflang alternatives are
-  // derived from the latest post's localized fields so Google can serve the
-  // right language per user.
-
+  // Language-aware SEO for the blog index: useSeoMeta follows the active UI
+  // language and emits the full set of BCP-47 hreflang alternates.
   useSeoMeta({
     title: t('Blog'),
     description: t('News, updates and articles.'),
-    localizedTitles: {
-      ...(posts[0]?.localizations?.titles ?? {}),
-      en: t('Blog'),
-    },
-    localizedDescriptions: {
-      ...(posts[0]?.localizations?.seo_descriptions ?? {}),
-      en: t('News, updates and articles.'),
-    },
   })
 
   if (!blogEnabled) {

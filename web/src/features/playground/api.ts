@@ -333,6 +333,8 @@ export interface WebpageFetchResult {
   markdown: string
   bytes: number
   fetched: number
+  rendered?: boolean
+  requires_javascript?: boolean
 }
 
 /**

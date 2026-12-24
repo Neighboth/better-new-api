@@ -1,5 +1,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import { SettingsPageProvider } from '../../components/settings-page-context'
@@ -78,6 +84,44 @@ describe('BotProtectionSection', () => {
     ]) {
       expect(submittedOptions).not.toHaveProperty(key)
     }
+
+    view.unmount()
+    queryClient.clear()
+  })
+
+  test('renders captcha fallback order as plain rows without nested bordered boxes', async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { mutations: { retry: false } },
+    })
+    const view = render(
+      <QueryClientProvider client={queryClient}>
+        <BotProtectionSection
+          defaultValues={{
+            CaptchaType: 'image',
+            CaptchaProviderOrder:
+              'turnstile,recaptcha,hcaptcha,mtcaptcha,altcha,image',
+          }}
+          captchaFallbackEnabled
+        />
+      </QueryClientProvider>
+    )
+
+    const order = await screen.findByRole('list', {
+      name: 'Captcha fallback order',
+    })
+    expect(order.className).not.toMatch(/border/)
+    const rows = within(order).getAllByRole('listitem')
+    expect(rows).toHaveLength(6)
+    for (const row of rows) {
+      expect(row.className).not.toMatch(/border/)
+    }
+    expect(rows[0]).toHaveTextContent('Cloudflare Turnstile')
+    expect(rows[0]).toHaveTextContent('First tried (default)')
+    expect(
+      within(order).getByRole('button', {
+        name: 'Move Cloudflare Turnstile down',
+      })
+    ).toBeEnabled()
 
     view.unmount()
     queryClient.clear()

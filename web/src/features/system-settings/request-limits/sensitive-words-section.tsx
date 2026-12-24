@@ -165,6 +165,96 @@ export function SensitiveWordsSection({
             />
           )}
 
+          {checkSensitiveEnabled && (
+            <>
+              <FormField
+                control={form.control}
+                name='SensitiveExemptModels'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('Keyword filter exempt models')}</FormLabel>
+                    <FormControl>
+                      <MultiSelect
+                        aria-label={t('Keyword filter exempt models')}
+                        emptyText={modelEmptyText}
+                        options={modelOptions}
+                        selected={parseSettingList(field.value)}
+                        onChange={(values) =>
+                          field.onChange(JSON.stringify(values))
+                        }
+                        placeholder={t(
+                          'Select models exempt from keyword filtering...'
+                        )}
+                      />
+                    </FormControl>
+                    <FormDescription>
+                      {t(
+                        'Requests for these models skip the sensitive keyword filter but still go through model-based moderation.'
+                      )}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={form.control}
+                name='SensitiveExemptGroups'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('Keyword filter exempt groups')}</FormLabel>
+                    <FormControl>
+                      <MultiSelect
+                        aria-label={t('Keyword filter exempt groups')}
+                        options={(groups.data ?? []).map((group) => ({
+                          value: group,
+                          label: group,
+                        }))}
+                        selected={parseSettingList(field.value)}
+                        onChange={(values) =>
+                          field.onChange(JSON.stringify(values))
+                        }
+                        placeholder={t(
+                          'Select groups exempt from keyword filtering...'
+                        )}
+                      />
+                    </FormControl>
+                    <FormDescription>
+                      {t(
+                        'Requests from these groups skip the sensitive keyword filter but still go through model-based moderation.'
+                      )}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={form.control}
+                name='SensitiveExemptUsers'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('Keyword filter exempt users')}</FormLabel>
+                    <FormControl>
+                      <SettingsUserSelect
+                        aria-label={t('Keyword filter exempt users')}
+                        selected={parseSettingList(field.value)
+                          .map(Number)
+                          .filter((id) => Number.isSafeInteger(id) && id > 0)}
+                        onChange={(values) =>
+                          field.onChange(JSON.stringify(values))
+                        }
+                      />
+                    </FormControl>
+                    <FormDescription>
+                      {t(
+                        'These users skip the sensitive keyword filter but still go through model-based moderation.'
+                      )}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </>
+          )}
           <FormField
             control={form.control}
             name='ModerationEnabled'
@@ -320,96 +410,6 @@ export function SensitiveWordsSection({
                     </FormControl>
                     <FormDescription>
                       {t('Exempt users skip model-based moderation.')}
-                    </FormDescription>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-            </>
-          )}
-          {checkSensitiveEnabled && (
-            <>
-              <FormField
-                control={form.control}
-                name='SensitiveExemptModels'
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t('Keyword filter exempt models')}</FormLabel>
-                    <FormControl>
-                      <MultiSelect
-                        aria-label={t('Keyword filter exempt models')}
-                        emptyText={modelEmptyText}
-                        options={modelOptions}
-                        selected={parseSettingList(field.value)}
-                        onChange={(values) =>
-                          field.onChange(JSON.stringify(values))
-                        }
-                        placeholder={t(
-                          'Select models exempt from keyword filtering...'
-                        )}
-                      />
-                    </FormControl>
-                    <FormDescription>
-                      {t(
-                        'Requests for these models skip the sensitive keyword filter but still go through model-based moderation.'
-                      )}
-                    </FormDescription>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              <FormField
-                control={form.control}
-                name='SensitiveExemptGroups'
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t('Keyword filter exempt groups')}</FormLabel>
-                    <FormControl>
-                      <MultiSelect
-                        aria-label={t('Keyword filter exempt groups')}
-                        options={(groups.data ?? []).map((group) => ({
-                          value: group,
-                          label: group,
-                        }))}
-                        selected={parseSettingList(field.value)}
-                        onChange={(values) =>
-                          field.onChange(JSON.stringify(values))
-                        }
-                        placeholder={t(
-                          'Select groups exempt from keyword filtering...'
-                        )}
-                      />
-                    </FormControl>
-                    <FormDescription>
-                      {t(
-                        'Requests from these groups skip the sensitive keyword filter but still go through model-based moderation.'
-                      )}
-                    </FormDescription>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              <FormField
-                control={form.control}
-                name='SensitiveExemptUsers'
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t('Keyword filter exempt users')}</FormLabel>
-                    <FormControl>
-                      <SettingsUserSelect
-                        aria-label={t('Keyword filter exempt users')}
-                        selected={parseSettingList(field.value)
-                          .map(Number)
-                          .filter((id) => Number.isSafeInteger(id) && id > 0)}
-                        onChange={(values) =>
-                          field.onChange(JSON.stringify(values))
-                        }
-                      />
-                    </FormControl>
-                    <FormDescription>
-                      {t(
-                        'These users skip the sensitive keyword filter but still go through model-based moderation.'
-                      )}
                     </FormDescription>
                     <FormMessage />
                   </FormItem>

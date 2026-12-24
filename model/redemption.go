@@ -142,11 +142,19 @@ func GetRedemptionById(id int) (*Redemption, error) {
 }
 
 func Redeem(key string, userId int) (quota int, err error) {
+	quota, _, err = RedeemWithType(key, userId)
+	return quota, err
+}
+
+// RedeemWithType credits the redemption code and reports which balance it
+// credited (0: quota/currency, 1: requests, 2: tokens), so callers can format
+// the credited amount without guessing from the quota number.
+func RedeemWithType(key string, userId int) (quota int, redemptionType int, err error) {
 	if key == "" {
-		return 0, errors.New("未提供兑换码")
+		return 0, 0, errors.New("未提供兑换码")
 	}
 	if userId <= 0 {
-		return 0, errors.New("无效的 user id")
+		return 0, 0, errors.New("无效的 user id")
 	}
 	redemption := &Redemption{}
 
@@ -227,7 +235,7 @@ func Redeem(key string, userId int) (quota int, err error) {
 	})
 	if err != nil {
 		common.SysError("redemption failed: " + err.Error())
-		return 0, ErrRedeemFailed
+		return 0, 0, ErrRedeemFailed
 	}
 	switch redemption.Type {
 	case 1:
@@ -238,7 +246,7 @@ func Redeem(key string, userId int) (quota int, err error) {
 		syncCreditUserQuotaCache(userId, redemption.Quota, "redemption")
 		RecordLog(userId, LogTypeTopup, fmt.Sprintf("通过兑换码充值 %s，兑换码ID %d", logger.LogQuota(redemption.Quota), redemption.Id))
 	}
-	return redemption.Quota, nil
+	return redemption.Quota, redemption.Type, nil
 }
 
 type UserBalancePackage struct {

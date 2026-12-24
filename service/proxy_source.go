@@ -345,6 +345,7 @@ type ProxySourceRefreshResult struct {
 	CooledDown int      `json:"cooled_down"`
 	Candidates int      `json:"candidates"`
 	Added      int      `json:"added"`
+	Removed    int      `json:"removed"`
 	Skipped    bool     `json:"skipped"`
 	Errors     []string `json:"errors,omitempty"`
 	StartedAt  int64    `json:"started_at"`
@@ -821,11 +822,13 @@ func RefreshProxySources(ctx context.Context) ProxySourceRefreshResult {
 		queued = queued[:0]
 		return nil
 	}
+	freshSources := make([]string, 0, len(sources))
 	for index := range outcomes {
 		outcome := &outcomes[index]
 		switch outcome.state {
 		case proxySourceStateFresh:
 			result.Fresh++
+			freshSources = append(freshSources, outcome.source.Name)
 		case proxySourceStateStale:
 			result.Stale++
 		case proxySourceStateCooledDown:
@@ -877,10 +880,20 @@ func RefreshProxySources(ctx context.Context) ProxySourceRefreshResult {
 		}
 	}
 
+	if ctx.Err() == nil && len(freshSources) > 0 {
+		removed, pruneErr := model.PruneProxySourceSweep(sweep, freshSources)
+		if pruneErr != nil {
+			result.Errors = append(result.Errors, "inventory prune failed: "+pruneErr.Error())
+			common.SysError("proxy source inventory prune failed: " + pruneErr.Error())
+		} else {
+			result.Removed = removed
+		}
+	}
+
 	result.FinishedAt = time.Now().Unix()
 	model.RecordProxyPoolEvent(0, -1, 0, "", "source_refresh", fmt.Sprintf(
-		"Public proxy refresh: %d sources, %d fresh, %d stale, %d failed, %d cooled down, %d candidates, %d new",
-		result.Sources, result.Fresh, result.Stale, result.Failed, result.CooledDown, result.Candidates, result.Added))
+		"Public proxy refresh: %d sources, %d fresh, %d stale, %d failed, %d cooled down, %d candidates, %d new, %d removed",
+		result.Sources, result.Fresh, result.Stale, result.Failed, result.CooledDown, result.Candidates, result.Added, result.Removed))
 
 	proxySourceLastResult.Lock()
 	proxySourceLastResult.result, proxySourceLastResult.hasRun = result, true

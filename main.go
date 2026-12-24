@@ -46,6 +46,14 @@ var buildFS embed.FS
 var indexPage []byte
 
 func main() {
+	// In a Linux container started as root (Dockerfile no longer sets USER so
+	// that a bind-mounted /data owned by another UID can be repaired), hand
+	// /data back to the runtime account and permanently drop root before the
+	// sandbox worker or any other code runs. Everywhere else this is a no-op.
+	if err := service.PrepareRuntimeDataOwnership(); err != nil {
+		common.FatalLog("failed to prepare runtime data ownership: " + err.Error())
+		return
+	}
 	if service.RunPlaygroundSandboxWorker() {
 		return
 	}

@@ -30,6 +30,53 @@ export const INTERFACE_LANGUAGE_OPTIONS = [
 export type InterfaceLanguageCode =
   (typeof INTERFACE_LANGUAGE_OPTIONS)[number]['code']
 
+// Deterministic order for hreflang alternates and navigation metadata.
+export const INTERFACE_LANGUAGE_CODES: readonly InterfaceLanguageCode[] = [
+  'en',
+  'tr',
+  'zhCN',
+  'zhTW',
+  'fr',
+  'ru',
+  'ja',
+  'vi',
+]
+
+const INTERFACE_LANGUAGE_BCP47: Record<InterfaceLanguageCode, string> = {
+  zhCN: 'zh-CN',
+  en: 'en',
+  fr: 'fr',
+  ru: 'ru',
+  ja: 'ja',
+  vi: 'vi',
+  zhTW: 'zh-TW',
+  tr: 'tr',
+}
+
+const INTERFACE_LANGUAGE_QUERY: Record<InterfaceLanguageCode, string> = {
+  zhCN: 'zh_CN',
+  en: 'en',
+  fr: 'fr',
+  ru: 'ru',
+  ja: 'ja',
+  vi: 'vi',
+  zhTW: 'zh_TW',
+  tr: 'tr',
+}
+
+function asInterfaceLanguageCode(value?: string | null): InterfaceLanguageCode {
+  const normalized = normalizeInterfaceLanguage(value)
+  return normalized as InterfaceLanguageCode
+}
+
+export function interfaceLanguageHreflang(value?: string | null): string {
+  return INTERFACE_LANGUAGE_BCP47[asInterfaceLanguageCode(value)] ?? 'en'
+}
+
+export function interfaceLanguageQueryCode(value?: string | null): string {
+  return INTERFACE_LANGUAGE_QUERY[asInterfaceLanguageCode(value)] ?? 'en'
+}
+
 /**
  * Flag emoji for an interface language code. Falls back to a globe so the
  * switcher always renders something meaningful for unknown codes.
@@ -45,22 +92,34 @@ export function getInterfaceLanguageFlag(code?: string | null): string {
 export function normalizeInterfaceLanguage(value?: string | null): string {
   if (!value) return 'en'
 
-  let normalized = value.trim().replaceAll('_', '-').toLowerCase()
+  const normalized = value.trim().replaceAll('_', '-').toLowerCase()
   if (
-    value === 'zh-TW' ||
-    value === 'zh-HK' ||
-    value === 'zh-MO' ||
-    value === 'zhTW'
+    normalized === 'zh-tw' ||
+    normalized === 'zh-hk' ||
+    normalized === 'zh-mo' ||
+    normalized === 'zh-hant' ||
+    normalized === 'zhtw'
   ) {
-    normalized = 'zhTW'
+    return 'zhTW'
   }
-  if (value === 'zh-CN' || value === 'zh-Hans' || value === 'zhCN') {
-    normalized = 'zhCN'
+  if (
+    normalized === 'zh-cn' ||
+    normalized === 'zh-hans' ||
+    normalized === 'zh' ||
+    normalized === 'zhcn'
+  ) {
+    return 'zhCN'
   }
 
-  return INTERFACE_LANGUAGE_OPTIONS.some((lang) => lang.code === normalized)
-    ? normalized
-    : 'en'
+  const exact = INTERFACE_LANGUAGE_OPTIONS.find(
+    (lang) => lang.code.toLowerCase() === normalized
+  )
+  if (exact) return exact.code
+  const primary = normalized.split('-')[0]
+  const matched = INTERFACE_LANGUAGE_OPTIONS.find(
+    (lang) => lang.code.toLowerCase() === primary
+  )
+  return matched?.code ?? 'en'
 }
 
 /**

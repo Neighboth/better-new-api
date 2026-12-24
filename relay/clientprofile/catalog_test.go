@@ -35,6 +35,32 @@ func TestCatalogContainsUniqueValidatedProfiles(t *testing.T) {
 		summarySeen[summary.ID] = struct{}{}
 	}
 	assert.Contains(t, summarySeen, CustomProfileID)
+	assert.GreaterOrEqual(t, len(summarySeen), 60)
+	shortNames := map[string]string{}
+	for _, summary := range Summaries() {
+		shortNames[summary.ID] = summary.Name
+	}
+	assert.Equal(t, "Roo Code", shortNames["roo-code-v3.30.0"])
+	assert.Equal(t, "Codex", shortNames["codex-windows-v0.55.0"])
+	assert.NotContains(t, shortNames["roo-code-v3.30.0"], "3.30.0")
+}
+
+func TestApplyProfilesAppliesPresetsInOrderThenCustomHeaders(t *testing.T) {
+	codex := profileByID["codex-windows-v0.55.0"]
+	roo := profileByID["roo-code-v3.30.0"]
+	header := http.Header{}
+	require.NoError(t, ApplyProfiles(
+		[]string{codex.ID, roo.ID, CustomProfileID},
+		map[string]string{"User-Agent": "custom-agent", "X-Title": "My App"},
+		header,
+		nil,
+	))
+	assert.Equal(t, "custom-agent", header.Get("User-Agent"))
+	assert.Equal(t, "My App", header.Get("X-Title"))
+	require.NoError(t, ApplyProfiles([]string{codex.ID, roo.ID}, nil, header, nil))
+	assert.Equal(t, roo.Headers["User-Agent"], header.Get("User-Agent"))
+	require.Error(t, ValidateProfiles([]string{"unknown-profile"}, nil))
+	require.NoError(t, ValidateProfiles([]string{codex.ID, CustomProfileID}, map[string]string{"User-Agent": "x"}))
 }
 
 func TestApplyWritesPresetThenCustomHeaders(t *testing.T) {

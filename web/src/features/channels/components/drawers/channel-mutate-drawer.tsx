@@ -71,7 +71,6 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Combobox } from '@/components/ui/combobox'
-import { ComboboxInput } from '@/components/ui/combobox-input'
 import {
   Dialog,
   DialogContent,
@@ -322,7 +321,8 @@ const SENSITIVE_FORM_FIELDS = [
   'capabilities_stream_only',
   'capabilities_agent_only',
   'capabilities_max_context_tokens',
-  'client_profile',
+  'client_profiles',
+  'client_user_agent',
   'client_headers',
 ] satisfies (keyof ChannelFormValues)[]
 
@@ -372,7 +372,10 @@ function hasAdvancedSettingsValues(values: ChannelFormValues): boolean {
     values.upstream_model_update_check_enabled ||
     values.upstream_model_update_auto_sync_enabled ||
     values.upstream_model_update_ignored_models?.trim() ||
-    (values.client_profile && values.client_profile !== 'custom') ||
+    (values.client_profiles ?? []).some(
+      (profile) => profile && profile !== 'custom'
+    ) ||
+    values.client_user_agent?.trim() ||
     hasConfiguredOverrideValue(values.client_headers)
   )
 }
@@ -897,16 +900,18 @@ export function ChannelMutateDrawer({
   const currentCapabilitiesMaxContext = form.watch(
     'capabilities_max_context_tokens'
   )
-  const currentClientProfile = form.watch('client_profile')
+  const currentClientProfiles = form.watch('client_profiles') ?? []
+  const currentClientUserAgent = form.watch('client_user_agent')
   const currentClientHeaders = form.watch('client_headers')
+  const showCustomClientFields = currentClientProfiles.includes('custom')
   const clientProfileOptions = useMemo(
     () =>
       (clientProfilesData?.data ?? []).map((profile) => ({
         value: profile.id,
         label:
           profile.id === 'custom'
-            ? t('Custom headers only')
-            : `${t(profile.category)} — ${profile.name}`,
+            ? t('Custom (User-Agent & headers)')
+            : profile.name,
       })),
     [clientProfilesData, t]
   )
@@ -1204,7 +1209,8 @@ export function ChannelMutateDrawer({
     currentCapabilitiesAgentOnly === true ||
     (currentCapabilitiesMaxContext != null &&
       currentCapabilitiesMaxContext > 0) ||
-    (currentClientProfile && currentClientProfile !== 'custom') ||
+    currentClientProfiles.some((profile) => profile && profile !== 'custom') ||
+    Boolean(currentClientUserAgent?.trim()) ||
     hasConfiguredOverrideValue(currentClientHeaders)
   )
   let fieldPassthroughConfigured = false
@@ -5200,24 +5206,40 @@ export function ChannelMutateDrawer({
                               <FormField
                                 control={form.control}
                                 name='capabilities_stream_only'
-                                render={({ field }) => (
-                                  <FormItem className='flex items-center justify-between'>
-                                    <div className='space-y-0.5'>
-                                      <FormLabel>{t('Stream Only')}</FormLabel>
-                                      <FormDescription>
-                                        {t(
-                                          'Upstream only accepts streaming. Non-stream chat requests are aggregated into one response when possible.'
-                                        )}
-                                      </FormDescription>
-                                    </div>
-                                    <FormControl>
-                                      <Switch
-                                        checked={field.value === true}
-                                        onCheckedChange={field.onChange}
-                                      />
-                                    </FormControl>
-                                  </FormItem>
-                                )}
+                                render={({ field }) => {
+                                  const codexForced = currentType === 57
+                                  return (
+                                    <FormItem className='flex items-center justify-between'>
+                                      <div className='space-y-0.5'>
+                                        <FormLabel>
+                                          {t('Stream Only')}
+                                        </FormLabel>
+                                        <FormDescription>
+                                          {codexForced
+                                            ? t(
+                                                'ChatGPT Subscription (Codex) only accepts streaming requests, so this capability is always enabled.'
+                                              )
+                                            : t(
+                                                'Upstream only accepts streaming. Non-stream chat requests are aggregated into one response when possible.'
+                                              )}
+                                        </FormDescription>
+                                      </div>
+                                      <FormControl>
+                                        <Switch
+                                          checked={
+                                            codexForced || field.value === true
+                                          }
+                                          disabled={codexForced}
+                                          onCheckedChange={(checked) => {
+                                            if (!codexForced) {
+                                              field.onChange(checked)
+                                            }
+                                          }}
+                                        />
+                                      </FormControl>
+                                    </FormItem>
+                                  )
+                                }}
                               />
 
                               <FormField
@@ -5290,28 +5312,30 @@ export function ChannelMutateDrawer({
                               </div>
                               <p className='text-muted-foreground text-xs'>
                                 {t(
-                                  'Send the User-Agent and identity headers of a known client upstream. Custom headers override the preset; the channel header override still wins.'
+                                  'Send the User-Agent and identity headers of one or more known clients upstream. Custom headers override presets; the channel header override still wins.'
                                 )}
                               </p>
 
                               <FormField
                                 control={form.control}
-                                name='client_profile'
+                                name='client_profiles'
                                 render={({ field }) => (
                                   <FormItem>
-                                    <FormLabel>{t('Client Preset')}</FormLabel>
-                                    <ComboboxInput
-                                      options={clientProfileOptions}
-                                      value={field.value || 'custom'}
-                                      onValueChange={field.onChange}
-                                      placeholder={t(
-                                        'Search client presets...'
-                                      )}
-                                      emptyText={t('No client preset found.')}
-                                    />
+                                    <FormLabel>{t('Client Presets')}</FormLabel>
+                                    <FormControl>
+                                      <MultiSelect
+                                        options={clientProfileOptions}
+                                        selected={field.value ?? []}
+                                        onChange={field.onChange}
+                                        placeholder={t(
+                                          'Select client presets...'
+                                        )}
+                                        emptyText={t('No client preset found.')}
+                                      />
+                                    </FormControl>
                                     <FormDescription>
                                       {t(
-                                        'Presets cover coding agents, SDKs, desktop apps and browsers. Choose custom to send only the headers below.'
+                                        'Choose one or more short client presets. Selecting Custom reveals User-Agent and request header fields.'
                                       )}
                                     </FormDescription>
                                     <FormMessage />
@@ -5319,33 +5343,64 @@ export function ChannelMutateDrawer({
                                 )}
                               />
 
-                              <FormField
-                                control={form.control}
-                                name='client_headers'
-                                render={({ field }) => (
-                                  <FormItem>
-                                    <FormLabel>
-                                      {t('Custom Client Headers (JSON)')}
-                                    </FormLabel>
-                                    <FormControl>
-                                      <Textarea
-                                        rows={4}
-                                        spellCheck={false}
-                                        placeholder={
-                                          '{"X-Client-Name": "My App", "X-Client-Version": "1.0.0"}'
-                                        }
-                                        {...field}
-                                      />
-                                    </FormControl>
-                                    <FormDescription>
-                                      {t(
-                                        'Optional JSON object of extra headers. Values support {client_header:Name} passthrough placeholders.'
-                                      )}
-                                    </FormDescription>
-                                    <FormMessage />
-                                  </FormItem>
-                                )}
-                              />
+                              {showCustomClientFields && (
+                                <div className='space-y-3 rounded-md border p-3'>
+                                  <div className='text-sm font-medium'>
+                                    {t('Custom Client Identity')}
+                                  </div>
+                                  <FormField
+                                    control={form.control}
+                                    name='client_user_agent'
+                                    render={({ field }) => (
+                                      <FormItem>
+                                        <FormLabel>
+                                          {t('Custom User-Agent')}
+                                        </FormLabel>
+                                        <FormControl>
+                                          <Input
+                                            placeholder='MyApp/1.0 (Windows NT 10.0; Win64; x64)'
+                                            spellCheck={false}
+                                            {...field}
+                                          />
+                                        </FormControl>
+                                        <FormDescription>
+                                          {t(
+                                            'Leave blank to keep the adaptor default or preset User-Agent.'
+                                          )}
+                                        </FormDescription>
+                                        <FormMessage />
+                                      </FormItem>
+                                    )}
+                                  />
+                                  <FormField
+                                    control={form.control}
+                                    name='client_headers'
+                                    render={({ field }) => (
+                                      <FormItem>
+                                        <FormLabel>
+                                          {t('Custom Request Headers (JSON)')}
+                                        </FormLabel>
+                                        <FormControl>
+                                          <Textarea
+                                            rows={4}
+                                            spellCheck={false}
+                                            placeholder={
+                                              '{"X-Client-Name": "My App", "X-Client-Version": "1.0.0"}'
+                                            }
+                                            {...field}
+                                          />
+                                        </FormControl>
+                                        <FormDescription>
+                                          {t(
+                                            'Optional JSON object of extra request headers. Values support {client_header:Name} passthrough placeholders.'
+                                          )}
+                                        </FormDescription>
+                                        <FormMessage />
+                                      </FormItem>
+                                    )}
+                                  />
+                                </div>
+                              )}
                             </div>
 
                             <FormField

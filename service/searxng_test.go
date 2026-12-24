@@ -129,6 +129,31 @@ func TestSearXNGReportsUnresponsiveEnginesInsteadOfSilentEmptyResults(t *testing
 	assert.Contains(t, err.Error(), "yahoo: CAPTCHA")
 }
 
+func TestSearXNGSkipsWikipediaMainPagesAndDuplicateURLs(t *testing.T) {
+	settings := operation_setting.GetOnlineSearchSetting()
+	old, transport := *settings, http.DefaultTransport
+	t.Cleanup(func() { *settings = old; http.DefaultTransport = transport })
+	*settings = operation_setting.OnlineSearchSetting{Engine: "searxng", SearXNGURL: "https://search.example", MaxSearches: 5}
+	http.DefaultTransport = webpageRenderTransport(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Body: io.NopCloser(strings.NewReader(`{"results":[
+				{"title":"Wikipedia, the free encyclopedia","url":"https://en.wikipedia.org/wiki/Main_Page","content":"Portal"},
+				{"title":"Vikipedi, özgür ansiklopedi","url":"https://tr.wikipedia.org/wiki/Anasayfa","content":"Portal"},
+				{"title":"Wikipedia","url":"https://www.wikipedia.org/","content":"Portal"},
+				{"title":"Random facts","url":"https://en.wikipedia.org/wiki/Random_facts","content":"Useful"},
+				{"title":"Random facts duplicate","url":"https://en.wikipedia.org/wiki/Random_facts#History","content":"Duplicate"},
+				{"title":"Another source","url":"https://example.org/story","content":"Other"}
+			]}`)),
+		}, nil
+	})
+	results, err := SearchOnline("rastgele ilginç bilgiler", 5)
+	require.NoError(t, err)
+	require.Len(t, results, 2)
+	assert.Equal(t, "https://en.wikipedia.org/wiki/Random_facts", results[0].URL)
+	assert.Equal(t, "https://example.org/story", results[1].URL)
+}
+
 func TestSearchOnlineWithSettingUsesUnsavedDraftWithoutChangingRuntimeSettings(t *testing.T) {
 	settings := operation_setting.GetOnlineSearchSetting()
 	previous, transport := *settings, http.DefaultTransport

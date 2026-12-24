@@ -366,28 +366,34 @@ export function BotProtectionSection({
                 />
               </SettingsSwitchItem>
 
-              <div className='space-y-3 pt-4'>
+              <div className='min-w-0 space-y-3'>
                 <div>
-                  <h4 className='text-sm font-semibold'>
-                    {t('Captcha Fallback Sıralaması')}
+                  <h4 className='text-sm font-medium'>
+                    {t('Captcha fallback order')}
                   </h4>
-                  <p className='text-muted-foreground mt-1 text-xs'>
+                  <p className='text-muted-foreground mt-1 text-sm'>
                     {t(
                       'Default order: Turnstile -> reCAPTCHA -> hCaptcha -> MTCaptcha -> ALTCHA -> Built-in image. When a provider fails the next one is used automatically. The order can be changed with the arrow buttons.'
                     )}
                   </p>
                 </div>
-                <div className='space-y-2'>
+                <div
+                  className='space-y-1'
+                  data-slot='captcha-fallback-order'
+                  role='list'
+                  aria-label={t('Captcha fallback order')}
+                >
                   {providerOrder.map((providerKey, idx) => (
                     <div
                       key={providerKey}
-                      className='bg-card flex items-center justify-between rounded-md border px-3 py-2 text-xs shadow-sm'
+                      role='listitem'
+                      className='flex items-center justify-between gap-3 py-1.5 text-sm'
                     >
                       <div className='flex items-center gap-2'>
-                        <span className='text-muted-foreground w-4 font-mono font-bold'>
+                        <span className='text-muted-foreground w-4 font-mono text-sm font-medium'>
                           {idx + 1}.
                         </span>
-                        <span className='text-foreground font-medium'>
+                        <span className='text-foreground text-sm font-medium'>
                           {t(
                             providerLabels[
                               providerKey as keyof typeof providerLabels
@@ -395,8 +401,8 @@ export function BotProtectionSection({
                           )}
                         </span>
                         {idx === 0 && (
-                          <span className='bg-primary/10 text-primary rounded px-1.5 py-0.5 text-[10px] font-semibold'>
-                            {t('İlk Denenen (Varsayılan)')}
+                          <span className='bg-primary/10 text-primary rounded px-1.5 py-0.5 text-[10px] font-medium'>
+                            {t('First tried (default)')}
                           </span>
                         )}
                       </div>
@@ -407,6 +413,13 @@ export function BotProtectionSection({
                           size='icon'
                           className='h-6 w-6'
                           disabled={idx === 0}
+                          aria-label={t('Move {{provider}} up', {
+                            provider: t(
+                              providerLabels[
+                                providerKey as keyof typeof providerLabels
+                              ] || providerKey
+                            ),
+                          })}
                           onClick={() => moveOrder(idx, 'up')}
                         >
                           <ArrowUp className='h-3.5 w-3.5' />
@@ -417,6 +430,13 @@ export function BotProtectionSection({
                           size='icon'
                           className='h-6 w-6'
                           disabled={idx === providerOrder.length - 1}
+                          aria-label={t('Move {{provider}} down', {
+                            provider: t(
+                              providerLabels[
+                                providerKey as keyof typeof providerLabels
+                              ] || providerKey
+                            ),
+                          })}
                           onClick={() => moveOrder(idx, 'down')}
                         >
                           <ArrowDown className='h-3.5 w-3.5' />

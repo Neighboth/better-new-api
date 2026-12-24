@@ -6,6 +6,8 @@ This file is the old version of the payment settings file. If you need to add ne
 package operation_setting
 
 import (
+	"strings"
+
 	"github.com/QuantumNous/new-api/common"
 )
 
@@ -50,8 +52,12 @@ func PayMethods2JsonString() string {
 }
 
 func ContainsPayMethod(method string) bool {
+	method = strings.TrimSpace(method)
+	if method == "" {
+		return false
+	}
 	for _, payMethod := range PayMethods {
-		if payMethod["type"] == method {
+		if strings.EqualFold(strings.TrimSpace(payMethod["type"]), method) {
 			return true
 		}
 	}

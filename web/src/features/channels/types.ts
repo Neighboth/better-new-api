@@ -92,6 +92,7 @@ export interface ChannelSettings {
   http_protocol?: 'auto' | 'http1' | string
   http2_connection_shards?: number
   client_profile?: string
+  client_profiles?: string[]
   client_headers?: Record<string, string>
   capabilities?: ChannelCapabilities
 }

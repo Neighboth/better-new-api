@@ -1,7 +1,6 @@
 package controller
 
 import (
-	"bytes"
 	"encoding/base64"
 	"fmt"
 	"html"
@@ -55,6 +54,76 @@ func siteBaseURL(c *gin.Context) string {
 		scheme = "http"
 	}
 	return scheme + "://" + c.Request.Host
+}
+
+type seoLocale struct {
+	interfaceLang string
+	hreflang      string
+	queryCode     string
+}
+
+// supportedSEOLocales is the single source of truth for the eight interface
+// languages. hreflang values must be valid BCP-47 tags, while queryCode is the
+// language selector value accepted by the server and browser i18n detector.
+var supportedSEOLocales = []seoLocale{
+	{interfaceLang: "en", hreflang: "en", queryCode: "en"},
+	{interfaceLang: "tr", hreflang: "tr", queryCode: "tr"},
+	{interfaceLang: "zh_CN", hreflang: "zh-CN", queryCode: "zh_CN"},
+	{interfaceLang: "zh_TW", hreflang: "zh-TW", queryCode: "zh_TW"},
+	{interfaceLang: "ja", hreflang: "ja", queryCode: "ja"},
+	{interfaceLang: "fr", hreflang: "fr", queryCode: "fr"},
+	{interfaceLang: "ru", hreflang: "ru", queryCode: "ru"},
+	{interfaceLang: "vi", hreflang: "vi", queryCode: "vi"},
+}
+
+func seoLocaleForLanguage(lang string) seoLocale {
+	normalized := normalizeLang(lang)
+	for _, locale := range supportedSEOLocales {
+		if locale.interfaceLang == normalized {
+			return locale
+		}
+	}
+	return supportedSEOLocales[0]
+}
+
+func seoPageURL(baseURL, currentPath string) string {
+	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	path := strings.TrimSpace(currentPath)
+	if path == "" {
+		path = "/"
+	}
+	if !strings.HasPrefix(path, "/") {
+		path = "/" + path
+	}
+	if base == "" {
+		return path
+	}
+	return base + path
+}
+
+func withLanguageQuery(targetURL, queryCode string) string {
+	sep := "?"
+	if strings.Contains(targetURL, "?") {
+		sep = "&"
+	}
+	return targetURL + sep + "lang=" + queryCode
+}
+
+func seoAlternateLinks(baseURL, currentPath, lang string, explicitLang bool) string {
+	locale := seoLocaleForLanguage(lang)
+	target := seoPageURL(baseURL, currentPath)
+	canonical := target
+	if explicitLang {
+		canonical = withLanguageQuery(target, locale.queryCode)
+	}
+	var b strings.Builder
+	b.WriteString(`    <link rel="canonical" href="` + html.EscapeString(canonical) + `" />` + "\n")
+	for _, alternate := range supportedSEOLocales {
+		href := withLanguageQuery(target, alternate.queryCode)
+		b.WriteString(fmt.Sprintf(`    <link rel="alternate" hreflang="%s" href="%s" />`+"\n", alternate.hreflang, html.EscapeString(href)))
+	}
+	b.WriteString(`    <link rel="alternate" hreflang="x-default" href="` + html.EscapeString(target) + `" />` + "\n")
+	return b.String()
 }
 
 // BuildRobotsTxt renders robots.txt from the configured policy:
@@ -129,21 +198,6 @@ func GetSitemapXML(c *gin.Context) {
 	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?>` + "\n")
 	b.WriteString(`<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">` + "\n")
 
-	type langEntry struct {
-		hreflang string
-		langCode string
-	}
-	supportedLangs := []langEntry{
-		{hreflang: "en", langCode: "en"},
-		{hreflang: "tr", langCode: "tr"},
-		{hreflang: "zh-Hans", langCode: "zh_CN"},
-		{hreflang: "zh-Hant", langCode: "zh_TW"},
-		{hreflang: "ja", langCode: "ja"},
-		{hreflang: "fr", langCode: "fr"},
-		{hreflang: "ru", langCode: "ru"},
-		{hreflang: "vi", langCode: "vi"},
-	}
-
 	seenURLs := make(map[string]bool)
 	writeURL := func(loc string, lastmod string, priority string, isMultilingual bool) {
 		if seenURLs[loc] {
@@ -157,8 +211,8 @@ func GetSitemapXML(c *gin.Context) {
 			if strings.Contains(loc, "?") {
 				sep = "&"
 			}
-			for _, sl := range supportedLangs {
-				href := loc + sep + "lang=" + sl.langCode
+			for _, sl := range supportedSEOLocales {
+				href := loc + sep + "lang=" + sl.queryCode
 				b.WriteString(fmt.Sprintf(`    <xhtml:link rel="alternate" hreflang="%s" href="%s"/>`+"\n", sl.hreflang, html.EscapeString(href)))
 			}
 			b.WriteString(fmt.Sprintf(`    <xhtml:link rel="alternate" hreflang="x-default" href="%s"/>`+"\n", html.EscapeString(loc)))
@@ -179,7 +233,7 @@ func GetSitemapXML(c *gin.Context) {
 		writeURL(base+"/blog", "", "0.8", true)
 		if posts, err := model.ListPublishedBlogPostsForSitemap(); err == nil {
 			for _, post := range posts {
-				writeURL(base+fmt.Sprintf("/blog/%d", post.Id), post.UpdatedAt.UTC().Format(time.DateOnly), "0.7", false)
+				writeURL(base+fmt.Sprintf("/blog/%d", post.Id), post.UpdatedAt.UTC().Format(time.DateOnly), "0.7", true)
 			}
 		}
 	}
@@ -222,7 +276,6 @@ func RenderIndexPage(indexPage []byte) []byte {
 	icon := getEffectiveFaviconURL("")
 	return RenderCustomIndexPage(indexPage, siteName, title, description, keywords, icon, socialImage)
 }
-
 
 func RenderCustomIndexPage(indexPage []byte, siteName, title, description, keywords, icon, socialImage string) []byte {
 	page := string(indexPage)
@@ -501,88 +554,93 @@ func getLegalOption(baseKey, lang string) string {
 }
 
 func RenderIndexPageForLocale(indexPage []byte, lang string, baseURL string, currentPath string) []byte {
-	siteName := getLegalOption("SystemName", lang)
+	return renderIndexPageForLocale(indexPage, lang, baseURL, currentPath, false)
+}
+
+func renderIndexPageForLocale(indexPage []byte, lang string, baseURL string, currentPath string, explicitLang bool) []byte {
+	locale := seoLocaleForLanguage(lang)
+	siteName := getLegalOption("SystemName", locale.interfaceLang)
 	if siteName == "" {
 		siteName = common.SystemName
 		if siteName == "" {
 			siteName = "New API"
 		}
 	}
-	prefix := getLegalOption("SEOTitlePrefix", lang)
+	prefix := getLegalOption("SEOTitlePrefix", locale.interfaceLang)
 	title := siteName
 	if prefix != "" {
 		title = siteName + " - " + prefix
 	}
-	description := getLegalOption("SEODescription", lang)
-	keywords := getLegalOption("SEOKeywords", lang)
-	socialImage := getLegalOption("SEOSocialImage", lang)
+	description := getLegalOption("SEODescription", locale.interfaceLang)
+	keywords := getLegalOption("SEOKeywords", locale.interfaceLang)
+	socialImage := getLegalOption("SEOSocialImage", locale.interfaceLang)
 	if socialImage == "" {
 		socialImage = seoOption("SEOSocialImage")
 	}
 	icon := getEffectiveFaviconURL(baseURL)
-	rendered := RenderCustomIndexPage(indexPage, siteName, title, description, keywords, icon, socialImage)
-	htmlLang := "en"
-	switch {
-	case strings.HasPrefix(lang, "tr"):
-		htmlLang = "tr"
-	case strings.HasPrefix(lang, "zh_TW") || strings.HasPrefix(lang, "zhTW"):
-		htmlLang = "zh-TW"
-	case strings.HasPrefix(lang, "zh"):
-		htmlLang = "zh-CN"
-	case strings.HasPrefix(lang, "ja"):
-		htmlLang = "ja"
-	case strings.HasPrefix(lang, "fr"):
-		htmlLang = "fr"
-	case strings.HasPrefix(lang, "ru"):
-		htmlLang = "ru"
-	case strings.HasPrefix(lang, "vi"):
-		htmlLang = "vi"
-	default:
-		htmlLang = "en"
-	}
-	res := bytes.Replace(rendered, []byte(`<html lang="en"`), []byte(fmt.Sprintf(`<html lang="%s"`, htmlLang)), 1)
+	page := string(RenderCustomIndexPage(indexPage, siteName, title, description, keywords, icon, socialImage))
 
-	// Inject hreflang alternate links into <head>
-	if baseURL != "" {
-		cleanBase := strings.TrimRight(baseURL, "/")
-		cleanPath := currentPath
-		if cleanPath == "" {
-			cleanPath = "/"
-		}
-		targetURL := cleanBase + cleanPath
-		sep := "?"
-		if strings.Contains(targetURL, "?") {
-			sep = "&"
-		}
-
-		type langEntry struct {
-			hreflang string
-			langCode string
-		}
-		supportedLangs := []langEntry{
-			{hreflang: "en", langCode: "en"},
-			{hreflang: "tr", langCode: "tr"},
-			{hreflang: "zh-Hans", langCode: "zh_CN"},
-			{hreflang: "zh-Hant", langCode: "zh_TW"},
-			{hreflang: "ja", langCode: "ja"},
-			{hreflang: "fr", langCode: "fr"},
-			{hreflang: "ru", langCode: "ru"},
-			{hreflang: "vi", langCode: "vi"},
-		}
-
-		var hreflangTags strings.Builder
-		for _, sl := range supportedLangs {
-			hreflangTags.WriteString(fmt.Sprintf(`    <link rel="alternate" hreflang="%s" href="%s%slang=%s" />`+"\n", sl.hreflang, html.EscapeString(targetURL), sep, sl.langCode))
-		}
-		hreflangTags.WriteString(fmt.Sprintf(`    <link rel="alternate" hreflang="x-default" href="%s" />`+"\n", html.EscapeString(targetURL)))
-
-		idx := bytes.Index(res, []byte("</head>"))
-		if idx >= 0 {
-			res = bytes.Join([][]byte{res[:idx], []byte(hreflangTags.String()), res[idx:]}, nil)
-		}
+	htmlLangRe := regexp.MustCompile(`(?is)(<html\b[^>]*\blang=")[^"]*(")`)
+	if htmlLangRe.MatchString(page) {
+		page = htmlLangRe.ReplaceAllString(page, `${1}`+locale.hreflang+`${2}`)
 	}
 
-	return res
+	if idx := strings.Index(page, "</head>"); idx >= 0 {
+		page = page[:idx] + seoAlternateLinks(baseURL, currentPath, locale.interfaceLang, explicitLang) + page[idx:]
+	}
+
+	return []byte(page)
+}
+
+func upsertMeta(page, attr, content string) string {
+	escaped := html.EscapeString(content)
+	tagPattern := regexp.MustCompile(`(?is)<meta\s+[^>]*?` + regexp.QuoteMeta(attr) + `[^>]*?>`)
+	loc := tagPattern.FindStringIndex(page)
+	if loc == nil {
+		tag := `<meta ` + attr + ` content="` + escaped + `" />`
+		if idx := strings.Index(page, "</head>"); idx >= 0 {
+			return page[:idx] + "    " + tag + "\n" + page[idx:]
+		}
+		return page
+	}
+	tag := page[loc[0]:loc[1]]
+	contentRe := regexp.MustCompile(`(?is)\bcontent="[^"]*"`)
+	if contentRe.MatchString(tag) {
+		tag = contentRe.ReplaceAllStringFunc(tag, func(string) string {
+			return `content="` + escaped + `"`
+		})
+	} else {
+		closing := strings.LastIndex(tag, "/>")
+		if closing < 0 {
+			closing = strings.LastIndex(tag, ">")
+		}
+		if closing < 0 {
+			return page
+		}
+		tag = tag[:closing] + ` content="` + escaped + `" ` + tag[closing:]
+	}
+	return page[:loc[0]] + tag + page[loc[1]:]
+}
+
+func renderBlogPostIndexPage(indexPage []byte, lang, baseURL, currentPath string, explicitLang bool, title, description, coverImage string) []byte {
+	page := string(renderIndexPageForLocale(indexPage, lang, baseURL, currentPath, explicitLang))
+	if title != "" {
+		page = replaceTagContent(page, "<title>", "</title>", html.EscapeString(title))
+		page = upsertMeta(page, `name="title"`, title)
+		page = upsertMeta(page, `property="og:title"`, title)
+		page = upsertMeta(page, `name="twitter:title"`, title)
+	}
+	if description != "" {
+		page = upsertMeta(page, `name="description"`, description)
+		page = upsertMeta(page, `property="og:description"`, description)
+		page = upsertMeta(page, `name="twitter:description"`, description)
+	}
+	if coverImage != "" {
+		page = upsertMeta(page, `property="og:image"`, coverImage)
+		page = upsertMeta(page, `name="twitter:image"`, coverImage)
+	}
+	page = upsertMeta(page, `property="og:type"`, "article")
+	return []byte(strings.TrimSpace(page))
 }
 
 func GetLegalContent(c *gin.Context) {
@@ -602,19 +660,21 @@ func GetLegalContent(c *gin.Context) {
 func ServeIndex(c *gin.Context, indexPage []byte) {
 	c.Header("Cache-Control", "no-cache")
 	lang := resolveRequestLanguage(c)
-	c.Data(http.StatusOK, "text/html; charset=utf-8", RenderIndexPageForLocale(indexPage, lang, siteBaseURL(c), c.Request.URL.Path))
+	explicitLang := strings.TrimSpace(c.Query("lang")) != ""
+	c.Data(http.StatusOK, "text/html; charset=utf-8", renderIndexPageForLocale(indexPage, lang, siteBaseURL(c), c.Request.URL.Path, explicitLang))
 }
 
 // BlogPostIndex renders the SPA shell with post-specific SEO meta for the
 // /blog/:id pages so shared links unfurl with the article title and cover.
 func ServeBlogIndex(c *gin.Context, indexPage []byte) {
-	idStr := strings.TrimPrefix(c.Request.URL.Path, "/blog/")
-	if idStr == "" || idStr == c.Request.URL.Path {
+	path := c.Request.URL.Path
+	idStr := strings.TrimPrefix(path, "/blog/")
+	if idStr == "" || idStr == path || strings.Contains(idStr, "/") {
 		ServeIndex(c, indexPage)
 		return
 	}
-	var id int64
-	if _, err := fmt.Sscanf(idStr, "%d", &id); err != nil || id <= 0 {
+	id, err := strconv.ParseInt(idStr, 10, 64)
+	if err != nil || id <= 0 {
 		ServeIndex(c, indexPage)
 		return
 	}
@@ -624,32 +684,30 @@ func ServeBlogIndex(c *gin.Context, indexPage []byte) {
 		return
 	}
 
-	page := RenderIndexPage(indexPage)
-	siteName := common.SystemName
-	title := post.Title + " - " + siteName
-	description := post.SeoDescription
+	lang := resolveRequestLanguage(c)
+	localized := post.ResolveBlogContent(model.NormalizeBlogLocale(lang))
+	title := strings.TrimSpace(localized.Title)
+	siteName := getLegalOption("SystemName", lang)
+	if siteName == "" {
+		siteName = common.SystemName
+		if siteName == "" {
+			siteName = "New API"
+		}
+	}
+	if title == "" {
+		title = siteName
+	} else {
+		title = title + " - " + siteName
+	}
+	description := strings.TrimSpace(localized.SeoDescription)
 	if description == "" {
-		description = post.Summary
+		description = strings.TrimSpace(localized.Summary)
 	}
-
-	pageStr := string(page)
-	pageStr = replaceTagContent(pageStr, "<title>", "</title>", html.EscapeString(title))
-	pageStr = replaceMeta(pageStr, `name="title"`, html.EscapeString(title))
-	if description != "" {
-		pageStr = replaceMeta(pageStr, `name="description"`, html.EscapeString(description))
-		pageStr = replaceMeta(pageStr, `property="og:description"`, html.EscapeString(description))
-		pageStr = replaceMeta(pageStr, `name="twitter:description"`, html.EscapeString(description))
-	}
-	pageStr = replaceMeta(pageStr, `property="og:title"`, html.EscapeString(title))
-	pageStr = replaceMeta(pageStr, `name="twitter:title"`, html.EscapeString(title))
-	if post.CoverImage != "" {
-		pageStr = replaceMeta(pageStr, `property="og:image"`, html.EscapeString(post.CoverImage))
-		pageStr = replaceMeta(pageStr, `name="twitter:image"`, html.EscapeString(post.CoverImage))
-	}
-	pageStr = replaceMeta(pageStr, `property="og:type"`, "article")
+	explicitLang := strings.TrimSpace(c.Query("lang")) != ""
+	page := renderBlogPostIndexPage(indexPage, lang, siteBaseURL(c), path, explicitLang, title, description, post.CoverImage)
 
 	c.Header("Cache-Control", "no-cache")
-	c.Data(http.StatusOK, "text/html; charset=utf-8", bytes.TrimSpace([]byte(pageStr)))
+	c.Data(http.StatusOK, "text/html; charset=utf-8", page)
 }
 
 func updateFaviconLinks(page, iconURL string) string {

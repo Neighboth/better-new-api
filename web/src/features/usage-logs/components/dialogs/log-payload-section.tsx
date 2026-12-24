@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
 import {
+  AlertTriangle,
   Bot,
   Brain,
   Check,
@@ -54,6 +55,7 @@ interface LogPayloadResponse {
   total_chars?: number
   total_lines?: number
   total_messages?: number
+  status_code?: number
   inline_allowed?: boolean
   truncated?: boolean
 }
@@ -68,7 +70,7 @@ function CopyBoxButton({ text }: { text: string }) {
       type='button'
       variant='ghost'
       size='icon'
-      className='h-6 w-6 shrink-0 text-muted-foreground hover:text-foreground'
+      className='text-muted-foreground hover:text-foreground h-6 w-6 shrink-0'
       title={t('Copy')}
       onClick={() => {
         copyToClipboard(text)
@@ -76,7 +78,11 @@ function CopyBoxButton({ text }: { text: string }) {
         setTimeout(() => setCopied(false), 1500)
       }}
     >
-      {copied ? <Check className='h-3 w-3 text-emerald-600' /> : <Copy className='h-3 w-3' />}
+      {copied ? (
+        <Check className='h-3 w-3 text-emerald-600' />
+      ) : (
+        <Copy className='h-3 w-3' />
+      )}
     </Button>
   )
 }
@@ -87,27 +93,31 @@ function getRoleMeta(role: string) {
     return {
       icon: Terminal,
       headerBg: 'bg-slate-100/80 dark:bg-slate-800/60',
-      badgeClass: 'border-slate-400/40 bg-slate-500/10 text-slate-700 dark:text-slate-300',
+      badgeClass:
+        'border-slate-400/40 bg-slate-500/10 text-slate-700 dark:text-slate-300',
     }
   }
   if (r === 'user') {
     return {
       icon: User,
       headerBg: 'bg-blue-50/70 dark:bg-blue-950/30',
-      badgeClass: 'border-blue-500/30 bg-blue-500/10 text-blue-700 dark:text-blue-300',
+      badgeClass:
+        'border-blue-500/30 bg-blue-500/10 text-blue-700 dark:text-blue-300',
     }
   }
   if (r === 'assistant') {
     return {
       icon: Bot,
       headerBg: 'bg-emerald-50/70 dark:bg-emerald-950/30',
-      badgeClass: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
+      badgeClass:
+        'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
     }
   }
   return {
     icon: Wrench,
     headerBg: 'bg-amber-50/70 dark:bg-amber-950/30',
-    badgeClass: 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300',
+    badgeClass:
+      'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300',
   }
 }
 
@@ -130,8 +140,7 @@ export function LogPayloadSection(props: {
       })
       return res.data?.data ?? { available: false }
     },
-    enabled:
-      props.enabled && (props.logId > 0 || Boolean(props.requestId)),
+    enabled: props.enabled && (props.logId > 0 || Boolean(props.requestId)),
     staleTime: 60_000,
     retry: false,
   })
@@ -186,6 +195,13 @@ export function LogPayloadSection(props: {
   const paramEntries = Object.entries(data.parameters ?? {}).filter(
     ([, v]) => v !== undefined && v !== null
   )
+  const responseStatusCode = data.status_code ?? 0
+  // A failed request's payload often holds the upstream error envelope, not a
+  // model answer. Label and paint it as an error so operators never read a
+  // provider rejection or relay failure as an assistant response.
+  const responseIsError =
+    responseStatusCode >= 400 ||
+    /^\[Error(?::|\])/.test((data.response ?? '').trimStart())
 
   return (
     <div className='min-w-0 space-y-3'>
@@ -227,16 +243,20 @@ export function LogPayloadSection(props: {
 
       {/* Request Parameters Card */}
       {paramEntries.length > 0 && (
-        <div className='overflow-hidden rounded-lg border bg-card shadow-xs'>
-          <div className='flex items-center justify-between border-b bg-muted/40 px-3 py-1.5'>
-            <span className='flex items-center gap-1.5 text-[11px] font-semibold text-foreground'>
-              <SlidersHorizontal className='h-3 w-3 text-muted-foreground' />
+        <div className='bg-card overflow-hidden rounded-lg border shadow-xs'>
+          <div className='bg-muted/40 flex items-center justify-between border-b px-3 py-1.5'>
+            <span className='text-foreground flex items-center gap-1.5 text-[11px] font-semibold'>
+              <SlidersHorizontal className='text-muted-foreground h-3 w-3' />
               {t('Request Parameters')}
             </span>
           </div>
           <div className='flex flex-wrap gap-1.5 p-2.5'>
             {paramEntries.map(([k, v]) => (
-              <Badge key={k} variant='secondary' className='font-mono text-[10px]'>
+              <Badge
+                key={k}
+                variant='secondary'
+                className='font-mono text-[10px]'
+              >
                 {k}: {typeof v === 'object' ? JSON.stringify(v) : String(v)}
               </Badge>
             ))}
@@ -245,7 +265,7 @@ export function LogPayloadSection(props: {
       )}
 
       {(data.truncated || !data.inline_allowed) && (
-        <div className='rounded-lg border bg-muted/40 px-3 py-2 text-[11px] text-muted-foreground'>
+        <div className='bg-muted/40 text-muted-foreground rounded-lg border px-3 py-2 text-[11px]'>
           {t(
             'Showing a structured preview of a large payload ({{chars}} chars, {{lines}} lines). Download the full file using the buttons above.',
             {
@@ -259,7 +279,7 @@ export function LogPayloadSection(props: {
       <div className='space-y-2.5'>
         {/* System Prompt Box */}
         {data.system_prompt && (
-          <div className='overflow-hidden rounded-lg border bg-card shadow-xs'>
+          <div className='bg-card overflow-hidden rounded-lg border shadow-xs'>
             <div className='flex items-center justify-between border-b bg-slate-100/80 px-3 py-1.5 dark:bg-slate-800/60'>
               <span className='flex items-center gap-1.5 text-[11px] font-semibold'>
                 <Terminal className='h-3 w-3' />
@@ -267,7 +287,7 @@ export function LogPayloadSection(props: {
               </span>
               <CopyBoxButton text={data.system_prompt} />
             </div>
-            <pre className='max-h-44 overflow-y-auto p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-words'>
+            <pre className='max-h-44 overflow-y-auto p-3 font-mono text-[11px] leading-relaxed break-words whitespace-pre-wrap'>
               {data.system_prompt}
             </pre>
           </div>
@@ -285,65 +305,71 @@ export function LogPayloadSection(props: {
             }
             return true
           })
-          return visibleMessages.length > 0 ? (
-            <div className='space-y-2'>
-              <div className='text-muted-foreground text-[11px] font-semibold'>
-                {t('Messages')} (
-                {Math.max(
-                  visibleMessages.length,
-                  (data.total_messages ?? visibleMessages.length) -
-                    ((data.messages?.length ?? 0) - visibleMessages.length)
-                )}
-                )
-              </div>
-              <div className='max-h-72 space-y-2 overflow-y-auto pr-0.5'>
-                {visibleMessages.map((m, i) => {
-                  const meta = getRoleMeta(m.role)
-                  const RoleIcon = meta.icon
-                  return (
-                    <div
-                      key={i}
-                      className='overflow-hidden rounded-lg border bg-card shadow-xs'
-                    >
-                      <div
-                        className={`flex items-center justify-between border-b px-3 py-1.5 ${meta.headerBg}`}
-                      >
-                        <Badge
-                          variant='outline'
-                          className={`gap-1 font-mono text-[10px] uppercase ${meta.badgeClass}`}
-                        >
-                          <RoleIcon className='h-3 w-3' />
-                          {m.role}
-                        </Badge>
-                        <CopyBoxButton text={m.content} />
-                      </div>
-                      <pre className='p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-words'>
-                        {m.content}
-                      </pre>
-                    </div>
+          if (visibleMessages.length > 0) {
+            return (
+              <div className='space-y-2'>
+                <div className='text-muted-foreground text-[11px] font-semibold'>
+                  {t('Messages')} (
+                  {Math.max(
+                    visibleMessages.length,
+                    (data.total_messages ?? visibleMessages.length) -
+                      ((data.messages?.length ?? 0) - visibleMessages.length)
+                  )}
                   )
-                })}
+                </div>
+                <div className='max-h-72 space-y-2 overflow-y-auto pr-0.5'>
+                  {visibleMessages.map((m) => {
+                    const meta = getRoleMeta(m.role)
+                    const RoleIcon = meta.icon
+                    return (
+                      <div
+                        key={`${m.role}:${m.content}`}
+                        className='bg-card overflow-hidden rounded-lg border shadow-xs'
+                      >
+                        <div
+                          className={`flex items-center justify-between border-b px-3 py-1.5 ${meta.headerBg}`}
+                        >
+                          <Badge
+                            variant='outline'
+                            className={`gap-1 font-mono text-[10px] uppercase ${meta.badgeClass}`}
+                          >
+                            <RoleIcon className='h-3 w-3' />
+                            {m.role}
+                          </Badge>
+                          <CopyBoxButton text={m.content} />
+                        </div>
+                        <pre className='p-3 font-mono text-[11px] leading-relaxed break-words whitespace-pre-wrap'>
+                          {m.content}
+                        </pre>
+                      </div>
+                    )
+                  })}
+                </div>
               </div>
-            </div>
-          ) : data.prompt ? (
-            <div className='overflow-hidden rounded-lg border bg-card shadow-xs'>
-              <div className='flex items-center justify-between border-b bg-blue-50/70 px-3 py-1.5 dark:bg-blue-950/30'>
-                <span className='flex items-center gap-1.5 text-[11px] font-semibold'>
-                  <User className='h-3 w-3' />
-                  {t('Prompt')}
-                </span>
-                <CopyBoxButton text={data.prompt} />
+            )
+          }
+          if (data.prompt) {
+            return (
+              <div className='bg-card overflow-hidden rounded-lg border shadow-xs'>
+                <div className='flex items-center justify-between border-b bg-blue-50/70 px-3 py-1.5 dark:bg-blue-950/30'>
+                  <span className='flex items-center gap-1.5 text-[11px] font-semibold'>
+                    <User className='h-3 w-3' />
+                    {t('Prompt')}
+                  </span>
+                  <CopyBoxButton text={data.prompt} />
+                </div>
+                <pre className='max-h-48 overflow-y-auto p-3 font-mono text-[11px] leading-relaxed break-words whitespace-pre-wrap'>
+                  {data.prompt}
+                </pre>
               </div>
-              <pre className='max-h-48 overflow-y-auto p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-words'>
-                {data.prompt}
-              </pre>
-            </div>
-          ) : null
+            )
+          }
+          return null
         })()}
 
         {/* Reasoning Box */}
         {data.reasoning && (
-          <div className='overflow-hidden rounded-lg border bg-card shadow-xs'>
+          <div className='bg-card overflow-hidden rounded-lg border shadow-xs'>
             <div className='flex items-center justify-between border-b bg-violet-50/70 px-3 py-1.5 dark:bg-violet-950/30'>
               <span className='flex items-center gap-1.5 text-[11px] font-semibold'>
                 <Brain className='h-3 w-3' />
@@ -351,23 +377,51 @@ export function LogPayloadSection(props: {
               </span>
               <CopyBoxButton text={data.reasoning} />
             </div>
-            <pre className='max-h-48 overflow-y-auto p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-words'>
+            <pre className='max-h-48 overflow-y-auto p-3 font-mono text-[11px] leading-relaxed break-words whitespace-pre-wrap'>
               {data.reasoning}
             </pre>
           </div>
         )}
 
-        {/* Assistant Response Box */}
+        {/* Response / Error Box */}
         {data.response && (
-          <div className='overflow-hidden rounded-lg border bg-card shadow-xs'>
-            <div className='flex items-center justify-between border-b bg-emerald-50/70 px-3 py-1.5 dark:bg-emerald-950/30'>
-              <span className='flex items-center gap-1.5 text-[11px] font-semibold'>
-                <Bot className='h-3 w-3' />
-                {t('Response')}
+          <div
+            className={`bg-card overflow-hidden rounded-lg border shadow-xs ${
+              responseIsError ? 'border-destructive/40' : ''
+            }`}
+            data-response-kind={responseIsError ? 'error' : 'assistant'}
+          >
+            <div
+              className={`flex items-center justify-between border-b px-3 py-1.5 ${
+                responseIsError
+                  ? 'bg-red-50/70 dark:bg-red-950/30'
+                  : 'bg-emerald-50/70 dark:bg-emerald-950/30'
+              }`}
+            >
+              <span
+                className={`flex items-center gap-1.5 text-[11px] font-semibold ${
+                  responseIsError ? 'text-red-700 dark:text-red-300' : ''
+                }`}
+              >
+                {responseIsError ? (
+                  <AlertTriangle className='h-3 w-3' />
+                ) : (
+                  <Bot className='h-3 w-3' />
+                )}
+                {responseIsError ? t('Error Response') : t('Response')}
+                {responseIsError && responseStatusCode >= 400 && (
+                  <span className='bg-destructive/10 rounded px-1.5 py-0.5 font-mono text-[10px]'>
+                    HTTP {responseStatusCode}
+                  </span>
+                )}
               </span>
               <CopyBoxButton text={data.response} />
             </div>
-            <pre className='max-h-60 overflow-y-auto p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-words'>
+            <pre
+              className={`max-h-60 overflow-y-auto p-3 font-mono text-[11px] leading-relaxed break-words whitespace-pre-wrap ${
+                responseIsError ? 'text-red-700 dark:text-red-300' : ''
+              }`}
+            >
               {data.response}
             </pre>
           </div>

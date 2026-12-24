@@ -132,16 +132,37 @@ func querySearXNG(base, engines, query string, maxResults int, images bool) ([]S
 	out := make([]SearchResult, 0, maxResults)
 	seen := make(map[string]bool)
 
+	resultKey := func(raw string) string {
+		parsed, err := url.Parse(strings.TrimSpace(raw))
+		if err != nil || parsed.Hostname() == "" {
+			return strings.TrimSpace(raw)
+		}
+		parsed.Scheme = strings.ToLower(parsed.Scheme)
+		parsed.Host = strings.ToLower(parsed.Host)
+		parsed.Fragment = ""
+		return parsed.String()
+	}
+	addUnique := func(result SearchResult) {
+		if len(out) >= maxResults {
+			return
+		}
+		if isWikipediaMainPage(result.URL) {
+			return
+		}
+		key := resultKey(result.URL)
+		if key == "" || seen[key] {
+			return
+		}
+		seen[key] = true
+		out = append(out, result)
+	}
+
 	for _, r := range parsed.Results {
 		u := strings.TrimSpace(r.URL)
 		if images && strings.TrimSpace(r.Image) != "" {
 			u = strings.TrimSpace(r.Image)
 		}
-		if u == "" || seen[u] {
-			continue
-		}
-		seen[u] = true
-		out = append(out, SearchResult{
+		addUnique(SearchResult{
 			Title:   strings.TrimSpace(r.Title),
 			URL:     u,
 			Content: strings.TrimSpace(r.Content),
@@ -163,11 +184,7 @@ func querySearXNG(base, engines, query string, maxResults int, images bool) ([]S
 				break
 			}
 		}
-		if boxURL == "" || seen[boxURL] {
-			continue
-		}
-		seen[boxURL] = true
-		out = append(out, SearchResult{
+		addUnique(SearchResult{
 			Title:   strings.TrimSpace(box.Infobox),
 			URL:     boxURL,
 			Content: strings.TrimSpace(box.Content),
@@ -194,6 +211,45 @@ func querySearXNG(base, engines, query string, maxResults int, images bool) ([]S
 		return nil, nil
 	}
 	return out, nil
+}
+
+// SearXNG's Wikipedia engine sometimes reports the main page for broad or
+// translated queries. Those portals are not search results and pushed the
+// useful hits behind repeated main-page entries.
+func isWikipediaMainPage(raw string) bool {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(strings.TrimSuffix(parsed.Hostname(), "."))
+	if host != "wikipedia.org" && !strings.HasSuffix(host, ".wikipedia.org") {
+		return false
+	}
+	path, err := url.PathUnescape(parsed.Path)
+	if err != nil {
+		path = parsed.Path
+	}
+	path = strings.ToLower(strings.Trim(path, "/"))
+	if path == "" {
+		return true
+	}
+	if !strings.HasPrefix(path, "wiki/") {
+		return host == "www.wikipedia.org" || host == "wikipedia.org"
+	}
+	title := strings.TrimPrefix(path, "wiki/")
+	title = strings.ReplaceAll(title, "_", " ")
+	title = strings.Join(strings.Fields(title), " ")
+	title = strings.TrimPrefix(title, "wikipedia:")
+	for _, mainPage := range []string{
+		"main page", "mainpage", "ana sayfa", "anasayfa", "hauptseite",
+		"page d'accueil", "accueil", "заглавная страница", "メインページ",
+		"trang chính", "首页", "首頁",
+	} {
+		if title == mainPage {
+			return true
+		}
+	}
+	return false
 }
 
 var (

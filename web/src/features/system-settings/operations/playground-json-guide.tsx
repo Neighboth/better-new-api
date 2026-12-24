@@ -98,6 +98,23 @@ export function PlaygroundJsonGuide() {
           )}
         </p>
         <div className='grid gap-4 md:grid-cols-2'>
+          <GuideSection title={t('JSON mode workflow')}>
+            <p>
+              {t(
+                'JSON mode edits the complete Playground and Studio configuration as one document. Saving replaces the configuration in a single bulk request; omitted sections keep their current saved values.'
+              )}
+            </p>
+            <p>
+              {t(
+                'A failed parse or a rejected value keeps the previously saved configuration active. Fix the reported field and save again.'
+              )}
+            </p>
+            <p>
+              {t(
+                'The copyable example below is a working starting point: copy it, adjust the values and paste it into the editor.'
+              )}
+            </p>
+          </GuideSection>
           <GuideSection title={t('Model entries')}>
             <p>
               {t(
@@ -119,6 +136,35 @@ export function PlaygroundJsonGuide() {
             <p>
               {t(
                 'edit_mode may be none, supported, or only. only requires an input video. Default values must be members of their corresponding option arrays.'
+              )}
+            </p>
+          </GuideSection>
+          <GuideSection title={t('Image model options')}>
+            <p>
+              {t(
+                'sizes and ratios restrict the offered dimensions. qualities restricts quality levels. reference_image enables reference uploads and max_reference_images caps their count; 0 disables them.'
+              )}
+            </p>
+            <p>
+              {t(
+                'Default values must belong to their matching option arrays. max_prompt_length is measured in Unicode characters and applies to the composer, edit dialog and prompt optimizer.'
+              )}
+            </p>
+          </GuideSection>
+          <GuideSection title={t('Video model options')}>
+            <p>
+              {t(
+                'durations lists allowed clip lengths in seconds. ratios, qualities, audio and audio_reference decide what the video form offers. video_reference enables input videos and max_video_references caps them.'
+              )}
+            </p>
+            <p>
+              {t(
+                'edit_mode may be none, supported or only. supported shows the edit action when a video exists; only requires an input video for every generation.'
+              )}
+            </p>
+            <p>
+              {t(
+                'max_audio_references and max_total_references share the budget across image, audio and video references.'
               )}
             </p>
           </GuideSection>
@@ -182,6 +228,18 @@ export function PlaygroundJsonGuide() {
               )}
             </p>
           </GuideSection>
+          <GuideSection title={t('Search and other settings')}>
+            <p>
+              {t(
+                'The Web Search section and Model Access rules stay authoritative for search engines, prices, surface toggles and per-model access. JSON mode cannot disable moderation or access checks.'
+              )}
+            </p>
+            <p>
+              {t(
+                'Use the regular settings panels for options that are not shown in the example; JSON mode only stores the document you submit.'
+              )}
+            </p>
+          </GuideSection>
           <GuideSection title={t('Safe editing workflow')}>
             <p>
               {t(
@@ -191,6 +249,18 @@ export function PlaygroundJsonGuide() {
             <p>
               {t(
                 'Do not paste provider API keys, OAuth secrets, cookies, signed URLs or database credentials into this document. Settings are stored as site options and are visible to administrators.'
+              )}
+            </p>
+          </GuideSection>
+          <GuideSection title={t('Troubleshooting')}>
+            <p>
+              {t(
+                'If saving fails, check the field name in the error, array item order and that every default value is present in its option list.'
+              )}
+            </p>
+            <p>
+              {t(
+                'Keep a copy of a working configuration before large changes. Models referenced by ID must exist in the site catalog.'
               )}
             </p>
           </GuideSection>

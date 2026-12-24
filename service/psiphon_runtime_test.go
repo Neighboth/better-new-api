@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -137,6 +138,28 @@ func TestPsiphonRuntimeWaitingCallerCanCancelWithoutLifecycleLock(t *testing.T) 
 	require.ErrorIs(t, err, context.Canceled)
 	assert.True(t, psiphonMu.TryLock(), "installer cannot hold the channel lifecycle lock")
 	psiphonMu.Unlock()
+}
+
+func TestPsiphonRuntimeFallsBackToPrivateTempWhenUploadsUnwritable(t *testing.T) {
+	prior := psiphonRuntimeStorageGuard
+	t.Cleanup(func() { psiphonRuntimeStorageGuard = prior })
+
+	psiphonRuntimeStorageGuard = func(string) error { return nil }
+	assert.Equal(t,
+		filepath.Join("uploads", "psiphon", "runtime", psiphonRuntimeRevision, "linux-amd64"),
+		psiphonRuntimeInstallDir("linux", "amd64"))
+
+	psiphonRuntimeStorageGuard = func(string) error { return fs.ErrPermission }
+	dir := psiphonRuntimeInstallDir("linux", "amd64")
+	wantPrefix := filepath.ToSlash(filepath.Join(os.TempDir(), "new-api-psiphon", "runtime", psiphonRuntimeRevision, "linux-amd64"))
+	assert.Equal(t, wantPrefix, filepath.ToSlash(dir))
+	require.NoError(t, privatePsiphonRuntimeDir(dir))
+	info, err := os.Stat(dir)
+	require.NoError(t, err)
+	if runtime.GOOS != "windows" {
+		assert.Equal(t, os.FileMode(0o700), info.Mode().Perm())
+	}
+	require.NoError(t, os.RemoveAll(filepath.Join(os.TempDir(), "new-api-psiphon", "runtime", psiphonRuntimeRevision)))
 }
 
 func TestPsiphonRuntimeRejectsSymlinkArtifactsAndUnsupportedPlatforms(t *testing.T) {

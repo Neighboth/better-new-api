@@ -23,7 +23,12 @@ import { VideoJsPlayer } from '@/features/studio/components/video-js-player'
 import { cn } from '@/lib/utils'
 
 import { BlogInteractiveExample } from './blog-interactive-example'
-import { parseInteractiveMode, type InteractiveMode } from './interactive-fence'
+import {
+  parseInteractiveMode,
+  parseInteractiveRequestMode,
+  type InteractiveMode,
+  type InteractiveRequestMode,
+} from './interactive-fence'
 
 type ParsedContentBlock =
   | { type: 'markdown'; content: string }
@@ -149,28 +154,126 @@ function matchLineEmbed(line: string): ParsedContentBlock | null {
   return null
 }
 
-function matchInteractiveFence(
-  line: string
-): { kind: string; target?: string; marker: string } | null {
-  const opening = line.match(
-    /^ {0,3}(`{3,}|~{3,})(interactive-html|api-tester)(?:[ \t]+(\S+))?\s*$/i
+type InteractiveSnippet = {
+  kind: string
+  target?: string
+  requestMode?: InteractiveRequestMode
+  invalid?: boolean
+}
+
+type InteractiveClosing = 'fence' | 'tag' | 'heredoc'
+
+function isRequestModeToken(token: string): boolean {
+  const lower = token.toLowerCase()
+  return (
+    lower === 'client' ||
+    lower === 'server' ||
+    lower.startsWith('client=') ||
+    lower.startsWith('mode=') ||
+    lower.startsWith('request=') ||
+    lower.startsWith('fetch=')
   )
-  if (!opening) return null
+}
+
+// parseInteractiveTokens reads whitespace-separated snippet options: an
+// optional target plus a per-block request origin (server is the API tester
+// default; pass client to send that block's requests from the browser).
+function parseInteractiveTokens(
+  kind: string,
+  raw?: string
+): InteractiveSnippet {
+  const tokens = (raw ?? '').trim().split(/\s+/).filter(Boolean)
+  const targets = tokens.filter((token) => !isRequestModeToken(token))
   return {
-    kind: opening[2].toLowerCase(),
-    marker: opening[1],
-    target: opening[3],
+    kind: kind.toLowerCase(),
+    target: targets[0],
+    requestMode: parseInteractiveRequestMode(tokens),
+    invalid: targets.length > 1,
   }
 }
 
-function matchInteractiveTag(
+function parseInteractiveTagAttributes(
+  kind: string,
+  rawAttributes: string
+): InteractiveSnippet {
+  const attributes = new Map<string, string>()
+  const attributePattern =
+    /([a-zA-Z][a-zA-Z0-9_-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g
+  for (const match of rawAttributes.matchAll(attributePattern)) {
+    attributes.set(
+      match[1].toLowerCase(),
+      match[2] ?? match[3] ?? match[4] ?? 'true'
+    )
+  }
+  const target =
+    attributes.get('url') ?? attributes.get('src') ?? attributes.get('endpoint')
+  let requestMode: InteractiveRequestMode | undefined
+  for (const key of ['client', 'mode', 'request', 'fetch']) {
+    const value = attributes.get(key)
+    if (value === undefined) continue
+    if (key === 'client') {
+      requestMode =
+        value.toLowerCase() === 'false' || value === '0' ? 'server' : 'client'
+      continue
+    }
+    const normalized = value.trim().toLowerCase()
+    if (normalized === 'client' || normalized === 'server') {
+      requestMode = normalized
+    }
+  }
+  return { kind: kind.toLowerCase(), target, requestMode }
+}
+
+function matchInteractiveFence(
   line: string
-): { kind: string; target?: string } | null {
+): (InteractiveSnippet & { marker: string }) | null {
   const opening = line.match(
-    /^ {0,3}<(interactive-html|api-tester)(?:\s+(?:url|src|endpoint)=["']([^"']+)["'])?\s*>\s*$/i
+    /^ {0,3}(`{3,}|~{3,})(interactive-html|api-tester)(?:[ \t]+(.*?))?\s*$/i
   )
   if (!opening) return null
-  return { kind: opening[1].toLowerCase(), target: opening[2] }
+  return {
+    ...parseInteractiveTokens(opening[2], opening[3]),
+    marker: opening[1],
+  }
+}
+
+function matchInteractiveTag(line: string): InteractiveSnippet | null {
+  const opening = line.match(
+    /^ {0,3}<(interactive-html|api-tester)((?:\s+[^>]*)?)\s*>\s*$/i
+  )
+  if (!opening) return null
+  return parseInteractiveTagAttributes(opening[1], opening[2] ?? '')
+}
+
+function matchInteractiveHeredoc(
+  line: string
+): (InteractiveSnippet & { rawWrapper: boolean }) | null {
+  const direct = line.match(
+    /^ {0,3}<<<(interactive-html|api-tester)(?:[ \t]+(.*?))?\s*$/i
+  )
+  if (direct) {
+    return {
+      ...parseInteractiveTokens(direct[1], direct[2]),
+      rawWrapper: false,
+    }
+  }
+  const wrapper = line.match(/^ {0,3}<<<EOF(?:[ \t]+(.*?))?\s*$/i)
+  if (!wrapper) return null
+  const rest = (wrapper[1] ?? '').trim()
+  if (!rest) return { kind: '', rawWrapper: true }
+  const tokens = rest.split(/\s+/).filter(Boolean)
+  const kind = tokens[0]?.toLowerCase()
+  if (kind === 'interactive-html' || kind === 'api-tester') {
+    return {
+      ...parseInteractiveTokens(kind, tokens.slice(1).join(' ')),
+      rawWrapper: true,
+    }
+  }
+  return null
+}
+
+function isHeredocClosing(line: string): boolean {
+  return /^ {0,3}EOF;?\s*$/.test(line)
 }
 
 function isInteractiveClosingTag(line: string, kind: string): boolean {
@@ -178,7 +281,10 @@ function isInteractiveClosingTag(line: string, kind: string): boolean {
   return Boolean(closing && closing[1].toLowerCase() === kind)
 }
 
-function parseBlogMarkdownBlocks(markdown: string): ContentBlock[] {
+function parseBlogMarkdownBlocks(
+  markdown: string,
+  allowHeredoc = true
+): ContentBlock[] {
   const lines = markdown.split(/\r?\n/)
   const blocks: ContentBlock[] = []
   let mdBuffer: string[] = []
@@ -196,58 +302,107 @@ function parseBlogMarkdownBlocks(markdown: string): ContentBlock[] {
     mdBuffer = []
   }
 
-  const pushInteractive = (
+  const findSnippetEnd = (
     kind: string,
-    target: string | undefined,
     startMarker: string,
     startIndex: number,
-    allowFenceClose: boolean
+    closing: InteractiveClosing
   ): number | null => {
-    const mode = parseInteractiveMode(kind, target)
-    if (!mode) return null
     let end = startIndex + 1
     while (end < lines.length) {
       const line = lines[end]
-      if (allowFenceClose) {
-        const closing = line.match(/^ {0,3}(`{3,}|~{3,})\s*$/)
+      if (closing === 'fence') {
+        const fenceClose = line.match(/^ {0,3}(`{3,}|~{3,})\s*$/)
         if (
-          closing &&
+          fenceClose &&
           startMarker &&
-          closing[1][0] === startMarker[0] &&
-          closing[1].length >= startMarker.length
+          fenceClose[1][0] === startMarker[0] &&
+          fenceClose[1].length >= startMarker.length
         ) {
-          break
+          return end
         }
-      } else if (isInteractiveClosingTag(line, kind)) {
-        break
+      } else if (closing === 'tag') {
+        if (isInteractiveClosingTag(line, kind)) return end
+      } else if (isHeredocClosing(line)) {
+        return end
       }
       end += 1
     }
-    if (end >= lines.length) return null
-    const html = lines.slice(startIndex + 1, end).join('\n')
-    if (new TextEncoder().encode(html).byteLength > 256 * 1024) return null
+    return null
+  }
+
+  const pushInteractive = (
+    snippet: InteractiveSnippet,
+    startMarker: string,
+    startIndex: number,
+    closing: InteractiveClosing
+  ): number | null => {
+    if (snippet.invalid) return null
+    const mode = parseInteractiveMode(
+      snippet.kind,
+      snippet.target,
+      snippet.requestMode
+    )
+    if (!mode) return null
+    const end = findSnippetEnd(snippet.kind, startMarker, startIndex, closing)
+    if (end === null) return null
+    const content = lines.slice(startIndex + 1, end).join('\n')
+    if (new TextEncoder().encode(content).byteLength > 256 * 1024) return null
     flushMarkdown()
     blocks.push({
       type: 'interactive',
       mode,
-      content: html,
-      key: `interactive-${blocks.length}:${kind}:${startIndex}`,
+      content,
+      key: `interactive-${blocks.length}:${snippet.kind}:${startIndex}`,
     })
+    return end
+  }
+
+  // <<<EOF ... EOF; wraps Markdown that contains delimiters such as code
+  // fences without those delimiters ending the outer block. It is parsed with
+  // heredoc detection disabled so nested heredocs cannot recurse.
+  const pushHeredocWrapper = (startIndex: number): number | null => {
+    let end = startIndex + 1
+    while (end < lines.length && !isHeredocClosing(lines[end])) {
+      end += 1
+    }
+    if (end >= lines.length) return null
+    const body = lines.slice(startIndex + 1, end).join('\n')
+    const innerBlocks = parseBlogMarkdownBlocks(body, false)
+    flushMarkdown()
+    for (const block of innerBlocks) {
+      blocks.push({
+        ...block,
+        key: `heredoc-${startIndex}-${blocks.length}-${block.key}`,
+      })
+    }
     return end
   }
 
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index]
     if (!fenceMarker) {
+      if (allowHeredoc) {
+        const heredoc = matchInteractiveHeredoc(line)
+        if (heredoc !== null) {
+          if (!heredoc.kind) {
+            const end = pushHeredocWrapper(index)
+            if (end !== null) {
+              index = end
+              continue
+            }
+          } else {
+            const end = pushInteractive(heredoc, '', index, 'heredoc')
+            if (end !== null) {
+              index = end
+              continue
+            }
+          }
+        }
+      }
       const fence = matchInteractiveFence(line)
       if (fence) {
-        const end = pushInteractive(
-          fence.kind,
-          fence.target,
-          fence.marker,
-          index,
-          true
-        )
+        const end = pushInteractive(fence, fence.marker, index, 'fence')
         if (end !== null) {
           index = end
           continue
@@ -255,7 +410,7 @@ function parseBlogMarkdownBlocks(markdown: string): ContentBlock[] {
       }
       const tag = matchInteractiveTag(line)
       if (tag) {
-        const end = pushInteractive(tag.kind, tag.target, '', index, false)
+        const end = pushInteractive(tag, '', index, 'tag')
         if (end !== null) {
           index = end
           continue

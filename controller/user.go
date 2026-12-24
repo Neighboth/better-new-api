@@ -1578,11 +1578,12 @@ func updateAdminPermissionsForUserInTx(c *gin.Context, tx *gorm.DB, userID int, 
 }
 
 type ManageRequest struct {
-	Id      int    `json:"id"`
-	Action  string `json:"action"`
-	Value   int    `json:"value"`
-	Mode    string `json:"mode"`
-	Display int64  `json:"display"`
+	Id          int    `json:"id"`
+	Action      string `json:"action"`
+	Value       int    `json:"value"`
+	Mode        string `json:"mode"`
+	Display     int64  `json:"display"`
+	BalanceType string `json:"balance_type"`
 }
 
 // ManageUser Only admin user can do this
@@ -1719,41 +1720,109 @@ func ManageUser(c *gin.Context) {
 		})
 		return
 	case "add_quota":
-		switch req.Mode {
-		case "add":
-			if req.Value <= 0 {
-				common.ApiErrorI18n(c, i18n.MsgUserQuotaChangeZero)
-				return
+		balanceType := req.BalanceType
+		if balanceType == "" {
+			balanceType = "wallet"
+		}
+		if req.Value < 0 || (req.Mode != "add" && req.Mode != "subtract" && req.Mode != "override") {
+			common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+			return
+		}
+		if req.Mode != "override" && req.Value <= 0 {
+			common.ApiErrorI18n(c, i18n.MsgUserQuotaChangeZero)
+			return
+		}
+		switch balanceType {
+		case "wallet":
+			switch req.Mode {
+			case "add":
+				if err := model.IncreaseUserQuota(user.Id, req.Value, true); err != nil {
+					common.ApiError(c, err)
+					return
+				}
+				recordManageAuditFor(c, user.Id, "user.quota_add", map[string]interface{}{
+					"quota": logger.LogQuota(req.Value),
+				})
+			case "subtract":
+				if err := model.DecreaseUserQuota(user.Id, req.Value, true); err != nil {
+					common.ApiError(c, err)
+					return
+				}
+				recordManageAuditFor(c, user.Id, "user.quota_subtract", map[string]interface{}{
+					"quota": logger.LogQuota(req.Value),
+				})
+			case "override":
+				oldQuota := user.Quota
+				if err := model.DB.Model(&model.User{}).Where("id = ?", user.Id).Update("quota", req.Value).Error; err != nil {
+					common.ApiError(c, err)
+					return
+				}
+				recordManageAuditFor(c, user.Id, "user.quota_override", map[string]interface{}{
+					"from": logger.LogQuota(oldQuota),
+					"to":   logger.LogQuota(req.Value),
+				})
 			}
-			if err := model.IncreaseUserQuota(user.Id, req.Value, true); err != nil {
-				common.ApiError(c, err)
-				return
+		case "tokens":
+			value := int64(req.Value)
+			switch req.Mode {
+			case "add":
+				if err := model.IncreaseUserTokens(user.Id, value); err != nil {
+					common.ApiError(c, err)
+					return
+				}
+				recordManageAuditFor(c, user.Id, "user.tokens_add", map[string]interface{}{"value": value})
+			case "subtract":
+				ok, err := model.TryReserveUserTokens(user.Id, value)
+				if err != nil {
+					common.ApiError(c, err)
+					return
+				}
+				if !ok {
+					common.ApiErrorI18n(c, i18n.MsgQuotaInsufficient)
+					return
+				}
+				recordManageAuditFor(c, user.Id, "user.tokens_subtract", map[string]interface{}{"value": value})
+			case "override":
+				oldBalance := user.TokensBalance
+				if err := model.DB.Model(&model.User{}).Where("id = ?", user.Id).Update("tokens_balance", value).Error; err != nil {
+					common.ApiError(c, err)
+					return
+				}
+				recordManageAuditFor(c, user.Id, "user.tokens_override", map[string]interface{}{
+					"from": oldBalance,
+					"to":   value,
+				})
 			}
-			recordManageAuditFor(c, user.Id, "user.quota_add", map[string]interface{}{
-				"quota": logger.LogQuota(req.Value),
-			})
-		case "subtract":
-			if req.Value <= 0 {
-				common.ApiErrorI18n(c, i18n.MsgUserQuotaChangeZero)
-				return
+		case "requests":
+			switch req.Mode {
+			case "add":
+				if err := model.IncreaseUserRequests(user.Id, req.Value); err != nil {
+					common.ApiError(c, err)
+					return
+				}
+				recordManageAuditFor(c, user.Id, "user.requests_add", map[string]interface{}{"value": req.Value})
+			case "subtract":
+				ok, err := model.TryReserveUserRequests(user.Id, req.Value)
+				if err != nil {
+					common.ApiError(c, err)
+					return
+				}
+				if !ok {
+					common.ApiErrorI18n(c, i18n.MsgQuotaInsufficient)
+					return
+				}
+				recordManageAuditFor(c, user.Id, "user.requests_subtract", map[string]interface{}{"value": req.Value})
+			case "override":
+				oldBalance := user.RequestsBalance
+				if err := model.DB.Model(&model.User{}).Where("id = ?", user.Id).Update("requests_balance", req.Value).Error; err != nil {
+					common.ApiError(c, err)
+					return
+				}
+				recordManageAuditFor(c, user.Id, "user.requests_override", map[string]interface{}{
+					"from": oldBalance,
+					"to":   req.Value,
+				})
 			}
-			if err := model.DecreaseUserQuota(user.Id, req.Value, true); err != nil {
-				common.ApiError(c, err)
-				return
-			}
-			recordManageAuditFor(c, user.Id, "user.quota_subtract", map[string]interface{}{
-				"quota": logger.LogQuota(req.Value),
-			})
-		case "override":
-			oldQuota := user.Quota
-			if err := model.DB.Model(&model.User{}).Where("id = ?", user.Id).Update("quota", req.Value).Error; err != nil {
-				common.ApiError(c, err)
-				return
-			}
-			recordManageAuditFor(c, user.Id, "user.quota_override", map[string]interface{}{
-				"from": logger.LogQuota(oldQuota),
-				"to":   logger.LogQuota(req.Value),
-			})
 		default:
 			common.ApiErrorI18n(c, i18n.MsgInvalidParams)
 			return
@@ -1929,7 +1998,7 @@ func TopUp(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	quota, err := model.Redeem(req.Key, id)
+	quota, redemptionType, err := model.RedeemWithType(req.Key, id)
 	if err != nil {
 		// 不向用户暴露兑换失败的细分原因，避免攻击者根据错误类型判断兑换码状态。
 		go model.ObserveRedemptionFailureForAbuse(id, c.GetString("username"), c.ClientIP())
@@ -1941,6 +2010,7 @@ func TopUp(c *gin.Context) {
 		"success": true,
 		"message": "",
 		"data":    quota,
+		"type":    redemptionType,
 	})
 }
 

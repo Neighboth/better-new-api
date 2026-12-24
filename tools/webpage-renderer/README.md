@@ -6,6 +6,17 @@ returns `rendered: false`. With configuration rendering is the default; callers 
 send `render: false` for text-only fetch or `render: true` to require rendering.
 A render failure never falls back to a host browser or disables its sandbox.
 
+## Text-only fallback
+
+Without renderer configuration, the fetcher sends an SSRF-checked public GET and
+extracts readable text. A transient `502`, `503` or `504` is retried once only
+when `Retry-After` is absent or at most two seconds; `429` and other statuses are
+never retried. Client-rendered shells (for example a SPA with an empty `#root`
+and script bundles) cannot be executed by the text fetcher. For those pages it
+returns title/metadata fallback, sets `requires_javascript: true` and includes an
+explicit notice in the markdown. It does not claim to have read the JavaScript
+content; configure the isolated renderer above for JavaScript-heavy sites.
+
 ## Deployment
 
 Requires a dedicated Linux Docker host with cgroup memory/CPU/PID enforcement,

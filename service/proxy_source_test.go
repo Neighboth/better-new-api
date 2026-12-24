@@ -601,3 +601,35 @@ func TestDefaultProxySourcesAreAllMaintainedEntries(t *testing.T) {
 	}
 	assert.GreaterOrEqual(t, githubLists, 10, "the sweep is dominated by maintained GitHub lists")
 }
+
+func TestRefreshProxySourcesPrunesEntriesRemovedFromFreshList(t *testing.T) {
+	healthTestDB(t)
+	resetProxySourceState(t)
+	swapProxySourceInventory(t, []ProxySource{{
+		Name: "fixture-prune", URL: "http://fixture.test/prune.txt", Format: ProxySourceFormatList,
+	}})
+	var list atomic.Value
+	list.Store([]byte("1.1.1.1:8080\n2.2.2.2:8080\n"))
+	swapProxySourceFetch(t, func(_ context.Context, rawURL string) (int, []byte, error) {
+		if rawURL == "http://fixture.test/prune.txt" {
+			return http.StatusOK, append([]byte(nil), list.Load().([]byte)...), nil
+		}
+		return http.StatusNotFound, nil, nil
+	})
+
+	first := RefreshProxySources(t.Context())
+	require.Empty(t, first.Errors)
+	require.Equal(t, 2, first.Added)
+	assert.Zero(t, first.Removed)
+
+	list.Store([]byte("1.1.1.1:8080\n"))
+	second := RefreshProxySources(t.Context())
+	require.Empty(t, second.Errors)
+	assert.Zero(t, second.Added)
+	assert.Equal(t, 1, second.Removed)
+
+	var rows []model.ProxyPoolProxy
+	require.NoError(t, model.DB.Order("id ASC").Find(&rows).Error)
+	require.Len(t, rows, 1)
+	assert.Equal(t, "http://1.1.1.1:8080", rows[0].URL)
+}

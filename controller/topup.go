@@ -350,12 +350,12 @@ func resolveEpayProviderId(providerId, paymentMethod string) string {
 func GetEpayClient(providerId ...string) *epay.Client {
 	pid := ""
 	if len(providerId) > 0 {
-		pid = providerId[0]
+		pid = strings.TrimSpace(providerId[0])
 	}
 	if pid != "" {
 		for _, p := range GetEpayProviders() {
-			if p.Id == pid {
-				if p.PayAddress != "" && p.PartnerId != "" && p.Key != "" {
+			if strings.EqualFold(strings.TrimSpace(p.Id), pid) {
+				if strings.TrimSpace(p.PayAddress) != "" && strings.TrimSpace(p.PartnerId) != "" && p.Key != "" {
 					client, err := epay.NewClient(&epay.Config{
 						PartnerID: p.PartnerId,
 						Key:       p.Key,
@@ -376,9 +376,10 @@ func GetEpayClient(providerId ...string) *epay.Client {
 			return withUrl
 		}
 	}
-	providers := GetEpayProviders()
-	if len(providers) > 0 {
-		p := providers[0]
+	for _, p := range GetEpayProviders() {
+		if strings.TrimSpace(p.PayAddress) == "" || strings.TrimSpace(p.PartnerId) == "" || p.Key == "" {
+			continue
+		}
 		client, err := epay.NewClient(&epay.Config{
 			PartnerID: p.PartnerId,
 			Key:       p.Key,
@@ -586,7 +587,7 @@ func RequestEpay(c *gin.Context) {
 		return
 	}
 	logger.LogInfo(c.Request.Context(), fmt.Sprintf("易支付 充值订单创建成功 user_id=%d trade_no=%s payment_method=%s amount=%d money=%.2f uri=%q params=%q", id, tradeNo, req.PaymentMethod, req.Amount, payMoney, uri, common.GetJsonString(params)))
-	c.JSON(http.StatusOK, gin.H{"message": "success", "data": params, "url": uri})
+	c.JSON(http.StatusOK, gin.H{"success": true, "message": "success", "data": params, "url": uri})
 }
 
 // tradeNo lock

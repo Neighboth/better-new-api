@@ -21,7 +21,7 @@ import { useState, useCallback } from 'react'
 import { toast } from 'sonner'
 
 import { getSelf } from '@/lib/api'
-import { formatQuota } from '@/lib/format'
+import { formatRedemptionQuota } from '@/lib/format'
 
 import { redeemTopupCode } from '../api'
 
@@ -45,9 +45,12 @@ export function useRedemption() {
 
       if (response.success && response.data) {
         const quotaAdded = response.data
+        const redemptionType = response.type ?? 0
         toast.success(
           i18next.t('Redemption successful! Added: {{quota}}', {
-            quota: formatQuota(quotaAdded),
+            quota: formatRedemptionQuota(quotaAdded, redemptionType, (key) =>
+              i18next.t(key)
+            ),
           })
         )
         await getSelf()
@@ -56,7 +59,7 @@ export function useRedemption() {
 
       toast.error(response.message || i18next.t('Redemption failed'))
       return false
-    } catch (_error) {
+    } catch {
       toast.error(i18next.t('Redemption failed'))
       return false
     } finally {

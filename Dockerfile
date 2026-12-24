@@ -46,5 +46,7 @@ COPY LICENSE NOTICE THIRD-PARTY-LICENSES.md /licenses/
 RUN chown -R 10001:10001 /data /app/logs
 EXPOSE 3000
 WORKDIR /data
-USER 10001:10001
+# The process starts as root only long enough to give /data (a bind mount keeps
+# its host ownership) back to 10001:10001 and then drops to that unprivileged
+# account before initializing anything. See service.PrepareRuntimeDataOwnership.
 ENTRYPOINT ["/new-api"]

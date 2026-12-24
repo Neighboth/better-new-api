@@ -288,8 +288,10 @@ export const channelFormSchema = z
       .min(0)
       .max(2147483647)
       .optional(),
-    // Upstream client identity preset and custom headers (stored in setting JSON)
+    // Upstream client identity presets and custom headers (stored in setting JSON)
     client_profile: z.string().optional(),
+    client_profiles: z.array(z.string().max(80)).optional(),
+    client_user_agent: z.string().max(2048).optional(),
     client_headers: z
       .string()
       .optional()
@@ -472,7 +474,8 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   capabilities_stream_only: false,
   capabilities_agent_only: false,
   capabilities_max_context_tokens: 0,
-  client_profile: 'custom',
+  client_profiles: [],
+  client_user_agent: '',
   client_headers: '',
   // Type-specific settings
   is_enterprise_account: false,
@@ -522,7 +525,8 @@ export function transformChannelToFormDefaults(
     capabilities_stream_only: false,
     capabilities_agent_only: false,
     capabilities_max_context_tokens: 0,
-    client_profile: 'custom',
+    client_profiles: [] as string[],
+    client_user_agent: '',
     client_headers: '',
   }
 
@@ -553,8 +557,39 @@ export function transformChannelToFormDefaults(
         parsed.client_headers &&
         typeof parsed.client_headers === 'object' &&
         !Array.isArray(parsed.client_headers)
-          ? parsed.client_headers
+          ? (parsed.client_headers as Record<string, unknown>)
           : null
+      const storedProfiles: string[] = []
+      if (Array.isArray(parsed.client_profiles)) {
+        for (const item of parsed.client_profiles) {
+          if (typeof item === 'string' && item.trim()) {
+            storedProfiles.push(item.trim())
+          }
+        }
+      } else if (
+        typeof parsed.client_profile === 'string' &&
+        parsed.client_profile.trim() &&
+        parsed.client_profile.trim() !== 'custom'
+      ) {
+        storedProfiles.push(parsed.client_profile.trim())
+      }
+      const customHeaders: Record<string, string> = {}
+      let customUserAgent = ''
+      for (const [key, value] of Object.entries(parsedClientHeaders ?? {})) {
+        if (typeof value !== 'string') continue
+        if (key.toLowerCase() === 'user-agent') {
+          customUserAgent = value
+        } else {
+          customHeaders[key] = value
+        }
+      }
+      if (
+        parsed.client_profile === 'custom' ||
+        Object.keys(customHeaders).length > 0 ||
+        customUserAgent
+      ) {
+        if (!storedProfiles.includes('custom')) storedProfiles.push('custom')
+      }
       extraSettings = {
         force_format: parsed.force_format || false,
         thinking_to_content: parsed.thinking_to_content || false,
@@ -569,17 +604,16 @@ export function transformChannelToFormDefaults(
         system_prompt: parsed.system_prompt || '',
         system_prompt_override: parsed.system_prompt_override || false,
         capabilities_endpoint_mode: endpointMode,
-        capabilities_stream_only: parsedCapabilities.stream_only === true,
+        capabilities_stream_only:
+          channel.type === 57 || parsedCapabilities.stream_only === true,
         capabilities_agent_only: parsedCapabilities.agent_only === true,
         capabilities_max_context_tokens: maxContextTokens,
-        client_profile:
-          typeof parsed.client_profile === 'string' &&
-          parsed.client_profile.trim()
-            ? parsed.client_profile
-            : 'custom',
-        client_headers: parsedClientHeaders
-          ? JSON.stringify(parsedClientHeaders, null, 2)
-          : '',
+        client_profiles: storedProfiles,
+        client_user_agent: customUserAgent,
+        client_headers:
+          Object.keys(customHeaders).length > 0
+            ? JSON.stringify(customHeaders, null, 2)
+            : '',
       }
     } catch (error) {
       // eslint-disable-next-line no-console
@@ -720,7 +754,7 @@ export function buildSettingJSON(formData: ChannelFormValues): string {
   ) {
     capabilities.endpoint_mode = formData.capabilities_endpoint_mode
   }
-  if (formData.capabilities_stream_only) {
+  if (formData.type === 57 || formData.capabilities_stream_only) {
     capabilities.stream_only = true
   }
   if (formData.capabilities_agent_only) {
@@ -739,23 +773,41 @@ export function buildSettingJSON(formData: ChannelFormValues): string {
     settingObj.capabilities = capabilities
   }
 
-  const profile = formData.client_profile?.trim()
-  if (profile && profile !== 'custom') {
-    settingObj.client_profile = profile
+  const selectedClientProfiles = (formData.client_profiles ?? [])
+    .map((profile) => profile.trim())
+    .filter(Boolean)
+  const profileIDs = selectedClientProfiles.filter(
+    (profile) => profile !== 'custom'
+  )
+  if (profileIDs.length > 0) {
+    settingObj.client_profiles = profileIDs
   }
-  if (formData.client_headers?.trim()) {
-    try {
-      const parsedHeaders = JSON.parse(formData.client_headers)
-      if (
-        parsedHeaders &&
-        typeof parsedHeaders === 'object' &&
-        !Array.isArray(parsedHeaders) &&
-        Object.keys(parsedHeaders).length > 0
-      ) {
-        settingObj.client_headers = parsedHeaders
+  if (selectedClientProfiles.includes('custom')) {
+    const requestHeaders: Record<string, string> = {}
+    if (formData.client_headers?.trim()) {
+      try {
+        const parsedHeaders = JSON.parse(formData.client_headers)
+        if (
+          parsedHeaders &&
+          typeof parsedHeaders === 'object' &&
+          !Array.isArray(parsedHeaders)
+        ) {
+          for (const [name, value] of Object.entries(parsedHeaders)) {
+            if (typeof value === 'string' && name.trim()) {
+              requestHeaders[name] = value
+            }
+          }
+        }
+      } catch {
+        // Invalid JSON is rejected by the form schema before submit.
       }
-    } catch {
-      // Invalid JSON is rejected by the form schema before submit.
+    }
+    const userAgent = formData.client_user_agent?.trim()
+    if (userAgent) {
+      requestHeaders['User-Agent'] = userAgent
+    }
+    if (Object.keys(requestHeaders).length > 0) {
+      settingObj.client_headers = requestHeaders
     }
   }
 

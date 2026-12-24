@@ -141,12 +141,19 @@ var proxyUsage = struct {
 	transfers map[string]proxyTransfer
 }{active: make(map[string]int), transfers: make(map[string]proxyTransfer)}
 
-// A successful observation expires after two check periods. Never treat a
-// configured address, an old result or a worker's HTML page as evidence.
-func proxyHealthy(p model.ProxyPoolProxy, now time.Time, interval time.Duration) bool {
+// proxyHealthyWithin reports whether a proxy's last successful observation is
+// still fresh enough for the requested evidence window.
+func proxyHealthyWithin(p model.ProxyPoolProxy, now time.Time, maxAge time.Duration) bool {
 	age := now.Sub(time.Unix(p.LastTestedAt, 0))
 	return p.Enabled && !p.AutoDisabled && strings.TrimSpace(p.URL) != "" && p.LastTestStatus == "ok" &&
-		age >= 0 && age <= 2*interval && net.ParseIP(p.EgressIP) != nil && !IsProxyRateLimited(p.URL)
+		age >= 0 && age <= maxAge && net.ParseIP(p.EgressIP) != nil && !IsProxyRateLimited(p.URL)
+}
+
+// A successful observation expires after two assignment check periods so a
+// single missed health pass does not drop a bound proxy. Public observation
+// rows use the stricter single configured interval.
+func proxyHealthy(p model.ProxyPoolProxy, now time.Time, interval time.Duration) bool {
+	return proxyHealthyWithin(p, now, 2*interval)
 }
 
 // Rank once at assignment, never on a failed request. Keep a stable snapshot

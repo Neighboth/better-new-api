@@ -82,11 +82,11 @@ it('offers configured models by display name for the assistant and media rules',
   await user.keyboard('{Escape}')
   await user.click(screen.getByRole('tab', { name: /Image Models/ }))
   await user.click(screen.getByRole('button', { name: /image-rule/ }))
-  const input = screen.getByRole<HTMLInputElement>('combobox', {
-    name: 'Model',
-  })
-  expect(input.list?.options[0].label).toBe('Site Image')
-  expect(input.list?.options[0].value).toBe('site-img')
+  const input = screen.getByRole('combobox', { name: 'Model' })
+  expect(input).toHaveTextContent('image-rule')
+  await user.click(input)
+  await user.click(await screen.findByRole('option', { name: 'Site Image' }))
+  expect(input).toHaveTextContent('Site Image')
   await user.click(screen.getByRole('button', { name: 'Save Changes' }))
   await waitFor(() => expect(api.put).toHaveBeenCalled())
   const payload = vi.mocked(api.put).mock.calls[0][1] as {
@@ -95,6 +95,9 @@ it('offers configured models by display name for the assistant and media rules',
   expect(payload.options['playground_setting.prompt_optimizer_model']).toBe(
     'optimizer, site-img'
   )
+  expect(
+    JSON.parse(payload.options['playground_setting.image_models'])
+  ).toEqual([expect.objectContaining({ model: 'site-img' })])
 })
 
 it('image model rules offer aspect ratios without video duration fields and save prompt and ratio settings', async () => {

@@ -78,23 +78,52 @@ func TestPublicProxyObservationsUseOnlyFreshCompletedApplicationThroughput(t *te
 		time.Sleep(time.Hour + time.Second)
 		page, err = ListPublicProxyObservations(1, 20)
 		require.NoError(t, err)
-		require.Len(t, page.Items, 1, "health lasts two periods, speed only one")
+		assert.Empty(t, page.Items, "public observations expire after one configured check interval")
+		// Re-checking refreshes health without inventing a new speed measurement.
+		require.NoError(t, db.Model(&p).Update("last_tested_at", time.Now().Unix()).Error)
+		page, err = ListPublicProxyObservations(1, 20)
+		require.NoError(t, err)
+		require.Len(t, page.Items, 1)
 		assert.Nil(t, page.Items[0].ThroughputMbps)
 		assert.Zero(t, page.Items[0].SpeedMeasuredAt)
 		// A new successful check cannot revive a speed sample from before it.
-		require.NoError(t, db.Model(&p).Update("last_tested_at", time.Now().Unix()).Error)
 		body = route.LeaseBody(io.NopCloser(strings.NewReader(strings.Repeat("x", 64*1024))), true, func() {})
 		time.Sleep(time.Second)
 		_, err = io.Copy(io.Discard, body)
 		require.NoError(t, err)
 		require.NoError(t, body.Close())
-		time.Sleep(time.Second)
+		require.NoError(t, db.Model(&p).Update("last_tested_at", time.Now().Unix()).Error)
+		time.Sleep(2 * time.Second)
 		require.NoError(t, db.Model(&p).Update("last_tested_at", time.Now().Unix()).Error)
 		page, err = ListPublicProxyObservations(1, 20)
 		require.NoError(t, err)
 		require.Len(t, page.Items, 1)
 		assert.Nil(t, page.Items[0].ThroughputMbps, "a fresh speed sample still predating health must be hidden")
 	})
+}
+
+func TestPublicProxyObservationsKeepRowsOnlyWithinOneCheckInterval(t *testing.T) {
+	db := healthTestDB(t)
+	common.OptionMapRWMutex.Lock()
+	prior := common.OptionMap
+	common.OptionMap = map[string]string{"ProxyAutoTestIntervalMinutes": "60"}
+	common.OptionMapRWMutex.Unlock()
+	t.Cleanup(func() {
+		common.OptionMapRWMutex.Lock()
+		common.OptionMap = prior
+		common.OptionMapRWMutex.Unlock()
+	})
+	now := time.Now()
+	rows := []model.ProxyPoolProxy{
+		{URL: "http://192.0.2.61:8080", SourceName: "fixture", Enabled: true, LastTestStatus: "ok", LastTestedAt: now.Add(-59 * time.Minute).Unix(), EgressIP: "203.0.113.61"},
+		{URL: "http://192.0.2.62:8080", SourceName: "fixture", Enabled: true, LastTestStatus: "ok", LastTestedAt: now.Add(-61 * time.Minute).Unix(), EgressIP: "203.0.113.62"},
+	}
+	require.NoError(t, db.Create(&rows).Error)
+	page, err := ListPublicProxyObservations(1, 20)
+	require.NoError(t, err)
+	assert.Equal(t, 1, page.Total)
+	require.Len(t, page.Items, 1)
+	assert.Equal(t, "203.0.113.61", page.Items[0].EgressIP)
 }
 
 func TestPublicProxyObservationsPaginateBeyondAHealthBatchWithFilteredRows(t *testing.T) {

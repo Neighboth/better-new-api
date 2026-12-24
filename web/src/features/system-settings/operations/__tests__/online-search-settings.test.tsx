@@ -50,9 +50,13 @@ it('saves the selected engine and surface flags together and preserves the SearX
       },
     })
     const engine = screen.getByRole('combobox', { name: 'Web search engine' })
-    expect(engine).toHaveValue('searxng')
+    expect(engine).toHaveTextContent('SearXNG')
     expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled()
-    await user.selectOptions(engine, 'wikipedia')
+    await user.click(engine)
+    await user.click(
+      await screen.findByRole('option', { name: 'Wikipedia (EN)' })
+    )
+    expect(engine).toHaveTextContent('Wikipedia (EN)')
     expect(screen.queryByLabelText('SearXNG URL')).toBeNull()
     await user.click(screen.getByRole('button', { name: 'Test search engine' }))
     await waitFor(() =>
@@ -63,9 +67,15 @@ it('saves the selected engine and surface flags together and preserves the SearX
         max_results: 3,
       })
     )
+    const testResult = await screen.findByText(/Received 1 results in 42 ms/)
+    expect(testResult).toBeInTheDocument()
+    const surfacesHeading = screen.getByText(
+      'Where the search tool is available'
+    )
     expect(
-      await screen.findByText(/Received 1 results in 42 ms/)
-    ).toBeInTheDocument()
+      testResult.compareDocumentPosition(surfacesHeading) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
     expect(save).not.toHaveBeenCalled()
     await user.click(screen.getByRole('button', { name: 'Save Changes' }))
     await waitFor(() =>
@@ -79,7 +89,8 @@ it('saves the selected engine and surface flags together and preserves the SearX
         })
       )
     )
-    await user.selectOptions(engine, 'searxng')
+    await user.click(engine)
+    await user.click(await screen.findByRole('option', { name: 'SearXNG' }))
     expect(screen.getByLabelText('SearXNG URL')).toHaveValue(
       'https://search.example'
     )
@@ -94,7 +105,8 @@ it('saves the selected engine and surface flags together and preserves the SearX
         })
       )
     )
-    await user.selectOptions(engine, 'disabled')
+    await user.click(engine)
+    await user.click(await screen.findByRole('option', { name: 'Disabled' }))
     await user.click(screen.getByRole('button', { name: 'Save Changes' }))
     await waitFor(() =>
       expect(save).toHaveBeenLastCalledWith(

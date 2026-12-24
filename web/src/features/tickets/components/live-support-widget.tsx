@@ -31,6 +31,7 @@ import {
 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardFooter, CardHeader } from '@/components/ui/card'
@@ -272,6 +273,7 @@ export function LiveSupportWidget() {
     data: liveTicketDetail,
     isLoading: loadingLiveTicket,
     refetch: refetchLiveTicketDetail,
+    error: liveTicketDetailError,
   } = useQuery({
     queryKey: ['live-support-detail', effectiveLiveTicketId],
     queryFn: () => {
@@ -283,6 +285,7 @@ export function LiveSupportWidget() {
     enabled: Boolean(isEnabled && auth.user && open && effectiveLiveTicketId),
     refetchInterval: (query) => {
       if (!open || !effectiveLiveTicketId) return false
+      if (query.state.error || query.state.data?.success === false) return false
       if (query.state.data?.data?.ticket?.status === 'closed') return false
       return query.state.data?.data?.is_typing ? 1500 : 3000
     },
@@ -301,6 +304,7 @@ export function LiveSupportWidget() {
     enabled: Boolean(isEnabled && !auth.user && open && guestSession),
     refetchInterval: (query) => {
       if (!open || !guestSession || query.state.error) return false
+      if (query.state.data?.success === false) return false
       return query.state.data?.data?.is_typing ? 1500 : 4000
     },
     retry: false,
@@ -311,9 +315,14 @@ export function LiveSupportWidget() {
   // If guest session ticket was deleted on server (404 / Ticket not found), reset session silently inside chat box
   useEffect(() => {
     if (!guestSession) return
-    const status = (guestTicketError as any)?.response?.status
+    const status = (guestTicketError as { response?: { status?: number } })
+      ?.response?.status
     const msg =
-      (guestTicketError as any)?.response?.data?.message ||
+      (
+        guestTicketError as {
+          response?: { data?: { message?: string } }
+        }
+      )?.response?.data?.message ||
       (guestTicketResp && !guestTicketResp.success
         ? guestTicketResp.message
         : '')
@@ -322,6 +331,9 @@ export function LiveSupportWidget() {
         localStorage.removeItem(GUEST_SESSION_KEY)
       } catch {}
       setGuestSession('')
+      setGuestReply('')
+      setPendingGuestFiles([])
+      setOptimisticGuestMsgs([])
       setWidgetError(
         t(
           'Previous support conversation ended or was removed. You can start a new chat below.'
@@ -329,6 +341,49 @@ export function LiveSupportWidget() {
       )
     }
   }, [guestTicketError, guestTicketResp, guestSession, t])
+
+  // If an administrator deletes an authenticated user's live-support ticket,
+  // report it once and reset the open widget as if it was never started.
+  const handledDeletedTicketRef = useRef<number | null>(null)
+  useEffect(() => {
+    if (!auth.user || !effectiveLiveTicketId) return
+    if (handledDeletedTicketRef.current === effectiveLiveTicketId) return
+    const response =
+      liveTicketDetail && liveTicketDetail.success === false
+        ? liveTicketDetail
+        : null
+    const errorStatus = (
+      liveTicketDetailError as { response?: { status?: number } } | null
+    )?.response?.status
+    const errorMessage =
+      (
+        liveTicketDetailError as {
+          response?: { data?: { message?: string } }
+        } | null
+      )?.response?.data?.message || ''
+    const combined = `${response?.message || ''} ${errorMessage}`.toLowerCase()
+    const notFound =
+      (response && combined.includes('not found')) ||
+      errorStatus === 404 ||
+      errorMessage.toLowerCase().includes('not found')
+    if (!notFound) return
+    handledDeletedTicketRef.current = effectiveLiveTicketId
+    setDismissedClosedTicketId(effectiveLiveTicketId)
+    setLastLiveTicketId(null)
+    setQuickMessage('')
+    setPendingUserFiles([])
+    setOptimisticUserMsgs([])
+    setWidgetError(null)
+    toast.error(t('Ticket not found'))
+    void refetchTickets()
+  }, [
+    auth.user,
+    effectiveLiveTicketId,
+    liveTicketDetail,
+    liveTicketDetailError,
+    refetchTickets,
+    t,
+  ])
 
   const [connectingHuman, setConnectingHuman] = useState(false)
   const guestMessagesRef = useRef<HTMLDivElement>(null)
@@ -387,11 +442,19 @@ export function LiveSupportWidget() {
       typeof window !== 'undefined'
         ? `${window.location.pathname}${window.location.search}`.slice(0, 300)
         : ''
+    let attachmentsCount = 0
+    if (isOpen) {
+      attachmentsCount =
+        target.mode === 'guest'
+          ? pendingGuestFiles.length
+          : pendingUserFiles.length
+    }
     const payload = {
       page,
       widget_open: isOpen,
       draft,
-      is_typing: isOpen && draft.trim().length > 0,
+      attachments_count: attachmentsCount,
+      is_typing: isOpen && (draft.trim().length > 0 || attachmentsCount > 0),
     }
     presenceLastSentRef.current = Date.now()
     if (target.mode === 'guest') {
@@ -399,7 +462,7 @@ export function LiveSupportWidget() {
     } else {
       void setTicketPresence(target.ticketId, payload).catch(() => {})
     }
-  }, [isEnabled])
+  }, [isEnabled, pendingGuestFiles.length, pendingUserFiles.length])
 
   useEffect(() => {
     if (!presenceTargetKey) return

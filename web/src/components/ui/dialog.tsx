@@ -48,7 +48,7 @@ function DialogOverlay({
     <DialogPrimitive.Backdrop
       data-slot='dialog-overlay'
       className={cn(
-        'data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0 fixed inset-x-0 bottom-0 top-[var(--announcement-bars-height,0px)] isolate z-50 bg-black/10 duration-100 supports-backdrop-filter:backdrop-blur-xs',
+        'data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0 fixed inset-x-0 bottom-0 top-[var(--announcement-bars-height,0px)] isolate z-50 bg-black/50 duration-100 supports-backdrop-filter:backdrop-blur-xs',
         className
       )}
       {...props}
@@ -72,7 +72,9 @@ function DialogContent({
         data-slot='dialog-content'
         className={cn(
           'bg-popover text-popover-foreground ring-foreground/10 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 fixed left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl p-4 text-sm ring-1 duration-100 outline-none',
-          !(typeof className === 'string' && /\b(sm:)?max-w-/.test(className)) && 'sm:max-w-lg',
+          !(
+            typeof className === 'string' && /\b(sm:)?max-w-/.test(className)
+          ) && 'sm:max-w-lg',
           className
         )}
         style={{

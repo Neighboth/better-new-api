@@ -42,7 +42,7 @@ func ListPublicProxyObservations(page, pageSize int) (*PublicProxyObservationPag
 	now := time.Now()
 	afterID, offset := 0, (page-1)*pageSize
 	for {
-		batch, err := model.PublicProxyHealthBatch(afterID, now.Add(-2*interval).Unix())
+		batch, err := model.PublicProxyHealthBatch(afterID, now.Add(-interval).Unix())
 		if err != nil {
 			return nil, err
 		}
@@ -51,7 +51,7 @@ func ListPublicProxyObservations(page, pageSize int) (*PublicProxyObservationPag
 		}
 		for _, p := range batch {
 			afterID = p.Id
-			if !proxyHealthy(p, now, interval) {
+			if !proxyHealthyWithin(p, now, interval) {
 				continue
 			}
 			u, err := common.ParseProxyURLStrict(p.URL)

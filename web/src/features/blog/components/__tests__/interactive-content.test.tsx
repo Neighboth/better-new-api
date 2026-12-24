@@ -144,6 +144,93 @@ it('offers a direct API tester with the endpoint visible and treats the post bod
   expect(view.container.querySelector('input')).toBeNull()
 })
 
+it('sends API tester requests through the site server by default without forcing a background', () => {
+  const endpoint = 'https://api.example.org/v1/echo'
+  render(<BlogMarkdown content={`\`\`\`api-tester ${endpoint}\n\`\`\``} />)
+  const frame = screen.getByTitle('API tester')
+  expect(frame).toHaveClass('bg-transparent')
+  expect(frame).not.toHaveClass('bg-white')
+  const source = frame.getAttribute('srcdoc') ?? ''
+  expect(source).toContain(`connect-src ${window.location.origin};`)
+  expect(source).toContain('/api/blog/api-tester')
+  expect(source).not.toMatch(/background\s*:\s*(?:#fff|#ffffff|white)/i)
+  const doc = new DOMParser().parseFromString(source, 'text/html')
+  expect(doc.getElementById('transport')?.textContent).toBe('server')
+  expect(doc.querySelector('.transport')?.textContent).toBe(
+    'Requests are sent by the server (no CORS requirement).'
+  )
+})
+
+it('lets a single API tester block opt into browser requests with the client parameter', () => {
+  const endpoint = 'https://api.example.org/v1/echo'
+  const view = render(
+    <BlogMarkdown
+      content={`\`\`\`api-tester ${endpoint} client\n{"ok":true}\n\`\`\``}
+    />
+  )
+  const doc = new DOMParser().parseFromString(
+    screen.getByTitle('API tester').getAttribute('srcdoc') ?? '',
+    'text/html'
+  )
+  expect(doc.getElementById('transport')?.textContent).toBe('client')
+  expect(doc.querySelector('.transport')?.textContent).toBe(
+    'Requests are sent from the browser (the endpoint must allow CORS).'
+  )
+  expect(screen.getByTitle('API tester').getAttribute('srcdoc')).toContain(
+    'connect-src https://api.example.org;'
+  )
+
+  view.rerender(
+    <BlogMarkdown
+      content={`<api-tester endpoint="${endpoint}" client>\n{"ok":true}\n</api-tester>`}
+    />
+  )
+  const tagDoc = new DOMParser().parseFromString(
+    screen.getByTitle('API tester').getAttribute('srcdoc') ?? '',
+    'text/html'
+  )
+  expect(tagDoc.getElementById('transport')?.textContent).toBe('client')
+})
+
+it('renders heredoc blocks with PHP-style markers and hides the markers', () => {
+  const content = `Intro
+
+<<<EOF
+<interactive-html>
+<button onclick="this.textContent = 'done'">Press</button>
+</interactive-html>
+EOF;
+
+Outro`
+  const view = render(<BlogMarkdown content={content} />)
+  const frame = screen.getByTitle('Interactive example')
+  expect(frame.getAttribute('srcdoc')).toContain(
+    '<button onclick="this.textContent = \'done\'">Press</button>'
+  )
+  expect(view.container.textContent).not.toContain('<<<EOF')
+  expect(view.container.textContent).not.toContain('EOF;')
+  expect(screen.getByText('Intro')).toBeInTheDocument()
+  expect(screen.getByText('Outro')).toBeInTheDocument()
+})
+
+it('renders a direct heredoc API tester block with request origin options', () => {
+  const view = render(
+    <BlogMarkdown
+      content={`<<<api-tester https://api.example.org/v1/echo client
+{"ok":true}
+EOF;`}
+    />
+  )
+  const frame = screen.getByTitle('API tester')
+  const doc = new DOMParser().parseFromString(
+    frame.getAttribute('srcdoc') ?? '',
+    'text/html'
+  )
+  expect(doc.querySelector('textarea')?.value).toBe('{"ok":true}')
+  expect(doc.getElementById('transport')?.textContent).toBe('client')
+  expect(view.container.textContent).not.toContain('EOF;')
+})
+
 it('supports an api-tester tag with an endpoint attribute', () => {
   render(
     <BlogMarkdown
@@ -203,6 +290,9 @@ it('gives copyable tag examples in the Blog API guide', () => {
   expect(text).toContain(
     '<api-tester endpoint="https://api.example.org/v1/echo">'
   )
+  expect(text).toContain('<<<EOF')
+  expect(text).toContain('EOF;')
+  expect(text).toContain('client')
   expect(text).not.toContain('```')
 })
 

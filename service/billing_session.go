@@ -671,30 +671,33 @@ func NewBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preCons
 		}
 	}
 
-	// Filter by site-wide enabled billing types
-	activePriority := make([]string, 0, len(priority))
+	// Filter by site-wide enabled billing types and the model filters of each
+	// pool. The user's list is a spending preference, not a hard gate: every
+	// other enabled pool is still tried afterwards so a funded balance (for
+	// example the USD wallet) can pay for any model regardless of how that
+	// model is priced or which pool the preference happens to list first.
+	poolEnabled := map[string]bool{
+		BillingSourceRequests:     model.IsBillingRequestsEnabled() && model.IsModelAllowedInPool("requests", relayInfo.OriginModelName),
+		BillingSourceTokens:       model.IsBillingTokensEnabled() && model.IsModelAllowedInPool("tokens", relayInfo.OriginModelName),
+		BillingSourceSubscription: model.IsBillingSubscriptionEnabled() && model.IsModelAllowedInPool("subscription", relayInfo.OriginModelName),
+		BillingSourceWallet:       model.IsBillingWalletEnabled() && model.IsModelAllowedInPool("wallet", relayInfo.OriginModelName),
+	}
+	activePriority := make([]string, 0, len(priority)+4)
+	attempted := make(map[string]bool, 4)
 	for _, src := range priority {
-		switch src {
-		case BillingSourceRequests:
-			if model.IsBillingRequestsEnabled() && model.IsModelAllowedInPool("requests", relayInfo.OriginModelName) {
-				activePriority = append(activePriority, src)
-			}
-		case BillingSourceTokens:
-			if model.IsBillingTokensEnabled() && model.IsModelAllowedInPool("tokens", relayInfo.OriginModelName) {
-				activePriority = append(activePriority, src)
-			}
-		case BillingSourceSubscription:
-			if model.IsBillingSubscriptionEnabled() && model.IsModelAllowedInPool("subscription", relayInfo.OriginModelName) {
-				activePriority = append(activePriority, src)
-			}
-		case BillingSourceWallet:
-			if model.IsBillingWalletEnabled() && model.IsModelAllowedInPool("wallet", relayInfo.OriginModelName) {
-				activePriority = append(activePriority, src)
-			}
+		if poolEnabled[src] && !attempted[src] {
+			attempted[src] = true
+			activePriority = append(activePriority, src)
+		}
+	}
+	for _, src := range []string{BillingSourceRequests, BillingSourceSubscription, BillingSourceTokens, BillingSourceWallet} {
+		if poolEnabled[src] && !attempted[src] {
+			attempted[src] = true
+			activePriority = append(activePriority, src)
 		}
 	}
 
-	// Cascade through user's active priority list
+	// Cascade through every usable pool in preference order.
 	for _, source := range activePriority {
 		var session *BillingSession
 		var apiErr *types.NewAPIError

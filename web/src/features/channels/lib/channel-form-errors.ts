@@ -58,7 +58,8 @@ const ADVANCED_SETTINGS_FIELDS = new Set<FieldPath<ChannelFormValues>>([
   'capabilities_stream_only',
   'capabilities_agent_only',
   'capabilities_max_context_tokens',
-  'client_profile',
+  'client_profiles',
+  'client_user_agent',
   'client_headers',
 ])
 

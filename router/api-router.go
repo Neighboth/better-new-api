@@ -70,6 +70,8 @@ func SetApiRouter(router *gin.Engine) {
 			blogRoute.GET("/posts", controller.GetBlogPosts)
 			blogRoute.GET("/ads", middleware.TryUserAuth(), controller.GetAdsStatus)
 			blogRoute.POST("/ads/impressions", controller.TrackAdImpression)
+			blogRoute.OPTIONS("/api-tester", controller.BlogAPITesterOptions)
+			blogRoute.POST("/api-tester", anonymousRequestBodyLimit, middleware.GlobalWebRateLimit(), controller.BlogAPITester)
 			blogRoute.GET("/posts/:id", middleware.TryUserAuth(), controller.GetBlogPost)
 			blogUserRoute := blogRoute.Group("/")
 			blogUserRoute.Use(middleware.UserAuth())

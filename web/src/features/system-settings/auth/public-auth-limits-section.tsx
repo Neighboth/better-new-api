@@ -6,6 +6,10 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 
+import {
+  SettingsSwitchContent,
+  SettingsSwitchItem,
+} from '../components/settings-form-layout'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOptionsBulk } from '../hooks/use-update-option'
 import type { AuthSettings } from '../types'
@@ -141,16 +145,16 @@ export function PublicAuthLimitsSection(props: Props) {
           'Tune public registration and email-verification abuse limits. Turning off a limit removes only that counter; a separate in-flight safety ceiling remains enabled.'
         )}
       </p>
-      <div className='space-y-3'>
+      <div className='space-y-4'>
         {limitFields.map((field) => (
-          <div key={field.enabledKey} className='rounded-md border p-3'>
-            <div className='flex items-start justify-between gap-4'>
-              <div className='space-y-1'>
+          <div key={field.enabledKey} className='space-y-2'>
+            <SettingsSwitchItem>
+              <SettingsSwitchContent>
                 <Label>{t(field.title)}</Label>
-                <p className='text-muted-foreground text-xs'>
+                <p className='text-muted-foreground text-sm'>
                   {t(field.description)}
                 </p>
-              </div>
+              </SettingsSwitchContent>
               <Switch
                 checked={Boolean(values[field.enabledKey])}
                 onCheckedChange={(checked) =>
@@ -161,9 +165,11 @@ export function PublicAuthLimitsSection(props: Props) {
                 }
                 aria-label={t('Enable {{limit}}', { limit: t(field.title) })}
               />
-            </div>
-            <div className='mt-3 grid max-w-sm grid-cols-2 items-center gap-3'>
-              <Label htmlFor={field.valueKey}>{t(field.valueLabel)}</Label>
+            </SettingsSwitchItem>
+            <div className='max-w-[220px] space-y-1.5'>
+              <Label htmlFor={field.valueKey} className='text-xs'>
+                {t(field.valueLabel)}
+              </Label>
               <Input
                 id={field.valueKey}
                 type='number'
@@ -181,13 +187,12 @@ export function PublicAuthLimitsSection(props: Props) {
             </div>
           </div>
         ))}
-        <div className='rounded-md border p-3'>
-          <Label htmlFor='email-verification-window'>
+        <div className='max-w-[220px] space-y-1.5'>
+          <Label htmlFor='email-verification-window' className='text-xs'>
             {t('Verification window (seconds)')}
           </Label>
           <Input
             id='email-verification-window'
-            className='mt-2 max-w-sm'
             type='number'
             min={1}
             max={86400}

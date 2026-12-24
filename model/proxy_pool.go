@@ -157,7 +157,10 @@ func ListProxyPoolProxiesPaged(page, pageSize int, keyword string, status string
 		pageSize = 100
 	}
 
-	query := DB.Model(&ProxyPoolProxy{})
+	// The proxy admin table lists operator-managed proxies only. Public
+	// inventory rows (source_name <> '') are exposed separately through the
+	// Proxy Lists observation view and must not drown out manual proxies.
+	query := DB.Model(&ProxyPoolProxy{}).Where("source_name = ?", "")
 	if keyword != "" {
 		like := "%" + keyword + "%"
 		query = query.Where("name LIKE ? OR url LIKE ? OR egress_ip LIKE ?", like, like, like)
@@ -174,7 +177,7 @@ func ListProxyPoolProxiesPaged(page, pageSize int, keyword string, status string
 	}
 
 	var enabledCount int64
-	_ = DB.Model(&ProxyPoolProxy{}).Where("enabled = ?", true).Count(&enabledCount).Error
+	_ = DB.Model(&ProxyPoolProxy{}).Where("source_name = ? AND enabled = ?", "", true).Count(&enabledCount).Error
 
 	offset := (page - 1) * pageSize
 	var proxies []ProxyPoolProxy
@@ -313,8 +316,9 @@ func PublicProxyHealthBatch(afterID int, notBefore int64) ([]ProxyPoolProxy, err
 	if DB == nil {
 		return rows, nil
 	}
+	limit := 1024
 	err := DB.Where("id > ? AND source_name <> ? AND enabled = ? AND auto_disabled = ? AND last_test_status = ? AND last_tested_at >= ?",
-		afterID, "", true, false, "ok", notBefore).Order("id ASC").Limit(256).Find(&rows).Error
+		afterID, "", true, false, "ok", notBefore).Order("id ASC").Limit(limit).Find(&rows).Error
 	return rows, err
 }
 
@@ -453,7 +457,9 @@ func ProxyAutoTestBatch(ctx context.Context, dueAt, afterTestedAt int64, afterID
 	}
 	err := DB.WithContext(ctx).Where("(enabled = ? OR auto_disabled = ?) AND last_tested_at <= ?", true, true, dueAt).
 		Where("last_tested_at > ? OR (last_tested_at = ? AND id > ?)", afterTestedAt, afterTestedAt, afterID).
-		Order("last_tested_at ASC, id ASC").Limit(64).Find(&rows).Error
+		// Manual rows are the table operators manage and expect to be checked
+		// hourly; huge public-inventory queues must not starve them.
+		Order("CASE WHEN source_name = '' THEN 0 ELSE 1 END ASC, last_tested_at ASC, id ASC").Limit(64).Find(&rows).Error
 	return rows, err
 }
 
@@ -603,6 +609,119 @@ func DeleteProxyPoolProxy(id int) error {
 		return err
 	}
 	return DB.Delete(&ProxyPoolProxy{}, id).Error
+}
+
+const proxyPoolDeleteBatchSize = 500
+
+// DeleteProxyPoolProxies removes the selected proxies and their assignments in
+// bounded transactions. Deleting one row per request (or one statement over
+// tens of thousands of rows) caused lock wait timeouts on large pools.
+func DeleteProxyPoolProxies(ids []int) (int64, error) {
+	if DB == nil || len(ids) == 0 {
+		return 0, nil
+	}
+	seen := make(map[int]struct{}, len(ids))
+	unique := make([]int, 0, len(ids))
+	for _, id := range ids {
+		if id <= 0 {
+			continue
+		}
+		if _, exists := seen[id]; exists {
+			continue
+		}
+		seen[id] = struct{}{}
+		unique = append(unique, id)
+	}
+	var deleted int64
+	for start := 0; start < len(unique); start += proxyPoolDeleteBatchSize {
+		end := start + proxyPoolDeleteBatchSize
+		if end > len(unique) {
+			end = len(unique)
+		}
+		chunk := unique[start:end]
+		var count int64
+		err := DB.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Where("proxy_id IN ?", chunk).Delete(&ProxyPoolAssignment{}).Error; err != nil {
+				return err
+			}
+			result := tx.Where("id IN ?", chunk).Delete(&ProxyPoolProxy{})
+			count = result.RowsAffected
+			return result.Error
+		})
+		deleted += count
+		if err != nil {
+			return deleted, err
+		}
+	}
+	return deleted, nil
+}
+
+// DeleteAllProxyPoolProxies clears the pool in chunks so a single large DELETE
+// does not hold table locks long enough to time out concurrent health checks.
+func DeleteAllProxyPoolProxies() (int64, error) {
+	if DB == nil {
+		return 0, nil
+	}
+	var deleted int64
+	for {
+		var ids []int
+		if err := DB.Model(&ProxyPoolProxy{}).Order("id ASC").Limit(proxyPoolDeleteBatchSize).Pluck("id", &ids).Error; err != nil {
+			return deleted, err
+		}
+		if len(ids) == 0 {
+			return deleted, nil
+		}
+		count, err := DeleteProxyPoolProxies(ids)
+		deleted += count
+		if err != nil {
+			return deleted, err
+		}
+		if count == 0 {
+			return deleted, nil
+		}
+	}
+}
+
+// PruneProxySourceSweep removes unassigned rows from successfully refreshed
+// public sources that disappeared from their current list. Rows bound to a
+// channel are retained, and sources that were stale or failed are untouched.
+func PruneProxySourceSweep(sweep string, freshSources []string) (int, error) {
+	if DB == nil || sweep == "" || len(freshSources) == 0 {
+		return 0, nil
+	}
+	removed := 0
+	hasAssignments := DB.Migrator().HasTable(&ProxyPoolAssignment{})
+	for {
+		var ids []int
+		query := DB.Model(&ProxyPoolProxy{}).
+			Where("source_name IN ? AND source_sweep <> ?", freshSources, sweep)
+		if hasAssignments {
+			// Never prune a proxy still bound to a channel; only unassigned
+			// rows that vanished from a fresh list are stale inventory.
+			assigned := DB.Model(&ProxyPoolAssignment{}).Select("proxy_id")
+			query = query.Where("id NOT IN (?)", assigned)
+		}
+		err := query.Order("id ASC").Limit(proxyPoolDeleteBatchSize).Pluck("id", &ids).Error
+		if err != nil {
+			return removed, err
+		}
+		if len(ids) == 0 {
+			return removed, nil
+		}
+		var count int64
+		err = DB.Transaction(func(tx *gorm.DB) error {
+			result := tx.Where("id IN ?", ids).Delete(&ProxyPoolProxy{})
+			count = result.RowsAffected
+			return result.Error
+		})
+		removed += int(count)
+		if err != nil {
+			return removed, err
+		}
+		if count == 0 {
+			return removed, nil
+		}
+	}
 }
 
 func ListProxyPoolAssignments(channelId int) ([]ProxyPoolAssignment, error) {

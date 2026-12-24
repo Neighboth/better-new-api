@@ -301,6 +301,7 @@ async function executeFetchWebpage(
         url: page.url,
         title: page.title,
         markdown: page.markdown,
+        requires_javascript: page.requires_javascript === true,
       }),
       summary: page.title || targetUrl,
       sources: [{ href: page.url, title: page.title || page.url }],

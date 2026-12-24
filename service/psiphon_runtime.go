@@ -13,6 +13,8 @@ import (
 	"runtime"
 	"sync"
 	"time"
+
+	"github.com/QuantumNous/new-api/common"
 )
 
 // These bytes were obtained from the official repository over HTTPS. The
@@ -49,6 +51,25 @@ type psiphonRuntimeInstaller struct {
 var defaultPsiphonRuntimeInstaller psiphonRuntimeInstaller
 var provisionPsiphonRuntime = ensurePsiphonRuntime // network/filesystem boundary for lifecycle tests
 
+// psiphonRuntimeStorageGuard verifies the shared uploads root before the
+// runtime is installed there; tests replace it to model an unwritable volume.
+var psiphonRuntimeStorageGuard = EnsureWritableStorageDir
+
+// psiphonRuntimeInstallDir prefers the persistent uploads tree but falls back
+// to a private per-process temp tree when the uploads volume is not writable
+// (for example a host bind mount owned by another UID). The temp tree is
+// still created 0700 and every artifact stays pinned and verified.
+func psiphonRuntimeInstallDir(goos, goarch string) string {
+	platform := goos + "-" + goarch
+	uploadsRoot := filepath.Join("uploads", "psiphon")
+	err := psiphonRuntimeStorageGuard(uploadsRoot)
+	if err == nil {
+		return filepath.Join(uploadsRoot, "runtime", psiphonRuntimeRevision, platform)
+	}
+	common.SysLog(fmt.Sprintf("psiphon runtime: %s is not writable (%v); falling back to private temp storage", uploadsRoot, err))
+	return filepath.Join(os.TempDir(), "new-api-psiphon", "runtime", psiphonRuntimeRevision, platform)
+}
+
 func ensurePsiphonRuntime(ctx context.Context) (string, error) {
 	// An explicit operator-provided binary remains supported. Normal installation
 	// does not require one and does not trust an unpinned PATH/Dockerfile binary.
@@ -63,7 +84,8 @@ func ensurePsiphonRuntime(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return defaultPsiphonRuntimeInstaller.ensure(ctx, filepath.Join("uploads", "psiphon", "runtime", psiphonRuntimeRevision, runtime.GOOS+"-"+runtime.GOARCH), psiphonRuntimeBaseURL, artifact, psiphonLicenseArtifact, &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }})
+	dir := psiphonRuntimeInstallDir(runtime.GOOS, runtime.GOARCH)
+	return defaultPsiphonRuntimeInstaller.ensure(ctx, dir, psiphonRuntimeBaseURL, artifact, psiphonLicenseArtifact, &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }})
 }
 
 func (installer *psiphonRuntimeInstaller) ensure(ctx context.Context, dir, baseURL string, artifact, license psiphonArtifact, client *http.Client) (string, error) {
@@ -148,6 +170,8 @@ func privatePsiphonRuntimeDir(dir string) error {
 }
 
 func (installer *psiphonRuntimeInstaller) install(ctx context.Context, dir, baseURL string, artifact, license psiphonArtifact, client *http.Client) (string, error) {
+	// Callers prepare the writable storage root (uploads when available, or the
+	// private temp fallback); this method only creates private 0700 subdirs.
 	if err := privatePsiphonRuntimeDir(dir); err != nil {
 		return "", fmt.Errorf("prepare private Psiphon runtime: %w", err)
 	}

@@ -52,6 +52,7 @@ func filterPricingByUsableGroups(pricing []model.Pricing, usableGroup map[string
 type pricingUptimeEntry struct {
 	Rate    float64
 	History []*float64
+	AvgTps  float64
 }
 
 var pricingUptimeCache = struct {
@@ -87,7 +88,7 @@ func loadPricingUptime() map[string]pricingUptimeEntry {
 				rate := bucket.SuccessRate
 				history[index] = &rate
 			}
-			models[item.ModelName] = pricingUptimeEntry{Rate: item.SuccessRate, History: history}
+			models[item.ModelName] = pricingUptimeEntry{Rate: item.SuccessRate, History: history, AvgTps: item.AvgTps}
 		}
 	}
 
@@ -120,6 +121,12 @@ func applyPricingUptime(pricing []model.Pricing) []model.Pricing {
 				for channelIndex := range channels {
 					channels[channelIndex].Uptime = &rate
 					channels[channelIndex].UptimeHistory = entry.History
+					// The measured throughput of the model is the only real
+					// throughput available for its rows; a model without a
+					// measurement keeps TPS unset instead of a fabricated value.
+					if entry.AvgTps > 0 {
+						channels[channelIndex].TPS = entry.AvgTps
+					}
 				}
 			}
 		}

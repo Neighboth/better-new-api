@@ -28,6 +28,9 @@ type ChannelSettings struct {
 	// ClientProfile selects a preset upstream client identity (User-Agent and
 	// identity headers). "custom" or an empty value sends no preset headers.
 	ClientProfile string `json:"client_profile,omitempty"`
+	// ClientProfiles selects multiple preset upstream client identities. They
+	// apply in order before ClientHeaders, which keep the final word.
+	ClientProfiles []string `json:"client_profiles,omitempty"`
 	// ClientHeaders overrides preset headers or adds channel-specific identity
 	// headers. Values support {client_header:Name} placeholders.
 	ClientHeaders map[string]string `json:"client_headers,omitempty"`
@@ -114,6 +117,7 @@ func (s *ChannelSettings) ValidateCapabilities() error {
 
 const (
 	MaxClientProfileIDLength = 80
+	MaxClientProfiles        = 16
 	MaxClientProfileHeaders  = 64
 	MaxClientHeaderNameLen   = 128
 	MaxClientHeaderValueLen  = 2048
@@ -153,6 +157,18 @@ func (s *ChannelSettings) ValidateClientProfile() error {
 	if id != "" {
 		if len(id) > MaxClientProfileIDLength || !clientProfileIDPattern.MatchString(id) {
 			return fmt.Errorf("invalid client_profile: %s", id)
+		}
+	}
+	if len(s.ClientProfiles) > MaxClientProfiles {
+		return fmt.Errorf("client_profiles supports at most %d profiles", MaxClientProfiles)
+	}
+	for _, profileID := range s.ClientProfiles {
+		id := strings.TrimSpace(profileID)
+		if id == "" {
+			continue
+		}
+		if len(id) > MaxClientProfileIDLength || !clientProfileIDPattern.MatchString(id) {
+			return fmt.Errorf("invalid client_profiles entry: %s", id)
 		}
 	}
 	if len(s.ClientHeaders) > MaxClientProfileHeaders {

@@ -43,6 +43,8 @@ export const userSchema = z.object({
   telegram_id: z.string().optional(),
   email: z.string().optional(),
   quota: z.number(),
+  tokens_balance: z.number().optional(),
+  requests_balance: z.number().optional(),
   used_quota: z.number(),
   request_count: z.number(),
   group: z.string(),
@@ -143,11 +145,14 @@ export type ManageUserAction =
 
 export type QuotaAdjustMode = 'add' | 'subtract' | 'override'
 
+export type UserBalanceType = 'wallet' | 'tokens' | 'requests'
+
 export interface ManageUserQuotaPayload {
   id: number
   action: 'add_quota'
   mode: QuotaAdjustMode
   value: number
+  balance_type: UserBalanceType
 }
 
 /** Payload of the admin edit of the referral reward balance. */

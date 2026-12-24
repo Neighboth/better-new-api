@@ -22,10 +22,15 @@ import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
-import { MultiSelect } from '@/components/multi-select'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { useSiteModelOptions } from '@/features/channels/hooks/use-site-model-options'
@@ -34,7 +39,6 @@ import { api } from '@/lib/api'
 import {
   SettingsDescription,
   SettingsForm,
-  SettingsFormGrid,
   SettingsSwitchContent,
   SettingsSwitchItem,
 } from '../components/settings-form-layout'
@@ -42,64 +46,16 @@ import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOptionsBulk } from '../hooks/use-update-option'
 
-/**
- * One ranking of the Auto Model: an ordered list of model ids, best first.
- *
- * The router follows the order of every list. A dimension that the
- * administrator leaves empty is unknown to the router and it falls back to the
- * general ranking, so an installation may fill only the lists it cares about.
- */
-type Rankings = Record<string, string[]>
-
 export type AutoModelSettingsDefaults = {
   enabled?: boolean
   routingModel?: string
-  rankings?: Rankings
+  rankings?: Record<string, string[]>
   systemPrompt?: string
   defaultBudgetTokens?: number | string
 }
 
-/** The label of a dimension, translated where a translation exists. */
-const DIMENSION_LABELS: Record<string, string> = {
-  smartest_first: 'Smartest to dumbest',
-  dumbest_first: 'Dumbest to smartest',
-  coding: 'Best for coding',
-  code_review: 'Best for code review',
-  reasoning: 'Best for reasoning',
-  math: 'Best for math',
-  science: 'Best for science',
-  creative_writing: 'Best for creative writing',
-  translation: 'Best for translation',
-  summarization: 'Best for summarization',
-  vision: 'Best for images (vision)',
-  tool_calling: 'Best for tool calling',
-  agentic: 'Best for agents',
-  long_context: 'Best for long context',
-  instruction_following: 'Best at following instructions',
-  json_output: 'Best for JSON output',
-  sql: 'Best for SQL',
-  debugging: 'Best at debugging',
-  data_analysis: 'Best for data analysis',
-  multilingual: 'Best for many languages',
-  education: 'Best for teaching',
-  legal: 'Best for legal work',
-  medical: 'Best for medical work',
-  finance: 'Best for finance',
-  roleplay: 'Best for roleplay',
-  reliability: 'Most reliable',
-  cheapest: 'Cheapest',
-  fastest: 'Fastest',
-  stt: 'Best for speech to text',
-  tts: 'Best for text to speech',
-  image_generation: 'Best for image generation',
-  video_generation: 'Best for video generation',
-}
-
 type AutoModelMeta = {
-  enabled: boolean
   default_prompt: string
-  dimensions: string[]
-  model_name: string
 }
 
 export function AutoModelSettingsSection({
@@ -114,20 +70,13 @@ export function AutoModelSettingsSection({
   const [routingModel, setRoutingModel] = useState(
     defaultValues.routingModel ?? ''
   )
-  const [rankings, setRankings] = useState<Rankings>(
-    defaultValues.rankings ?? {}
-  )
   const [prompt, setPrompt] = useState(defaultValues.systemPrompt ?? '')
   const [promptTouched, setPromptTouched] = useState(
     Boolean(defaultValues.systemPrompt)
   )
-  const [budget, setBudget] = useState(
-    String(defaultValues.defaultBudgetTokens ?? 0)
-  )
 
-  // The default prompt and the dimensions live on the server: the card shows
-  // the default when the administrator never edited the prompt, and the reset
-  // button restores it, so the two never drift apart.
+  // The default prompt lives on the server so the card can show it when the
+  // administrator never edited the prompt and the reset button restores it.
   const { data: meta } = useQuery({
     queryKey: ['auto-model-meta'],
     queryFn: async () => {
@@ -139,13 +88,16 @@ export function AutoModelSettingsSection({
     staleTime: 10 * 60_000,
   })
 
-  const { modelOptions: siteModels, modelEmptyText } = useSiteModelOptions()
-  const modelOptions = useMemo(
-    () => siteModels.filter((model) => model.value !== 'auto'),
-    [siteModels]
-  )
+  const { modelOptions: siteModels } = useSiteModelOptions()
+  const modelOptions = useMemo(() => {
+    const options = siteModels.filter((model) => model.value !== 'auto')
+    const current = routingModel.trim()
+    if (current && !options.some((option) => option.value === current)) {
+      return [...options, { value: current, label: current }]
+    }
+    return options
+  }, [siteModels, routingModel])
 
-  const dimensions = meta?.dimensions ?? Object.keys(DIMENSION_LABELS)
   const defaultPrompt = meta?.default_prompt ?? ''
 
   useEffect(() => {
@@ -157,22 +109,14 @@ export function AutoModelSettingsSection({
   }, [defaultPrompt, promptTouched])
 
   const save = async () => {
-    const cleanRankings: Rankings = {}
-    for (const dimension of dimensions) {
-      const list = (rankings[dimension] ?? []).filter(Boolean)
-      if (list.length > 0) cleanRankings[dimension] = list
-    }
     const effectivePrompt = prompt.trim() === defaultPrompt.trim() ? '' : prompt
-
     try {
       await updateOptions.mutateAsync({
         'auto_model_setting.enabled': String(Boolean(enabled)),
-        'auto_model_setting.routing_model': routingModel,
-        'auto_model_setting.rankings': JSON.stringify(cleanRankings),
+        'auto_model_setting.routing_model': routingModel.trim(),
+        'auto_model_setting.rankings': '{}',
         'auto_model_setting.system_prompt': effectivePrompt,
-        'auto_model_setting.default_budget_tokens': String(
-          Math.max(0, Math.floor(Number(budget) || 0))
-        ),
+        'auto_model_setting.default_budget_tokens': '0',
       })
       toast.success(t('Auto model settings saved'))
     } catch {
@@ -215,87 +159,68 @@ export function AutoModelSettingsSection({
 
         {enabled && (
           <>
-            <SettingsFormGrid>
-              <div className='space-y-1'>
-                <Label>{t('Routing model')}</Label>
-                <SettingsDescription>
-                  {t(
-                    'The model that reads the request and names the model to use. Leave it empty to route with the rankings alone.'
-                  )}
-                </SettingsDescription>
-                <MultiSelect
-                  aria-label={t('Routing model')}
-                  emptyText={modelEmptyText}
-                  onChange={(values) => setRoutingModel(values.at(-1) ?? '')}
-                  options={modelOptions}
-                  placeholder={t('Search models...')}
-                  selected={routingModel ? [routingModel] : []}
-                />
-              </div>
-
-              <div className='space-y-1'>
-                <Label>{t('Default token budget')}</Label>
-                <SettingsDescription>
-                  {t(
-                    'Optional budget of one routed request, in tokens. 0 means no budget; the router then picks the best model of the task.'
-                  )}
-                </SettingsDescription>
-                <Input
-                  inputMode='numeric'
-                  min={0}
-                  onChange={(event) => setBudget(event.target.value)}
-                  type='number'
-                  value={budget}
-                />
-              </div>
-            </SettingsFormGrid>
-
-            <SettingsDescription className='text-sm'>
+            <div className='rounded-lg bg-amber-500/10 px-3 py-2 text-xs leading-relaxed text-amber-800 dark:text-amber-300'>
               {t(
-                'The router sees the whole catalogue of this site: every usable model with its current price, and your rankings. It picks the cheapest model that still fits the task and your rankings. Large catalogues are compacted automatically so the routing model never overflows its context window.'
+                'The routing model is called internally by the gateway. Its cost is not charged to the user; the user only pays for the answering model selected by the route.'
               )}
-            </SettingsDescription>
+            </div>
 
-            <div className='space-y-2'>
-              <div>
-                <Label>{t('Rankings')}</Label>
-                <SettingsDescription>
-                  {t(
-                    'One ordered list per task, best first. The router follows the order; a list that stays empty is unknown and the general ranking is used instead.'
-                  )}
-                </SettingsDescription>
-              </div>
-              <SettingsFormGrid className='gap-y-4'>
-                {dimensions.map((dimension) => (
-                  <div className='min-w-0 space-y-1' key={dimension}>
-                    <Label className='text-xs font-medium'>
-                      {t(DIMENSION_LABELS[dimension] ?? dimension)}
-                    </Label>
-                    <MultiSelect
-                      aria-label={t(DIMENSION_LABELS[dimension] ?? dimension)}
-                      emptyText={modelEmptyText}
-                      onChange={(values) =>
-                        setRankings((current) => ({
-                          ...current,
-                          [dimension]: values,
-                        }))
-                      }
-                      options={modelOptions}
-                      placeholder={t('Search models...')}
-                      selected={rankings[dimension] ?? []}
-                    />
-                  </div>
-                ))}
-              </SettingsFormGrid>
+            <div className='max-w-xl space-y-1.5'>
+              <Label
+                className='text-sm font-medium'
+                htmlFor='auto-model-routing-model'
+              >
+                {t('Routing model')}
+              </Label>
+              <Select
+                value={routingModel || '__none__'}
+                onValueChange={(next) =>
+                  setRoutingModel(
+                    String(next) === '__none__' ? '' : String(next)
+                  )
+                }
+              >
+                <SelectTrigger
+                  id='auto-model-routing-model'
+                  aria-label={t('Routing model')}
+                  className='w-full'
+                >
+                  <SelectValue>
+                    {routingModel
+                      ? modelOptions.find(
+                          (option) => option.value === routingModel
+                        )?.label || routingModel
+                      : t('None')}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value='__none__'>{t('None')}</SelectItem>
+                  {modelOptions.map((option) => (
+                    <SelectItem key={option.value} value={option.value}>
+                      {option.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <SettingsDescription>
+                {t(
+                  'Model that reads the request and returns the ID of the model that should answer it. When unset, the gateway uses its built-in fallback.'
+                )}
+              </SettingsDescription>
             </div>
 
             <div className='space-y-2'>
               <div className='flex flex-wrap items-center justify-between gap-2'>
                 <div className='min-w-0'>
-                  <Label>{t('Routing system prompt')}</Label>
+                  <Label
+                    className='text-sm font-medium'
+                    htmlFor='auto-model-system-prompt'
+                  >
+                    {t('Routing system prompt')}
+                  </Label>
                   <SettingsDescription>
                     {t(
-                      'The prompt the routing model reads. The placeholders are filled by the gateway: {{candidates}}, {{rankings}}, {{request_profile}}, {{preference}}, {{budget}}, {{request}}.'
+                      'The prompt the routing model reads. The gateway fills the placeholders: {{candidates}}, {{rankings}}, {{request_profile}}, {{preference}}, {{budget}}, {{request}}. It must tell the model to return only one model ID from the candidate list.'
                     )}
                   </SettingsDescription>
                 </div>
@@ -310,6 +235,7 @@ export function AutoModelSettingsSection({
                 </Button>
               </div>
               <Textarea
+                id='auto-model-system-prompt'
                 className='font-mono text-xs'
                 onChange={(event) => {
                   setPrompt(event.target.value)
@@ -319,12 +245,6 @@ export function AutoModelSettingsSection({
                 value={prompt}
               />
             </div>
-
-            <SettingsDescription className='text-sm'>
-              {t(
-                'Clients can tune one call with extra parameters: auto_budget (tokens), auto_price_min and auto_price_max (USD per 1M input tokens), auto_preference (fast, smart, cheap or balanced) and auto_instruction (free text for the router).'
-              )}
-            </SettingsDescription>
           </>
         )}
       </SettingsForm>

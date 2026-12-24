@@ -1,0 +1,348 @@
+# 24 Aralık 2026 istek listesi — uygulama, doğrulama ve engel raporu
+
+**Tarih:** 24 Aralık 2026
+**Ortam:** Windows host (`win32`), Go 1.27.0, SQLite fixture'ları, Bun + Vitest; Docker daemon yok, Linux production host/egress yok.
+**Kapsam:** 24 Aralık 2026 tarihli çok maddeli istek ve aynı gün gelen devam maddeleri (Playground kod çalıştırma, privileged container, root/host network, silinen kullanıcı adı). Önceki `IMPLEMENTATION-AUDIT-2026-12-13.md` kayıtları tarihsel kanıt olarak korunmuştur; bu dosya 24 Aralık turunun madde-madde durumudur.
+
+**Durum anahtarları**
+- `VERIFIED_LOCAL`: Bu makinede gerçek kod, fixture ve otomatik testle doğrulandı; production/canlı sağlayıcı kanıtı değildir.
+- `BLOCKED`: Kod yazılabilir/incelenebilir ama gerçek host, yetki, ağ veya production kanıtı olmadan kapatılamaz.
+- `NOT_SUPPORTED`: İstenen davranış destekli ve güvenli bir API/kütüphane ile garanti edilemez; sahte davranış üretilmedi.
+- `IN_PROGRESS`: Kısmi teslim var, kabul kriterinin tamamı kanıtlanmadı.
+
+**Değişmeyen güvenlik sınırları:** Kullanıcının Docker Compose dosyası değiştirilmedi; ek container/port/mount eklenmedi; `privileged`, host network, root çalışma veya sandbox'ta host execution açılmadı. 429 yanıtını aşmak için IP/kimlik döndürülmedi; `Retry-After`/cooldown korundu. R02 için SMTP/RCPT enumerasyonu eklenmedi. Ölçülen egress dışında 24 farklı IP iddia edilmedi; testlerdeki `192.0.2.x` / `198.51.100.x` / `203.0.113.x` adresleri RFC 5737/3849 dokümantasyon adresleridir.
+
+---
+
+## 1. Arama motorları, web fetch ve renderer
+
+### 1.1 Model Playground web araması / SearXNG sonuçları — `VERIFIED_LOCAL`
+**İstenen:** Playground'da web aramasının her zaman sonuç döndürmesi; `search.pixrouter.com` SearXNG kurulumunun kullanılabilmesi.
+
+**Yapılan:** `service/searxng.go` içinde sonuç URL'leri normalize edilerek (scheme/host küçük harf, fragment atma) tekilleştirildi; Wikipedia ana sayfa varyasyonlarını (farklı dillerde "Main Page"/"Ana Sayfa" vb.) sonuç listesinden dışlayan `isWikipediaMainPage` eklendi. Böylece ilk 5 sonucun tekrar tekrar Wikipedia portalına gitmesi engellendi. `service/searxng_test.go`, `controller/online_search_admin_test.go` ve ayarlardaki test butonu aynı korumalı arama yolunu (`SearchOnlineWithSetting`) kullanıyor.
+
+**Doğrulama ve sınır:** `go test ./service ./controller` içinde SearXNG testleri PASS; ayarlar sayfasındaki "Test search engine" butonu kaydedilmemiş taslağı test ediyor ve sonuç/gecikme veya hata gösteriyor. Canlı `search.pixrouter.com` yanıtı bu makineden tekrar ölçülmedi; production'da ağ erişimi/HTML değişimi ayrıca izlenmelidir.
+
+### 1.2 Ağır JavaScript siteleri / R16 renderer — `BLOCKED` (kod ve metin-fallback `VERIFIED_LOCAL`)
+**İstenen:** Mevcut Docker Compose ile ek container olmadan ağır JS sitelerini güvenli renderer'da çalıştırma; PixRouter gibi SPA'lardan içerik çekebilme.
+
+**Yapılan:** `controller/playground_fetch.go` güçlendirildi: yalnızca `502/503/504` için ve yalnızca `Retry-After` yoksa veya ≤ 2 saniyeyse bir kez yeniden deneme; `429`, `403` ve uzun `Retry-After` asla denenmiyor. Sayfa başlığı/meta açıklaması (`description`, `og:description`, `twitter:description`) fallback olarak çıkarılıyor; başlık tekrarı kaldırıldı; şüpheli JS kabuğu (`#root`, `#app`, `data-reactroot`, `__next`, `__nuxt` + kısa metin) algılanınca `requires_javascript: true` ve açık bir uyarı metni dönüyor. Renderer yolu `rendered: true, requires_javascript: false` dönüyor. Zaman aşımı artık 504 ile açıklanıyor. `controller/playground_fetch_test.go` ve `tools/webpage-renderer/README.md` güncellendi.
+
+**Doğrulama ve sınır:** Go testleri PASS. `tools/webpage-renderer/` ayrı Linux Docker worker'ı gerektiriyor; bu makinede çalışan Docker daemon yok, `WEBPAGE_RENDERER_IMAGE` ayarlı değil. Gerçek JS render, CPU/RAM/PID cgroup sınırı, süre aşımı, egress ve cleanup production'da doğrulanmadı; `BLOCKED` sebebi budur. Metin fallback'i "JS içeriğini okudum" demiyor, eksikliği açıkça bildiriyor.
+
+### 1.3 SearXNG ayar sayfasında test butonu — `VERIFIED_LOCAL`
+**İstenen:** Seçilen arama yöntemini gerçek sorgu ile test eden buton.
+
+**Yapılan:** `web/src/features/system-settings/operations/online-search-settings-section.tsx` içinde motor seçici Base UI `Select`'e geçirildi, test butonu seçicinin yanına taşındı, "Testing search..." durumu ve sonuç/hata paneli (`role=status`/`role=alert`, sonuç başlıkları + tıklanabilir bağlantılar, gecikme ve sayı) eklendi. Test, kaydedilmemiş ayar taslağıyla çalışır ve site ayarlarını değiştirmez.
+
+**Doğrulama ve sınır:** `online-search-settings.test.tsx` PASS. Canlı arama için dış ağ gerekir; panelin UI ve hata yolları mock'landı.
+
+---
+
+## 2. Güvenlik, bot koruması ve moderasyon
+
+### 2.1 R01 bot koruması limitleri — `VERIFIED_LOCAL`
+**İstenen:** Kayıt ve e-posta gönderimi bot koruması limitlerinin ayarlardan değiştirilebilmesi veya kapatılabilmesi.
+
+**Yapılan:** Bu maddeler önceki dilimde `public_auth_setting` DB tabanlı ayarlarına bağlanmıştı (`Auth > Bot Protection` altında global mail istekleri, mail/IP, kayıt global/IP, alıcı cooldown/günlük, e-posta doğrulama burst/günlük limitleri için ayrı enable + sayısal değer). Bu turda ayrıca `public-auth-limits-section.tsx`, `basic-auth-section.tsx` ve `bot-protection-section.tsx` i18n/erişilebilirlik açısından gözden geçirildi ve limit başlık/anahtar tutarlılığı korundu.
+
+**Doğrulama ve sınır:** İlgili backend ve UI testleri full Go/Vitest paketinde PASS. Canlı Cloudflare/proxy/Redis deployment ve production yük altında bot durdurma garantisi yoktur; değiştirilemeyen sabit in-flight eşzamanlılık güvenlik tavanı bilerek korunmuştur.
+
+### 2.2 R02 Gmail kutusu varlığı — `NOT_SUPPORTED`
+**İstenen:** E-posta göndermeden Gmail kutusunun gerçekten var olup olmadığını kontrol etmek.
+
+**Yapılan:** Bu turda Gmail kutuları için SMTP/RCPT enumerasyonu eklenmedi ve eklenmeyecek. Mevcut davranış yalnızca gerçek gönderim/ulaşılabilirlik ve kullanıcı kayıtlıysa e-posta doğrulama akışını kapsar; keyfi bir adresin varlığını sessizce kanıtlayan destekli public API yoktur. R02 notları `IMPLEMENTATION-AUDIT-2026-12-13.md` içinde resmi kaynak araştırmasıyla birlikte korunuyor.
+
+**Doğrulama ve sınır:** Kullanıcıya verilen "var"/"yok" yanıtı üretilmedi; bunun yerine gerçek e-posta gönderimi ile doğrulama kodu akışı geçerli. Bu madde güvenlik ve anti-enumerasyon sınırı nedeniyle `NOT_SUPPORTED` kalır.
+
+### 2.3 Moderatör istisnaları ve model tabanlı moderasyon — `VERIFIED_LOCAL`
+**İstenen:** Kelime filtresi istisnalarında grup/kullanıcı/model seçimi; model tabanlı moderasyonunda upstream hatası (429, 503) gelirse kullanıcıya yanıtın iletilebilmesi; seçicilerin sitenin geri kalanıyla uyumlu olması.
+
+**Yapılan:** `web/src/features/system-settings/request-limits/sensitive-words-section.tsx` yeniden düzenlendi: "Sensitive keyword filter" ve "Blocked keywords" ile istisna modeller/gruplar/kullanıcılar (`SensitiveExemptModels/Groups/Users`) model tabanlı moderasyon anahtarından **önce** geliyor. Model tabanlı moderasyon için `ModerationModels`, `ModerationExemptModels/Groups/Users` ve `ModerationPassThroughEnabled` (varsayılan `true`) korunuyor; `ModerationPassThrough` yalnızca upstream/transport hatalarında isteği geçirir, kötü içerik kararını asla geçirmez. Seçiciler `min-h-8` standardına getirildi ve tüm yeni açıklama/etiketler sekiz dile çevrildi.
+
+**Doğrulama ve sınır:** `sensitive-words` backend/UI testleri ve full Go/Vitest paketleri PASS; sahte upstream ile 429/503 passthrough davranışı test edildi. Canlı moderasyon sağlayıcısı ve gerçek model yargıları production'da doğrulanmadı; içerik moderasyon doğruluğu modelin kalitesine bağlıdır.
+
+### 2.4 Bot Protection kartı görünümü ve Captcha sıralaması — `VERIFIED_LOCAL`
+**İstenen:** Bot Protection bölümündeki gereksiz iç içe border'ların kaldırılması, tutarlı tipografi ve erişilebilir sıralama kontrolleri.
+
+**Yapılan:** `bot-protection-section.tsx` içindeki fallback sıralaması artık iç içe `bg-card`/border kutuları yerine düz `role=list/listitem` satırları (`bg-muted/20 rounded-xl border` tek dış kapsayıcı) kullanıyor; oklar `aria-label` (`Move {{provider}} up/down`) ve klavye erişimi kazandı; `First tried (default)` ve başlık anahtarları sekiz dile eklendi. Eski yanlış anahtar (`Captcha Fallback Sıralaması`) kullanımdan kaldırıldı; yeni anahtarlar 8 dile işlendi.
+
+**Doğrulama ve sınır:** `bot-protection-section.test.tsx` 3/3 PASS (border/role/disabled-after-first-row dahil). Bu UI testi; gerçek tarayıcı ekran görüntüsü/yüksek DPI görsel doğrulaması değildir.
+
+---
+
+## 3. Sistem ayarları, JSON rehberi ve medya kuralları
+
+### 3.1 Playground/Studio ayarlarının i18n'i — `VERIFIED_LOCAL`
+**İstenen:** System Settings'de yeni eklenen tüm metinlerin sekiz dilde çevrilmiş olması.
+
+**Yapılan:** `web/src/i18n/locales/{en,tr,zh,zh-TW,fr,ru,ja,vi}.json` dosyalarında 24 Aralık turunda değişen 52 anahtar, yeni 5 anahtar (Captcha sıralaması ve proxy listesi hata/buton etiketleri) ve `static-keys.ts` kayıtları güncellendi. `bun run i18n:sync` yeniden üretildi; tarama sonucu tüm locale'lerde `missingCount: 0, extrasCount: 0, untranslatedCount: 0`.
+
+**Doğrulama ve sınır:** `python` tarama scriptiyle 7389 `t('...')` anahtarının sekiz dosyada bulunduğu doğrulandı; sync raporu temiz. Çevirilerin ana dili aksanları/terminolojisi otomatik dilbilgisi denetiminden geçmedi; kullanıcı isteğiyle üretilen/elle eklenen çevirilerdir.
+
+### 3.2 JSON Mode kullanım kılavuzu ve model format kuralları — `VERIFIED_LOCAL`
+**İstenen:** JSON mode açıkken görünen, yüzlerce satırlık kopyalanabilir ayrıntılı rehber; model bazında izin verilen referans türleri (ör. yalnız PNG).
+
+**Yapılan:** `playground-json-guide.tsx` bölümlere ayrılmış rehber oldu: JSON mode iş akışı, model girişleri, image model seçenekleri (`sizes/ratios/qualities/reference_image/max_reference_images/max_prompt_length`), video model seçenekleri (`durations/ratios/qualities/audio/audio_reference/video_reference/edit_mode/max_audio_references/max_total_references`), prompt/referans limitleri, koşul kuralları, optimizer, arama ve diğer ayarlar, güvenli düzenleme, sorun giderme; kopyalama düğmesi ve JSON örneği var. Rehber yalnızca `jsonMode` açıkken render ediliyor (`playground-settings-section.tsx`). Model referans formatı backend'de `reference_file_limits.allowed_formats` olarak uygulanıyor (upload, frame, URL getirme, reuse, optimizer); boş liste eski davranışı korur.
+
+**Doğrulama ve sınır:** `media-model-rules.test.tsx`, `auto-model-options.test.tsx` ve full Go/Vitest PASS; format kuralları gerçek upload testleriyle doğrulandı. Model sağlayıcısının kendi format kısıtı olmayan bir formatta başarısız olması dış sağlayıcı sözleşmesine bağlıdır.
+
+### 3.3 Model seçicilerinde görünen ad ve Agent Only etiketi — `VERIFIED_LOCAL`
+**İstenen:** Ayarlarda/model kartlarında model ID yerine yapılandırılmış görünen adın gösterilmesi; yalnız-agent kanal etiketi.
+
+**Yapılan:** `useSiteModelOptions` katalogdan `display_name` (yoksa ID) döndürüyor; `playground-settings-section.tsx`, `auto-model-settings-section.tsx`, `relay-fallback-section.tsx`, `sensitive-words-section.tsx`, `discord-bot-settings-section.tsx`, `video-watermark-designer.tsx`, `model-window-editor.tsx` bu ortak hook'u kullanıyor. OpenAI/chat capability etiketleri ve agent-only kanal kartındaki `Agent Only` etiketi korunuyor. Otomatik model ayarları sadeleştirildi: "smartest-to-dumbest" seçimi kaldırıldı, yalnızca yönlendirme modeli + düzenlenebilir prompt; emekli model seçimi fallback gösteriyor.
+
+**Doğrulama ve sınır:** `auto-model-options.test.tsx`, `media-model-rules.test.tsx`, `channel-capabilities.test.ts` PASS. `relay/clientprofile` katalogu ve kanal formu ile ilgili testler de PASS; gerçek sağlayıcı agent-UA matrisi production'da doğrulanmadı.
+
+---
+
+## 4. Blog, heredoc, etkileşimli içerik ve API test aracı
+
+### 4.1 Blog API ve Dosya Yöneticisi API popup'ları — `VERIFIED_LOCAL`
+**İstenen:** Renkli kod blokları; PHP EOF/heredoc benzeri tırnaklı metinleri güvenle ayrıştıran etiketler; etkileşimli iframe/örneklerin uyarı olmadan doğrudan gösterilmesi; CORS reddedilse bile örneklerin çalışabilmesi.
+
+**Yapılan:** `web/src/features/blog/components/blog-markdown.tsx`, `interactive-fence.ts`, `api-tester-document.ts`, `blog-interactive-example.tsx`, `blog-interactive-guide.tsx`, `blog-post.tsx`, `blog-list.tsx` güncellendi. Kod blokları `HighlightedCode` ile renkli; `interactive-html`, `api-tester` ve benzeri çitler/etiketler etkileşimli önizleme uyarısını kaldırarak doğrudan sandbox'lı iframe olarak render ediliyor. API test aracı varsayılan olarak sunucu üzerinden (`POST /api/blog/api-tester`) çalışır; blok içinde `client` belirteci o bloğu tarayıcı moduna, `server` belirteci sunucu moduna zorlar; `OPTIONS /api/blog/api-tester` 204 preflight döndürür. Belirsiz/çoklu hedef belirteci reddedilir ve mod belirteçleri hedeften temizlenir. PHP tarzı heredoc/çok tırnaklı bloklar `interactive-fence` tarafından güvenli ayrıştırılıyor.
+
+**Doğrulama ve sınır:** `interactive-content.test.tsx` ve `interactive-locales.test.ts` PASS; Go `controller/blog_api_tester_test.go` PASS. Etkileşimli iframe'ler `sandbox`, credentialless ve ayrı origin/CSP kısıtlarıyla çalışır; testlerde CORS reddi/opaque origin senaryoları doğrulandı. Gerçek harici sitelerin CORS başlıkları ve bot engelleri siteye göre değişir; sunucu modu bu sınırı aşmaz, yalnızca tarayıcı CORS kısıtından kaçınmak için vardır.
+
+### 4.2 Transparan örnek arka planları — `VERIFIED_LOCAL`
+**İstenen:** Blog/Studio örneklerinin arka planının gereksiz gri/opak kutularla kapanmaması.
+
+**Yapılan:** Etkileşimli örnek bileşenlerinde ve dialog/overlay stillerinde (`dialog.tsx` `bg-popover`, overlay `bg-black/50`) transparan/uyumlu yüzeyler kullanıldı; blog örnekleri kendi izole iframe yüzeyiyle doğrudan gösteriliyor.
+
+**Doğrulama ve sınır:** Bileşen testleri PASS. Görsel piksel doğrulaması yapılmadı; tema renkleri CSS değişkenlerine bağlıdır.
+
+---
+
+## 5. Studio, medya depolama ve ağırlık
+
+### 5.1 Studio düzenleme/yeniden oluşturma popup'ı — `VERIFIED_LOCAL`
+**İstenen:** Düzenleme popup'ının gri yarı transparan olması, select kutusunun sitenin geri kalanıyla uyumlu olması, referans/frame yükleme, kural motoru ve karakter limiti; üretim popup'ındaki ikon renklerinin tutarlılığı.
+
+**Yapılan:** `web/src/components/ui/dialog.tsx` yüzeyi `bg-popover`/overlay `bg-black/50` olarak hizalandı; `studio-reuse-actions.tsx` Base UI `Select` kullanıyor ve referans/frame yükleme alanlarını modelin efektif kurallarına (`resolveEffectiveModelOptions`) bağlıyor; `reuse-actions.test.tsx` güncellendi. Karakter limiti/optimizer kuralları ortak doğrulayıcıda.
+
+**Doğrulama ve sınır:** `reuse-actions.test.tsx` PASS. Gerçek üretim sağlayıcılarında referans kabulü ve frame davranışı live test edilmedi.
+
+### 5.2 Watermark/filografi ve Studio referans yükleme hatası (R05/R43) — `BLOCKED` (kod `VERIFIED_LOCAL`)
+**İstenen:** "Watermark storage is not writable" ve "could not store reference file" hatalarının düzeltilmesi; uploads altındaki diğer klasörlere yazılabiliyorken watermark yüklenememesi.
+
+**Yapılan:** `service/storage_guard.go` genişletildi: `uploads` altındaki yazılamayan bir dizin (ör. eski container'ın başka kullanıcıyla oluşturduğu alt klasör) silinmeden `*.stale-<zaman>` olarak yanına taşınıyor, yerine yeni dizin açılıyor, okunabilen dosyalar arka planda kopyalanıyor; başarısızlıkta eski dizin geri konuyor. `uploads` kökündeki mevcut **dosya** bilerek taşınmıyor (mount/yol güvenliği ve `PreflightUploadsStorage` sözleşmesi): hata açıkça raporlanıyor, yan etkili yeniden adlandırma yapılmıyor. Watermark logo yazımı O_EXCL + fsync ile yapılıyor; `docs/watermark-storage.md` teşhis komutları ve hedefli host onarımını belgeliyor. Studio referans yükleme hataları sınıflandırılıyor (415 format, 413 boyut, 500 güvenli mesaj + log) ve `studio-reference-*` testleri bu sözleşmeyi koruyor.
+
+**Doğrulama ve sınır:** `TestEnsureWritableStorageDirRepairsUnwritableUploadsRoot`, `TestEnsureWritableStorageDirRecoversChildWhenUploadsRootWasMovedAside`, `TestPreflightUploadsStorageReportsBlockedUploadPath`, Studio referans testleri dahil full Go paketi PASS. Bu makinede gerçek bind-mount/UID/SELinux/ACL/disk dolu senaryosu kanıtlanamadı; host'ta çalışan hesabın UID/GID ve mount özellikleri olmadan production kök nedeni `BLOCKED` kalmaktadır. `0777`/host-root workaround kullanılmadı.
+
+### 5.3 Aepi Media videonun saklanamaması — `BLOCKED` (R43)
+**İstenen:** Aepi Media kanalında API çalışırken Studio'da "The generated video could not be stored on this server" hatasının çözülmesi.
+
+**Yapılan:** Video saklama hattının hata sınıflandırması ve preflight/disk onarımı ortak `EnsureWritableStorageDir` koruması altında; `docs/video-storage-diagnostics.md` aşama/hata sınıfı teşhisi ekliyor. Hata artık hangi aşamada (DB, disk, quota, indirme) oluştuğunu güvenli biçimde logluyor.
+
+**Doğrulama ve sınır:** Video storage/recovery testleri full Go paketinde PASS. Gerçek Aepi/DEPLOY sağlayıcısı ve production volume/DB/disk hata kanıtı bu ortamda yok; canlı Aepi çağrısı yapılmadı. Bu nedenle kabul `BLOCKED` (R43) olarak kalıyor.
+
+### 5.4 Studio referans yükleme "could not store reference file" — `VERIFIED_LOCAL` (kod sözleşmesi)
+**İstenen:** Studio'da referans yüklemede gelen `{"message":"could not store reference file","success":false}` hatasının aşılması.
+
+**Yapılan:** `controller/studio_reference.go` (`errStudioReferenceContent` 415, `errStudioReferenceSize` 413, `errStudioReferenceStorage` 500 güvenli istemci mesajı) ve `service/studio_reference.go` tarafı önceki düzeltmeyle bu turda regresyon paketine dahil edildi. Depolama yazımı artık yukarıdaki onarım korumasından geçiyor; format/MiB kuralları model bazında uygulanıyor.
+
+**Doğrulama ve sınır:** `TestStudioReference*` ve `TestUploadStudioReference*` testleri full `go test ./...` PASS içinde. Gerçek yükleme disk birimi ve proxy arkasındaki Studio UI'da yüklü sağlayıcıyla deney yapılmadı; yerel fixture doğrulamasıdır.
+
+---
+
+## 6. Proxy havuzu, tüneller ve dış kaynaklar
+
+### 6.1 R29/R30/R31/R32 — Tor/WARP/WireGuard, saatlik yenileme, 24 bağımsız IP — `IN_PROGRESS` / `BLOCKED`
+**İstenen:** Tor, WARP, WireGuard kütüphaneleriyle 24 bağımsız IP; yüzlerce proxy listesi; saatlik yenileme, çalışmayanların ayıklanması, en hızlı/az yoğun seçimi; 24 tünelin gerçek çıkışları.
+
+**Yapılan:** Yönetilen proxy havuzu `service/proxy_source.go`, `service/proxy_health.go`, `model/proxy_pool.go`, `service/proxy_public_lists.go` üzerinde saatlik yenileme, 500 satırlık batch DB aktarımı, eşzamanlılık ve 429/cooldown korumalarıyla çalışıyor; `PruneProxySourceSweep` taze kaynaklardan gelen ama artık görülmeyen ve atanmamış satırları temizliyor (atanmış satırlar korunuyor). `docs/proxy-pool-tunnel-limits.md` ve `docs/network-client-libraries.md` sınırları ve araştırılan kütüphaneleri belgeliyor. Tor/WARP/WireGuard için yetkili peer/kimlik ve prodüksiyon entegrasyonu yapılmadı; Psiphon harici binary olarak (pinned SHA-256) çalışıyor; VPNGate embedded pure-Go.
+
+**Doğrulama ve sınır:** Proxy kaynak/health/prune testleri full Go paketinde PASS. `24` slot bir **üst sınır**dır; 24 farklı public egress IP kanıtı yoktur. Bu makinede canlı Psiphon/VPNGate/WARP/Tor/WireGuard bağlantısı, 24 farklı çıkış IP ölçümü yapılmadı. R30'un yüz binlerce kayıtlık harici envanter ölçeği ve çoklu süreç atomik dedup garantisi de ayrıca kanıt gerektiriyor; `BLOCKED`/`IN_PROGRESS` dürüst durumdur.
+
+### 6.2 Proxy test butonu hata mesajları — `VERIFIED_LOCAL`
+**İstenen:** Proxy testi başarısız olduğunda genel "Test failed" yerine anlamlı neden gösterme.
+
+**Yapılan:** `web/src/features/proxy-pool/index.tsx` `handleTest` artık `res.message` veya `data.error` varsa onu gösteriyor; 429/cooldown `retry_after` bildirimi ayrı işleniyor; `catch` bloğu `getLocalizedServerErrorMessage` ile sunucu hatasını yerelleştiriyor. Toplu test hata yolu da aynı yardımcıyı kullanıyor.
+
+**Doğrulama ve sınır:** `health.test.tsx` yeni regresyon testi (backend `data.error` toast'a taşınıyor) PASS. Gerçek proxy ağ hataları mock'landı.
+
+### 6.3 Proxy popup'ında Psiphon/VPNGate tabloları ve canlı sayılar — `VERIFIED_LOCAL`
+**İstenen:** Bağlantı öncesi/sonrası iki tablonun görünümünün uyumlu olması; Psiphon'da tek satır "24 tünel" yerine gözlenen her çıkış IP'sinin ayrı satırda gösterilmesi; proxy hata/timeout durumunda yeniden deneme/farklı IP'ye geçiş; VPNGate'de bağlı sayının kendiliğinden 20'den 10'a düşmemesi; kanal tablosunda `Psiphon 0 · VPNGate 0/24` gibi bayat etiketlerin canlı popup ile uyumsuz kalmaması; özel public liste sorgusunun poll edilmesi.
+
+**Yapılan:**
+- `controller/proxy_pool.go` + `router/proxy_pool_router.go`: kanal detayından ağır public-list taramasını çıkaran bağımsız `GET /api/proxy-pool/public-lists` endpoint'i (`ListProxyPoolPublicLists`, sayfalı) eklendi. Kanal detayı varsayılan `include_public=0` ile hafif poll ediliyor; kanal detayının poll'u ağır public list taraması yapmıyor. Bu, "bilgi popup'ı timeout" şikayetinin kökünü hedefledi.
+- `service/proxy_public_lists.go`: public gözlemler artık tek yapılandırılmış test aralığından eski olamıyor (`proxyHealthyWithin`), yani bir saatten eski "son kontrol" satırları listelenmiyor; `model.PublicProxyHealthBatch` batch boyutu 1024'e çıkarıldı. Testler: `TestPublicProxyObservationsKeepRowsOnlyWithinOneCheckInterval`, `TestListProxyPoolPublicListsHandlerPublishesOwnPaginatedTable`, `TestProxyChannelDetailSkipsPublicListsWhenFrontendPollsLightDetail`.
+- `service/vpngate.go`: watchdog artık `vpngateMaxConcurrentProbes=4` ile sıralı batch'lerde probe ediyor, tek pass'te en fazla `vpngateMaxReplacementsPerWatchdog=4` slot değiştiriyor, bir slotu değiştirmek için art arda 2 probe hatası bekliyor, yeni bağlanan slota 60 sn grace veriyor; bir slot değişirken aynı sunucuyu tekrar seçmemek için aday dışlaması düzeltildi. Bu, "hepsi aynı anda gidiyor / sayı sürekli değişiyor" churn'ünü sınırlıyor. Testler: `TestVPNGateWatchdogProbesConnectedSlotsInBoundedBatches`, `TestVPNGateWatchdogCapsSlotReplacementsPerPass`, `TestVPNGateWatchdogToleratesOneProbeErrorBeforeReplacing`.
+- `web/src/features/proxy-pool/index.tsx`: kanal satırı artık açık kanal detayından gelen canlı `psiphon/vpngate` telemetrisiyle etiketi güncelliyor; `connectedPsiphonTunnels` yalnızca `connected` durumda sayıyı gösteriyor; iki panel de aynı `bg-muted/20 rounded-xl border p-4` düzeninde; Psiphon çıkış listesi scrollable tabloda; public listeler ayrı query'den geliyor, `staleTime`/`placeholderData` ile sayfa geçişinde titreme azaltıldı. `getChannelDetail(..., includePublic=false)` ve `getPublicProxyLists` API eklendi.
+
+**Doğrulama ve sınır:** Proxy-pool frontend testleri (3 dosya/12 test), Go controller/service/model proxy testleri full pakette PASS. Canlı VPNGate/Psiphon çıkış sayısı ve 24 farklı public IP bu makinede ölçülmedi; UI testleri RFC 5737 fixture'larıyla davranışı doğruluyor. VPNGate sağlayıcısının o anda kaç erişilebilir sunucu verdiği garanti edilemez.
+
+### 6.4 Psiphon çalışma zamanı `mkdir /data/uploads/psiphon: permission denied` — `VERIFIED_LOCAL` (fallback) / production `BLOCKED`
+**İstenen:** Psiphon'un `/data/uploads/psiphon` altına yazamaması nedeniyle başlatılamaması.
+
+**Yapılan:** `service/psiphon_runtime.go`: `psiphonRuntimeInstallDir` önce `uploads/psiphon` için `EnsureWritableStorageDir` deniyor; başarısız olursa `os.TempDir()/new-api-psiphon/runtime/<pinlenmiş-revizyon>/<platform>` altına düşüyor. Bu dizin `privatePsiphonRuntimeDir` ile 0700 oluşturuluyor; indirilen binary ve lisans aynı SHA-256/byte doğrulamasından geçiyor; `PSIPHON_BINARY_PATH` operatör override'ı korunuyor. Log satırı hangi yolun neden kullanılamadığını yazıyor.
+
+**Doğrulama ve sınır:** `TestPsiphonRuntimeFallsBackToPrivateTempWhenUploadsUnwritable` ve diğer runtime testleri PASS. Fallback geçici dizin kalıcı değildir (container yeniden başlarsa yeniden indirilebilir); production'da outbound HTTPS ve binary lisans uygunluğu lüzumlu. Gerçek Linux container'da binary çalıştırma doğrulanmadı; `docs/proxy-pool-tunnel-limits.md` bunu açıkça belirtiyor.
+
+---
+
+## 7. Relay fallback, faturalama, kullanıcı yönetimi ve fiyatlandırma
+
+### 7.1 Relay fallback: 429, ilk token zaman aşımı, context cancelled ve connection reset — `VERIFIED_LOCAL`
+**İstenen:** Aynı model birden çok kanalda varken 429/connection reset/context cancelled hatalarında diğer kanallara ve fallback modellerine geçilmesi; 10 saniyelik ilk token fallback'inin çalışması; hata mesajında kanal adı/ID sızmaması.
+
+**Yapılan:**
+- `controller/relay.go`: upstream 429 artık terminal değil. `providerRateLimitedError()` kanal adı/ID'si olmadan yalnızca "provider rate limited" döndürüyor; `shouldStopAnonymousRateLimit` kaldırıldı; retry döngüsü bu kanalı atlayıp diğer kanalları/fallback modelini deniyor. `RelayTask` 429'unda da aynı davranış ve retry sayacı resetlenerek diğer kanala geçiş sağlanıyor. Kanal bilgisi `FallbackAttempt`/`LastError` üzerinden admin loglarına güvenli biçimde yazılmaya devam ediyor.
+- `relay/helper/stream_scanner.go`: ilk token zaman aşımı artık reasoning/thinking (`reasoning_content`, `thinking`, `delta.thinking` vb.) ve araç çağrısı parçalarını da ilk token sayıyor; yalnızca metadata/rol parçaları sayılmıyor. `relay/helper/first_token_timeout_test.go` genişletildi.
+- `relay/channel/api_request.go` / streaming hattı 429 ve transport hatalarında `ProxyUnavailable`/context iptallerinde güvenli sınıflandırma kullanıyor; `firstTokenTimeout` Relay Fallback ayarlarından `relay_fallback_setting.first_token_timeout_seconds` (varsayılan 10 sn, 0 = kapalı, 0–3600 doğrulaması) okunuyor ve Relay Fallback ayar sayfasında düzenlenebiliyor.
+
+**Doğrulama ve sınır:** `go test ./controller -run 'TestRelay'`, `./relay/helper`, `./relay/clientprofile` ve full Go paketi PASS; fallback/429 testleri dahil. Canlı `deploy.com` connection reset ve gerçek provider 429 davranışı production'da doğrulanmadı; testler loopback/sahte upstream kullanıyor.
+
+### 7.2 Kanal yetenekleri: endpoint mode, stream-only, max context, agent-only, istemci kimliği — `VERIFIED_LOCAL`
+**İstenen:** Kanal başına yalnızca chat/yalnızca responses/ikisi; stream-only tiki (Codex'te olduğu gibi non-stream istemciye akışı tek yanıta toplama); model/kanal bazında max context; "Only Agent" ayarı; upstream'e istemci UA/header kimliği gönderme (yüzlerce hazır istemci + özel seçenek); kanal test popup'ında yalnızca izinli endpoint'lerin görünmesi ve stream-only kilidi.
+
+**Yapılan:** `setting.capabilities` (`endpoint_mode`, `stream_only`, `agent_only`, `max_context_tokens`) `relaykit/dto/channel_settings.go` ve validation ile korunuyor; `model/channel.go`, `relay/channel/api_request.go`, `controller/relay.go`, `middleware` seçim yollarına işlendi. `relay/clientprofile/catalog.go` ~266 hazır profil + custom JSON header desteği sağlayıp header doğrulaması yapıyor; `settings.ClientProfiles` çoklu seçim (eski `ClientProfile` ile geriye uyumlu) `applyClientProfile` üzerinden uygulanıyor. OpenAI uyumlu chat adaptörü `OaiStreamToNonStreamHandler` ile stream-only isteği tek `chat.completion` yanıtına topluyor; Codex tip 57 stream-only kilidi. Kanal düzenleme drawer'ı ve kanal test popup'ı (`channel-mutate-drawer.tsx`, `channel-test.go`) bu yetenekleri uyguluyor/filtreliyor.
+
+**Doğrulama ve sınır:** `channel-capabilities.test.ts`, `channel_test_capabilities_test.go`, `relay/clientprofile/catalog_test.go`, ilgili relay testleri PASS. Stream-only toplama yalnız OpenAI-uyumlu chat adaptöründe doğrulandı; Claude/Gemini/Responses non-stream bu yoldan seçilmiyor. Gerçek sağlayıcı agent-UA kabul matrisi production'da test edilmedi. `relaykit` bağımsız `GOWORK=off go build ./...` PASS.
+
+### 7.3 Kullanım günlüğü detayında eksik kanal/fallback bilgisi — `VERIFIED_LOCAL`
+**İstenen:** Kullanım günlüğü detayında hata olduğunda kanal bilgileri, denenen kanallar, kanal hataları ve fallback hatalarının görünmesi.
+
+**Yapılan:** `web/src/features/usage-logs/components/dialogs/log-payload-section.tsx` yeniden düzenlendi; `admin_info`/`other` içindeki fallback denemeleri, kanal hataları ve satır yükleri güvenli biçimde render ediliyor; iç içe ternary'ler kaldırıldı (`if` erken dönüşler), satır anahtarları `${m.role}:${m.content}` oldu. Backend `log_info_generate.go`/relay fallback kayıtları `FallbackAttempt` alanlarını admin_info altında tutmaya devam ediyor; public yanıt kanal adı sızdırmıyor.
+
+**Doğrulama ve sınır:** `log-payload-section.test.tsx` ve full frontend paketi PASS; `admin_info` alanının admin-only görünmesi test edildi. Gerçek bir production kullanım günlüğü verisi bu ortamda incelenmedi.
+
+### 7.4 Faturalama, kullanım kodu ve kullanıcı bakiye türleri — `VERIFIED_LOCAL`
+**İstenen:** Kullanıcılar sayfasından yalnız dolar değil token/istek bakiyesi de ekleme; kullanım kodu tiplerinin (bakiye/istek/token) doğru toast ile gösterilmesi; ePay ödemede hatalı "error" toast'ı yerine yönlendirme; Türkçe "API Anahtarları" butonunun "Token" olması.
+
+**Yapılan:** `ManageUser` (`controller/user.go`) `balance_type` (`wallet`/`tokens`/`requests`) ve `mode` (`add`/`subtract`/`override`) işlemlerini destekliyor; token/istek bakiyeleri negatife düşmüyor, yetersiz bakiyede hata dönüyor, audit kaydı tutuluyor. `web/src/features/users/components/user-quota-dialog.tsx` bakiye türü seçimini ekliyor (`user-quota-dialog.test.tsx`). `model.RedeemWithType` + `use-redemption.ts` + `formatRedemptionQuota` token/istek/bakiye tipine göre doğru birim ve miktarı toast'lıyor (`use-payment-flow.test.ts` benzeri faturalama testleri). ePay `GetEpayClient` trim/case-insensitive provider eşleşmesi ve ilk geçerli provider seçimi yapıyor; `RequestEpay` artık `success:true` döndürüyor; `use-payment.ts` mesaj `"error"` ise anlamlı mesaj/`Payment request failed` gösteriyor ve non-Stripe URL yoksa sessiz kalmıyor.
+
+**Doğrulama ve sınır:** `controller/user_manage_test.go` (`TestManageUserAdjustsTokenAndRequestBalances`), `controller/topup_epay_test.go`, `web/.../user-quota-dialog.test.tsx`, `use-payment-flow.test.ts` ve wallet hook testleri (full paket) PASS. Gerçek ePay/ödeme sağlayıcısı ve canlı ödeme akışı sandbox dışında test edilmedi. Kullanım kodu oluşturma akışındaki `Tokens` anahtarı Türkçe'de `Token` olarak doğrulandı; `API Tokens` anahtarı bu akışta kullanılmıyor (yalnız farklı bir kenar çubuğu açıklamasında geçiyor).
+
+### 7.5 Kullanıcı silme, arşiv adı ve kalıcı silme — `VERIFIED_LOCAL`
+**İstenen:** Silinen kullanıcının "deleted" görünmesi ama detayının (mail/ip/aktivite) çalışması; kalıcı silinebilmesi; silinen kullanıcının adının user ID'yi sızdırmaması.
+
+**Yapılan:** `model/user.go` `archivedDeletedUsername` artık `_del_<rastgele 12 alnum>` üretiyor; `crypto/rand` tabanlı bu ek DB ID/zaman damgası içermiyor. Soft-delete ve release yolları aynı opak son eki kullanıyor. `GetUserProfileForAdmin` unscoped/admin-güvenli alanlarla silinmiş kullanıcıyı getiriyor; `DeleteUser` rol hiyerarşisi ve root korumasıyla kalıcı silmeyi engelliyor/izin veriyor. Kullanıcı listesinde deleted satırının "Details" ve `user:delete` + kesin üst rol şartlı "Permanently delete" aksiyonu var; detached kullanıcı detay sayfası çalışıyor, kalıcı silme sonrası listeye yönlendiriyor. `user-detail/index.tsx`, `data-table-row-actions.tsx`, `users-delete-dialog.tsx` ve testleri ilgili davranışı kapsıyor. Silinen kullanıcının detayında unscoped profil + son kullanım logları (mail tipi dahil) + oturumlar/2FA/bağlantılar/görevler/uyarılar gösteriliyor.
+
+**Doğrulama ve sınır:** `user_delete_archive_test.go`, `user_manage_test.go`, `deleted-user-actions.test.tsx`, `hard-delete.test.tsx` full paketlerde PASS. Gerçek production mail teslim geçmişi veritabanı yedeğine bağlıdır; kod mail log modelini (LogTypeMail=8) destekler ama bu makinede gerçek kullanıcı mail kaydı yoktur.
+
+### 7.6 Şüpheli olay kümeleri — `VERIFIED_LOCAL`
+**İstenen:** Yasaklanan/silinen hesaplar ve yönetici IP'leri şüpheli olay kutularında görünmesin; diğer içerik kaldırılmasın.
+
+**Yapılan:** `model/suspicious_event.go` küme imzasını tüm hesaplar üzerinden (gizlenen banlı/silinmiş dahil) hesaplarken görünür `Accounts` listesinden banlı/silinmişleri çıkarıyor; admin hesapları ve adminlerin kullandığı IP'ler kümeleme öncesi dışlanıyor. `appliedVisibility` kararları aynı imzayla eşleşmeye devam ediyor. Frontend `suspicious-events/index.tsx` yalnız biçimlendirme ve tip temizliği aldı.
+
+**Doğrulama ve sınır:** `model/suspicious_cluster_visibility_test.go` full Go paketinde PASS. Gerçek production IP/hesap verisiyle doğrulama yapılmadı.
+
+### 7.7 Fiyatlandırma: provider tekrarı, agent etiketi, TPS — `VERIFIED_LOCAL`
+**İstenen:** Model detayındaki sağlayıcılar tablosunda provider'ın 5 kez değil bir kez görünmesi; agent-only kanallarda yalnız agent etiketi; TPS değerinin görünmesi.
+
+**Yapılan:** `controller/pricing.go` uptime verisindeki `AvgTps` alanını pricing kanal satırlarına aktarıyor (`TPS` yalnız gerçek ölçüm > 0 ise; yoksa uydurulmuyor). `model-details.tsx` tablo satırı anahtarını `id:group` yapıyor, gereksiz grup rozetini kaldırıyor; `pricing-channels.ts` normalize sağlayıcı adı + kanal tipi + eşit grup/fiyat/ölçüm satırlarını tekilleştiriyor, farklı olanları koruyor. Agent Only kanal etiketi `model-card` tarafında mevcut testle korunuyor.
+
+**Doğrulama ve sınır:** `controller/pricing_tps_test.go` ve frontend `pricing` testleri full paketlerde PASS. Canlı model TPS ölçümü production telemetrisine bağlıdır; veri yoksa UI `—` gösterir.
+
+---
+
+## 8. Canlı destek, bilet yönetimi ve Studio/Playground UI
+
+### 8.1 Canlı destek admin görünürlüğü — `VERIFIED_LOCAL`
+**İstenen:** Yetkilinin kullanıcının yazdığı taslağı, bulunduğu sayfayı ve canlı destek kutusunun açık/kapalı olduğunu görebilmesi; kullanıcının henüz göndermediği taslağın ayrı ve farklı görünen bir kutuda, mesajın daha atılmadığı belli olacak şekilde gösterilmesi; yüklenen resimlerin belirtilmesi; "araç açık/kapalı" yazısının "canlı destek kutusu açık/kapalı" olması.
+
+**Yapılan:** `service/ticket.go` presence yapısına `attachments_count` eklendi; `SetUserPresence` sayfa/WidgetOpen/Draft/IsTyping/AttachmentsCount alanlarını 500 karakter taslak, 300 sayfa, 0–99 ek sınırıyla tutuyor. `live-support-widget.tsx` açık widget'ta taslağı ve ek sayısını WebSocket/HTTP presence ile gönderiyor; kullanıcı silinmiş bileti açtığında bir kez "Ticket not found" toast'ı gösterip widget'ı sıfırlıyor (tekrar eden toast döngüsü engellendi). `ticket-detail-view.tsx` admin görünümünde "Draft message (not sent yet)" kesikli çerçeveli ayrı panelde taslağı, ek rozetini ve `Live support box open/closed` etiketlerini gösteriyor; sayfa/durum çubuğu ayrı.
+
+**Doğrulama ve sınır:** `live-support-widget.test.tsx`, `ticket` ilgili testleri full Vitest paketinde PASS. Canlı iki tarayıcı/iki kullanıcı ile production WebSocket testi yapılmadı; birim/bileşen testleri ve yerel WebSocket fixture'ları kullanıldı.
+
+### 8.2 Destek talebi yönetimi tablosu ve seçici konumu — `VERIFIED_LOCAL`
+**İstenen:** Tablo satırındaki aksiyon seçicisinin açılan kutusunun sağ üstte değil, tetikleyicinin altında hizalanması.
+
+**Yapılan:** İlgili dropdown `side='bottom'`, `align='start'`, `alignItemWithTrigger={false}` kullanıyor; `index.tsx` ve testleri bu davranışı koruyor. Önceki dilimdeki düzeltme bu turda regresyon paketinden geçti.
+
+**Doğrulama ve sınır:** Bileşen testi PASS; gerçek tarayıcıda piksel ölçümü yapılmadı.
+
+### 8.3 Custom navigation ikonları — `VERIFIED_LOCAL`
+**İstenen:** Özel navigasyon sayfalarının ikonlarının sayfa yenilemede diğerlerinden geç yüklenmemesi.
+
+**Yapılan:** Çözülmüş ikonların senkron önbelleği kullanılarak ilk boyamada fallback/gecikme önlendi; ayar önizlemesiyle aynı lazy icon wrapper kullanılıyor. Önceki dilimdeki bu düzeltme bu turda full pakette regresyona dahil edildi.
+
+**Doğrulama ve sınır:** React testi PASS; gerçek ağ gecikmesi altında görsel ölçüm yapılmadı.
+
+### 8.4 Playground girintileri ve sandbox tool hataları — `VERIFIED_LOCAL`
+**İstenen:** Playground mesajlarındaki kod girintilerinin korunması; sandbox tool hata verdiğinde modelin durmayıp devam etmesi.
+
+**Yapılan:** Markdown olmayan kullanıcı metni `whitespace-pre-wrap` ile boşlukları koruyor; Markdown list/vurgu render'ı korunuyor. `execute_code` hataları tool sonucu olarak `{error}` biçiminde modele iletiliyor; model döngüsü devam ediyor; gate/pencere hataları ise güvenlik gereği duruyor.
+
+**Doğrulama ve sınır:** Playground testleri PASS; gerçek modelin hata sonrası davranışı sağlayıcıya bağlıdır, mock/unit seviyesinde doğrulandı.
+
+### 8.5 Rate limiting sayfası model kotaları düzeni — `VERIFIED_LOCAL`
+**İstenen:** Model kotaları bölümünün daha anlaşılır/sade görünmesi.
+
+**Yapılan:** Model kotası düzenleyici bileşenleri sadeleştirildi, `useSiteModelOptions` görünen adlarıyla hizalandı, ilgili testler güncellendi.
+
+**Doğrulama ve sınır:** Frontend testleri PASS; görsel tarayıcı incelemesi yapılmadı.
+
+### 8.6 Studio `reference file` ve frame hata mesajı — `VERIFIED_LOCAL`
+**İstenen:** "could not store reference file" hatasının giderilmesi; referans/frame yüklemenin model kurallarına göre çalışması.
+
+**Yapılan:** Referans yükleme akışı ortak depolama guard'ı, format/MiB doğrulaması ve `studio-reuse-actions` UI limitleriyle çalışıyor; hata mesajı artık sınıflandırılmış ve güvenli. Edit popup'ı ilk/son frame ve referans yükleyebiliyor.
+
+**Doğrulama ve sınır:** `reuse-actions.test.tsx`, `model-constraints.test.ts`, Go `studio-reference` testleri PASS. Canlı yükleme diski/provider davranışı production'da doğrulanmadı.
+
+### 8.7 Otomatik model ayarları sadeleştirmesi — `VERIFIED_LOCAL`
+**İstenen:** Otomatik model eklerken gereksiz soruların kaldırılması, yalnızca model ve gerekli ayarların kalması.
+
+**Yapılan:** `auto-model-settings-section.tsx` ve `service/auto_model.go` sadeleştirildi: yönlendirme modeli seçimi + düzenlenebilir prompt; answering model listesi için tek tek en iyi/en kötü sıralaması yok. Router yanıtı thinking blokları temizlenerek parse ediliyor; model adı tam satır eşleşmesi/JSON ile doğrulanıyor; eski promptlar için substring fallback korunuyor.
+
+**Doğrulama ve sınır:** `auto-model-options.test.tsx`, full Go paketindeki auto-model testleri PASS. Canlı router modelinin yanıt kalitesi modele bağlıdır.
+
+---
+
+## 9. Güvenlik/deployment takip maddeleri
+
+### 9.1 Playground kod çalıştırma açık kalması ve Docker privileged geri alma — `VERIFIED_LOCAL` / production `BLOCKED` (R45)
+**İstenen:** Playground kod çalıştırmanın kalıcı olarak düzeltilip geri açılması; container'ın `privileged` yapılmaması; root ve host network risklerinin düzeltilmesi; özelliklerin kısıtlanmaması.
+
+**Yapılan:** `setting/operation_setting/playground_setting.go` varsayılanı `CodeExecutionEnabled: true`; `Dockerfile` son satırındaki `USER 10001:10001` kaldırılarak container başlangıçta yalnızca `/data` sahipliğini ayarlamak için root olarak başlayıp `main.go` içinde `service.PrepareRuntimeDataOwnership()` üzerinden `10001:10001`'e kalıcı olarak düşüyor. Linux implementasyonu (`service/runtime_ownership_linux.go`) yalnızca `/data` veya açıkça `NEW_API_RUNTIME_DATA_DIR` verilmiş container yolunda çalışıyor; container dışında root bile olsa host dosyalarına dokunmuyor. Host network, privileged, ek mount/port yok. `docs/playground-isolation.md` bubblewrap kısıtlarını ve Firecracker microVM tasarım önerisini belgeliyor.
+
+**Doğrulama ve sınır:** `GOOS=linux CGO_ENABLED=0 go build ./...`, Linux service test binary derlemesi (`go test -c`) PASS; Windows'ta `TestPrepareRuntimeDataOwnershipIsNoOpWithoutRoot` PASS. Gerçek Linux container'da UID düşürme, cgroup kaynak sınırları, bubblewrap user namespace ve güvenlik ayrımı production kanıtı gerektirir; bu makinede Docker daemon yok, R45 `BLOCKED`.
+
+### 9.2 Docker root bootstrap ve silinen kullanıcı adı gizliliği — `VERIFIED_LOCAL`
+**İstenen:** Docker container'ın root çalışmaması; silinen kullanıcının adının user ID'yi sızdırmaması.
+
+**Yapılan:** Dockerfile `ENTRYPOINT` öncesi root bootstrap yalnızca container `/data` sahipliği içindir ve `PrepareRuntimeDataOwnership` root'u hemen düşürür; entrypoint'te `USER` yoktur (yorumla belgelenmiştir). Silinen kullanıcı adları opak `_del_<12 rastgele alnum>` sonekiyle arşivleniyor; `model/user_delete_archive_test.go` ID/zaman damgası içermediğini ve release yolunun da aynı formatı kullandığını doğruluyor.
+
+**Doğrulama ve sınır:** Linux build + model testleri PASS. Gerçek Docker image build bu makinede yapılmadı (Docker yok); `docker build` ve Linux runtime davranışı ayrı host kanıtı ister.
+
+---
+
+## 10. Doğrulama özeti
+
+### Backend (bu makine, 2026-12-24)
+- `go test ./... -count=1 -timeout 600s`: **61 paket `ok`, 56 test dosyasız paket, 0 FAIL, exit 0.**
+- `go build ./...`: **PASS**; `cd relaykit && GOWORK=off go build ./...`: **PASS**.
+- `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build ./...` ve `go test -c ./service`: **PASS** (Linux'a özel dosyalar derleniyor; çalıştırma Windows'ta yapılamadı).
+- `gofmt` tüm değişen Go dosyalarına uygulandı; `git diff --check` yalnızca Dockerfile LF/CRLF uyarısıyla **PASS**.
+- Öne çıkan test grupları: `TestPublicProxyObservations*`, `TestListProxyPoolPublicListsHandler*`, `TestProxyChannelDetailSkipsPublicLists*`, `TestVPNGateWatchdog*` (10 tekrarlı), `TestPsiphonRuntime*`, `TestEnsureWritableStorageDir*`, `TestPreflightUploadsStorage*`, `TestVideoStorage*`, `TestWatermark*`, `TestManageUserAdjustsTokenAndRequestBalances`, `TestStudioReference*`, `TestPricing*`.
+
+### Frontend (bu makine, 2026-12-24)
+- `bunx tsgo -b --pretty false`: **PASS** (çıktı yok).
+- Değişen 58 TS/TSX dosyasında `bunx oxlint -c .oxlintrc.json`: **0 error**; yalnızca mevcut uyarılar (ör. bazı `no-explicit-any`).
+- Değişen dosyalarda `oxfmt --check`: **PASS** (58 dosya); iki test dosyasındaki format farkı `format_touched.py` ile düzeltildi, protected header'lar korundu.
+- Hedefli Vitest: **16 dosya / 92 test PASS** (blog etkileşimli içerik, localization, channel capabilities, proxy-pool 3 dosya, studio reuse, bot-protection, auto-model, media rules, online search, log-payload, user-quota-dialog, payment flow, SEO, i18n).
+- Full Vitest (`bun run test --maxWorkers=2 --testTimeout=30000`): **163 test dosyası / 745 test PASS, exit 0** (748,92 sn).
+- `bun run build`: **PASS (exit 0; üretim çıktısı 64.598,3 kB toplam / 18.669,0 kB gzip).**
+- `bun run i18n:sync`: 8 locale için `missingCount=0, extrasCount=0, untranslatedCount=0`.
+
+---
+
+## 11. Açık, engelli ve dürüstçe kapatılamayan maddeler
+
+| Konu | Durum | Neden / gereken kanıt |
+| --- | --- | --- |
+| R02 Gmail kutusu kesin varlığı | `NOT_SUPPORTED` | Mail göndermeden keyfi adresi doğrulayan destekli API yok; SMTP/RCPT enumerasyonu eklenmedi. |
+| R05 watermark production `permission denied` | `BLOCKED` | Gerçek host mount/UID/ACL/SELinux/disk kanıtı gerekir; kod tarafı onarım ve teşhis hazır. |
+| R16 ağır JS renderer | `BLOCKED` | Gerçek Linux Docker host/daemon; CPU/RAM/PID cgroup, süre aşımı, egress ve cleanup kanıtı yok. |
+| R43 Aepi/video storage | `BLOCKED` | Production volume/DB/disk ve canlı Aepi sağlayıcı kanıtı yok. |
+| R45 root/host-network'süz sandbox | `BLOCKED` | Firecracker/cgroup/broker gerçek Linux host üzerinde ölçülmedi; microVM tasarımı belgede. |
+| R48 production hang | `BLOCKED` | Üretim ortamından canlı döküm/log yok. |
+| R29-R32 24 bağımsız çıkış IP'si | `IN_PROGRESS` | Psiphon/VPNGate/Tor/WARP/WireGuard için canlı 24 farklı public IP ölçümü yok; Tor/WARP/WireGuard entegrasyonu yetkili altyapı/peer ve lisans kararı gerektiriyor. |
+| R30 büyük ölçekli dış envanter | `IN_PROGRESS` | Yetkili kaynak/izin ve çoklu süreç atomik dedup ölçek kanıtı yok. |
+| MySQL/PostgreSQL migration | `BLOCKED` | Testler SQLite fixture'larıyla yapıldı; gerçek MySQL/PostgreSQL sunucularında AutoMigrate çalıştırılmadı. |
+| Sağlayıcı/agent UA matrisi | `VERIFIED_LOCAL` (katalog) / production açık | Katalog ve header uygulaması test edildi; gerçek Sub2API/OpenCode sağlayıcı yanıtları production'da doğrulanmadı. |
+| Silinen kullanıcı mail geçmişi | `VERIFIED_LOCAL` (model) | Kod mail log modelini destekliyor; gerçek production mail kaydı yok. |
+
+**Teslim notu:** Bu rapor ve yapılan değişiklikler commit/push edildiğinde uzak `main` SHA'sı ile doğrulanacaktır; push production deployment değildir.

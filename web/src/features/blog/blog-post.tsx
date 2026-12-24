@@ -20,12 +20,12 @@ import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import dayjs from 'dayjs'
 import { ArrowLeft } from 'lucide-react'
-import { useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { PublicLayout } from '@/components/layout'
 import { Badge } from '@/components/ui/badge'
 import { Skeleton } from '@/components/ui/skeleton'
+import { useSeoMeta } from '@/hooks/use-seo-meta'
 import { useStatus } from '@/hooks/use-status'
 
 import { fetchBlogPost } from './api'
@@ -33,7 +33,6 @@ import { BlogAds } from './components/blog-ads-block'
 import { BlogMarkdown } from './components/blog-markdown'
 import { BlogComments } from './components/comments'
 import { ReactionButtons } from './components/reaction-buttons'
-import { useSeoMeta } from '@/hooks/use-seo-meta'
 
 type BlogPostPageProps = {
   postId: string
@@ -53,17 +52,9 @@ export function BlogPostPage(props: BlogPostPageProps) {
   const post = data?.success ? data.data.post : null
   const reactions = data?.success ? data.data.reactions : {}
 
-  useEffect(() => {
-    if (!post?.title) return
-    const previousTitle = document.title
-    document.title = post.title
-    return () => {
-      document.title = previousTitle
-    }
-  }, [post?.title])
-
-  // Language-aware SEO： Google indexes this page in the language of the
-  // requesting user (the backend already localizes the content by header）。
+  // Language-aware SEO: the API resolves localized fields for the active UI
+  // language, and useSeoMeta keeps title, html lang, canonical and hreflang
+  // alternates in sync with the current language.
   useSeoMeta({
     title: post?.title ?? '',
     description: post?.seo_description,

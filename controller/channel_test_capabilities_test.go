@@ -44,6 +44,15 @@ func TestChannelTestCapabilitiesRejectIncompatibleEndpoints(t *testing.T) {
 	})
 }
 
+func TestNormalizeChannelTestEndpointUsesResponsesEndpointForResponsesOnlyChannel(t *testing.T) {
+	channel := &model.Channel{Type: constant.ChannelTypeOpenAI}
+	channel.SetSetting(dto.ChannelSettings{
+		Capabilities: &dto.ChannelCapabilities{EndpointMode: dto.ChannelEndpointModeResponsesOnly},
+	})
+	assert.Equal(t, string(constant.EndpointTypeOpenAIResponse), normalizeChannelTestEndpoint(channel, ""))
+	assert.Equal(t, string(constant.EndpointTypeAnthropic), normalizeChannelTestEndpoint(channel, string(constant.EndpointTypeAnthropic)))
+}
+
 func TestChannelRequiredContextTokensSaturates(t *testing.T) {
 	assert.Equal(t, 120, channelRequiredContextTokens(100, &types.TokenCountMeta{MaxTokens: 20}))
 	assert.Equal(t, dto.MaxChannelContextTokens, channelRequiredContextTokens(dto.MaxChannelContextTokens, &types.TokenCountMeta{MaxTokens: 1}))

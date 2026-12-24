@@ -75,6 +75,28 @@ it('stops the batch on a cooldown, explains the wait and preserves the selected 
   expect(screen.getByRole('checkbox', { name: 'Select all' })).toBeChecked()
 })
 
+it('surfaces the backend failure reason instead of a generic test failure', async () => {
+  const user = renderPool()
+  vi.mocked(api.post).mockResolvedValue({
+    data: {
+      success: true,
+      data: {
+        id: 1,
+        ok: false,
+        error: 'dial tcp 203.0.113.9:443: i/o timeout',
+      },
+    },
+  })
+  await user.click(
+    (await screen.findAllByRole('button', { name: 'Test proxy' }))[0]
+  )
+  await waitFor(() =>
+    expect(toast.error).toHaveBeenCalledWith(
+      'dial tcp 203.0.113.9:443: i/o timeout'
+    )
+  )
+})
+
 it('reports the retry delay instead of marking an individual proxy unreachable', async () => {
   const user = renderPool()
   await user.click(

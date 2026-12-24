@@ -1,5 +1,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, render, screen, within } from '@testing-library/react'
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -56,6 +62,20 @@ function renderPool(
               vpngate_target_slots: target ?? undefined,
             },
           ],
+        },
+      }
+    }
+    if (String(url).startsWith('/api/proxy-pool/public-lists?')) {
+      return {
+        data: {
+          success: true,
+          data: {
+            items: [],
+            total: 0,
+            page: 1,
+            page_size: 20,
+            check_scope: 'egress_only',
+          },
         },
       }
     }
@@ -198,6 +218,101 @@ describe('Observed tunnel counts', () => {
     })
     expect(within(row).getByText(/Psiphon 0 · VPNGate 2\/4/)).toBeVisible()
     expect(row).not.toHaveTextContent('Psiphon 24')
+  })
+
+  it('updates the channel row tag from live detail telemetry instead of a stale 0/24', async () => {
+    vi.mocked(api.get).mockImplementation(async (url) => {
+      if (url === '/api/proxy-pool/channels') {
+        return {
+          data: {
+            success: true,
+            data: [
+              {
+                id: 1,
+                name: 'Live telemetry channel',
+                type: 65,
+                status: 1,
+                group: 'default',
+                multi_key_size: 1,
+                assigned_keys: 0,
+                psiphon_enabled: true,
+                psiphon_status: 'vpngate_only',
+                vpngate_active_slots: 0,
+                vpngate_target_slots: 24,
+              },
+            ],
+          },
+        }
+      }
+      if (String(url).startsWith('/api/proxy-pool/public-lists?')) {
+        return {
+          data: {
+            success: true,
+            data: {
+              items: [],
+              total: 0,
+              page: 1,
+              page_size: 20,
+              check_scope: 'egress_only',
+            },
+          },
+        }
+      }
+      return {
+        data: {
+          success: true,
+          data: {
+            channel: {
+              id: 1,
+              name: 'Live telemetry channel',
+              type: 65,
+              status: 1,
+              group: 'default',
+              multi_key_size: 1,
+            },
+            assignments: [],
+            assignments_total: 0,
+            assignments_page: 1,
+            assignments_page_size: 20,
+            cooldowns: {},
+            events: [],
+            global_events: [],
+            psiphon: {
+              enabled: true,
+              status: 'vpngate_only',
+              tunnel_count: 0,
+              target_tunnels: 24,
+              exits: [],
+            },
+            vpngate: {
+              active_slots: 24,
+              target_slots: 24,
+              warming_slots: 0,
+              slots: [],
+            },
+          },
+        },
+      }
+    })
+    const localClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    clients.push(localClient)
+    render(
+      <QueryClientProvider client={localClient}>
+        <ProxyPool />
+      </QueryClientProvider>
+    )
+    const row = await screen.findByRole('row', {
+      name: /Live telemetry channel/,
+    })
+    expect(row).toHaveTextContent('VPNGate 0/24')
+    await userEvent
+      .setup()
+      .click(within(row).getByRole('button', { name: 'Channel detail' }))
+    await waitFor(() =>
+      expect(row).toHaveTextContent('Psiphon 0 · VPNGate 24/24')
+    )
   })
 
   it('marks a disabled channel and hides tunnel actions without inventing live exits', async () => {

@@ -97,6 +97,7 @@ import {
 } from '@/components/ui/tooltip'
 import { api } from '@/lib/api'
 import { formatTimestampRelative } from '@/lib/format'
+import { getLocalizedServerErrorMessage } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 
 import {
@@ -108,8 +109,10 @@ import {
   createProxy,
   deleteAllProxies,
   deleteProxy,
+  batchDeleteProxies,
   getChannelDetail,
   getProxyDetail,
+  getPublicProxyLists,
   listChannels,
   listProxies,
   rebalanceAllChannels,
@@ -146,6 +149,14 @@ type ProxyFormState = {
 }
 
 const EMPTY_FORM: ProxyFormState = { name: '', url: '', enabled: true }
+
+function connectedPsiphonTunnels(
+  status: string | undefined,
+  count: number | undefined
+): number {
+  if (status !== 'connected') return 0
+  return count ?? 0
+}
 
 export function ProxyPool() {
   const { t } = useTranslation()
@@ -221,8 +232,11 @@ export function ProxyPool() {
           fail: failCount,
         })
       )
-    } catch {
-      toast.error(t('Proxy could not be tested'))
+    } catch (error) {
+      toast.error(
+        getLocalizedServerErrorMessage(error, t) ||
+          t('Proxy could not be tested')
+      )
     } finally {
       invalidateAll()
       setIsBatchTesting(false)
@@ -257,11 +271,17 @@ export function ProxyPool() {
   }
 
   const handleBatchDelete = async () => {
+    if (selectedProxyIds.length === 0) return
     setIsBatchDeleting(true)
     try {
-      await Promise.all(selectedProxyIds.map((id) => deleteProxy(id)))
+      const res = await batchDeleteProxies(selectedProxyIds)
+      if (!res.success) {
+        throw new Error(res.message || 'delete failed')
+      }
       toast.success(
-        t('Deleted {{count}} proxies', { count: selectedProxyIds.length })
+        t('Deleted {{count}} proxies', {
+          count: res.data?.deleted ?? selectedProxyIds.length,
+        })
       )
       setSelectedProxyIds([])
       setBatchDeleteDialogOpen(false)
@@ -456,22 +476,36 @@ export function ProxyPool() {
       }
       return Array.isArray(res.data) ? res.data : []
     },
+    refetchInterval: (query) => {
+      const channels = query.state.data ?? []
+      const enabledTunnelChannels = channels.filter(
+        (channel) => channel.psiphon_enabled && channel.status === 1
+      )
+      if (enabledTunnelChannels.length === 0) return false
+      const needsAttention = enabledTunnelChannels.some((channel) => {
+        const target = channel.vpngate_target_slots ?? 24
+        const active = channel.vpngate_active_slots ?? 0
+        const psiphonConnected =
+          connectedPsiphonTunnels(
+            channel.psiphon_status,
+            channel.psiphon_tunnel_count
+          ) > 0
+        return !psiphonConnected && active < target
+      })
+      return needsAttention ? 5_000 : 15_000
+    },
   })
 
   const channelDetailQuery = useQuery({
-    queryKey: [
-      'proxy-pool-channel-detail',
-      detailChannelId,
-      assignmentsPage,
-      publicPage,
-    ],
+    queryKey: ['proxy-pool-channel-detail', detailChannelId, assignmentsPage],
     queryFn: async () => {
       if (detailChannelId === null) return null
       const res = await getChannelDetail(
         detailChannelId,
         assignmentsPage,
         20,
-        publicPage
+        1,
+        false
       )
       if (!res.success) {
         throw new Error(res.message || 'failed to load channel detail')
@@ -485,11 +519,38 @@ export function ProxyPool() {
       if (!data?.psiphon?.enabled) return false
       if (data.psiphon.status === 'channel_disabled') return false
       const activeSlots = data.vpngate?.active_slots ?? 0
+      const targetSlots = data.vpngate?.target_slots ?? 0
       const warmingSlots = data.vpngate?.warming_slots ?? 0
-      return activeSlots === 0 || warmingSlots > 0 ? 5_000 : false
+      const brokenSlot = (data.vpngate?.slots ?? []).some(
+        (slot) => slot.status === 'error' || slot.status === 'degraded'
+      )
+      if (
+        activeSlots === 0 ||
+        warmingSlots > 0 ||
+        brokenSlot ||
+        (targetSlots > 0 && activeSlots < targetSlots)
+      ) {
+        return 5_000
+      }
+      return data.psiphon.status === 'connected' ? 15_000 : 8_000
     },
     placeholderData: (previous) =>
       previous?.channel.id === detailChannelId ? previous : undefined,
+  })
+
+  const publicListsQuery = useQuery({
+    queryKey: ['proxy-pool-public-lists', publicPage],
+    queryFn: async () => {
+      const res = await getPublicProxyLists(publicPage, 20)
+      if (!res.success) {
+        throw new Error(res.message || 'failed to load public proxy lists')
+      }
+      return res.data
+    },
+    enabled: detailChannelId !== null,
+    staleTime: 30_000,
+    refetchInterval: detailChannelId !== null ? 30_000 : false,
+    placeholderData: (previous) => previous,
   })
   const channelDetailData = channelDetailQuery.data
   const assignmentsPageCount = channelDetailData
@@ -503,10 +564,10 @@ export function ProxyPool() {
     : 1
   let psiphonBadgeClass = 'text-amber-600'
   let psiphonStatusLabel = t('Connecting...')
-  const psiphonCount =
-    channelDetailData?.psiphon?.status === 'connected'
-      ? (channelDetailData.psiphon.tunnel_count ?? 0)
-      : 0
+  const psiphonCount = connectedPsiphonTunnels(
+    channelDetailData?.psiphon?.status,
+    channelDetailData?.psiphon?.tunnel_count
+  )
   if (psiphonCount > 0) {
     psiphonBadgeClass = 'border-emerald-500/40 text-emerald-600'
     psiphonStatusLabel = t('Connected')
@@ -529,6 +590,7 @@ export function ProxyPool() {
   const invalidateAll = () => {
     queryClient.invalidateQueries({ queryKey: ['proxy-pool-proxies'] })
     queryClient.invalidateQueries({ queryKey: ['proxy-pool-channels'] })
+    queryClient.invalidateQueries({ queryKey: ['proxy-pool-public-lists'] })
   }
 
   const saveMutation = useMutation({
@@ -765,8 +827,16 @@ export function ProxyPool() {
     try {
       const res = await testProxy(id)
       const data = res.data
-      if (!res.success || !data || data.skipped) {
-        showSkippedCheck(data?.retry_after)
+      if (!res.success) {
+        toast.error(res.message || t('Proxy could not be tested'))
+        return
+      }
+      if (!data) {
+        toast.error(t('Proxy could not be tested'))
+        return
+      }
+      if (data.skipped) {
+        showSkippedCheck(data.retry_after)
         return
       }
       if (data.ok) {
@@ -777,11 +847,14 @@ export function ProxyPool() {
           })
         )
       } else {
-        toast.error(t('Test failed'))
+        toast.error(data.error?.trim() || t('Test failed'))
       }
       invalidateAll()
-    } catch {
-      toast.error(t('Proxy could not be tested'))
+    } catch (error) {
+      toast.error(
+        getLocalizedServerErrorMessage(error, t) ||
+          t('Proxy could not be tested')
+      )
     } finally {
       setTestingId(null)
     }
@@ -1338,14 +1411,46 @@ export function ProxyPool() {
                             isAnon && Boolean(channel.psiphon_enabled)
                           const channelDisabled = channel.status !== 1
                           const hasProxies = channel.assigned_keys > 0
+                          const liveDetail =
+                            channelDetailData?.channel.id === channel.id
+                              ? channelDetailData
+                              : null
+                          const vgActive =
+                            liveDetail?.vpngate?.active_slots ??
+                            channel.vpngate_active_slots ??
+                            0
+                          const vgTarget =
+                            liveDetail?.vpngate?.target_slots ??
+                            channel.vpngate_target_slots ??
+                            '—'
+                          const psiphonStatus =
+                            liveDetail?.psiphon?.status ??
+                            channel.psiphon_status
+                          const psiphonError =
+                            liveDetail?.psiphon?.last_error ||
+                            channel.psiphon_error ||
+                            ''
+                          const psiphonEgressIP =
+                            liveDetail?.psiphon?.egress_ip ||
+                            channel.psiphon_egress_ip ||
+                            ''
+                          let psCount = connectedPsiphonTunnels(
+                            channel.psiphon_status,
+                            channel.psiphon_tunnel_count
+                          )
+                          if (liveDetail) {
+                            psCount = connectedPsiphonTunnels(
+                              liveDetail.psiphon?.status,
+                              liveDetail.psiphon?.tunnel_count
+                            )
+                          }
                           let isComplete =
                             channel.assigned_keys === channel.multi_key_size
                           if (channelDisabled) {
                             isComplete = false
                           } else if (isPsiphon) {
                             isComplete =
-                              channel.psiphon_status === 'connected' ||
-                              (channel.vpngate_active_slots ?? 0) > 0
+                              psiphonStatus === 'connected' || vgActive > 0
                           } else if (isAnon) {
                             isComplete = hasProxies
                           }
@@ -1358,27 +1463,17 @@ export function ProxyPool() {
                               </Badge>
                             )
                           } else if (isPsiphon) {
-                            const vgActive = channel.vpngate_active_slots ?? 0
-                            const vgTarget = channel.vpngate_target_slots ?? '—'
-                            const psCount =
-                              channel.psiphon_status === 'connected'
-                                ? (channel.psiphon_tunnel_count ?? 0)
-                                : 0
                             const psConnected = psCount > 0
-                            const psError = channel.psiphon_status === 'error'
+                            const psError = psiphonStatus === 'error'
                             const hasAnyHealthy = vgActive > 0 || psConnected
                             let psShortLabel = t('Connecting...')
-                            if (psConnected && channel.psiphon_egress_ip) {
-                              psShortLabel = channel.psiphon_egress_ip
+                            if (psConnected && psiphonEgressIP) {
+                              psShortLabel = psiphonEgressIP
                             } else if (psConnected) {
                               psShortLabel = t('Connected')
-                            } else if (
-                              channel.psiphon_status === 'vpngate_only'
-                            ) {
+                            } else if (psiphonStatus === 'vpngate_only') {
                               psShortLabel = t('Standby')
-                            } else if (
-                              channel.psiphon_status === 'reconnecting'
-                            ) {
+                            } else if (psiphonStatus === 'reconnecting') {
                               psShortLabel = t('Reconnecting...')
                             } else if (psError) {
                               psShortLabel = t('Unavailable')
@@ -1397,7 +1492,7 @@ export function ProxyPool() {
                                 variant='outline'
                                 className={cn(psBadgeClass)}
                                 title={
-                                  channel.psiphon_error ||
+                                  psiphonError ||
                                   `Psiphon ${psCount} · VPNGate ${vgActive}/${vgTarget} · ${psShortLabel}`
                                 }
                               >
@@ -2548,10 +2643,15 @@ export function ProxyPool() {
             )}
             {channelDetailData && (
               <>
-                {channelDetailData.public_lists && (
+                {publicListsQuery.isError && (
+                  <p className='text-muted-foreground rounded-lg border border-dashed p-3 text-xs'>
+                    {t('Proxy lists could not be loaded')}
+                  </p>
+                )}
+                {publicListsQuery.data && (
                   <PublicProxyLists
-                    data={channelDetailData.public_lists}
-                    busy={channelDetailQuery.isFetching}
+                    data={publicListsQuery.data}
+                    busy={publicListsQuery.isFetching}
                     onPageChange={setPublicPage}
                   />
                 )}
@@ -2562,7 +2662,7 @@ export function ProxyPool() {
                   {channelDetailData.psiphon?.enabled && (
                     <div className='space-y-3'>
                       {/* Embedded Pure-Go VPNGate Multi-Tunnel Pool (Zero External Binaries, Zero Extra Ports) */}
-                      <div className='border-border/60 bg-muted/20 flex flex-col gap-3 rounded-lg border p-4'>
+                      <div className='border-border/60 bg-muted/20 flex flex-col gap-3 rounded-xl border p-4'>
                         <div className='flex flex-wrap items-center justify-between gap-2'>
                           <div className='flex flex-wrap items-center gap-2'>
                             <Waypoints className='size-4 text-emerald-600' />
@@ -2759,9 +2859,9 @@ export function ProxyPool() {
                       </div>
 
                       {/* Psiphon Standby / Fallback Tunnel (kept strictly separate from VPNGate) */}
-                      <div className='border-border/60 bg-muted/15 flex flex-col gap-2 rounded-lg border p-4'>
+                      <div className='border-border/60 bg-muted/20 flex flex-col gap-3 rounded-xl border p-4'>
                         <div className='flex flex-wrap items-center justify-between gap-2'>
-                          <div className='flex items-center gap-2'>
+                          <div className='flex flex-wrap items-center gap-2'>
                             <Shield className='text-foreground size-4' />
                             <span className='text-sm font-medium'>
                               {t('Psiphon Primary Tunnel Pool')}
@@ -2795,57 +2895,59 @@ export function ProxyPool() {
                           const exits = channelDetailData.psiphon.exits ?? []
                           return (
                             <>
-                              <Table
-                                aria-label={t('Psiphon Primary Tunnel Pool')}
-                              >
-                                <TableHeader>
-                                  <TableRow>
-                                    <TableHead className='w-14'>#</TableHead>
-                                    <TableHead>{t('Exit IP')}</TableHead>
-                                    <TableHead>{t('Region')}</TableHead>
-                                    <TableHead>{t('Status')}</TableHead>
-                                  </TableRow>
-                                </TableHeader>
-                                <TableBody>
-                                  {exits.map((exit, index) => (
-                                    <TableRow
-                                      key={`${exit.index}:${exit.egress_ip}`}
-                                    >
-                                      <TableCell className='font-mono text-xs'>
-                                        #{index + 1}
-                                      </TableCell>
-                                      <TableCell className='font-mono text-xs'>
-                                        {exit.egress_ip}
-                                      </TableCell>
-                                      <TableCell className='text-xs'>
-                                        {exit.region ||
-                                          channelDetailData.psiphon?.region ||
-                                          '—'}
-                                      </TableCell>
-                                      <TableCell>
-                                        <Badge
-                                          variant='outline'
-                                          className='border-emerald-500/40 text-[10px] text-emerald-600'
-                                        >
-                                          {t('Connected')}
-                                        </Badge>
-                                      </TableCell>
-                                    </TableRow>
-                                  ))}
-                                  {exits.length === 0 && (
+                              <div className='bg-background/80 max-h-64 overflow-y-auto rounded-md border'>
+                                <Table
+                                  aria-label={t('Psiphon Primary Tunnel Pool')}
+                                >
+                                  <TableHeader>
                                     <TableRow>
-                                      <TableCell
-                                        colSpan={4}
-                                        className='text-muted-foreground text-xs'
-                                      >
-                                        {psiphonCount > 0
-                                          ? t('Measuring tunnel exits...')
-                                          : t('No observed tunnel exits yet')}
-                                      </TableCell>
+                                      <TableHead className='w-14'>#</TableHead>
+                                      <TableHead>{t('Exit IP')}</TableHead>
+                                      <TableHead>{t('Region')}</TableHead>
+                                      <TableHead>{t('Status')}</TableHead>
                                     </TableRow>
-                                  )}
-                                </TableBody>
-                              </Table>
+                                  </TableHeader>
+                                  <TableBody>
+                                    {exits.map((exit, index) => (
+                                      <TableRow
+                                        key={`${exit.index}:${exit.egress_ip}`}
+                                      >
+                                        <TableCell className='font-mono text-xs'>
+                                          #{index + 1}
+                                        </TableCell>
+                                        <TableCell className='font-mono text-xs'>
+                                          {exit.egress_ip}
+                                        </TableCell>
+                                        <TableCell className='text-xs'>
+                                          {exit.region ||
+                                            channelDetailData.psiphon?.region ||
+                                            '—'}
+                                        </TableCell>
+                                        <TableCell>
+                                          <Badge
+                                            variant='outline'
+                                            className='border-emerald-500/40 text-[10px] text-emerald-600'
+                                          >
+                                            {t('Connected')}
+                                          </Badge>
+                                        </TableCell>
+                                      </TableRow>
+                                    ))}
+                                    {exits.length === 0 && (
+                                      <TableRow>
+                                        <TableCell
+                                          colSpan={4}
+                                          className='text-muted-foreground text-xs'
+                                        >
+                                          {psiphonCount > 0
+                                            ? t('Measuring tunnel exits...')
+                                            : t('No observed tunnel exits yet')}
+                                        </TableCell>
+                                      </TableRow>
+                                    )}
+                                  </TableBody>
+                                </Table>
+                              </div>
                               <p className='text-muted-foreground text-xs'>
                                 {psiphonCount} {t('tunnels')}
                                 {psiphonCount > 0

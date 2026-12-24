@@ -1,5 +1,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, render, screen, within } from '@testing-library/react'
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -37,13 +43,36 @@ function renderPool(empty = false, unknownProtocol = false) {
   vi.mocked(api.get).mockImplementation(async (url) => {
     let data: unknown = []
     if (url === '/api/proxy-pool/channels') data = [channel]
-    if (String(url).includes('/detail?')) {
+    if (String(url).startsWith('/api/proxy-pool/public-lists?')) {
       const page =
-        new URL(String(url), 'http://fixture.test').searchParams.get(
-          'public_page'
-        ) === '2'
+        new URL(String(url), 'http://fixture.test').searchParams.get('page') ===
+        '2'
           ? 2
           : 1
+      data = {
+        page,
+        page_size: 20,
+        total: empty ? 0 : 21,
+        check_scope: 'egress_only',
+        items: empty
+          ? []
+          : [
+              {
+                id: page,
+                source_name: 'Maintained SOCKS feed',
+                protocol: unknownProtocol ? '' : 'socks5',
+                host: `192.0.2.${page}`,
+                port: '1080',
+                egress_ip: `203.0.113.${page}`,
+                latency_ms: 37,
+                last_tested_at: 1797790000,
+                throughput_mbps: page === 1 ? 2500 : null,
+                speed_measured_at: page === 1 ? 1797790000 : undefined,
+              },
+            ],
+      }
+    }
+    if (String(url).includes('/detail?')) {
       data = {
         channel,
         assignments: [],
@@ -53,28 +82,6 @@ function renderPool(empty = false, unknownProtocol = false) {
         cooldowns: {},
         events: [],
         global_events: [],
-        public_lists: {
-          page,
-          page_size: 20,
-          total: empty ? 0 : 21,
-          check_scope: 'egress_only',
-          items: empty
-            ? []
-            : [
-                {
-                  id: page,
-                  source_name: 'Maintained SOCKS feed',
-                  protocol: unknownProtocol ? '' : 'socks5',
-                  host: `192.0.2.${page}`,
-                  port: '1080',
-                  egress_ip: `203.0.113.${page}`,
-                  latency_ms: 37,
-                  last_tested_at: 1797790000,
-                  throughput_mbps: page === 1 ? 2500 : null,
-                  speed_measured_at: page === 1 ? 1797790000 : undefined,
-                },
-              ],
-        },
       }
     }
     return { data: { success: true, data } }
@@ -112,6 +119,11 @@ describe('Public proxy list observations in channel details', () => {
     expect(
       within(section).getByRole('button', { name: 'Previous' })
     ).toBeDisabled()
+    await waitFor(() =>
+      expect(
+        within(section).getByRole('button', { name: 'Next' })
+      ).toBeEnabled()
+    )
     await user.click(within(section).getByRole('button', { name: 'Next' }))
     expect(await within(section).findByText('203.0.113.2')).toBeVisible()
     expect(within(section).queryByText('203.0.113.1')).not.toBeInTheDocument()
@@ -119,7 +131,10 @@ describe('Public proxy list observations in channel details', () => {
     expect(within(section).getByText('—')).toBeVisible()
     expect(within(section).getByRole('button', { name: 'Next' })).toBeDisabled()
     expect(api.get).toHaveBeenCalledWith(
-      expect.stringContaining('public_page=2&public_page_size=20')
+      expect.stringContaining('page=2&page_size=20')
+    )
+    expect(api.get).toHaveBeenCalledWith(
+      expect.stringContaining('include_public=0')
     )
   })
 

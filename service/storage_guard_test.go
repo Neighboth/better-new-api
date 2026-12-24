@@ -144,8 +144,49 @@ func TestEnsureWritableStorageDirRestoresPathWhenFreshDirectoryStaysBlocked(t *t
 	assert.Empty(t, staleEntries(t, filepath.Join("uploads", "videos")))
 }
 
+func TestEnsureWritableStorageDirRepairsUnwritableUploadsRoot(t *testing.T) {
+	t.Chdir(t.TempDir())
+	require.NoError(t, os.MkdirAll(filepath.Join("uploads", "videos"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join("uploads", "videos", "old.mp4"), []byte("old-video"), 0o644))
+	rejected := false
+	withStorageProbe(t, func(path string) error {
+		if path == "uploads" && !rejected {
+			rejected = true
+			return fs.ErrPermission
+		}
+		return probeWritableStorageDir(path)
+	})
+
+	require.NoError(t, EnsureWritableStorageDir("uploads"))
+
+	require.NoError(t, probeWritableStorageDir("uploads"))
+	require.Eventually(t, func() bool {
+		_, err := os.Stat(filepath.Join("uploads", "videos", "old.mp4"))
+		return err == nil
+	}, 5*time.Second, 20*time.Millisecond)
+	stale := staleEntries(t, ".")
+	require.Len(t, stale, 1)
+	assert.True(t, strings.HasPrefix(filepath.Base(stale[0]), "uploads.stale-"))
+}
+
+func TestEnsureWritableStorageDirRecoversChildWhenUploadsRootWasMovedAside(t *testing.T) {
+	t.Chdir(t.TempDir())
+	require.NoError(t, os.MkdirAll(filepath.Join("uploads", "videos"), 0o755))
+	withStorageProbe(t, func(path string) error {
+		if strings.HasPrefix(filepath.ToSlash(path), "uploads") && len(staleEntries(t, ".")) == 0 {
+			return fs.ErrPermission
+		}
+		return probeWritableStorageDir(path)
+	})
+
+	require.NoError(t, EnsureWritableStorageDir(filepath.Join("uploads", "psiphon")))
+
+	require.NoError(t, probeWritableStorageDir(filepath.Join("uploads", "psiphon")))
+	require.Len(t, staleEntries(t, "."), 1)
+}
+
 func TestCanRepairUploadsPathStaysInsideUploadsTree(t *testing.T) {
-	assert.False(t, canRepairUploadsPath("uploads"))
+	assert.True(t, canRepairUploadsPath("uploads"))
 	assert.False(t, canRepairUploadsPath("."))
 	assert.False(t, canRepairUploadsPath(".."))
 	assert.False(t, canRepairUploadsPath("../uploads/videos"))

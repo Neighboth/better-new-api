@@ -1045,6 +1045,20 @@ function ModelCard(props: ModelCardProps) {
   const update = (patch: Partial<MediaModelConfig>) =>
     props.onChange({ ...value, ...patch })
 
+  const modelOptions = useMemo(() => {
+    const options = props.modelOptions.filter(
+      (option) => option.value.trim() !== ''
+    )
+    const current = value.model.trim()
+    if (current && !options.some((option) => option.value === current)) {
+      return [...options, { value: current, label: current }]
+    }
+    return options
+  }, [props.modelOptions, value.model])
+  const selectedModelLabel =
+    modelOptions.find((option) => option.value === value.model)?.label ||
+    value.model.trim()
+
   const sizeOptions = useMemo(() => value.sizes ?? [], [value.sizes])
   const qualityOptions = useMemo(() => value.qualities ?? [], [value.qualities])
   const ratioOptions = useMemo(() => value.ratios ?? [], [value.ratios])
@@ -1154,23 +1168,33 @@ function ModelCard(props: ModelCardProps) {
         <div className='space-y-4 p-4'>
           <div className='flex flex-col gap-3 sm:flex-row sm:items-start'>
             <div className='flex-1 space-y-1.5'>
-              <Label className='text-sm font-medium'>{t('Model')}</Label>
-              <Input
-                aria-label={t('Model')}
-                list={`playground-media-models-${value._rowId}`}
-                onChange={(event) => update({ model: event.target.value })}
-                placeholder={mode === 'image' ? 'dall-e-3' : 'kling-v1'}
+              <Label
+                className='text-sm font-medium'
+                htmlFor={`playground-media-model-${value._rowId}`}
+              >
+                {t('Model')}
+              </Label>
+              <Select
                 value={value.model}
-              />
-              <datalist id={`playground-media-models-${value._rowId}`}>
-                {props.modelOptions.map((model) => (
-                  <option
-                    key={model.value}
-                    value={model.value}
-                    label={model.label}
-                  />
-                ))}
-              </datalist>
+                onValueChange={(next) => update({ model: String(next) })}
+              >
+                <SelectTrigger
+                  id={`playground-media-model-${value._rowId}`}
+                  aria-label={t('Model')}
+                  className='w-full'
+                >
+                  <SelectValue placeholder={t('Select a model')}>
+                    {selectedModelLabel || t('Select a model')}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  {modelOptions.map((model) => (
+                    <SelectItem key={model.value} value={model.value}>
+                      {model.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
             <div className='w-full space-y-1.5 sm:w-44'>
               <Label className='text-sm font-medium'>
@@ -1678,6 +1702,44 @@ export function PlaygroundSettingsSection({
   }
 
   const { modelOptions, modelEmptyText } = useSiteModelOptions()
+  const playgroundDefaultModelOptions = useMemo(() => {
+    const current = playgroundDefaultModel.trim()
+    if (current && !modelOptions.some((option) => option.value === current)) {
+      return [...modelOptions, { value: current, label: current }]
+    }
+    return modelOptions
+  }, [modelOptions, playgroundDefaultModel])
+  const studioDefaultModelOptions = useMemo(() => {
+    const options: { value: string; label: string }[] = []
+    const seen = new Set<string>()
+    for (const model of [...videoModels, ...imageModels]) {
+      const id = model.model.trim()
+      if (!id || seen.has(id)) continue
+      seen.add(id)
+      options.push({
+        value: id,
+        label: modelOptions.find((option) => option.value === id)?.label || id,
+      })
+    }
+    const current = studioDefaultModel.trim()
+    if (current && !seen.has(current)) {
+      options.push({
+        value: current,
+        label:
+          modelOptions.find((option) => option.value === current)?.label ||
+          current,
+      })
+    }
+    return options
+  }, [videoModels, imageModels, modelOptions, studioDefaultModel])
+  const playgroundHiddenModelValues = useMemo(
+    () =>
+      playgroundHiddenModelsText
+        .split(/[\n,]+/)
+        .map((value) => value.trim())
+        .filter(Boolean),
+    [playgroundHiddenModelsText]
+  )
 
   const save = async () => {
     if (bandwidthFields.some((field) => field.invalid)) {
@@ -1984,16 +2046,47 @@ export function PlaygroundSettingsSection({
                   </div>
                   <SettingsFormGrid>
                     <div className='space-y-1.5'>
-                      <Label className='text-sm font-medium'>
+                      <Label
+                        className='text-sm font-medium'
+                        htmlFor='playground-default-model'
+                      >
                         {t('Playground Default Model')}
                       </Label>
-                      <Input
-                        placeholder='gpt-4o, claude-3-5-sonnet...'
-                        value={playgroundDefaultModel}
-                        onChange={(e) =>
-                          setPlaygroundDefaultModel(e.target.value)
+                      <Select
+                        value={playgroundDefaultModel || '__system_default__'}
+                        onValueChange={(next) =>
+                          setPlaygroundDefaultModel(
+                            String(next) === '__system_default__'
+                              ? ''
+                              : String(next)
+                          )
                         }
-                      />
+                      >
+                        <SelectTrigger
+                          id='playground-default-model'
+                          aria-label={t('Playground Default Model')}
+                          className='w-full'
+                        >
+                          <SelectValue>
+                            {playgroundDefaultModel
+                              ? playgroundDefaultModelOptions.find(
+                                  (option) =>
+                                    option.value === playgroundDefaultModel
+                                )?.label || playgroundDefaultModel
+                              : t('System default')}
+                          </SelectValue>
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value='__system_default__'>
+                            {t('System default')}
+                          </SelectItem>
+                          {playgroundDefaultModelOptions.map((option) => (
+                            <SelectItem key={option.value} value={option.value}>
+                              {option.label}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
                       <SettingsDescription>
                         {t(
                           'Default model preselected when opening the Playground chat.'
@@ -2001,19 +2094,26 @@ export function PlaygroundSettingsSection({
                       </SettingsDescription>
                     </div>
                     <div className='space-y-1.5'>
-                      <Label className='text-sm font-medium'>
+                      <Label
+                        className='text-sm font-medium'
+                        htmlFor='playground-hidden-models'
+                      >
                         {t('Hidden Models in Playground')}
                       </Label>
-                      <Input
-                        placeholder='whisper-1, tts-1, text-embedding-3-small'
-                        value={playgroundHiddenModelsText}
-                        onChange={(e) =>
-                          setPlaygroundHiddenModelsText(e.target.value)
+                      <MultiSelect
+                        id='playground-hidden-models'
+                        aria-label={t('Hidden Models in Playground')}
+                        emptyText={modelEmptyText}
+                        options={modelOptions}
+                        selected={playgroundHiddenModelValues}
+                        onChange={(values) =>
+                          setPlaygroundHiddenModelsText(values.join(', '))
                         }
+                        placeholder={t('Search models...')}
                       />
                       <SettingsDescription>
                         {t(
-                          'Comma-separated model IDs to hide from the Playground model selector.'
+                          'Models selected here are hidden from the Playground model selector.'
                         )}
                       </SettingsDescription>
                     </div>
@@ -2104,25 +2204,43 @@ export function PlaygroundSettingsSection({
 
                   {studioEnabled && (
                     <div className='space-y-1.5'>
-                      <Label className='text-sm font-medium'>
+                      <Label
+                        className='text-sm font-medium'
+                        htmlFor='studio-default-model'
+                      >
                         {t('Studio Default Model')}
                       </Label>
-                      <Input
-                        list='playground-all-studio-models'
-                        placeholder='seedance-2.5, dall-e-3...'
-                        value={studioDefaultModel}
-                        onChange={(e) => setStudioDefaultModel(e.target.value)}
-                      />
-                      <datalist id='playground-all-studio-models'>
-                        {[
-                          ...videoModels.map((m) => m.model),
-                          ...imageModels.map((m) => m.model),
-                        ]
-                          .filter(Boolean)
-                          .map((m) => (
-                            <option key={m} value={m} />
+                      <Select
+                        value={studioDefaultModel || '__none__'}
+                        onValueChange={(next) =>
+                          setStudioDefaultModel(
+                            String(next) === '__none__' ? '' : String(next)
+                          )
+                        }
+                      >
+                        <SelectTrigger
+                          id='studio-default-model'
+                          aria-label={t('Studio Default Model')}
+                          className='w-full'
+                        >
+                          <SelectValue>
+                            {studioDefaultModel
+                              ? studioDefaultModelOptions.find(
+                                  (option) =>
+                                    option.value === studioDefaultModel
+                                )?.label || studioDefaultModel
+                              : t('None')}
+                          </SelectValue>
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value='__none__'>{t('None')}</SelectItem>
+                          {studioDefaultModelOptions.map((option) => (
+                            <SelectItem key={option.value} value={option.value}>
+                              {option.label}
+                            </SelectItem>
                           ))}
-                      </datalist>
+                        </SelectContent>
+                      </Select>
                       <SettingsDescription>
                         {t(
                           'When configured, opening Studio automatically preselects this model and its corresponding mode (video or image).'

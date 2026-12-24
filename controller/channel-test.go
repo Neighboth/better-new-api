@@ -61,6 +61,12 @@ func normalizeChannelTestEndpoint(channel *model.Channel, endpointType string) s
 	if channel != nil && channel.Type == constant.ChannelTypeCodex {
 		return string(constant.EndpointTypeOpenAIResponse)
 	}
+	if channel != nil {
+		capabilities := channel.GetSetting().Capabilities
+		if capabilities != nil && capabilities.NormalizedEndpointMode() == dto.ChannelEndpointModeResponsesOnly {
+			return string(constant.EndpointTypeOpenAIResponse)
+		}
+	}
 	return normalized
 }
 
@@ -360,7 +366,16 @@ func testChannelInternal(ctx context.Context, channel *model.Channel, testUserID
 		}
 	}
 
-	request := buildTestRequest(testModel, endpointType, channel, isStream, overrideVoice, customPrompt...)
+	buildEndpointType := endpointType
+	if buildEndpointType == "" {
+		switch relayFormat {
+		case types.RelayFormatOpenAIResponses:
+			buildEndpointType = string(constant.EndpointTypeOpenAIResponse)
+		case types.RelayFormatOpenAIResponsesCompaction:
+			buildEndpointType = string(constant.EndpointTypeOpenAIResponseCompact)
+		}
+	}
+	request := buildTestRequest(testModel, buildEndpointType, channel, isStream, overrideVoice, customPrompt...)
 
 	info, err := relaycommon.GenRelayInfo(c, relayFormat, request, nil)
 

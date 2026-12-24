@@ -43,6 +43,19 @@ import type { AmountRequest, AmountResponse } from '../types'
 
 type AmountCalculator = (request: AmountRequest) => Promise<AmountResponse>
 
+function getPaymentErrorMessage(
+  message: string | undefined,
+  data: unknown
+): string {
+  if (typeof data === 'string' && data.trim()) {
+    return data
+  }
+  if (message && message !== 'error') {
+    return message
+  }
+  return i18next.t('Payment request failed')
+}
+
 export interface PaymentAmountCalculators {
   regular: AmountCalculator
   stripe: AmountCalculator
@@ -125,7 +138,7 @@ export function usePayment() {
             })
 
         if (!isApiSuccess(response)) {
-          toast.error(response.message || i18next.t('Payment request failed'))
+          toast.error(getPaymentErrorMessage(response.message, response.data))
           return false
         }
 
@@ -138,7 +151,9 @@ export function usePayment() {
 
         // Handle non-Stripe payment
         if (!isStripe) {
-          const url = (response as unknown as { url?: string }).url || (response.data as { url?: string })?.url
+          const url =
+            (response as unknown as { url?: string }).url ||
+            (response.data as { url?: string })?.url
           if (url) {
             if (
               response.data &&
@@ -154,6 +169,7 @@ export function usePayment() {
           }
         }
 
+        toast.error(i18next.t('Payment request failed'))
         return false
       } catch {
         toast.error(i18next.t('Payment request failed'))

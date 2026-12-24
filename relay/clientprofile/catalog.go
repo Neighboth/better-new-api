@@ -36,6 +36,7 @@ const CustomProfileID = "custom"
 
 const (
 	maxProfileIDLength    = 80
+	maxClientProfiles     = 16
 	maxCustomHeaders      = 64
 	maxHeaderNameLength   = 128
 	maxHeaderValueLength  = 2048
@@ -44,6 +45,7 @@ const (
 
 var (
 	profileList    []Profile
+	summaryList    []Summary
 	profileByID    map[string]Profile
 	profileIDExpr  = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
 	headerNameExpr = regexp.MustCompile(`^[!#$%&'*+\-.^_` + "`" + `|~0-9A-Za-z]+$`)
@@ -93,7 +95,7 @@ type clientSpec struct {
 }
 
 var agentClients = []clientSpec{
-	{slug: "codex", name: "Codex CLI", category: "Coding agents", template: "codex_cli_rs/{version} ({platform})", versions: []string{"0.55.0", "0.50.0"}, perPlatform: true},
+	{slug: "codex", name: "Codex", category: "Coding agents", template: "codex_cli_rs/{version} ({platform})", versions: []string{"0.55.0", "0.50.0"}, perPlatform: true},
 	{slug: "claude-code", name: "Claude Code", category: "Coding agents", template: "claude-cli/{version} (external, cli)", versions: []string{"2.0.30", "1.0.60"}},
 	{slug: "cursor", name: "Cursor", category: "Coding agents", template: "cursor/{version} ({platform})", versions: []string{"2.1.0", "1.7.0"}, perPlatform: true},
 	{slug: "windsurf", name: "Windsurf", category: "Coding agents", template: "windsurf/{version} ({platform})", versions: []string{"1.12.0", "1.8.0"}, perPlatform: true},
@@ -187,6 +189,36 @@ func init() {
 		}
 		return profileList[i].ID < profileList[j].ID
 	})
+	buildSummaries()
+}
+
+// buildSummaries offers one short-named entry per client family using its
+// first (newest) version and default platform. Versioned profiles stay valid
+// for channels that already pinned a specific build.
+func buildSummaries() {
+	summaryList = make([]Summary, 0, len(agentClients)+len(sdkClients)+len(appClients)+len(browserClients))
+	for _, spec := range allClientSpecs() {
+		if len(spec.versions) == 0 {
+			continue
+		}
+		id := preferredProfileID(spec)
+		if _, ok := profileByID[id]; !ok {
+			continue
+		}
+		summaryList = append(summaryList, Summary{
+			ID:       id,
+			Name:     spec.name,
+			Category: spec.category,
+		})
+	}
+}
+
+func preferredProfileID(spec clientSpec) string {
+	version := spec.versions[0]
+	if spec.perPlatform && len(platforms) > 0 {
+		return spec.slug + "-" + platforms[0].slug + "-v" + version
+	}
+	return spec.slug + "-v" + version
 }
 
 func allClientSpecs() []clientSpec {
@@ -266,13 +298,12 @@ func All() []Profile {
 	return out
 }
 
-// Summaries returns catalog entries without header values.
+// Summaries returns the short-named selectable catalog entries without header
+// values.
 func Summaries() []Summary {
-	out := make([]Summary, 0, len(profileList)+1)
-	out = append(out, Summary{ID: CustomProfileID, Name: "Custom headers only", Category: "Custom"})
-	for _, profile := range profileList {
-		out = append(out, Summary{ID: profile.ID, Name: profile.Name, Category: profile.Category})
-	}
+	out := make([]Summary, 0, len(summaryList)+1)
+	out = append(out, Summary{ID: CustomProfileID, Name: "Custom (User-Agent & headers)", Category: "Custom"})
+	out = append(out, summaryList...)
 	return out
 }
 
@@ -300,19 +331,7 @@ func HeadersFor(id string) (map[string]string, error) {
 	return headers, nil
 }
 
-// Validate checks a channel's client profile id and custom headers at save
-// time. Header values may contain {client_header:Name} placeholders, which are
-// resolved per request.
-func Validate(id string, custom map[string]string) error {
-	id = strings.TrimSpace(id)
-	if id != "" && id != CustomProfileID {
-		if len(id) > maxProfileIDLength || !profileIDExpr.MatchString(id) {
-			return fmt.Errorf("invalid client_profile: %s", id)
-		}
-		if _, ok := profileByID[id]; !ok {
-			return fmt.Errorf("unknown client_profile: %s", id)
-		}
-	}
+func validateCustomHeaders(custom map[string]string) error {
 	if len(custom) > maxCustomHeaders {
 		return fmt.Errorf("client_headers supports at most %d headers", maxCustomHeaders)
 	}
@@ -340,19 +359,63 @@ func Validate(id string, custom map[string]string) error {
 	return nil
 }
 
+// Validate checks a channel's client profile id and custom headers at save
+// time. Header values may contain {client_header:Name} placeholders, which are
+// resolved per request.
+func Validate(id string, custom map[string]string) error {
+	ids := []string{}
+	if strings.TrimSpace(id) != "" {
+		ids = append(ids, id)
+	}
+	return ValidateProfiles(ids, custom)
+}
+
+// ValidateProfiles validates an ordered multi-select list of client profile
+// ids and the channel's custom headers.
+func ValidateProfiles(ids []string, custom map[string]string) error {
+	if len(ids) > maxClientProfiles {
+		return fmt.Errorf("client_profiles supports at most %d profiles", maxClientProfiles)
+	}
+	for _, raw := range ids {
+		id := strings.TrimSpace(raw)
+		if id == "" || id == CustomProfileID {
+			continue
+		}
+		if len(id) > maxProfileIDLength || !profileIDExpr.MatchString(id) {
+			return fmt.Errorf("invalid client_profile: %s", id)
+		}
+		if _, ok := profileByID[id]; !ok {
+			return fmt.Errorf("unknown client_profile: %s", id)
+		}
+	}
+	return validateCustomHeaders(custom)
+}
+
 // Apply writes preset headers followed by custom headers into header. Custom
 // values win over preset values. resolve resolves placeholders in custom
 // values; returning include=false skips the header for the current request.
 func Apply(id string, custom map[string]string, header http.Header, resolve func(string) (string, bool, error)) error {
+	ids := []string{}
+	if strings.TrimSpace(id) != "" {
+		ids = append(ids, id)
+	}
+	return ApplyProfiles(ids, custom, header, resolve)
+}
+
+// ApplyProfiles writes each selected profile's preset headers in order and
+// then the custom headers, so custom values have the final word.
+func ApplyProfiles(ids []string, custom map[string]string, header http.Header, resolve func(string) (string, bool, error)) error {
 	if header == nil {
 		return nil
 	}
-	preset, err := HeadersFor(id)
-	if err != nil {
-		return err
-	}
-	for name, value := range preset {
-		header.Set(name, value)
+	for _, raw := range ids {
+		preset, err := HeadersFor(raw)
+		if err != nil {
+			return err
+		}
+		for name, value := range preset {
+			header.Set(name, value)
+		}
 	}
 	for name, value := range custom {
 		name = strings.TrimSpace(name)
@@ -362,6 +425,7 @@ func Apply(id string, custom map[string]string, header http.Header, resolve func
 		resolved := value
 		include := true
 		if resolve != nil {
+			var err error
 			resolved, include, err = resolve(value)
 			if err != nil {
 				return err

@@ -2,8 +2,11 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"os/exec"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -111,6 +114,88 @@ func TestPsiphonStatusReportsOnlyObservedDistinctExits(t *testing.T) {
 	psiphonMu.Unlock()
 	require.Len(t, status.Exits, 2)
 	assert.Equal(t, 2, status.TunnelCount)
+}
+
+func TestVPNGateWatchdogProbesConnectedSlotsInBoundedBatches(t *testing.T) {
+	m := NewVPNGateManager()
+	m.targetSlots = 8
+	m.slots = map[int]*vpngateTunnelSlot{}
+	staleAt := time.Now().Add(-2 * time.Minute)
+	for i := 0; i < 8; i++ {
+		m.slots[i] = &vpngateTunnelSlot{
+			index: i, status: "connected", proxyURL: fmt.Sprintf("vpngate://slot-%d", i),
+			egressIP: fmt.Sprintf("198.51.100.%d", 10+i), latencyMs: 20,
+			lastProbed: staleAt, server: VPNGateServer{IP: fmt.Sprintf("203.0.113.%d", 10+i)},
+		}
+	}
+	var inFlight, maxInFlight, probed atomic.Int32
+	m.prober = func(_ context.Context, proxyURL string) (int64, string, error) {
+		current := inFlight.Add(1)
+		for {
+			peak := maxInFlight.Load()
+			if current <= peak || maxInFlight.CompareAndSwap(peak, current) {
+				break
+			}
+		}
+		probed.Add(1)
+		inFlight.Add(-1)
+		var idx int
+		idx, err := strconv.Atoi(strings.TrimPrefix(proxyURL, "vpngate://slot-"))
+		if err != nil {
+			return 0, "", err
+		}
+		return 24, fmt.Sprintf("198.51.100.%d", 10+idx), nil
+	}
+
+	m.RunHealthWatchdog(context.Background())
+
+	assert.EqualValues(t, 8, probed.Load())
+	assert.LessOrEqual(t, maxInFlight.Load(), int32(vpngateMaxConcurrentProbes))
+	assert.Equal(t, 8, m.Status().ActiveSlots)
+}
+
+func TestVPNGateWatchdogCapsSlotReplacementsPerPass(t *testing.T) {
+	m := NewVPNGateManager()
+	m.targetSlots = 8
+	m.servers = make([]VPNGateServer, 0, 16)
+	for i := 0; i < 16; i++ {
+		m.servers = append(m.servers, VPNGateServer{
+			IP: fmt.Sprintf("203.0.113.%d", 10+i), HostName: fmt.Sprintf("node-%d", i),
+			NumVpnSessions: 1, Ping: 10, OVPNConfig: "x",
+		})
+	}
+	staleAt := time.Now().Add(-2 * time.Minute)
+	m.slots = map[int]*vpngateTunnelSlot{}
+	for i := 0; i < 8; i++ {
+		m.slots[i] = &vpngateTunnelSlot{
+			index: i, status: "connected", proxyURL: fmt.Sprintf("vpngate://old-%d", i),
+			egressIP: fmt.Sprintf("198.51.100.%d", 10+i), latencyMs: 20,
+			lastProbed: staleAt, probeFailures: 1, server: m.servers[i],
+		}
+	}
+	var launches atomic.Int32
+	m.launcher = func(_ context.Context, _ int, srv VPNGateServer) (string, int, *exec.Cmd, error) {
+		launches.Add(1)
+		return "vpngate://new-" + srv.IP, 0, nil, nil
+	}
+	m.prober = func(_ context.Context, proxyURL string) (int64, string, error) {
+		if strings.HasPrefix(proxyURL, "vpngate://new-") {
+			octet, err := strconv.Atoi(strings.TrimPrefix(proxyURL, "vpngate://new-203.0.113."))
+			if err != nil {
+				return 0, "", err
+			}
+			return 25, fmt.Sprintf("198.51.100.%d", 100+octet), nil
+		}
+		return 0, "", context.DeadlineExceeded
+	}
+
+	m.RunHealthWatchdog(context.Background())
+	assert.EqualValues(t, vpngateMaxReplacementsPerWatchdog, launches.Load(), "one watchdog pass must not replace the whole pool at once")
+	assert.Equal(t, 8, m.Status().ActiveSlots)
+
+	m.RunHealthWatchdog(context.Background())
+	assert.EqualValues(t, 2*vpngateMaxReplacementsPerWatchdog, launches.Load())
+	assert.Equal(t, 8, m.Status().ActiveSlots)
 }
 
 func TestVPNGateWatchdogToleratesOneProbeErrorBeforeReplacing(t *testing.T) {

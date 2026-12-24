@@ -154,6 +154,16 @@ export async function deleteProxy(id: number): Promise<ApiEnvelope<object>> {
   return res.data
 }
 
+export async function batchDeleteProxies(
+  ids: number[]
+): Promise<ApiEnvelope<{ deleted: number }>> {
+  const res = await api.delete<ApiEnvelope<{ deleted: number }>>(
+    '/api/proxy-pool/batch',
+    { data: { ids } }
+  )
+  return res.data
+}
+
 export async function testProxy(
   id: number
 ): Promise<ApiEnvelope<ProxyPoolTestResult>> {
@@ -287,10 +297,22 @@ export async function getChannelDetail(
   channelId: number,
   assignmentsPage = 1,
   assignmentsPageSize = 20,
-  publicPage = 1
+  publicPage = 1,
+  includePublic = true
 ): Promise<ApiEnvelope<ProxyChannelDetailData>> {
+  const includeParam = includePublic ? '' : '&include_public=0'
   const res = await api.get<ApiEnvelope<ProxyChannelDetailData>>(
-    `/api/proxy-pool/channels/${channelId}/detail?assignments_page=${assignmentsPage}&assignments_page_size=${assignmentsPageSize}&public_page=${publicPage}&public_page_size=20`
+    `/api/proxy-pool/channels/${channelId}/detail?assignments_page=${assignmentsPage}&assignments_page_size=${assignmentsPageSize}&public_page=${publicPage}&public_page_size=20${includeParam}`
+  )
+  return res.data
+}
+
+export async function getPublicProxyLists(
+  page = 1,
+  pageSize = 20
+): Promise<ApiEnvelope<PublicProxyObservationPage>> {
+  const res = await api.get<ApiEnvelope<PublicProxyObservationPage>>(
+    `/api/proxy-pool/public-lists?page=${page}&page_size=${pageSize}`
   )
   return res.data
 }

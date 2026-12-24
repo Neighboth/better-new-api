@@ -72,6 +72,7 @@ export async function getUserTickets(params: {
     },
     headers: getClientTimezoneHeaders(),
     skipErrorHandler: true,
+    skipBusinessError: true,
   })
   return res.data
 }
@@ -105,6 +106,7 @@ export async function getTicketDetail(
     {
       headers: getClientTimezoneHeaders(),
       skipErrorHandler: options?.silent,
+      skipBusinessError: options?.silent,
     }
   )
   return res.data
@@ -160,7 +162,7 @@ export async function setTicketPresence(
   const res = await api.post<ApiResponse<void>>(
     `/api/ticket/${ticketId}/presence`,
     payload,
-    { skipErrorHandler: true }
+    { skipErrorHandler: true, skipBusinessError: true }
   )
   return res.data
 }
@@ -387,6 +389,7 @@ export async function getGuestTicket(
     {
       headers: getClientTimezoneHeaders(),
       skipErrorHandler: true,
+      skipBusinessError: true,
     }
   )
   return res.data
@@ -399,7 +402,7 @@ export async function setGuestTicketPresence(
   const res = await api.post<ApiResponse<void>>(
     `/api/ticket/guest/${encodeURIComponent(sessionKey)}/presence`,
     payload,
-    { skipErrorHandler: true }
+    { skipErrorHandler: true, skipBusinessError: true }
   )
   return res.data
 }

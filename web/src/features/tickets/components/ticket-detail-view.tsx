@@ -121,10 +121,11 @@ export function TicketDetailView({
         page,
         widget_open: false,
         draft: draft.slice(0, 500),
-        is_typing: isTyping,
+        attachments_count: pendingFiles.length,
+        is_typing: isTyping || pendingFiles.length > 0,
       }).catch(() => {})
     },
-    [isAdminView, ticketId]
+    [isAdminView, ticketId, pendingFiles.length]
   )
 
   const fetchDetail = useCallback(
@@ -646,7 +647,7 @@ export function TicketDetailView({
         (userPresence?.page ||
           userPresence?.widget_open ||
           userPresence?.is_typing ||
-          userPresence?.draft) && (
+          (userPresence?.attachments_count ?? 0) > 0) && (
           <div className='border-border bg-muted/20 flex flex-wrap items-center gap-2 rounded-none border px-4 py-2 text-xs'>
             <span className='text-muted-foreground font-medium'>
               {t('User live status')}:
@@ -658,18 +659,13 @@ export function TicketDetailView({
             )}
             <span className='bg-background inline-flex items-center gap-1 rounded-md border px-2 py-0.5'>
               {userPresence?.widget_open
-                ? t('Widget open')
-                : t('Widget closed')}
+                ? t('Live support box open')
+                : t('Live support box closed')}
             </span>
             {userPresence?.is_typing && (
               <span className='inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-emerald-700 dark:text-emerald-300'>
                 <span className='h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500' />
                 {t('User is typing')}
-              </span>
-            )}
-            {userPresence?.draft && (
-              <span className='bg-background inline-flex max-w-full items-center gap-1 truncate rounded-md border px-2 py-0.5'>
-                {t('Typing draft')}: {userPresence.draft}
               </span>
             )}
           </div>
@@ -916,6 +912,35 @@ export function TicketDetailView({
             </div>
           ) : (
             <div className='space-y-2.5'>
+              {isAdminView &&
+                ticket?.is_live_support &&
+                (userPresence?.draft?.trim() ||
+                  (userPresence?.attachments_count ?? 0) > 0) && (
+                  <div
+                    role='status'
+                    aria-label={t('Draft message (not sent yet)')}
+                    className='border-primary/30 bg-primary/5 space-y-1.5 rounded-lg border-2 border-dashed p-3'
+                  >
+                    <div className='text-primary flex flex-wrap items-center gap-2 text-[11px] font-semibold'>
+                      <span className='bg-primary/10 rounded px-1.5 py-0.5'>
+                        {t('Draft message (not sent yet)')}
+                      </span>
+                      {(userPresence?.attachments_count ?? 0) > 0 && (
+                        <span className='bg-background text-foreground inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-medium'>
+                          <Paperclip className='h-3 w-3' aria-hidden='true' />
+                          {t('{{count}} attachment(s)', {
+                            count: userPresence?.attachments_count ?? 0,
+                          })}
+                        </span>
+                      )}
+                    </div>
+                    <div className='text-foreground text-sm leading-relaxed break-words whitespace-pre-wrap'>
+                      {userPresence?.draft?.trim()
+                        ? userPresence.draft
+                        : t('No text yet')}
+                    </div>
+                  </div>
+                )}
               {/* Pending Attachment Preview Directly Above Textarea */}
               <TicketAttachmentPreviewBar
                 files={pendingFiles}

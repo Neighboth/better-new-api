@@ -14,6 +14,64 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestProxyChannelDetailSkipsPublicListsWhenFrontendPollsLightDetail(t *testing.T) {
+	db := proxyTestDB(t)
+	require.NoError(t, db.Create(&model.Channel{Id: 101, Type: constant.ChannelTypeKiloCodeAnon}).Error)
+	require.NoError(t, db.Create(&model.ProxyPoolProxy{
+		URL: "http://192.0.2.20:8080", SourceName: "fixture", Enabled: true,
+		LastTestStatus: "ok", LastTestedAt: time.Now().Unix(), EgressIP: "203.0.113.20",
+	}).Error)
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Params = gin.Params{{Key: "id", Value: "101"}}
+	c.Request = httptest.NewRequest(http.MethodGet, "/detail?include_public=0", nil)
+	GetProxyChannelDetail(c)
+
+	var res struct {
+		Success bool `json:"success"`
+		Data    struct {
+			PublicLists *struct {
+				Total int `json:"total"`
+			} `json:"public_lists"`
+		} `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(w.Body.Bytes(), &res))
+	require.True(t, res.Success, w.Body.String())
+	assert.Nil(t, res.Data.PublicLists, "a polling detail request must not rescan public proxy lists")
+}
+
+func TestListProxyPoolPublicListsHandlerPublishesOwnPaginatedTable(t *testing.T) {
+	db := proxyTestDB(t)
+	require.NoError(t, db.Create(&model.ProxyPoolProxy{
+		URL: "socks5://192.0.2.30:1080", SourceName: "fixture", Enabled: true,
+		LastTestStatus: "ok", LastTestedAt: time.Now().Unix(), EgressIP: "203.0.113.30", LatencyMs: 23,
+	}).Error)
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodGet, "/api/proxy-pool/public-lists?page=1&page_size=20", nil)
+	ListProxyPoolPublicLists(c)
+
+	var res struct {
+		Success bool `json:"success"`
+		Data    struct {
+			Items []struct {
+				EgressIP  string `json:"egress_ip"`
+				LatencyMs int64  `json:"latency_ms"`
+			} `json:"items"`
+			Total      int    `json:"total"`
+			CheckScope string `json:"check_scope"`
+		} `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(w.Body.Bytes(), &res))
+	require.True(t, res.Success, w.Body.String())
+	assert.Equal(t, 1, res.Data.Total)
+	require.Len(t, res.Data.Items, 1)
+	assert.Equal(t, "203.0.113.30", res.Data.Items[0].EgressIP)
+	assert.Equal(t, "egress_only", res.Data.CheckScope)
+}
+
 func TestProxyChannelDetailPublicListsPaginateOnlyRecentEgressObservations(t *testing.T) {
 	db := proxyTestDB(t)
 	require.NoError(t, db.Create(&model.Channel{Id: 101, Type: constant.ChannelTypeKiloCodeAnon}).Error)

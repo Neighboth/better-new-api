@@ -591,12 +591,13 @@ export function UserDetail() {
             )}
             {canHardDelete && (
               <Button
-                size='sm'
+                size='icon-sm'
                 variant='destructive'
+                title={t('Permanently delete')}
+                aria-label={t('Permanently delete')}
                 onClick={() => setHardDeleteOpen(true)}
               >
                 <Trash2 className='size-3.5' />
-                {t('Permanently delete')}
               </Button>
             )}
           </div>

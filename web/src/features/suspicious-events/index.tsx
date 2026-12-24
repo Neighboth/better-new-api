@@ -177,9 +177,7 @@ export function SuspiciousEventsPage() {
           search: search.trim() || undefined,
         },
       })
-      return (
-        res.data?.data ?? { items: [], total: 0, page: 1, page_size: 15 }
-      )
+      return res.data?.data ?? { items: [], total: 0, page: 1, page_size: 15 }
     },
   })
 
@@ -201,9 +199,7 @@ export function SuspiciousEventsPage() {
           search: search.trim() || undefined,
         },
       })
-      return (
-        res.data?.data ?? { items: [], total: 0, page: 1, page_size: 20 }
-      )
+      return res.data?.data ?? { items: [], total: 0, page: 1, page_size: 20 }
     },
     enabled: tab === 'banned_ips',
   })
@@ -355,7 +351,11 @@ export function SuspiciousEventsPage() {
       if (!res.data?.success) {
         throw new Error(
           res.data?.message ||
-            t(payload.action === 'approve' ? 'Failed to approve appeal' : 'Failed to reject appeal')
+            t(
+              payload.action === 'approve'
+                ? 'Failed to approve appeal'
+                : 'Failed to reject appeal'
+            )
         )
       }
     },
@@ -442,17 +442,24 @@ export function SuspiciousEventsPage() {
   }
 
   const statusBadge = (status: number) => {
-    if (status === 3) {
+    if (status === 4) {
       return (
         <Badge variant='destructive' className='h-5 px-1.5 text-[10px]'>
           {t('Banned')}
         </Badge>
       )
     }
-    if (status === 2) {
+    if (status === 3) {
       return (
         <Badge variant='outline' className='h-5 px-1.5 text-[10px]'>
           {t('Suspended')}
+        </Badge>
+      )
+    }
+    if (status === 2) {
+      return (
+        <Badge variant='outline' className='h-5 px-1.5 text-[10px]'>
+          {t('Disabled')}
         </Badge>
       )
     }
@@ -640,7 +647,9 @@ export function SuspiciousEventsPage() {
                                 </Button>
                               }
                             />
-                            <TooltipContent>{t('Quick Response')}</TooltipContent>
+                            <TooltipContent>
+                              {t('Quick Response')}
+                            </TooltipContent>
                           </Tooltip>
                           <Tooltip>
                             <TooltipTrigger
@@ -836,7 +845,9 @@ export function SuspiciousEventsPage() {
                                         </Button>
                                       }
                                     />
-                                    <TooltipContent>{t('Unban IP')}</TooltipContent>
+                                    <TooltipContent>
+                                      {t('Unban IP')}
+                                    </TooltipContent>
                                   </Tooltip>
                                 </TooltipProvider>
                               </TableCell>
@@ -1106,9 +1117,7 @@ export function SuspiciousEventsPage() {
               {clusterActionMutation.isPending && (
                 <Loader2 className='mr-1.5 h-3.5 w-3.5 animate-spin' />
               )}
-              {actionMode === 'quick'
-                ? t('Suspend all but last')
-                : t('Ignore')}
+              {actionMode === 'quick' ? t('Suspend all but last') : t('Ignore')}
             </Button>
           </DialogFooter>
         </DialogContent>

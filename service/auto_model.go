@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -47,9 +48,9 @@ type AutoModelSelection struct {
 // path of a request.
 var (
 	autoModelCounterMutex sync.Mutex
-	autoModelCounts      = map[string]int64{}
-	autoModelTotal       int64
-	autoModelFallbacks   int64
+	autoModelCounts       = map[string]int64{}
+	autoModelTotal        int64
+	autoModelFallbacks    int64
 )
 
 func recordAutoModelDecision(modelName string, byRouter bool) {
@@ -519,24 +520,69 @@ func callAutoModelRouter(routingModel string, prompt string) (string, error) {
 	return content, nil
 }
 
-// parseAutoModelAnswer reads the model of the router answer.
+var autoModelThinkingBlockRe = regexp.MustCompile(
+	`(?is)<(?:think|thinking|analysis|reasoning)>.*?</(?:think|thinking|analysis|reasoning)>`,
+)
+
+// stripAutoModelThinking removes reasoning blocks that some routed models leak
+// into the message content. The gateway only consumes the final model ID.
+func stripAutoModelThinking(answer string) string {
+	cleaned := autoModelThinkingBlockRe.ReplaceAllString(answer, " ")
+	cleaned = strings.TrimSpace(cleaned)
+	cleaned = strings.TrimPrefix(cleaned, "\ufeff")
+	return strings.TrimSpace(cleaned)
+}
+
+func autoModelCandidateExact(answer string, candidate string) bool {
+	cleaned := strings.TrimSpace(answer)
+	cleaned = strings.Trim(cleaned, "`\"'")
+	cleaned = strings.TrimSuffix(cleaned, ".")
+	cleaned = strings.TrimSpace(cleaned)
+	return strings.EqualFold(cleaned, candidate)
+}
+
+// parseAutoModelAnswer reads the model ID of the router answer.
 //
-// The answer should be JSON, but a model that answers with a sentence that
-// names the model is still usable: the first candidate that appears in the
-// text wins. An answer that names no candidate is an error and the caller uses
-// the ranking instead.
+// The default prompt asks for the bare model ID and nothing else, so the exact
+// answer wins. For older custom prompts a JSON {"model": "..."} answer and a
+// single sentence naming one candidate are still accepted. Reasoning blocks
+// are discarded before matching so a thinking model can never select a model
+// it only mentioned while deliberating.
 func parseAutoModelAnswer(answer string, candidates []string) (string, error) {
+	cleaned := stripAutoModelThinking(answer)
+	if cleaned == "" {
+		return "", fmt.Errorf("the router named no candidate")
+	}
+	for _, candidate := range candidates {
+		if autoModelCandidateExact(cleaned, candidate) {
+			return candidate, nil
+		}
+	}
 	var payload struct {
 		Model string `json:"model"`
 	}
-	if err := common.UnmarshalJsonStr(answer, &payload); err == nil && payload.Model != "" {
+	if err := common.UnmarshalJsonStr(cleaned, &payload); err == nil && payload.Model != "" {
 		for _, candidate := range candidates {
-			if strings.EqualFold(candidate, payload.Model) {
+			if strings.EqualFold(candidate, strings.TrimSpace(payload.Model)) {
 				return candidate, nil
 			}
 		}
 	}
-	lower := strings.ToLower(answer)
+	// Some providers add a short prefix such as "model: <id>". Prefer a line
+	// that is exactly one candidate before falling back to a substring scan.
+	lines := strings.Split(cleaned, "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := strings.TrimSpace(lines[i])
+		if line == "" {
+			continue
+		}
+		for _, candidate := range candidates {
+			if autoModelCandidateExact(line, candidate) {
+				return candidate, nil
+			}
+		}
+	}
+	lower := strings.ToLower(cleaned)
 	for _, candidate := range candidates {
 		if strings.Contains(lower, strings.ToLower(candidate)) {
 			return candidate, nil
@@ -717,7 +763,6 @@ func ResolveAutoModel(
 		Candidates: len(ordered),
 	}, nil
 }
-
 
 // sortAutoModelByPrice sorts models in-place by their input price per 1M
 // tokens; unpriced models go last.

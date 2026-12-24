@@ -37,7 +37,11 @@ var storageRepairMu sync.Mutex
 func EnsureWritableStorageDir(dir string) error {
 	storageRepairMu.Lock()
 	defer storageRepairMu.Unlock()
-	return ensureWritableStorageDirLocked(dir, 0)
+	err := ensureWritableStorageDirLocked(dir, 0)
+	if err != nil {
+		common.SysError(fmt.Sprintf("storage: %s is not writable (uid=%d gid=%d): %v", filepath.Clean(dir), os.Getuid(), os.Getgid(), err))
+	}
+	return err
 }
 
 func ensureWritableStorageDirLocked(dir string, depth int) error {
@@ -47,6 +51,11 @@ func ensureWritableStorageDirLocked(dir string, depth int) error {
 			return err
 		}
 		if info, statErr := os.Lstat(clean); statErr == nil && !info.IsDir() {
+			// Never rename a non-directory entry occupying the uploads root
+			// itself; preflight must report it instead of replacing the path.
+			if clean == "uploads" {
+				return err
+			}
 			return replaceBlockingStorageFile(clean, err)
 		}
 		if parentErr := ensureWritableStorageDirLocked(filepath.Dir(clean), depth+1); parentErr != nil {
@@ -115,15 +124,19 @@ func repairUnwritableStorageDir(path string, probeErr error) error {
 	return nil
 }
 
-// canRepairUploadsPath keeps repairs inside the uploads tree and away from the
-// uploads root itself or the working directory.
+// canRepairUploadsPath keeps repairs inside or at the uploads tree. The
+// uploads root itself may be preserved aside when the working directory (for
+// example /data) is writable but uploads was created by another user; if the
+// parent is not writable, or uploads is a separate mount that cannot be
+// renamed, the original error is returned unchanged. The working directory
+// itself is never renamed.
 func canRepairUploadsPath(path string) bool {
 	clean := filepath.ToSlash(filepath.Clean(path))
 	if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") || filepath.IsAbs(clean) {
 		return false
 	}
 	parts := strings.Split(clean, "/")
-	return len(parts) >= 2 && parts[0] == "uploads"
+	return parts[0] == "uploads"
 }
 
 func isStoragePermissionFailure(err error) bool {

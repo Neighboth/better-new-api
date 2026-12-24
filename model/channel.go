@@ -1068,7 +1068,11 @@ func (channel *Channel) ValidateSettings() error {
 	if err := channelParams.ValidateClientProfile(); err != nil {
 		return err
 	}
-	if err := clientprofile.Validate(channelParams.ClientProfile, channelParams.ClientHeaders); err != nil {
+	profileIDs := append([]string{}, channelParams.ClientProfiles...)
+	if channelParams.ClientProfile != "" && len(profileIDs) == 0 {
+		profileIDs = append(profileIDs, channelParams.ClientProfile)
+	}
+	if err := clientprofile.ValidateProfiles(profileIDs, channelParams.ClientHeaders); err != nil {
 		return err
 	}
 	channelOtherSettings := &dto.ChannelOtherSettings{}

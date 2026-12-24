@@ -29,18 +29,24 @@ import { formatQuota, parseQuotaFromDollars } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 import { adjustUserQuota } from '../api'
-import type { QuotaAdjustMode } from '../types'
+import type { QuotaAdjustMode, UserBalanceType } from '../types'
 
 interface UserQuotaDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   userId: number
   currentQuota: number
+  currentTokens?: number
+  currentRequests?: number
   onSuccess: () => void
 }
 
+const BALANCE_TYPES: UserBalanceType[] = ['wallet', 'tokens', 'requests']
+const ADJUST_MODES: QuotaAdjustMode[] = ['add', 'subtract', 'override']
+
 export function UserQuotaDialog(props: UserQuotaDialogProps) {
   const { t } = useTranslation()
+  const [balanceType, setBalanceType] = useState<UserBalanceType>('wallet')
   const [mode, setMode] = useState<QuotaAdjustMode>('add')
   const [amount, setAmount] = useState('')
   const [loading, setLoading] = useState(false)
@@ -49,39 +55,75 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
   const currencyLabel = getCurrencyLabel()
   const tokensOnly = currencyMeta.kind === 'tokens'
 
+  const currentBalance = () => {
+    if (balanceType === 'tokens') return props.currentTokens ?? 0
+    if (balanceType === 'requests') return props.currentRequests ?? 0
+    return props.currentQuota
+  }
+
   const amountValue = parseFloat(amount) || 0
-  const quotaValue = parseQuotaFromDollars(Math.abs(amountValue))
+  const balanceValue = () => {
+    if (balanceType === 'wallet') {
+      return mode === 'override'
+        ? parseQuotaFromDollars(Math.max(0, amountValue))
+        : parseQuotaFromDollars(Math.abs(amountValue))
+    }
+    return Math.trunc(Math.max(0, amountValue))
+  }
+
+  const formatBalanceValue = (value: number) => {
+    if (balanceType === 'wallet') return formatQuota(value)
+    return value.toLocaleString()
+  }
 
   const getPreviewText = () => {
-    const current = props.currentQuota
-    const val = quotaValue
-    switch (mode) {
-      case 'add':
-        return `${t('Current quota')}: ${formatQuota(current)}  +${formatQuota(val)} = ${formatQuota(current + val)}`
-      case 'subtract':
-        return `${t('Current quota')}: ${formatQuota(current)}  -${formatQuota(val)} = ${formatQuota(current - val)}`
-      case 'override': {
-        const overrideQuota = parseQuotaFromDollars(amountValue)
-        return `${t('Current quota')}: ${formatQuota(current)} → ${formatQuota(overrideQuota)}`
-      }
-      default:
-        return ''
+    const current = currentBalance()
+    const val = balanceValue()
+    if (mode === 'override') {
+      return `${t('Current balance')}: ${formatBalanceValue(current)} → ${formatBalanceValue(val)}`
     }
+    const next = mode === 'add' ? current + val : Math.max(0, current - val)
+    const sign = mode === 'add' ? '+' : '-'
+    return `${t('Current balance')}: ${formatBalanceValue(current)} ${sign}${formatBalanceValue(val)} = ${formatBalanceValue(next)}`
+  }
+
+  const balanceLabel = (type: UserBalanceType) => {
+    if (type === 'tokens') return t('Tokens')
+    if (type === 'requests') return t('Requests')
+    return t('Wallet')
+  }
+
+  const unitLabel = () => {
+    if (balanceType === 'tokens') return t('Tokens')
+    if (balanceType === 'requests') return t('Requests')
+    return currencyLabel
+  }
+
+  const placeholder = () => {
+    if (balanceType === 'tokens') return t('Enter token count')
+    if (balanceType === 'requests') return t('Enter request count')
+    if (tokensOnly) return t('Enter amount in tokens')
+    return t('Enter amount in {{currency}}', { currency: currencyLabel })
+  }
+
+  const modeLabel = (value: QuotaAdjustMode) => {
+    if (value === 'add') return t('Add')
+    if (value === 'subtract') return t('Subtract')
+    return t('Override')
   }
 
   const handleConfirm = async () => {
-    if (!amount && mode !== 'override') return
-    if (quotaValue <= 0 && mode !== 'override') return
+    const value = balanceValue()
+    if (value <= 0 && mode !== 'override') return
 
     setLoading(true)
     try {
-      const value =
-        mode === 'override' ? parseQuotaFromDollars(amountValue) : quotaValue
       const result = await adjustUserQuota({
         id: props.userId,
         action: 'add_quota',
         mode,
-        value: mode === 'override' ? value : Math.abs(value),
+        value,
+        balance_type: balanceType,
       })
       if (result.success) {
         toast.success(t('Quota adjusted successfully'))
@@ -105,9 +147,7 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
     props.onOpenChange(false)
   }
 
-  const placeholder = tokensOnly
-    ? t('Enter amount in tokens')
-    : t('Enter amount in {{currency}}', { currency: currencyLabel })
+  const amountStep = balanceType === 'wallet' && !tokensOnly ? 0.000001 : 1
 
   return (
     <Dialog
@@ -122,19 +162,43 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
           <Button variant='outline' onClick={handleCancel}>
             {t('Cancel')}
           </Button>
-          <Button onClick={handleConfirm} disabled={loading}>
+          <Button onClick={() => void handleConfirm()} disabled={loading}>
             {loading ? t('Processing...') : t('Confirm')}
           </Button>
         </>
       }
     >
       <div className='space-y-4'>
+        <div className='space-y-2'>
+          <Label>{t('Balance type')}</Label>
+          <div className='flex flex-wrap gap-1'>
+            {BALANCE_TYPES.map((type) => (
+              <Button
+                key={type}
+                type='button'
+                variant='outline'
+                size='sm'
+                className={cn(
+                  balanceType === type &&
+                    'bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground'
+                )}
+                onClick={() => {
+                  setBalanceType(type)
+                  setAmount('')
+                }}
+              >
+                {balanceLabel(type)}
+              </Button>
+            ))}
+          </div>
+        </div>
+
         <div className='text-muted-foreground text-sm'>{getPreviewText()}</div>
 
         <div className='space-y-2'>
           <Label>{t('Mode')}</Label>
           <div className='flex gap-1'>
-            {(['add', 'subtract', 'override'] as const).map((m) => (
+            {ADJUST_MODES.map((m) => (
               <Button
                 key={m}
                 type='button'
@@ -149,11 +213,7 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
                   setAmount('')
                 }}
               >
-                {m === 'add'
-                  ? t('Add')
-                  : m === 'subtract'
-                    ? t('Subtract')
-                    : t('Override')}
+                {modeLabel(m)}
               </Button>
             ))}
           </div>
@@ -161,17 +221,17 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
 
         <div className='space-y-2'>
           <Label>
-            {t('Amount')} ({currencyLabel})
+            {t('Amount')} ({unitLabel()})
           </Label>
           <Input
             type='number'
-            step={tokensOnly ? 1 : 0.000001}
-            min={mode === 'override' ? undefined : 0}
-            placeholder={placeholder}
+            step={amountStep}
+            min={mode === 'override' ? 0 : undefined}
+            placeholder={placeholder()}
             value={amount}
             onChange={(e) => setAmount(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') handleConfirm()
+              if (e.key === 'Enter') void handleConfirm()
             }}
           />
         </div>

@@ -134,6 +134,63 @@ func TestManageUserDemoteAdvancesAuthVersionAndRevokesSessionsOnce(t *testing.T)
 	assert.Equal(t, 1, sessionUpdateCount)
 }
 
+func TestManageUserAdjustsTokenAndRequestBalances(t *testing.T) {
+	db := setupManageUserTestDB(t)
+	user := model.User{
+		Username: "managed-balance-user", Password: "password", Role: common.RoleCommonUser,
+		Status: common.UserStatusEnabled, Group: "default", AuthVersion: 1, AffCode: "balance-aff",
+		TokensBalance: 100, RequestsBalance: 5,
+	}
+	require.NoError(t, db.Create(&user).Error)
+
+	steps := []struct {
+		name         string
+		body         string
+		wantTokens   int64
+		wantRequests int
+	}{
+		{
+			name: "add tokens", body: fmt.Sprintf(`{"id":%d,"action":"add_quota","mode":"add","value":50,"balance_type":"tokens"}`, user.Id),
+			wantTokens: 150, wantRequests: 5,
+		},
+		{
+			name: "subtract tokens", body: fmt.Sprintf(`{"id":%d,"action":"add_quota","mode":"subtract","value":30,"balance_type":"tokens"}`, user.Id),
+			wantTokens: 120, wantRequests: 5,
+		},
+		{
+			name: "override tokens", body: fmt.Sprintf(`{"id":%d,"action":"add_quota","mode":"override","value":7,"balance_type":"tokens"}`, user.Id),
+			wantTokens: 7, wantRequests: 5,
+		},
+		{
+			name: "add requests", body: fmt.Sprintf(`{"id":%d,"action":"add_quota","mode":"add","value":3,"balance_type":"requests"}`, user.Id),
+			wantTokens: 7, wantRequests: 8,
+		},
+		{
+			name: "subtract requests", body: fmt.Sprintf(`{"id":%d,"action":"add_quota","mode":"subtract","value":2,"balance_type":"requests"}`, user.Id),
+			wantTokens: 7, wantRequests: 6,
+		},
+		{
+			name: "override requests", body: fmt.Sprintf(`{"id":%d,"action":"add_quota","mode":"override","value":9,"balance_type":"requests"}`, user.Id),
+			wantTokens: 7, wantRequests: 9,
+		},
+	}
+	for _, step := range steps {
+		recorder := performManageUserRequest(t, step.body)
+		require.Contains(t, recorder.Body.String(), `"success":true`, step.name)
+
+		var updated model.User
+		require.NoError(t, db.First(&updated, user.Id).Error)
+		assert.Equal(t, step.wantTokens, updated.TokensBalance, step.name)
+		assert.Equal(t, step.wantRequests, updated.RequestsBalance, step.name)
+	}
+
+	recorder := performManageUserRequest(t, fmt.Sprintf(`{"id":%d,"action":"add_quota","mode":"subtract","value":10,"balance_type":"requests"}`, user.Id))
+	assert.Contains(t, recorder.Body.String(), `"success":false`)
+	var unchanged model.User
+	require.NoError(t, db.First(&unchanged, user.Id).Error)
+	assert.Equal(t, 9, unchanged.RequestsBalance)
+}
+
 func TestManageUserDeleteReturnsImmediatelyAndUnknownActionFails(t *testing.T) {
 	db := setupManageUserTestDB(t)
 	deleted := model.User{
