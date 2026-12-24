@@ -200,7 +200,7 @@ export function OnlineSearchSettingsSection({
                   <div className='flex min-w-0 items-center gap-2'>
                     <Select value={field.value} onValueChange={field.onChange}>
                       <FormControl className='min-w-0 flex-1'>
-                        <SelectTrigger className='w-full min-w-0'>
+                        <SelectTrigger className='h-8 w-full min-w-0'>
                           <SelectValue>
                             {t(searchEngineLabels[field.value])}
                           </SelectValue>
@@ -224,7 +224,7 @@ export function OnlineSearchSettingsSection({
                     <Button
                       type='button'
                       variant='outline'
-                      className='shrink-0'
+                      className='h-8 shrink-0'
                       onClick={() => void testSearchEngine()}
                       disabled={testingSearch || engine === 'disabled'}
                     >
@@ -233,6 +233,44 @@ export function OnlineSearchSettingsSection({
                         : t('Test search engine')}
                     </Button>
                   </div>
+                  {(searchTestResult || searchTestError) && (
+                    <div
+                      role={searchTestError ? 'alert' : 'status'}
+                      className='space-y-2 p-3 text-sm'
+                    >
+                      {searchTestError && (
+                        <p className='text-destructive'>{searchTestError}</p>
+                      )}
+                      {!searchTestError && searchTestResult && (
+                        <>
+                          <p>
+                            {t('Received {{count}} results in {{latency}} ms.', {
+                              count: searchTestResult.count,
+                              latency: searchTestResult.latency_ms,
+                            })}
+                          </p>
+                          {searchTestResult.results.map((result) => (
+                            <a
+                              key={result.url}
+                              href={result.url}
+                              target='_blank'
+                              rel='noreferrer noopener'
+                              className='text-primary block truncate underline'
+                            >
+                              {result.title || result.url}
+                            </a>
+                          ))}
+                          {searchTestResult.count === 0 && (
+                            <p className='text-muted-foreground'>
+                              {t(
+                                'The search request succeeded but returned no results.'
+                              )}
+                            </p>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  )}
                   <FormDescription>
                     {t(
                       'All enabled tools and :online use this engine. Only SearXNG supports image search. Queries are never forwarded to a fallback engine.'
@@ -347,45 +385,6 @@ export function OnlineSearchSettingsSection({
               )}
             />
           </SettingsFormGrid>
-
-          {(searchTestResult || searchTestError) && (
-            <div
-              role={searchTestError ? 'alert' : 'status'}
-              className='space-y-2 rounded-md border p-3 text-sm'
-            >
-              {searchTestError && (
-                <p className='text-destructive'>{searchTestError}</p>
-              )}
-              {!searchTestError && searchTestResult && (
-                <>
-                  <p>
-                    {t('Received {{count}} results in {{latency}} ms.', {
-                      count: searchTestResult.count,
-                      latency: searchTestResult.latency_ms,
-                    })}
-                  </p>
-                  {searchTestResult.results.map((result) => (
-                    <a
-                      key={result.url}
-                      href={result.url}
-                      target='_blank'
-                      rel='noreferrer noopener'
-                      className='text-primary block truncate underline'
-                    >
-                      {result.title || result.url}
-                    </a>
-                  ))}
-                  {searchTestResult.count === 0 && (
-                    <p className='text-muted-foreground'>
-                      {t(
-                        'The search request succeeded but returned no results.'
-                      )}
-                    </p>
-                  )}
-                </>
-              )}
-            </div>
-          )}
 
           <div className='space-y-1'>
             <Label>{t('Where the search tool is available')}</Label>

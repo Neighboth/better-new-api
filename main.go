@@ -54,6 +54,13 @@ func main() {
 		common.FatalLog("failed to prepare runtime data ownership: " + err.Error())
 		return
 	}
+	// A Compose-pinned non-root UID cannot chown a bind-mounted /data. Fall
+	// back to a writable runtime root before any relative path is resolved.
+	// PrepareRuntimeDataOwnership already repairs /data when the process is
+	// root, so this is normally a no-op.
+	if _, changed := service.EnsureWritableRuntimeRoot(); changed {
+		common.SysLog("runtime: using the configured writable fallback root")
+	}
 	if service.RunPlaygroundSandboxWorker() {
 		return
 	}

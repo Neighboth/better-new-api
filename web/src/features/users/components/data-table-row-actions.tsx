@@ -197,15 +197,24 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
           {t('Details')}
         </Button>
         {canDelete && currentUser && currentUser.role > user.role && (
-          <Button
-            variant='ghost'
-            size='sm'
-            className='text-destructive h-8 gap-1.5 px-2 text-xs'
-            onClick={handleDelete}
-          >
-            <Trash2 className='size-3.5' />
-            {t('Permanently delete')}
-          </Button>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  variant='ghost'
+                  size='icon-sm'
+                  className='text-destructive hover:text-destructive'
+                  onClick={handleDelete}
+                  aria-label={t('Permanently delete')}
+                  title={t('Permanently delete')}
+                >
+                  <Trash2 className='size-3.5' />
+                </Button>
+              }
+            >
+              <TooltipContent>{t('Permanently delete')}</TooltipContent>
+            </TooltipTrigger>
+          </Tooltip>
         )}
       </div>
     )

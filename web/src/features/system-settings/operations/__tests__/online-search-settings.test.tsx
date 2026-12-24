@@ -69,6 +69,14 @@ it('saves the selected engine and surface flags together and preserves the SearX
     )
     const testResult = await screen.findByText(/Received 1 results in 42 ms/)
     expect(testResult).toBeInTheDocument()
+    expect(testResult).not.toHaveClass('border')
+    const engineItem = testResult.closest('[data-slot=form-item]')
+    expect(engineItem).not.toBeNull()
+    expect(
+      engineItem?.contains(
+        screen.getByRole('button', { name: 'Test search engine' })
+      )
+    ).toBeTruthy()
     const surfacesHeading = screen.getByText(
       'Where the search tool is available'
     )

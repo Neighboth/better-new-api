@@ -307,6 +307,13 @@
 
 **Doğrulama ve sınır:** Linux build + model testleri PASS. Gerçek Docker image build bu makinede yapılmadı (Docker yok); `docker build` ve Linux runtime davranışı ayrı host kanıtı ister.
 
+### 9.3 Yazılmayan bind-mounted `/data` için geçerli runtime kök yedeği — `VERIFIED_LOCAL` (kod) / production `BLOCKED` (canlı mount kanıtı)
+**İstenen:** Compose `user: "10001:10001"` ile bind-mounted `/data`'nın sahibi başka bir UID olduğunda işlemin `/data`'ya yazamaması; compose veya izinler değiştirilmeden, `0777`/host-root kullanılmadan çözüm.
+
+**Yapılan:** `service/runtime_root.go` + `service/runtime_root_test.go` (5 test) eklendi. `EnsureWritableRuntimeRoot()` çalışma dizininin yazılabilirliğini tek seferlik proplerle denetler; yazılamıyorsa `NEW_API_RUNTIME_ROOT` (varsayılan `os.TempDir()/new-api-runtime`) altına geçer, dizini oluşturur ve doğrular; chdir başarısız veya yedek de kullanılamazsa eski dizinde kalır ve hata loglar. `main.go` içinde `PrepareRuntimeDataOwnership()` dan sonra çağrılır, root olduğunda normalde no-op'dur. compose/document Dockerfile veya izin değiştirilmedi; `0777`/host-root yok.
+
+**Doğrulama ve sınır:** `go test ./service -run 'TestEnsureWritableRuntimeRoot'` 5 test PASS; full `go test ./...` PASS; `go build ./...` PASS; `GOOS=linux` cross-build PASS. Gerçek bind-mount/UID/SELinux/ACL/disk senaryosu bu makinede (Windows, Docker daemon yok) üretilemiyor; production canlı mount kanıtı ayrı gerektirir, bu nedenle canlı-kanıt boyutu `BLOCKED`, kod sözleşmesi `VERIFIED_LOCAL`.
+
 ---
 
 ## 10. Doğrulama özeti
@@ -316,7 +323,7 @@
 - `go build ./...`: **PASS**; `cd relaykit && GOWORK=off go build ./...`: **PASS**.
 - `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build ./...` ve `go test -c ./service`: **PASS** (Linux'a özel dosyalar derleniyor; çalıştırma Windows'ta yapılamadı).
 - `gofmt` tüm değişen Go dosyalarına uygulandı; `git diff --check` yalnızca Dockerfile LF/CRLF uyarısıyla **PASS**.
-- Öne çıkan test grupları: `TestPublicProxyObservations*`, `TestListProxyPoolPublicListsHandler*`, `TestProxyChannelDetailSkipsPublicLists*`, `TestVPNGateWatchdog*` (10 tekrarlı), `TestPsiphonRuntime*`, `TestEnsureWritableStorageDir*`, `TestPreflightUploadsStorage*`, `TestVideoStorage*`, `TestWatermark*`, `TestManageUserAdjustsTokenAndRequestBalances`, `TestStudioReference*`, `TestPricing*`.
+- Öne çıkan test grupları: `TestPublicProxyObservations*`, `TestListProxyPoolPublicListsHandler*`, `TestProxyChannelDetailSkipsPublicLists*`, `TestVPNGateWatchdog*` (10 tekrarlı), `TestPsiphonRuntime*`, `TestEnsureWritableRuntimeRoot*` (5 test), `TestEnsureWritableStorageDir*`, `TestPreflightUploadsStorage*`, `TestVideoStorage*`, `TestWatermark*`, `TestManageUserAdjustsTokenAndRequestBalances`, `TestStudioReference*`, `TestPricing*`.
 
 ### Frontend (bu makine, 2026-12-24)
 - `bunx tsgo -b --pretty false`: **PASS** (çıktı yok).

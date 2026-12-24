@@ -435,7 +435,7 @@ export function StudioReuseActions(props: {
             >
               <SelectTrigger
                 aria-labelledby='studio-reuse-model-label'
-                className='border-border/60 bg-background h-9 w-full rounded-xl border px-3 text-sm font-medium'
+                className='border-border/60 bg-background h-8 w-full rounded-lg border px-3 text-sm font-medium'
               >
                 <SelectValue placeholder={t('Select Model')}>
                   {selected
