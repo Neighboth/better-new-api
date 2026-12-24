@@ -475,7 +475,25 @@ func copySandboxWorkspace(source, destination string, maxBytes int64) error {
 
 // Guest UID 0 is only a namespace mapping of the non-root API account. Require
 // user namespaces explicitly: --unshare-all alone makes them best effort.
+//
+// sandboxNamespaceArgs returns the hardening set that detectBwrapBinary
+// validated on this host: the cached baseline when the hardened probe failed
+// (old bwrap without the flags, or Docker's read-only /proc/sys breaking the
+// max_user_namespaces sysctl write), otherwise the hardened set. Callers
+// always run detectBwrapBinary() first, which populates the cache safely.
 func sandboxNamespaceArgs() []string {
+	if sandboxBwrapNamespaceArgs != nil {
+		return sandboxBwrapNamespaceArgs
+	}
+	return sandboxHardenedNamespaceArgs()
+}
+
+func sandboxBaselineNamespaceArgs() []string {
+	return []string{"--unshare-all", "--unshare-user", "--uid", "0", "--gid", "0",
+		"--new-session", "--die-with-parent", "--cap-drop", "ALL"}
+}
+
+func sandboxHardenedNamespaceArgs() []string {
 	return []string{"--unshare-all", "--unshare-user", "--uid", "0", "--gid", "0",
 		"--disable-userns", "--assert-userns-disabled", "--new-session", "--die-with-parent", "--cap-drop", "ALL"}
 }

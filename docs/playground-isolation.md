@@ -2,12 +2,24 @@
 
 `/api/playground/execute` and server-side Artifact rendering use the same
 Linux worker. Run the service with a nonzero UID and GID, as in the Dockerfile.
-The startup probe on first use requires bubblewrap with user namespaces,
-`--disable-userns` and `--assert-userns-disabled`. The result is cached for
-the process lifetime. If the kernel, container policy or installed binary does
-not support these options, execution is unavailable. Keep execution disabled
-on unsupported nodes. Never add a Docker socket, privileged mode, host network,
+The startup probe on first use requires bubblewrap with unprivileged user and
+mount namespaces. It first tries the hardened argument set with
+`--disable-userns` and `--assert-userns-disabled`; on hosts where that cannot
+run (bubblewrap < 0.11 such as Debian bookworm's 0.8, or a container whose
+read-only `/proc/sys` breaks the `user.max_user_namespaces` write performed by
+newer bubblewrap), the probe retries the baseline namespace set
+(`--unshare-all --unshare-user --uid 0 --gid 0 --new-session --die-with-parent
+--cap-drop ALL`). The validated set is cached for the process lifetime and the
+worker always launches with exactly the arguments the probe verified. If
+neither set works, execution is unavailable. Keep execution disabled on
+unsupported nodes. Never add a Docker socket, privileged mode, host network,
 or a local interpreter fallback to make the probe pass.
+
+The container seccomp profile must allow unprivileged `clone` with the seven
+namespace flags and the new mount API (`mount_setattr`, `move_mount`,
+`open_tree`, `fsopen`, `fsconfig`, `fsmount`, `fspick`) — the shipped
+`sandbox-seccomp.json` does. The kernel's own capability checks remain the
+security boundary for those syscalls.
 
 ## What guest root means
 

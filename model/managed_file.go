@@ -12,7 +12,7 @@ type ManagedFile struct {
 	Name          string `json:"name" gorm:"type:varchar(255);not null"`
 	IsDir         bool   `json:"is_dir" gorm:"not null;default:false"`
 	Size          int64  `json:"size" gorm:"not null;default:0"`
-	Content       []byte `json:"-" gorm:"type:longblob"`                             // File raw content backup in database
+	Content       []byte `json:"-"` // File raw content backup in database
 	Password      string `json:"password" gorm:"type:varchar(255);default:''"`
 	EnableCaptcha bool   `json:"enable_captcha" gorm:"not null;default:false"`
 	CreatedAt     int64  `json:"created_at" gorm:"index"`

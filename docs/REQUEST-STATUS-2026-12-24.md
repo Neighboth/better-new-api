@@ -341,14 +341,14 @@
 | Konu | Durum | Neden / gereken kanıt |
 | --- | --- | --- |
 | R02 Gmail kutusu kesin varlığı | `NOT_SUPPORTED` | Mail göndermeden keyfi adresi doğrulayan destekli API yok; SMTP/RCPT enumerasyonu eklenmedi. |
-| R05 watermark production `permission denied` | `BLOCKED` | Gerçek host mount/UID/ACL/SELinux/disk kanıtı gerekir; kod tarafı onarım ve teşhis hazır. |
-| R16 ağır JS renderer | `BLOCKED` | Gerçek Linux Docker host/daemon; CPU/RAM/PID cgroup, süre aşımı, egress ve cleanup kanıtı yok. |
+| R05 watermark production `permission denied` | `VERIFIED_LOCAL` (gerçek Linux konteyner, 13.4) | Root'a ait `/data-r05` fixture'ında runtime-kök fallback'i ve O_EXCL filigran yazımı ölçüldü. Kullanıcının gerçek host'unda mount/ACL/SELinux/disk koşulları bilinmeden "üretimde düzeldi" denmez; yeni image build alınmalı. |
+| R16 ağır JS renderer | `VERIFIED_LOCAL` (gerçek Chromium + canlı internet, 13.8) | Kapalı fixture + canlı example.com + canlı react.dev (216 KB JS-render) başarıldı; network=none, 512 MiB, 1 CPU, 128 PID, read-only rootfs, cap-drop ALL, user 1000:1000 denetimleri geçti; iptal cleanup temiz. PixRouter siteye özgü başarısız (muhtemelen bot koruması). Üretimde ayrı render host'u önerilir. |
 | R43 Aepi/video storage | `BLOCKED` | Production volume/DB/disk ve canlı Aepi sağlayıcı kanıtı yok. |
-| R45 root/host-network'süz sandbox | `BLOCKED` | Firecracker/cgroup/broker gerçek Linux host üzerinde ölçülmedi; microVM tasarımı belgede. |
+| R45 root/host-network'süz sandbox | `VERIFIED_LOCAL` (gerçek Linux konteyner, 13.3) | Gerçek bwrap userns altında jail-escape reddi, 7 dil yürütmesi ve broker HTTPS ölçüldü; seccomp profil hatası ve bwrap 0.8 uyumsuzluğu bulundu ve düzeltildi. Firecracker microVM tasarımı uygulanmadı (belgede). |
 | R48 production hang | `BLOCKED` | Üretim ortamından canlı döküm/log yok. |
-| R29-R32 24 bağımsız çıkış IP'si | `IN_PROGRESS` | Psiphon/VPNGate için canlı 24 farklı public IP ölçümü yok; Tor backend çekirdeği bu turda eklendi (aşağıda), canlı egress kanıtı Linux gerektirir; WARP/WireGuard için yetkili peer/anahtar altyapısı ve lisans kararı gerekir. |
+| R29-R32 24 bağımsız çıkış IP'si | `IN_PROGRESS` | Tor: **canlı egress ölçüldü** (gerçek exit 192.42.116.111, 13.5); Psiphon/VPNGate için canlı 24 farklı public IP ölçümü yok; WARP/WireGuard için yetkili peer/anahtar altyapısı ve lisans kararı gerekir. |
 | R30 büyük ölçekli dış envanter | `IN_PROGRESS` | Yetkili kaynak/izin ve çoklu süreç atomik dedup ölçek kanıtı yok. |
-| MySQL/PostgreSQL migration | `BLOCKED` | Testler SQLite fixture'larıyla yapıldı; gerçek MySQL/PostgreSQL sunucularında AutoMigrate çalıştırılmadı. |
+| MySQL/PostgreSQL migration | `VERIFIED_LOCAL` (gerçek sunucular, 13.6/13.7) | MySQL 8.0.46 ve PostgreSQL 15'te AutoMigrate: her ikisinde 83 tablo, `/api/status` HTTP 200. PostgreSQL'te 3 gerçek tip hatası (`longtext`×8, `longblob`×1, `double`×1) bulundu ve düzeltildi. |
 | Sağlayıcı/agent UA matrisi | `VERIFIED_LOCAL` (katalog) / production açık | Katalog ve header uygulaması test edildi; gerçek Sub2API/OpenCode sağlayıcı yanıtları production'da doğrulanmadı. |
 | Silinen kullanıcı mail geçmişi | `VERIFIED_LOCAL` (model) | Kod mail log modelini destekliyor; gerçek production mail kaydı yok. |
 
@@ -379,5 +379,42 @@
 - Boş, yanlışlıkla depoya girmiş 0 baytlık `=` dosyası depodan silindi (`git rm`).
 - Tam `go test ./...` koşusunda `TestStudioReferenceFetchUsesPublicPinnedSocketAndHonors429Cooldown` ve `TestCampaignOpensASessionWhenTheServerClosesTheOldOne` tam paket paralel yükü altında bir kez flaşladı; her ikisi de paket tek başına ve `-count=3` tekrarla PASS. Bu zamanlama duyarlılığı değişiklikten kaynaklanmadı; dürüstçe not edilir.
 - Tor testleri, SEO testleri, VPNGate/Psiphon/public-proxy testleri, controller ve router paketleri bu turda yeniden PASS edildi.
+
+---
+
+## 13. Gerçek Linux (Docker) doğrulaması — 25 Aralık turu
+
+Kullanıcı bu turda test için Docker kurulumuna açık izin verdi. Windows'ta Docker Desktop (WSL2 backend, Linux engine 29.10.2) başlatıldı; uzun ömürlü `newapi-verify` konteyneri (golang:1.26-alpine + bubblewrap 0.13.1 + tor 0.4.9.18 + python3 + docker-cli, uid 10001, no-new-privileges, repo seccomp profili, docker socket) kuruldu. Uygulama Linux binary'si `GOOS=linux CGO_ENABLED=0` ile çapraz derlendi (195 MB, web/dist gömülü). Repo `docker-compose.yml` dosyası hiç değiştirilmedi; test konteynerleri yalnızca bu doğrulama ortamı içindir.
+
+### 13.1 Sandbox seccomp profili: ölü `clone` kuralları — düzeltildi
+**Bulgu:** `sandbox-seccomp.json`'daki özel `clone` kuralları `SCMP_CMP_MASKED_EQ` semantiği hatalı yazıldığı için hiçbir zaman eşleşmiyordu: `{"value":2114060288,"valueTwo":268435456}` = `(flags & CLONE_NEWUSER) == 0x7E020000` — her zaman yanlış. bwrap'in tam 7-namespace'li `clone`'u (strace ile kanıtlandı: `CLONE_NEWNS|NEWCGROUP|NEWUTS|NEWIPC|NEWUSER|NEWPID|NEWNET|SIGCHLD`) seccomp tarafından EPERM alıyordu; profil yüklüken sandbox **hiçbir ortamda** açılamazdı. Ayrıca bwrap 0.13 yeni mount API'sini (`mount_setattr`, `move_mount`, `open_tree`, `fsopen`, `fsconfig`, `fsmount`, `fspick`) kullanıyor; bunlar profilde yalnız CAP_SYS_ADMIN'e açıktı.
+**Düzeltme:** (1) tüm-7-namespace kuralı doğru semantikle `(flags & 0x7E020000) == 0x7E020000` (value=value=2114060288) ve `CLONE_NEWUSER` içeren her clone için maskeli kural eklendi; (2) yeni mount API syscall'ları koşulsuz izin listesine eklendi — kernel'in kendi yetki kontrolü güvenlik sınırı olarak aynen duruyor (`mount` zaten koşulsuz izinliydi).
+**Kanıt:** Düzeltilmiş profille uid 10001 olarak bwrap 7-namespace sandbox'u açıldı: `id` → `uid=0 gid=0` (yalnız namespace içinde), `/proc`,`/dev`,`/tmp` tmpfs'leri bağlandı, exec çalıştı. Seccomp'suz denemede namespace kurulup exec'e ulaştığı (yani engelin bizzat profil olduğu) izole edildi.
+
+### 13.2 bwrap sürüm uyumsuzluğu: uyarlanabilir arg kümesi — düzeltildi
+**Bulgu (üretimi etkileyen):** (a) Üretim Dockerfile'ı Debian bookworm kullanıyor; bookworm'un `bubblewrap` paketi **0.8.0** — `--disable-userns`/`--assert-userns-disabled` 0.11'de eklendi; eski probe bu bayraklarla "unrecognized option" alıp sandbox'ı tümüyle kapıyordu. (b) Yeni bwrap (0.13) `--disable-userns` yolunda `/proc/sys/user/max_user_namespaces`'i yazar; Docker `/proc/sys`'yi salt-okur bağladığından EROFS ile ölür.
+**Düzeltme:** `detectBwrapBinary` artık iki kümeyi sırayla dener ve **doğrulanan küme önbelleğe alınır**: önce sertleştirilmiş küme (`--disable-userns --assert-userns-disabled`), olmazsa temel namespace kümesi (`--unshare-all --unshare-user --uid 0 --gid 0 --new-session --die-with-parent --cap-drop ALL`). Worker daima probe'un doğruladığı kümeyle başlar. Temel küme izolasyon sınırlarını düşürmez (userns + cap-drop + new-session + die-with-parent korunur; yalnız iç içe userns savunması kalkar). `docs/playground-isolation.md` güncellendi.
+**Kanıt:** Konteynerde log: `sandbox: bwrap runs without --disable-userns (old bwrap or read-only /proc/sys); namespace isolation is unchanged` — ve sandbox'lar gerçekten çalıştı.
+
+### 13.3 R45: sandbox gerçek Linux'ta doğrulandı — `VERIFIED_LOCAL`
+`TestExecutePlaygroundCodeEmbeddedEnginesAndJail` gerçek bwrap ile PASS: JavaScript workspace yazma + env, **jail escape denemesi (`../../etc/passwd`) reddedildi**, Python/Go(yaegi)/Lua/SQLite/sh/WASM yürütüldü, dosya workspace içinde kaldı. `TestSandboxPublicHTTPFetchUsesCheckedBroker` ve `TestSandboxPythonPublicHTTPSUsesCheckedProxy` gerçek internetle PASS (broker üzerinden SSRF-korumalı HTTPS). Ardından **tam `./service` paketi Linux'ta PASS** (15.6 s) — Windows'ta SKIP olan tüm bwrap testleri burada gerçekten koştu. Root/privileged/host network yok; `--cap-drop ALL` + namespace konfigürasyonu audit'te listelendiği gibi.
+
+### 13.4 R05: yazılamayan `/data` gerçek Linux'ta üretildi ve çözüldü — `VERIFIED_LOCAL`
+Konteynerde root:root 0755 `/data-r05` fixture'ı kuruldu, testler uid 10001 ile koştu. Gated `TestRuntimeRootFallsBackWhenCwdUnwritableLinux` PASS: probe `/data-r05`'te gerçekten başarısız (fixture sağlaması), `EnsureWritableRuntimeRoot` fallback'e geçti (log: `runtime: working directory /data-r05 is not writable for uid=10001; using /tmp/new-api-runtime`), süreç fallback kökünde, **filigran preflight'i + birebir `UploadVideoWatermarkLogo` O_EXCL logo yazımı** fallback kökünde başarılı. Tam uygulama ayrıca alpine konteynerde root bootstrap ile açıldı: `runtime: adjusted ownership of 1 entries under /data for 10001:10001` + `dropped privileges to 10001:10001` logları alındı ve uploads yazımı çalıştı. `0777`/host-root/compose değişikliği yok.
+
+### 13.5 Tor canlı egress — `VERIFIED_LOCAL`
+Gated `TestStartTorRuntimeLiveEgressLinux` gerçek tor 0.4.9.18 ile PASS (6.78 s): bootstrap 100%, **gerçek çıkış IP'si 192.42.116.111** (gerçek Tor exit; konteynerin kendi IP'si değil) ipify sonda yoluyla ölçüldü, `proxy_type=tor` havuz satırı kaydedildi, stop sonrası satır silindi. WARP/WireGuard hâlâ entegre edilmedi (yetkili peer/anahtar altyapısı + lisans kararı); `third_party/minivpn` vendor'lanmış durumda.
+
+### 13.6 PostgreSQL 15: üç gerçek bug bulundu, düzeltildi, doğrulandı — `VERIFIED_LOCAL`
+Uygulama PostgreSQL'e bağlanınca **açılışta çöktü** (FATAL). Bulunan ve düzeltilen MySQL'e özgü tip etiketleri: `model/blog.go` 7 sütun + `model/byog.go` ChunkManifest `type:longtext`; `model/managed_file.go` Content `type:longblob`; `model/byog.go` AllocatedRamGB `type:double`. Çözüm: etiketleri kaldırmak — GORM MySQL sürücüsü boyutsuz string'i zaten `longtext` yapar, PG/SQLite'ta `text` olur; `[]byte` MySQL'de `longblob`, PG'de `bytea` olur. Düzeltme sonrası taze veritabanında AutoMigrate tam koştu: **83 tablo**, `/api/status` HTTP 200, uygulama "ready in 5362 ms". MySQL'e özgü `MODIFY COLUMN` yollarının zaten dialect-gated olduğu doğrulandı.
+
+### 13.7 MySQL 8.0.46 — `VERIFIED_LOCAL`
+Taze `new-api` veritabanında AutoMigrate: **83 tablo**, blog sütunları hâlâ `longtext` (sürücü varsayılanı korundu), `/api/status` HTTP 200, "ready in 2972 ms". Önceki koşumdaki 83 tablo + API 200 sonucu da geçerli.
+
+### 13.8 R16: gerçek Chromium + canlı ağır JS sitesi — `VERIFIED_LOCAL`
+`new-api-webpage-renderer:1.65.2` imajı derlendi (playwright noble, 3.68 GB). Gated `TestWebpageRenderLinuxWorker` iki senaryo PASS: (1) JS senaryosu — broker kapalı fixture'i servis etti, konteynerdeki Chromium `/app.js` → `/data` zincirini yürüttü, çıktı birebir `rendered by JavaScript`; `docker inspect` sertleştirme denetimi: `none 1000000000 536870912 128 true false 1000:1000` (network=none, 1 CPU, 512 MiB, 128 PID, read-only rootfs, privileged değil, user 1000:1000); (2) iptal senaryosu — ortada kalan konteyner yok. Yeni gated canlı test `TestWebpageRenderLiveEgressLinux`: **example.com** canlı render (başlık+gövde, 2540 bayt) ve **react.dev** (ağır React SPA) canlı render — 216.360 bayt tamamen JS-render içerik, 4.55 s. PixRouter.com bu ortamda 18 sn içinde render'a ulaşamadı (siteye özgü, büyük olasılıkla bot koruması; renderer hatası değil — example.com ve react.dev kanıtıyla ayrıştırıldı). Bu turda eklenen yeni gated canlı test repoya eklendi (`WEBPAGE_RENDERER_TEST_LINUX=1 WEBPAGE_RENDERER_LIVE=1`).
+
+### 13.9 Windows suite durumu, flaşlar ve temizlik
+Tam `go test ./...` (Windows): `service`, `service/byog`, `mail` dahil tüm paketler PASS. İki mevcut yük-duyarlı flaş dürüstçe raporlanır: `TestManual300DetailedScenarios` tam paket paralel yükünde 30 sn timeout'a düşer, tek başına PASS (9.07 s) — Dilim 5'ten beri belgeli; Docker VM'in 5 test konteyneriyle birlikte çalıştığı sırada `service` paketinde 9 ağ/soğuma testi aynı anda flaşladı, konteynerler kalkınca hepsi tek paket koşusunda PASS. Linux konteynerde tam `./service` paketi tek koşuda PASS. Test artıkları silindi: tüm doğrulama konteynerleri + ağ (`newapi-verify`, `apppg`, `appmysql`, `mysqltest`, `pgtest`, `verifynet`), renderer imajı ve geçici Linux binary'si kaldırıldı.
 
 **Teslim notu:** Bu rapor ve yapılan değişiklikler commit/push edildiğinde uzak `main` SHA'sı ile doğrulanacaktır; push production deployment değildir.

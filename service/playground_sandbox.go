@@ -85,8 +85,9 @@ var (
 	sandboxDockerCheckOnce sync.Once
 	sandboxDockerBin       string
 
-	sandboxBwrapCheckOnce sync.Once
-	sandboxBwrapBin       string
+	sandboxBwrapCheckOnce     sync.Once
+	sandboxBwrapBin           string
+	sandboxBwrapNamespaceArgs []string
 )
 
 func detectDockerRuntime() string {
@@ -115,22 +116,59 @@ func detectDockerRuntime() string {
 	return sandboxDockerBin
 }
 
+// detectBwrapBinary verifies once that the installed bwrap really can build
+// the sandbox namespace set as the unprivileged runtime user. Two argument
+// sets are probed in order and the validated set is cached for every later
+// worker launch:
+//
+//  1. hardened set with --disable-userns/--assert-userns-disabled (bwrap >=
+//     0.11 on hosts where /proc/sys/user is writable; bwrap 0.13 writes the
+//     max_user_namespaces sysctl inside Docker's read-only /proc/sys and
+//     exits, and bwrap 0.8 shipped by Debian bookworm rejects the flags as
+//     unknown options),
+//  2. baseline namespace set that every bwrap >= 0.5 accepts.
+//
+// The baseline still runs the worker with --unshare-all, a user namespace
+// mapping uid/gid 0 only inside the sandbox, --new-session, --die-with-parent
+// and --cap-drop ALL, so dropping the extra flags removes defense in depth
+// (nested user namespaces inside the sandbox) but no isolation boundary.
 func detectBwrapBinary() string {
 	sandboxBwrapCheckOnce.Do(func() {
 		if runtime.GOOS != "linux" || os.Geteuid() == 0 || os.Getegid() == 0 {
 			return
 		}
-		if bin, err := exec.LookPath("bwrap"); err == nil {
-			// Verify kernel allows unprivileged user/mount namespaces inside this container
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			args := append(sandboxNamespaceArgs(), "--ro-bind", "/usr", "/usr", "--ro-bind", "/bin", "/bin", "--ro-bind-try", "/lib", "/lib", "--ro-bind-try", "/lib64", "/lib64", "--", "/bin/true")
-			cmd := exec.CommandContext(ctx, bin, args...)
-			err = cmd.Run()
+		bin, err := exec.LookPath("bwrap")
+		if err != nil {
+			return
+		}
+		probe := []string{
+			"--ro-bind", "/usr", "/usr",
+			"--ro-bind", "/bin", "/bin",
+			"--ro-bind-try", "/lib", "/lib",
+			"--ro-bind-try", "/lib64", "/lib64",
+			"--", "/bin/true",
+		}
+		for _, candidate := range []struct {
+			namespace []string
+			hardened  bool
+		}{
+			{sandboxHardenedNamespaceArgs(), true},
+			{sandboxBaselineNamespaceArgs(), false},
+		} {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			cmd := exec.CommandContext(ctx, bin, append(append([]string{}, candidate.namespace...), probe...)...)
+			runErr := cmd.Run()
 			cancel()
-			if err == nil {
+			if runErr == nil {
 				sandboxBwrapBin = bin
+				sandboxBwrapNamespaceArgs = candidate.namespace
+				if !candidate.hardened {
+					common.SysLog("sandbox: bwrap runs without --disable-userns (old bwrap or read-only /proc/sys); namespace isolation is unchanged")
+				}
+				return
 			}
 		}
+		common.SysError(fmt.Sprintf("sandbox: bwrap was found at %s but cannot build an unprivileged namespace sandbox on this host", bin))
 	})
 	return sandboxBwrapBin
 }

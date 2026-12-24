@@ -135,7 +135,7 @@ type ByogModel struct {
 	DownloadUrl      string `json:"download_url" gorm:"type:varchar(1024);not null"`
 	FileSize         int64  `json:"file_size" gorm:"default:0"`
 	ChunkSize        int    `json:"chunk_size" gorm:"default:4194304"`                         // 4MB default chunk size
-	ChunkManifest    string `json:"chunk_manifest" gorm:"type:longtext"`                       // JSON array of SHA-256 chunk hashes
+	ChunkManifest    string `json:"chunk_manifest"`                                            // JSON array of SHA-256 chunk hashes
 	ModalitiesInput  string `json:"modalities_input" gorm:"type:varchar(255);default:'text'"`  // JSON array: text, image, video, audio, document, 3d
 	ModalitiesOutput string `json:"modalities_output" gorm:"type:varchar(255);default:'text'"` // JSON array: text, image, video, audio, 3d
 	VisionMmprojUrl  string `json:"vision_mmproj_url" gorm:"type:varchar(1024)"`
@@ -222,7 +222,7 @@ type ByogNode struct {
 	FreeDiskGB        int     `json:"free_disk_gb" gorm:"default:0"`
 	Disks             string  `json:"disks" gorm:"type:text"` // JSON array of DiskPartitionInfo
 	AllocatedVramGB   int     `json:"allocated_vram_gb" gorm:"default:6"`
-	AllocatedRamGB    float64 `json:"allocated_ram_gb" gorm:"type:double;default:8"`
+	AllocatedRamGB    float64 `json:"allocated_ram_gb" gorm:"default:8"`
 	AllocatedCores    int     `json:"allocated_cores" gorm:"default:4"`
 	HotStartEnabled   bool    `json:"hot_start_enabled" gorm:"default:false"`
 	KvCacheType       string  `json:"kv_cache_type" gorm:"type:varchar(32);default:'off'"` // off, q8_0, q4_0

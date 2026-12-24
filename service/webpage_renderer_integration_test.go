@@ -74,3 +74,35 @@ func TestWebpageRenderLinuxWorker(t *testing.T) {
 		})
 	}
 }
+
+// TestWebpageRenderLiveEgressLinux renders a real JavaScript-heavy public page
+// end to end through the hardened worker: the broker fetches live resources on
+// the app side and the Chromium inside the network=none container executes
+// them. Opt-in because it contacts the public internet:
+//
+//	WEBPAGE_RENDERER_TEST_LINUX=1 WEBPAGE_RENDERER_LIVE=1 \
+//	  go test -run TestWebpageRenderLiveEgressLinux -count=1 -v
+func TestWebpageRenderLiveEgressLinux(t *testing.T) {
+	if os.Getenv("WEBPAGE_RENDERER_TEST_LINUX") != "1" || os.Getenv("WEBPAGE_RENDERER_LIVE") != "1" {
+		t.Skip("requires dedicated Linux Docker host and opt-in live egress")
+	}
+	require.Equal(t, "linux", runtime.GOOS)
+	target := os.Getenv("WEBPAGE_RENDERER_LIVE_URL")
+	if target == "" {
+		target = "https://pixrouter.com/"
+	}
+	image := strings.TrimSpace(os.Getenv("WEBPAGE_RENDERER_IMAGE"))
+	profile := strings.TrimSpace(os.Getenv("WEBPAGE_RENDERER_SECCOMP"))
+	require.NotEmpty(t, image, "WEBPAGE_RENDERER_IMAGE must point at the built renderer image")
+	require.NotEmpty(t, profile, "WEBPAGE_RENDERER_SECCOMP must point at the renderer seccomp profile")
+
+	client := newWebpageRenderHTTPClient()
+	defer client.CloseIdleConnections()
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	page, err := renderWebpageWorker(ctx, target, "webpage-render-live-"+common.GetUUID(), client)
+	require.NoError(t, err)
+	require.NotNil(t, page)
+	t.Logf("live render title=%q markdown=%q bytes=%d", page.Title, page.Markdown, page.Bytes)
+	require.NotEmpty(t, page.Markdown, "the rendered page must contain real JavaScript-executed content")
+}

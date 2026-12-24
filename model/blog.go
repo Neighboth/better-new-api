@@ -14,25 +14,25 @@ import (
 // BlogPost is an admin-authored article rendered on the public blog pages.
 type BlogPost struct {
 	Id             int64  `json:"id" gorm:"primaryKey"`
-	Title          string  `json:"title" gorm:"type:varchar(255);not null"`
-	Summary        string  `json:"summary" gorm:"type:longtext"`
-	Content        string  `json:"content" gorm:"type:longtext"`
-	CoverImage     string  `json:"cover_image" gorm:"type:varchar(512)"`
-	Tags           string  `json:"tags" gorm:"type:varchar(512)"` // comma separated
-	SeoDescription string  `json:"seo_description" gorm:"type:varchar(512)"`
+	Title          string `json:"title" gorm:"type:varchar(255);not null"`
+	Summary        string `json:"summary"`
+	Content        string `json:"content"`
+	CoverImage     string `json:"cover_image" gorm:"type:varchar(512)"`
+	Tags           string `json:"tags" gorm:"type:varchar(512)"` // comma separated
+	SeoDescription string `json:"seo_description" gorm:"type:varchar(512)"`
 	// Per-language localized fields. Each value is a JSON object keyed by
 	// locale (e.g. {"en": "...", "tr": "..."}); English is the fallback
 	// used when a visitor's language has no dedicated entry.
-	Titles         string  `json:"titles" gorm:"type:longtext"`
-	Summaries      string  `json:"summaries" gorm:"type:longtext"`
-	Contents       string  `json:"contents" gorm:"type:longtext"`
-	TagsList       string  `json:"tags_list" gorm:"type:longtext"`
-	SeoDescriptions string `json:"seo_descriptions" gorm:"type:longtext"`
-	Published      bool    `json:"published" gorm:"default:false;index"`
-	LikeCount      int     `json:"like_count" gorm:"default:0"`
-	DislikeCount   int     `json:"dislike_count" gorm:"default:0"`
-	CreatedAt      time.Time `json:"created_at" gorm:"autoCreateTime"`
-	UpdatedAt      time.Time `json:"updated_at" gorm:"autoUpdateTime"`
+	Titles          string    `json:"titles"`
+	Summaries       string    `json:"summaries"`
+	Contents        string    `json:"contents"`
+	TagsList        string    `json:"tags_list"`
+	SeoDescriptions string    `json:"seo_descriptions"`
+	Published       bool      `json:"published" gorm:"default:false;index"`
+	LikeCount       int       `json:"like_count" gorm:"default:0"`
+	DislikeCount    int       `json:"dislike_count" gorm:"default:0"`
+	CreatedAt       time.Time `json:"created_at" gorm:"autoCreateTime"`
+	UpdatedAt       time.Time `json:"updated_at" gorm:"autoUpdateTime"`
 }
 
 // BlogComment is a member comment on a blog post; ParentId enables replies.
@@ -193,7 +193,7 @@ func ResolveBlogLocalized(preferred, rawJson, scalar string) string {
 
 // BlogLocalizedContent bundles the resolved per-locale fields for one post.
 type BlogLocalizedContent struct {
-	Title         string
+	Title          string
 	Summary        string
 	Content        string
 	Tags           string
@@ -204,7 +204,7 @@ type BlogLocalizedContent struct {
 // back to the legacy scalar columns when no per-locale value exists.
 func (post *BlogPost) ResolveBlogContent(preferred string) BlogLocalizedContent {
 	return BlogLocalizedContent{
-		Title:         ResolveBlogLocalized(preferred, post.Titles, post.Title),
+		Title:          ResolveBlogLocalized(preferred, post.Titles, post.Title),
 		Summary:        ResolveBlogLocalized(preferred, post.Summaries, post.Summary),
 		Content:        ResolveBlogLocalized(preferred, post.Contents, post.Content),
 		Tags:           ResolveBlogLocalized(preferred, post.TagsList, post.Tags),
@@ -292,10 +292,10 @@ func UpdateBlogPost(post *BlogPost) error {
 		"summary":          post.Summary,
 		"content":          post.Content,
 		"cover_image":      post.CoverImage,
-		"tags":            post.Tags,
+		"tags":             post.Tags,
 		"seo_description":  post.SeoDescription,
 		"titles":           post.Titles,
-		"summaries":       post.Summaries,
+		"summaries":        post.Summaries,
 		"contents":         post.Contents,
 		"tags_list":        post.TagsList,
 		"seo_descriptions": post.SeoDescriptions,
