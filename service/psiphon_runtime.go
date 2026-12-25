@@ -19,6 +19,11 @@ import (
 
 // These bytes were obtained from the official repository over HTTPS. The
 // pinned digest detects changed downloads; it is not a publisher signature.
+//
+// Platform note: the official psiphon-tunnel-core release binaries are
+// UPX-packed executables whose unpacker requires the glibc ELF interpreter
+// (/lib64/ld-linux-x86-64.so.2). They run on glibc systems such as the Debian
+// bookworm runtime image, but exit 127 on musl systems (Alpine).
 const psiphonRuntimeRevision = "5ef8dc79dc7cb19b0db998bbe6c595e856f49439"
 const psiphonRuntimeBaseURL = "https://raw.githubusercontent.com/Psiphon-Labs/psiphon-tunnel-core-binaries/" + psiphonRuntimeRevision + "/"
 

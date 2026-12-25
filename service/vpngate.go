@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/csv"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -260,17 +261,45 @@ func ParseVPNGateJSON(raw []byte) []VPNGateServer {
 		Operator       string `json:"Operator"`
 		OVPNBase64     string `json:"OpenVPN_ConfigData_Base64"`
 	}
+	// JSON feeds appear in several shapes: a direct array of rows, a single
+	// {data|servers} wrapper object, an array of wrapper objects, and the
+	// fdciabdul mirror's mixed array ([{servers:[...],countries:[...]},
+	// <unix-millis-number>]). Decode the top level per element so non-object
+	// elements are skipped instead of failing the whole document. Field names
+	// are matched case-insensitively by the JSON decoder, so the mirror's
+	// lowercase keys (ip, ping, openvpn_configdata_base64) decode as well.
+	type jsonRowWrapper struct {
+		Data    []jsonRow `json:"data"`
+		Servers []jsonRow `json:"servers"`
+	}
 	var rows []jsonRow
-	if err := common.Unmarshal(raw, &rows); err != nil || len(rows) == 0 {
-		var wrapper struct {
-			Data    []jsonRow `json:"data"`
-			Servers []jsonRow `json:"servers"`
+	var elements []json.RawMessage
+	if err := common.Unmarshal(raw, &elements); err == nil {
+		for _, element := range elements {
+			trimmed := bytes.TrimSpace(element)
+			if len(trimmed) == 0 || (trimmed[0] != '{' && trimmed[0] != '[') {
+				continue
+			}
+			var wrapper jsonRowWrapper
+			if err := common.Unmarshal(trimmed, &wrapper); err == nil && (len(wrapper.Data) > 0 || len(wrapper.Servers) > 0) {
+				rows = append(rows, wrapper.Data...)
+				rows = append(rows, wrapper.Servers...)
+				continue
+			}
+			var row jsonRow
+			if err := common.Unmarshal(trimmed, &row); err == nil && strings.TrimSpace(row.IP) != "" {
+				rows = append(rows, row)
+			}
 		}
-		if err2 := common.Unmarshal(raw, &wrapper); err2 == nil {
-			if len(wrapper.Data) > 0 {
-				rows = wrapper.Data
-			} else {
-				rows = wrapper.Servers
+	} else {
+		var wrapper jsonRowWrapper
+		if err := common.Unmarshal(raw, &wrapper); err == nil && (len(wrapper.Data) > 0 || len(wrapper.Servers) > 0) {
+			rows = append(rows, wrapper.Data...)
+			rows = append(rows, wrapper.Servers...)
+		} else {
+			var row jsonRow
+			if err := common.Unmarshal(raw, &row); err == nil && strings.TrimSpace(row.IP) != "" {
+				rows = append(rows, row)
 			}
 		}
 	}

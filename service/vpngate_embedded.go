@@ -566,7 +566,11 @@ func (t *EmbeddedVPNGateTunnel) DialContext(ctx context.Context, network, addr s
 		Addr: tcpip.AddrFrom4(ip4),
 		Port: uint16(port),
 	}
-	dialCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	// A VPNGate relay can be intercontinental: the userspace OpenVPN stack
+	// adds noticeable latency to the first TCP stream on a fresh tunnel, so a
+	// 6-second dial budget kept every distant relay permanently "connected but
+	// unusable". The caller's context still bounds the overall attempt.
+	dialCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	return gonet.DialContextTCP(dialCtx, t.netstack, fullAddr, ipv4.ProtocolNumber)
 }
