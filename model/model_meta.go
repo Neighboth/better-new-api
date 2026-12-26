@@ -31,25 +31,26 @@ type Model struct {
 	PropertyBoxes string         `json:"property_boxes,omitempty" gorm:"type:text"`
 	Description   string         `json:"description,omitempty" gorm:"type:text"`
 	Localizations string         `json:"localizations,omitempty" gorm:"type:text"`
-	Icon         string         `json:"icon,omitempty" gorm:"type:varchar(128)"`
-	Tags         string         `json:"tags,omitempty" gorm:"type:varchar(255)"`
-	VendorID     int            `json:"vendor_id,omitempty" gorm:"index"`
-	Endpoints    string         `json:"endpoints,omitempty" gorm:"type:text"`
-	Status       int            `json:"status" gorm:"default:1"`
-	SyncOfficial int            `json:"sync_official" gorm:"default:1"`
-	CreatedTime  int64          `json:"created_time" gorm:"bigint"`
-	UpdatedTime  int64          `json:"updated_time" gorm:"bigint"`
-	DeletedAt    gorm.DeletedAt `json:"-" gorm:"index;uniqueIndex:uk_model_name_delete_at,priority:2"`
+	Icon          string         `json:"icon,omitempty" gorm:"type:varchar(128)"`
+	Tags          string         `json:"tags,omitempty" gorm:"type:varchar(255)"`
+	VendorID      int            `json:"vendor_id,omitempty" gorm:"index"`
+	Endpoints     string         `json:"endpoints,omitempty" gorm:"type:text"`
+	Status        int            `json:"status" gorm:"default:1"`
+	SyncOfficial  int            `json:"sync_official" gorm:"default:1"`
+	CreatedTime   int64          `json:"created_time" gorm:"bigint"`
+	UpdatedTime   int64          `json:"updated_time" gorm:"bigint"`
+	DeletedAt     gorm.DeletedAt `json:"-" gorm:"index;uniqueIndex:uk_model_name_delete_at,priority:2"`
 
-	BoundChannels []BoundChannel `json:"bound_channels,omitempty" gorm:"-"`
-	EnableGroups  []string       `json:"enable_groups,omitempty" gorm:"-"`
-	QuotaTypes    []int          `json:"quota_types,omitempty" gorm:"-"`
-	NameRule      int            `json:"name_rule" gorm:"default:0"`
-	ServerlessPriority int       `json:"serverless_priority" gorm:"default:0"` // 0: Channels first, 1: Serverless first
-	IsPinned      bool           `json:"is_pinned" gorm:"default:false"`
-	PinOrder      int            `json:"pin_order" gorm:"default:0"`
-	PinColor      string         `json:"pin_color,omitempty" gorm:"type:varchar(64);default:''"`
-	AnnouncementBar string       `json:"announcement_bar,omitempty" gorm:"type:text"`
+	BoundChannels        []BoundChannel `json:"bound_channels,omitempty" gorm:"-"`
+	EnableGroups         []string       `json:"enable_groups,omitempty" gorm:"-"`
+	QuotaTypes           []int          `json:"quota_types,omitempty" gorm:"-"`
+	NameRule             int            `json:"name_rule" gorm:"default:0"`
+	ServerlessPriority   int            `json:"serverless_priority" gorm:"default:0"` // 0: Channels first, 1: Serverless first
+	IsPinned             bool           `json:"is_pinned" gorm:"default:false"`
+	PinOrder             int            `json:"pin_order" gorm:"default:0"`
+	PinColor             string         `json:"pin_color,omitempty" gorm:"type:varchar(64);default:''"`
+	AnnouncementBar      string         `json:"announcement_bar,omitempty" gorm:"type:text"`
+	ArtificialAnalysisID string         `json:"artificial_analysis_id,omitempty" gorm:"type:varchar(191);default:''"`
 
 	MatchedModels []string `json:"matched_models,omitempty" gorm:"-"`
 	MatchedCount  int      `json:"matched_count,omitempty" gorm:"-"`
@@ -90,7 +91,7 @@ func (mi *Model) Update() error {
 	modelDisplayNameCache.Delete(mi.ModelName)
 	// 使用 Select 强制更新所有字段，包括零值
 	return DB.Model(&Model{}).Where("id = ?", mi.Id).
-		Select("model_name", "display_name", "tagline", "property_boxes", "description", "localizations", "icon", "tags", "vendor_id", "endpoints", "status", "sync_official", "name_rule", "serverless_priority", "is_pinned", "pin_order", "pin_color", "announcement_bar", "updated_time").
+		Select("model_name", "display_name", "tagline", "property_boxes", "description", "localizations", "icon", "tags", "vendor_id", "endpoints", "status", "sync_official", "name_rule", "serverless_priority", "is_pinned", "pin_order", "pin_color", "announcement_bar", "artificial_analysis_id", "updated_time").
 		Updates(mi).Error
 }
 
@@ -281,6 +282,7 @@ func EnsureModelAndVendorColumns() {
 	ensureTableColumn("models", "icon", "varchar(128) DEFAULT ''", "text DEFAULT ''")
 	ensureTableColumn("models", "tags", "varchar(255) DEFAULT ''", "text DEFAULT ''")
 	ensureTableColumn("models", "description", "text", "text")
+	ensureTableColumn("models", "artificial_analysis_id", "varchar(191) DEFAULT ''", "text DEFAULT ''")
 	ensureTableColumn("models", "created_time", "bigint DEFAULT 0", "bigint DEFAULT 0")
 	ensureTableColumn("models", "updated_time", "bigint DEFAULT 0", "bigint DEFAULT 0")
 	if common.UsingMainDatabase(common.DatabaseTypeMySQL) {

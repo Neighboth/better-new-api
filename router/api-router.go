@@ -47,6 +47,7 @@ func SetApiRouter(router *gin.Engine) {
 		apiRouter.GET("/home_page_content", controller.GetHomePageContent)
 		apiRouter.GET("/home_page_content/raw", controller.GetHomePageContentRaw)
 		apiRouter.GET("/pricing", middleware.HeaderNavModuleAuth("pricing"), controller.GetPricing)
+		apiRouter.GET("/artificial-analysis/model", controller.GetArtificialAnalysisModel)
 		perfMetricsRoute := apiRouter.Group("/perf-metrics")
 		perfMetricsRoute.Use(middleware.HeaderNavModulePublicOrUserAuth("pricing"))
 		{
@@ -187,7 +188,7 @@ func SetApiRouter(router *gin.Engine) {
 				selfRoute.GET("/aff", controller.GetAffCode)
 				selfRoute.GET("/topup/info", controller.GetTopUpInfo)
 				selfRoute.GET("/topup/self", controller.GetUserTopUps)
-	selfRoute.DELETE("/topup/self/stale", controller.CleanupSelfStaleTopUps)
+				selfRoute.DELETE("/topup/self/stale", controller.CleanupSelfStaleTopUps)
 				selfRoute.GET("/balance-packages", controller.GetUserBalancePackages)
 				selfRoute.POST("/topup", middleware.CriticalRateLimit(), controller.TopUp)
 				selfRoute.POST("/pay", middleware.CriticalRateLimit(), controller.RequestEpay)
@@ -260,7 +261,7 @@ func SetApiRouter(router *gin.Engine) {
 			{
 				adminRoute.GET("/", middleware.RequirePermission(authz.UserRead), controller.GetAllUsers)
 				adminRoute.GET("/topup", middleware.RequirePermission(authz.UserRead), controller.GetAllTopUps)
-	adminRoute.DELETE("/topup/stale", middleware.RequirePermission(authz.UserWrite), controller.CleanupStaleTopUps)
+				adminRoute.DELETE("/topup/stale", middleware.RequirePermission(authz.UserWrite), controller.CleanupStaleTopUps)
 				adminRoute.POST("/topup/complete", middleware.RequirePermission(authz.UserWrite), controller.AdminCompleteTopUp)
 				adminRoute.GET("/search", middleware.RequirePermission(authz.UserRead), controller.SearchUsers)
 				adminRoute.GET("/:id/oauth/bindings", middleware.RequirePermission(authz.UserRead), controller.GetUserOAuthBindingsByAdmin)
@@ -305,8 +306,8 @@ func SetApiRouter(router *gin.Engine) {
 				adminRoute.GET("/mail/campaigns", middleware.RequirePermission(authz.UserRead), controller.ListMailCampaigns)
 				adminRoute.GET("/mail/campaigns/:id", middleware.RequirePermission(authz.UserRead), controller.GetMailCampaign)
 				adminRoute.POST("/mail/send", middleware.RequirePermission(authz.UserWrite), controller.SendMailCampaign)
-	adminRoute.POST("/mail/campaigns/:id/stop", middleware.RequirePermission(authz.UserWrite), controller.StopMailCampaign)
-	adminRoute.POST("/mail/image", middleware.RequirePermission(authz.UserWrite), controller.UploadMailImage)
+				adminRoute.POST("/mail/campaigns/:id/stop", middleware.RequirePermission(authz.UserWrite), controller.StopMailCampaign)
+				adminRoute.POST("/mail/image", middleware.RequirePermission(authz.UserWrite), controller.UploadMailImage)
 			}
 		}
 
@@ -382,6 +383,8 @@ func SetApiRouter(router *gin.Engine) {
 			optionRoute.PUT("/", controller.UpdateOption)
 			optionRoute.PUT("/bulk", controller.UpdateOptionsBulk)
 			optionRoute.POST("/test-search-engine", middleware.RequirePermission(authz.SystemSettingWrite), controller.TestOnlineSearch)
+			optionRoute.GET("/artificial-analysis/status", middleware.RequirePermission(authz.SystemSettingWrite), controller.GetArtificialAnalysisStatus)
+			optionRoute.POST("/artificial-analysis/sync", middleware.RequirePermission(authz.SystemSettingWrite), controller.SyncArtificialAnalysis)
 			optionRoute.POST("/payment_compliance", middleware.RootAuth(), controller.ConfirmPaymentCompliance)
 			optionRoute.GET("/channel_affinity_cache", middleware.RootAuth(), controller.GetChannelAffinityCacheStats)
 			optionRoute.DELETE("/channel_affinity_cache", middleware.RootAuth(), controller.ClearChannelAffinityCache)

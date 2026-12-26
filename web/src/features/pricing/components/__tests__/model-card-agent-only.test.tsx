@@ -36,4 +36,16 @@ describe('ModelCard agent-only badge', () => {
     render(<ModelCard model={baseModel} onClick={vi.fn()} />)
     expect(screen.queryByText('Agent Only')).not.toBeInTheDocument()
   })
+
+  test('shows the Anonymous badge for models allowed without an API key', () => {
+    render(
+      <ModelCard model={{ ...baseModel, anonymous: true }} onClick={vi.fn()} />
+    )
+    expect(screen.getByText('Anonymous')).toBeVisible()
+  })
+
+  test('hides the Anonymous badge for key-only models', () => {
+    render(<ModelCard model={baseModel} onClick={vi.fn()} />)
+    expect(screen.queryByText('Anonymous')).not.toBeInTheDocument()
+  })
 })

@@ -832,6 +832,14 @@ export type OperationsSettings = {
   'online_search_setting.searxng_engines'?: string
   'online_search_setting.price_per_search'?: number
   'online_search_setting.max_searches'?: number
+  'artificial_analysis_setting.api_key'?: string
+  'artificial_analysis_setting.sync_interval_minutes'?: number
+  'artificial_analysis_setting.daily_limit'?: number
+  'anonymous_api_setting.enabled'?: boolean
+  'anonymous_api_setting.minute_limit'?: number
+  'anonymous_api_setting.hour_limit'?: number
+  'anonymous_api_setting.day_limit'?: number
+  'anonymous_api_setting.models'?: string
 
   // Discord Bot. These keys must be declared here as well: the options fetcher
   // only converts a stored value to its JavaScript type when the key exists in

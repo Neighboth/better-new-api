@@ -54,6 +54,7 @@ export interface Model {
   pin_order?: number
   pin_color?: string
   announcement_bar?: string
+  artificial_analysis_id?: string
   // Runtime fields
   bound_channels?: BoundChannel[]
   enable_groups?: string[]

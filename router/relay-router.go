@@ -83,7 +83,7 @@ func SetRelayRouter(router *gin.Engine) {
 	relayV1Router := router.Group("/v1")
 	relayV1Router.Use(middleware.RouteTag("relay"))
 	relayV1Router.Use(middleware.SystemPerformanceCheck())
-	relayV1Router.Use(middleware.TokenAuth())
+	relayV1Router.Use(middleware.TokenAuthOrAnonymousAPI())
 	relayV1Router.Use(middleware.ModelRequestRateLimit())
 	{
 		// Fine-tuning jobs (OpenAI-compatible, gated by model_deployment.fine_tuning.enabled)

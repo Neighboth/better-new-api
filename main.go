@@ -166,6 +166,10 @@ func main() {
 	// proxy APIs hourly so the pool keeps receiving live entries
 	service.StartProxySourceRefresh()
 
+	// Artificial Analysis benchmark cache: fetches at most 90 requests per day
+	// on the configured interval and caches the raw data for model details.
+	service.StartArtificialAnalysisScheduler()
+
 	// Aepi capacity queue: admit queued submissions FIFO when a slot frees
 	controller.StartAepiTaskQueueDispatcher()
 

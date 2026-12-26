@@ -85,6 +85,7 @@ import type {
 import { DynamicPricingBreakdown } from './dynamic-pricing-breakdown'
 import { ModelBillingModeBadge } from './model-billing-mode-badge'
 import { ModelDetailsApi } from './model-details-api'
+import { ModelDetailsArtificialAnalysis } from './model-details-artificial-analysis'
 import { ModelDetailsPerformance } from './model-details-performance'
 import { ModelQuotas } from './model-quotas'
 
@@ -577,6 +578,14 @@ function ModelHeader(props: { model: PricingModel }) {
         )}
         <span className='text-muted-foreground/30'>·</span>
         <ModelBillingModeBadge model={model} />
+        {model.anonymous && (
+          <span
+            title={t('This model can be called without an API key.')}
+            className='inline-flex shrink-0 items-center rounded-full border border-teal-500/40 bg-teal-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-teal-700 dark:text-teal-300'
+          >
+            {t('Anonymous')}
+          </span>
+        )}
       </div>
       {description && (
         <div className='text-muted-foreground prose prose-sm dark:prose-invert mt-2 max-w-none text-sm leading-relaxed'>
@@ -1416,6 +1425,7 @@ export function ModelDetailsContent(props: ModelDetailsContentProps) {
             showRechargePrice={showRechargePrice}
           />
 
+          <ModelDetailsArtificialAnalysis model={props.model} />
           <ModelQuotas name={props.model.model_name} />
           <ModelBackendDetailsSection model={props.model} />
         </TabsContent>

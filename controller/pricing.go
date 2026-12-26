@@ -352,6 +352,7 @@ func GetPricing(c *gin.Context) {
 			autoPricing.PropertyBoxes = meta.PropertyBoxes
 			autoPricing.Localizations = meta.Localizations
 			autoPricing.Description = meta.Description
+			autoPricing.ArtificialAnalysisID = meta.ArtificialAnalysisID
 			if meta.Icon != "" {
 				autoPricing.Icon = meta.Icon
 			}

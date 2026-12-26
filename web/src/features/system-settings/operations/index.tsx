@@ -106,6 +106,14 @@ const defaultOperationsSettings: OperationsSettings = {
   'online_search_setting.searxng_engines': 'bing,yahoo',
   'online_search_setting.price_per_search': 0,
   'online_search_setting.max_searches': 5,
+  'artificial_analysis_setting.api_key': '',
+  'artificial_analysis_setting.sync_interval_minutes': 30,
+  'artificial_analysis_setting.daily_limit': 90,
+  'anonymous_api_setting.enabled': false,
+  'anonymous_api_setting.minute_limit': 10,
+  'anonymous_api_setting.hour_limit': 100,
+  'anonymous_api_setting.day_limit': 500,
+  'anonymous_api_setting.models': '[]',
   // Playground & studio: every key the section reads needs a typed default,
   // otherwise "false" arrives as a truthy string and a saved-off switch looks
   // enabled after a reload.

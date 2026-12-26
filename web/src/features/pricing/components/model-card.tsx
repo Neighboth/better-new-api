@@ -439,6 +439,14 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
                     {t('Agent Only')}
                   </span>
                 )}
+                {props.model.anonymous && (
+                  <span
+                    title={t('This model can be called without an API key.')}
+                    className='inline-flex shrink-0 items-center rounded-full border border-teal-500/40 bg-teal-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-teal-700 dark:text-teal-300'
+                  >
+                    {t('Anonymous')}
+                  </span>
+                )}
               </div>
               <div className='text-muted-foreground/75 mt-1 flex items-center gap-1.5 font-mono text-xs'>
                 <span className='truncate'>{props.model.model_name}</span>

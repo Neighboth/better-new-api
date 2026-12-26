@@ -221,7 +221,7 @@ func writeRateLimitResponse(c *gin.Context, resetAt int64, maxCount int, total b
 // ModelRequestRateLimit 模型请求限流中间件
 func ModelRequestRateLimit() func(c *gin.Context) {
 	return func(c *gin.Context) {
-		if common.GetContextKeyBool(c, constant.ContextKeyFreeInternalRequest) {
+		if common.GetContextKeyBool(c, constant.ContextKeyFreeInternalRequest) || c.GetBool("anonymous_api_request") {
 			c.Next()
 			return
 		}

@@ -11,6 +11,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/setting/billing_setting"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/QuantumNous/new-api/types"
 )
@@ -74,6 +75,8 @@ type Pricing struct {
 	PinOrder               int                     `json:"pin_order"`
 	PinColor               string                  `json:"pin_color,omitempty"`
 	AnnouncementBar        string                  `json:"announcement_bar,omitempty"`
+	ArtificialAnalysisID   string                  `json:"artificial_analysis_id,omitempty"`
+	Anonymous              bool                    `json:"anonymous,omitempty"`
 	// AutoModel marks the virtual "auto" model of the Auto Model feature. It
 	// has no price of its own: the request is routed to a real model and billed
 	// as that model, so the square shows it without a price.
@@ -503,6 +506,7 @@ func updatePricing() {
 			EnableGroup:            groups.Items(),
 			SupportedEndpointTypes: modelSupportEndpointTypes[model],
 			AgentOnly:              agentOnlyModels[model],
+			Anonymous:              operation_setting.GetAnonymousAPISetting().AllowsModel(model),
 		}
 
 		// 补充模型元数据（描述、标签、供应商、状态、自定义展示）
@@ -523,6 +527,7 @@ func updatePricing() {
 			pricing.PinOrder = meta.PinOrder
 			pricing.PinColor = meta.PinColor
 			pricing.AnnouncementBar = meta.AnnouncementBar
+			pricing.ArtificialAnalysisID = meta.ArtificialAnalysisID
 		}
 		if chs, ok := modelChannelsMap[model]; ok {
 			pricing.Channels = chs

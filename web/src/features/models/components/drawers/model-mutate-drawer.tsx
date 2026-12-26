@@ -36,10 +36,6 @@ import {
 import { JsonEditor } from '@/components/json-editor'
 import { TagInput } from '@/components/tag-input'
 import { Button } from '@/components/ui/button'
-import { ADMIN_PERMISSION_RESOURCES, hasPermission } from '@/lib/admin-permissions'
-import { PIN_COLOR_OPTIONS } from '@/lib/pin-color'
-import { cn } from '@/lib/utils'
-import { useAuthStore } from '@/stores/auth-store'
 import {
   Collapsible,
   CollapsibleContent,
@@ -84,6 +80,13 @@ import { useUpdateOption } from '@/features/system-settings/hooks/use-update-opt
 import { normalizeJsonString } from '@/features/system-settings/models/utils'
 import type { ModelSettings } from '@/features/system-settings/types'
 import { safeJsonParse } from '@/features/system-settings/utils/json-parser'
+import {
+  ADMIN_PERMISSION_RESOURCES,
+  hasPermission,
+} from '@/lib/admin-permissions'
+import { PIN_COLOR_OPTIONS } from '@/lib/pin-color'
+import { cn } from '@/lib/utils'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { createModel, updateModel, getModel, getVendors } from '../../api'
 import { getNameRuleOptions, ENDPOINT_TEMPLATES } from '../../constants'
@@ -110,6 +113,7 @@ const extendedModelFormSchema = z.object({
   pin_order: z.number().optional(),
   pin_color: z.string().optional(),
   announcement_bar: z.string().optional(),
+  artificial_analysis_id: z.string().optional(),
   price: z.string().optional(),
   ratio: z.string().optional(),
   cacheRatio: z.string().optional(),
@@ -139,9 +143,23 @@ type LocalizedModelData = {
   property_boxes: Record<string, Array<{ label: string; value: string }>>
 }
 
-type PricingMode = 'per-token' | 'per-request' | 'duration_second' | 'characters'
+type PricingMode =
+  | 'per-token'
+  | 'per-request'
+  | 'duration_second'
+  | 'characters'
 type PricingSubMode = 'ratio' | 'price'
 type ChargeScope = 'all' | 'input_only' | 'output_only'
+
+function chargeScopeHintKey(scope: ChargeScope): string {
+  if (scope === 'input_only') {
+    return 'Only input tokens are billed. Output tokens are completely free.'
+  }
+  if (scope === 'output_only') {
+    return 'Only output tokens are billed. Input tokens are completely free.'
+  }
+  return 'Standard token billing: both prompt and completion tokens are billed.'
+}
 
 type PricingFields = Pick<
   ExtendedModelFormValues,
@@ -294,7 +312,11 @@ export function ModelMutateDrawer({
 }: ModelMutateDrawerProps) {
   const { t } = useTranslation()
   const user = useAuthStore((s) => s.auth.user)
-  const canWrite = hasPermission(user, ADMIN_PERMISSION_RESOURCES.MODEL, 'write')
+  const canWrite = hasPermission(
+    user,
+    ADMIN_PERMISSION_RESOURCES.MODEL,
+    'write'
+  )
   const queryClient = useQueryClient()
   const currentModelId = currentRow?.id
   const isEditing = Boolean(currentModelId)
@@ -303,7 +325,9 @@ export function ModelMutateDrawer({
   const [chargeScope, setChargeScope] = useState<ChargeScope>('all')
   const [pricingSubMode, setPricingSubMode] = useState<PricingSubMode>('ratio')
   const [advancedOpen, setAdvancedOpen] = useState(false)
-  const [propertyBoxes, setPropertyBoxes] = useState<Array<{ label: string; value: string }>>([])
+  const [propertyBoxes, setPropertyBoxes] = useState<
+    Array<{ label: string; value: string }>
+  >([])
   const [activeModelLang, setActiveModelLang] = useState<string>('tr')
   const [localizedData, setLocalizedData] = useState<LocalizedModelData>({
     display_names: {},
@@ -440,6 +464,7 @@ export function ModelMutateDrawer({
       pin_order: 0,
       pin_color: 'amber',
       announcement_bar: '',
+      artificial_analysis_id: '',
       price: '',
       ratio: '',
       cacheRatio: '',
@@ -453,8 +478,7 @@ export function ModelMutateDrawer({
   // The virtual "auto" model has no price of its own: the request is billed
   // as the model it picks. The pricing section is meaningless for it.
   const watchedModelName = form.watch('model_name')
-  const isAutoModel =
-    (watchedModelName ?? '').trim().toLowerCase() === 'auto'
+  const isAutoModel = (watchedModelName ?? '').trim().toLowerCase() === 'auto'
 
   const validateNumber = (value: string) => {
     if (value === '') return true
@@ -521,15 +545,23 @@ export function ModelMutateDrawer({
           }
         } catch {}
       }
-      if (!locData.display_names['tr'] && model.display_name) locData.display_names['tr'] = model.display_name
-      if (!locData.descriptions['tr'] && model.description) locData.descriptions['tr'] = model.description
-      if (!locData.taglines['tr'] && model.tagline) locData.taglines['tr'] = model.tagline
+      if (!locData.display_names['tr'] && model.display_name) {
+        locData.display_names['tr'] = model.display_name
+      }
+      if (!locData.descriptions['tr'] && model.description) {
+        locData.descriptions['tr'] = model.description
+      }
+      if (!locData.taglines['tr'] && model.tagline) {
+        locData.taglines['tr'] = model.tagline
+      }
 
       try {
         const pb = model.property_boxes ? JSON.parse(model.property_boxes) : []
         const parsedPb = Array.isArray(pb) ? pb.slice(0, 8) : []
         setPropertyBoxes(parsedPb)
-        if (!locData.property_boxes['tr'] && parsedPb.length > 0) locData.property_boxes['tr'] = parsedPb
+        if (!locData.property_boxes['tr'] && parsedPb.length > 0) {
+          locData.property_boxes['tr'] = parsedPb
+        }
       } catch {
         setPropertyBoxes([])
       }
@@ -552,6 +584,7 @@ export function ModelMutateDrawer({
         pin_order: model.pin_order ?? 0,
         pin_color: model.pin_color || 'amber',
         announcement_bar: model.announcement_bar || '',
+        artificial_analysis_id: model.artificial_analysis_id || '',
         ...pricing.fields,
       })
     } else if (open && !isEditing) {
@@ -593,9 +626,11 @@ export function ModelMutateDrawer({
         pin_order: 0,
         pin_color: 'amber',
         announcement_bar: '',
+        artificial_analysis_id: '',
         ...pricing.fields,
       })
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, isEditing, modelData, currentRow, form, hasModelSettings])
 
   const onSubmit = useCallback(
@@ -646,7 +681,8 @@ export function ModelMutateDrawer({
 
           // The auto model has no pricing to write: its price is the price of
           // the model it picks, so the maps stay untouched.
-          const skipPricing = (finalModelName ?? '').trim().toLowerCase() === 'auto'
+          const skipPricing =
+            (finalModelName ?? '').trim().toLowerCase() === 'auto'
 
           // Always process system settings updates if we have modelSettings
           // This ensures we can remove stale entries even when clearing all pricing fields
@@ -712,16 +748,22 @@ export function ModelMutateDrawer({
             // Only add new entries if user provided new configuration
             if (hasRatioConfig) {
               if (pricingMode === 'per-request' && isSet(values.price)) {
-                priceMap[finalModelName] = Number.parseFloat(String(values.price))
+                priceMap[finalModelName] = Number.parseFloat(
+                  String(values.price)
+                )
               } else if (pricingMode === 'duration_second') {
                 billingModeMap[finalModelName] = 'duration_second'
                 if (isSet(values.ratio)) {
-                  ratioMap[finalModelName] = Number.parseFloat(String(values.ratio))
+                  ratioMap[finalModelName] = Number.parseFloat(
+                    String(values.ratio)
+                  )
                 }
               } else if (pricingMode === 'characters') {
                 billingModeMap[finalModelName] = 'characters'
                 if (isSet(values.ratio)) {
-                  ratioMap[finalModelName] = Number.parseFloat(String(values.ratio))
+                  ratioMap[finalModelName] = Number.parseFloat(
+                    String(values.ratio)
+                  )
                 }
               } else if (pricingMode === 'per-token') {
                 if (chargeScope === 'input_only') {
@@ -730,7 +772,9 @@ export function ModelMutateDrawer({
                   billingModeMap[finalModelName] = 'output_only'
                 }
                 if (isSet(values.ratio)) {
-                  ratioMap[finalModelName] = Number.parseFloat(String(values.ratio))
+                  ratioMap[finalModelName] = Number.parseFloat(
+                    String(values.ratio)
+                  )
                 }
                 if (isSet(values.cacheRatio)) {
                   cacheMap[finalModelName] = Number.parseFloat(
@@ -870,6 +914,8 @@ export function ModelMutateDrawer({
       loadedPricingName,
       modelSettings,
       updateOption,
+      localizedData,
+      chargeScope,
     ]
   )
 
@@ -912,14 +958,23 @@ export function ModelMutateDrawer({
               </h3>
 
               {/* Multi-language Selector */}
-              <div className='space-y-2 rounded-xl border border-primary/20 bg-muted/10 p-3'>
+              <div className='border-primary/20 bg-muted/10 space-y-2 rounded-xl border p-3'>
                 <div className='flex items-center justify-between'>
-                  <Label className='text-xs font-semibold text-foreground flex items-center gap-1.5'>
+                  <Label className='text-foreground flex items-center gap-1.5 text-xs font-semibold'>
                     <span>🌐</span>
-                    <span>{t('Language-Specific Model Information (8 Languages)')}</span>
+                    <span>
+                      {t('Language-Specific Model Information (8 Languages)')}
+                    </span>
                   </Label>
-                  <span className='text-[11px] font-medium text-primary'>
-                    {MODEL_LANGUAGES.find(l => l.code === activeModelLang)?.flag} {MODEL_LANGUAGES.find(l => l.code === activeModelLang)?.label}
+                  <span className='text-primary text-[11px] font-medium'>
+                    {
+                      MODEL_LANGUAGES.find((l) => l.code === activeModelLang)
+                        ?.flag
+                    }{' '}
+                    {
+                      MODEL_LANGUAGES.find((l) => l.code === activeModelLang)
+                        ?.label
+                    }
                   </span>
                 </div>
                 <div className='flex flex-wrap gap-1'>
@@ -927,9 +982,11 @@ export function ModelMutateDrawer({
                     <Button
                       key={l.code}
                       type='button'
-                      variant={activeModelLang === l.code ? 'default' : 'outline'}
+                      variant={
+                        activeModelLang === l.code ? 'default' : 'outline'
+                      }
                       size='sm'
-                      className='h-7 px-2 text-xs gap-1'
+                      className='h-7 gap-1 px-2 text-xs'
                       onClick={() => setActiveModelLang(l.code)}
                     >
                       <span>{l.flag}</span>
@@ -942,23 +999,34 @@ export function ModelMutateDrawer({
               {/* Display Name for active language */}
               <div className='space-y-2'>
                 <Label className='text-sm font-medium'>
-                  {t('Display Name')} ({MODEL_LANGUAGES.find(l => l.code === activeModelLang)?.label})
+                  {t('Display Name')} (
+                  {
+                    MODEL_LANGUAGES.find((l) => l.code === activeModelLang)
+                      ?.label
+                  }
+                  )
                 </Label>
                 <Input
                   placeholder={t('Claude Opus 5, GPT-4o, etc.')}
-                  value={localizedData.display_names[activeModelLang] ?? (activeModelLang === 'tr' ? form.watch('display_name') : '')}
+                  value={
+                    localizedData.display_names[activeModelLang] ??
+                    (activeModelLang === 'tr' ? form.watch('display_name') : '')
+                  }
                   onChange={(e) => {
                     const val = e.target.value
-                    setLocalizedData(prev => ({
+                    setLocalizedData((prev) => ({
                       ...prev,
-                      display_names: { ...prev.display_names, [activeModelLang]: val }
+                      display_names: {
+                        ...prev.display_names,
+                        [activeModelLang]: val,
+                      },
                     }))
                     if (activeModelLang === 'tr') {
                       form.setValue('display_name', val)
                     }
                   }}
                 />
-                <p className='text-xs text-muted-foreground'>
+                <p className='text-muted-foreground text-xs'>
                   {t('Optional friendly name shown as title on model cards')}
                 </p>
               </div>
@@ -983,20 +1051,53 @@ export function ModelMutateDrawer({
                 )}
               />
 
+              <FormField
+                control={form.control}
+                name='artificial_analysis_id'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('Artificial Analysis ID or link')}</FormLabel>
+                    <FormControl>
+                      <Input
+                        placeholder='gpt-5 or https://artificialanalysis.ai/models/...'
+                        {...field}
+                      />
+                    </FormControl>
+                    <FormDescription>
+                      {t(
+                        'Optional. Used to match this model to Artificial Analysis benchmarks when the name alone is ambiguous.'
+                      )}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
               {/* Description for active language */}
               <div className='space-y-2'>
                 <Label className='text-sm font-medium'>
-                  {t('Description')} ({MODEL_LANGUAGES.find(l => l.code === activeModelLang)?.label})
+                  {t('Description')} (
+                  {
+                    MODEL_LANGUAGES.find((l) => l.code === activeModelLang)
+                      ?.label
+                  }
+                  )
                 </Label>
                 <Textarea
                   placeholder={t('Describe this model...')}
                   rows={3}
-                  value={localizedData.descriptions[activeModelLang] ?? (activeModelLang === 'tr' ? form.watch('description') : '')}
+                  value={
+                    localizedData.descriptions[activeModelLang] ??
+                    (activeModelLang === 'tr' ? form.watch('description') : '')
+                  }
                   onChange={(e) => {
                     const val = e.target.value
-                    setLocalizedData(prev => ({
+                    setLocalizedData((prev) => ({
                       ...prev,
-                      descriptions: { ...prev.descriptions, [activeModelLang]: val }
+                      descriptions: {
+                        ...prev.descriptions,
+                        [activeModelLang]: val,
+                      },
                     }))
                     if (activeModelLang === 'tr') {
                       form.setValue('description', val)
@@ -1008,38 +1109,62 @@ export function ModelMutateDrawer({
               {/* Tagline for active language */}
               <div className='space-y-2'>
                 <Label className='text-sm font-medium'>
-                  {t('Tagline / Extra Text')} ({MODEL_LANGUAGES.find(l => l.code === activeModelLang)?.label})
+                  {t('Tagline / Extra Text')} (
+                  {
+                    MODEL_LANGUAGES.find((l) => l.code === activeModelLang)
+                      ?.label
+                  }
+                  )
                 </Label>
                 <Input
-                  placeholder={t('Flagship model • Reasoning, Under maintenance, etc.')}
-                  value={localizedData.taglines[activeModelLang] ?? (activeModelLang === 'tr' ? form.watch('tagline') : '')}
+                  placeholder={t(
+                    'Flagship model • Reasoning, Under maintenance, etc.'
+                  )}
+                  value={
+                    localizedData.taglines[activeModelLang] ??
+                    (activeModelLang === 'tr' ? form.watch('tagline') : '')
+                  }
                   onChange={(e) => {
                     const val = e.target.value
-                    setLocalizedData(prev => ({
+                    setLocalizedData((prev) => ({
                       ...prev,
-                      taglines: { ...prev.taglines, [activeModelLang]: val }
+                      taglines: { ...prev.taglines, [activeModelLang]: val },
                     }))
                     if (activeModelLang === 'tr') {
                       form.setValue('tagline', val)
                     }
                   }}
                 />
-                <p className='text-xs text-muted-foreground'>
-                  {t('Optional text shown on the model card below the description')}
+                <p className='text-muted-foreground text-xs'>
+                  {t(
+                    'Optional text shown on the model card below the description'
+                  )}
                 </p>
               </div>
 
               {/* Property Boxes for active language */}
               {(() => {
-                const curBoxes = localizedData.property_boxes[activeModelLang] ?? (activeModelLang === 'tr' ? propertyBoxes : [])
+                const curBoxes =
+                  localizedData.property_boxes[activeModelLang] ??
+                  (activeModelLang === 'tr' ? propertyBoxes : [])
                 return (
-                  <div className='space-y-3 rounded-lg border p-3 bg-muted/20'>
+                  <div className='bg-muted/20 space-y-3 rounded-lg border p-3'>
                     <div className='flex items-center justify-between'>
                       <div>
                         <h4 className='text-xs font-semibold'>
-                          {t('Property Boxes (Max 8)')} ({MODEL_LANGUAGES.find(l => l.code === activeModelLang)?.label})
+                          {t('Property Boxes (Max 8)')} (
+                          {
+                            MODEL_LANGUAGES.find(
+                              (l) => l.code === activeModelLang
+                            )?.label
+                          }
+                          )
                         </h4>
-                        <p className='text-[11px] text-muted-foreground'>{t('Custom rounded boxes (e.g. Context Window: 200K)')}</p>
+                        <p className='text-muted-foreground text-[11px]'>
+                          {t(
+                            'Custom rounded boxes (e.g. Context Window: 200K)'
+                          )}
+                        </p>
                       </div>
                       {curBoxes.length < 8 && (
                         <Button
@@ -1048,14 +1173,23 @@ export function ModelMutateDrawer({
                           size='sm'
                           className='h-7 text-xs'
                           onClick={() => {
-                            const updated = [...curBoxes, { label: '', value: '' }]
-                            setLocalizedData(prev => ({
+                            const updated = [
+                              ...curBoxes,
+                              { label: '', value: '' },
+                            ]
+                            setLocalizedData((prev) => ({
                               ...prev,
-                              property_boxes: { ...prev.property_boxes, [activeModelLang]: updated }
+                              property_boxes: {
+                                ...prev.property_boxes,
+                                [activeModelLang]: updated,
+                              },
                             }))
                             if (activeModelLang === 'tr') {
                               setPropertyBoxes(updated)
-                              form.setValue('property_boxes', JSON.stringify(updated))
+                              form.setValue(
+                                'property_boxes',
+                                JSON.stringify(updated)
+                              )
                             }
                           }}
                         >
@@ -1064,38 +1198,61 @@ export function ModelMutateDrawer({
                       )}
                     </div>
                     {curBoxes.map((box, idx) => (
-                      <div key={idx} className='flex items-center gap-2'>
+                      <div
+                        key={`${box.label}:${box.value}`}
+                        className='flex items-center gap-2'
+                      >
                         <Input
                           placeholder={t('Label (e.g. Context Window)')}
                           value={box.label}
-                          className='h-8 text-xs flex-1'
+                          className='h-8 flex-1 text-xs'
                           onChange={(e) => {
                             const updated = [...curBoxes]
                             updated[idx].label = e.target.value
-                            setLocalizedData(prev => ({
+                            setLocalizedData((prev) => ({
                               ...prev,
-                              property_boxes: { ...prev.property_boxes, [activeModelLang]: updated }
+                              property_boxes: {
+                                ...prev.property_boxes,
+                                [activeModelLang]: updated,
+                              },
                             }))
                             if (activeModelLang === 'tr') {
                               setPropertyBoxes(updated)
-                              form.setValue('property_boxes', JSON.stringify(updated.filter(b => b.label.trim() || b.value.trim())))
+                              form.setValue(
+                                'property_boxes',
+                                JSON.stringify(
+                                  updated.filter(
+                                    (b) => b.label.trim() || b.value.trim()
+                                  )
+                                )
+                              )
                             }
                           }}
                         />
                         <Input
                           placeholder={t('Value (e.g. 200K)')}
                           value={box.value}
-                          className='h-8 text-xs flex-1'
+                          className='h-8 flex-1 text-xs'
                           onChange={(e) => {
                             const updated = [...curBoxes]
                             updated[idx].value = e.target.value
-                            setLocalizedData(prev => ({
+                            setLocalizedData((prev) => ({
                               ...prev,
-                              property_boxes: { ...prev.property_boxes, [activeModelLang]: updated }
+                              property_boxes: {
+                                ...prev.property_boxes,
+                                [activeModelLang]: updated,
+                              },
                             }))
                             if (activeModelLang === 'tr') {
                               setPropertyBoxes(updated)
-                              form.setValue('property_boxes', JSON.stringify(updated.filter(b => b.label.trim() || b.value.trim())))
+                              form.setValue(
+                                'property_boxes',
+                                JSON.stringify(
+                                  updated.filter(
+                                    (b) => b.label.trim() || b.value.trim()
+                                  )
+                                )
+                              )
                             }
                           }}
                         />
@@ -1103,16 +1260,22 @@ export function ModelMutateDrawer({
                           type='button'
                           variant='ghost'
                           size='icon'
-                          className='size-8 text-destructive hover:bg-destructive/10'
+                          className='text-destructive hover:bg-destructive/10 size-8'
                           onClick={() => {
                             const updated = curBoxes.filter((_, i) => i !== idx)
-                            setLocalizedData(prev => ({
+                            setLocalizedData((prev) => ({
                               ...prev,
-                              property_boxes: { ...prev.property_boxes, [activeModelLang]: updated }
+                              property_boxes: {
+                                ...prev.property_boxes,
+                                [activeModelLang]: updated,
+                              },
                             }))
                             if (activeModelLang === 'tr') {
                               setPropertyBoxes(updated)
-                              form.setValue('property_boxes', JSON.stringify(updated))
+                              form.setValue(
+                                'property_boxes',
+                                JSON.stringify(updated)
+                              )
                             }
                           }}
                         >
@@ -1316,7 +1479,7 @@ export function ModelMutateDrawer({
                 <h3 className='text-sm font-semibold'>
                   {t('Pricing Configuration')}
                 </h3>
-                <div className='rounded-md border border-amber-500/40 bg-amber-500/5 px-4 py-3 text-sm text-muted-foreground'>
+                <div className='text-muted-foreground rounded-md border border-amber-500/40 bg-amber-500/5 px-4 py-3 text-sm'>
                   {t(
                     'The auto model has a dynamic price: every request is billed as the model the auto model picks for it, so it carries no price of its own. Configure pinning, the description and the icon here; configure routing in the auto model settings.'
                   )}
@@ -1324,465 +1487,521 @@ export function ModelMutateDrawer({
               </SideDrawerSection>
             )}
             {!isAutoModel && (
-            <SideDrawerSection>
-              <h3 className='text-sm font-semibold'>
-                {t('Pricing Configuration')}
-              </h3>
+              <SideDrawerSection>
+                <h3 className='text-sm font-semibold'>
+                  {t('Pricing Configuration')}
+                </h3>
 
-              <div className='space-y-4'>
-                <Label>{t('Pricing mode')}</Label>
-                <RadioGroup
-                  value={pricingMode}
-                  onValueChange={(value) =>
-                    setPricingMode(value as PricingMode)
-                  }
-                  className='grid grid-cols-1 sm:grid-cols-2 gap-2'
-                >
-                  <div className='flex items-center space-x-2'>
-                    <RadioGroupItem value='per-token' id='per-token' />
-                    <Label htmlFor='per-token' className='font-normal cursor-pointer'>
-                      {t('Per-token')}
-                    </Label>
-                  </div>
-                  <div className='flex items-center space-x-2'>
-                    <RadioGroupItem value='per-request' id='per-request' />
-                    <Label htmlFor='per-request' className='font-normal cursor-pointer'>
-                      {t('Per-request')}
-                    </Label>
-                  </div>
-                  <div className='flex items-center space-x-2'>
-                    <RadioGroupItem value='duration_second' id='duration_second' />
-                    <Label htmlFor='duration_second' className='font-normal cursor-pointer'>
-                      {t('Duration-based')}
-                    </Label>
-                  </div>
-                  <div className='flex items-center space-x-2'>
-                    <RadioGroupItem value='characters' id='characters' />
-                    <Label htmlFor='characters' className='font-normal cursor-pointer'>
-                      {t('Character-based')}
-                    </Label>
-                  </div>
-                </RadioGroup>
-              </div>
-
-              {pricingMode === 'duration_second' && (
-                <FormItem>
-                  <FormLabel>{t('Price per Second (USD/s)')}</FormLabel>
-                  <FormControl>
-                    <Input
-                      type='text'
-                      placeholder='0.005'
-                      value={promptPrice}
-                      onChange={(e) => {
-                        const val = e.target.value
-                        setPromptPrice(val)
-                        if (val && !Number.isNaN(Number.parseFloat(val))) {
-                          const ratio = Number.parseFloat(val) / 2
-                          form.setValue('ratio', ratio.toString())
-                        } else {
-                          form.setValue('ratio', '')
-                        }
-                      }}
-                    />
-                  </FormControl>
-                  <FormDescription>
-                    {promptPrice && !Number.isNaN(Number.parseFloat(promptPrice))
-                      ? t('Calculated ratio: {{ratio}}', {
-                          ratio: (Number.parseFloat(promptPrice) / 2).toFixed(6),
-                        })
-                      : t('Cost in USD per second for audio/video duration. Tokens are not charged.')}
-                  </FormDescription>
-                </FormItem>
-              )}
-
-              {pricingMode === 'characters' && (
-                <FormItem>
-                  <FormLabel>{t('Price per 1M Characters (USD/1M chars)')}</FormLabel>
-                  <FormControl>
-                    <Input
-                      type='text'
-                      placeholder='15.0'
-                      value={promptPrice}
-                      onChange={(e) => {
-                        const val = e.target.value
-                        setPromptPrice(val)
-                        if (val && !Number.isNaN(Number.parseFloat(val))) {
-                          const ratio = Number.parseFloat(val) / 2
-                          form.setValue('ratio', ratio.toString())
-                        } else {
-                          form.setValue('ratio', '')
-                        }
-                      }}
-                    />
-                  </FormControl>
-                  <FormDescription>
-                    {promptPrice && !Number.isNaN(Number.parseFloat(promptPrice))
-                      ? t('Calculated ratio: {{ratio}}', {
-                          ratio: (Number.parseFloat(promptPrice) / 2).toFixed(6),
-                        })
-                      : t('Cost in USD per 1M text characters for TTS synthesis.')}
-                  </FormDescription>
-                </FormItem>
-              )}
-
-              {pricingMode === 'per-request' && (
-                <FormField
-                  control={form.control}
-                  name='price'
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>{t('Fixed price (USD)')}</FormLabel>
-                      <FormControl>
-                        <Input
-                          type='text'
-                          placeholder='0.01'
-                          {...field}
-                          onChange={(e) => {
-                            const value = e.target.value
-                            if (validateNumber(value)) {
-                              field.onChange(value)
-                            }
-                          }}
-                        />
-                      </FormControl>
-                      <FormDescription>
-                        {t(
-                          'Cost in USD per request, regardless of tokens used.'
-                        )}
-                      </FormDescription>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              )}
-
-              {pricingMode === 'per-token' && (
-                <>
-                  <div className='space-y-2 rounded-md border p-3 bg-muted/30'>
-                    <Label className='text-xs font-medium'>{t('Billing Scope')}</Label>
-                    <RadioGroup
-                      value={chargeScope}
-                      onValueChange={(value) => setChargeScope(value as ChargeScope)}
-                      className='grid grid-cols-3 gap-2'
-                    >
-                      <div className='flex items-center space-x-2'>
-                        <RadioGroupItem value='all' id='scope-all' />
-                        <Label htmlFor='scope-all' className='font-normal text-xs cursor-pointer'>
-                          {t('Input & Output')}
-                        </Label>
-                      </div>
-                      <div className='flex items-center space-x-2'>
-                        <RadioGroupItem value='input_only' id='scope-input-only' />
-                        <Label htmlFor='scope-input-only' className='font-normal text-xs cursor-pointer'>
-                          {t('Input Only')}
-                        </Label>
-                      </div>
-                      <div className='flex items-center space-x-2'>
-                        <RadioGroupItem value='output_only' id='scope-output-only' />
-                        <Label htmlFor='scope-output-only' className='font-normal text-xs cursor-pointer'>
-                          {t('Output Only')}
-                        </Label>
-                      </div>
-                    </RadioGroup>
-                    <p className='text-muted-foreground text-[11px]'>
-                      {chargeScope === 'input_only'
-                        ? t('Only input tokens are billed. Output tokens are completely free.')
-                        : chargeScope === 'output_only'
-                        ? t('Only output tokens are billed. Input tokens are completely free.')
-                        : t('Standard token billing: both prompt and completion tokens are billed.')}
-                    </p>
-                  </div>
-
-                  <div className='space-y-4'>
-                    <Label>{t('Input mode')}</Label>
-                    <RadioGroup
-                      value={pricingSubMode}
-                      onValueChange={(value) =>
-                        setPricingSubMode(value as PricingSubMode)
-                      }
-                    >
-                      <div className='flex items-center space-x-2'>
-                        <RadioGroupItem value='ratio' id='ratio' />
-                        <Label htmlFor='ratio' className='font-normal'>
-                          {t('Ratio mode')}
-                        </Label>
-                      </div>
-                      <div className='flex items-center space-x-2'>
-                        <RadioGroupItem value='price' id='price' />
-                        <Label htmlFor='price' className='font-normal'>
-                          {t('Price mode (USD per 1M tokens)')}
-                        </Label>
-                      </div>
-                    </RadioGroup>
-                  </div>
-
-                  {pricingSubMode === 'ratio' ? (
-                    <>
-                      {chargeScope !== 'output_only' && (
-                        <FormField
-                          control={form.control}
-                          name='ratio'
-                          render={({ field }) => (
-                            <FormItem>
-                              <FormLabel>{t('Model ratio (Prompt / Input)')}</FormLabel>
-                              <FormControl>
-                                <Input
-                                  type='text'
-                                  placeholder='1.0'
-                                  {...field}
-                                  onChange={(e) => {
-                                    const value = e.target.value
-                                    if (validateNumber(value)) {
-                                      field.onChange(value)
-                                      if (value) {
-                                        setPromptPrice(
-                                          (
-                                            Number.parseFloat(value) * 2
-                                          ).toString()
-                                        )
-                                      } else {
-                                        setPromptPrice('')
-                                      }
-                                    }
-                                  }}
-                                />
-                              </FormControl>
-                              <FormDescription>
-                                {field.value &&
-                                !Number.isNaN(Number.parseFloat(field.value))
-                                  ? `Calculated price: $${(Number.parseFloat(field.value) * 2).toFixed(4)} per 1M tokens`
-                                  : t('Multiplier for prompt tokens.')}
-                              </FormDescription>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                      )}
-
-                      {chargeScope !== 'input_only' && (
-                        <FormField
-                          control={form.control}
-                          name='completionRatio'
-                          render={({ field }) => (
-                            <FormItem>
-                              <FormLabel>{t('Completion ratio (Output)')}</FormLabel>
-                              <FormControl>
-                                <Input
-                                  type='text'
-                                  placeholder='1.0'
-                                  {...field}
-                                  onChange={(e) => {
-                                    const value = e.target.value
-                                    if (validateNumber(value)) {
-                                      field.onChange(value)
-                                      const ratio = form.getValues('ratio')
-                                      if (value && ratio) {
-                                        const compPrice =
-                                          Number.parseFloat(ratio) *
-                                          2 *
-                                          Number.parseFloat(value)
-                                        setCompletionPrice(compPrice.toString())
-                                      } else {
-                                        setCompletionPrice('')
-                                      }
-                                    }
-                                  }}
-                                />
-                              </FormControl>
-                              <FormDescription>
-                                {field.value &&
-                                !Number.isNaN(Number.parseFloat(field.value)) &&
-                                promptPrice &&
-                                !Number.isNaN(Number.parseFloat(promptPrice))
-                                  ? `Calculated price: $${(Number.parseFloat(promptPrice) * Number.parseFloat(field.value)).toFixed(4)} per 1M tokens`
-                                  : t('Multiplier for completion tokens.')}
-                              </FormDescription>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                      )}
-                    </>
-                  ) : (
-                    <div className='space-y-4'>
-                      {chargeScope !== 'output_only' && (
-                        <div className='space-y-2'>
-                          <Label>{t('Prompt price ($/1M tokens)')}</Label>
-                          <Input
-                            type='text'
-                            placeholder='2.0'
-                            value={promptPrice}
-                            onChange={(e) =>
-                              handlePromptPriceChange(e.target.value)
-                            }
-                          />
-                          <p className='text-muted-foreground text-sm'>
-                            {promptPrice &&
-                            !Number.isNaN(Number.parseFloat(promptPrice))
-                              ? `Calculated ratio: ${(Number.parseFloat(promptPrice) / 2).toFixed(4)}`
-                              : t('Enter Input price to calculate ratio')}
-                          </p>
-                        </div>
-                      )}
-
-                      {chargeScope !== 'input_only' && (
-                        <div className='space-y-2'>
-                          <Label>{t('Completion price ($/1M tokens)')}</Label>
-                          <Input
-                            type='text'
-                            placeholder='4.0'
-                            value={completionPrice}
-                            onChange={(e) =>
-                              handleCompletionPriceChange(e.target.value)
-                            }
-                          />
-                          <p className='text-muted-foreground text-sm'>
-                            {completionPrice &&
-                            !Number.isNaN(Number.parseFloat(completionPrice)) &&
-                            promptPrice &&
-                            !Number.isNaN(Number.parseFloat(promptPrice)) &&
-                            Number.parseFloat(promptPrice) > 0
-                              ? `Calculated ratio: ${(Number.parseFloat(completionPrice) / Number.parseFloat(promptPrice)).toFixed(4)}`
-                              : t('Enter Completion price to calculate ratio')}
-                          </p>
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  <Collapsible
-                    open={advancedOpen}
-                    onOpenChange={setAdvancedOpen}
+                <div className='space-y-4'>
+                  <Label>{t('Pricing mode')}</Label>
+                  <RadioGroup
+                    value={pricingMode}
+                    onValueChange={(value) =>
+                      setPricingMode(value as PricingMode)
+                    }
+                    className='grid grid-cols-1 gap-2 sm:grid-cols-2'
                   >
-                    <CollapsibleTrigger
-                      render={
-                        <Button
-                          type='button'
-                          variant='outline'
-                          className='flex w-full items-center justify-between'
-                        />
-                      }
+                    <div className='flex items-center space-x-2'>
+                      <RadioGroupItem value='per-token' id='per-token' />
+                      <Label
+                        htmlFor='per-token'
+                        className='cursor-pointer font-normal'
+                      >
+                        {t('Per-token')}
+                      </Label>
+                    </div>
+                    <div className='flex items-center space-x-2'>
+                      <RadioGroupItem value='per-request' id='per-request' />
+                      <Label
+                        htmlFor='per-request'
+                        className='cursor-pointer font-normal'
+                      >
+                        {t('Per-request')}
+                      </Label>
+                    </div>
+                    <div className='flex items-center space-x-2'>
+                      <RadioGroupItem
+                        value='duration_second'
+                        id='duration_second'
+                      />
+                      <Label
+                        htmlFor='duration_second'
+                        className='cursor-pointer font-normal'
+                      >
+                        {t('Duration-based')}
+                      </Label>
+                    </div>
+                    <div className='flex items-center space-x-2'>
+                      <RadioGroupItem value='characters' id='characters' />
+                      <Label
+                        htmlFor='characters'
+                        className='cursor-pointer font-normal'
+                      >
+                        {t('Character-based')}
+                      </Label>
+                    </div>
+                  </RadioGroup>
+                </div>
+
+                {pricingMode === 'duration_second' && (
+                  <FormItem>
+                    <FormLabel>{t('Price per Second (USD/s)')}</FormLabel>
+                    <FormControl>
+                      <Input
+                        type='text'
+                        placeholder='0.005'
+                        value={promptPrice}
+                        onChange={(e) => {
+                          const val = e.target.value
+                          setPromptPrice(val)
+                          if (val && !Number.isNaN(Number.parseFloat(val))) {
+                            const ratio = Number.parseFloat(val) / 2
+                            form.setValue('ratio', ratio.toString())
+                          } else {
+                            form.setValue('ratio', '')
+                          }
+                        }}
+                      />
+                    </FormControl>
+                    <FormDescription>
+                      {promptPrice &&
+                      !Number.isNaN(Number.parseFloat(promptPrice))
+                        ? t('Calculated ratio: {{ratio}}', {
+                            ratio: (Number.parseFloat(promptPrice) / 2).toFixed(
+                              6
+                            ),
+                          })
+                        : t(
+                            'Cost in USD per second for audio/video duration. Tokens are not charged.'
+                          )}
+                    </FormDescription>
+                  </FormItem>
+                )}
+
+                {pricingMode === 'characters' && (
+                  <FormItem>
+                    <FormLabel>
+                      {t('Price per 1M Characters (USD/1M chars)')}
+                    </FormLabel>
+                    <FormControl>
+                      <Input
+                        type='text'
+                        placeholder='15.0'
+                        value={promptPrice}
+                        onChange={(e) => {
+                          const val = e.target.value
+                          setPromptPrice(val)
+                          if (val && !Number.isNaN(Number.parseFloat(val))) {
+                            const ratio = Number.parseFloat(val) / 2
+                            form.setValue('ratio', ratio.toString())
+                          } else {
+                            form.setValue('ratio', '')
+                          }
+                        }}
+                      />
+                    </FormControl>
+                    <FormDescription>
+                      {promptPrice &&
+                      !Number.isNaN(Number.parseFloat(promptPrice))
+                        ? t('Calculated ratio: {{ratio}}', {
+                            ratio: (Number.parseFloat(promptPrice) / 2).toFixed(
+                              6
+                            ),
+                          })
+                        : t(
+                            'Cost in USD per 1M text characters for TTS synthesis.'
+                          )}
+                    </FormDescription>
+                  </FormItem>
+                )}
+
+                {pricingMode === 'per-request' && (
+                  <FormField
+                    control={form.control}
+                    name='price'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{t('Fixed price (USD)')}</FormLabel>
+                        <FormControl>
+                          <Input
+                            type='text'
+                            placeholder='0.01'
+                            {...field}
+                            onChange={(e) => {
+                              const value = e.target.value
+                              if (validateNumber(value)) {
+                                field.onChange(value)
+                              }
+                            }}
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t(
+                            'Cost in USD per request, regardless of tokens used.'
+                          )}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                )}
+
+                {pricingMode === 'per-token' && (
+                  <>
+                    <div className='bg-muted/30 space-y-2 rounded-md border p-3'>
+                      <Label className='text-xs font-medium'>
+                        {t('Billing Scope')}
+                      </Label>
+                      <RadioGroup
+                        value={chargeScope}
+                        onValueChange={(value) =>
+                          setChargeScope(value as ChargeScope)
+                        }
+                        className='grid grid-cols-3 gap-2'
+                      >
+                        <div className='flex items-center space-x-2'>
+                          <RadioGroupItem value='all' id='scope-all' />
+                          <Label
+                            htmlFor='scope-all'
+                            className='cursor-pointer text-xs font-normal'
+                          >
+                            {t('Input & Output')}
+                          </Label>
+                        </div>
+                        <div className='flex items-center space-x-2'>
+                          <RadioGroupItem
+                            value='input_only'
+                            id='scope-input-only'
+                          />
+                          <Label
+                            htmlFor='scope-input-only'
+                            className='cursor-pointer text-xs font-normal'
+                          >
+                            {t('Input Only')}
+                          </Label>
+                        </div>
+                        <div className='flex items-center space-x-2'>
+                          <RadioGroupItem
+                            value='output_only'
+                            id='scope-output-only'
+                          />
+                          <Label
+                            htmlFor='scope-output-only'
+                            className='cursor-pointer text-xs font-normal'
+                          >
+                            {t('Output Only')}
+                          </Label>
+                        </div>
+                      </RadioGroup>
+                      <p className='text-muted-foreground text-[11px]'>
+                        {t(chargeScopeHintKey(chargeScope))}
+                      </p>
+                    </div>
+
+                    <div className='space-y-4'>
+                      <Label>{t('Input mode')}</Label>
+                      <RadioGroup
+                        value={pricingSubMode}
+                        onValueChange={(value) =>
+                          setPricingSubMode(value as PricingSubMode)
+                        }
+                      >
+                        <div className='flex items-center space-x-2'>
+                          <RadioGroupItem value='ratio' id='ratio' />
+                          <Label htmlFor='ratio' className='font-normal'>
+                            {t('Ratio mode')}
+                          </Label>
+                        </div>
+                        <div className='flex items-center space-x-2'>
+                          <RadioGroupItem value='price' id='price' />
+                          <Label htmlFor='price' className='font-normal'>
+                            {t('Price mode (USD per 1M tokens)')}
+                          </Label>
+                        </div>
+                      </RadioGroup>
+                    </div>
+
+                    {pricingSubMode === 'ratio' ? (
+                      <>
+                        {chargeScope !== 'output_only' && (
+                          <FormField
+                            control={form.control}
+                            name='ratio'
+                            render={({ field }) => (
+                              <FormItem>
+                                <FormLabel>
+                                  {t('Model ratio (Prompt / Input)')}
+                                </FormLabel>
+                                <FormControl>
+                                  <Input
+                                    type='text'
+                                    placeholder='1.0'
+                                    {...field}
+                                    onChange={(e) => {
+                                      const value = e.target.value
+                                      if (validateNumber(value)) {
+                                        field.onChange(value)
+                                        if (value) {
+                                          setPromptPrice(
+                                            (
+                                              Number.parseFloat(value) * 2
+                                            ).toString()
+                                          )
+                                        } else {
+                                          setPromptPrice('')
+                                        }
+                                      }
+                                    }}
+                                  />
+                                </FormControl>
+                                <FormDescription>
+                                  {field.value &&
+                                  !Number.isNaN(Number.parseFloat(field.value))
+                                    ? `Calculated price: $${(Number.parseFloat(field.value) * 2).toFixed(4)} per 1M tokens`
+                                    : t('Multiplier for prompt tokens.')}
+                                </FormDescription>
+                                <FormMessage />
+                              </FormItem>
+                            )}
+                          />
+                        )}
+
+                        {chargeScope !== 'input_only' && (
+                          <FormField
+                            control={form.control}
+                            name='completionRatio'
+                            render={({ field }) => (
+                              <FormItem>
+                                <FormLabel>
+                                  {t('Completion ratio (Output)')}
+                                </FormLabel>
+                                <FormControl>
+                                  <Input
+                                    type='text'
+                                    placeholder='1.0'
+                                    {...field}
+                                    onChange={(e) => {
+                                      const value = e.target.value
+                                      if (validateNumber(value)) {
+                                        field.onChange(value)
+                                        const ratio = form.getValues('ratio')
+                                        if (value && ratio) {
+                                          const compPrice =
+                                            Number.parseFloat(ratio) *
+                                            2 *
+                                            Number.parseFloat(value)
+                                          setCompletionPrice(
+                                            compPrice.toString()
+                                          )
+                                        } else {
+                                          setCompletionPrice('')
+                                        }
+                                      }
+                                    }}
+                                  />
+                                </FormControl>
+                                <FormDescription>
+                                  {field.value &&
+                                  !Number.isNaN(
+                                    Number.parseFloat(field.value)
+                                  ) &&
+                                  promptPrice &&
+                                  !Number.isNaN(Number.parseFloat(promptPrice))
+                                    ? `Calculated price: $${(Number.parseFloat(promptPrice) * Number.parseFloat(field.value)).toFixed(4)} per 1M tokens`
+                                    : t('Multiplier for completion tokens.')}
+                                </FormDescription>
+                                <FormMessage />
+                              </FormItem>
+                            )}
+                          />
+                        )}
+                      </>
+                    ) : (
+                      <div className='space-y-4'>
+                        {chargeScope !== 'output_only' && (
+                          <div className='space-y-2'>
+                            <Label>{t('Prompt price ($/1M tokens)')}</Label>
+                            <Input
+                              type='text'
+                              placeholder='2.0'
+                              value={promptPrice}
+                              onChange={(e) =>
+                                handlePromptPriceChange(e.target.value)
+                              }
+                            />
+                            <p className='text-muted-foreground text-sm'>
+                              {promptPrice &&
+                              !Number.isNaN(Number.parseFloat(promptPrice))
+                                ? `Calculated ratio: ${(Number.parseFloat(promptPrice) / 2).toFixed(4)}`
+                                : t('Enter Input price to calculate ratio')}
+                            </p>
+                          </div>
+                        )}
+
+                        {chargeScope !== 'input_only' && (
+                          <div className='space-y-2'>
+                            <Label>{t('Completion price ($/1M tokens)')}</Label>
+                            <Input
+                              type='text'
+                              placeholder='4.0'
+                              value={completionPrice}
+                              onChange={(e) =>
+                                handleCompletionPriceChange(e.target.value)
+                              }
+                            />
+                            <p className='text-muted-foreground text-sm'>
+                              {completionPrice &&
+                              !Number.isNaN(
+                                Number.parseFloat(completionPrice)
+                              ) &&
+                              promptPrice &&
+                              !Number.isNaN(Number.parseFloat(promptPrice)) &&
+                              Number.parseFloat(promptPrice) > 0
+                                ? `Calculated ratio: ${(Number.parseFloat(completionPrice) / Number.parseFloat(promptPrice)).toFixed(4)}`
+                                : t(
+                                    'Enter Completion price to calculate ratio'
+                                  )}
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    <Collapsible
+                      open={advancedOpen}
+                      onOpenChange={setAdvancedOpen}
                     >
-                      {t('Advanced options')}
-                      <ChevronDown
-                        className={`h-4 w-4 transition-transform duration-200 ${
-                          advancedOpen ? 'rotate-180' : ''
-                        }`}
-                      />
-                    </CollapsibleTrigger>
-                    <CollapsibleContent className='flex flex-col gap-4 pt-4'>
-                      <FormField
-                        control={form.control}
-                        name='cacheRatio'
-                        render={({ field }) => (
-                          <FormItem>
-                            <FormLabel>{t('Cache ratio')}</FormLabel>
-                            <FormControl>
-                              <Input
-                                type='text'
-                                placeholder='0.1'
-                                {...field}
-                                onChange={(e) => {
-                                  const value = e.target.value
-                                  if (validateNumber(value)) {
-                                    field.onChange(value)
-                                  }
-                                }}
-                              />
-                            </FormControl>
-                            <FormDescription>
-                              {t('Discount ratio for cache hits.')}
-                            </FormDescription>
-                            <FormMessage />
-                          </FormItem>
-                        )}
-                      />
+                      <CollapsibleTrigger
+                        render={
+                          <Button
+                            type='button'
+                            variant='outline'
+                            className='flex w-full items-center justify-between'
+                          />
+                        }
+                      >
+                        {t('Advanced options')}
+                        <ChevronDown
+                          className={`h-4 w-4 transition-transform duration-200 ${
+                            advancedOpen ? 'rotate-180' : ''
+                          }`}
+                        />
+                      </CollapsibleTrigger>
+                      <CollapsibleContent className='flex flex-col gap-4 pt-4'>
+                        <FormField
+                          control={form.control}
+                          name='cacheRatio'
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel>{t('Cache ratio')}</FormLabel>
+                              <FormControl>
+                                <Input
+                                  type='text'
+                                  placeholder='0.1'
+                                  {...field}
+                                  onChange={(e) => {
+                                    const value = e.target.value
+                                    if (validateNumber(value)) {
+                                      field.onChange(value)
+                                    }
+                                  }}
+                                />
+                              </FormControl>
+                              <FormDescription>
+                                {t('Discount ratio for cache hits.')}
+                              </FormDescription>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
 
-                      <FormField
-                        control={form.control}
-                        name='imageRatio'
-                        render={({ field }) => (
-                          <FormItem>
-                            <FormLabel>{t('Image ratio')}</FormLabel>
-                            <FormControl>
-                              <Input
-                                type='text'
-                                placeholder='1.0'
-                                {...field}
-                                onChange={(e) => {
-                                  const value = e.target.value
-                                  if (validateNumber(value)) {
-                                    field.onChange(value)
-                                  }
-                                }}
-                              />
-                            </FormControl>
-                            <FormDescription>
-                              {t('Multiplier for image processing.')}
-                            </FormDescription>
-                            <FormMessage />
-                          </FormItem>
-                        )}
-                      />
+                        <FormField
+                          control={form.control}
+                          name='imageRatio'
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel>{t('Image ratio')}</FormLabel>
+                              <FormControl>
+                                <Input
+                                  type='text'
+                                  placeholder='1.0'
+                                  {...field}
+                                  onChange={(e) => {
+                                    const value = e.target.value
+                                    if (validateNumber(value)) {
+                                      field.onChange(value)
+                                    }
+                                  }}
+                                />
+                              </FormControl>
+                              <FormDescription>
+                                {t('Multiplier for image processing.')}
+                              </FormDescription>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
 
-                      <FormField
-                        control={form.control}
-                        name='audioRatio'
-                        render={({ field }) => (
-                          <FormItem>
-                            <FormLabel>{t('Audio ratio')}</FormLabel>
-                            <FormControl>
-                              <Input
-                                type='text'
-                                placeholder='1.0'
-                                {...field}
-                                onChange={(e) => {
-                                  const value = e.target.value
-                                  if (validateNumber(value)) {
-                                    field.onChange(value)
-                                  }
-                                }}
-                              />
-                            </FormControl>
-                            <FormDescription>
-                              {t('Multiplier for audio inputs.')}
-                            </FormDescription>
-                            <FormMessage />
-                          </FormItem>
-                        )}
-                      />
+                        <FormField
+                          control={form.control}
+                          name='audioRatio'
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel>{t('Audio ratio')}</FormLabel>
+                              <FormControl>
+                                <Input
+                                  type='text'
+                                  placeholder='1.0'
+                                  {...field}
+                                  onChange={(e) => {
+                                    const value = e.target.value
+                                    if (validateNumber(value)) {
+                                      field.onChange(value)
+                                    }
+                                  }}
+                                />
+                              </FormControl>
+                              <FormDescription>
+                                {t('Multiplier for audio inputs.')}
+                              </FormDescription>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
 
-                      <FormField
-                        control={form.control}
-                        name='audioCompletionRatio'
-                        render={({ field }) => (
-                          <FormItem>
-                            <FormLabel>{t('Audio completion ratio')}</FormLabel>
-                            <FormControl>
-                              <Input
-                                type='text'
-                                placeholder='1.0'
-                                {...field}
-                                onChange={(e) => {
-                                  const value = e.target.value
-                                  if (validateNumber(value)) {
-                                    field.onChange(value)
-                                  }
-                                }}
-                              />
-                            </FormControl>
-                            <FormDescription>
-                              {t('Multiplier for audio outputs.')}
-                            </FormDescription>
-                            <FormMessage />
-                          </FormItem>
-                        )}
-                      />
-                    </CollapsibleContent>
-                  </Collapsible>
-                </>
-              )}
-            </SideDrawerSection>
+                        <FormField
+                          control={form.control}
+                          name='audioCompletionRatio'
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel>
+                                {t('Audio completion ratio')}
+                              </FormLabel>
+                              <FormControl>
+                                <Input
+                                  type='text'
+                                  placeholder='1.0'
+                                  {...field}
+                                  onChange={(e) => {
+                                    const value = e.target.value
+                                    if (validateNumber(value)) {
+                                      field.onChange(value)
+                                    }
+                                  }}
+                                />
+                              </FormControl>
+                              <FormDescription>
+                                {t('Multiplier for audio outputs.')}
+                              </FormDescription>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+                      </CollapsibleContent>
+                    </Collapsible>
+                  </>
+                )}
+              </SideDrawerSection>
             )}
 
             {/* Status & Sync */}
@@ -1835,7 +2054,7 @@ export function ModelMutateDrawer({
                 )}
               />
 
-              <div className='pt-2 border-t mt-4'>
+              <div className='mt-4 border-t pt-2'>
                 <FormField
                   control={form.control}
                   name='is_pinned'
@@ -1862,7 +2081,7 @@ export function ModelMutateDrawer({
                 />
 
                 {form.watch('is_pinned') && (
-                  <div className='grid grid-cols-1 gap-3 sm:grid-cols-2 mt-3'>
+                  <div className='mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2'>
                     <FormField
                       control={form.control}
                       name='pin_order'
@@ -1876,11 +2095,15 @@ export function ModelMutateDrawer({
                               step={1}
                               placeholder='0'
                               value={field.value ?? 0}
-                              onChange={(e) => field.onChange(Number(e.target.value) || 0)}
+                              onChange={(e) =>
+                                field.onChange(Number(e.target.value) || 0)
+                              }
                             />
                           </FormControl>
                           <FormDescription>
-                            {t('Lower numbers appear first among pinned models')}
+                            {t(
+                              'Lower numbers appear first among pinned models'
+                            )}
                           </FormDescription>
                         </FormItem>
                       )}
@@ -1891,7 +2114,9 @@ export function ModelMutateDrawer({
                       name='pin_color'
                       render={({ field }) => (
                         <FormItem>
-                          <FormLabel>{t('Pinned Card Highlight Color')}</FormLabel>
+                          <FormLabel>
+                            {t('Pinned Card Highlight Color')}
+                          </FormLabel>
                           {/* A grid of swatches instead of a select: the long
                               option labels used to overflow the narrow trigger
                               of the drawer, a grid always fits. */}
@@ -1923,14 +2148,16 @@ export function ModelMutateDrawer({
                                     {t(option.style.label)}
                                   </span>
                                   {selected && (
-                                    <Check className='ms-auto size-3.5 shrink-0 text-primary' />
+                                    <Check className='text-primary ms-auto size-3.5 shrink-0' />
                                   )}
                                 </button>
                               )
                             })}
                           </div>
                           <FormDescription>
-                            {t('Choose how the card background changes when pinned')}
+                            {t(
+                              'Choose how the card background changes when pinned'
+                            )}
                           </FormDescription>
                         </FormItem>
                       )}
@@ -1976,15 +2203,23 @@ export function ModelMutateDrawer({
                       ''
 
                     const updateBarText = (newVal: string) => {
-                      const nextTrans = { ...parsedBar.translations, [activeModelLang]: newVal }
+                      const nextTrans = {
+                        ...parsedBar.translations,
+                        [activeModelLang]: newVal,
+                      }
                       const next = {
                         ...parsedBar,
                         translations: nextTrans,
-                        text: activeModelLang === 'tr' || !parsedBar.text ? newVal : parsedBar.text,
+                        text:
+                          activeModelLang === 'tr' || !parsedBar.text
+                            ? newVal
+                            : parsedBar.text,
                       }
                       const hasAnyText =
                         Boolean(next.text.trim()) ||
-                        Object.values(next.translations).some((v) => Boolean(v?.trim()))
+                        Object.values(next.translations).some((v) =>
+                          Boolean(v?.trim())
+                        )
                       if (!hasAnyText) {
                         field.onChange('')
                       } else {
@@ -1992,16 +2227,21 @@ export function ModelMutateDrawer({
                       }
                     }
 
-                    const updateColor = (k: 'bg_color' | 'text_color', v: string) => {
+                    const updateColor = (
+                      k: 'bg_color' | 'text_color',
+                      v: string
+                    ) => {
                       const next = { ...parsedBar, [k]: v }
                       field.onChange(JSON.stringify(next))
                     }
 
                     return (
-                      <div className='space-y-3 pt-3 border-t mt-4'>
+                      <div className='mt-4 space-y-3 border-t pt-3'>
                         <div className='flex items-center justify-between'>
-                          <FormLabel>{t('Model Announcement Bar (Top Strip)')}</FormLabel>
-                          <span className='text-[11px] text-muted-foreground'>
+                          <FormLabel>
+                            {t('Model Announcement Bar (Top Strip)')}
+                          </FormLabel>
+                          <span className='text-muted-foreground text-[11px]'>
                             {t('Supports all 8 languages')}
                           </span>
                         </div>
@@ -2011,21 +2251,25 @@ export function ModelMutateDrawer({
                           {MODEL_LANGUAGES.map((lang) => {
                             const hasVal = Boolean(
                               parsedBar.translations?.[lang.code]?.trim() ||
-                                (lang.code === 'tr' && parsedBar.text?.trim())
+                              (lang.code === 'tr' && parsedBar.text?.trim())
                             )
                             return (
                               <Button
                                 key={lang.code}
                                 type='button'
                                 size='sm'
-                                variant={activeModelLang === lang.code ? 'default' : 'outline'}
-                                className='h-6 text-[11px] px-2 gap-1'
+                                variant={
+                                  activeModelLang === lang.code
+                                    ? 'default'
+                                    : 'outline'
+                                }
+                                className='h-6 gap-1 px-2 text-[11px]'
                                 onClick={() => setActiveModelLang(lang.code)}
                               >
                                 <span>{lang.flag}</span>
                                 <span>{lang.label}</span>
                                 {hasVal && (
-                                  <span className='size-1.5 rounded-full bg-emerald-500 ms-0.5' />
+                                  <span className='ms-0.5 size-1.5 rounded-full bg-emerald-500' />
                                 )}
                               </Button>
                             )
@@ -2037,8 +2281,9 @@ export function ModelMutateDrawer({
                             'Announcement message for {{lang}} (e.g. ⚡ 1M Context Window)...',
                             {
                               lang:
-                                MODEL_LANGUAGES.find((l) => l.code === activeModelLang)
-                                  ?.label || activeModelLang,
+                                MODEL_LANGUAGES.find(
+                                  (l) => l.code === activeModelLang
+                                )?.label || activeModelLang,
                             }
                           )}
                           value={currentLangText}
@@ -2048,41 +2293,55 @@ export function ModelMutateDrawer({
                         {(currentLangText.trim() || parsedBar.text.trim()) && (
                           <div className='grid grid-cols-2 gap-3 pt-1'>
                             <div className='space-y-1'>
-                              <Label className='text-xs'>{t('Background Color')}</Label>
+                              <Label className='text-xs'>
+                                {t('Background Color')}
+                              </Label>
                               <div className='flex items-center gap-2'>
                                 <input
                                   type='color'
                                   value={parsedBar.bg_color}
-                                  onChange={(e) => updateColor('bg_color', e.target.value)}
-                                  className='h-8 w-10 cursor-pointer rounded border p-0.5 bg-background'
+                                  onChange={(e) =>
+                                    updateColor('bg_color', e.target.value)
+                                  }
+                                  className='bg-background h-8 w-10 cursor-pointer rounded border p-0.5'
                                 />
                                 <Input
-                                  className='text-xs font-mono'
+                                  className='font-mono text-xs'
                                   value={parsedBar.bg_color}
-                                  onChange={(e) => updateColor('bg_color', e.target.value)}
+                                  onChange={(e) =>
+                                    updateColor('bg_color', e.target.value)
+                                  }
                                 />
                               </div>
                             </div>
                             <div className='space-y-1'>
-                              <Label className='text-xs'>{t('Text Color')}</Label>
+                              <Label className='text-xs'>
+                                {t('Text Color')}
+                              </Label>
                               <div className='flex items-center gap-2'>
                                 <input
                                   type='color'
                                   value={parsedBar.text_color}
-                                  onChange={(e) => updateColor('text_color', e.target.value)}
-                                  className='h-8 w-10 cursor-pointer rounded border p-0.5 bg-background'
+                                  onChange={(e) =>
+                                    updateColor('text_color', e.target.value)
+                                  }
+                                  className='bg-background h-8 w-10 cursor-pointer rounded border p-0.5'
                                 />
                                 <Input
-                                  className='text-xs font-mono'
+                                  className='font-mono text-xs'
                                   value={parsedBar.text_color}
-                                  onChange={(e) => updateColor('text_color', e.target.value)}
+                                  onChange={(e) =>
+                                    updateColor('text_color', e.target.value)
+                                  }
                                 />
                               </div>
                             </div>
                           </div>
                         )}
                         <FormDescription>
-                          {t('Displays an announcement banner with auto marquee scrolling when overflowing on this model card in Model Square')}
+                          {t(
+                            'Displays an announcement banner with auto marquee scrolling when overflowing on this model card in Model Square'
+                          )}
                         </FormDescription>
                       </div>
                     )
@@ -2101,7 +2360,9 @@ export function ModelMutateDrawer({
           </SheetClose>
           {canWrite && (
             <Button form='model-form' type='submit' disabled={isSubmitting}>
-              {isSubmitting && <Loader2 className='mr-2 h-4 w-4 animate-spin' />}
+              {isSubmitting && (
+                <Loader2 className='mr-2 h-4 w-4 animate-spin' />
+              )}
               {isEditing ? t('Update Model') : t('Save changes')}
             </Button>
           )}

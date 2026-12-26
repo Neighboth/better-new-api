@@ -93,6 +93,7 @@ export type PricingModel = {
   pin_color?: string
   /** Model-specific announcement bar configuration */
   announcement_bar?: string
+  artificial_analysis_id?: string
   /**
    * The virtual Auto Model: it has no price of its own, the request is billed
    * as the model the router picks for it.
@@ -100,6 +101,7 @@ export type PricingModel = {
   auto_model?: boolean
   /** Served only by agent-only channels (coding CLI clients). */
   agent_only?: boolean
+  anonymous?: boolean
   /**
    * Optional model metadata fields reserved for backend-provided catalog data.
    * Keep them data-driven; do not synthesize display values on the client.

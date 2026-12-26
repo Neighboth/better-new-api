@@ -27,6 +27,8 @@ import { SystemFilesSection } from '../maintenance/system-files-section'
 import { UpdateCheckerSection } from '../maintenance/update-checker-section'
 import type { OperationsSettings } from '../types'
 import { createSectionRegistry } from '../utils/section-registry'
+import { AnonymousAPISettingsSection } from './anonymous-api-settings-section'
+import { ArtificialAnalysisSettingsSection } from './artificial-analysis-settings-section'
 import { AutoModelSettingsSection } from './auto-model-settings-section'
 import { ByogSettingsSection } from './byog-settings-section'
 import { DiscordBotSettingsSection } from './discord-bot-settings-section'
@@ -205,6 +207,42 @@ const OPERATIONS_SECTIONS = [
             settings['playground_setting.web_search_blog_enabled'] ?? false,
           studioEnabled:
             settings['playground_setting.web_search_studio_enabled'] ?? false,
+        }}
+      />
+    ),
+  },
+  {
+    id: 'artificial-analysis',
+    titleKey: 'Artificial Analysis',
+    build: (settings: OperationsSettings) => (
+      <ArtificialAnalysisSettingsSection
+        defaultValues={{
+          apiKey: String(settings['artificial_analysis_setting.api_key'] ?? ''),
+          syncIntervalMinutes: Number(
+            settings['artificial_analysis_setting.sync_interval_minutes'] ?? 30
+          ),
+          dailyLimit: Number(
+            settings['artificial_analysis_setting.daily_limit'] ?? 90
+          ),
+        }}
+      />
+    ),
+  },
+  {
+    id: 'anonymous-api',
+    titleKey: 'Anonymous API',
+    build: (settings: OperationsSettings) => (
+      <AnonymousAPISettingsSection
+        defaultValues={{
+          enabled: Boolean(settings['anonymous_api_setting.enabled'] ?? false),
+          minuteLimit: Number(
+            settings['anonymous_api_setting.minute_limit'] ?? 10
+          ),
+          hourLimit: Number(
+            settings['anonymous_api_setting.hour_limit'] ?? 100
+          ),
+          dayLimit: Number(settings['anonymous_api_setting.day_limit'] ?? 500),
+          models: String(settings['anonymous_api_setting.models'] ?? '[]'),
         }}
       />
     ),
