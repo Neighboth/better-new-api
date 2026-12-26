@@ -10302,6 +10302,22 @@
     "Redemption failed, please try again later": "Redemption failed, please try again later",
     "This redemption code has an invalid amount": "This redemption code has an invalid amount",
     "Your balance cannot accept this redemption code. Contact the administrator.": "Your balance cannot accept this redemption code. Contact the administrator.",
-    "Redacted": "Redacted"
+    "Redacted": "Redacted",
+    "Routed model": "Routed model",
+    "Routing dimension": "Routing dimension",
+    "Routing reason": "Routing reason",
+    "Candidates": "Candidates",
+    "Available placeholders": "Available placeholders",
+    "The candidate model list with each model’s live input/output price per 1M tokens (or fixed price per request).": "The candidate model list with each model’s live input/output price per 1M tokens (or fixed price per request).",
+    "The administrator’s ranking lists per task dimension, best first (for example coding: model-a > model-b).": "The administrator’s ranking lists per task dimension, best first (for example coding: model-a > model-b).",
+    "The detected request kind and task dimension, such as chat, image, audio or a coding task.": "The detected request kind and task dimension, such as chat, image, audio or a coding task.",
+    "The caller’s preference: fast, smart, cheap or balanced. Requests without a preference use balanced.": "The caller’s preference: fast, smart, cheap or balanced. Requests without a preference use balanced.",
+    "The token budget (or “no limit”), the optional caller instruction and whether a budget cap applies.": "The token budget (or “no limit”), the optional caller instruction and whether a budget cap applies.",
+    "The text of the request being routed (truncated at 4,000 characters).": "The text of the request being routed (truncated at 4,000 characters).",
+    "Studio reference is missing": "Studio reference is missing",
+    "Studio reference is empty": "Studio reference is empty",
+    "Studio reference exceeds the selected model's size limit ({{limit}})": "Studio reference exceeds the selected model's size limit ({{limit}})",
+    "The selected model does not support video editing. Choose a model that accepts reference videos or generate without a source video.": "The selected model does not support video editing. Choose a model that accepts reference videos or generate without a source video.",
+    "reference file exceeds the selected model's size limit ({{limit}})": "reference file exceeds the selected model's size limit ({{limit}})"
   }
 }

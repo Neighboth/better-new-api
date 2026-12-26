@@ -1242,15 +1242,6 @@ func extractMediaURLFromTestResponse(respBody []byte) string {
 	return ""
 }
 
-func isAepiVideoEditModel(lowerModel string) bool {
-	switch lowerModel {
-	case "wan-2.7-edit", "kling-o3-edit", "grok-video-edit", "runway-aleph-2.0":
-		return true
-	default:
-		return strings.Contains(lowerModel, "video") && strings.Contains(lowerModel, "edit")
-	}
-}
-
 func isAepiImageTestModel(lowerModel string) bool {
 	if taskaepi.IsImageModel(lowerModel) {
 		return true
@@ -1387,24 +1378,11 @@ func testAepiChannel(ctx context.Context, channel *model.Channel, testUserID int
 		if strings.Contains(lowerModel, "upscale") {
 			operation = "image_upscale"
 			needsSource = true
-		} else if strings.Contains(lowerModel, "edit") {
-			operation = "image_edit"
-			needsSource = true
 		}
 	case endpointType == string(constant.EndpointTypeOpenAIVideo):
 		operation = "create"
-		if isAepiVideoEditModel(lowerModel) {
-			operation = "edit"
-			needsSource = true
-		}
 	default:
-		if isAepiVideoEditModel(lowerModel) {
-			operation = "edit"
-			needsSource = true
-		} else if isAepiImageTestModel(lowerModel) && (lowerModel != "grok" && lowerModel != "adobe-firefly") {
-			operation = "image"
-			prompt = "A minimalist warm paper poster with a subtle orange sun accent"
-		} else if !taskaepi.IsVideoModel(lowerModel) && isAepiImageTestModel(lowerModel) {
+		if isAepiImageTestModel(lowerModel) && !taskaepi.IsVideoModel(lowerModel) && lowerModel != "grok" && lowerModel != "adobe-firefly" {
 			operation = "image"
 			prompt = "A minimalist warm paper poster with a subtle orange sun accent"
 		}
@@ -1425,7 +1403,7 @@ func testAepiChannel(ctx context.Context, channel *model.Channel, testUserID int
 		Model:     reqModel,
 		Prompt:    prompt,
 	}
-	if operation == "create" || operation == "edit" {
+	if operation == "create" {
 		jobReq.Duration = 4
 	}
 	if needsSource {
@@ -1433,7 +1411,12 @@ func testAepiChannel(ctx context.Context, channel *model.Channel, testUserID int
 		if upErr != nil {
 			return testResult{localErr: upErr}
 		}
-		jobReq.Source = sourceID
+		if operation == "image" {
+			// Official image editing: the photo goes in referenceImages.
+			jobReq.ReferenceImages = []string{sourceID}
+		} else {
+			jobReq.Source = sourceID
+		}
 	}
 
 	submitJob := func(payload taskaepi.AepiJobRequest) (int, []byte, error) {
@@ -1467,15 +1450,14 @@ func testAepiChannel(ctx context.Context, channel *model.Channel, testUserID int
 	}
 	if statusCode == http.StatusBadRequest && endpointType == "" {
 		lowerErr := strings.ToLower(string(respBody))
-		if strings.Contains(lowerErr, "edit model") || strings.Contains(lowerErr, "requires a source") || strings.Contains(lowerErr, "source is required") {
-			if jobReq.Operation == "create" {
-				jobReq.Operation = "edit"
-			} else if jobReq.Operation == "image" {
-				jobReq.Operation = "image_edit"
-			}
+		if strings.Contains(lowerErr, "requires a source") || strings.Contains(lowerErr, "source is required") {
 			sourceID, upErr := uploadAepiTestSource(pollCtx, client, baseURL, key)
 			if upErr == nil {
-				jobReq.Source = sourceID
+				if jobReq.Operation == "image" {
+					jobReq.ReferenceImages = []string{sourceID}
+				} else {
+					jobReq.Source = sourceID
+				}
 				statusCode, respBody, submitErr = submitJob(jobReq)
 			}
 		} else if strings.Contains(lowerErr, "wrong kind") || strings.Contains(lowerErr, "not a video model") || strings.Contains(lowerErr, "not an image model") {
@@ -1526,7 +1508,7 @@ func testAepiChannel(ctx context.Context, channel *model.Channel, testUserID int
 		switch {
 		case jobReq.Operation == "music":
 			return fmt.Sprintf("Model: %s\nOluşturulan ses bağlantısı: %s", resolvedModel, outURL)
-		case jobReq.Operation == "image" || jobReq.Operation == "image_edit" || jobReq.Operation == "image_upscale":
+		case jobReq.Operation == "image" || jobReq.Operation == "image_upscale":
 			return fmt.Sprintf("Model: %s\nOluşturulan görsel bağlantısı: %s", resolvedModel, outURL)
 		case jobReq.Operation == "rescale":
 			if strings.HasSuffix(strings.ToLower(strings.Split(outURL, "?")[0]), ".mp4") {

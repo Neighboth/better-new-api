@@ -88,22 +88,55 @@ func webpageRetryDelay(resp *http.Response, fallback time.Duration) (time.Durati
 	return delay, true
 }
 
+// Dependencies are package variables so tests can exercise the renderer
+// fallback without spawning isolated containers.
+var (
+	fetchWebpageText          = service.FetchWebpageText
+	renderWebpage             = service.RenderWebpage
+	webpageRendererConfigured = service.WebpageRendererConfigured
+)
+
+const fetchWebpageUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 NewAPIFetch/1.0"
+
 func fetchPublicWebpage(
 	ctx context.Context,
 	target string,
 	fetch func(*http.Request) (*http.Response, error),
 	retryDelay time.Duration,
 ) (*http.Response, error) {
+	waitRetry := func() error {
+		if retryDelay <= 0 {
+			return nil
+		}
+		timer := time.NewTimer(retryDelay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+			return nil
+		}
+	}
 	for attempt := 0; ; attempt++ {
 		httpRequest, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 		if err != nil {
 			return nil, err
 		}
-		httpRequest.Header.Set("Accept", "text/html,application/xhtml+xml,text/plain,text/markdown")
-		httpRequest.Header.Set("User-Agent", "Mozilla/5.0 (compatible; NewAPIFetch/1.0; +https://github.com/QuantumNous/new-api)")
+		httpRequest.Header.Set("Accept", "text/html,application/xhtml+xml,text/plain,text/markdown;q=0.9,*/*;q=0.8")
+		httpRequest.Header.Set("Accept-Language", "en-US,en;q=0.9")
+		httpRequest.Header.Set("Cache-Control", "no-cache")
+		httpRequest.Header.Set("User-Agent", fetchWebpageUserAgent)
 
 		resp, err := fetch(httpRequest)
 		if err != nil {
+			// One quick retry smooths over transient TLS/connection resets that
+			// would otherwise surface as a 502 to the reader tool.
+			if attempt == 0 && ctx.Err() == nil {
+				if waitErr := waitRetry(); waitErr != nil {
+					return nil, waitErr
+				}
+				continue
+			}
 			return nil, err
 		}
 		retryable := resp.StatusCode == http.StatusBadGateway ||
@@ -118,15 +151,14 @@ func fetchPublicWebpage(
 		}
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		_ = resp.Body.Close()
-		if delay <= 0 {
-			continue
-		}
-		timer := time.NewTimer(delay)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return nil, ctx.Err()
-		case <-timer.C:
+		if delay > 0 {
+			timer := time.NewTimer(delay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return nil, ctx.Err()
+			case <-timer.C:
+			}
 		}
 	}
 }
@@ -267,9 +299,38 @@ func extractWebpageContent(htmlText string) extractedWebpageContent {
 	}
 }
 
+func writeRenderedWebpage(c *gin.Context, target string, page *service.RenderedWebpage) {
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{"url": target, "title": page.Title, "markdown": page.Markdown, "bytes": page.Bytes, "fetched": time.Now().Unix(), "rendered": true, "requires_javascript": false}})
+}
+
+func writeRenderedWebpageError(c *gin.Context, err error) {
+	if webRequestLimited(c, err) {
+		return
+	}
+	status := http.StatusBadGateway
+	message := "could not render the page within isolation limits"
+	if errors.Is(err, service.ErrWebpageRendererUnavailable) {
+		status = http.StatusServiceUnavailable
+		message = "isolated webpage renderer is not configured or unavailable"
+	}
+	if errors.Is(err, service.ErrWebpageRendererBusy) {
+		status = http.StatusServiceUnavailable
+		c.Header("Retry-After", "5")
+		message = "isolated webpage renderer is busy"
+	}
+	c.JSON(status, gin.H{"success": false, "message": message})
+}
+
 // PlaygroundFetchWebpage fetches one public web page and returns readable
 // markdown. Used by both the Playground `fetch_webpage` tool and the Blog AI
 // assistant so models can read public web pages safely behind SSRF protection.
+//
+// When the isolated browser renderer is configured it renders JavaScript
+// pages directly. If that default render fails, or the plain text fetch sees a
+// JavaScript shell or a blocked/error response (403/429/5xx bot walls), the
+// handler falls back to the other strategy before reporting an error, so a
+// single renderer hiccup or a text-only limitation does not become a 502 or a
+// partial page read.
 func PlaygroundFetchWebpage(c *gin.Context) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16<<10)
 	var req fetchWebpageRequest
@@ -282,32 +343,35 @@ func PlaygroundFetchWebpage(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "url is required"})
 		return
 	}
-	render := service.WebpageRendererConfigured()
-	if req.Render != nil {
-		render = *req.Render
-	}
-	if render {
-		page, err := service.RenderWebpage(c.Request.Context(), target)
+	if req.Render != nil && *req.Render {
+		page, err := renderWebpage(c.Request.Context(), target)
 		if err != nil {
 			if webRequestLimited(c, err) {
 				return
 			}
-			status := http.StatusBadGateway
-			message := "could not render the page within isolation limits"
-			if errors.Is(err, service.ErrWebpageRendererUnavailable) {
-				status = http.StatusServiceUnavailable
-				message = "isolated webpage renderer is not configured or unavailable"
-			}
-			if errors.Is(err, service.ErrWebpageRendererBusy) {
-				status = http.StatusServiceUnavailable
-				c.Header("Retry-After", "5")
-				message = "isolated webpage renderer is busy"
-			}
-			c.JSON(status, gin.H{"success": false, "message": message})
+			writeRenderedWebpageError(c, err)
 			return
 		}
-		c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{"url": target, "title": page.Title, "markdown": page.Markdown, "bytes": page.Bytes, "fetched": time.Now().Unix(), "rendered": true, "requires_javascript": false}})
+		writeRenderedWebpage(c, target, page)
 		return
+	}
+	// The plain text fetcher is fast and handles server-rendered pages; the
+	// isolated browser renderer is used on demand when the page turns out to
+	// be a JavaScript shell, blocks the plain client, or the fetch fails.
+	rendererConfigured := webpageRendererConfigured()
+	renderDisabled := req.Render != nil && !*req.Render
+	renderAttempted := false
+	tryRenderFallback := func() bool {
+		if renderDisabled || !rendererConfigured || renderAttempted {
+			return false
+		}
+		renderAttempted = true
+		page, err := renderWebpage(c.Request.Context(), target)
+		if err != nil {
+			return false
+		}
+		writeRenderedWebpage(c, target, page)
+		return true
 	}
 	if err := service.ValidateSSRFProtectedFetchURL(target); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "url is not allowed: " + err.Error()})
@@ -317,9 +381,12 @@ func PlaygroundFetchWebpage(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), fetchWebpageTimeout)
 	defer cancel()
 
-	resp, err := fetchPublicWebpage(ctx, target, service.FetchWebpageText, fetchWebpageRetryDelay)
+	resp, err := fetchPublicWebpage(ctx, target, fetchWebpageText, fetchWebpageRetryDelay)
 	if err != nil {
 		if webRequestLimited(c, err) {
+			return
+		}
+		if tryRenderFallback() {
 			return
 		}
 		if errors.Is(err, context.DeadlineExceeded) {
@@ -331,6 +398,11 @@ func PlaygroundFetchWebpage(c *gin.Context) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		// Bot protection and upstream hiccups often answer 403/429/5xx to a
+		// plain HTTP client; the browser renderer can still read the page.
+		if tryRenderFallback() {
+			return
+		}
 		c.JSON(http.StatusBadGateway, gin.H{"success": false, "message": fmt.Sprintf("the page answered %d", resp.StatusCode)})
 		return
 	}
@@ -351,11 +423,20 @@ func PlaygroundFetchWebpage(c *gin.Context) {
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, fetchWebpageMaxBodyBytes))
 	if err != nil {
+		if tryRenderFallback() {
+			return
+		}
 		c.JSON(http.StatusBadGateway, gin.H{"success": false, "message": "could not read the page body"})
 		return
 	}
 
 	extracted := extractWebpageContent(string(body))
+	// A JavaScript shell (SPA root with little server-rendered text) is
+	// rendered with the isolated browser when available; otherwise the partial
+	// read keeps its explicit requires_javascript warning.
+	if extracted.JavaScriptShell && tryRenderFallback() {
+		return
+	}
 	markdown := extracted.Markdown
 	if len(markdown) > 24000 {
 		markdown = markdown[:24000] + "\n\n[...truncated...]"

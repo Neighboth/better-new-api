@@ -23,14 +23,8 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
+import { Combobox } from '@/components/ui/combobox'
 import { Label } from '@/components/ui/label'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { useSiteModelOptions } from '@/features/channels/hooks/use-site-model-options'
@@ -57,6 +51,41 @@ export type AutoModelSettingsDefaults = {
 type AutoModelMeta = {
   default_prompt: string
 }
+
+// Every placeholder the gateway fills in the routing prompt, with a short
+// description shown under the prompt editor.
+const PROMPT_PLACEHOLDERS = [
+  {
+    token: '{{candidates}}',
+    description:
+      'The candidate model list with each model’s live input/output price per 1M tokens (or fixed price per request).',
+  },
+  {
+    token: '{{rankings}}',
+    description:
+      'The administrator’s ranking lists per task dimension, best first (for example coding: model-a > model-b).',
+  },
+  {
+    token: '{{request_profile}}',
+    description:
+      'The detected request kind and task dimension, such as chat, image, audio or a coding task.',
+  },
+  {
+    token: '{{preference}}',
+    description:
+      'The caller’s preference: fast, smart, cheap or balanced. Requests without a preference use balanced.',
+  },
+  {
+    token: '{{budget}}',
+    description:
+      'The token budget (or “no limit”), the optional caller instruction and whether a budget cap applies.',
+  },
+  {
+    token: '{{request}}',
+    description:
+      'The text of the request being routed (truncated at 4,000 characters).',
+  },
+] as const
 
 export function AutoModelSettingsSection({
   defaultValues,
@@ -97,6 +126,10 @@ export function AutoModelSettingsSection({
     }
     return options
   }, [siteModels, routingModel])
+  const routingModelOptions = useMemo(
+    () => [{ value: '', label: t('None') }, ...modelOptions],
+    [modelOptions, t]
+  )
 
   const defaultPrompt = meta?.default_prompt ?? ''
 
@@ -172,36 +205,15 @@ export function AutoModelSettingsSection({
               >
                 {t('Routing model')}
               </Label>
-              <Select
-                value={routingModel || '__none__'}
-                onValueChange={(next) =>
-                  setRoutingModel(
-                    String(next) === '__none__' ? '' : String(next)
-                  )
-                }
-              >
-                <SelectTrigger
-                  id='auto-model-routing-model'
-                  aria-label={t('Routing model')}
-                  className='w-full'
-                >
-                  <SelectValue>
-                    {routingModel
-                      ? modelOptions.find(
-                          (option) => option.value === routingModel
-                        )?.label || routingModel
-                      : t('None')}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value='__none__'>{t('None')}</SelectItem>
-                  {modelOptions.map((option) => (
-                    <SelectItem key={option.value} value={option.value}>
-                      {option.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <Combobox
+                id='auto-model-routing-model'
+                options={routingModelOptions}
+                value={routingModel}
+                onValueChange={(next) => setRoutingModel(next ?? '')}
+                placeholder={t('Search models...')}
+                emptyText={t('No matching items')}
+                className='w-full'
+              />
               <SettingsDescription>
                 {t(
                   'Model that reads the request and returns the ID of the model that should answer it. When unset, the gateway uses its built-in fallback.'
@@ -244,6 +256,21 @@ export function AutoModelSettingsSection({
                 rows={14}
                 value={prompt}
               />
+              <div className='space-y-1.5 rounded-lg border p-3 text-xs'>
+                <p className='font-medium'>{t('Available placeholders')}</p>
+                <ul className='grid gap-1.5 sm:grid-cols-2'>
+                  {PROMPT_PLACEHOLDERS.map((item) => (
+                    <li key={item.token} className='flex min-w-0 gap-1.5'>
+                      <code className='bg-muted shrink-0 rounded px-1 py-0.5 font-mono text-[11px]'>
+                        {item.token}
+                      </code>
+                      <span className='text-muted-foreground'>
+                        {t(item.description)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
             </div>
           </>
         )}

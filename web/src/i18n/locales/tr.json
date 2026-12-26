@@ -10302,6 +10302,22 @@
     "Redemption failed, please try again later": "Kullanım kodu kullanılamadı, lütfen daha sonra tekrar deneyin",
     "This redemption code has an invalid amount": "Bu kullanım kodunun tutarı geçersiz",
     "Your balance cannot accept this redemption code. Contact the administrator.": "Bakiyeniz bu kullanım kodunu kabul edemiyor. Yöneticiyle iletişime geçin.",
-    "Redacted": "Gizlendi"
+    "Redacted": "Gizlendi",
+    "Routed model": "Yönlendirilen model",
+    "Routing dimension": "Yönlendirme boyutu",
+    "Routing reason": "Yönlendirme nedeni",
+    "Candidates": "Aday sayısı",
+    "Available placeholders": "Kullanılabilir yer tutucular",
+    "The candidate model list with each model’s live input/output price per 1M tokens (or fixed price per request).": "Aday model listesi; her modelin 1M token başına güncel girdi/çıktı fiyatı (veya istek başına sabit fiyat) ile.",
+    "The administrator’s ranking lists per task dimension, best first (for example coding: model-a > model-b).": "Görev boyutuna göre yönetici sıralama listeleri, en iyiden başlayarak (örneğin kodlama: model-a > model-b).",
+    "The detected request kind and task dimension, such as chat, image, audio or a coding task.": "Algılanan istek türü ve görev boyutu; örneğin sohbet, görsel, ses veya kodlama görevi.",
+    "The caller’s preference: fast, smart, cheap or balanced. Requests without a preference use balanced.": "Çağıranın tercihi: fast (hızlı), smart (akıllı), cheap (ucuz) veya balanced (dengeli). Tercih belirtilmezse balanced kullanılır.",
+    "The token budget (or “no limit”), the optional caller instruction and whether a budget cap applies.": "Token bütçesi (veya “sınır yok”), isteğe bağlı çağıran talimatı ve bütçe sınırının uygulanıp uygulanmadığı.",
+    "The text of the request being routed (truncated at 4,000 characters).": "Yönlendirilen isteğin metni (4.000 karakterde kısaltılır).",
+    "Studio reference is missing": "Studio referansı bulunamadı",
+    "Studio reference is empty": "Studio referansı boş",
+    "Studio reference exceeds the selected model's size limit ({{limit}})": "Studio referansı seçilen modelin boyut sınırını aşıyor ({{limit}})",
+    "The selected model does not support video editing. Choose a model that accepts reference videos or generate without a source video.": "Seçilen model video düzenlemeyi desteklemiyor. Referans video kabul eden bir model seçin veya kaynak video olmadan oluşturun.",
+    "reference file exceeds the selected model's size limit ({{limit}})": "referans dosyası seçilen modelin boyut sınırını aşıyor ({{limit}})"
   }
 }

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/stretchr/testify/assert"
@@ -12,9 +13,18 @@ import (
 )
 
 func TestSandboxRejectsEveryRuntimeWithoutOSIsolation(t *testing.T) {
-	oldBin := detectBwrapBinary()
+	sandboxBwrapMu.Lock()
+	oldBin := sandboxBwrapBin
+	oldRetryAt := sandboxBwrapRetryAt
 	sandboxBwrapBin = ""
-	t.Cleanup(func() { sandboxBwrapBin = oldBin })
+	sandboxBwrapRetryAt = time.Now().Add(time.Hour)
+	sandboxBwrapMu.Unlock()
+	t.Cleanup(func() {
+		sandboxBwrapMu.Lock()
+		sandboxBwrapBin = oldBin
+		sandboxBwrapRetryAt = oldRetryAt
+		sandboxBwrapMu.Unlock()
+	})
 	for _, lang := range []string{"go", "python", "javascript", "php", "ruby", "lua", "sql", "shell", "wasm"} {
 		t.Run(lang, func(t *testing.T) {
 			_, _, _, err := runSandboxWorker(context.Background(), SandboxExecRequest{Language: lang}, t.TempDir(), 1024, operation_setting.GetPlaygroundSetting())

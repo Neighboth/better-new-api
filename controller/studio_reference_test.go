@@ -248,9 +248,37 @@ func TestStudioGenerationHandlersRejectOversizeMediaBeforeOptimizerAndRelay(t *t
 			c.Set("id", 42)
 			c.Request = httptest.NewRequest(http.MethodPost, "/pg/"+test.name+"s/generations", strings.NewReader(`{"model":"limited","prompt":"fixture","metadata":{"studio_optimize":true,"reference_images":["/uploads/videos/42/large.png"]}}`))
 			test.handler(c)
-			assert.Contains(t, response.Body.String(), "MiB limit")
+			assert.Contains(t, response.Body.String(), "Studio reference exceeds the selected model's size limit (1 MiB)")
 		})
 	}
+}
+
+func TestStudioReferenceMessagesDistinguishMissingFromSizeLimit(t *testing.T) {
+	oldRoot := studioReferenceRoot
+	studioReferenceRoot = t.TempDir()
+	settings := operation_setting.GetPlaygroundSetting()
+	oldSettings := *settings
+	t.Cleanup(func() { studioReferenceRoot = oldRoot; *settings = oldSettings })
+	settings.ImageModels = []operation_setting.MediaModel{{
+		Model:               "limited",
+		ReferenceImage:      true,
+		ReferenceFileLimits: operation_setting.ReferenceFileLimits{ImageMaxMiB: 1},
+	}}
+	dir := filepath.Join(studioReferenceRoot, "42")
+	require.NoError(t, os.MkdirAll(dir, 0755))
+
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Set("id", 42)
+	created := []string{}
+
+	_, err := normalizeStudioReference(c, "limited", "image", "/uploads/videos/42/missing.png", "image", &created)
+	require.EqualError(t, err, "Studio reference is missing")
+
+	large := make([]byte, (1<<20)+1)
+	copy(large, []byte("\x89PNG\r\n\x1a\n"))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "large.png"), large, 0644))
+	_, err = normalizeStudioReference(c, "limited", "image", "/uploads/videos/42/large.png", "image", &created)
+	require.EqualError(t, err, "Studio reference exceeds the selected model's size limit (1 MiB)")
 }
 
 func TestUploadStudioReferenceUsesSelectedModelAndFormatMiBLimits(t *testing.T) {

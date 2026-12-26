@@ -10302,6 +10302,22 @@
     "Redemption failed, please try again later": "Не удалось активировать код, попробуйте позже",
     "This redemption code has an invalid amount": "У этого кода активации недопустимая сумма",
     "Your balance cannot accept this redemption code. Contact the administrator.": "Ваш баланс не может принять этот код активации. Свяжитесь с администратором.",
-    "Redacted": "Скрыто"
+    "Redacted": "Скрыто",
+    "Routed model": "Назначенная модель",
+    "Routing dimension": "Критерий маршрутизации",
+    "Routing reason": "Причина маршрутизации",
+    "Candidates": "Число кандидатов",
+    "Available placeholders": "Доступные заполнители",
+    "The candidate model list with each model’s live input/output price per 1M tokens (or fixed price per request).": "Список моделей-кандидатов с актуальной ценой ввода/вывода за 1 млн токенов (или фиксированной ценой за запрос).",
+    "The administrator’s ranking lists per task dimension, best first (for example coding: model-a > model-b).": "Рейтинги администратора по каждому критерию задачи, от лучшей модели к худшей (например, код: model-a > model-b).",
+    "The detected request kind and task dimension, such as chat, image, audio or a coding task.": "Определённый тип запроса и критерий задачи, например чат, изображение, аудио или задача программирования.",
+    "The caller’s preference: fast, smart, cheap or balanced. Requests without a preference use balanced.": "Предпочтение вызывающего клиента: fast (быстро), smart (умно), cheap (дешево) или balanced (баланс). По умолчанию — balanced.",
+    "The token budget (or “no limit”), the optional caller instruction and whether a budget cap applies.": "Бюджет токенов (или «без ограничения»), необязательная инструкция вызывающего клиента и наличие ограничения бюджета.",
+    "The text of the request being routed (truncated at 4,000 characters).": "Текст перенаправляемого запроса (обрезается до 4 000 символов).",
+    "Studio reference is missing": "Референс Studio не найден",
+    "Studio reference is empty": "Референс Studio пуст",
+    "Studio reference exceeds the selected model's size limit ({{limit}})": "Референс Studio превышает ограничение размера выбранной модели ({{limit}})",
+    "The selected model does not support video editing. Choose a model that accepts reference videos or generate without a source video.": "Выбранная модель не поддерживает редактирование видео. Выберите модель, принимающую референсные видео, или создайте видео без исходного клипа.",
+    "reference file exceeds the selected model's size limit ({{limit}})": "референсный файл превышает ограничение размера выбранной модели ({{limit}})"
   }
 }

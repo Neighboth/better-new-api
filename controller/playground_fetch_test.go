@@ -1,13 +1,15 @@
-package controller
+﻿package controller
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -69,6 +71,80 @@ func TestExtractWebpageContentKeepsServerRenderedBodyWithoutShellWarning(t *test
 	assert.NotContains(t, extracted.Markdown, "analytics")
 }
 
+func TestFetchPublicWebpageRetriesTransientNetworkErrorOnce(t *testing.T) {
+	attempts := 0
+	fetch := func(*http.Request) (*http.Response, error) {
+		attempts++
+		if attempts == 1 {
+			return nil, errors.New("connection reset by peer")
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": {"text/html"}},
+			Body:       io.NopCloser(strings.NewReader("<p>ok</p>")),
+		}, nil
+	}
+	response, err := fetchPublicWebpage(context.Background(), "https://safe.example/", fetch, 0)
+	require.NoError(t, err)
+	defer response.Body.Close()
+	assert.Equal(t, http.StatusOK, response.StatusCode)
+	assert.Equal(t, 2, attempts)
+}
+
+func TestPlaygroundFetchRendersJavaScriptShellWhenRendererIsConfigured(t *testing.T) {
+	previousConfigured := webpageRendererConfigured
+	previousRender := renderWebpage
+	previousFetch := fetchWebpageText
+	t.Cleanup(func() {
+		webpageRendererConfigured = previousConfigured
+		renderWebpage = previousRender
+		fetchWebpageText = previousFetch
+	})
+	webpageRendererConfigured = func() bool { return true }
+	shell := `<!doctype html><html><head><title>App</title></head><body><div id="root"></div><script src="/app.js"></script></body></html>`
+	fetchWebpageText = func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"text/html"}}, Body: io.NopCloser(strings.NewReader(shell))}, nil
+	}
+	renderWebpage = func(_ context.Context, target string) (*service.RenderedWebpage, error) {
+		assert.Equal(t, "https://example.com/spa", target)
+		return &service.RenderedWebpage{Title: "App", Markdown: "# App\n\nFull rendered content", Bytes: 1200}, nil
+	}
+	response := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(response)
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/playground/fetch-webpage", strings.NewReader(`{"url":"https://example.com/spa"}`))
+	c.Request.Header.Set("Content-Type", "application/json")
+	PlaygroundFetchWebpage(c)
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	assert.Contains(t, response.Body.String(), `"rendered":true`)
+	assert.Contains(t, response.Body.String(), "Full rendered content")
+	assert.NotContains(t, response.Body.String(), "not a complete page read")
+}
+
+func TestPlaygroundFetchUsesRendererWhenTargetBlocksPlainClient(t *testing.T) {
+	previousConfigured := webpageRendererConfigured
+	previousRender := renderWebpage
+	previousFetch := fetchWebpageText
+	t.Cleanup(func() {
+		webpageRendererConfigured = previousConfigured
+		renderWebpage = previousRender
+		fetchWebpageText = previousFetch
+	})
+	webpageRendererConfigured = func() bool { return true }
+	fetchWebpageText = func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusForbidden, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("blocked"))}, nil
+	}
+	renderWebpage = func(context.Context, string) (*service.RenderedWebpage, error) {
+		return &service.RenderedWebpage{Title: "Protected", Markdown: "# Protected\n\nRendered through the browser", Bytes: 900}, nil
+	}
+	response := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(response)
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/playground/fetch-webpage", strings.NewReader(`{"url":"https://example.com/blocked"}`))
+	c.Request.Header.Set("Content-Type", "application/json")
+	PlaygroundFetchWebpage(c)
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	assert.Contains(t, response.Body.String(), "Rendered through the browser")
+}
+
 func TestFetchPublicWebpageRetriesOneTransientGatewayFailure(t *testing.T) {
 	attempts := 0
 	fetch := func(req *http.Request) (*http.Response, error) {
@@ -128,3 +204,4 @@ func TestFetchPublicWebpageDoesNotRetryRateLimitOrLongRetryAfter(t *testing.T) {
 		})
 	}
 }
+

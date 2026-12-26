@@ -1262,7 +1262,10 @@ func buildUnifiedAccountIPClusters(search string) ([]SuspiciousIPCluster, int64,
 			}
 		}
 
-		if len(allAccounts) < 2 {
+		// A cluster whose every linked account is banned or deleted has no one
+		// left to act on; the operator already handled it, so hide it instead of
+		// leaving an IP-only box on the page.
+		if len(allAccounts) < 2 || len(accounts) == 0 {
 			continue
 		}
 		primaryIP := ""

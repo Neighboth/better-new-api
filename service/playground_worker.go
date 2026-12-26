@@ -502,7 +502,7 @@ func runSandboxWorker(ctx context.Context, req SandboxExecRequest, workspace str
 	ctx = withSandboxBandwidthLimits(ctx, setting)
 	bwrap := detectBwrapBinary()
 	if bwrap == "" {
-		return "", "", 1, fmt.Errorf("%w: OS isolation is required; unsafe fallback is disabled", ErrSandboxUnavailable)
+		return "", "", 1, fmt.Errorf("%w: OS isolation is required; unsafe fallback is disabled (%s)", ErrSandboxUnavailable, bwrapProbeDetail())
 	}
 	executable, err := os.Executable()
 	if err != nil {

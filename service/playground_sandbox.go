@@ -85,10 +85,20 @@ var (
 	sandboxDockerCheckOnce sync.Once
 	sandboxDockerBin       string
 
-	sandboxBwrapCheckOnce     sync.Once
-	sandboxBwrapBin           string
+	sandboxBwrapBin       string
 	sandboxBwrapNamespaceArgs []string
+	sandboxBwrapMu          sync.Mutex
+	sandboxBwrapRetryAt     time.Time
+	sandboxBwrapProbeError  string
 )
+
+const sandboxBwrapReprobeInterval = 30 * time.Second
+
+func bwrapProbeDetail() string {
+	sandboxBwrapMu.Lock()
+	defer sandboxBwrapMu.Unlock()
+	return sandboxBwrapProbeError
+}
 
 func detectDockerRuntime() string {
 	if os.Getenv("PLAYGROUND_ISOLATED_WORKER") == "1" {
@@ -133,44 +143,63 @@ func detectDockerRuntime() string {
 // and --cap-drop ALL, so dropping the extra flags removes defense in depth
 // (nested user namespaces inside the sandbox) but no isolation boundary.
 func detectBwrapBinary() string {
-	sandboxBwrapCheckOnce.Do(func() {
-		if runtime.GOOS != "linux" || os.Geteuid() == 0 || os.Getegid() == 0 {
-			return
-		}
-		bin, err := exec.LookPath("bwrap")
-		if err != nil {
-			return
-		}
-		probe := []string{
-			"--ro-bind", "/usr", "/usr",
-			"--ro-bind", "/bin", "/bin",
-			"--ro-bind-try", "/lib", "/lib",
-			"--ro-bind-try", "/lib64", "/lib64",
-			"--", "/bin/true",
-		}
-		for _, candidate := range []struct {
-			namespace []string
-			hardened  bool
-		}{
-			{sandboxHardenedNamespaceArgs(), true},
-			{sandboxBaselineNamespaceArgs(), false},
-		} {
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-			cmd := exec.CommandContext(ctx, bin, append(append([]string{}, candidate.namespace...), probe...)...)
-			runErr := cmd.Run()
-			cancel()
-			if runErr == nil {
-				sandboxBwrapBin = bin
-				sandboxBwrapNamespaceArgs = candidate.namespace
-				if !candidate.hardened {
-					common.SysLog("sandbox: bwrap runs without --disable-userns (old bwrap or read-only /proc/sys); namespace isolation is unchanged")
-				}
-				return
+	sandboxBwrapMu.Lock()
+	defer sandboxBwrapMu.Unlock()
+	if sandboxBwrapBin != "" {
+		return sandboxBwrapBin
+	}
+	// A failed probe is retried after a short cooldown instead of being cached
+	// for the process lifetime, so a transient failure at startup (or a fixed
+	// seccomp profile loaded with a new container) recovers without a restart.
+	if time.Now().Before(sandboxBwrapRetryAt) {
+		return ""
+	}
+	sandboxBwrapRetryAt = time.Now().Add(sandboxBwrapReprobeInterval)
+	sandboxBwrapProbeError = ""
+	if runtime.GOOS != "linux" || os.Geteuid() == 0 || os.Getegid() == 0 {
+		sandboxBwrapProbeError = "a non-root Linux runtime user is required"
+		return ""
+	}
+	bin, err := exec.LookPath("bwrap")
+	if err != nil {
+		sandboxBwrapProbeError = "bwrap binary not found in PATH"
+		return ""
+	}
+	probe := []string{
+		"--ro-bind", "/usr", "/usr",
+		"--ro-bind", "/bin", "/bin",
+		"--ro-bind-try", "/lib", "/lib",
+		"--ro-bind-try", "/lib64", "/lib64",
+		"--", "/bin/true",
+	}
+	for _, candidate := range []struct {
+		namespace []string
+		hardened  bool
+	}{
+		{sandboxHardenedNamespaceArgs(), true},
+		{sandboxBaselineNamespaceArgs(), false},
+	} {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		cmd := exec.CommandContext(ctx, bin, append(append([]string{}, candidate.namespace...), probe...)...)
+		var probeStderr bytes.Buffer
+		cmd.Stderr = &probeStderr
+		runErr := cmd.Run()
+		cancel()
+		if runErr == nil {
+			sandboxBwrapBin = bin
+			sandboxBwrapNamespaceArgs = candidate.namespace
+			if !candidate.hardened {
+				common.SysLog("sandbox: bwrap runs without --disable-userns (old bwrap or read-only /proc/sys); namespace isolation is unchanged")
 			}
+			return bin
 		}
-		common.SysError(fmt.Sprintf("sandbox: bwrap was found at %s but cannot build an unprivileged namespace sandbox on this host", bin))
-	})
-	return sandboxBwrapBin
+		sandboxBwrapProbeError = strings.TrimSpace(probeStderr.String())
+		if sandboxBwrapProbeError == "" {
+			sandboxBwrapProbeError = runErr.Error()
+		}
+	}
+	common.SysError(fmt.Sprintf("sandbox: bwrap at %s cannot build an unprivileged namespace sandbox on this host (%s); retrying after %s", bin, sandboxBwrapProbeError, sandboxBwrapReprobeInterval))
+	return ""
 }
 
 var (

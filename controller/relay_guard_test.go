@@ -1,14 +1,17 @@
 package controller
 
 import (
+	"context"
 	"errors"
-	"github.com/QuantumNous/new-api/constant"
-	taskdto "github.com/QuantumNous/new-api/dto"
-	"github.com/QuantumNous/new-api/service"
-	"github.com/gin-gonic/gin"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/QuantumNous/new-api/constant"
+	taskdto "github.com/QuantumNous/new-api/dto"
+	channelapi "github.com/QuantumNous/new-api/relay/channel"
+	"github.com/QuantumNous/new-api/service"
+	"github.com/gin-gonic/gin"
 
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/stretchr/testify/assert"
@@ -68,6 +71,59 @@ func TestTerminalRelayRequestErrorsStopChannelAndModelFallback(t *testing.T) {
 	channelCanceled := types.NewError(errors.New("context canceled"), types.ErrorCodeDoRequestFailed)
 	require.False(t, isTerminalRelayRequestError(channelCanceled), "a cancelled upstream attempt may fall back")
 	assert.True(t, shouldRetryOtherChannel(nilContextForRetry(), channelCanceled))
+}
+
+func TestClassifyRelayAttemptFailureKeepsFullUpstreamErrorInFallbackChain(t *testing.T) {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	raw := types.NewErrorWithStatusCode(
+		errors.New(`upstream 429: {"error":{"message":"You exceeded your current quota for model nvidia/llama","type":"rate_limit_error"}}`),
+		types.ErrorCodeBadResponseStatusCode,
+		http.StatusTooManyRequests,
+	)
+	c.Set(channelapi.ProviderRateLimited, true)
+
+	public, chain := classifyRelayAttemptFailure(c, raw, nil)
+
+	require.NotNil(t, public)
+	require.NotNil(t, chain)
+	assert.Equal(t, "provider rate limited", public.Error())
+	assert.NotContains(t, public.Error(), "quota")
+	assert.Contains(t, chain.Error(), "You exceeded your current quota")
+	assert.Equal(t, http.StatusTooManyRequests, chain.StatusCode)
+}
+
+func TestClassifyRelayAttemptFailureLetsProxyBusyFallBack(t *testing.T) {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	raw := types.NewError(errors.New("upstream request failed"), types.ErrorCodeDoRequestFailed)
+	c.Set(channelapi.ProxyUnavailable, service.ErrProxyBusy.Error())
+
+	public, chain := classifyRelayAttemptFailure(c, raw, nil)
+
+	require.NotNil(t, public)
+	assert.Equal(t, http.StatusServiceUnavailable, public.StatusCode)
+	assert.Equal(t, service.ErrProxyBusy.Error(), public.Error())
+	assert.Equal(t, public.Error(), chain.Error())
+	assert.Empty(t, c.GetString(channelapi.ProxyUnavailable), "the proxy flag must not leak into the next attempt")
+	assert.False(t, isTerminalRelayRequestError(public))
+	assert.True(t, shouldRetryOtherChannel(c, public))
+}
+
+func TestClassifyRelayAttemptFailureReportsModerationInsteadOfContextCanceled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	gate := newModerationGate(c.Writer, ctx, cancel, false)
+	gate.resolve(moderationVerdict{Flagged: true, Reason: "unsafe prompt"})
+	raw := types.NewError(context.Canceled, types.ErrorCodeDoRequestFailed)
+
+	public, chain := classifyRelayAttemptFailure(c, raw, gate)
+
+	require.NotNil(t, public)
+	assert.Equal(t, types.ErrorCodeSensitiveWordsDetected, public.GetErrorCode())
+	assert.Contains(t, public.Error(), "prompt rejected by content moderation: unsafe prompt")
+	assert.NotContains(t, public.Error(), "context canceled")
+	assert.Equal(t, public.Error(), chain.Error())
 }
 
 func nilContextForRetry() *gin.Context {

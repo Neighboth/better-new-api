@@ -177,6 +177,13 @@ export interface LogOtherData {
   request_path?: string
   requested_model?: string
   served_model?: string
+  // Auto Model router decision for a request that asked for the virtual model.
+  auto_model?: {
+    model?: string
+    reason?: string
+    dimension?: string
+    candidates?: number
+  }
   request_conversion?: string[]
   ws?: boolean
   audio?: boolean

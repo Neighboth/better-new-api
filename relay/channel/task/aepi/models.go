@@ -1,91 +1,58 @@
 package aepi
 
+import "strings"
+
+func lower(value string) string {
+	return strings.ToLower(strings.TrimSpace(value))
+}
+
+// Model catalogue snapshot of GET /v1/models at https://videoapi.aerobox.eu.cc
+// (fetched 2026-12-24). The upstream catalogue changes over time; keep these
+// lists in sync when that endpoint changes. The provider has no generic
+// "edit" operation: image editing is operation "image" with the photo in
+// referenceImages, and video editing uses "create" with the clip in
+// videoReferences on models that accept reference videos.
+
 var VideoModels = []string{
-	"adobe-firefly",
-	"flux-3",
-	"flux-3-max",
-	"gemini-omni-flash",
-	"gemini-omni-flash-1.1",
-	"gemini-omni-flash-1.2",
-	"grok",
-	"grok-video-1.5",
-	"grok-video-1.5-lite",
-	"grok-video-edit",
-	"heygen-v3",
-	"kling-2.6",
-	"kling-3.0",
-	"kling-4.0",
-	"kling-4.0-flash",
-	"kling-o3-edit",
-	"kling-o3-omni",
-	"kling-v3-turbo",
-	"ltx-2.5-fast",
-	"ltx-2.5-pro",
-	"luma-dream-machine",
-	"luma-ray-v3.2",
-	"minimax-h3",
-	"minimax-h3-max",
-	"minimax-h3-max-turbo",
-	"minimax-hailuo-2.3",
-	"pika-2.2",
-	"pixverse-v6",
-	"runway-aleph-2.0",
-	"runway-gen-4.5",
-	"seedance-2.0",
-	"seedance-2.0-fast",
-	"seedance-2.0-mini",
-	"seedance-2.5",
+	"kling-4.5-preview",
+	"happywan-prime",
+	"happywan",
+	"magi-2",
 	"seedance-2.5-flash",
-	"wan-2.6",
-	"wan-2.7",
-	"wan-2.7-edit",
-	"wan-3.0",
-	"wan-3.0-prime",
+	"kling-4.0",
+	"seedance-2.5",
+	"minimax-h3",
+	"gemini-omni-flash",
+	"seedance-2.0-fast",
+	"seedance-2.0",
+	"veo-3.1",
+	"veo-3.1-fast",
+	"seedance-2.6",
+	"grok-imagine-video-1.5",
+	"pixverse-v7",
+	"muse-video",
 }
 
 var ImageModels = []string{
-	"adobe-firefly",
-	"dalle",
-	"flux-2",
-	"flux-2-turbo",
-	"flux-3-image",
-	"flux-3-klein",
-	"flux-pro-kontext",
-	"gpt-image-2",
-	"gpt-image-2.5-flare",
-	"gpt-image-2.5-sunburst",
-	"gpt-image-2.6-flare",
-	"gpt-image-2.6-sunburst",
-	"grok",
-	"grok-imagine-2",
-	"grok-pro",
-	"ideogram-3.0",
-	"ideogram-4.0",
-	"ideogram-4.5",
-	"krea-2",
-	"krea-3",
-	"meta-muse-image",
-	"microsoft-mai-image-2.5",
-	"minimax-h3-image",
-	"nano-banana",
-	"nano-banana-2",
-	"nano-banana-2.1",
-	"nano-banana-lite",
-	"nano-banana-pro",
-	"qwen-image",
-	"qwen-image-2",
-	"qwen-image-2-pro",
-	"qwen-image-2.1",
-	"qwen-image-3",
-	"recraft-v3",
-	"recraft-v4.1",
-	"recraft-v4.1-pro",
-	"seedream-4.0",
-	"seedream-4.5",
-	"seedream-5-lite",
-	"seedream-5.0-flash",
-	"seedream-5.0-pro",
 	"seedream-5.5",
+	"nano-banana-2.1",
+	"gpt-image-2.5-sunburst",
+	"gpt-image-2.5-flare",
+	"seedream-5.0-pro",
+	"nano-banana-2-lite",
+	"nano-banana-2",
+	"nano-banana-pro",
+	"nano-banana",
+	"nano-banana-unlimited",
+	"nano-banana-3",
+	"seedream",
+	"grok-imagine-image-2.0",
+	"grok-imagine-image",
+	"mai-image",
+	"mai-image-flash",
+	"muse-image",
+	"qwen-image",
+	"qwen-image-layered",
 }
 
 var UtilityModels = []string{
@@ -95,11 +62,28 @@ var UtilityModels = []string{
 	"image-upscale",
 	"image_upscale",
 	"dub",
+	"lip_sync",
+}
+
+// videoReferenceModels lists the video models whose catalogue entry accepts
+// reference videos (max_reference_videos > 0). Only these can honor a Studio
+// video edit request by sending the clip as a videoReference.
+var videoReferenceModels = map[string]bool{
+	"seedance-2.0":       true,
+	"seedance-2.0-fast":  true,
+	"seedance-2.5":       true,
+	"seedance-2.5-flash": true,
+}
+
+// SupportsVideoReferences reports whether the model accepts reference videos.
+func SupportsVideoReferences(model string) bool {
+	return videoReferenceModels[lower(model)]
 }
 
 var AllModels = append(append(append([]string{}, VideoModels...), ImageModels...), UtilityModels...)
 
 func IsImageModel(model string) bool {
+	model = lower(model)
 	for _, m := range ImageModels {
 		if m == model {
 			return true
@@ -109,6 +93,7 @@ func IsImageModel(model string) bool {
 }
 
 func IsVideoModel(model string) bool {
+	model = lower(model)
 	for _, m := range VideoModels {
 		if m == model {
 			return true

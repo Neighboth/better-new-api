@@ -10302,6 +10302,22 @@
     "Redemption failed, please try again later": "L’échange a échoué, veuillez réessayer plus tard",
     "This redemption code has an invalid amount": "Ce code d’échange a un montant invalide",
     "Your balance cannot accept this redemption code. Contact the administrator.": "Votre solde ne peut pas recevoir ce code d’échange. Contactez l’administrateur.",
-    "Redacted": "Masqué"
+    "Redacted": "Masqué",
+    "Routed model": "Modèle routé",
+    "Routing dimension": "Dimension de routage",
+    "Routing reason": "Raison du routage",
+    "Candidates": "Nombre de candidats",
+    "Available placeholders": "Espaces réservés disponibles",
+    "The candidate model list with each model’s live input/output price per 1M tokens (or fixed price per request).": "La liste des modèles candidats avec le prix réel d’entrée/sortie par million de tokens (ou un prix fixe par requête).",
+    "The administrator’s ranking lists per task dimension, best first (for example coding: model-a > model-b).": "Les classements de l’administrateur par dimension de tâche, du meilleur au moins bon (par exemple code : model-a > model-b).",
+    "The detected request kind and task dimension, such as chat, image, audio or a coding task.": "Le type de requête et la dimension de tâche détectés, par exemple chat, image, audio ou tâche de code.",
+    "The caller’s preference: fast, smart, cheap or balanced. Requests without a preference use balanced.": "La préférence de l’appelant : fast (rapide), smart (puissant), cheap (économique) ou balanced (équilibré). Par défaut : balanced.",
+    "The token budget (or “no limit”), the optional caller instruction and whether a budget cap applies.": "Le budget de tokens (ou « sans limite »), l’instruction facultative de l’appelant et l’existence d’un plafond.",
+    "The text of the request being routed (truncated at 4,000 characters).": "Le texte de la requête à router (tronqué à 4 000 caractères).",
+    "Studio reference is missing": "La référence Studio est introuvable",
+    "Studio reference is empty": "La référence Studio est vide",
+    "Studio reference exceeds the selected model's size limit ({{limit}})": "La référence Studio dépasse la limite de taille du modèle sélectionné ({{limit}})",
+    "The selected model does not support video editing. Choose a model that accepts reference videos or generate without a source video.": "Le modèle sélectionné ne prend pas en charge le montage vidéo. Choisissez un modèle qui accepte les vidéos de référence ou générez sans vidéo source.",
+    "reference file exceeds the selected model's size limit ({{limit}})": "le fichier de référence dépasse la limite de taille du modèle sélectionné ({{limit}})"
   }
 }

@@ -610,6 +610,8 @@ export function DetailsDialog(props: DetailsDialogProps) {
     other?.requested_model ?? other?.admin_info?.requested_model
   const servedModel = other?.served_model ?? other?.admin_info?.served_model
   const fallbackChain = other?.admin_info?.fallback_chain ?? []
+  const autoModel = other?.auto_model
+  const showAutoRouting = Boolean(autoModel?.model)
   const showModelRouting =
     props.isAdmin &&
     (Boolean(requestedModel && servedModel && requestedModel !== servedModel) ||
@@ -1119,24 +1121,56 @@ export function DetailsDialog(props: DetailsDialogProps) {
             />
           )}
 
-        {/* Requested vs served model and the fallback chain (admin only) */}
-        {showModelRouting && (
+        {/* Auto Model routing decision and, for admins, fallback attempts */}
+        {(showAutoRouting || showModelRouting) && (
           <DetailSection
             icon={<Route className='size-3' />}
             iconTone='chart-3'
             label={t('Model routing')}
           >
-            {requestedModel && (
+            {showAutoRouting && (
+              <>
+                <DetailRow label={t('Requested model')} value='auto' mono />
+                <DetailRow
+                  label={t('Routed model')}
+                  value={autoModel?.model ?? ''}
+                  mono
+                />
+                {autoModel?.dimension && (
+                  <DetailRow
+                    label={t('Routing dimension')}
+                    value={autoModel.dimension}
+                  />
+                )}
+                {autoModel?.reason && (
+                  <DetailRow
+                    label={t('Routing reason')}
+                    value={autoModel.reason}
+                  />
+                )}
+                {typeof autoModel?.candidates === 'number' && (
+                  <DetailRow
+                    label={t('Candidates')}
+                    value={String(autoModel.candidates)}
+                  />
+                )}
+              </>
+            )}
+            {props.isAdmin && requestedModel && (
               <DetailRow
                 label={t('Requested model')}
                 value={requestedModel}
                 mono
               />
             )}
-            {servedModel && (
-              <DetailRow label={t('Answering model')} value={servedModel} mono />
+            {props.isAdmin && servedModel && (
+              <DetailRow
+                label={t('Answering model')}
+                value={servedModel}
+                mono
+              />
             )}
-            {fallbackChain.length > 0 && (
+            {props.isAdmin && fallbackChain.length > 0 && (
               <div className='space-y-1 pt-1'>
                 <p className='text-muted-foreground text-[11px]'>
                   {t('Fallback chain (every failed attempt)')}
@@ -1171,7 +1205,7 @@ export function DetailsDialog(props: DetailsDialogProps) {
                         ) : null}
                       </div>
                       {hop.error && (
-                        <p className='text-muted-foreground break-words font-mono'>
+                        <p className='text-muted-foreground font-mono break-words'>
                           {hop.error}
                         </p>
                       )}

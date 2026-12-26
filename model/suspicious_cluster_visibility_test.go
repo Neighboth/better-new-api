@@ -8,6 +8,26 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestBuildUnifiedAccountIPClustersHidesClustersWithoutVisibleAccounts(t *testing.T) {
+	setupDeepRiskTestDB(t)
+	require.NoError(t, DB.AutoMigrate(&SuspiciousClusterAction{}))
+
+	bannedA := User{Username: "cluster_banned_a", Password: "x", AffCode: "CBANNEDA", Role: common.RoleCommonUser, Status: common.UserStatusBanned}
+	bannedB := User{Username: "cluster_banned_b", Password: "x", AffCode: "CBANNEDB", Role: common.RoleCommonUser, Status: common.UserStatusBanned}
+	require.NoError(t, DB.Create(&bannedA).Error)
+	require.NoError(t, DB.Create(&bannedB).Error)
+	acts := []UserIPActivity{
+		{UserId: bannedA.Id, Username: bannedA.Username, IP: "203.0.113.55", SeenCount: 2},
+		{UserId: bannedB.Id, Username: bannedB.Username, IP: "203.0.113.55", SeenCount: 2},
+	}
+	require.NoError(t, DB.Create(&acts).Error)
+
+	clusters, total, err := ListSuspiciousIPClusters("", 1, 20)
+	require.NoError(t, err)
+	assert.Zero(t, total)
+	assert.Empty(t, clusters)
+}
+
 func TestBuildUnifiedAccountIPClustersHidesBannedDeletedAccountsAndAdminIPs(t *testing.T) {
 	setupDeepRiskTestDB(t)
 	require.NoError(t, DB.AutoMigrate(&SuspiciousClusterAction{}))

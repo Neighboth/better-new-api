@@ -270,7 +270,7 @@ func UploadStudioReference(c *gin.Context) {
 	}
 	limit, err := service.StudioReferenceLimitBytes(limits, format)
 	if err != nil || fileHeader.Size <= 0 || fileHeader.Size > limit {
-		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"success": false, "message": "reference file exceeds the selected model's MiB limit"})
+		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"success": false, "message": studioReferenceLimitError(limit).Error()})
 		return
 	}
 	declaredType, _, _ := mime.ParseMediaType(fileHeader.Header.Get("Content-Type"))
@@ -294,7 +294,7 @@ func UploadStudioReference(c *gin.Context) {
 			return
 		}
 		if errors.Is(err, errStudioReferenceSize) {
-			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"success": false, "message": errStudioReferenceSize.Error()})
+			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"success": false, "message": err.Error()})
 			return
 		}
 		c.JSON(http.StatusUnsupportedMediaType, gin.H{"success": false, "message": errStudioReferenceContent.Error()})
@@ -305,8 +305,26 @@ func UploadStudioReference(c *gin.Context) {
 
 var (
 	errStudioReferenceContent = errors.New("reference file content is not supported")
-	errStudioReferenceSize    = errors.New("reference file exceeds the selected model's MiB limit")
+	errStudioReferenceSize    = errors.New("reference file exceeds the selected model's size limit")
 )
+
+// studioReferenceLimitLabel renders a byte limit as a short MiB label.
+func studioReferenceLimitLabel(limit int64) string {
+	label := strconv.FormatFloat(float64(limit)/float64(1<<20), 'f', 2, 64)
+	label = strings.TrimRight(strings.TrimRight(label, "0"), ".")
+	return label + " MiB"
+}
+
+func studioReferenceLimitError(limit int64) error {
+	return fmt.Errorf("%w (%s)", errStudioReferenceSize, studioReferenceLimitLabel(limit))
+}
+
+// StudioReferenceSizeLimitMessage is stored as the Studio generation error so
+// the console can translate the exact template (limit included) for the
+// reader's language.
+func StudioReferenceSizeLimitMessage(limit int64) string {
+	return fmt.Sprintf("Studio reference exceeds the selected model's size limit (%s)", studioReferenceLimitLabel(limit))
+}
 
 // studioStorageError keeps the public message stable while preserving the
 // filesystem cause for server logs, so a failed upload can be diagnosed as
@@ -363,6 +381,9 @@ func storeStudioReference(userID int, source io.Reader, format string, limit int
 	}
 	if written > limit || written == 0 {
 		_ = os.Remove(path)
+		if written > limit {
+			return "", studioReferenceLimitError(limit)
+		}
 		return "", errStudioReferenceSize
 	}
 	return fmt.Sprintf("/uploads/videos/%d/%s", userID, name), nil
@@ -401,8 +422,14 @@ func normalizeStudioReference(c *gin.Context, modelName, mode, raw, kind string,
 		}
 		path := filepath.Join(studioReferenceRoot, strconv.Itoa(c.GetInt("id")), name)
 		stat, err := os.Lstat(path)
-		if err != nil || !stat.Mode().IsRegular() || stat.Size() <= 0 || stat.Size() > limit {
-			return "", fmt.Errorf("Studio reference is missing or exceeds the selected model's MiB limit")
+		if err != nil || !stat.Mode().IsRegular() {
+			return "", fmt.Errorf("Studio reference is missing")
+		}
+		if stat.Size() <= 0 {
+			return "", fmt.Errorf("Studio reference is empty")
+		}
+		if stat.Size() > limit {
+			return "", fmt.Errorf("%s", StudioReferenceSizeLimitMessage(limit))
 		}
 		file, err := os.Open(path)
 		if err != nil {
@@ -464,7 +491,7 @@ func normalizeStudioReference(c *gin.Context, modelName, mode, raw, kind string,
 		return "", err
 	}
 	if response.ContentLength > limit {
-		return "", fmt.Errorf("Studio reference exceeds the selected model's MiB limit")
+		return "", fmt.Errorf("%s", StudioReferenceSizeLimitMessage(limit))
 	}
 	path, err := storeStudioReference(c.GetInt("id"), response.Body, format, limit)
 	if err != nil {

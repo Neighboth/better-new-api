@@ -2,6 +2,9 @@ package aepi
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	rootcommon "github.com/QuantumNous/new-api/common"
@@ -185,6 +188,87 @@ func TestConvertToAepiJobRequest_UpscaleForwardsFPS(t *testing.T) {
 	assert.Equal(t, "video_upscale", job.Operation)
 	assert.Equal(t, 60, job.FPS)
 	assert.Equal(t, 4, job.Factor)
+}
+
+func TestConvertToAepiJobRequest_ImageEditUsesOfficialImageOperation(t *testing.T) {
+	for _, requested := range []string{"edit", "image_edit"} {
+		t.Run(requested, func(t *testing.T) {
+			adaptor := &TaskAdaptor{baseURL: "https://videoapi.aerobox.eu.cc"}
+			req := &relaycommon.TaskSubmitReq{
+				Prompt:   "Make the sky teal",
+				Model:    "nano-banana-2",
+				Metadata: map[string]interface{}{"operation": requested, "source": "upload_image_1"},
+			}
+			info := &relaycommon.RelayInfo{
+				ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: "nano-banana-2"},
+			}
+
+			job, err := adaptor.convertToAepiJobRequest(nil, req, info)
+
+			require.NoError(t, err)
+			assert.Equal(t, "image", job.Operation)
+			assert.Empty(t, job.Source, "image edits must not use the source field")
+			assert.Equal(t, []string{"upload_image_1"}, job.ReferenceImages)
+			assert.Equal(t, "nano-banana-2", job.Model)
+		})
+	}
+}
+
+func TestConvertToAepiJobRequest_VideoEditUsesReferenceVideosWhenSupported(t *testing.T) {
+	adaptor := &TaskAdaptor{baseURL: "https://videoapi.aerobox.eu.cc"}
+	req := &relaycommon.TaskSubmitReq{
+		Prompt:   "Replace the background with a snowy mountain",
+		Model:    "seedance-2.0",
+		Metadata: map[string]interface{}{"operation": "edit", "source": "upload_video_1"},
+	}
+	info := &relaycommon.RelayInfo{
+		ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: "seedance-2.0"},
+	}
+
+	job, err := adaptor.convertToAepiJobRequest(nil, req, info)
+
+	require.NoError(t, err)
+	assert.Equal(t, "create", job.Operation)
+	assert.Empty(t, job.Source, "video edits must not send an unknown edit operation or source")
+	assert.Equal(t, []string{"upload_video_1"}, job.VideoReferences)
+	assert.Equal(t, "seedance-2.0", job.Model)
+}
+
+func TestConvertToAepiJobRequest_VideoEditWithoutReferenceVideoSupportFailsClearly(t *testing.T) {
+	adaptor := &TaskAdaptor{baseURL: "https://videoapi.aerobox.eu.cc"}
+	req := &relaycommon.TaskSubmitReq{
+		Prompt:   "Make it rain",
+		Model:    "veo-3.1",
+		Metadata: map[string]interface{}{"operation": "edit", "source": "upload_video_1"},
+	}
+	info := &relaycommon.RelayInfo{
+		ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: "veo-3.1"},
+	}
+
+	_, err := adaptor.convertToAepiJobRequest(nil, req, info)
+
+	require.ErrorIs(t, err, errVideoEditingUnsupported)
+	assert.Equal(t, VideoEditingUnsupportedMessage, err.Error())
+	assert.NotContains(t, strings.ToLower(err.Error()), "unknown operation")
+}
+
+func TestValidateRequestRejectsVideoEditOnUnsupportedModelBeforeBilling(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	body := `{"model":"veo-3.1","prompt":"Make it rain","metadata":{"operation":"edit","source":"upload_video_1"}}`
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/videos", strings.NewReader(body))
+	c.Request.Header.Set("Content-Type", "application/json")
+	info := &relaycommon.RelayInfo{
+		ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: "veo-3.1"},
+	}
+
+	taskErr := (&TaskAdaptor{}).ValidateRequestAndSetAction(c, info)
+
+	require.NotNil(t, taskErr)
+	assert.Equal(t, http.StatusBadRequest, taskErr.StatusCode)
+	assert.Equal(t, "invalid_request", taskErr.Code)
+	assert.Equal(t, VideoEditingUnsupportedMessage, taskErr.Message)
 }
 
 func TestConvertToOpenAIVideo(t *testing.T) {

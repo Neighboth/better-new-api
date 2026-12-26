@@ -29,6 +29,35 @@ const errors = [
 ] as const
 
 it.each(Object.entries({ en, tr, fr, ja, ru, vi, zh, 'zh-TW': zhTW }))(
+  'localizes the Studio reference size limit error with its limit in %s',
+  async (locale, resource) => {
+    const i18n = createInstance()
+    await i18n.init({
+      lng: locale,
+      fallbackLng: false,
+      resources: { [locale]: resource },
+    })
+    render(
+      <I18nextProvider i18n={i18n}>
+        <StudioGenerationError error="Studio reference exceeds the selected model's size limit (2 MiB)" />
+      </I18nextProvider>
+    )
+    const template =
+      resource.translation[
+        "Studio reference exceeds the selected model's size limit ({{limit}})"
+      ]
+    expect(
+      screen.getByText(template.replace('{{limit}}', '2 MiB'))
+    ).toBeInTheDocument()
+    if (locale !== 'en') {
+      expect(template).not.toBe(
+        "Studio reference exceeds the selected model's size limit ({{limit}})"
+      )
+    }
+  }
+)
+
+it.each(Object.entries({ en, tr, fr, ja, ru, vi, zh, 'zh-TW': zhTW }))(
   'displays actionable saved storage errors in %s without falling back to English',
   async (locale, resource) => {
     const i18n = createInstance()

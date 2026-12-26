@@ -10302,6 +10302,22 @@
     "Redemption failed, please try again later": "引き換えに失敗しました。後でもう一度お試しください",
     "This redemption code has an invalid amount": "この引き換えコードの金額は無効です",
     "Your balance cannot accept this redemption code. Contact the administrator.": "残高がこの引き換えコードを受け付けられません。管理者にお問い合わせください。",
-    "Redacted": "非表示"
+    "Redacted": "非表示",
+    "Routed model": "ルーティング先モデル",
+    "Routing dimension": "ルーティング基準",
+    "Routing reason": "ルーティング理由",
+    "Candidates": "候補数",
+    "Available placeholders": "利用可能なプレースホルダー",
+    "The candidate model list with each model’s live input/output price per 1M tokens (or fixed price per request).": "候補モデルの一覧。各モデルの 100 万トークンあたりの実際の入力/出力価格（またはリクエストごとの固定価格）付き。",
+    "The administrator’s ranking lists per task dimension, best first (for example coding: model-a > model-b).": "タスク基準ごとに管理者が設定した順位リスト（最上位から。例：コーディング: model-a > model-b）。",
+    "The detected request kind and task dimension, such as chat, image, audio or a coding task.": "検出されたリクエストの種類とタスク基準（チャット、画像、音声、コーディングなど）。",
+    "The caller’s preference: fast, smart, cheap or balanced. Requests without a preference use balanced.": "呼び出し元の希望：fast（高速）、smart（高性能）、cheap（低コスト）、balanced（バランス）。未指定時は balanced です。",
+    "The token budget (or “no limit”), the optional caller instruction and whether a budget cap applies.": "トークン予算（または「制限なし」）、呼び出し元の任意の指示、予算上限の有無。",
+    "The text of the request being routed (truncated at 4,000 characters).": "ルーティング対象のリクエスト本文（4,000 文字で切り詰め）。",
+    "Studio reference is missing": "Studio の参照ファイルが見つかりません",
+    "Studio reference is empty": "Studio の参照ファイルが空です",
+    "Studio reference exceeds the selected model's size limit ({{limit}})": "Studio の参照ファイルが選択したモデルのサイズ上限（{{limit}}）を超えています",
+    "The selected model does not support video editing. Choose a model that accepts reference videos or generate without a source video.": "選択したモデルは動画編集に対応していません。参照動画を受け付けるモデルを選ぶか、元動画なしで生成してください。",
+    "reference file exceeds the selected model's size limit ({{limit}})": "参照ファイルが選択したモデルのサイズ上限（{{limit}}）を超えています"
   }
 }

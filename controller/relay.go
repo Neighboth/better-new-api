@@ -554,17 +554,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 					for key, values := range headers {
 						c.Writer.Header()[key] = values
 					}
-					if moderation.unavailable() {
-						newAPIError = types.NewErrorWithStatusCode(
-							errors.New("content moderation is temporarily unavailable"),
-							types.ErrorCodeBadResponseStatusCode, http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry(),
-						)
-					} else {
-						newAPIError = types.NewErrorWithStatusCode(
-							fmt.Errorf("prompt rejected by content moderation: %s", moderation.verdict.Reason),
-							types.ErrorCodeSensitiveWordsDetected, http.StatusBadRequest, types.ErrOptionWithSkipRetry(),
-						)
-					}
+					newAPIError = moderationBlockedError(moderation)
 				}
 				cancelModeration()
 			}()
@@ -576,6 +566,10 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			relayInfo.FinalRequestRelayFormat = ""
 			relayInfo.RequestConversionChain = []types.RelayFormat{relayFormat}
 		}
+		// Context flags describe the attempt that is about to run; never let a
+		// previous channel's rate limit or proxy failure leak into this one.
+		c.Set(channelapi.ProviderRateLimited, false)
+		c.Set(channelapi.ProxyUnavailable, "")
 		switch relayFormat {
 		case types.RelayFormatOpenAIRealtime:
 			newAPIError = relay.WssHelper(c, relayInfo)
@@ -586,27 +580,15 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		default:
 			newAPIError = relayHandler(c, relayInfo)
 		}
-		if moderation != nil && moderation.blocked() {
-			break // A moderation rejection must never trigger channel/model retries.
-		}
-
 		if newAPIError == nil {
 			relayInfo.LastError = nil
 			windowSuccess = true
 			return
 		}
-		// A rate limit is specific to the channel that answered it. Replace the
-		// provider error with a safe message that never names the channel (names
-		// and IDs are private routing detail), then let the shared failure path
-		// exclude this channel so other channels of the model and configured
-		// fallback models still get their turn.
-		if c.GetBool(channelapi.ProviderRateLimited) || newAPIError.StatusCode == http.StatusTooManyRequests {
-			newAPIError = providerRateLimitedError()
-		}
-		if reason := c.GetString(channelapi.ProxyUnavailable); reason != "" {
-			newAPIError = types.NewErrorWithStatusCode(errors.New(reason), types.ErrorCodeDoRequestFailed, http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry())
-			break
-		}
+		// Keep the real upstream error for the admin-only fallback chain before
+		// the user-facing rewrites below hide provider details.
+		fallbackError := newAPIError
+		newAPIError, fallbackError = classifyRelayAttemptFailure(c, newAPIError, moderation)
 		if channelapi.DiscordRelay(c) {
 			break
 		}
@@ -619,9 +601,12 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			ChannelId:   channel.Id,
 			ChannelName: channel.Name,
 			ChannelType: channel.Type,
-			Error:       common.LocalLogPreview(newAPIError.Error()),
-			StatusCode:  newAPIError.StatusCode,
+			Error:       common.LocalLogPreview(fallbackError.Error()),
+			StatusCode:  fallbackError.StatusCode,
 		})
+		if moderation != nil && moderation.blocked() {
+			break // A moderation rejection must never trigger channel/model retries.
+		}
 		chErr := *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, common.GetContextKeyString(c, constant.ContextKeyChannelKey), channel.GetAutoBan())
 		logger.LogError(c, fmt.Sprintf("channel error (channel #%d, status code: %d, multi_key_index: %d): %s", chErr.ChannelId, newAPIError.StatusCode, common.GetContextKeyInt(c, constant.ContextKeyChannelMultiKeyIndex), common.LocalLogPreview(newAPIError.Error())))
 		keyExhausted := false
@@ -984,6 +969,62 @@ func providerRateLimitedError() *types.NewAPIError {
 		http.StatusTooManyRequests,
 		types.ErrOptionWithSkipRetry(),
 	)
+}
+
+// moderationBlockedError converts a moderation verdict into the API error the
+// caller receives. The classifier cancels the in-flight upstream request when
+// the verdict is flagged or unavailable, so the raw transport error would
+// otherwise say "context canceled" and hide the actual reason.
+func moderationBlockedError(gate *moderationGate) *types.NewAPIError {
+	if gate.unavailable() {
+		return types.NewErrorWithStatusCode(
+			errors.New("content moderation is temporarily unavailable"),
+			types.ErrorCodeBadResponseStatusCode,
+			http.StatusServiceUnavailable,
+			types.ErrOptionWithSkipRetry(),
+		)
+	}
+	return types.NewErrorWithStatusCode(
+		fmt.Errorf("prompt rejected by content moderation: %s", gate.blockReason()),
+		types.ErrorCodeSensitiveWordsDetected,
+		http.StatusBadRequest,
+		types.ErrOptionWithSkipRetry(),
+	)
+}
+
+// classifyRelayAttemptFailure separates the error returned to the caller from
+// the admin-only detail recorded in the fallback chain:
+//   - a rate-limited channel or proxy keeps its full upstream error in the
+//     chain while the caller gets a safe message without channel identity;
+//   - a moderation rejection reports the moderation reason instead of the
+//     resulting transport cancellation;
+//   - a busy or unhealthy pool proxy belongs to this channel only: the error
+//     is kept, the sticky context flag is cleared, and the loop is allowed to
+//     try another channel or configured fallback model (never direct egress
+//     for the same channel, which was excluded for this request).
+func classifyRelayAttemptFailure(c *gin.Context, raw *types.NewAPIError, moderation *moderationGate) (public *types.NewAPIError, chain *types.NewAPIError) {
+	if raw == nil {
+		return nil, nil
+	}
+	public, chain = raw, raw
+	if c.GetBool(channelapi.ProviderRateLimited) || public.StatusCode == http.StatusTooManyRequests {
+		public = providerRateLimitedError()
+	}
+	if moderation != nil && moderation.blocked() {
+		public = moderationBlockedError(moderation)
+		chain = public
+	}
+	if reason := c.GetString(channelapi.ProxyUnavailable); reason != "" {
+		public = types.NewErrorWithStatusCode(
+			errors.New(reason),
+			types.ErrorCodeDoRequestFailed,
+			http.StatusServiceUnavailable,
+			types.ErrOptionWithSkipRetry(),
+		)
+		chain = public
+		c.Set(channelapi.ProxyUnavailable, "")
+	}
+	return public, chain
 }
 
 func shouldRetry(c *gin.Context, openaiErr *types.NewAPIError, retryTimes int) bool {

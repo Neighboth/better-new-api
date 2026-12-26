@@ -10302,6 +10302,22 @@
     "Redemption failed, please try again later": "Đổi mã thất bại, vui lòng thử lại sau",
     "This redemption code has an invalid amount": "Mã đổi thưởng này có số tiền không hợp lệ",
     "Your balance cannot accept this redemption code. Contact the administrator.": "Số dư của bạn không thể nhận mã đổi thưởng này. Hãy liên hệ quản trị viên.",
-    "Redacted": "Đã ẩn"
+    "Redacted": "Đã ẩn",
+    "Routed model": "Mô hình được định tuyến",
+    "Routing dimension": "Tiêu chí định tuyến",
+    "Routing reason": "Lý do định tuyến",
+    "Candidates": "Số ứng viên",
+    "Available placeholders": "Các placeholder khả dụng",
+    "The candidate model list with each model’s live input/output price per 1M tokens (or fixed price per request).": "Danh sách mô hình ứng viên kèm giá vào/ra thực tế trên mỗi 1 triệu token (hoặc giá cố định mỗi yêu cầu).",
+    "The administrator’s ranking lists per task dimension, best first (for example coding: model-a > model-b).": "Danh sách xếp hạng của quản trị viên theo từng tiêu chí tác vụ, tốt nhất trước (ví dụ lập trình: model-a > model-b).",
+    "The detected request kind and task dimension, such as chat, image, audio or a coding task.": "Loại yêu cầu và tiêu chí tác vụ được phát hiện, ví dụ trò chuyện, hình ảnh, âm thanh hoặc lập trình.",
+    "The caller’s preference: fast, smart, cheap or balanced. Requests without a preference use balanced.": "Tùy chọn của bên gọi: fast (nhanh), smart (thông minh), cheap (tiết kiệm) hoặc balanced (cân bằng). Mặc định là balanced.",
+    "The token budget (or “no limit”), the optional caller instruction and whether a budget cap applies.": "Ngân sách token (hoặc “không giới hạn”), chỉ dẫn tùy chọn của bên gọi và việc có áp dụng giới hạn ngân sách hay không.",
+    "The text of the request being routed (truncated at 4,000 characters).": "Nội dung yêu cầu đang được định tuyến (cắt ở 4.000 ký tự).",
+    "Studio reference is missing": "Không tìm thấy tệp tham chiếu Studio",
+    "Studio reference is empty": "Tệp tham chiếu Studio trống",
+    "Studio reference exceeds the selected model's size limit ({{limit}})": "Tệp tham chiếu Studio vượt quá giới hạn kích thước của mô hình đã chọn ({{limit}})",
+    "The selected model does not support video editing. Choose a model that accepts reference videos or generate without a source video.": "Mô hình đã chọn không hỗ trợ chỉnh sửa video. Hãy chọn mô hình chấp nhận video tham chiếu hoặc tạo mà không có video nguồn.",
+    "reference file exceeds the selected model's size limit ({{limit}})": "tệp tham chiếu vượt quá giới hạn kích thước của mô hình đã chọn ({{limit}})"
   }
 }

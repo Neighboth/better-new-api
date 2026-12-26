@@ -10302,6 +10302,22 @@
     "Redemption failed, please try again later": "兌換失敗，請稍後再試",
     "This redemption code has an invalid amount": "此兌換碼的金額無效",
     "Your balance cannot accept this redemption code. Contact the administrator.": "您的餘額無法接收此兌換碼。請聯絡管理員。",
-    "Redacted": "已隱藏"
+    "Redacted": "已隱藏",
+    "Routed model": "路由到的模型",
+    "Routing dimension": "路由維度",
+    "Routing reason": "路由原因",
+    "Candidates": "候選數量",
+    "Available placeholders": "可用預留位置",
+    "The candidate model list with each model’s live input/output price per 1M tokens (or fixed price per request).": "候選模型清單，包含每個模型即時每 1M token 的輸入/輸出價格（或每次請求的固定價格）。",
+    "The administrator’s ranking lists per task dimension, best first (for example coding: model-a > model-b).": "管理員為各任務維度設定的排行清單，從最佳開始（例如編碼：model-a > model-b）。",
+    "The detected request kind and task dimension, such as chat, image, audio or a coding task.": "偵測到的請求類型和任務維度，例如聊天、圖像、音訊或編碼任務。",
+    "The caller’s preference: fast, smart, cheap or balanced. Requests without a preference use balanced.": "呼叫方的偏好：fast（快速）、smart（強大）、cheap（便宜）或 balanced（均衡）。未指定時使用 balanced。",
+    "The token budget (or “no limit”), the optional caller instruction and whether a budget cap applies.": "Token 預算（或「無限制」）、可選的呼叫方指令，以及是否套用預算上限。",
+    "The text of the request being routed (truncated at 4,000 characters).": "被路由請求的文字（截斷至 4,000 個字元）。",
+    "Studio reference is missing": "找不到 Studio 參考檔案",
+    "Studio reference is empty": "Studio 參考檔案是空的",
+    "Studio reference exceeds the selected model's size limit ({{limit}})": "Studio 參考檔案超出所選模型的大小限制（{{limit}}）",
+    "The selected model does not support video editing. Choose a model that accepts reference videos or generate without a source video.": "所選模型不支援影片編輯。請選擇接受參考影片的模型，或不帶來源影片產生。",
+    "reference file exceeds the selected model's size limit ({{limit}})": "參考檔案超出所選模型的大小限制（{{limit}}）"
   }
 }

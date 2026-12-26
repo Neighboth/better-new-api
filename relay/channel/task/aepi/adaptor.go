@@ -44,6 +44,7 @@ type AepiJobRequest struct {
 	StartFrame      string   `json:"startFrame,omitempty"`
 	EndFrame        string   `json:"endFrame,omitempty"`
 	ReferenceImages []string `json:"referenceImages,omitempty"`
+	VideoReferences []string `json:"videoReferences,omitempty"`
 	NegativePrompt  string   `json:"negative_prompt,omitempty"`
 }
 
@@ -137,19 +138,27 @@ func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycom
 		}
 	}
 
-	// Rescale, upscale and dub operations do not require a prompt
-	isMediaTool := req.Model == "rescale" || req.Model == "upscale" || req.Model == "video_upscale" || req.Model == "image-upscale" || req.Model == "image_upscale" || req.Model == "dub"
+	modelName := strings.ToLower(strings.TrimSpace(info.UpstreamModelName))
+	if modelName == "" {
+		modelName = strings.ToLower(strings.TrimSpace(req.Model))
+	}
+	requestedOperation := ""
 	if req.Metadata != nil {
 		if op, ok := req.Metadata["operation"].(string); ok {
-			op = strings.ToLower(op)
-			if op == "rescale" || op == "upscale" || op == "video_upscale" || op == "image_upscale" || op == "dub" {
-				isMediaTool = true
-			}
+			requestedOperation = op
 		}
 	}
+	// The operation is resolved before anything is billed: an unsupported
+	// operation or a video edit on a model without reference-video support is
+	// a clear 400 instead of an upstream "Unknown operation" error.
+	operation, _, opErr := resolveAepiOperation(requestedOperation, modelName)
+	if opErr != nil {
+		return service.TaskErrorWrapperLocal(opErr, "invalid_request", http.StatusBadRequest)
+	}
 
+	// Tool operations such as rescale, upscale and lip sync need no prompt.
 	if strings.TrimSpace(req.Prompt) == "" {
-		if isMediaTool {
+		if promptOptionalOperation(operation, modelName) {
 			req.Prompt = "Process media"
 		} else {
 			return service.TaskErrorWrapperLocal(fmt.Errorf("prompt is required"), "invalid_request", http.StatusBadRequest)
@@ -468,57 +477,36 @@ func (a *TaskAdaptor) convertToAepiJobRequest(c *gin.Context, req *relaycommon.T
 	if err != nil {
 		return nil, fmt.Errorf("failed to process reference source: %w", err)
 	}
-	job.Source = sourceID
 
-	// 2. Determine operation
-	operation := ""
+	// 2. Determine the official operation. The Aepi API has no generic "edit"
+	// or "image_edit" operation: image editing is "image" with the photo in
+	// referenceImages, video editing uses "create" with the clip in
+	// videoReferences on models that accept reference videos.
+	requestedOperation := ""
 	if req.Metadata != nil {
-		if op, ok := req.Metadata["operation"].(string); ok && op != "" {
-			operation = strings.ToLower(op)
+		if op, ok := req.Metadata["operation"].(string); ok {
+			requestedOperation = op
 		}
 	}
-
-	modelName := strings.ToLower(info.UpstreamModelName)
+	modelName := strings.ToLower(strings.TrimSpace(info.UpstreamModelName))
 	if modelName == "" {
-		modelName = strings.ToLower(req.Model)
+		modelName = strings.ToLower(strings.TrimSpace(req.Model))
 	}
-
-	if operation == "" {
-		if modelName == "music" {
-			operation = "music"
-		} else if modelName == "rescale" {
-			operation = "rescale"
-		} else if modelName == "upscale" || modelName == "video_upscale" {
-			operation = "video_upscale"
-		} else if modelName == "image_upscale" || modelName == "image-upscale" {
-			operation = "image_upscale"
-		} else if modelName == "dub" {
-			operation = "dub"
-		} else if strings.HasSuffix(modelName, "-edit") {
-			operation = "edit"
-		} else if IsImageModel(modelName) {
-			if job.Source != "" {
-				operation = "image_edit"
-			} else {
-				operation = "image"
-			}
-		} else {
-			operation = "create"
-		}
+	operation, editIntent, opErr := resolveAepiOperation(requestedOperation, modelName)
+	if opErr != nil {
+		return nil, opErr
 	}
 	job.Operation = operation
 
-	// 3. Determine Model (Music, Rescale, Upscale, Image Upscale, Dub must have NO model!)
-	if operation == "music" || operation == "rescale" || operation == "upscale" || operation == "video_upscale" || operation == "image_upscale" || operation == "dub" {
+	// 3. Determine Model (engine tools carry no model)
+	if aepiToolOperationWithoutModel(operation) {
 		job.Model = ""
-	} else if modelName != "" && modelName != "music" && modelName != "rescale" && modelName != "upscale" && modelName != "video_upscale" && modelName != "image_upscale" && modelName != "dub" {
+	} else if modelName != "" && !isUtilityModelName(modelName) {
 		job.Model = modelName
+	} else if strings.HasPrefix(operation, "image") {
+		job.Model = "gpt-image-2.6-sunburst"
 	} else {
-		if strings.HasPrefix(operation, "image") {
-			job.Model = "gpt-image-2.6-sunburst"
-		} else {
-			job.Model = "seedance-2.0-fast"
-		}
+		job.Model = "seedance-2.0-fast"
 	}
 
 	// 4. Duration
@@ -636,7 +624,131 @@ func (a *TaskAdaptor) convertToAepiJobRequest(c *gin.Context, req *relaycommon.T
 		}
 	}
 
+	// 6. Place the resolved source in the field the official operation expects.
+	if sourceID != "" {
+		switch {
+		case operation == "image":
+			// Edit image: the photo goes in referenceImages, never as source.
+			job.ReferenceImages = append([]string{sourceID}, job.ReferenceImages...)
+		case editIntent:
+			// Video edit through a model that accepts reference videos.
+			job.VideoReferences = append([]string{sourceID}, job.VideoReferences...)
+		default:
+			job.Source = sourceID
+		}
+	}
+
 	return job, nil
+}
+
+// VideoEditingUnsupportedMessage is the stored Studio error when a video
+// edit targets a model that cannot accept reference videos. The console
+// translates this exact string for the reader's language, so keep it stable.
+const VideoEditingUnsupportedMessage = "The selected model does not support video editing. Choose a model that accepts reference videos or generate without a source video."
+
+var errVideoEditingUnsupported = errors.New(VideoEditingUnsupportedMessage)
+
+// aepiOfficialOperations is the operation set of GET /v1/models (2026-12-24).
+// Any other operation (including the removed "edit", "image_edit" and "dub"
+// aliases) is rejected or remapped before a job is created.
+var aepiOfficialOperations = map[string]struct{}{
+	"create": {}, "rescale": {}, "image": {}, "speech": {}, "sound": {}, "music": {},
+	"relight": {}, "image_upscale": {}, "inpaint": {}, "stylize": {}, "storyboard": {},
+	"reframe": {}, "lip_sync": {}, "remove_subtitles": {}, "video_upscale": {},
+	"video_retake": {}, "video_extend": {}, "video_reframe": {}, "shot_edit": {},
+	"resize": {}, "extract_frame": {}, "merge": {}, "breakdown": {}, "gif": {},
+}
+
+func normalizeAepiOperationAlias(operation string) string {
+	switch strings.ToLower(strings.TrimSpace(operation)) {
+	case "", "auto":
+		return ""
+	case "upscale":
+		return "video_upscale"
+	case "image-upscale":
+		return "image_upscale"
+	case "image_edit":
+		return "image"
+	case "dub":
+		return "lip_sync"
+	default:
+		return strings.ToLower(strings.TrimSpace(operation))
+	}
+}
+
+func isOfficialAepiOperation(operation string) bool {
+	_, ok := aepiOfficialOperations[operation]
+	return ok
+}
+
+// resolveAepiOperation maps a requested operation and model onto an official
+// Aepi operation. Studio sends "edit" for a video edit; the provider has no
+// generic edit operation, so image edits become "image" (photo in
+// referenceImages) and video edits become "create" on models that accept
+// reference videos. Anything else fails with a clear message instead of an
+// upstream Unknown operation error.
+func resolveAepiOperation(operation, modelName string) (resolved string, editIntent bool, err error) {
+	op := normalizeAepiOperationAlias(operation)
+	modelName = strings.ToLower(strings.TrimSpace(modelName))
+	if op == "edit" {
+		if IsImageModel(modelName) {
+			return "image", false, nil
+		}
+		if SupportsVideoReferences(modelName) {
+			return "create", true, nil
+		}
+		return "", true, errVideoEditingUnsupported
+	}
+	if op == "" {
+		switch modelName {
+		case "music":
+			return "music", false, nil
+		case "rescale":
+			return "rescale", false, nil
+		case "upscale", "video_upscale":
+			return "video_upscale", false, nil
+		case "image_upscale", "image-upscale":
+			return "image_upscale", false, nil
+		case "dub", "lip_sync":
+			return "lip_sync", false, nil
+		}
+		if IsImageModel(modelName) {
+			return "image", false, nil
+		}
+		return "create", false, nil
+	}
+	if !isOfficialAepiOperation(op) {
+		return "", false, fmt.Errorf("unsupported Aepi operation %q", op)
+	}
+	return op, false, nil
+}
+
+func aepiToolOperationWithoutModel(operation string) bool {
+	switch operation {
+	case "music", "rescale", "resize", "extract_frame", "merge", "breakdown",
+		"video_upscale", "image_upscale", "lip_sync":
+		return true
+	}
+	return false
+}
+
+func isUtilityModelName(modelName string) bool {
+	switch strings.ToLower(strings.TrimSpace(modelName)) {
+	case "music", "rescale", "upscale", "video_upscale", "image_upscale",
+		"image-upscale", "dub", "lip_sync", "resize", "extract_frame", "merge", "breakdown":
+		return true
+	}
+	return false
+}
+
+func promptOptionalOperation(operation, modelName string) bool {
+	switch operation {
+	case "rescale", "resize", "extract_frame", "merge", "breakdown", "lip_sync",
+		"remove_subtitles", "video_upscale", "video_retake", "video_extend",
+		"video_reframe", "image_upscale":
+		return true
+	}
+	return isUtilityModelName(modelName)
 }
 
 func parseAspectAndResolution(size string) (aspect string, resolution string) {

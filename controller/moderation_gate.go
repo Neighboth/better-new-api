@@ -61,6 +61,15 @@ func (w *moderationGate) unavailable() bool {
 	}
 }
 
+func (w *moderationGate) blockReason() string {
+	select {
+	case <-w.done:
+		return w.verdict.Reason
+	default:
+		return ""
+	}
+}
+
 func (w *moderationGate) wait() error {
 	select {
 	case <-w.done:
