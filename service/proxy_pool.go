@@ -94,6 +94,26 @@ func RecordProxyResponseLimit(raw string, channelID int, resp *http.Response) {
 	}
 }
 
+// RecordProxyRateLimitError persists an actually observed 429 deadline for the
+// proxy. A purely local cooldown (observedDeadline zero) does not penalize the
+// proxy again.
+func RecordProxyRateLimitError(channelID int, raw string, limited *WebRateLimitError) {
+	if limited == nil || limited.observedDeadline.IsZero() {
+		return
+	}
+	recordProxyDeadline(raw, channelID, limited.observedDeadline)
+}
+
+// RecordProxyRotation writes one audit event when an anonymous request rotates
+// away from a proxy or managed tunnel after a 429 or transport failure.
+func RecordProxyRotation(channelID int, proxyURL, kind, message string) {
+	safeURL := ""
+	if parsed, err := url.Parse(proxyURL); err == nil && parsed.Scheme != "" && parsed.Host != "" {
+		safeURL = (&url.URL{Scheme: parsed.Scheme, Host: parsed.Host}).String()
+	}
+	model.RecordProxyPoolEvent(channelID, -1, 0, safeURL, kind, message)
+}
+
 func IsProxyRateLimited(raw string) bool { return ProxyCooldownSeconds(raw) > 0 }
 
 func ProxyCooldownSeconds(raw string) int64 {
@@ -218,30 +238,81 @@ func isWorker(raw, kind string) bool {
 	return err == nil && strings.HasSuffix(strings.ToLower(u.Hostname()), ".workers.dev")
 }
 
+// ProxyPoolEnabled reports whether the managed proxy pool is switched on.
+func ProxyPoolEnabled() bool {
+	enabled, _, _ := proxyPoolSettings()
+	return enabled
+}
+
 // The database is authoritative on each dispatch. A missing row for a bound
 // proxy, inventory errors, cooldown and saturation must not become direct egress.
 func AcquireRelayProxy(channelID, keyIndex int, anonymous bool, configured string) (RelayProxy, error) {
+	return AcquireRelayProxyExcluding(channelID, keyIndex, anonymous, configured, nil)
+}
+
+// AcquireRelayProxyExcluding is AcquireRelayProxy with a set of proxy URLs the
+// current request already failed on (429 or transport error). Anonymous pool
+// channels rotate to the next healthy, non-cooling proxy instead of repeating
+// the first binding.
+func AcquireRelayProxyExcluding(channelID, keyIndex int, anonymous bool, configured string, excluded map[string]bool) (RelayProxy, error) {
 	route := RelayProxy{URL: strings.TrimSpace(configured), Worker: isWorker(configured, "")}
 	enabled, interval, _ := proxyPoolSettings()
 	if enabled && channelID > 0 && (keyIndex >= 0 || anonymous) {
 		if anonymous {
 			keyIndex = -1
-		}
-		p, err := model.AssignedRelayProxy(channelID, keyIndex)
-		if err != nil {
-			return RelayProxy{}, ErrProxyUnavailable
-		}
-		if p.Id > 0 {
-			if !anonymous {
-				return RelayProxy{}, ErrProxyAnonymousOnly
-			}
-			if delay := ProxyCooldownSeconds(p.URL); delay > 0 {
-				return RelayProxy{}, &WebRateLimitError{Seconds: delay}
-			}
-			if !proxyHealthy(p, time.Now(), interval) {
+			candidates, err := model.AssignedRelayProxies(channelID)
+			if err != nil {
 				return RelayProxy{}, ErrProxyUnavailable
 			}
-			route.URL, route.Worker = strings.TrimSpace(p.URL), isWorker(p.URL, p.ProxyType)
+			if len(candidates) > 0 {
+				ready := ReadyProxyAssignments(candidates)
+				var (
+					selected    model.ProxyPoolProxy
+					hasSelected bool
+					minCooldown int64
+				)
+				for _, p := range ready {
+					pURL := strings.TrimSpace(p.URL)
+					if pURL == "" || (excluded != nil && excluded[pURL]) {
+						continue
+					}
+					if delay := ProxyCooldownSeconds(pURL); delay > 0 {
+						if minCooldown == 0 || delay < minCooldown {
+							minCooldown = delay
+						}
+						continue
+					}
+					selected, hasSelected = p, true
+					break
+				}
+				if !hasSelected {
+					if minCooldown > 0 {
+						return RelayProxy{}, &WebRateLimitError{Seconds: minCooldown}
+					}
+					return RelayProxy{}, ErrProxyUnavailable
+				}
+				if !anonymous {
+					return RelayProxy{}, ErrProxyAnonymousOnly
+				}
+				route.URL, route.Worker = strings.TrimSpace(selected.URL), isWorker(selected.URL, selected.ProxyType)
+			}
+		} else {
+			p, err := model.AssignedRelayProxy(channelID, keyIndex)
+			if err != nil {
+				return RelayProxy{}, ErrProxyUnavailable
+			}
+			if p.Id > 0 {
+				if !anonymous {
+					return RelayProxy{}, ErrProxyAnonymousOnly
+				}
+				if delay := ProxyCooldownSeconds(p.URL); delay > 0 {
+					return RelayProxy{}, &WebRateLimitError{Seconds: delay}
+				}
+				if !proxyHealthy(p, time.Now(), interval) {
+					return RelayProxy{}, ErrProxyUnavailable
+				}
+				route.URL, route.Worker = strings.TrimSpace(p.URL), isWorker(p.URL, p.ProxyType)
+			}
 		}
 	}
 	if route.URL == "" {

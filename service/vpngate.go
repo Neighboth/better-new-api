@@ -45,6 +45,15 @@ const (
 	// a brief local network hiccup must not drop all healthy exits at once.
 	vpngateMaxConcurrentProbes        = 4
 	vpngateMaxReplacementsPerWatchdog = 4
+	// A single relay hiccup is common on public relays. Require two relay
+	// failures inside this window before replacing a warm slot; one-off errors
+	// only exclude the slot for the current request.
+	vpngateSlotFailureThreshold = 2
+	vpngateSlotFailureWindow    = 2 * time.Minute
+	// Limit how many dead relays one slot tries in a row before the watchdog
+	// picks it up again. A 24-server loop produced minutes of unreachable /
+	// connection refused churn per slot.
+	vpngateMaxLaunchAttempts = 4
 )
 
 // VPNGateServer represents one relay parsed from VPNGate's public CSV feed.
@@ -119,6 +128,8 @@ type vpngateTunnelSlot struct {
 	lastProbed    time.Time
 	lastError     string
 	probeFailures int
+	reportFails   int
+	lastFailedAt  time.Time
 	replacing     bool
 	cancel        context.CancelFunc
 	cmd           *exec.Cmd
@@ -863,8 +874,8 @@ func (m *VPNGateManager) startSlot(slotIdx int, srv VPNGateServer) *vpngateTunne
 	m.mu.Lock()
 	maxSlotAttempts := len(m.servers)
 	m.mu.Unlock()
-	if maxSlotAttempts > vpngateDefaultWarmPoolSize {
-		maxSlotAttempts = vpngateDefaultWarmPoolSize
+	if maxSlotAttempts > vpngateMaxLaunchAttempts {
+		maxSlotAttempts = vpngateMaxLaunchAttempts
 	}
 	if maxSlotAttempts < 1 {
 		maxSlotAttempts = 1
@@ -980,6 +991,7 @@ func (m *VPNGateManager) startSlot(slotIdx int, srv VPNGateServer) *vpngateTunne
 		slot.status = "connected"
 		slot.lastError = ""
 		slot.probeFailures = 0
+		slot.reportFails = 0
 		slot.replacing = false
 		if slot.latencyMs <= 0 {
 			slot.latencyMs = 150
@@ -1093,6 +1105,7 @@ func (m *VPNGateManager) RunHealthWatchdog(ctx context.Context) {
 						slot.latencyMs = lat
 						slot.lastProbed = time.Now()
 						slot.probeFailures = 0
+						slot.reportFails = 0
 					}
 				}
 				m.mu.Unlock()
@@ -1307,7 +1320,10 @@ func (m *VPNGateManager) SpinUpFreshUntestedTunnel(excludeProxies map[string]boo
 	}, true
 }
 
-// ReportFailure marks a VPNGate proxy URL as failed and triggers isolated single-port replacement.
+// ReportFailure records a relay failure on one VPNGate slot and replaces the
+// slot only after consecutive failures inside a short window. A single failed
+// request already excludes the slot for that request; replacing it immediately
+// made the pool rotate on every transient relay hiccup.
 func (m *VPNGateManager) ReportFailure(proxyURL string, reason string) {
 	trimmed := strings.TrimSpace(proxyURL)
 	if trimmed == "" {
@@ -1315,14 +1331,23 @@ func (m *VPNGateManager) ReportFailure(proxyURL string, reason string) {
 	}
 	m.mu.Lock()
 	targetIdx := -1
+	shouldReplace := false
+	now := time.Now()
 	for idx, s := range m.slots {
-		if s != nil && s.proxyURL == trimmed && !s.replacing {
-			targetIdx = idx
-			break
+		if s == nil || s.proxyURL != trimmed || s.replacing {
+			continue
 		}
+		if s.lastFailedAt.IsZero() || now.Sub(s.lastFailedAt) > vpngateSlotFailureWindow {
+			s.reportFails = 0
+		}
+		s.reportFails++
+		s.lastFailedAt = now
+		targetIdx = idx
+		shouldReplace = s.reportFails >= vpngateSlotFailureThreshold
+		break
 	}
 	m.mu.Unlock()
-	if targetIdx >= 0 {
+	if shouldReplace {
 		go m.ReplaceSlot(targetIdx, reason)
 	}
 }
@@ -1434,6 +1459,10 @@ func StartUnifiedTunnelForChannel(channelID int) (PsiphonRuntimeStatus, VPNGateP
 	defaultVPNGateManager.Start(channelID)
 	_ = model.SetChannelPsiphon(channelID, true, "", "vpngate_active", "", "")
 
+	// WARP warms in-process in parallel (no account/team login required; the
+	// SDK registers a free device identity from code).
+	warmWarpForChannel(channelID)
+
 	// Runtime provisioning is automatic and asynchronous; it never delays the
 	// embedded VPNGate pool or holds the global channel lifecycle mutex.
 	warmPsiphonForChannel(channelID)
@@ -1442,6 +1471,7 @@ func StartUnifiedTunnelForChannel(channelID int) (PsiphonRuntimeStatus, VPNGateP
 
 // StopUnifiedTunnelForChannel disables both VPNGate and Psiphon for a channel.
 func StopUnifiedTunnelForChannel(channelID int) {
+	StopWarpForChannel(channelID)
 	StopPsiphonForChannel(channelID)
 	defaultVPNGateManager.StopChannel(channelID)
 }
@@ -1484,12 +1514,26 @@ func AcquireUnifiedAnonTunnel(channelID int, excludeProxies map[string]bool) (*U
 		}
 	}
 
-	// Priority 2: Active healthy warm VPNGate pool as backup.
+	// Priority 2: managed Cloudflare WARP tunnel (userspace WireGuard).
+	if warpURL, ok := GetWarpProxyURL(channelID); ok && warpURL != "" {
+		if (excludeProxies == nil || !excludeProxies[warpURL]) && !IsProxyRateLimited(warpURL) {
+			st := GetWarpStatus(channelID)
+			return &UnifiedTunnelSelection{
+				ProxyURL:  warpURL,
+				Provider:  "warp",
+				EgressIP:  st.EgressIP,
+				SlotIndex: -1,
+				Release:   func() {},
+			}, true
+		}
+	}
+
+	// Priority 3: Active healthy warm VPNGate pool as backup.
 	if sel, ok := defaultVPNGateManager.AcquireTunnel(excludeProxies); ok {
 		return sel, true
 	}
 
-	// Priority 3: No warm VPNGate slot yet -> spin up a fresh untested server.
+	// Priority 4: No warm VPNGate slot yet -> spin up a fresh untested server.
 	if defaultVPNGateManager.HasUntestedServers() {
 		if sel, ok := defaultVPNGateManager.SpinUpFreshUntestedTunnel(excludeProxies); ok {
 			return sel, true
@@ -1517,11 +1561,26 @@ func RotateUnifiedAnonTunnel(channelID int, excludeProxies map[string]bool, fail
 		}, nil
 	}
 
+	if warpURL, ok := GetWarpProxyURL(channelID); ok && warpURL != "" {
+		if failedProxyURL == "" || strings.TrimSpace(failedProxyURL) == warpURL {
+			if rotated, err := RotateWarpForChannel(channelID); err == nil && rotated != "" {
+				st := GetWarpStatus(channelID)
+				return &UnifiedTunnelSelection{
+					ProxyURL:  rotated,
+					Provider:  "warp",
+					EgressIP:  st.EgressIP,
+					SlotIndex: -1,
+					Release:   func() {},
+				}, nil
+			}
+		}
+	}
+
 	if sel, ok := AcquireUnifiedAnonTunnel(channelID, excludeProxies); ok {
 		return sel, nil
 	}
 	if psErr != nil {
 		return nil, psErr
 	}
-	return nil, errors.New("no healthy Psiphon or VPNGate exit available")
+	return nil, errors.New("no healthy Psiphon, WARP or VPNGate exit available")
 }

@@ -260,6 +260,14 @@ export interface PublicProxyObservationPage {
   check_scope: 'egress_only'
 }
 
+export interface WarpRuntimeStatus {
+  enabled: boolean
+  status: string
+  proxy_url?: string
+  egress_ip?: string
+  last_error?: string
+}
+
 export interface ProxyChannelDetailData {
   channel: {
     id: number
@@ -290,6 +298,7 @@ export interface ProxyChannelDetailData {
     exits?: PsiphonTunnelExit[]
   }
   vpngate?: VPNGatePoolStatus | null
+  warp?: WarpRuntimeStatus | null
   public_lists?: PublicProxyObservationPage | null
 }
 
@@ -419,6 +428,24 @@ export async function rebalanceAllChannels(): Promise<
       proxy_count: number
     }>
   >('/api/proxy-pool/rebalance', {})
+  return res.data
+}
+
+export async function clearChannelProxyEvents(
+  channelId: number
+): Promise<ApiEnvelope<{ deleted: number; channel_id: number }>> {
+  const res = await api.delete<
+    ApiEnvelope<{ deleted: number; channel_id: number }>
+  >(`/api/proxy-pool/channels/${channelId}/events`)
+  return res.data
+}
+
+export async function clearAllProxyEvents(): Promise<
+  ApiEnvelope<{ deleted: number; channel_id: number }>
+> {
+  const res = await api.delete<
+    ApiEnvelope<{ deleted: number; channel_id: number }>
+  >('/api/proxy-pool/events')
   return res.data
 }
 

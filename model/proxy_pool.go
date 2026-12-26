@@ -829,6 +829,82 @@ func DeleteAllProxyPoolAssignments() error {
 
 // Resolve even disabled assignments: absence permits the configured path,
 // whereas a disabled or missing bound endpoint must fail closed.
+// AnonymousChannelsForProxy returns the anonymous channels currently bound to
+// a proxy. Their lightweight models endpoint is used by the scheduled health
+// check to detect a per-exit 429 on the real target, not only on ipify.
+func AnonymousChannelsForProxy(proxyID int) ([]Channel, error) {
+	if DB == nil || proxyID <= 0 {
+		return nil, nil
+	}
+	var assignments []ProxyPoolAssignment
+	if err := DB.Where("proxy_id = ?", proxyID).Find(&assignments).Error; err != nil {
+		return nil, err
+	}
+	if len(assignments) == 0 {
+		return nil, nil
+	}
+	ids := make([]int, 0, len(assignments))
+	seen := map[int]struct{}{}
+	for _, a := range assignments {
+		if _, dup := seen[a.ChannelId]; dup {
+			continue
+		}
+		seen[a.ChannelId] = struct{}{}
+		ids = append(ids, a.ChannelId)
+	}
+	var channels []Channel
+	if err := DB.Where("id IN ?", ids).Find(&channels).Error; err != nil {
+		return nil, err
+	}
+	anonymous := make([]Channel, 0, len(channels))
+	for _, ch := range channels {
+		if ch.Type == constant.ChannelTypeOpenCode || ch.Type == constant.ChannelTypeKiloCodeAnon || ch.Type == constant.ChannelTypeOHVCloudAnon {
+			anonymous = append(anonymous, ch)
+		}
+	}
+	return anonymous, nil
+}
+
+// AssignedRelayProxies returns every proxy bound to the channel. Anonymous
+// channels may bind many proxies and rotate between them on 429/transport
+// failures instead of sticking to the first binding forever.
+func AssignedRelayProxies(channelID int) ([]ProxyPoolProxy, error) {
+	if DB == nil {
+		return nil, errors.New("proxy inventory unavailable")
+	}
+	var assignments []ProxyPoolAssignment
+	if err := DB.Where("channel_id = ?", channelID).Order("key_index ASC").Find(&assignments).Error; err != nil {
+		return nil, err
+	}
+	if len(assignments) == 0 {
+		return []ProxyPoolProxy{}, nil
+	}
+	ids := make([]int, 0, len(assignments))
+	seen := map[int]struct{}{}
+	for _, a := range assignments {
+		if _, dup := seen[a.ProxyId]; dup {
+			continue
+		}
+		seen[a.ProxyId] = struct{}{}
+		ids = append(ids, a.ProxyId)
+	}
+	proxies, err := ListProxyPoolProxiesByIDs(ids)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[int]ProxyPoolProxy, len(proxies))
+	for _, p := range proxies {
+		byID[p.Id] = p
+	}
+	ordered := make([]ProxyPoolProxy, 0, len(ids))
+	for _, id := range ids {
+		if p, ok := byID[id]; ok {
+			ordered = append(ordered, p)
+		}
+	}
+	return ordered, nil
+}
+
 func AssignedRelayProxy(channelID, keyIndex int) (ProxyPoolProxy, error) {
 	var a ProxyPoolAssignment
 	if DB == nil {

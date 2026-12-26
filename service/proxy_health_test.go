@@ -23,7 +23,7 @@ import (
 	"gorm.io/gorm"
 )
 
-func TestProxyHealthScheduledInventoryOnlyChecksDueRowsAndSharesManualSlot(t *testing.T) {
+func TestProxyHealthScheduledInventoryOnlyChecksDueRowsAndRunsManualInParallel(t *testing.T) {
 	db := healthTestDB(t)
 	common.OptionMapRWMutex.Lock()
 	previous := common.OptionMap
@@ -59,7 +59,10 @@ func TestProxyHealthScheduledInventoryOnlyChecksDueRowsAndSharesManualSlot(t *te
 	go func() { done <- checkDueProxies(ctx, now) }()
 	select {
 	case <-entered:
-		assert.ErrorIs(t, CheckProxyHealth(ctx, &rows[1], false), ErrProxyBusy)
+		// The scheduler now runs bounded concurrent workers; one blocked check
+		// must not serialize a manual check of a different proxy.
+		require.NoError(t, CheckProxyHealth(ctx, &rows[1], false))
+		require.NoError(t, model.SaveProxyHealth(&rows[1], false))
 		unblock()
 	case err := <-done:
 		t.Fatalf("sweep ended before due check: %v", err)
@@ -68,12 +71,49 @@ func TestProxyHealthScheduledInventoryOnlyChecksDueRowsAndSharesManualSlot(t *te
 	}
 	require.NoError(t, <-done)
 	require.NoError(t, checkDueProxies(ctx, now))
-	assert.EqualValues(t, 1, calls.Load())
+	assert.EqualValues(t, 2, calls.Load())
 	saved, err := model.GetProxyPoolProxy(rows[0].Id)
 	require.NoError(t, err)
 	assert.True(t, saved.Enabled)
 	assert.False(t, saved.AutoDisabled)
 	assert.Equal(t, "192.0.2.33", saved.EgressIP)
+}
+
+func TestAcquireRelayProxyAnonymousRotatesAssignmentsPastCooldownAndExclusions(t *testing.T) {
+	db := healthTestDB(t)
+	common.OptionMapRWMutex.Lock()
+	previous := common.OptionMap
+	common.OptionMap = map[string]string{"ProxyPoolEnabled": "true"}
+	common.OptionMapRWMutex.Unlock()
+	t.Cleanup(func() {
+		common.OptionMapRWMutex.Lock()
+		common.OptionMap = previous
+		common.OptionMapRWMutex.Unlock()
+	})
+	now := time.Now().Unix()
+	rows := []model.ProxyPoolProxy{
+		{Enabled: true, URL: "http://192.0.2.51:8080", LastTestStatus: "ok", LastTestedAt: now, EgressIP: "203.0.113.51"},
+		{Enabled: true, URL: "http://192.0.2.52:8080", LastTestStatus: "ok", LastTestedAt: now, EgressIP: "203.0.113.52"},
+	}
+	require.NoError(t, db.Create(&rows).Error)
+	require.NoError(t, model.ReplaceProxyPoolAssignments(777, map[int]int{0: rows[0].Id, 1: rows[1].Id}))
+
+	first, err := AcquireRelayProxy(777, -1, true, "")
+	require.NoError(t, err)
+	assert.Equal(t, rows[0].URL, first.URL)
+	first.Release()
+
+	second, err := AcquireRelayProxyExcluding(777, -1, true, "", map[string]bool{rows[0].URL: true})
+	require.NoError(t, err)
+	assert.Equal(t, rows[1].URL, second.URL)
+	second.Release()
+
+	t.Cleanup(func() { proxy429Cooldown.Delete(rows[0].URL) })
+	proxy429Cooldown.Store(rows[0].URL, time.Now().Add(time.Minute))
+	rotated, err := AcquireRelayProxy(777, -1, true, "")
+	require.NoError(t, err)
+	assert.Equal(t, rows[1].URL, rotated.URL)
+	rotated.Release()
 }
 
 func TestProxyHealthDueQueueContinuesPastCooledDownFirstBatch(t *testing.T) {
@@ -162,7 +202,7 @@ func healthTestDB(t *testing.T) *gorm.DB {
 	prior := model.DB
 	model.DB = db
 	t.Cleanup(func() { model.DB = prior; _ = conn.Close() })
-	require.NoError(t, db.AutoMigrate(&model.ProxyPoolProxy{}, &model.ProxyPoolEvent{}))
+	require.NoError(t, db.AutoMigrate(&model.ProxyPoolProxy{}, &model.ProxyPoolEvent{}, &model.ProxyPoolAssignment{}, &model.Channel{}))
 	return db
 }
 

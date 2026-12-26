@@ -87,6 +87,8 @@ require (
 	go.opentelemetry.io/otel v1.34.0 // indirect
 	go.opentelemetry.io/otel/trace v1.34.0 // indirect
 	go.yaml.in/yaml/v3 v3.0.5 // indirect
+	golang.zx2c4.com/wintun v0.0.0-20230126152724-0fa3db229ce2 // indirect
+	golang.zx2c4.com/wireguard v0.0.0-20261006164505-2631ce99a06f // indirect
 )
 
 require (
@@ -171,6 +173,7 @@ require (
 	github.com/AfterShip/email-verifier v1.5.0
 	github.com/ClickHouse/clickhouse-go/v2 v2.32.0
 	github.com/QuantumNous/new-api/relaykit v0.0.0
+	github.com/SlasshyOverhere/warp-sdk v0.1.2-0.20261205174813-9007c319bfc6
 	github.com/dop251/goja v0.0.0-20261127213540-516d13cfa287
 	github.com/dslipak/pdf v0.0.2
 	github.com/ooni/minivpn v0.0.7
@@ -180,7 +183,7 @@ require (
 	github.com/yuin/goldmark v1.8.7
 	github.com/yuin/gopher-lua v1.1.1
 	golang.org/x/time v0.7.0
-	gvisor.dev/gvisor v0.0.0-20250205023644-9414b50a5633
+	gvisor.dev/gvisor v0.0.0-20250503011706-39ed1f5ac29c
 )
 
 replace github.com/QuantumNous/new-api/relaykit => ./relaykit

@@ -309,6 +309,11 @@ func TestProxyPoolProxy(c *gin.Context) {
 	})
 }
 
+// maxAnonymousPoolAssignments caps how many healthy proxies one anonymous
+// channel binds. The selection rotates over them and skips 429 cooldowns, so
+// every bound proxy is used before any healthy one repeats.
+const maxAnonymousPoolAssignments = 128
+
 func isPsiphonSupportedChannel(channelType int) bool {
 	return channelType == constant.ChannelTypeOpenCode ||
 		channelType == constant.ChannelTypeKiloCodeAnon ||
@@ -585,8 +590,14 @@ func AutoAssignProxyPool(c *gin.Context) {
 	}
 	var mapping map[int]int
 	if isAnon {
-		enabled = enabled[:1]
-		mapping = map[int]int{0: enabled[0].Id}
+		limit := len(enabled)
+		if limit > maxAnonymousPoolAssignments {
+			limit = maxAnonymousPoolAssignments
+		}
+		mapping = make(map[int]int, limit)
+		for i := 0; i < limit; i++ {
+			mapping[i] = enabled[i].Id
+		}
 	} else {
 		mapping = fairAssignKeysToProxies(req.ChannelId, len(keyLines), enabled)
 	}
@@ -652,10 +663,13 @@ func GetProxyChannelDetail(c *gin.Context) {
 	}
 	var psiphonInfo *service.PsiphonRuntimeStatus
 	var vpngateInfo *service.VPNGatePoolStatus
+	var warpInfo *service.WarpRuntimeStatus
 	if isPsiphonSupportedChannel(ch.Type) {
 		st := service.GetPsiphonStatus(id)
 		psiphonInfo = &st
-		if st.Enabled {
+		warp := service.GetWarpStatus(id)
+		warpInfo = &warp
+		if st.Enabled || warp.Enabled {
 			vg := service.GetVPNGatePoolStatus()
 			vpngateInfo = &vg
 		}
@@ -689,6 +703,7 @@ func GetProxyChannelDetail(c *gin.Context) {
 		"global_events":         globalEvents,
 		"psiphon":               psiphonInfo,
 		"vpngate":               vpngateInfo,
+		"warp":                  warpInfo,
 		"public_lists":          publicLists,
 	})
 }
@@ -808,7 +823,14 @@ func RebalanceAllProxyPoolChannels(c *gin.Context) {
 		}
 		isAnon := ch.Type == constant.ChannelTypeOpenCode || ch.Type == constant.ChannelTypeKiloCodeAnon || ch.Type == constant.ChannelTypeOHVCloudAnon
 		if isAnon {
-			mapping := map[int]int{0: enabled[0].Id}
+			limit := len(enabled)
+			if limit > maxAnonymousPoolAssignments {
+				limit = maxAnonymousPoolAssignments
+			}
+			mapping := make(map[int]int, limit)
+			for i := 0; i < limit; i++ {
+				mapping[i] = enabled[i].Id
+			}
 			if err := model.ReplaceProxyPoolAssignments(summary.Id, mapping); err == nil {
 				rebalancedChannels++
 				totalKeysAssigned += len(mapping)
@@ -1125,6 +1147,7 @@ func AssignChannelPsiphon(c *gin.Context) {
 		"channel_id": id,
 		"psiphon":    st,
 		"vpngate":    vgStatus,
+		"warp":       service.GetWarpStatus(id),
 	})
 }
 
@@ -1195,6 +1218,26 @@ func RefreshVPNGateSlot(c *gin.Context) {
 	}
 	status := service.RefreshVPNGateSlot(idx)
 	common.ApiSuccess(c, status)
+}
+
+// ClearProxyPoolEvents deletes the proxy event log of one channel from the
+// database; the /events route clears the entire table.
+func ClearProxyPoolEvents(c *gin.Context) {
+	channelID := 0
+	if raw := c.Param("id"); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed <= 0 {
+			common.ApiErrorMsg(c, "invalid channel id")
+			return
+		}
+		channelID = parsed
+	}
+	deleted, err := model.DeleteProxyPoolEvents(channelID)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, gin.H{"deleted": deleted, "channel_id": channelID})
 }
 
 // ListProxySources exposes the configured public inventory feeds, the hourly

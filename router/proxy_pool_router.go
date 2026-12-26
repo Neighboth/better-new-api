@@ -39,6 +39,8 @@ var proxyPoolRoutes = []proxyPoolRoute{
 	{http.MethodPost, "/channels/:id/clear", authz.ProxyPoolWrite, controller.ClearChannelProxyPoolAssignments},
 	{http.MethodPost, "/channels/:id/psiphon", authz.ProxyPoolWrite, controller.AssignChannelPsiphon},
 	{http.MethodPost, "/channels/:id/psiphon/rotate", authz.ProxyPoolWrite, controller.RotateChannelPsiphon},
+	{http.MethodDelete, "/channels/:id/events", authz.ProxyPoolWrite, controller.ClearProxyPoolEvents},
+	{http.MethodDelete, "/events", authz.ProxyPoolWrite, controller.ClearProxyPoolEvents},
 	{http.MethodPost, "/vpngate/refresh", authz.ProxyPoolWrite, controller.RefreshVPNGateFeed},
 	{http.MethodPost, "/vpngate/slots/:index/refresh", authz.ProxyPoolWrite, controller.RefreshVPNGateSlot},
 	{http.MethodPost, "/tor/start", authz.ProxyPoolWrite, controller.StartManagedTor},

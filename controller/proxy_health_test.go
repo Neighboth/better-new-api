@@ -103,6 +103,68 @@ func TestProxyHealthRequiredOnManualAndAutoAssignment(t *testing.T) {
 	}
 }
 
+func TestAutoAssignProxyPoolBindsAllReadyProxiesForAnonymousChannel(t *testing.T) {
+	db := proxyTestDB(t)
+	ch := model.Channel{Id: 102, Type: constant.ChannelTypeKiloCodeAnon, Name: "anon", Key: ""}
+	require.NoError(t, db.Create(&ch).Error)
+	now := time.Now().Unix()
+	rows := make([]model.ProxyPoolProxy, 0, 3)
+	for i := 1; i <= 3; i++ {
+		rows = append(rows, model.ProxyPoolProxy{
+			Enabled: true, URL: "http://192.0.2." + strconv.Itoa(80+i) + ":8080",
+			LastTestStatus: "ok", LastTestedAt: now,
+			EgressIP: "203.0.113." + strconv.Itoa(80+i),
+		})
+	}
+	require.NoError(t, db.Create(&rows).Error)
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPost, "/assign", strings.NewReader(`{"channel_id":102}`))
+	AutoAssignProxyPool(c)
+	var res struct {
+		Success bool `json:"success"`
+	}
+	require.NoError(t, common.Unmarshal(w.Body.Bytes(), &res))
+	require.True(t, res.Success, w.Body.String())
+
+	assignments, err := model.ListProxyPoolAssignments(102)
+	require.NoError(t, err)
+	require.Len(t, assignments, 3, "anonymous channel must bind every ready proxy so 429 can rotate")
+}
+
+func TestClearProxyPoolEventsHandlerClearsChannelAndWholeTable(t *testing.T) {
+	db := proxyTestDB(t)
+	require.NoError(t, db.Create(&[]model.ProxyPoolEvent{
+		{ChannelId: 201, Kind: "assign", Message: "one", CreatedAt: 1},
+		{ChannelId: 201, Kind: "cooldown_429", Message: "two", CreatedAt: 2},
+		{ChannelId: 202, Kind: "assign", Message: "three", CreatedAt: 3},
+		{ChannelId: 0, Kind: "source_refresh", Message: "global", CreatedAt: 4},
+	}).Error)
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Params = gin.Params{{Key: "id", Value: "201"}}
+	c.Request = httptest.NewRequest(http.MethodDelete, "/api/proxy-pool/channels/201/events", nil)
+	ClearProxyPoolEvents(c)
+	require.Equal(t, http.StatusOK, w.Code)
+	remaining, err := model.ListProxyPoolEvents(201, 20)
+	require.NoError(t, err)
+	assert.Empty(t, remaining)
+	other, err := model.ListProxyPoolEvents(202, 20)
+	require.NoError(t, err)
+	assert.Len(t, other, 1, "clearing one channel must not touch another channel")
+
+	w = httptest.NewRecorder()
+	c, _ = gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodDelete, "/api/proxy-pool/events", nil)
+	ClearProxyPoolEvents(c)
+	require.Equal(t, http.StatusOK, w.Code)
+	var total int64
+	require.NoError(t, db.Model(&model.ProxyPoolEvent{}).Count(&total).Error)
+	assert.Zero(t, total, "the global clear must remove every proxy event row")
+}
+
 func TestProxyHealthBatchDeduplicatesAndKeepsManualDisable(t *testing.T) {
 	db := proxyTestDB(t)
 	for i := 0; i < 2; i++ {

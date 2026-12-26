@@ -10324,6 +10324,13 @@
     "Recipient": "Destinataire",
     "Delivery status": "État de livraison",
     "Error class": "Classe d’erreur",
-    "No measured requests for this provider": "Aucune requête mesurée pour ce fournisseur"
+    "No measured requests for this provider": "Aucune requête mesurée pour ce fournisseur",
+    "WARP Tunnel (Userspace WireGuard)": "Tunnel WARP (WireGuard en espace utilisateur)",
+    "WARP egress IP": "IP de sortie WARP",
+    "Rotating...": "Rotation en cours...",
+    "Clear event log": "Vider le journal d'événements",
+    "Clear all events": "Effacer tous les événements",
+    "Event log cleared": "Journal d'événements vidé",
+    "Event log could not be cleared": "Impossible de vider le journal d'événements"
   }
 }

@@ -10324,6 +10324,13 @@
     "Recipient": "Recipient",
     "Delivery status": "Delivery status",
     "Error class": "Error class",
-    "No measured requests for this provider": "No measured requests for this provider"
+    "No measured requests for this provider": "No measured requests for this provider",
+    "WARP Tunnel (Userspace WireGuard)": "WARP Tunnel (Userspace WireGuard)",
+    "WARP egress IP": "WARP egress IP",
+    "Rotating...": "Rotating...",
+    "Clear event log": "Clear event log",
+    "Clear all events": "Clear all events",
+    "Event log cleared": "Event log cleared",
+    "Event log could not be cleared": "Event log could not be cleared"
   }
 }

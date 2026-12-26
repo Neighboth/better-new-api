@@ -70,6 +70,10 @@ type webLimitTransport struct {
 	limits       *webRequestLimits
 	provider     string
 	keepResponse bool
+	// anonymous lanes rotate exits on 429: a 429 on one exit must not create a
+	// provider-wide cooldown that blocks the retry through the next exit. The
+	// caller records the provider cooldown only if every exit failed.
+	anonymous bool
 }
 
 // net/http otherwise discards the CONNECT status and headers, making a 429
@@ -126,7 +130,7 @@ func (t webLimitTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 		state = &webHostState{}
 		limits.hosts[host] = state
 	}
-	if state.deadline.After(now) {
+	if !t.anonymous && state.deadline.After(now) {
 		err := webRateLimit(state.deadline, now)
 		limits.Unlock()
 		if req.Body != nil {
@@ -146,17 +150,19 @@ func (t webLimitTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 	state.active--
 	if limited || connectLimited {
 		var retryAfter string
+		var deadline time.Time
 		if connectLimited {
 			retryAfter = connect.retryAfter
 		} else {
 			retryAfter = res.Header.Get("Retry-After")
 		}
-		if deadline := FetchRetryDeadline(retryAfter, now); deadline.After(state.deadline) {
+		deadline = FetchRetryDeadline(retryAfter, now)
+		if !t.anonymous && deadline.After(state.deadline) {
 			state.deadline = deadline
 		}
 		if connectLimited || !t.keepResponse {
-			limit := webRateLimit(state.deadline, now)
-			limit.observedDeadline = state.deadline
+			limit := webRateLimit(deadline, now)
+			limit.observedDeadline = deadline
 			err = limit
 		}
 	}
@@ -196,20 +202,58 @@ var providerLimits = &webRequestLimits{hosts: make(map[string]*webHostState)}
 // DoRelayRequest keys the cooldown by the original destination, even when a
 // worker handles transport. Preserve upstream bodies and streaming timeouts.
 func DoRelayRequest(client *http.Client, req *http.Request, target *url.URL) (*http.Response, error) {
-	return doProviderRequest(client, req, providerKey(target), true)
+	return doProviderRequest(client, req, providerKey(target), true, false)
+}
+
+// DoRelayRequestAnonymous is DoRelayRequest for an anonymous channel that
+// rotates exits on 429. It reports a 429 response (or a proxy CONNECT 429
+// error) without writing a provider-wide cooldown; the caller records that
+// cooldown only when no other exit could serve the request.
+func DoRelayRequestAnonymous(client *http.Client, req *http.Request, target *url.URL) (*http.Response, error) {
+	return doProviderRequest(client, req, providerKey(target), true, true)
+}
+
+// RecordProviderRateLimit writes the provider-wide cooldown after an anonymous
+// request exhausted its exits or an ordinary request received a final 429.
+func RecordProviderRateLimit(target *url.URL, retryAfter string) {
+	if target == nil {
+		return
+	}
+	host := providerKey(target)
+	now := time.Now()
+	providerLimits.Lock()
+	defer providerLimits.Unlock()
+	state := providerLimits.hosts[host]
+	if state == nil {
+		if len(providerLimits.hosts) >= 1024 {
+			for key, entry := range providerLimits.hosts {
+				if entry.active == 0 && !entry.deadline.After(now) {
+					delete(providerLimits.hosts, key)
+				}
+			}
+		}
+		if len(providerLimits.hosts) >= 1024 {
+			return
+		}
+		state = &webHostState{}
+		providerLimits.hosts[host] = state
+	}
+	if deadline := FetchRetryDeadline(retryAfter, now); deadline.After(state.deadline) {
+		state.deadline = deadline
+	}
 }
 
 func DoProviderRequest(client *http.Client, req *http.Request) (*http.Response, error) {
-	return doProviderRequest(client, req, providerKey(req.URL), false)
+	return doProviderRequest(client, req, providerKey(req.URL), false, false)
 }
 
-func doProviderRequest(client *http.Client, req *http.Request, host string, keepResponse bool) (*http.Response, error) {
+func doProviderRequest(client *http.Client, req *http.Request, host string, keepResponse bool, anonymous bool) (*http.Response, error) {
 	guarded := *client
 	base := guarded.Transport
 	if base == nil {
 		base = http.DefaultTransport
 	}
-	guarded.Transport = webLimitTransport{base: base, limits: providerLimits, provider: host, keepResponse: keepResponse}
+	guarded.Transport = webLimitTransport{base: base, limits: providerLimits, provider: host, keepResponse: keepResponse, anonymous: anonymous}
 	guarded.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	if !keepResponse && (guarded.Timeout == 0 || guarded.Timeout > 120*time.Second) {
 		guarded.Timeout = 120 * time.Second

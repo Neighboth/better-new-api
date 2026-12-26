@@ -105,6 +105,8 @@ import {
   assignProxiesEvenly,
   assignProxiesManual,
   batchCreateProxies,
+  clearAllProxyEvents,
+  clearChannelProxyEvents,
   clearAssignments,
   createProxy,
   deleteAllProxies,
@@ -516,15 +518,18 @@ export function ProxyPool() {
     staleTime: 4_000,
     refetchInterval: (query) => {
       const data = query.state.data
-      if (!data?.psiphon?.enabled) return false
-      if (data.psiphon.status === 'channel_disabled') return false
+      if (!data?.psiphon?.enabled && !data?.warp?.enabled) return false
+      if (data.psiphon?.status === 'channel_disabled') return false
       const activeSlots = data.vpngate?.active_slots ?? 0
       const targetSlots = data.vpngate?.target_slots ?? 0
       const warmingSlots = data.vpngate?.warming_slots ?? 0
       const brokenSlot = (data.vpngate?.slots ?? []).some(
         (slot) => slot.status === 'error' || slot.status === 'degraded'
       )
+      const warpStarting =
+        data.warp?.status === 'starting' || data.warp?.status === 'rotating'
       if (
+        warpStarting ||
         activeSlots === 0 ||
         warmingSlots > 0 ||
         brokenSlot ||
@@ -532,7 +537,7 @@ export function ProxyPool() {
       ) {
         return 5_000
       }
-      return data.psiphon.status === 'connected' ? 15_000 : 8_000
+      return data.psiphon?.status === 'connected' ? 15_000 : 8_000
     },
     placeholderData: (previous) =>
       previous?.channel.id === detailChannelId ? previous : undefined,
@@ -585,6 +590,17 @@ export function ProxyPool() {
     psiphonStatusLabel = t('Unavailable')
   } else if (channelDetailData?.psiphon?.status === 'connected') {
     psiphonStatusLabel = t('Reconnecting...')
+  }
+  let warpBadgeClass = 'text-amber-600'
+  let warpStatusLabel = t('Connecting...')
+  if (channelDetailData?.warp?.status === 'connected') {
+    warpBadgeClass = 'border-emerald-500/40 text-emerald-600'
+    warpStatusLabel = t('Connected')
+  } else if (channelDetailData?.warp?.status === 'error') {
+    warpBadgeClass = 'border-destructive/40 text-destructive'
+    warpStatusLabel = t('Unavailable')
+  } else if (channelDetailData?.warp?.status === 'rotating') {
+    warpStatusLabel = t('Rotating...')
   }
 
   const invalidateAll = () => {
@@ -772,6 +788,24 @@ export function ProxyPool() {
     },
     onError: (error: Error) => {
       toast.error(error.message || t('Failed to rotate VPNGate + Psiphon IP'))
+    },
+  })
+
+  const clearEventsMutation = useMutation({
+    mutationFn: (vars: { channelId: number; all?: boolean }) =>
+      vars.all
+        ? clearAllProxyEvents()
+        : clearChannelProxyEvents(vars.channelId),
+    onSuccess: (res) => {
+      if (!res.success) {
+        toast.error(res.message || t('Event log could not be cleared'))
+        return
+      }
+      toast.success(t('Event log cleared'))
+      void channelDetailQuery.refetch()
+    },
+    onError: (error: Error) => {
+      toast.error(error.message || t('Event log could not be cleared'))
     },
   })
 
@@ -2982,6 +3016,30 @@ export function ProxyPool() {
                       </div>
                     </div>
                   )}
+                  {channelDetailData.warp?.enabled && (
+                    <div className='border-border/60 bg-muted/20 flex flex-col gap-2 rounded-xl border p-4'>
+                      <div className='flex flex-wrap items-center gap-2'>
+                        <Shield className='text-foreground size-4' />
+                        <span className='text-sm font-medium'>
+                          {t('WARP Tunnel (Userspace WireGuard)')}
+                        </span>
+                        <Badge variant='outline' className={cn(warpBadgeClass)}>
+                          {warpStatusLabel}
+                        </Badge>
+                      </div>
+                      <p className='text-muted-foreground text-xs'>
+                        {t('WARP egress IP')}:{' '}
+                        <span className='font-mono'>
+                          {channelDetailData.warp.egress_ip || '—'}
+                        </span>
+                      </p>
+                      {channelDetailData.warp.last_error && (
+                        <p className='text-xs text-amber-600'>
+                          {channelDetailData.warp.last_error}
+                        </p>
+                      )}
+                    </div>
+                  )}
                   {!channelDetailData.psiphon?.enabled &&
                     channelDetailData.assignments.length === 0 && (
                       <p className='border-border/70 text-muted-foreground rounded-lg border border-dashed p-4 text-center text-xs'>
@@ -3148,9 +3206,28 @@ export function ProxyPool() {
                 </section>
 
                 <section className='space-y-2'>
-                  <h3 className='text-muted-foreground text-xs font-semibold tracking-wide uppercase'>
-                    {t('Channel event log')}
-                  </h3>
+                  <div className='flex items-center justify-between gap-2'>
+                    <h3 className='text-muted-foreground text-xs font-semibold tracking-wide uppercase'>
+                      {t('Channel event log')}
+                    </h3>
+                    <Button
+                      size='sm'
+                      variant='outline'
+                      className='h-7 text-[10px]'
+                      disabled={
+                        clearEventsMutation.isPending ||
+                        channelDetailData.events.length === 0
+                      }
+                      onClick={() =>
+                        clearEventsMutation.mutate({
+                          channelId: channelDetailData.channel.id,
+                        })
+                      }
+                    >
+                      <Trash2 className='mr-1 h-3 w-3' />
+                      {t('Clear event log')}
+                    </Button>
+                  </div>
                   {channelDetailData.events.length === 0 ? (
                     <p className='border-border/70 text-muted-foreground rounded-lg border border-dashed p-4 text-center text-xs'>
                       {t('No events yet')}
@@ -3181,9 +3258,29 @@ export function ProxyPool() {
                 </section>
 
                 <section className='space-y-2'>
-                  <h3 className='text-muted-foreground text-xs font-semibold tracking-wide uppercase'>
-                    {t('Global pool events')}
-                  </h3>
+                  <div className='flex items-center justify-between gap-2'>
+                    <h3 className='text-muted-foreground text-xs font-semibold tracking-wide uppercase'>
+                      {t('Global pool events')}
+                    </h3>
+                    <Button
+                      size='sm'
+                      variant='outline'
+                      className='h-7 text-[10px]'
+                      disabled={
+                        clearEventsMutation.isPending ||
+                        channelDetailData.global_events.length === 0
+                      }
+                      onClick={() =>
+                        clearEventsMutation.mutate({
+                          channelId: channelDetailData.channel.id,
+                          all: true,
+                        })
+                      }
+                    >
+                      <Trash2 className='mr-1 h-3 w-3' />
+                      {t('Clear all events')}
+                    </Button>
+                  </div>
                   {channelDetailData.global_events.length === 0 ? (
                     <p className='border-border/70 text-muted-foreground rounded-lg border border-dashed p-4 text-center text-xs'>
                       {t('No events yet')}

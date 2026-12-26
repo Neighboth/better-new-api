@@ -626,11 +626,16 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 	}
 
 	unifiedTunnel := isAnonChannel && service.IsUnifiedTunnelEnabledForChannel(info.ChannelId)
+	// Anonymous lanes rotate exits when a proxy answers 429 or fails at the
+	// transport layer: unified tunnels pick another Psiphon/WARP/VPNGate exit,
+	// pool channels pick the next healthy assigned proxy.
+	poolRotation := unifiedTunnel || (isAnonChannel && service.ProxyPoolEnabled())
 	maxAttempts := 1
-	if unifiedTunnel {
-		maxAttempts = 3
+	if poolRotation {
+		maxAttempts = 4
 	}
 	excludedTunnels := make(map[string]bool)
+	var pendingSelection *service.UnifiedTunnelSelection
 	var (
 		route            service.RelayProxy
 		tunnelRelease    func()
@@ -679,7 +684,16 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 		}
 		tunnelRelease = nil
 		if unifiedTunnel {
-			sel, ok := service.AcquireUnifiedAnonTunnel(info.ChannelId, excludedTunnels)
+			var (
+				sel *service.UnifiedTunnelSelection
+				ok  bool
+			)
+			if pendingSelection != nil {
+				sel, ok = pendingSelection, true
+				pendingSelection = nil
+			} else {
+				sel, ok = service.AcquireUnifiedAnonTunnel(info.ChannelId, excludedTunnels)
+			}
 			if !ok || sel == nil || sel.ProxyURL == "" {
 				if attempt == 0 {
 					return proxyRejection(c, service.ErrProxyUnavailable), nil
@@ -691,7 +705,7 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 			keyIndex = -1
 		}
 		var routeErr error
-		route, routeErr = service.AcquireRelayProxy(info.ChannelId, keyIndex, isAnonChannel && tunnelRelease == nil, configuredProxy)
+		route, routeErr = service.AcquireRelayProxyExcluding(info.ChannelId, keyIndex, isAnonChannel && tunnelRelease == nil, configuredProxy, excludedTunnels)
 		if routeErr != nil {
 			if tunnelRelease != nil {
 				tunnelRelease()
@@ -720,9 +734,13 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 		rawProxyURL := attemptRoute.URL
 		cooldownProxyURL = rawProxyURL
 		if seconds := service.ProxyCooldownSeconds(rawProxyURL); seconds > 0 {
-			c.Set(ProviderRateLimited, true)
 			release()
 			release = nil
+			if poolRotation && attempt+1 < maxAttempts && rawProxyURL != "" {
+				excludedTunnels[rawProxyURL] = true
+				continue
+			}
+			c.Set(ProviderRateLimited, true)
 			return service.RateLimitResponse(c, seconds), nil
 		}
 		if attemptRoute.Worker {
@@ -783,9 +801,30 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 			}
 		}
 
-		resp, transportErr = service.DoRelayRequest(&relayClient, req.WithContext(c.Request.Context()), providerURL)
+		if isAnonChannel {
+			resp, transportErr = service.DoRelayRequestAnonymous(&relayClient, req.WithContext(c.Request.Context()), providerURL)
+		} else {
+			resp, transportErr = service.DoRelayRequest(&relayClient, req.WithContext(c.Request.Context()), providerURL)
+		}
 		var limited *service.WebRateLimitError
 		if errors.As(transportErr, &limited) {
+			// A proxy CONNECT 429 or provider rate limit on an anonymous lane
+			// rotates to another exit instead of locking the whole lane.
+			if poolRotation && attempt+1 < maxAttempts && cooldownProxyURL != "" {
+				service.RecordProxyRateLimitError(info.ChannelId, cooldownProxyURL, limited)
+				keep := false
+				if unifiedTunnel {
+					keep = service.HandleUnifiedRateLimit(info.ChannelId, cooldownProxyURL)
+				}
+				if !keep {
+					excludedTunnels[cooldownProxyURL] = true
+				}
+				service.RecordProxyRotation(info.ChannelId, cooldownProxyURL, "rotate_429", "Proxy returned 429; rotating exit")
+				release()
+				release = nil
+				transportErr = nil
+				continue
+			}
 			c.Set(ProviderRateLimited, true)
 			resp = service.RateLimitResponse(c, limited.Seconds)
 			if isAnonChannel {
@@ -797,6 +836,24 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 			release = nil
 			return resp, nil
 		}
+		if transportErr == nil && resp != nil && resp.StatusCode == http.StatusTooManyRequests &&
+			poolRotation && attempt+1 < maxAttempts && cooldownProxyURL != "" {
+			_ = resp.Body.Close()
+			keep := false
+			if unifiedTunnel {
+				keep = service.HandleUnifiedRateLimit(info.ChannelId, cooldownProxyURL)
+			} else {
+				service.RecordProxyResponseLimit(cooldownProxyURL, info.ChannelId, resp)
+			}
+			if !keep {
+				excludedTunnels[cooldownProxyURL] = true
+			}
+			service.RecordProxyRotation(info.ChannelId, cooldownProxyURL, "rotate_429", "Upstream returned 429; rotating exit")
+			release()
+			release = nil
+			resp = nil
+			continue
+		}
 		if transportErr == nil {
 			break
 		}
@@ -804,7 +861,7 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 		if failedProxy == "" {
 			failedProxy = cooldownProxyURL
 		}
-		canRetry := unifiedTunnel && attempt+1 < maxAttempts &&
+		canRetry := poolRotation && attempt+1 < maxAttempts &&
 			(req.Body == nil || req.GetBody != nil) &&
 			isRetryableUnifiedTunnelError(c.Request.Context(), transportErr)
 		release()
@@ -812,16 +869,30 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 		if !canRetry {
 			break
 		}
-		if strings.HasPrefix(failedProxy, "vpngate://") {
-			service.ReportVPNGateTunnelFailure(failedProxy, "relay transport failure")
-		} else {
-			service.ReportPsiphonTunnelFailure(info.ChannelId, failedProxy, "relay transport failure")
-			if failedProxy != "" {
-				excludedTunnels[failedProxy] = true
+		if unifiedTunnel {
+			if strings.HasPrefix(failedProxy, "vpngate://") {
+				service.ReportVPNGateTunnelFailure(failedProxy, "relay transport failure")
+				if failedProxy != "" {
+					excludedTunnels[failedProxy] = true
+				}
+			} else {
+				keep := false
+				warpURL, warpOK := service.GetWarpProxyURL(info.ChannelId)
+				if warpOK && warpURL == failedProxy {
+					if _, rotErr := service.RotateWarpForChannel(info.ChannelId); rotErr == nil {
+						keep = true
+					}
+				} else {
+					service.ReportPsiphonTunnelFailure(info.ChannelId, failedProxy, "relay transport failure")
+				}
+				if !keep && failedProxy != "" {
+					excludedTunnels[failedProxy] = true
+				}
 			}
-		}
-		if failedProxy != "" {
+			service.RecordProxyRotation(info.ChannelId, failedProxy, "rotate_failure", "Tunnel transport failure; rotating exit")
+		} else if failedProxy != "" {
 			excludedTunnels[failedProxy] = true
+			service.RecordProxyRotation(info.ChannelId, failedProxy, "rotate_failure", "Proxy transport failure; rotating proxy")
 		}
 	}
 
@@ -843,6 +914,7 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 	if resp.StatusCode == http.StatusTooManyRequests {
 		c.Set(ProviderRateLimited, true)
 		if isAnonChannel {
+			service.RecordProviderRateLimit(providerURL, resp.Header.Get("Retry-After"))
 			service.RecordAnonymousChannelRateLimit(c, info.ChannelId, cooldownProxyURL, resp)
 		} else {
 			service.RecordProxyResponseLimit(cooldownProxyURL, info.ChannelId, resp)

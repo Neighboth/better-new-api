@@ -10324,6 +10324,13 @@
     "Recipient": "Получатель",
     "Delivery status": "Статус доставки",
     "Error class": "Класс ошибки",
-    "No measured requests for this provider": "Нет измеренных запросов для этого провайдера"
+    "No measured requests for this provider": "Нет измеренных запросов для этого провайдера",
+    "WARP Tunnel (Userspace WireGuard)": "Туннель WARP (WireGuard в пользовательском пространстве)",
+    "WARP egress IP": "Исходящий IP WARP",
+    "Rotating...": "Смена маршрута...",
+    "Clear event log": "Очистить журнал событий",
+    "Clear all events": "Очистить все события",
+    "Event log cleared": "Журнал событий очищен",
+    "Event log could not be cleared": "Не удалось очистить журнал событий"
   }
 }

@@ -10324,6 +10324,13 @@
     "Recipient": "Alıcı",
     "Delivery status": "Teslim durumu",
     "Error class": "Hata sınıfı",
-    "No measured requests for this provider": "Bu sağlayıcı için ölçülmüş istek yok"
+    "No measured requests for this provider": "Bu sağlayıcı için ölçülmüş istek yok",
+    "WARP Tunnel (Userspace WireGuard)": "WARP Tüneli (Kullanıcı Alanı WireGuard)",
+    "WARP egress IP": "WARP çıkış IP adresi",
+    "Rotating...": "Döndürülüyor...",
+    "Clear event log": "Olay kaydını temizle",
+    "Clear all events": "Tüm olayları temizle",
+    "Event log cleared": "Olay kaydı temizlendi",
+    "Event log could not be cleared": "Olay kaydı temizlenemedi"
   }
 }

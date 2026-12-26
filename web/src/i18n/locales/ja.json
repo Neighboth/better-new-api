@@ -10324,6 +10324,13 @@
     "Recipient": "宛先",
     "Delivery status": "配信状態",
     "Error class": "エラークラス",
-    "No measured requests for this provider": "このプロバイダーには計測されたリクエストがありません"
+    "No measured requests for this provider": "このプロバイダーには計測されたリクエストがありません",
+    "WARP Tunnel (Userspace WireGuard)": "WARP トンネル（ユーザー空間 WireGuard）",
+    "WARP egress IP": "WARP 出口 IP",
+    "Rotating...": "ローテーション中...",
+    "Clear event log": "イベントログをクリア",
+    "Clear all events": "すべてのイベントをクリア",
+    "Event log cleared": "イベントログをクリアしました",
+    "Event log could not be cleared": "イベントログをクリアできませんでした"
   }
 }

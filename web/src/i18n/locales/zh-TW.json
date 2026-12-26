@@ -10324,6 +10324,13 @@
     "Recipient": "收件者",
     "Delivery status": "寄送狀態",
     "Error class": "錯誤類別",
-    "No measured requests for this provider": "此供應商尚無已測量的請求"
+    "No measured requests for this provider": "此供應商尚無已測量的請求",
+    "WARP Tunnel (Userspace WireGuard)": "WARP 通道（使用者空間 WireGuard）",
+    "WARP egress IP": "WARP 出口 IP",
+    "Rotating...": "正在輪換...",
+    "Clear event log": "清除事件記錄",
+    "Clear all events": "清除所有事件",
+    "Event log cleared": "事件記錄已清除",
+    "Event log could not be cleared": "無法清除事件記錄"
   }
 }

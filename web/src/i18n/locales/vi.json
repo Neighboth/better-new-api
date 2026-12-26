@@ -10324,6 +10324,13 @@
     "Recipient": "Người nhận",
     "Delivery status": "Trạng thái gửi",
     "Error class": "Nhóm lỗi",
-    "No measured requests for this provider": "Chưa có yêu cầu nào được đo cho nhà cung cấp này"
+    "No measured requests for this provider": "Chưa có yêu cầu nào được đo cho nhà cung cấp này",
+    "WARP Tunnel (Userspace WireGuard)": "Đường hầm WARP (WireGuard không gian người dùng)",
+    "WARP egress IP": "IP đầu ra WARP",
+    "Rotating...": "Đang xoay...",
+    "Clear event log": "Xóa nhật ký sự kiện",
+    "Clear all events": "Xóa tất cả sự kiện",
+    "Event log cleared": "Đã xóa nhật ký sự kiện",
+    "Event log could not be cleared": "Không thể xóa nhật ký sự kiện"
   }
 }

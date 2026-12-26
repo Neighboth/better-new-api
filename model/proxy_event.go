@@ -81,3 +81,20 @@ func ListProxyPoolEvents(channelID int, limit int) ([]ProxyPoolEvent, error) {
 	err := DB.Where("channel_id = ?", channelID).Order("id DESC").Limit(limit).Find(&events).Error
 	return events, err
 }
+
+// DeleteProxyPoolEvents removes the persistent event log of one channel, or
+// the whole proxy event table when channelID is zero. It returns the number of
+// removed rows.
+func DeleteProxyPoolEvents(channelID int) (int64, error) {
+	if DB == nil {
+		return 0, nil
+	}
+	query := DB.Model(&ProxyPoolEvent{})
+	if channelID > 0 {
+		query = query.Where("channel_id = ?", channelID)
+	} else {
+		query = query.Where("1 = 1")
+	}
+	result := query.Delete(&ProxyPoolEvent{})
+	return result.RowsAffected, result.Error
+}
