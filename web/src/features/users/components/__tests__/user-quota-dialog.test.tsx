@@ -50,6 +50,18 @@ it('adds token balance as a whole token count and sends the tokens balance type'
   expect(onSuccess).toHaveBeenCalled()
 })
 
+it('keeps a space on both sides of the sign in the add preview', async () => {
+  renderDialog()
+  const user = userEvent.setup()
+
+  await user.click(screen.getByRole('button', { name: 'Tokens' }))
+  await user.type(screen.getByPlaceholderText('Enter token count'), '300')
+
+  expect(
+    screen.getByText(/Current balance: 1[.,]200 \+ 300 = 1[.,]500/)
+  ).toBeVisible()
+})
+
 it('overrides request balance and sends the requests balance type', async () => {
   const { adjust } = renderDialog()
   const user = userEvent.setup()

@@ -84,7 +84,7 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
     }
     const next = mode === 'add' ? current + val : Math.max(0, current - val)
     const sign = mode === 'add' ? '+' : '-'
-    return `${t('Current balance')}: ${formatBalanceValue(current)} ${sign}${formatBalanceValue(val)} = ${formatBalanceValue(next)}`
+    return `${t('Current balance')}: ${formatBalanceValue(current)} ${sign} ${formatBalanceValue(val)} = ${formatBalanceValue(next)}`
   }
 
   const balanceLabel = (type: UserBalanceType) => {

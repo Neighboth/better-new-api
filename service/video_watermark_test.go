@@ -93,6 +93,45 @@ func TestCleanupUnusedVideoWatermarkAssetsRemovesReplacedAssets(t *testing.T) {
 	}
 }
 
+func TestWatermarkCleanupSweepsOrphanUploadsAndUnreferencedDrafts(t *testing.T) {
+	root := t.TempDir()
+	// The uploaded logo is only referenced by the browser until the design is
+	// saved, and the render endpoint writes a fresh stamp before the manifest
+	// commits. Both become orphans the committed config no longer mentions.
+	for _, name := range []string{
+		"logo_removed.png",
+		"logo_active.png",
+		"stamp_logo_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.png",
+		"stamp_text_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.png",
+		"stamp_logo_cccccccccccccccccccccccccccccccc.png",
+		"unrelated.txt",
+	} {
+		require.NoError(t, os.WriteFile(filepath.Join(root, name), []byte("asset"), 0o600))
+	}
+	previous := operation_setting.VideoWatermarkConfig{}
+	next := operation_setting.VideoWatermarkConfig{
+		LogoURL:  "/uploads/videos/watermark/logo_active.png",
+		LogoFile: "stamp_logo_cccccccccccccccccccccccccccccccc.png",
+	}
+	require.NoError(t, cleanupUnusedVideoWatermarkAssetsAt(root, previous, next))
+	for _, name := range []string{
+		"logo_removed.png",
+		"stamp_logo_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.png",
+		"stamp_text_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.png",
+	} {
+		_, err := os.Stat(filepath.Join(root, name))
+		assert.True(t, os.IsNotExist(err), "%s orphan should be removed", name)
+	}
+	for _, name := range []string{
+		"logo_active.png",
+		"stamp_logo_cccccccccccccccccccccccccccccccc.png",
+		"unrelated.txt",
+	} {
+		_, err := os.Stat(filepath.Join(root, name))
+		assert.NoError(t, err, "%s should be preserved", name)
+	}
+}
+
 func TestCleanupUnusedVideoWatermarkAssetsRejectsLogoPathTraversal(t *testing.T) {
 	root := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(root, "keep.png"), []byte("keep"), 0o600))

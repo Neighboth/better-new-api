@@ -55,6 +55,26 @@ test('a mobile select escapes a clipping card and restores focus after keyboard 
   expect(trigger).toHaveAttribute('aria-expanded', 'false')
 })
 
+test('a portaled option opens below the trigger instead of overlapping the selected item', async () => {
+  render(
+    <Select defaultValue='open'>
+      <SelectTrigger aria-label='Status'>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value='open'>Open</SelectItem>
+      </SelectContent>
+    </Select>
+  )
+
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('combobox', { name: 'Status' }))
+  await screen.findByRole('option', { name: 'Open' })
+  const content = document.querySelector('[data-slot="select-content"]')
+  expect(content).toHaveAttribute('data-align-trigger', 'false')
+  expect(content).toHaveAttribute('data-side', 'bottom')
+})
+
 test('a portaled option does not activate the surrounding card click handler', async () => {
   const onCardClick = vi.fn()
   const onTriggerClick = vi.fn()

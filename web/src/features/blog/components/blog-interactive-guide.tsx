@@ -19,12 +19,13 @@ const ONLINE_EXAMPLE = `<interactive-html url="https://docs.example.org">
 <iframe name="demo" title="Demo"></iframe>
 </interactive-html>`
 
-const TESTER_EXAMPLE = `<api-tester endpoint="https://api.example.org/v1/echo">
-{"message":"Hello"}
-</api-tester>`
+const SERVER_EXAMPLE = `<interactive-html url="https://api.example.org" mode="server">
+<button onclick="fetch('/v1/echo').then(r => r.text()).then(t => document.getElementById('out').textContent = t)">Send</button>
+<pre id="out"></pre>
+</interactive-html>`
 
-const CLIENT_TESTER_EXAMPLE = `<<<api-tester https://api.example.org/v1/echo client
-{"message":"Hello"}
+const SERVER_HEREDOC_EXAMPLE = `<<<interactive-html https://api.example.org server
+<button onclick="fetch('/v1/echo')">Send</button>
 EOF;`
 
 export function BlogInteractiveGuide() {
@@ -54,31 +55,35 @@ export function BlogInteractiveGuide() {
       <h5 className='font-semibold'>{t('Heredoc blocks')}</h5>
       <p>
         {t(
-          'Wrap a complete example in the PHP-style heredoc form (<<<EOF ... EOF;) when its content contains fences or tags that must stay literal. The same form also works directly as <<<interactive-html ... EOF; or <<<api-tester ... EOF;.'
+          'Wrap a complete example in the PHP-style heredoc form (<<<EOF ... EOF;) when its content contains fences or tags that must stay literal. The same form also works directly as <<<interactive-html ... EOF;.'
         )}
       </p>
       <HighlightedCode code={HEREDOC_EXAMPLE} language='xml' />
       <h5 className='font-semibold'>{t('Online examples')}</h5>
       <p>
         {t(
-          'Add one external HTTPS origin with the url attribute to allow fetch, forms and iframes. Inline scripts can read all input. Use the separate API tester for keys.'
+          'Add one external HTTPS origin with the url attribute to allow fetch, forms and iframes. Inline scripts can read all input. Never publish API keys or secrets in an example.'
         )}
       </p>
       <HighlightedCode code={ONLINE_EXAMPLE} language='xml' />
-      <h5 className='font-semibold'>{t('API tester')}</h5>
+      <h5 className='font-semibold'>{t('Client and server modes')}</h5>
       <p>
         {t(
-          'Use an external HTTPS URL without a query in the endpoint attribute. The tester accepts JSON, not author code. By default requests are sent by this site’s server, so target CORS does not block them and no site credentials or cookies are attached; public-URL SSRF checks, a 15-second limit and 256 KiB caps still apply.'
+          'Client mode loads the example and its requests straight from the reader’s browser, so the target must allow CORS and framing.'
         )}
       </p>
       <p>
         {t(
-          'Add the client option to a fence or tag (for example <api-tester endpoint="https://api.example.org/v1/echo" client>) to send that block’s requests from the reader’s browser instead. Client requests require the target to allow CORS for Origin: null and the requested headers.'
+          'Server mode sends requests for the block’s single HTTPS origin through this site’s server instead: fetch() calls and iframe sources are forwarded without cookies, with public-URL SSRF checks, a 15-second timeout and 256 KiB limits. Use it when the target blocks browser requests with CORS or frame rules.'
         )}
       </p>
-      <p>{t('Leave empty for GET or enter JSON for POST (256 KiB max).')}</p>
-      <HighlightedCode code={TESTER_EXAMPLE} language='xml' />
-      <HighlightedCode code={CLIENT_TESTER_EXAMPLE} language='markdown' />
+      <p>
+        {t(
+          'Add client or server to a fence, heredoc or tag (for example <interactive-html url="https://api.example.org" mode="server">) to choose the delivery mode for that block.'
+        )}
+      </p>
+      <HighlightedCode code={SERVER_EXAMPLE} language='xml' />
+      <HighlightedCode code={SERVER_HEREDOC_EXAMPLE} language='xml' />
     </section>
   )
 }

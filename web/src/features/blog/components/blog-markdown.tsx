@@ -176,8 +176,9 @@ function isRequestModeToken(token: string): boolean {
 }
 
 // parseInteractiveTokens reads whitespace-separated snippet options: an
-// optional target plus a per-block request origin (server is the API tester
-// default; pass client to send that block's requests from the browser).
+// optional target plus a per-block delivery origin. Client mode renders the
+// block straight from the reader's browser; server mode fetches the target
+// page through this site's server.
 function parseInteractiveTokens(
   kind: string,
   raw?: string
@@ -228,7 +229,7 @@ function matchInteractiveFence(
   line: string
 ): (InteractiveSnippet & { marker: string }) | null {
   const opening = line.match(
-    /^ {0,3}(`{3,}|~{3,})(interactive-html|api-tester)(?:[ \t]+(.*?))?\s*$/i
+    /^ {0,3}(`{3,}|~{3,})(interactive-html)(?:[ \t]+(.*?))?\s*$/i
   )
   if (!opening) return null
   return {
@@ -239,7 +240,7 @@ function matchInteractiveFence(
 
 function matchInteractiveTag(line: string): InteractiveSnippet | null {
   const opening = line.match(
-    /^ {0,3}<(interactive-html|api-tester)((?:\s+[^>]*)?)\s*>\s*$/i
+    /^ {0,3}<(interactive-html)((?:\s+[^>]*)?)\s*>\s*$/i
   )
   if (!opening) return null
   return parseInteractiveTagAttributes(opening[1], opening[2] ?? '')
@@ -248,9 +249,7 @@ function matchInteractiveTag(line: string): InteractiveSnippet | null {
 function matchInteractiveHeredoc(
   line: string
 ): (InteractiveSnippet & { rawWrapper: boolean }) | null {
-  const direct = line.match(
-    /^ {0,3}<<<(interactive-html|api-tester)(?:[ \t]+(.*?))?\s*$/i
-  )
+  const direct = line.match(/^ {0,3}<<<(interactive-html)(?:[ \t]+(.*?))?\s*$/i)
   if (direct) {
     return {
       ...parseInteractiveTokens(direct[1], direct[2]),
@@ -263,7 +262,7 @@ function matchInteractiveHeredoc(
   if (!rest) return { kind: '', rawWrapper: true }
   const tokens = rest.split(/\s+/).filter(Boolean)
   const kind = tokens[0]?.toLowerCase()
-  if (kind === 'interactive-html' || kind === 'api-tester') {
+  if (kind === 'interactive-html') {
     return {
       ...parseInteractiveTokens(kind, tokens.slice(1).join(' ')),
       rawWrapper: true,
@@ -277,7 +276,7 @@ function isHeredocClosing(line: string): boolean {
 }
 
 function isInteractiveClosingTag(line: string, kind: string): boolean {
-  const closing = line.match(/^ {0,3}<\/(interactive-html|api-tester)>\s*$/i)
+  const closing = line.match(/^ {0,3}<\/(interactive-html)>\s*$/i)
   return Boolean(closing && closing[1].toLowerCase() === kind)
 }
 

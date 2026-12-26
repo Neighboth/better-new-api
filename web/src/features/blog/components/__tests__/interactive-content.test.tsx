@@ -115,6 +115,7 @@ it('keeps the opaque frame sandbox for online tags with forms and frames', () =>
     expect(doc).toContain(`${directive} https://docs.example.org;`)
   }
   expect(doc).toContain(html)
+  expect(doc).not.toContain('/api/blog/proxy')
   expect(view.container.querySelector('form, script')).toBeNull()
   view.rerender(<BlogMarkdown content={content('https://other.example.org')} />)
   expect(
@@ -122,74 +123,65 @@ it('keeps the opaque frame sandbox for online tags with forms and frames', () =>
   ).toContain('connect-src https://other.example.org;')
 })
 
-it('offers a direct API tester with the endpoint visible and treats the post body as data', () => {
-  const endpoint = 'https://api.example.org/v1/echo'
-  const content = `\`\`\`api-tester ${endpoint}\n{"label":"</textarea><b>not markup</b>"}\n\`\`\``
-  const view = render(<BlogMarkdown content={content} />)
-  const frame = screen.getByTitle('API tester')
-  expect(frame).toHaveAttribute('credentialless')
-  expect(frame).toHaveAttribute('sandbox', 'allow-scripts')
-  const doc = new DOMParser().parseFromString(
-    frame.getAttribute('srcdoc') ?? '',
-    'text/html'
-  )
-  expect(doc.querySelector('p code')?.textContent).toBe(endpoint)
-  expect(
-    doc.querySelector<HTMLInputElement>('input[type=password]')?.value
-  ).toBe('')
-  expect(doc.querySelector('textarea')?.value).toBe(
-    '{"label":"</textarea><b>not markup</b>"}'
-  )
-  expect(doc.querySelector('b')).toBeNull()
-  expect(view.container.querySelector('input')).toBeNull()
-})
-
-it('sends API tester requests through the site server by default without forcing a background', () => {
-  const endpoint = 'https://api.example.org/v1/echo'
-  render(<BlogMarkdown content={`\`\`\`api-tester ${endpoint}\n\`\`\``} />)
-  const frame = screen.getByTitle('API tester')
-  expect(frame).toHaveClass('bg-transparent')
-  expect(frame).not.toHaveClass('bg-white')
+it('routes fetch and iframe requests through the site server in server mode', () => {
+  const content =
+    '<interactive-html url="https://api.example.org" mode="server">\n<button onclick="fetch(\'/v1/echo\')">Send</button>\n</interactive-html>'
+  render(<BlogMarkdown content={content} />)
+  const frame = screen.getByTitle('Interactive example')
+  expect(frame).toHaveAttribute('sandbox', 'allow-scripts allow-forms')
   const source = frame.getAttribute('srcdoc') ?? ''
   expect(source).toContain(`connect-src ${window.location.origin};`)
-  expect(source).toContain('/api/blog/api-tester')
-  expect(source).not.toMatch(/background\s*:\s*(?:#fff|#ffffff|white)/i)
-  const doc = new DOMParser().parseFromString(source, 'text/html')
-  expect(doc.getElementById('transport')?.textContent).toBe('server')
-  expect(doc.querySelector('.transport')?.textContent).toBe(
-    'Requests are sent by the server (no CORS requirement).'
-  )
+  expect(source).toContain(`frame-src ${window.location.origin};`)
+  expect(source).toContain('/api/blog/proxy?url=')
+  expect(source).toContain('&render=1')
+  expect(source).toContain("fetch('/v1/echo')")
+  expect(source).not.toContain('connect-src https://api.example.org')
 })
 
-it('lets a single API tester block opt into browser requests with the client parameter', () => {
-  const endpoint = 'https://api.example.org/v1/echo'
+it('accepts the server token on an interactive-html fence', () => {
+  render(
+    <BlogMarkdown
+      content={
+        '```interactive-html https://api.example.org server\n<button>Send</button>\n```'
+      }
+    />
+  )
+  const source =
+    screen.getByTitle('Interactive example').getAttribute('srcdoc') ?? ''
+  expect(source).toContain(`connect-src ${window.location.origin};`)
+  expect(source).toContain('/api/blog/proxy?url=')
+  expect(source).toContain('<button>Send</button>')
+})
+
+it('accepts the server token on a direct interactive-html heredoc', () => {
+  render(
+    <BlogMarkdown
+      content={`<<<interactive-html https://api.example.org server
+<button>Send</button>
+EOF;`}
+    />
+  )
+  const source =
+    screen.getByTitle('Interactive example').getAttribute('srcdoc') ?? ''
+  expect(source).toContain('/api/blog/proxy?url=')
+  expect(source).toContain('<button>Send</button>')
+})
+
+it('removed the api-tester blocks and tags instead of rendering them as frames', () => {
   const view = render(
     <BlogMarkdown
-      content={`\`\`\`api-tester ${endpoint} client\n{"ok":true}\n\`\`\``}
-    />
-  )
-  const doc = new DOMParser().parseFromString(
-    screen.getByTitle('API tester').getAttribute('srcdoc') ?? '',
-    'text/html'
-  )
-  expect(doc.getElementById('transport')?.textContent).toBe('client')
-  expect(doc.querySelector('.transport')?.textContent).toBe(
-    'Requests are sent from the browser (the endpoint must allow CORS).'
-  )
-  expect(screen.getByTitle('API tester').getAttribute('srcdoc')).toContain(
-    'connect-src https://api.example.org;'
-  )
+      content={`\`\`\`api-tester https://api.example.org/v1/echo
+{"ok":true}
+\`\`\`
 
-  view.rerender(
-    <BlogMarkdown
-      content={`<api-tester endpoint="${endpoint}" client>\n{"ok":true}\n</api-tester>`}
+<api-tester endpoint="https://api.example.org/v1/echo">
+{"ok":true}
+</api-tester>`}
     />
   )
-  const tagDoc = new DOMParser().parseFromString(
-    screen.getByTitle('API tester').getAttribute('srcdoc') ?? '',
-    'text/html'
-  )
-  expect(tagDoc.getElementById('transport')?.textContent).toBe('client')
+  expect(screen.queryByTitle('API tester')).toBeNull()
+  expect(document.querySelector('iframe')).toBeNull()
+  expect(view.container.querySelector('input, textarea')).toBeNull()
 })
 
 it('renders heredoc blocks with PHP-style markers and hides the markers', () => {
@@ -213,40 +205,6 @@ Outro`
   expect(screen.getByText('Outro')).toBeInTheDocument()
 })
 
-it('renders a direct heredoc API tester block with request origin options', () => {
-  const view = render(
-    <BlogMarkdown
-      content={`<<<api-tester https://api.example.org/v1/echo client
-{"ok":true}
-EOF;`}
-    />
-  )
-  const frame = screen.getByTitle('API tester')
-  const doc = new DOMParser().parseFromString(
-    frame.getAttribute('srcdoc') ?? '',
-    'text/html'
-  )
-  expect(doc.querySelector('textarea')?.value).toBe('{"ok":true}')
-  expect(doc.getElementById('transport')?.textContent).toBe('client')
-  expect(view.container.textContent).not.toContain('EOF;')
-})
-
-it('supports an api-tester tag with an endpoint attribute', () => {
-  render(
-    <BlogMarkdown
-      content={
-        '<api-tester endpoint="https://api.example.org/v1/echo">\n{"ok":true}\n</api-tester>'
-      }
-    />
-  )
-  const frame = screen.getByTitle('API tester')
-  const doc = new DOMParser().parseFromString(
-    frame.getAttribute('srcdoc') ?? '',
-    'text/html'
-  )
-  expect(doc.querySelector('textarea')?.value).toBe('{"ok":true}')
-})
-
 it.each([
   `https://${window.location.hostname}`,
   'http://example.org',
@@ -259,7 +217,7 @@ it.each([
 ])('keeps invalid online targets inert: %s', (url) => {
   render(
     <BlogMarkdown
-      content={`~~~api-tester ${url}\n~~~\n~~~interactive-html ${url}\n<button>Example</button>\n~~~`}
+      content={`~~~interactive-html ${url}\n<button>Example</button>\n~~~`}
     />
   )
   expect(document.querySelector('iframe')).toBeNull()
@@ -270,7 +228,7 @@ it('fails closed for online modes without credentialless support', () => {
   render(
     <BlogMarkdown
       content={
-        '```api-tester https://api.example.org/models\n```\n```interactive-html https://docs.example.org\n<p>Example</p>\n```'
+        '```interactive-html https://api.example.org server\n<button>Server</button>\n```\n```interactive-html https://docs.example.org\n<p>Example</p>\n```'
       }
     />
   )
@@ -282,17 +240,19 @@ it('fails closed for online modes without credentialless support', () => {
   ).toHaveLength(2)
 })
 
-it('gives copyable tag examples in the Blog API guide', () => {
+it('gives copyable client and server examples in the Blog API guide', () => {
   const view = render(<BlogInteractiveGuide />)
   const text = view.container.textContent ?? ''
   expect(text).toContain('<interactive-html>')
   expect(text).toContain('<interactive-html url="https://docs.example.org">')
   expect(text).toContain(
-    '<api-tester endpoint="https://api.example.org/v1/echo">'
+    '<interactive-html url="https://api.example.org" mode="server">'
   )
   expect(text).toContain('<<<EOF')
   expect(text).toContain('EOF;')
   expect(text).toContain('client')
+  expect(text).toContain('server')
+  expect(text).not.toContain('api-tester')
   expect(text).not.toContain('```')
 })
 
@@ -300,7 +260,7 @@ it('does not activate a sample nested in a longer documentation fence', () => {
   render(
     <BlogMarkdown
       content={
-        '````markdown\n```html\n```\n```api-tester https://api.example.org/v1/echo\n```\n````'
+        '````markdown\n```html\n```\n```interactive-html\n<button>Nested</button>\n```\n````'
       }
     />
   )

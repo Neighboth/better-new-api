@@ -1,13 +1,19 @@
 export type InteractiveRequestMode = 'server' | 'client'
 
+// Interactive HTML blocks (iframe / raw HTML embeds in blog content) can be
+// delivered in two modes:
+// - client (default): the block is rendered directly on the reader's browser
+//   inside a credentialless sandboxed frame; requests and sub-frames come
+//   from the reader's IP.
+// - server: the block is rendered by the site server (proxied/proxied frame
+//   page) so the reader's browser never talks to the third party directly;
+//   useful when the embedded page blocks client-side frames or needs a stable
+//   origin.
 export type InteractiveMode =
   | { kind: 'offline' }
   | { kind: 'online'; url: URL; requestMode: InteractiveRequestMode }
-  | { kind: 'tester'; url: URL; requestMode: InteractiveRequestMode }
 
-// parseInteractiveRequestMode reads a per-block request origin option. API
-// tester blocks default to server-side requests so CORS on the target does not
-// block readers; passing client switches that block back to browser requests.
+// parseInteractiveRequestMode reads a per-block request origin option.
 export function parseInteractiveRequestMode(
   tokens: string[]
 ): InteractiveRequestMode | undefined {
@@ -37,14 +43,13 @@ export function parseInteractiveRequestMode(
 }
 
 // Only a canonical DNS origin may be interpolated into the frame policy.
-// The browser, not a server-side proxy, makes external requests.
 export function parseInteractiveMode(
   language: string,
   target?: string,
   requestMode?: InteractiveRequestMode
 ): InteractiveMode | null {
-  const tester = language.toLowerCase() === 'api-tester'
-  if (!target) return tester ? null : { kind: 'offline' }
+  if (language.toLowerCase() !== 'interactive-html') return null
+  if (!target) return { kind: 'offline' }
   if (
     typeof window === 'undefined' ||
     target.length > 2048 ||
@@ -64,15 +69,15 @@ export function parseInteractiveMode(
       hostname === site ||
       hostname.endsWith('.localhost') ||
       hostname.endsWith('.local') ||
-      (!tester && url.pathname !== '/')
+      url.pathname !== '/'
     ) {
       return null
     }
-    const resolvedMode: InteractiveRequestMode =
-      requestMode ?? (tester ? 'server' : 'client')
-    return tester
-      ? { kind: 'tester', url, requestMode: resolvedMode }
-      : { kind: 'online', url, requestMode: resolvedMode }
+    return {
+      kind: 'online',
+      url,
+      requestMode: requestMode ?? 'client',
+    }
   } catch {
     return null
   }

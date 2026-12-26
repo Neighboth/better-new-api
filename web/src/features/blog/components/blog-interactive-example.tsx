@@ -1,26 +1,49 @@
 import { useTranslation } from 'react-i18next'
 
-import { apiTesterBody } from './api-tester-document'
 import type { InteractiveMode } from './interactive-fence'
 
-function siteConnectSource(): string {
+function siteOrigin(): string {
   const origin = typeof window !== 'undefined' ? window.location.origin : ''
-  return /^https?:\/\/[a-z0-9.:-]+$/i.test(origin) ? origin : "'self'"
+  return /^https?:\/\/[a-z0-9.:-]+$/i.test(origin) ? origin : ''
 }
 
-function connectSource(mode: InteractiveMode): string {
-  if (mode.kind === 'offline') return "'none'"
-  if (mode.kind === 'tester' && mode.requestMode === 'server') {
-    return siteConnectSource()
+// framePolicy builds the Content-Security-Policy embedded at the top of the
+// example document. Offline blocks can only run their own inline code.
+// Online client blocks may talk directly to their single HTTPS origin, so
+// third-party CORS and framing rules apply. Online server blocks route every
+// request to that origin through this site's /api/blog/proxy endpoint, which
+// removes target CORS and frame restrictions and keeps the reader's browser
+// on this origin.
+function framePolicy(mode: InteractiveMode, site: string): string {
+  const base = "script-src 'unsafe-inline'; style-src 'unsafe-inline'"
+  if (mode.kind === 'offline') {
+    return `default-src 'none'; ${base}; img-src data: blob:; media-src data: blob:; connect-src 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none';`
   }
-  return mode.url.origin
+  if (mode.requestMode === 'server') {
+    return `default-src 'none'; ${base}; img-src data: blob: https:; media-src data: blob: https:; connect-src ${site}; frame-src ${site}; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action ${site} ${mode.url.origin};`
+  }
+  return `default-src 'none'; ${base}; img-src data: blob:; media-src data: blob:; connect-src ${mode.url.origin}; frame-src ${mode.url.origin}; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action ${mode.url.origin};`
 }
 
-function exampleDocument(mode: InteractiveMode, body: string) {
-  const connect = connectSource(mode)
-  const embed = mode.kind === 'online' ? mode.url.origin : "'none'"
-  const policy = `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; connect-src ${connect}; frame-src ${embed}; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action ${embed};`
-  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy}"><meta name="referrer" content="no-referrer"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body>${body}</body></html>`
+// serverBootstrapScript runs before the author's inline scripts. It rewrites
+// fetch() calls and <iframe src> targeting the declared HTTPS origin to the
+// site's server proxy so those requests do not depend on the target's CORS or
+// frame policy. Requests to any other origin stay untouched and are blocked
+// by the frame policy.
+function serverBootstrapScript(site: string, origin: string): string {
+  const proxy = JSON.stringify(`${site}/api/blog/proxy?url=`)
+  const allowed = JSON.stringify(origin)
+  return `(function(){var ALLOWED=${allowed};var PROXY=${proxy};var nativeFetch=window.fetch?window.fetch.bind(window):null;if(nativeFetch){window.fetch=function(input,init){var href='';if(typeof input==='string'){href=input;}else if(input&&typeof input.url==='string'){href=input.url;}else if(input&&typeof input.href==='string'){href=input.href;}if(!href){return nativeFetch(input,init);}var resolved;try{resolved=new URL(href,ALLOWED+'/');}catch(e){return nativeFetch(input,init);}if(resolved.origin!==ALLOWED){return nativeFetch(input,init);}return nativeFetch(PROXY+encodeURIComponent(resolved.href),init);};}function rewrite(){var frames=document.querySelectorAll('iframe[src]');for(var i=0;i<frames.length;i++){var frame=frames[i];if(frame.getAttribute('data-proxied'))continue;var src=frame.getAttribute('src');if(!src)continue;var resolved;try{resolved=new URL(src,ALLOWED+'/');}catch(e){continue;}if(resolved.origin!==ALLOWED)continue;frame.setAttribute('data-proxied','1');frame.src=PROXY+encodeURIComponent(resolved.href)+'&render=1';}}if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',rewrite);}else{rewrite();}if(window.MutationObserver){new MutationObserver(rewrite).observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['src']});}})();`
+}
+
+function exampleDocument(mode: InteractiveMode, body: string): string {
+  const site = siteOrigin()
+  const policy = framePolicy(mode, site)
+  const bootstrap =
+    mode.kind === 'online' && mode.requestMode === 'server'
+      ? `<script>${serverBootstrapScript(site, mode.url.origin)}</script>`
+      : ''
+  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy}"><meta name="referrer" content="no-referrer"><meta name="viewport" content="width=device-width,initial-scale=1">${bootstrap}</head><body>${body}</body></html>`
 }
 
 export function BlogInteractiveExample(props: {
@@ -31,15 +54,12 @@ export function BlogInteractiveExample(props: {
   const supported =
     typeof HTMLIFrameElement !== 'undefined' &&
     'credentialless' in HTMLIFrameElement.prototype
-  const mode = props.mode
-  const title =
-    mode.kind === 'tester' ? t('API tester') : t('Interactive example')
 
   if (!supported) {
     return (
       <section
         className='text-muted-foreground my-4 rounded-lg border p-3 text-xs'
-        aria-label={title}
+        aria-label={t('Interactive example')}
       >
         {t(
           'Interactive examples require a browser with credentialless frame support.'
@@ -49,21 +69,18 @@ export function BlogInteractiveExample(props: {
   }
 
   return (
-    <section className='my-4' aria-label={title}>
+    <section className='my-4' aria-label={t('Interactive example')}>
       <iframe
-        title={title}
+        title={t('Interactive example')}
         sandbox={
-          mode.kind === 'online' ? 'allow-scripts allow-forms' : 'allow-scripts'
+          props.mode.kind === 'online'
+            ? 'allow-scripts allow-forms'
+            : 'allow-scripts'
         }
         referrerPolicy='no-referrer'
         {...{ credentialless: '' }}
         allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'; payment 'none'; usb 'none'; fullscreen 'none'"
-        srcDoc={exampleDocument(
-          mode,
-          mode.kind === 'tester'
-            ? apiTesterBody(mode.url.href, props.html, t, mode.requestMode)
-            : props.html
-        )}
+        srcDoc={exampleDocument(props.mode, props.html)}
         className='h-96 w-full rounded-md border bg-transparent'
       />
     </section>

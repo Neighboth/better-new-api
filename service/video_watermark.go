@@ -304,6 +304,34 @@ func cleanupUnusedVideoWatermarkAssetsAt(root string, previous, next operation_s
 			cleanupErrors = append(cleanupErrors, fmt.Errorf("remove watermark asset %q: %w", path, err))
 		}
 	}
+	if nextLogo != "" {
+		used[nextLogo] = true
+	}
+	// Uploads and renders are written to disk as soon as the admin picks a
+	// logo or saves a draft, before the manifest is committed. Anything left
+	// in the directory that the committed config no longer references is an
+	// orphan (removed logo, replaced draft render) and must not linger.
+	entries, err := os.ReadDir(root)
+	if err != nil && !os.IsNotExist(err) {
+		cleanupErrors = append(cleanupErrors, fmt.Errorf("read watermark directory: %w", err))
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		isLogoUpload := strings.HasPrefix(name, "logo_") && videoWatermarkLogoAssetPath(root, "/uploads/videos/watermark/"+name) != ""
+		if !isLogoUpload && !operation_setting.IsVideoWatermarkRenderFile(name) {
+			continue
+		}
+		path := filepath.Join(root, name)
+		if used[path] {
+			continue
+		}
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			cleanupErrors = append(cleanupErrors, fmt.Errorf("remove watermark asset %q: %w", path, err))
+		}
+	}
 	return errors.Join(cleanupErrors...)
 }
 

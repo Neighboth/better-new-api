@@ -206,7 +206,11 @@ export function OnlineSearchSettingsSection({
                           </SelectValue>
                         </SelectTrigger>
                       </FormControl>
-                      <SelectContent>
+                      <SelectContent
+                        side='bottom'
+                        align='start'
+                        alignItemWithTrigger={false}
+                      >
                         <SelectItem value='disabled'>
                           {t(searchEngineLabels.disabled)}
                         </SelectItem>
@@ -244,10 +248,13 @@ export function OnlineSearchSettingsSection({
                       {!searchTestError && searchTestResult && (
                         <>
                           <p>
-                            {t('Received {{count}} results in {{latency}} ms.', {
-                              count: searchTestResult.count,
-                              latency: searchTestResult.latency_ms,
-                            })}
+                            {t(
+                              'Received {{count}} results in {{latency}} ms.',
+                              {
+                                count: searchTestResult.count,
+                                latency: searchTestResult.latency_ms,
+                              }
+                            )}
                           </p>
                           {searchTestResult.results.map((result) => (
                             <a
