@@ -87,6 +87,26 @@ describe('ePay payment processing', () => {
     expect(mocks.toastError).not.toHaveBeenCalled()
   })
 
+  test('localizes a top-up quota limit rejection from its error code', async () => {
+    mocks.requestPayment.mockResolvedValue({
+      success: false,
+      message: 'error',
+      data: 'top-up quota limit exceeded',
+      code: 'TOPUP_QUOTA_LIMIT_EXCEEDED',
+    })
+
+    const { result } = renderHook(() => usePayment())
+    let ok = true
+    await act(async () => {
+      ok = await result.current.processPayment(10, 'alipay')
+    })
+
+    expect(ok).toBe(false)
+    expect(mocks.toastError).toHaveBeenCalledWith(
+      'Top-up failed because your wallet balance has reached the maximum allowed limit. Contact the administrator.'
+    )
+  })
+
   test('shows the backend error detail instead of the generic error marker', async () => {
     mocks.requestPayment.mockResolvedValue({
       message: 'error',

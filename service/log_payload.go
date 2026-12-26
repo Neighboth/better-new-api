@@ -101,6 +101,11 @@ func (w *LogPayloadResponseWriter) CapturedBytes() []byte {
 
 var base64DataURLRe = regexp.MustCompile(`data:[a-zA-Z0-9.+/-]+;base64,[A-Za-z0-9+/=]{120,}`)
 
+// RedactedFallbackMarker replaces the gateway's private fallback prompt layer
+// in captured payloads. It is language-neutral; the console replaces it with
+// a translated label for the reader's language when the payload is displayed.
+const RedactedFallbackMarker = "[hidden]"
+
 func sanitizePayloadText(s string) string {
 	// Only the gateway's marked fallback layer is private. Keep the client's
 	// own system instructions and the other layers visible. Also fail closed
@@ -111,9 +116,9 @@ func sanitizePayloadText(s string) string {
 		start += len(startMarker)
 		end := strings.Index(s[start:], endMarker)
 		if end < 0 {
-			s = s[:start] + "\n[GİZLENDİ]"
+			s = s[:start] + "\n" + RedactedFallbackMarker
 		} else {
-			s = s[:start] + "\n[GİZLENDİ]" + s[start+end:]
+			s = s[:start] + "\n" + RedactedFallbackMarker + s[start+end:]
 		}
 	}
 	if !strings.Contains(s, ";base64,") {

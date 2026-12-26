@@ -101,7 +101,7 @@ func RefundHeldTaskWalletOnce(userID int, taskID int64, holdID string) (int, err
 				}
 			}
 		}
-		if int64(user.Quota)+int64(walletPart) > int64(common.MaxQuota) || int64(user.UsedQuota)-int64(walletPart) < int64(common.MinQuota) {
+		if int64(user.Quota)+int64(walletPart) > int64(common.MaxWalletQuota) || int64(user.UsedQuota)-int64(walletPart) < int64(common.MinQuota) {
 			return errors.New("task refund exceeds wallet accounting range")
 		}
 		var token Token

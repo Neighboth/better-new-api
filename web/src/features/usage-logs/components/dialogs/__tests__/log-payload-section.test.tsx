@@ -89,6 +89,36 @@ describe('LogPayloadSection response presentation', () => {
     ).not.toBeNull()
   })
 
+  test('replaces the hidden fallback marker with the reader language label', async () => {
+    vi.mocked(api.get).mockResolvedValue({
+      data: {
+        success: true,
+        data: {
+          available: true,
+          status_code: 200,
+          system_prompt:
+            '--- CLIENT ---\nkeep\n--- FALLBACK PROMPT ---\n[hidden]',
+          messages: [
+            {
+              role: 'user',
+              content: 'Older capture [GİZLENDİ] marker stays readable',
+            },
+          ],
+          response: 'Answer',
+        },
+      },
+    })
+
+    renderPayload()
+
+    expect(await screen.findByText('System Prompt')).toBeVisible()
+    expect(screen.getAllByText(/\[Redacted\]/).length).toBeGreaterThan(0)
+    expect(
+      screen.getByText('Older capture [Redacted] marker stays readable')
+    ).toBeVisible()
+    expect(document.body.textContent ?? '').not.toContain('GİZLENDİ')
+  })
+
   test('treats a stored error envelope without a status code as an error response', async () => {
     vi.mocked(api.get).mockResolvedValue({
       data: {

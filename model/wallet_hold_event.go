@@ -22,7 +22,7 @@ type WalletHoldEvent struct {
 }
 
 func ApplyWalletHoldDelta(userID int, holdID, eventKey string, delta int) error {
-	if userID <= 0 || holdID == "" || len(eventKey) == 0 || len(eventKey) > 64 || int64(delta) > int64(common.MaxQuota) || int64(delta) < -int64(common.MaxQuota) {
+	if userID <= 0 || holdID == "" || len(eventKey) == 0 || len(eventKey) > 64 || int64(delta) > int64(common.MaxWalletQuota) || int64(delta) < -int64(common.MaxWalletQuota) {
 		return gorm.ErrInvalidData
 	}
 	err := DB.Transaction(func(tx *gorm.DB) error {
@@ -49,7 +49,7 @@ func ApplyWalletHoldDelta(userID int, holdID, eventKey string, delta int) error 
 			return errors.New("wallet hold is not open")
 		}
 		balance := int64(user.Quota) + int64(delta)
-		if balance < int64(common.MinQuota) || balance > int64(common.MaxQuota) {
+		if balance < int64(common.MinQuota) || balance > int64(common.MaxWalletQuota) {
 			return errors.New("wallet event exceeds supported balance range")
 		}
 		event := WalletHoldEvent{HoldID: holdID, EventKey: eventKey, UserID: userID, Delta: delta, CreatedAt: time.Now().Unix()}
@@ -81,7 +81,7 @@ func ApplyWalletHoldDelta(userID int, holdID, eventKey string, delta int) error 
 // ReserveWalletHoldQuota combines the SQL balance check, debit and event in one
 // transaction. Retrying the same successful reservation does not debit twice.
 func ReserveWalletHoldQuota(userID int, holdID, eventKey string, amount int) (bool, error) {
-	if userID <= 0 || holdID == "" || len(eventKey) == 0 || len(eventKey) > 64 || amount <= 0 || amount > common.MaxQuota {
+	if userID <= 0 || holdID == "" || len(eventKey) == 0 || len(eventKey) > 64 || amount <= 0 || amount > common.MaxWalletQuota {
 		return false, gorm.ErrInvalidData
 	}
 	reserved := false

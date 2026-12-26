@@ -10296,6 +10296,12 @@
     "Server mode sends requests for the block’s single HTTPS origin through this site’s server instead: fetch() calls and iframe sources are forwarded without cookies, with public-URL SSRF checks, a 15-second timeout and 256 KiB limits. Use it when the target blocks browser requests with CORS or frame rules.": "サーバーモードでは、ブロックの単一の HTTPS オリジンへのリクエストをこのサイトのサーバー経由で送信します。fetch() 呼び出しと iframe のソースは Cookie なしで転送され、公開 URL の SSRF チェック、15 秒のタイムアウト、256 KiB の上限が適用されます。対象が CORS やフレームポリシーでブラウザのリクエストをブロックする場合に使用してください。",
     "Add client or server to a fence, heredoc or tag (for example <interactive-html url=\"https://api.example.org\" mode=\"server\">) to choose the delivery mode for that block.": "フェンス、heredoc、またはタグに client または server を追加すると（例：<interactive-html url=\"https://api.example.org\" mode=\"server\">）、そのブロックの配信モードを選択できます。",
     "Wrap a complete example in the PHP-style heredoc form (<<<EOF ... EOF;) when its content contains fences or tags that must stay literal. The same form also works directly as <<<interactive-html ... EOF;.": "内容にリテラルのまま保つ必要があるフェンスやタグが含まれる場合は、完全な例を PHP 風の heredoc 形式（<<<EOF ... EOF;）で囲みます。同じ形式は <<<interactive-html ... EOF; としても直接利用できます。",
-    "Add one external HTTPS origin with the url attribute to allow fetch, forms and iframes. Inline scripts can read all input. Never publish API keys or secrets in an example.": "url 属性で外部 HTTPS オリジンを 1 つ追加すると、fetch、フォーム、iframe が許可されます。インラインスクリプトはすべての入力を読み取れます。例には API キーやシークレットを決して公開しないでください。"
+    "Add one external HTTPS origin with the url attribute to allow fetch, forms and iframes. Inline scripts can read all input. Never publish API keys or secrets in an example.": "url 属性で外部 HTTPS オリジンを 1 つ追加すると、fetch、フォーム、iframe が許可されます。インラインスクリプトはすべての入力を読み取れます。例には API キーやシークレットを決して公開しないでください。",
+    "Top-up failed because your wallet balance has reached the maximum allowed limit. Contact the administrator.": "ウォレット残高が上限に達したため、チャージに失敗しました。管理者にお問い合わせください。",
+    "The maximum single top-up amount is {{max}}.": "1 回の最大チャージ額は {{max}} です。",
+    "Redemption failed, please try again later": "引き換えに失敗しました。後でもう一度お試しください",
+    "This redemption code has an invalid amount": "この引き換えコードの金額は無効です",
+    "Your balance cannot accept this redemption code. Contact the administrator.": "残高がこの引き換えコードを受け付けられません。管理者にお問い合わせください。",
+    "Redacted": "非表示"
   }
 }

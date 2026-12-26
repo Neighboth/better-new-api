@@ -16,8 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { ExternalLink } from 'lucide-react'
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -33,11 +33,16 @@ import {
 import { useStatus } from '@/hooks/use-status'
 import { useSystemConfig } from '@/hooks/use-system-config'
 import { getSelf } from '@/lib/api'
-import { getBillingPoolInfo, getUserBalancePackages, type UserBalancePackage } from './api'
 
+import {
+  getBillingPoolInfo,
+  getUserBalancePackages,
+  type UserBalancePackage,
+} from './api'
 import { AffiliateRewardsCard } from './components/affiliate-rewards-card'
-import { BillingHistoryDialog } from './components/dialogs/billing-history-dialog'
+import { WalletBreakdownCard } from './components/balance-breakdown-card'
 import { BillingPriorityCard } from './components/billing-priority-card'
+import { BillingHistoryDialog } from './components/dialogs/billing-history-dialog'
 import { CreemConfirmDialog } from './components/dialogs/creem-confirm-dialog'
 import { CryptoPaymentDialog } from './components/dialogs/crypto-payment-dialog'
 import { PaymentConfirmDialog } from './components/dialogs/payment-confirm-dialog'
@@ -45,7 +50,6 @@ import { TransferDialog } from './components/dialogs/transfer-dialog'
 import { RechargeFormCard } from './components/recharge-form-card'
 import { SubscriptionPlansCard } from './components/subscription-plans-card'
 import { WalletStatsCard } from './components/wallet-stats-card'
-import { WalletBreakdownCard } from './components/balance-breakdown-card'
 import { DEFAULT_DISCOUNT_RATE, PAYMENT_TYPES } from './constants'
 import {
   useTopupInfo,
@@ -111,7 +115,9 @@ export function Wallet(props: WalletProps) {
     subscription: true,
     wallet: true,
   })
-  const [balancePackages, setBalancePackages] = useState<UserBalancePackage[]>([])
+  const [balancePackages, setBalancePackages] = useState<UserBalancePackage[]>(
+    []
+  )
 
   const { status } = useStatus()
   const { currency } = useSystemConfig()
@@ -236,11 +242,13 @@ export function Wallet(props: WalletProps) {
         ? topupInfo?.direct_link_url
         : directProvider?.url
       const title = isDirectLinkPrimary
-        ? (topupInfo?.direct_link_title || method.name || t('Direct Link Payment'))
-        : (method.name || directProvider?.id || t('Direct Link Payment'))
+        ? topupInfo?.direct_link_title ||
+          method.name ||
+          t('Direct Link Payment')
+        : method.name || directProvider?.id || t('Direct Link Payment')
       const description = isDirectLinkPrimary
-        ? (topupInfo?.direct_link_description || method.description || '')
-        : (directProvider?.description || method.description || '')
+        ? topupInfo?.direct_link_description || method.description || ''
+        : directProvider?.description || method.description || ''
 
       if (!targetUrl) {
         toast.error(t('Direct Link URL is not configured yet.'))
@@ -271,8 +279,14 @@ export function Wallet(props: WalletProps) {
         return
       }
 
-      // Calculate payment amount and show confirmation dialog
-      await calculatePaymentAmount(topupAmount, method.type)
+      // Calculate payment amount and show confirmation dialog only when a
+      // positive payment amount was returned.
+      const calculatedAmount = await calculatePaymentAmount(
+        topupAmount,
+        method.type,
+        { notify: true }
+      )
+      if (calculatedAmount <= 0) return
       setConfirmDialogOpen(true)
     } finally {
       setPaymentLoading(null)
@@ -353,7 +367,12 @@ export function Wallet(props: WalletProps) {
     setPaymentLoading(loadingKey)
 
     try {
-      await calculatePaymentAmount(topupAmount, PAYMENT_TYPES.WAFFO)
+      const calculatedAmount = await calculatePaymentAmount(
+        topupAmount,
+        PAYMENT_TYPES.WAFFO,
+        { notify: true }
+      )
+      if (calculatedAmount <= 0) return
       setConfirmDialogOpen(true)
     } finally {
       setPaymentLoading(null)
@@ -388,7 +407,8 @@ export function Wallet(props: WalletProps) {
             {/* Redemption-restricted balances are listed inside the breakdown card. */}
 
             {(enabledBillingTypes.wallet !== false ||
-              (enabledBillingTypes.subscription !== false && showSubscriptionPanel)) && (
+              (enabledBillingTypes.subscription !== false &&
+                showSubscriptionPanel)) && (
               <div
                 className={
                   showSubscriptionPanel &&
@@ -513,19 +533,21 @@ export function Wallet(props: WalletProps) {
         >
           <DialogContent className='sm:max-w-md'>
             <DialogHeader>
-              <DialogTitle className='text-lg font-semibold flex items-center gap-2'>
-                <ExternalLink className='h-5 w-5 text-primary' />
+              <DialogTitle className='flex items-center gap-2 text-lg font-semibold'>
+                <ExternalLink className='text-primary h-5 w-5' />
                 {directLinkModalData.title}
               </DialogTitle>
             </DialogHeader>
-            <div className='py-3 space-y-3'>
+            <div className='space-y-3 py-3'>
               {directLinkModalData.description ? (
-                <div className='p-3.5 rounded-lg bg-muted/50 border border-border/70 text-sm whitespace-pre-wrap leading-relaxed'>
+                <div className='bg-muted/50 border-border/70 rounded-lg border p-3.5 text-sm leading-relaxed whitespace-pre-wrap'>
                   {directLinkModalData.description}
                 </div>
               ) : (
-                <p className='text-sm text-muted-foreground'>
-                  {t('You will be redirected to the external payment page to complete your topup.')}
+                <p className='text-muted-foreground text-sm'>
+                  {t(
+                    'You will be redirected to the external payment page to complete your topup.'
+                  )}
                 </p>
               )}
             </div>

@@ -16,6 +16,13 @@ const (
 	MinQuota = math.MinInt32
 )
 
+// MaxWalletQuota bounds the user wallet balance stored in users.quota and the
+// related wallet columns, which are 64-bit (bigint) columns. It stays below
+// 2^53 so JSON clients (JavaScript numbers) and float64 conversions keep exact
+// integer precision. Single-request billing conversions still saturate at
+// MaxQuota (int32 log/token quota fields).
+const MaxWalletQuota = 1<<53 - 1
+
 // QuotaClampKind identifies why a quota conversion had to be saturated.
 type QuotaClampKind string
 
@@ -151,4 +158,18 @@ func QuotaFromDecimalChecked(d decimal.Decimal) (int, *QuotaClamp) {
 // value that would otherwise be saturated at the database's int32 boundary.
 func QuotaFromDecimalStrict(d decimal.Decimal) (int, error) {
 	return strictQuota(QuotaFromDecimalChecked(d))
+}
+
+// QuotaFromDecimalWalletStrict converts a decimal wallet credit (top-up,
+// redemption, admin balance credit) using the 64-bit MaxWalletQuota bound
+// instead of the int32 single-request saturation bound.
+func QuotaFromDecimalWalletStrict(d decimal.Decimal) (int, error) {
+	rounded := d.Round(0)
+	if !rounded.IsPositive() {
+		return 0, fmt.Errorf("quota must be positive")
+	}
+	if rounded.GreaterThan(decimal.NewFromInt(MaxWalletQuota)) {
+		return 0, fmt.Errorf("quota exceeds wallet limit")
+	}
+	return int(rounded.IntPart()), nil
 }

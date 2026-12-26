@@ -21,7 +21,7 @@ func ReserveMidjourneyWalletAndToken(userID int, holdID string, tokenID, amount 
 }
 
 func reserveWalletAndToken(userID int, holdID string, tokenID, amount int, eventKey string) (bool, error) {
-	if userID <= 0 || holdID == "" || tokenID < 0 || amount <= 0 || amount > common.MaxQuota {
+	if userID <= 0 || holdID == "" || tokenID < 0 || amount <= 0 || amount > common.MaxWalletQuota {
 		return false, gorm.ErrInvalidData
 	}
 	reserved := false
@@ -146,7 +146,7 @@ func ReleaseMidjourneyWalletAndToken(userID int, holdID string, tokenID, reserve
 }
 
 func finalizeWalletAndToken(userID int, holdID string, tokenID, reserved, actual int, preKey, finalKey string, finish func(*gorm.DB) error) error {
-	if userID <= 0 || holdID == "" || tokenID < 0 || reserved <= 0 || reserved > common.MaxQuota || actual < 0 || actual > reserved {
+	if userID <= 0 || holdID == "" || tokenID < 0 || reserved <= 0 || reserved > common.MaxWalletQuota || actual < 0 || actual > reserved {
 		return gorm.ErrInvalidData
 	}
 	refund := reserved - actual
@@ -197,7 +197,7 @@ func finalizeWalletAndToken(userID int, holdID string, tokenID, reserved, actual
 		if hold.State != "open" {
 			return errors.New("wallet hold is not open")
 		}
-		if int64(user.Quota)+int64(refund) > int64(common.MaxQuota) {
+		if int64(user.Quota)+int64(refund) > int64(common.MaxWalletQuota) {
 			return errors.New("wallet reservation refund exceeds supported range")
 		}
 		if tokenID > 0 && (int64(token.RemainQuota)+int64(refund) > int64(common.MaxQuota) || int64(token.UsedQuota)-int64(refund) < int64(common.MinQuota)) {

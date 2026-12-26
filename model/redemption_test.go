@@ -220,7 +220,7 @@ func TestRedeemFailedCreditLeavesCodeUsable(t *testing.T) {
 	require.NoError(t, DB.AutoMigrate(&UserBalancePackage{}))
 	// Even restricted package creation must roll back with the failed credit.
 	require.NoError(t, DB.Model(&Redemption{}).Where("key = ?", key).Updates(map[string]interface{}{"model_filter_mode": "whitelist", "models": "model-a"}).Error)
-	require.NoError(t, DB.Model(&User{}).Where("id = ?", userID).Update("quota", common.MaxQuota-50).Error)
+	require.NoError(t, DB.Model(&User{}).Where("id = ?", userID).Update("quota", common.MaxWalletQuota-50).Error)
 	_, err := Redeem(key, userID)
 	require.Error(t, err)
 	var code Redemption
@@ -236,11 +236,25 @@ func TestRedeemFailedCreditLeavesCodeUsable(t *testing.T) {
 	require.Error(t, err)
 	require.NoError(t, DB.Where("key = ?", key).First(&code).Error)
 	require.Equal(t, common.RedemptionCodeStatusEnabled, code.Status)
-	require.NoError(t, DB.Model(&User{}).Where("id = ?", userID).Update("quota", common.MaxQuota-100).Error)
+	require.NoError(t, DB.Model(&User{}).Where("id = ?", userID).Update("quota", common.MaxWalletQuota-100).Error)
 	quota, err := Redeem(key, userID)
 	require.NoError(t, err)
 	require.Equal(t, 100, quota)
-	require.Equal(t, common.MaxQuota, getUserQuotaFromDB(t, userID))
+	require.Equal(t, common.MaxWalletQuota, getUserQuotaFromDB(t, userID))
+}
+
+func TestRedeemCreditsWalletBeyondLegacyInt32Ceiling(t *testing.T) {
+	userID, key := setupRedeemFixture(t, 500)
+	legacyBalance := common.MaxQuota + 1000
+	require.NoError(t, DB.Model(&User{}).Where("id = ?", userID).Update("quota", legacyBalance).Error)
+	t.Cleanup(func() {
+		DB.Model(&User{}).Where("id = ?", userID).Update("quota", 0)
+	})
+
+	quota, err := Redeem(key, userID)
+	require.NoError(t, err)
+	assert.Equal(t, 500, quota)
+	assert.Equal(t, legacyBalance+500, getUserQuotaFromDB(t, userID))
 }
 
 func TestUserBalancePackageStrictModelMatching(t *testing.T) {

@@ -343,7 +343,7 @@ func TestResellerAndPairingOnConfiguredDatabases(t *testing.T) {
 			overflowCode := Redemption{UserId: owner.Id, Name: "overflow", Key: "overflow-" + common.GetRandomString(16), Quota: 20, Status: common.RedemptionCodeStatusEnabled, ModelFilterMode: "whitelist", Models: "model-a"}
 			require.NoError(t, db.Create(&overflowCode).Error)
 			t.Cleanup(func() { db.Where("redemption_id = ?", overflowCode.Id).Delete(&UserBalancePackage{}) })
-			require.NoError(t, db.Model(&User{}).Where("id = ?", recipient.Id).Update("quota", common.MaxQuota-10).Error)
+			require.NoError(t, db.Model(&User{}).Where("id = ?", recipient.Id).Update("quota", common.MaxWalletQuota-10).Error)
 			_, err = Redeem(overflowCode.Key, recipient.Id)
 			require.Error(t, err)
 			var unchanged Redemption
@@ -352,10 +352,10 @@ func TestResellerAndPairingOnConfiguredDatabases(t *testing.T) {
 			var packages int64
 			require.NoError(t, db.Model(&UserBalancePackage{}).Where("redemption_id = ?", overflowCode.Id).Count(&packages).Error)
 			require.Zero(t, packages)
-			require.NoError(t, db.Model(&User{}).Where("id = ?", recipient.Id).Update("quota", common.MaxQuota-20).Error)
+			require.NoError(t, db.Model(&User{}).Where("id = ?", recipient.Id).Update("quota", common.MaxWalletQuota-20).Error)
 			_, err = Redeem(overflowCode.Key, recipient.Id)
 			require.NoError(t, err)
-			require.Equal(t, common.MaxQuota, getUserQuotaFromDB(t, recipient.Id))
+			require.Equal(t, common.MaxWalletQuota, getUserQuotaFromDB(t, recipient.Id))
 
 			// Account and hardware bans must both match on every SQL dialect.
 			ban := ByogNodeBan{NodeId: "integration-banned-node", UserId: owner.Id, HWID: "integration-banned-hardware", BanReason: "test", ViolationCode: "test", IsActive: true}

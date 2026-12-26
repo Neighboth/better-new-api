@@ -2002,7 +2002,12 @@ func TopUp(c *gin.Context) {
 	if err != nil {
 		// 不向用户暴露兑换失败的细分原因，避免攻击者根据错误类型判断兑换码状态。
 		go model.ObserveRedemptionFailureForAbuse(id, c.GetString("username"), c.ClientIP())
-		common.ApiErrorI18n(c, i18n.MsgRedeemFailed)
+		code, messageKey := redeemErrorCode(err)
+		c.JSON(http.StatusOK, gin.H{
+			"success": false,
+			"code":    code,
+			"message": i18n.T(c, messageKey),
+		})
 		logger.LogError(c, fmt.Sprintf("failed to redeem key %s for user %d: %s", req.Key, id, err.Error()))
 		return
 	}

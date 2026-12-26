@@ -166,16 +166,26 @@ func RedeemWithType(key string, userId int) (quota int, redemptionType int, err 
 	err = DB.Transaction(func(tx *gorm.DB) error {
 		err := lockForUpdate(tx).Where(keyCol+" = ?", key).First(redemption).Error
 		if err != nil {
-			return errors.New("无效的兑换码")
+			return ErrRedeemKeyInvalid
 		}
 		if redemption.Status != common.RedemptionCodeStatusEnabled {
-			return errors.New("该兑换码已被使用")
+			return ErrRedeemKeyUsed
 		}
 		if redemption.ExpiredTime != 0 && redemption.ExpiredTime < common.GetTimestamp() {
-			return errors.New("该兑换码已过期")
+			return ErrRedeemKeyExpired
 		}
-		if redemption.Quota <= 0 || redemption.Quota > common.MaxQuota || redemption.Type < 0 || redemption.Type > 2 {
-			return errors.New("invalid redemption amount or type")
+		if redemption.Quota <= 0 || redemption.Type < 0 || redemption.Type > 2 {
+			return ErrRedeemInvalidAmount
+		}
+		// Only the standard balance type may grow up to the 64-bit wallet
+		// ceiling. Request codes stay within the int32 requests column and
+		// token codes stay within the 64-bit token balance column.
+		maxRedeemAmount := common.MaxWalletQuota
+		if redemption.Type == 1 {
+			maxRedeemAmount = common.MaxQuota
+		}
+		if redemption.Quota > maxRedeemAmount {
+			return ErrRedeemInvalidAmount
 		}
 		// Compare-and-swap on status: only the transaction that flips
 		// enabled -> used may credit quota, so a concurrent redeem of the
@@ -191,7 +201,7 @@ func RedeemWithType(key string, userId int) (quota int, redemptionType int, err 
 			return result.Error
 		}
 		if result.RowsAffected == 0 {
-			return errors.New("该兑换码已被使用")
+			return ErrRedeemKeyUsed
 		}
 		if redemption.ModelFilterMode != "" && redemption.ModelFilterMode != "none" {
 			pkg := &UserBalancePackage{
@@ -216,10 +226,11 @@ func RedeemWithType(key string, userId int) (quota int, redemptionType int, err 
 		// transferable value. Guard the SQL addition against overflow and
 		// roll back the claim and any restricted package when credit fails.
 		column := "quota"
-		max := int64(common.MaxQuota)
+		max := int64(common.MaxWalletQuota)
 		switch redemption.Type {
 		case 1:
 			column = "requests_balance"
+			max = int64(common.MaxQuota)
 		case 2:
 			column = "tokens_balance"
 			max = math.MaxInt64
@@ -229,12 +240,25 @@ func RedeemWithType(key string, userId int) (quota int, redemptionType int, err 
 			return credit.Error
 		}
 		if credit.RowsAffected != 1 {
-			return errors.New("redemption balance limit exceeded or user not found")
+			var count int64
+			if countErr := tx.Model(&User{}).Where("id = ?", userId).Count(&count).Error; countErr == nil && count == 0 {
+				return gorm.ErrRecordNotFound
+			}
+			return ErrRedeemBalanceLimit
 		}
 		return nil
 	})
 	if err != nil {
 		common.SysError("redemption failed: " + err.Error())
+		switch {
+		case errors.Is(err, ErrRedeemKeyInvalid),
+			errors.Is(err, ErrRedeemKeyUsed),
+			errors.Is(err, ErrRedeemKeyExpired),
+			errors.Is(err, ErrRedeemInvalidAmount),
+			errors.Is(err, ErrRedeemBalanceLimit),
+			errors.Is(err, gorm.ErrRecordNotFound):
+			return 0, 0, err
+		}
 		return 0, 0, ErrRedeemFailed
 	}
 	switch redemption.Type {

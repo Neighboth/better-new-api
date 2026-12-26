@@ -104,12 +104,16 @@ function getRawUrl(sourceUrl: string): string {
   return sourceUrl
 }
 
-function getFullUrl(sourceUrl: string): string {
-  const raw = getRawUrl(sourceUrl)
-  if (raw.startsWith('http://') || raw.startsWith('https://')) {
-    return raw
+function toAbsoluteUrl(sourceUrl: string): string {
+  if (
+    sourceUrl.startsWith('http://') ||
+    sourceUrl.startsWith('https://') ||
+    sourceUrl.startsWith('blob:') ||
+    sourceUrl.startsWith('data:')
+  ) {
+    return sourceUrl
   }
-  const cleanPath = raw.startsWith('/') ? raw : `/${raw}`
+  const cleanPath = sourceUrl.startsWith('/') ? sourceUrl : `/${sourceUrl}`
   return `${window.location.origin}${cleanPath}`
 }
 
@@ -534,19 +538,22 @@ function VideoPlayback({
     }
   }, [currentSrc, t])
 
+  // Copy the URL the player is actually using: the absolute media proxy URL
+  // with the selected quality (height) and fps parameters, so opening it in a
+  // new tab plays the same rendition the reader sees.
   const handleCopyUrl = useCallback(async () => {
-    const full = getFullUrl(src)
+    const full = toAbsoluteUrl(currentSrc)
     await navigator.clipboard.writeText(full)
     toast.success(t('Video URL copied to clipboard'))
-  }, [src, t])
+  }, [currentSrc, t])
 
   const handleCopyUrlAtTime = useCallback(async () => {
-    const full = getFullUrl(src)
+    const full = toAbsoluteUrl(currentSrc)
     const time = Math.floor(videoRef.current?.currentTime || 0)
     const urlWithTime = `${full}#t=${time}`
     await navigator.clipboard.writeText(urlWithTime)
     toast.success(t('Video URL at {{time}}s copied to clipboard', { time }))
-  }, [src, t])
+  }, [currentSrc, t])
 
   // Custom Context Menu handler:
   // 1. Dynamic width: wide menus on wide video boxes (and in fullscreen).

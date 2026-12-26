@@ -321,6 +321,11 @@ const (
 // Model layer error messages (for translation in controller)
 const (
 	MsgRedeemFailed          = "redeem.failed"
+	MsgRedeemKeyInvalid      = "redeem.invalid_code"
+	MsgRedeemKeyUsed         = "redeem.code_used"
+	MsgRedeemKeyExpired      = "redeem.code_expired"
+	MsgRedeemInvalidAmount   = "redeem.invalid_amount"
+	MsgRedeemBalanceLimit    = "redeem.balance_limit"
 	MsgCreateDefaultTokenErr = "user.create_default_token_error"
 	MsgUuidDuplicate         = "common.uuid_duplicate"
 	MsgInvalidInput          = "common.invalid_input"

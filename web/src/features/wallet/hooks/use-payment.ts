@@ -20,6 +20,8 @@ import i18next from 'i18next'
 import { useState, useCallback } from 'react'
 import { toast } from 'sonner'
 
+import { getLocalizedServerErrorMessage } from '@/lib/server-error-message'
+
 import {
   calculateAmount,
   calculateStripeAmount,
@@ -86,10 +88,23 @@ export async function requestPaymentAmount(
 
   const response = await calculator({ amount: topupAmount })
   if (!isApiSuccess(response) || !response.data) {
-    return 0
+    const localized = getLocalizedServerErrorMessage(response, i18next.t)
+    const dataMessage =
+      typeof response.data === 'string' && response.data.trim()
+        ? response.data
+        : ''
+    throw new Error(
+      localized ||
+        dataMessage ||
+        getPaymentErrorMessage(response.message, response.data)
+    )
   }
 
-  return Number.parseFloat(response.data)
+  const amount = Number.parseFloat(response.data)
+  if (!Number.isFinite(amount) || amount <= 0) {
+    throw new Error(i18next.t('Payment request failed'))
+  }
+  return amount
 }
 
 export function usePayment() {
@@ -97,9 +112,15 @@ export function usePayment() {
   const [calculating, setCalculating] = useState(false)
   const [processing, setProcessing] = useState(false)
 
-  // Calculate payment amount
+  // Calculate payment amount. Silent by default (used while typing); pass
+  // notify when the user explicitly picked a payment method so a rejected
+  // amount is explained instead of opening a $0 confirmation.
   const calculatePaymentAmount = useCallback(
-    async (topupAmount: number, paymentType: string) => {
+    async (
+      topupAmount: number,
+      paymentType: string,
+      options?: { notify?: boolean }
+    ) => {
       try {
         setCalculating(true)
         const calculatedAmount = await requestPaymentAmount(
@@ -108,8 +129,13 @@ export function usePayment() {
         )
         setAmount(calculatedAmount)
         return calculatedAmount
-      } catch {
+      } catch (error) {
         setAmount(0)
+        const message =
+          error instanceof Error && error.message
+            ? error.message
+            : i18next.t('Payment request failed')
+        if (options?.notify) toast.error(message)
         return 0
       } finally {
         setCalculating(false)
@@ -138,7 +164,10 @@ export function usePayment() {
             })
 
         if (!isApiSuccess(response)) {
-          toast.error(getPaymentErrorMessage(response.message, response.data))
+          toast.error(
+            getLocalizedServerErrorMessage(response, i18next.t) ||
+              getPaymentErrorMessage(response.message, response.data)
+          )
           return false
         }
 

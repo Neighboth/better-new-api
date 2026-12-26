@@ -46,4 +46,22 @@ describe('payment amount routing', () => {
     expect(amount).toBe(18.75)
     expect(calls).toEqual(['waffo:120'])
   })
+
+  test('rejects with the localized server error instead of returning a zero amount', async () => {
+    await expect(
+      requestPaymentAmount(5, PAYMENT_TYPES.WAFFO, {
+        regular: async () => ({ success: false }),
+        stripe: async () => ({ success: false }),
+        waffo: async () => ({
+          success: false,
+          code: 'TOPUP_QUOTA_LIMIT_EXCEEDED',
+          message: 'error',
+          data: 'top-up quota limit exceeded',
+        }),
+        waffoPancake: async () => ({ success: false }),
+      })
+    ).rejects.toThrow(
+      'Top-up failed because your wallet balance has reached the maximum allowed limit. Contact the administrator.'
+    )
+  })
 })

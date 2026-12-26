@@ -24,7 +24,7 @@ func TestLogPayloadRedactsFallbackLayerBeforePersistenceAndPreview(t *testing.T)
 	data, err := os.ReadFile(ResolveLogPayloadFilePath("redaction-regression"))
 	require.NoError(t, err)
 	assert.NotContains(t, string(data), "private relay instructions")
-	assert.Contains(t, string(data), "[GİZLENDİ]")
+	assert.Contains(t, string(data), "[hidden]")
 	assert.Contains(t, string(data), "Keep this client instruction")
 
 	// Previously saved payloads must be safe to preview/export as well.
@@ -37,7 +37,7 @@ func TestLogPayloadRedactsFallbackLayerBeforePersistenceAndPreview(t *testing.T)
 }
 
 func TestLogPayloadRedactsTruncatedFallbackLayer(t *testing.T) {
-	assert.Equal(t, "--- FALLBACK PROMPT ---\n[GİZLENDİ]", sanitizePayloadText("--- FALLBACK PROMPT ---\nprivate truncated instructions"))
+	assert.Equal(t, "--- FALLBACK PROMPT ---\n[hidden]", sanitizePayloadText("--- FALLBACK PROMPT ---\nprivate truncated instructions"))
 	assert.Equal(t, "client system prompt", sanitizePayloadText("client system prompt"))
 }
 
@@ -59,5 +59,5 @@ func TestLogPayloadDatabaseFallbackWarmsLocalCache(t *testing.T) {
 	model.DB = nil // repeated inspector opens must no longer depend on the DB
 	payload, err = LoadRelayLogPayload("db-cache-test")
 	require.NoError(t, err)
-	assert.Contains(t, payload.SystemPrompt, "[GİZLENDİ]")
+	assert.Contains(t, payload.SystemPrompt, "[hidden]")
 }

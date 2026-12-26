@@ -439,7 +439,7 @@ func getTopUpQuota(amount int64) (int, error) {
 	} else {
 		quota = quota.Mul(decimal.NewFromFloat(common.QuotaPerUnit))
 	}
-	return common.QuotaFromDecimalStrict(quota)
+	return common.QuotaFromDecimalWalletStrict(quota)
 }
 
 func getMaxTopUpAmount() int64 {
@@ -447,7 +447,7 @@ func getMaxTopUpAmount() int64 {
 		return 0
 	}
 	quotaPerUnit := decimal.NewFromFloat(common.QuotaPerUnit)
-	maxStoredAmount := decimal.NewFromInt(common.MaxQuota - 1).
+	maxStoredAmount := decimal.NewFromInt(common.MaxWalletQuota).
 		Div(quotaPerUnit).
 		Floor()
 	if operation_setting.GetQuotaDisplayType() == operation_setting.QuotaDisplayTypeTokens {
@@ -461,15 +461,23 @@ func getMaxTopUpAmount() int64 {
 }
 
 func validateCreditedQuota(quota decimal.Decimal) (int, error) {
-	value, err := common.QuotaFromDecimalStrict(quota)
+	value, err := common.QuotaFromDecimalWalletStrict(quota)
 	if err != nil {
-		return 0, errors.New("充值额度超出系统可表示范围")
+		if quota.Round(0).IsPositive() {
+			return 0, errors.New("充值额度超出系统可表示范围")
+		}
+		return 0, errors.New("充值额度必须大于 0")
 	}
 	if value <= 0 {
 		return 0, errors.New("充值额度必须大于 0")
 	}
 	return value, nil
 }
+
+var (
+	errTopUpAmountTooLarge = errors.New("top-up amount exceeds the maximum")
+	errInvalidTopUpAmount  = errors.New("invalid top-up amount")
+)
 
 func validateTopUpQuota(amount int64) (int, error) {
 	quota, err := getTopUpQuota(amount)
@@ -478,9 +486,23 @@ func validateTopUpQuota(amount int64) (int, error) {
 	}
 	maxAmount := getMaxTopUpAmount()
 	if maxAmount > 0 && amount > maxAmount {
-		return 0, fmt.Errorf("单笔充值数量不能大于 %d", maxAmount)
+		return 0, fmt.Errorf("%w: %d", errTopUpAmountTooLarge, maxAmount)
 	}
-	return 0, errors.New("充值数量无效")
+	return 0, errInvalidTopUpAmount
+}
+
+// writeTopUpQuotaError reports a rejected top-up with a stable code so the
+// console can show a message in every supported language.
+func writeTopUpQuotaError(c *gin.Context, err error) {
+	payload := gin.H{"message": "error", "data": err.Error()}
+	switch {
+	case errors.Is(err, model.ErrTopUpQuotaLimitExceeded):
+		payload["code"] = "TOPUP_QUOTA_LIMIT_EXCEEDED"
+	case errors.Is(err, errTopUpAmountTooLarge):
+		payload["code"] = "TOPUP_AMOUNT_TOO_LARGE"
+		payload["max"] = getMaxTopUpAmount()
+	}
+	c.JSON(http.StatusOK, payload)
 }
 
 func rejectInvalidCreditedQuota(c *gin.Context, userId int, quota decimal.Decimal) bool {
@@ -489,7 +511,7 @@ func rejectInvalidCreditedQuota(c *gin.Context, userId int, quota decimal.Decima
 		err = model.ValidateTopUpQuotaCapacity(userId, creditedQuota)
 	}
 	if err != nil {
-		c.JSON(http.StatusOK, gin.H{"message": "error", "data": err.Error()})
+		writeTopUpQuotaError(c, err)
 		return true
 	}
 	return false
@@ -501,7 +523,7 @@ func rejectInvalidTopUpQuota(c *gin.Context, userId int, amount int64) bool {
 		err = model.ValidateTopUpQuotaCapacity(userId, creditedQuota)
 	}
 	if err != nil {
-		c.JSON(http.StatusOK, gin.H{"message": "error", "data": err.Error()})
+		writeTopUpQuotaError(c, err)
 		return true
 	}
 	return false

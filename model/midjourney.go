@@ -290,7 +290,7 @@ func RefundMidjourneyWalletOnce(userID, taskID int) (int, error) {
 		if task.Quota == 0 {
 			return nil
 		}
-		if task.Quota < 0 || int64(user.Quota)+int64(task.Quota) > int64(common.MaxQuota) {
+		if task.Quota < 0 || int64(user.Quota)+int64(task.Quota) > int64(common.MaxWalletQuota) {
 			return errors.New("Midjourney refund exceeds supported quota")
 		}
 		res := tx.Model(&Midjourney{}).Where("id = ? AND user_id = ? AND quota = ?", taskID, userID, task.Quota).Update("quota", 0)
@@ -362,7 +362,7 @@ func RefundMidjourneyAccountingOnce(userID, taskID int) (int, error) {
 			}
 			return nil
 		}
-		if task.Quota < 0 || int64(user.Quota)+int64(task.Quota) > int64(common.MaxQuota) || int64(user.UsedQuota)-int64(task.Quota) < int64(common.MinQuota) {
+		if task.Quota < 0 || int64(user.Quota)+int64(task.Quota) > int64(common.MaxWalletQuota) || int64(user.UsedQuota)-int64(task.Quota) < int64(common.MinQuota) {
 			return errors.New("Midjourney refund exceeds supported quota")
 		}
 		if tokenExists && (int64(token.RemainQuota)+int64(task.Quota) > int64(common.MaxQuota) || int64(token.UsedQuota)-int64(task.Quota) < int64(common.MinQuota)) {

@@ -85,7 +85,7 @@ func ManuallyResolveWalletTransferHold(userID int, id string, delta, operatorID 
 }
 
 func resolveWalletTransferHold(userID int, id string, delta, operatorID int, note string) error {
-	if userID <= 0 || id == "" || int64(delta) > int64(common.MaxQuota) || int64(delta) < -int64(common.MaxQuota) {
+	if userID <= 0 || id == "" || int64(delta) > int64(common.MaxWalletQuota) || int64(delta) < -int64(common.MaxWalletQuota) {
 		return gorm.ErrInvalidData
 	}
 	err := DB.Transaction(func(tx *gorm.DB) error {
@@ -139,7 +139,7 @@ func resolveWalletTransferHold(userID int, id string, delta, operatorID int, not
 		}
 		if delta != 0 {
 			balance := int64(user.Quota) + int64(delta)
-			if balance < -int64(common.MaxQuota) || balance > int64(common.MaxQuota) {
+			if balance < -int64(common.MaxQuota) || balance > int64(common.MaxWalletQuota) {
 				return errors.New("wallet settlement exceeds supported balance range")
 			}
 			result := tx.Model(&User{}).Where("id = ?", userID).Update("quota", gorm.Expr("quota + ?", delta))

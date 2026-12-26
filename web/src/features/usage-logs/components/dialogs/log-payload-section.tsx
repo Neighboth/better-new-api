@@ -60,6 +60,15 @@ interface LogPayloadResponse {
   truncated?: boolean
 }
 
+const HIDDEN_MARKERS = /\[GİZLENDİ\]|\[hidden\]/g
+
+// Payloads persist a language-neutral [hidden] marker for the gateway's private
+// fallback prompt layer; older captures contain the legacy Turkish marker.
+// Replace both with a label the reader's language understands.
+function localizeHiddenMarkers(text: string, label: string): string {
+  return text.replace(HIDDEN_MARKERS, label)
+}
+
 function CopyBoxButton({ text }: { text: string }) {
   const { t } = useTranslation()
   const { copyToClipboard } = useCopyToClipboard()
@@ -127,6 +136,7 @@ export function LogPayloadSection(props: {
   enabled: boolean
 }) {
   const { t } = useTranslation()
+  const hiddenLabel = `[${t('Redacted')}]`
 
   const payloadQuery = useQuery({
     queryKey: ['usage-log-payload', props.logId, props.requestId],
@@ -285,10 +295,12 @@ export function LogPayloadSection(props: {
                 <Terminal className='h-3 w-3' />
                 {t('System Prompt')}
               </span>
-              <CopyBoxButton text={data.system_prompt} />
+              <CopyBoxButton
+                text={localizeHiddenMarkers(data.system_prompt, hiddenLabel)}
+              />
             </div>
             <pre className='max-h-44 overflow-y-auto p-3 font-mono text-[11px] leading-relaxed break-words whitespace-pre-wrap'>
-              {data.system_prompt}
+              {localizeHiddenMarkers(data.system_prompt, hiddenLabel)}
             </pre>
           </div>
         )}
@@ -336,10 +348,12 @@ export function LogPayloadSection(props: {
                             <RoleIcon className='h-3 w-3' />
                             {m.role}
                           </Badge>
-                          <CopyBoxButton text={m.content} />
+                          <CopyBoxButton
+                            text={localizeHiddenMarkers(m.content, hiddenLabel)}
+                          />
                         </div>
                         <pre className='p-3 font-mono text-[11px] leading-relaxed break-words whitespace-pre-wrap'>
-                          {m.content}
+                          {localizeHiddenMarkers(m.content, hiddenLabel)}
                         </pre>
                       </div>
                     )
@@ -356,10 +370,12 @@ export function LogPayloadSection(props: {
                     <User className='h-3 w-3' />
                     {t('Prompt')}
                   </span>
-                  <CopyBoxButton text={data.prompt} />
+                  <CopyBoxButton
+                    text={localizeHiddenMarkers(data.prompt, hiddenLabel)}
+                  />
                 </div>
                 <pre className='max-h-48 overflow-y-auto p-3 font-mono text-[11px] leading-relaxed break-words whitespace-pre-wrap'>
-                  {data.prompt}
+                  {localizeHiddenMarkers(data.prompt, hiddenLabel)}
                 </pre>
               </div>
             )
@@ -375,10 +391,12 @@ export function LogPayloadSection(props: {
                 <Brain className='h-3 w-3' />
                 {t('Reasoning')}
               </span>
-              <CopyBoxButton text={data.reasoning} />
+              <CopyBoxButton
+                text={localizeHiddenMarkers(data.reasoning, hiddenLabel)}
+              />
             </div>
             <pre className='max-h-48 overflow-y-auto p-3 font-mono text-[11px] leading-relaxed break-words whitespace-pre-wrap'>
-              {data.reasoning}
+              {localizeHiddenMarkers(data.reasoning, hiddenLabel)}
             </pre>
           </div>
         )}
@@ -415,14 +433,16 @@ export function LogPayloadSection(props: {
                   </span>
                 )}
               </span>
-              <CopyBoxButton text={data.response} />
+              <CopyBoxButton
+                text={localizeHiddenMarkers(data.response, hiddenLabel)}
+              />
             </div>
             <pre
               className={`max-h-60 overflow-y-auto p-3 font-mono text-[11px] leading-relaxed break-words whitespace-pre-wrap ${
                 responseIsError ? 'text-red-700 dark:text-red-300' : ''
               }`}
             >
-              {data.response}
+              {localizeHiddenMarkers(data.response, hiddenLabel)}
             </pre>
           </div>
         )}

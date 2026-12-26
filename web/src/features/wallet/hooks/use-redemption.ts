@@ -22,6 +22,7 @@ import { toast } from 'sonner'
 
 import { getSelf } from '@/lib/api'
 import { formatRedemptionQuota } from '@/lib/format'
+import { getLocalizedServerErrorMessage } from '@/lib/server-error-message'
 
 import { redeemTopupCode } from '../api'
 
@@ -57,10 +58,17 @@ export function useRedemption() {
         return true
       }
 
-      toast.error(response.message || i18next.t('Redemption failed'))
+      toast.error(
+        getLocalizedServerErrorMessage(response, i18next.t) ||
+          response.message ||
+          i18next.t('Redemption failed')
+      )
       return false
-    } catch {
-      toast.error(i18next.t('Redemption failed'))
+    } catch (error) {
+      toast.error(
+        getLocalizedServerErrorMessage(error, i18next.t) ||
+          i18next.t('Redemption failed')
+      )
       return false
     } finally {
       setRedeeming(false)

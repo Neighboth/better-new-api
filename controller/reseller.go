@@ -95,7 +95,7 @@ func ResellerCreateRedemption(c *gin.Context) {
 		return
 	}
 
-	if req.Type != 0 || req.Quota > common.MaxQuota/req.Count {
+	if req.Type != 0 || req.Quota > common.MaxWalletQuota/req.Count {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid balance type or amount"})
 		return
 	}

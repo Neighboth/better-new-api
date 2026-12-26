@@ -10296,6 +10296,12 @@
     "Server mode sends requests for the block’s single HTTPS origin through this site’s server instead: fetch() calls and iframe sources are forwarded without cookies, with public-URL SSRF checks, a 15-second timeout and 256 KiB limits. Use it when the target blocks browser requests with CORS or frame rules.": "服务器模式改为通过本站服务器发送该块唯一 HTTPS 源的请求：fetch() 调用和 iframe 源会在不携带 Cookie 的情况下转发，并经过公网 URL SSRF 检查、15 秒超时和 256 KiB 限制。当目标以 CORS 或框架规则阻止浏览器请求时使用此模式。",
     "Add client or server to a fence, heredoc or tag (for example <interactive-html url=\"https://api.example.org\" mode=\"server\">) to choose the delivery mode for that block.": "在代码围栏、heredoc 或标签中添加 client 或 server（例如 <interactive-html url=\"https://api.example.org\" mode=\"server\">），为该块选择传递模式。",
     "Wrap a complete example in the PHP-style heredoc form (<<<EOF ... EOF;) when its content contains fences or tags that must stay literal. The same form also works directly as <<<interactive-html ... EOF;.": "当内容包含必须保持字面形式的围栏或标签时，用 PHP 风格的 heredoc 形式（<<<EOF ... EOF;）包裹完整示例。同样的形式也可直接用作 <<<interactive-html ... EOF;。",
-    "Add one external HTTPS origin with the url attribute to allow fetch, forms and iframes. Inline scripts can read all input. Never publish API keys or secrets in an example.": "使用 url 属性添加一个外部 HTTPS 源，以允许 fetch、表单和 iframe。内联脚本可以读取所有输入。切勿在示例中发布 API 密钥或机密。"
+    "Add one external HTTPS origin with the url attribute to allow fetch, forms and iframes. Inline scripts can read all input. Never publish API keys or secrets in an example.": "使用 url 属性添加一个外部 HTTPS 源，以允许 fetch、表单和 iframe。内联脚本可以读取所有输入。切勿在示例中发布 API 密钥或机密。",
+    "Top-up failed because your wallet balance has reached the maximum allowed limit. Contact the administrator.": "由于您的钱包余额已达到允许的上限，充值失败。请联系管理员。",
+    "The maximum single top-up amount is {{max}}.": "单笔最高充值金额为 {{max}}。",
+    "Redemption failed, please try again later": "兑换失败，请稍后重试",
+    "This redemption code has an invalid amount": "此兑换码的金额无效",
+    "Your balance cannot accept this redemption code. Contact the administrator.": "您的余额无法接收此兑换码。请联系管理员。",
+    "Redacted": "已隐藏"
   }
 }

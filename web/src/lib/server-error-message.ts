@@ -92,6 +92,13 @@ const serverErrorMessageKeys = {
     'Total request rate limit exceeded: at most {{limit}} requests (including failed requests) per {{minutes}} minutes.',
   rate_limit_check_failed:
     'Failed to verify request rate limit. Please try again later.',
+  TOPUP_QUOTA_LIMIT_EXCEEDED:
+    'Top-up failed because your wallet balance has reached the maximum allowed limit. Contact the administrator.',
+  TOPUP_AMOUNT_TOO_LARGE: 'The maximum single top-up amount is {{max}}.',
+  REDEEM_FAILED: 'Redemption failed, please try again later',
+  REDEEM_INVALID_AMOUNT: 'This redemption code has an invalid amount',
+  REDEEM_BALANCE_LIMIT:
+    'Your balance cannot accept this redemption code. Contact the administrator.',
 } as const
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -167,6 +174,15 @@ export function getLocalizedServerErrorMessage(
         return translate(serverErrorMessageKeys[code], { limit, minutes })
       }
       return translate(serverErrorMessageKeys.RATE_LIMIT_EXCEEDED)
+    }
+
+    if (code === 'TOPUP_AMOUNT_TOO_LARGE') {
+      const max = Number(payload.max ?? errObj?.max ?? 0)
+      if (Number.isFinite(max) && max > 0) {
+        return translate(serverErrorMessageKeys.TOPUP_AMOUNT_TOO_LARGE, {
+          max: max.toLocaleString(),
+        })
+      }
     }
 
     const key = getServerErrorMessageKey(value)

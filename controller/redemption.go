@@ -16,6 +16,22 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// redeemErrorCode maps internal redemption failures to stable response codes.
+// Code-state details (invalid, used, expired) stay collapsed into one generic
+// REDEEM_FAILED answer so a caller cannot probe whether a guessed code exists.
+// Balance and amount problems are safe to name because they describe the
+// caller's own wallet and never reveal another code's state.
+func redeemErrorCode(err error) (string, string) {
+	switch {
+	case errors.Is(err, model.ErrRedeemInvalidAmount):
+		return "REDEEM_INVALID_AMOUNT", i18n.MsgRedeemInvalidAmount
+	case errors.Is(err, model.ErrRedeemBalanceLimit):
+		return "REDEEM_BALANCE_LIMIT", i18n.MsgRedeemBalanceLimit
+	default:
+		return "REDEEM_FAILED", i18n.MsgRedeemFailed
+	}
+}
+
 func populateRedemptionsMeta(redemptions []*model.Redemption) {
 	if len(redemptions) == 0 {
 		return

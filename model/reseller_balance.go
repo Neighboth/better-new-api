@@ -34,7 +34,7 @@ func QueryResellerRedemptions(userID int, keyword string) *gorm.DB {
 // are atomic; failure invalidates the cache reservation. Fail closed on cache
 // failures instead of spending a potentially stale database balance.
 func CreateResellerBalanceCodes(userID, amount, count int, name string) ([]string, error) {
-	if userID <= 0 || amount <= 0 || count <= 0 || count > 100 || amount > common.MaxQuota/count {
+	if userID <= 0 || amount <= 0 || count <= 0 || count > 100 || amount > common.MaxWalletQuota/count {
 		return nil, errors.New("invalid reseller amount")
 	}
 	total := amount * count
@@ -154,11 +154,12 @@ func RefundResellerCode(userID, codeID int) error {
 			return ErrResellerCodeUnavailable
 		}
 		column := "quota"
-		max := int64(common.MaxQuota)
+		max := int64(common.MaxWalletQuota)
 		switch code.Type {
 		case 0:
 		case 1:
 			column = "requests_balance"
+			max = int64(common.MaxQuota)
 		case 2:
 			column = "tokens_balance"
 			max = math.MaxInt64

@@ -66,7 +66,9 @@ export async function getTopupInfo(): Promise<TopupInfoResponse> {
 export async function redeemTopupCode(
   request: RedemptionRequest
 ): Promise<RedemptionResponse> {
-  const res = await api.post('/api/user/topup', request)
+  const res = await api.post('/api/user/topup', request, {
+    skipBusinessError: true,
+  } as Record<string, unknown>)
   return res.data
 }
 
@@ -147,16 +149,18 @@ export async function updateBillingPriority(
 /**
  * Get billing pool status and enabled types
  */
-export async function getBillingPoolInfo(): Promise<ApiResponse<{
-  billing_preference?: string
-  billing_priority?: string[]
-  enabled_billing_types?: {
-    requests?: boolean
-    tokens?: boolean
-    subscription?: boolean
-    wallet?: boolean
-  }
-}>> {
+export async function getBillingPoolInfo(): Promise<
+  ApiResponse<{
+    billing_preference?: string
+    billing_priority?: string[]
+    enabled_billing_types?: {
+      requests?: boolean
+      tokens?: boolean
+      subscription?: boolean
+      wallet?: boolean
+    }
+  }>
+> {
   const res = await api.get('/api/subscription/self')
   return res.data
 }
@@ -299,7 +303,9 @@ export interface UserBalancePackage {
   created_at: number
 }
 
-export async function getUserBalancePackages(): Promise<ApiResponse<UserBalancePackage[]>> {
+export async function getUserBalancePackages(): Promise<
+  ApiResponse<UserBalancePackage[]>
+> {
   const res = await api.get('/api/user/balance-packages')
   return res.data
 }
@@ -326,17 +332,19 @@ export async function createCryptoDeposit(data: {
   amount: number
   network?: string
   wallet_id?: string
-}): Promise<ApiResponse<{
-  id: number
-  reference_code: string
-  trade_no: string
-  network: string
-  address: string
-  amount: number
-  quota: number
-  qr_code?: string
-  instructions?: string
-}>> {
+}): Promise<
+  ApiResponse<{
+    id: number
+    reference_code: string
+    trade_no: string
+    network: string
+    address: string
+    amount: number
+    quota: number
+    qr_code?: string
+    instructions?: string
+  }>
+> {
   const res = await api.post('/api/user/crypto/deposit', data)
   return res.data
 }
@@ -354,7 +362,9 @@ export async function getUserCryptoDeposits(
   page: number = 0,
   pageSize: number = 10
 ): Promise<ApiResponse<{ items: CryptoDepositItem[]; total: number }>> {
-  const res = await api.get(`/api/user/crypto/deposits?p=${page}&page_size=${pageSize}`)
+  const res = await api.get(
+    `/api/user/crypto/deposits?p=${page}&page_size=${pageSize}`
+  )
   return res.data
 }
 
@@ -374,12 +384,19 @@ export async function getAdminCryptoDeposits(
   return res.data
 }
 
-export async function approveCryptoDeposit(id: number): Promise<ApiResponse<CryptoDepositItem>> {
+export async function approveCryptoDeposit(
+  id: number
+): Promise<ApiResponse<CryptoDepositItem>> {
   const res = await api.post(`/api/admin/crypto/deposit/${id}/approve`)
   return res.data
 }
 
-export async function rejectCryptoDeposit(id: number, reason: string): Promise<ApiResponse<CryptoDepositItem>> {
-  const res = await api.post(`/api/admin/crypto/deposit/${id}/reject`, { reason })
+export async function rejectCryptoDeposit(
+  id: number,
+  reason: string
+): Promise<ApiResponse<CryptoDepositItem>> {
+  const res = await api.post(`/api/admin/crypto/deposit/${id}/reject`, {
+    reason,
+  })
   return res.data
 }
