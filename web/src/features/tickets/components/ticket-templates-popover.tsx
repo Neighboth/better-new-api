@@ -116,7 +116,10 @@ export function TicketTemplatesPopover({
           toast.error(res.message || t('Failed to save template'))
         }
       } else {
-        const res = await adminCreateTicketTemplate(title.trim(), content.trim())
+        const res = await adminCreateTicketTemplate(
+          title.trim(),
+          content.trim()
+        )
         if (res.success && res.data) {
           setTemplates((prev) => [res.data, ...prev])
           toast.success(t('Template created'))
@@ -186,6 +189,11 @@ export function TicketTemplatesPopover({
               rows={4}
               className='resize-none text-xs'
             />
+            <p className='text-muted-foreground text-[10px] leading-relaxed'>
+              {t(
+                'Placeholders: {username} username, {user_id} user ID, {email} email address, {ticket_id} ticket ID. They are filled when you insert the template into a reply.'
+              )}
+            </p>
             <div className='flex justify-end gap-2'>
               <Button
                 type='button'
@@ -225,15 +233,17 @@ export function TicketTemplatesPopover({
                 {t('New')}
               </Button>
             </div>
-            {loading ? (
+            {loading && (
               <div className='flex items-center justify-center py-6'>
                 <Loader2 className='text-muted-foreground h-4 w-4 animate-spin' />
               </div>
-            ) : templates.length === 0 ? (
+            )}
+            {!loading && templates.length === 0 && (
               <div className='text-muted-foreground py-5 text-center text-xs'>
                 {t('No personal reply templates yet.')}
               </div>
-            ) : (
+            )}
+            {!loading && templates.length > 0 && (
               <div className='max-h-64 space-y-1.5 overflow-y-auto pr-0.5'>
                 {templates.map((tpl) => (
                   <div
@@ -251,7 +261,7 @@ export function TicketTemplatesPopover({
                         setOpen(false)
                       }
                     }}
-                    className='hover:bg-muted/70 group flex cursor-pointer items-start justify-between gap-2 rounded-md border border-transparent px-2 py-1.5 transition-colors hover:border-border'
+                    className='hover:bg-muted/70 group hover:border-border flex cursor-pointer items-start justify-between gap-2 rounded-md border border-transparent px-2 py-1.5 transition-colors'
                   >
                     <div className='min-w-0 flex-1'>
                       <div className='text-foreground truncate text-xs font-medium'>
@@ -266,7 +276,7 @@ export function TicketTemplatesPopover({
                         type='button'
                         title={t('Edit')}
                         onClick={(e) => startEdit(tpl, e)}
-                        className='hover:bg-background rounded p-1 text-foreground'
+                        className='hover:bg-background text-foreground rounded p-1'
                       >
                         <Pencil className='h-3 w-3' />
                       </button>
@@ -274,7 +284,7 @@ export function TicketTemplatesPopover({
                         type='button'
                         title={t('Delete')}
                         onClick={(e) => void handleDelete(tpl.id, e)}
-                        className='hover:bg-background rounded p-1 text-foreground'
+                        className='hover:bg-background text-foreground rounded p-1'
                       >
                         <Trash2 className='h-3 w-3' />
                       </button>

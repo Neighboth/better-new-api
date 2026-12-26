@@ -804,6 +804,34 @@ func GetUserTopUps(c *gin.Context) {
 }
 
 // GetAllTopUps 管理员获取全平台充值记录
+// StaleTopUpCleanupCutoff is three days before now: pending, failed and expired
+// top-ups older than this can be removed from the billing history popup.
+func StaleTopUpCleanupCutoff() int64 {
+	return common.GetTimestamp() - 3*24*3600
+}
+
+// CleanupSelfStaleTopUps removes the signed-in user's own stale pending/failed
+// top-up rows.
+func CleanupSelfStaleTopUps(c *gin.Context) {
+	userId := c.GetInt("id")
+	deleted, err := model.CleanupStaleTopUps(userId, StaleTopUpCleanupCutoff())
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, gin.H{"deleted": deleted})
+}
+
+// CleanupStaleTopUps removes stale pending/failed top-up rows for every user.
+func CleanupStaleTopUps(c *gin.Context) {
+	deleted, err := model.CleanupStaleTopUps(0, StaleTopUpCleanupCutoff())
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, gin.H{"deleted": deleted})
+}
+
 func GetAllTopUps(c *gin.Context) {
 	pageInfo := common.GetPageQuery(c)
 	keyword := c.Query("keyword")

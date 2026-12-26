@@ -398,6 +398,24 @@ func GetUserTopUps(userId int, pageInfo *common.PageInfo) (topups []*TopUp, tota
 	return topups, total, nil
 }
 
+// CleanupStaleTopUps deletes pending, failed and expired top-up records older
+// than the given unix cutoff. Successful payments are never touched. userId 0
+// cleans every user (admin cleanup); a positive id limits the cleanup to that
+// user's own billing history.
+func CleanupStaleTopUps(userId int, cutoffTs int64) (int64, error) {
+	if DB == nil {
+		return 0, nil
+	}
+	query := DB.Model(&TopUp{}).
+		Where("create_time < ?", cutoffTs).
+		Where("status IN ?", []string{common.TopUpStatusPending, common.TopUpStatusFailed, common.TopUpStatusExpired})
+	if userId > 0 {
+		query = query.Where("user_id = ?", userId)
+	}
+	result := query.Delete(&TopUp{})
+	return result.RowsAffected, result.Error
+}
+
 // GetAllTopUps 获取全平台的充值记录（管理员使用，不限制时间窗口）
 func GetAllTopUps(pageInfo *common.PageInfo) (topups []*TopUp, total int64, err error) {
 	tx := DB.Begin()

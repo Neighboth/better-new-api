@@ -282,6 +282,18 @@ export async function getAllBillingHistory(
 }
 
 /**
+ * Remove pending/failed/expired billing records older than three days.
+ * Admins clean every user's stale rows; other users only their own.
+ */
+export async function cleanupStaleBillingHistory(
+  isAdmin: boolean
+): Promise<ApiResponse<{ deleted: number }>> {
+  const url = isAdmin ? '/api/user/topup/stale' : '/api/user/topup/self/stale'
+  const res = await api.delete<ApiResponse<{ deleted: number }>>(url)
+  return res.data
+}
+
+/**
  * Complete a pending order (admin only)
  */
 export async function completeOrder(

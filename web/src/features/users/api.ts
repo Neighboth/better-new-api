@@ -288,6 +288,7 @@ export interface MailStatus {
   from: string
   encrypted: boolean
   sending: boolean
+  throttle_ms?: number
 }
 
 /** One advice of the deliverability report. */
@@ -323,7 +324,7 @@ export interface MailCampaign {
   is_html: boolean
   is_promotional: boolean
   audience: string
-  status: 'queued' | 'running' | 'done' | 'failed'
+  status: 'queued' | 'running' | 'stopping' | 'stopped' | 'done' | 'failed'
   total: number
   sent: number
   failed: number
@@ -404,6 +405,32 @@ export async function sendMail(payload: SendMailPayload) {
 export async function getMailCampaign(id: number) {
   const res = await api.get<ApiResponse<MailCampaign>>(
     `/api/user/mail/campaigns/${id}`
+  )
+  return res.data
+}
+
+/** The latest campaigns of the installation (newest first). */
+export async function listMailCampaigns(limit = 5) {
+  const res = await api.get<ApiResponse<MailCampaign[]>>(
+    '/api/user/mail/campaigns',
+    { params: { limit } }
+  )
+  return res.data
+}
+
+export async function stopMailCampaign(id: number) {
+  const res = await api.post<ApiResponse<MailCampaign>>(
+    `/api/user/mail/campaigns/${id}/stop`
+  )
+  return res.data
+}
+
+export async function uploadMailImage(file: File) {
+  const form = new FormData()
+  form.append('file', file)
+  const res = await api.post<ApiResponse<{ url: string; path: string }>>(
+    '/api/user/mail/image',
+    form
   )
   return res.data
 }

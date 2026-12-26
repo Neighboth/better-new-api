@@ -10331,6 +10331,22 @@
     "Clear event log": "イベントログをクリア",
     "Clear all events": "すべてのイベントをクリア",
     "Event log cleared": "イベントログをクリアしました",
-    "Event log could not be cleared": "イベントログをクリアできませんでした"
+    "Event log could not be cleared": "イベントログをクリアできませんでした",
+    "Clean up old payments": "古い支払いを整理",
+    "Removed {{count}} old pending or failed payment records": "古い保留中または失敗した支払い記録を {{count}} 件削除しました",
+    "Failed to clean up old payments": "古い支払いの整理に失敗しました",
+    "Removes pending, failed or expired records older than 3 days": "3 日を超えた保留中・失敗・期限切れの記録を削除します",
+    "Placeholders: {username} username, {user_id} user ID, {email} email address, {ticket_id} ticket ID. They are filled when you insert the template into a reply.": "プレースホルダー: {username} ユーザー名、{user_id} ユーザー ID、{email} メールアドレス、{ticket_id} チケット ID。返信にテンプレートを挿入すると置き換えられます。",
+    "Placeholders: {username} username, {user_id} user ID, {email} email address, {display_name} display name. They are replaced separately for every recipient.": "プレースホルダー: {username} ユーザー名、{user_id} ユーザー ID、{email} メールアドレス、{display_name} 表示名。受信者ごとに個別に置き換えられます。",
+    "Stopping the campaign...": "キャンペーンを停止しています...",
+    "The campaign could not be stopped.": "キャンペーンを停止できませんでした。",
+    "The image could not be uploaded.": "画像をアップロードできませんでした。",
+    "Image inserted into the message.": "画像をメッセージに挿入しました。",
+    "Insert image": "画像を挿入",
+    "Stopping after the current message…": "現在のメッセージの後に停止します…",
+    "The message was stopped.": "送信を停止しました。",
+    "Message {{position}} of {{total}}": "{{total}} 件中 {{position}} 件目のメッセージ",
+    "Pause between messages: {{ms}} ms": "メッセージ間の間隔: {{ms}} ms",
+    "Stop sending": "送信を停止"
   }
 }

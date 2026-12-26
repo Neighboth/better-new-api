@@ -10331,6 +10331,22 @@
     "Clear event log": "Clear event log",
     "Clear all events": "Clear all events",
     "Event log cleared": "Event log cleared",
-    "Event log could not be cleared": "Event log could not be cleared"
+    "Event log could not be cleared": "Event log could not be cleared",
+    "Clean up old payments": "Clean up old payments",
+    "Removed {{count}} old pending or failed payment records": "Removed {{count}} old pending or failed payment records",
+    "Failed to clean up old payments": "Failed to clean up old payments",
+    "Removes pending, failed or expired records older than 3 days": "Removes pending, failed or expired records older than 3 days",
+    "Placeholders: {username} username, {user_id} user ID, {email} email address, {ticket_id} ticket ID. They are filled when you insert the template into a reply.": "Placeholders: {username} username, {user_id} user ID, {email} email address, {ticket_id} ticket ID. They are filled when you insert the template into a reply.",
+    "Placeholders: {username} username, {user_id} user ID, {email} email address, {display_name} display name. They are replaced separately for every recipient.": "Placeholders: {username} username, {user_id} user ID, {email} email address, {display_name} display name. They are replaced separately for every recipient.",
+    "Stopping the campaign...": "Stopping the campaign...",
+    "The campaign could not be stopped.": "The campaign could not be stopped.",
+    "The image could not be uploaded.": "The image could not be uploaded.",
+    "Image inserted into the message.": "Image inserted into the message.",
+    "Insert image": "Insert image",
+    "Stopping after the current message…": "Stopping after the current message…",
+    "The message was stopped.": "The message was stopped.",
+    "Message {{position}} of {{total}}": "Message {{position}} of {{total}}",
+    "Pause between messages: {{ms}} ms": "Pause between messages: {{ms}} ms",
+    "Stop sending": "Stop sending"
   }
 }

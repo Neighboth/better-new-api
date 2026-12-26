@@ -70,6 +70,27 @@ func TestBuildMessageCarriesTheHeadersOfTheUnsubscribe(t *testing.T) {
 	require.Contains(t, body, "Message-ID: <")
 }
 
+func TestBuildMessageRendersPerRecipientPlaceholdersAndEscapesHtml(t *testing.T) {
+	recipient := model.MailRecipient{Id: 42, Username: "ali<script>", Email: "ali@example.com"}
+
+	htmlMessage := BuildMessage(
+		"Hi {username} (#{user_id})",
+		"<p>Hello {username} ({user_id}) — {email}</p>",
+		true,
+		false,
+		recipient,
+	)
+	require.Equal(t, "Hi ali<script> (#42)", htmlMessage.Subject)
+	require.Contains(t, htmlMessage.HTML, "ali&lt;script&gt;")
+	require.Contains(t, htmlMessage.HTML, "(42)")
+	require.NotContains(t, htmlMessage.HTML, "ali<script>")
+
+	textMessage := BuildMessage("{display_name} {username}", "{username} — user #{user_id}", false, false, recipient)
+	require.Equal(t, "ali<script> ali<script>", textMessage.Subject)
+	require.Contains(t, textMessage.HTML, "ali&lt;script&gt;")
+	require.Contains(t, textMessage.Text, "ali<script> — user #42")
+}
+
 func TestPromotionalMessageHasNoUnsubscribeHeader(t *testing.T) {
 	common.SMTPFrom = "sender@example.com"
 	common.SMTPAccount = "sender@example.com"

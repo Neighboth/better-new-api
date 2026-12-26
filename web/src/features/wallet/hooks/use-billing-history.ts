@@ -26,6 +26,7 @@ import { useDebounce } from '@/hooks/use-debounce'
 import {
   getUserBillingHistory,
   getAllBillingHistory,
+  cleanupStaleBillingHistory,
   completeOrder,
   isApiSuccess,
 } from '../api'
@@ -55,6 +56,7 @@ export function useBillingHistory(options: UseBillingHistoryOptions = {}) {
   const requestIdRef = useRef(0)
   const [loading, setLoading] = useState(false)
   const [completing, setCompleting] = useState(false)
+  const [cleaning, setCleaning] = useState(false)
 
   /**
    * Fetch billing history
@@ -129,6 +131,34 @@ export function useBillingHistory(options: UseBillingHistoryOptions = {}) {
   )
 
   /**
+   * Remove pending/failed/expired billing records older than three days.
+   */
+  const handleCleanupStale = useCallback(async () => {
+    setCleaning(true)
+    try {
+      const response = await cleanupStaleBillingHistory(isAdmin)
+      if (isApiSuccess(response) && response.data) {
+        toast.success(
+          i18next.t('Removed {{count}} old pending or failed payment records', {
+            count: response.data.deleted,
+          })
+        )
+        await fetchBillingHistory()
+      } else {
+        toast.error(
+          response.message || i18next.t('Failed to clean up old payments')
+        )
+      }
+    } catch (error) {
+      // eslint-disable-next-line no-console
+      console.error('Failed to clean up old payments:', error)
+      toast.error(i18next.t('Failed to clean up old payments'))
+    } finally {
+      setCleaning(false)
+    }
+  }, [isAdmin, fetchBillingHistory])
+
+  /**
    * Change page
    */
   const handlePageChange = useCallback((newPage: number) => {
@@ -167,11 +197,13 @@ export function useBillingHistory(options: UseBillingHistoryOptions = {}) {
     keyword,
     loading,
     completing,
+    cleaning,
     isAdmin,
     handlePageChange,
     handlePageSizeChange,
     handleSearch,
     handleCompleteOrder,
+    handleCleanupStale,
     refresh: fetchBillingHistory,
   }
 }

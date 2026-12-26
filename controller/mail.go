@@ -2,9 +2,13 @@ package controller
 
 import (
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
@@ -258,6 +262,84 @@ func SendMailCampaign(c *gin.Context) {
 	common.ApiSuccess(c, gin.H{"campaign_id": campaign.Id, "total": total})
 }
 
+// StopMailCampaign presses the stop button of a queued or running campaign.
+func StopMailCampaign(c *gin.Context) {
+	id := parseLimit(c.Param("id"))
+	campaign, err := mail.StopCampaign(id)
+	if err != nil {
+		common.ApiErrorMsg(c, err.Error())
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": campaign})
+}
+
+// UploadMailImage stores an image for an HTML mail and returns its absolute
+// public URL so recipients can load it from their mail client.
+func UploadMailImage(c *gin.Context) {
+	const maxMailImageBytes = 5 * 1024 * 1024
+	file, err := c.FormFile("file")
+	if err != nil {
+		common.ApiErrorMsg(c, "No image selected.")
+		return
+	}
+	if file.Size <= 0 || file.Size > maxMailImageBytes {
+		common.ApiErrorMsg(c, "Image file must be under 5 MB")
+		return
+	}
+	ext := strings.ToLower(filepath.Ext(file.Filename))
+	if ext != ".jpg" && ext != ".jpeg" && ext != ".png" && ext != ".webp" && ext != ".gif" {
+		common.ApiErrorMsg(c, "Unsupported file format")
+		return
+	}
+	f, err := file.Open()
+	if err != nil {
+		common.ApiErrorMsg(c, "Failed to read file")
+		return
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxMailImageBytes+1))
+	if err != nil || len(data) == 0 || len(data) > maxMailImageBytes {
+		common.ApiErrorMsg(c, "Image file must be under 5 MB")
+		return
+	}
+	contentType := http.DetectContentType(data)
+	if !strings.HasPrefix(contentType, "image/") || strings.Contains(contentType, "svg") {
+		common.ApiErrorMsg(c, "Unsupported file format")
+		return
+	}
+	fileName := fmt.Sprintf("%d_%s%s", time.Now().UnixNano(), common.GetRandomString(8), ext)
+	relPath := "uploads/mail/" + fileName
+	now := common.GetTimestamp()
+	mf := model.ManagedFile{
+		Path:      relPath,
+		Name:      fileName,
+		IsDir:     false,
+		Size:      int64(len(data)),
+		Content:   data,
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
+	if err := model.DB.Create(&mf).Error; err != nil {
+		common.ApiErrorMsg(c, "Failed to save image")
+		return
+	}
+	base := strings.TrimRight(system_setting.ServerAddress, "/")
+	if base == "" {
+		scheme := "http"
+		if c.Request.TLS != nil || strings.EqualFold(c.GetHeader("X-Forwarded-Proto"), "https") {
+			scheme = "https"
+		}
+		base = scheme + "://" + c.Request.Host
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"data": gin.H{
+			"url":  base + "/" + relPath,
+			"path": "/" + relPath,
+		},
+	})
+}
+
 // GetMailCampaign reports the progress of a message.
 func GetMailCampaign(c *gin.Context) {
 	id := parseLimit(c.Param("id"))
@@ -303,11 +385,12 @@ func GetMailStatus(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"data": gin.H{
-			"configured": configured,
-			"server":     common.SMTPServer,
-			"from":       common.SMTPFrom,
-			"encrypted":  common.SMTPSSLEnabled || common.SMTPStartTLSEnabled,
-			"sending":    mail.IsRunning(),
+			"configured":  configured,
+			"server":      common.SMTPServer,
+			"from":        common.SMTPFrom,
+			"encrypted":   common.SMTPSSLEnabled || common.SMTPStartTLSEnabled,
+			"sending":     mail.IsRunning(),
+			"throttle_ms": mail.DefaultThrottle.Milliseconds(),
 		},
 	})
 }

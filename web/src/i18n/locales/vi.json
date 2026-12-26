@@ -10331,6 +10331,22 @@
     "Clear event log": "Xóa nhật ký sự kiện",
     "Clear all events": "Xóa tất cả sự kiện",
     "Event log cleared": "Đã xóa nhật ký sự kiện",
-    "Event log could not be cleared": "Không thể xóa nhật ký sự kiện"
+    "Event log could not be cleared": "Không thể xóa nhật ký sự kiện",
+    "Clean up old payments": "Dọn dẹp thanh toán cũ",
+    "Removed {{count}} old pending or failed payment records": "Đã xóa {{count}} bản ghi thanh toán cũ đang chờ hoặc thất bại",
+    "Failed to clean up old payments": "Không thể dọn dẹp thanh toán cũ",
+    "Removes pending, failed or expired records older than 3 days": "Xóa các bản ghi đang chờ, thất bại hoặc hết hạn cũ hơn 3 ngày",
+    "Placeholders: {username} username, {user_id} user ID, {email} email address, {ticket_id} ticket ID. They are filled when you insert the template into a reply.": "Chỗ giữ chỗ: {username} tên người dùng, {user_id} ID người dùng, {email} địa chỉ email, {ticket_id} ID phiếu hỗ trợ. Chúng được điền khi bạn chèn mẫu vào câu trả lời.",
+    "Placeholders: {username} username, {user_id} user ID, {email} email address, {display_name} display name. They are replaced separately for every recipient.": "Chỗ giữ chỗ: {username} tên người dùng, {user_id} ID người dùng, {email} địa chỉ email, {display_name} tên hiển thị. Chúng được thay thế riêng cho từng người nhận.",
+    "Stopping the campaign...": "Đang dừng chiến dịch...",
+    "The campaign could not be stopped.": "Không thể dừng chiến dịch.",
+    "The image could not be uploaded.": "Không thể tải ảnh lên.",
+    "Image inserted into the message.": "Đã chèn ảnh vào thư.",
+    "Insert image": "Chèn ảnh",
+    "Stopping after the current message…": "Dừng sau thư hiện tại…",
+    "The message was stopped.": "Đã dừng gửi thư.",
+    "Message {{position}} of {{total}}": "Thư {{position}} / {{total}}",
+    "Pause between messages: {{ms}} ms": "Khoảng nghỉ giữa các thư: {{ms}} ms",
+    "Stop sending": "Dừng gửi"
   }
 }

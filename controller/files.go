@@ -682,6 +682,7 @@ func IsPublicUploadsSubpath(cleanPath string) bool {
 		"uploads/ads/",
 		"uploads/avatars/",
 		"uploads/blog/",
+		"uploads/mail/",
 		"uploads/vendors/",
 		"uploads/videos/",
 		"uploads/merged/",

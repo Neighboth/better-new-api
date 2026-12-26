@@ -10331,6 +10331,22 @@
     "Clear event log": "Vider le journal d'événements",
     "Clear all events": "Effacer tous les événements",
     "Event log cleared": "Journal d'événements vidé",
-    "Event log could not be cleared": "Impossible de vider le journal d'événements"
+    "Event log could not be cleared": "Impossible de vider le journal d'événements",
+    "Clean up old payments": "Nettoyer les anciens paiements",
+    "Removed {{count}} old pending or failed payment records": "{{count}} anciens enregistrements de paiement en attente ou échoués supprimés",
+    "Failed to clean up old payments": "Échec du nettoyage des anciens paiements",
+    "Removes pending, failed or expired records older than 3 days": "Supprime les enregistrements en attente, échoués ou expirés de plus de 3 jours",
+    "Placeholders: {username} username, {user_id} user ID, {email} email address, {ticket_id} ticket ID. They are filled when you insert the template into a reply.": "Espaces réservés : {username} nom d’utilisateur, {user_id} ID utilisateur, {email} adresse e-mail, {ticket_id} ID du ticket. Ils sont remplis quand vous insérez le modèle dans une réponse.",
+    "Placeholders: {username} username, {user_id} user ID, {email} email address, {display_name} display name. They are replaced separately for every recipient.": "Espaces réservés : {username} nom d’utilisateur, {user_id} ID utilisateur, {email} adresse e-mail, {display_name} nom affiché. Ils sont remplacés séparément pour chaque destinataire.",
+    "Stopping the campaign...": "Arrêt de la campagne...",
+    "The campaign could not be stopped.": "La campagne n'a pas pu être arrêtée.",
+    "The image could not be uploaded.": "L'image n'a pas pu être téléversée.",
+    "Image inserted into the message.": "Image insérée dans le message.",
+    "Insert image": "Insérer une image",
+    "Stopping after the current message…": "Arrêt après le message en cours…",
+    "The message was stopped.": "Envoi arrêté.",
+    "Message {{position}} of {{total}}": "Message {{position}} sur {{total}}",
+    "Pause between messages: {{ms}} ms": "Pause entre les messages : {{ms}} ms",
+    "Stop sending": "Arrêter l'envoi"
   }
 }

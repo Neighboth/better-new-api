@@ -10331,6 +10331,22 @@
     "Clear event log": "清除事件日志",
     "Clear all events": "清除所有事件",
     "Event log cleared": "事件日志已清除",
-    "Event log could not be cleared": "无法清除事件日志"
+    "Event log could not be cleared": "无法清除事件日志",
+    "Clean up old payments": "清理旧付款记录",
+    "Removed {{count}} old pending or failed payment records": "已删除 {{count}} 条旧的待处理或失败付款记录",
+    "Failed to clean up old payments": "清理旧付款记录失败",
+    "Removes pending, failed or expired records older than 3 days": "删除超过 3 天的待处理、失败或已过期记录",
+    "Placeholders: {username} username, {user_id} user ID, {email} email address, {ticket_id} ticket ID. They are filled when you insert the template into a reply.": "占位符：{username} 用户名，{user_id} 用户 ID，{email} 电子邮箱，{ticket_id} 工单 ID。插入回复模板时会自动填充。",
+    "Placeholders: {username} username, {user_id} user ID, {email} email address, {display_name} display name. They are replaced separately for every recipient.": "占位符：{username} 用户名，{user_id} 用户 ID，{email} 电子邮箱，{display_name} 显示名称。会为每位收件人分别替换。",
+    "Stopping the campaign...": "正在停止发送...",
+    "The campaign could not be stopped.": "无法停止发送。",
+    "The image could not be uploaded.": "图片无法上传。",
+    "Image inserted into the message.": "图片已插入邮件。",
+    "Insert image": "插入图片",
+    "Stopping after the current message…": "当前邮件发送后停止…",
+    "The message was stopped.": "发送已停止。",
+    "Message {{position}} of {{total}}": "第 {{position}} / {{total}} 封邮件",
+    "Pause between messages: {{ms}} ms": "邮件间隔：{{ms}} 毫秒",
+    "Stop sending": "停止发送"
   }
 }

@@ -10331,6 +10331,22 @@
     "Clear event log": "Olay kaydını temizle",
     "Clear all events": "Tüm olayları temizle",
     "Event log cleared": "Olay kaydı temizlendi",
-    "Event log could not be cleared": "Olay kaydı temizlenemedi"
+    "Event log could not be cleared": "Olay kaydı temizlenemedi",
+    "Clean up old payments": "Eski ödemeleri temizle",
+    "Removed {{count}} old pending or failed payment records": "{{count}} eski bekleyen veya hatalı ödeme kaydı silindi",
+    "Failed to clean up old payments": "Eski ödemeler temizlenemedi",
+    "Removes pending, failed or expired records older than 3 days": "3 günden eski bekleyen, başarısız veya süresi dolmuş kayıtları siler",
+    "Placeholders: {username} username, {user_id} user ID, {email} email address, {ticket_id} ticket ID. They are filled when you insert the template into a reply.": "Yer tutucular: {username} kullanıcı adı, {user_id} kullanıcı kimliği, {email} e-posta adresi, {ticket_id} talep kimliği. Şablonu yanıta eklediğinizde doldurulur.",
+    "Placeholders: {username} username, {user_id} user ID, {email} email address, {display_name} display name. They are replaced separately for every recipient.": "Yer tutucular: {username} kullanıcı adı, {user_id} kullanıcı kimliği, {email} e-posta adresi, {display_name} görünen ad. Her alıcı için ayrı ayrı doldurulur.",
+    "Stopping the campaign...": "Gönderim durduruluyor...",
+    "The campaign could not be stopped.": "Gönderim durdurulamadı.",
+    "The image could not be uploaded.": "Resim yüklenemedi.",
+    "Image inserted into the message.": "Resim mesaja eklendi.",
+    "Insert image": "Resim ekle",
+    "Stopping after the current message…": "Mevcut mesajdan sonra durduruluyor…",
+    "The message was stopped.": "Gönderim durduruldu.",
+    "Message {{position}} of {{total}}": "{{total}} mesajdan {{position}}. mesaj",
+    "Pause between messages: {{ms}} ms": "Mesajlar arası bekleme: {{ms}} ms",
+    "Stop sending": "Göndermeyi durdur"
   }
 }

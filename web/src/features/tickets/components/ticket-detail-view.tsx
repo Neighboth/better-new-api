@@ -58,6 +58,7 @@ import {
   TICKET_MAX_MESSAGE_BYTES,
 } from '../lib/attachment-files'
 import { buildTicketPresenceAttachments } from '../lib/presence-attachments'
+import { renderTicketTemplate } from '../lib/template-placeholders'
 import type {
   Ticket,
   TicketMessage,
@@ -1067,10 +1068,16 @@ export function TicketDetailView({
                   {isAdminView && (
                     <TicketTemplatesPopover
                       onSelectTemplate={(tplContent) => {
+                        const rendered = renderTicketTemplate(tplContent, {
+                          username: ticket?.user_name,
+                          userId: ticket?.user_id,
+                          email: ticket?.user_email,
+                          ticketId: ticket?.id,
+                        })
                         handleReplyChange(
                           replyText.trim()
-                            ? `${replyText.trimEnd()}\n${tplContent}`
-                            : tplContent
+                            ? `${replyText.trimEnd()}\n${rendered}`
+                            : rendered
                         )
                       }}
                     />

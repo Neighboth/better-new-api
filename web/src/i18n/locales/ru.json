@@ -10331,6 +10331,22 @@
     "Clear event log": "Очистить журнал событий",
     "Clear all events": "Очистить все события",
     "Event log cleared": "Журнал событий очищен",
-    "Event log could not be cleared": "Не удалось очистить журнал событий"
+    "Event log could not be cleared": "Не удалось очистить журнал событий",
+    "Clean up old payments": "Очистить старые платежи",
+    "Removed {{count}} old pending or failed payment records": "Удалено старых записей об ожидающих или неудачных платежах: {{count}}",
+    "Failed to clean up old payments": "Не удалось очистить старые платежи",
+    "Removes pending, failed or expired records older than 3 days": "Удаляет ожидающие, неудачные или просроченные записи старше 3 дней",
+    "Placeholders: {username} username, {user_id} user ID, {email} email address, {ticket_id} ticket ID. They are filled when you insert the template into a reply.": "Плейсхолдеры: {username} имя пользователя, {user_id} ID пользователя, {email} адрес электронной почты, {ticket_id} ID обращения. Они заполняются при вставке шаблона в ответ.",
+    "Placeholders: {username} username, {user_id} user ID, {email} email address, {display_name} display name. They are replaced separately for every recipient.": "Плейсхолдеры: {username} имя пользователя, {user_id} ID пользователя, {email} адрес электронной почты, {display_name} отображаемое имя. Они подставляются отдельно для каждого получателя.",
+    "Stopping the campaign...": "Остановка рассылки...",
+    "The campaign could not be stopped.": "Не удалось остановить рассылку.",
+    "The image could not be uploaded.": "Не удалось загрузить изображение.",
+    "Image inserted into the message.": "Изображение вставлено в письмо.",
+    "Insert image": "Вставить изображение",
+    "Stopping after the current message…": "Остановка после текущего письма…",
+    "The message was stopped.": "Рассылка остановлена.",
+    "Message {{position}} of {{total}}": "Письмо {{position}} из {{total}}",
+    "Pause between messages: {{ms}} ms": "Пауза между письмами: {{ms}} мс",
+    "Stop sending": "Остановить отправку"
   }
 }

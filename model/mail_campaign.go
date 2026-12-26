@@ -13,10 +13,12 @@ import (
 
 // The states of a campaign of the mail of the installation.
 const (
-	MailCampaignQueued = "queued"
-	MailCampaignActive = "running"
-	MailCampaignDone   = "done"
-	MailCampaignFailed = "failed"
+	MailCampaignQueued   = "queued"
+	MailCampaignActive   = "running"
+	MailCampaignStopping = "stopping"
+	MailCampaignStopped  = "stopped"
+	MailCampaignDone     = "done"
+	MailCampaignFailed   = "failed"
 )
 
 // MailCampaign is one message that the administrator writes for the users.
@@ -114,6 +116,14 @@ func ListMailCampaigns(limit int) ([]MailCampaign, error) {
 // left the installation and decides.
 func MarkInterruptedMailCampaigns() error {
 	now := time.Now().Unix()
+	if err := DB.Model(&MailCampaign{}).
+		Where("status = ?", MailCampaignStopping).
+		Updates(map[string]any{
+			"status":   MailCampaignStopped,
+			"ended_at": now,
+		}).Error; err != nil {
+		return err
+	}
 	return DB.Model(&MailCampaign{}).
 		Where("status = ?", MailCampaignActive).
 		Updates(map[string]any{

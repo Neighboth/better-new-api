@@ -208,9 +208,36 @@ func WrapHTML(body string, language string, promotional bool, userId int) string
 </html>`, direction, html.EscapeString(common.SystemName), html.EscapeString(common.SystemName), body, footer)
 }
 
+// RenderMailPlaceholders replaces the per-recipient placeholders of a mail
+// subject or body: {username}, {user_id}, {email} and {display_name}. When
+// escapeHtml is set the values are HTML-escaped so a username can never inject
+// markup into an HTML message.
+func RenderMailPlaceholders(text string, recipient model.MailRecipient, escapeHtml bool) string {
+	username := recipient.Username
+	displayName := recipientDisplayName(recipient)
+	email := recipient.Email
+	if escapeHtml {
+		username = html.EscapeString(username)
+		displayName = html.EscapeString(displayName)
+		email = html.EscapeString(email)
+	}
+	return strings.NewReplacer(
+		"{username}", username,
+		"{user_id}", strconv.Itoa(recipient.Id),
+		"{email}", email,
+		"{display_name}", displayName,
+	).Replace(text)
+}
+
 // BuildMessage writes the message of one reader.
 // Content is sent exactly as written by the administrator without outer card/box wrappers.
 func BuildMessage(subject string, body string, isHtml bool, promotional bool, recipient model.MailRecipient) common.MailMessage {
+	subject = RenderMailPlaceholders(subject, recipient, false)
+	if isHtml {
+		body = RenderMailPlaceholders(body, recipient, true)
+	} else {
+		body = RenderMailPlaceholders(body, recipient, false)
+	}
 	var htmlBody string
 	var textBody string
 	if isHtml {
@@ -254,6 +281,41 @@ func recipientDisplayName(recipient model.MailRecipient) string {
 	return name
 }
 
+// ErrCampaignStopped is returned by the sender loop when an administrator
+// presses the stop button of a running campaign.
+var ErrCampaignStopped = errors.New("campaign stopped by the administrator")
+
+var campaignStops sync.Map // campaign id -> struct{}
+
+// StopCampaign asks a queued or running campaign to stop. A queued campaign is
+// marked stopped at once; a running campaign is marked stopping and the sender
+// loop stops before the next message and records stopped.
+func StopCampaign(id int) (*model.MailCampaign, error) {
+	if id <= 0 {
+		return nil, errors.New("the campaign is not known")
+	}
+	campaign, err := model.GetMailCampaign(id)
+	if err != nil {
+		return nil, err
+	}
+	switch campaign.Status {
+	case model.MailCampaignQueued:
+		campaignStops.Store(id, struct{}{})
+		_ = model.UpdateMailCampaign(id, map[string]any{
+			"status":   model.MailCampaignStopped,
+			"ended_at": time.Now().Unix(),
+		})
+		campaign.Status = model.MailCampaignStopped
+	case model.MailCampaignActive:
+		campaignStops.Store(id, struct{}{})
+		_ = model.UpdateMailCampaign(id, map[string]any{"status": model.MailCampaignStopping})
+		campaign.Status = model.MailCampaignStopping
+	default:
+		return nil, errors.New("the campaign is not running")
+	}
+	return campaign, nil
+}
+
 // SendCampaign writes a campaign to its readers.
 //
 // The sending runs in the background: the page of the administrator answers
@@ -264,12 +326,20 @@ func SendCampaign(campaignId int) {
 }
 
 func runCampaign(campaignId int) {
+	defer campaignStops.Delete(campaignId)
 	campaign, err := model.GetMailCampaign(campaignId)
 	if err != nil {
 		common.SysError(fmt.Sprintf("mail campaign %d: %s", campaignId, err.Error()))
 		return
 	}
 	if campaign.Status != model.MailCampaignQueued {
+		return
+	}
+	if _, stopped := campaignStops.Load(campaignId); stopped {
+		_ = model.UpdateMailCampaign(campaignId, map[string]any{
+			"status":   model.MailCampaignStopped,
+			"ended_at": time.Now().Unix(),
+		})
 		return
 	}
 
@@ -308,6 +378,9 @@ func runCampaign(campaignId int) {
 	var iterErr error
 	_, iterErr = model.IterateMailRecipients(ids, campaign.IsPromotional, 200, func(batch []model.MailRecipient) error {
 		for index, recipient := range batch {
+			if _, stopped := campaignStops.Load(campaign.Id); stopped {
+				return ErrCampaignStopped
+			}
 			if senderErr != nil || sender == nil || sender.Exhausted() {
 				if sender != nil {
 					sender.Close()
@@ -360,7 +433,11 @@ func runCampaign(campaignId int) {
 
 	endedAt := time.Now().Unix()
 	status := model.MailCampaignDone
-	if iterErr != nil {
+	if errors.Is(iterErr, ErrCampaignStopped) {
+		status = model.MailCampaignStopped
+		lastError = ""
+		iterErr = nil
+	} else if iterErr != nil {
 		status = model.MailCampaignFailed
 		lastError = iterErr.Error()
 	} else if sent == 0 && failed > 0 {

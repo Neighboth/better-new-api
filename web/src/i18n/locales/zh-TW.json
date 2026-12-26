@@ -10331,6 +10331,22 @@
     "Clear event log": "清除事件記錄",
     "Clear all events": "清除所有事件",
     "Event log cleared": "事件記錄已清除",
-    "Event log could not be cleared": "無法清除事件記錄"
+    "Event log could not be cleared": "無法清除事件記錄",
+    "Clean up old payments": "清理舊付款記錄",
+    "Removed {{count}} old pending or failed payment records": "已刪除 {{count}} 筆舊的待處理或失敗付款記錄",
+    "Failed to clean up old payments": "清理舊付款記錄失敗",
+    "Removes pending, failed or expired records older than 3 days": "刪除超過 3 天的待處理、失敗或已過期記錄",
+    "Placeholders: {username} username, {user_id} user ID, {email} email address, {ticket_id} ticket ID. They are filled when you insert the template into a reply.": "預留位置：{username} 使用者名稱，{user_id} 使用者 ID，{email} 電子郵件，{ticket_id} 工單 ID。插入回覆範本時會自動填入。",
+    "Placeholders: {username} username, {user_id} user ID, {email} email address, {display_name} display name. They are replaced separately for every recipient.": "預留位置：{username} 使用者名稱，{user_id} 使用者 ID，{email} 電子郵件，{display_name} 顯示名稱。會為每位收件者分別取代。",
+    "Stopping the campaign...": "正在停止寄送...",
+    "The campaign could not be stopped.": "無法停止寄送。",
+    "The image could not be uploaded.": "圖片無法上傳。",
+    "Image inserted into the message.": "圖片已插入郵件。",
+    "Insert image": "插入圖片",
+    "Stopping after the current message…": "目前郵件寄送後停止…",
+    "The message was stopped.": "寄送已停止。",
+    "Message {{position}} of {{total}}": "第 {{position}} / {{total}} 封郵件",
+    "Pause between messages: {{ms}} ms": "郵件間隔：{{ms}} 毫秒",
+    "Stop sending": "停止寄送"
   }
 }
