@@ -609,7 +609,7 @@ function ModelHeader(props: { model: PricingModel }) {
   )
 }
 
-function ModelProvidersTable(props: {
+export function ModelProvidersTable(props: {
   model: PricingModel
   tokenUnit: TokenUnit
   priceRate: number
@@ -699,44 +699,51 @@ function ModelProvidersTable(props: {
                       {ch.ttft ? `${ch.ttft.toFixed(2)}s` : '-'}
                     </span>
                   </td>
-                  <td className='text-foreground p-2.5 font-medium'>
+                  <td className='text-foreground p-2.5 font-medium whitespace-nowrap tabular-nums'>
                     {ch.tps ? `${ch.tps.toFixed(1)} t/s` : '-'}
                   </td>
                   <td className='p-2.5'>
-                    <div className='flex items-center gap-1.5'>
-                      <div className='flex items-center gap-0.5'>
-                        {barsFromHistory(ch.uptime_history).map((bar) => (
-                          <div
-                            key={bar.ts}
-                            className={cn(
-                              'w-1 h-3 rounded-xs transition-colors',
-                              // Two states: green when the requests of the
-                              // hour succeeded, red when one of them failed.
-                              // An hour without requests is green as well.
-                              bar.level === 'ok'
-                                ? 'bg-emerald-500'
-                                : 'bg-destructive'
-                            )}
-                            title={
-                              bar.requests === 0
-                                ? t('No requests in this hour')
-                                : `${bar.rate.toFixed(2)}%`
-                            }
-                          />
-                        ))}
+                    {typeof ch.uptime === 'number' &&
+                    Number.isFinite(ch.uptime) ? (
+                      <div className='flex items-center gap-1.5 whitespace-nowrap'>
+                        <div className='flex items-center gap-0.5'>
+                          {barsFromHistory(ch.uptime_history).map((bar) => (
+                            <div
+                              key={bar.ts}
+                              className={cn(
+                                'w-1 h-3 rounded-xs transition-colors',
+                                // Two states: green when the requests of the
+                                // hour succeeded, red when one of them failed.
+                                // An hour without requests is green as well.
+                                bar.level === 'ok'
+                                  ? 'bg-emerald-500'
+                                  : 'bg-destructive'
+                              )}
+                              title={
+                                bar.requests === 0
+                                  ? t('No requests in this hour')
+                                  : `${bar.rate.toFixed(2)}%`
+                              }
+                            />
+                          ))}
+                        </div>
+                        <span
+                          className={cn(
+                            'text-[10px] font-semibold ml-1 tabular-nums',
+                            getSuccessRateTextClass(ch.uptime)
+                          )}
+                        >
+                          {ch.uptime.toFixed(2)}%
+                        </span>
                       </div>
+                    ) : (
                       <span
-                        className={cn(
-                          'text-[10px] font-semibold ml-1 tabular-nums',
-                          // A channel without a measurement served nothing
-                          // and lost nothing: the square reads as a hundred
-                          // percent, the same number as the card of the model.
-                          getSuccessRateTextClass(ch.uptime ?? NO_REQUEST_RATE)
-                        )}
+                        className='text-muted-foreground'
+                        title={t('No measured requests for this provider')}
                       >
-                        {(ch.uptime ?? NO_REQUEST_RATE).toFixed(2)}%
+                        -
                       </span>
-                    </div>
+                    )}
                   </td>
                 </tr>
               )

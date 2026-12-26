@@ -1312,11 +1312,12 @@ func SetTicketTyping(c *gin.Context) {
 }
 
 type TicketPresenceRequest struct {
-	Page             string `json:"page"`
-	WidgetOpen       bool   `json:"widget_open"`
-	Draft            string `json:"draft"`
-	AttachmentsCount int    `json:"attachments_count"`
-	IsTyping         bool   `json:"is_typing"`
+	Page             string                             `json:"page"`
+	WidgetOpen       bool                               `json:"widget_open"`
+	Draft            string                             `json:"draft"`
+	Attachments      []service.TicketPresenceAttachment `json:"attachments"`
+	AttachmentsCount int                                `json:"attachments_count"`
+	IsTyping         bool                               `json:"is_typing"`
 }
 
 // SetTicketPresence records an authenticated visitor's current page, widget
@@ -1347,7 +1348,7 @@ func SetTicketPresence(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"success": false, "message": "Invalid request payload"})
 		return
 	}
-	service.GlobalTicketHub.SetUserPresence(ticketId, req.Page, req.WidgetOpen, req.Draft, req.IsTyping, req.AttachmentsCount)
+	service.GlobalTicketHub.SetUserPresence(ticketId, req.Page, req.WidgetOpen, req.Draft, req.IsTyping, req.Attachments, req.AttachmentsCount)
 	c.JSON(http.StatusOK, gin.H{"success": true})
 }
 
@@ -1375,6 +1376,6 @@ func SetGuestTicketPresence(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"success": false, "message": "Invalid request payload"})
 		return
 	}
-	service.GlobalTicketHub.SetUserPresence(ticket.Id, req.Page, req.WidgetOpen, req.Draft, req.IsTyping, req.AttachmentsCount)
+	service.GlobalTicketHub.SetUserPresence(ticket.Id, req.Page, req.WidgetOpen, req.Draft, req.IsTyping, req.Attachments, req.AttachmentsCount)
 	c.JSON(http.StatusOK, gin.H{"success": true})
 }

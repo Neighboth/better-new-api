@@ -64,6 +64,8 @@ import {
   classifyLocalFile,
   TICKET_MAX_MESSAGE_BYTES,
 } from '../lib/attachment-files'
+import { buildTicketPresenceAttachments } from '../lib/presence-attachments'
+import type { TicketPresenceAttachment } from '../types'
 import {
   TicketAttachmentPreviewBar,
   TicketMessageAttachments,
@@ -402,6 +404,31 @@ export function LiveSupportWidget() {
   >(null)
   const presenceLastSentRef = useRef(0)
   const presenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const [presenceAttachments, setPresenceAttachments] = useState<
+    TicketPresenceAttachment[]
+  >([])
+  const presenceFiles = auth.user ? pendingUserFiles : pendingGuestFiles
+
+  // Pending attachments are still local; share small previews with the admin
+  // through the ephemeral presence channel while the visitor is typing.
+  useEffect(() => {
+    if (!open || presenceFiles.length === 0) {
+      setPresenceAttachments((prev) => (prev.length === 0 ? prev : []))
+      return
+    }
+    let cancelled = false
+    void buildTicketPresenceAttachments(presenceFiles)
+      .then((items) => {
+        if (!cancelled) setPresenceAttachments(items)
+      })
+      .catch(() => {
+        if (!cancelled) setPresenceAttachments([])
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [open, presenceFiles])
+
   let activeDraft = ''
   if (open) {
     activeDraft = auth.user ? quickMessage : guestReply
@@ -443,16 +470,16 @@ export function LiveSupportWidget() {
         ? `${window.location.pathname}${window.location.search}`.slice(0, 300)
         : ''
     let attachmentsCount = 0
+    let attachments: TicketPresenceAttachment[] = []
     if (isOpen) {
-      attachmentsCount =
-        target.mode === 'guest'
-          ? pendingGuestFiles.length
-          : pendingUserFiles.length
+      attachmentsCount = presenceAttachments.length || presenceFiles.length
+      attachments = presenceAttachments
     }
     const payload = {
       page,
       widget_open: isOpen,
       draft,
+      attachments,
       attachments_count: attachmentsCount,
       is_typing: isOpen && (draft.trim().length > 0 || attachmentsCount > 0),
     }
@@ -462,7 +489,12 @@ export function LiveSupportWidget() {
     } else {
       void setTicketPresence(target.ticketId, payload).catch(() => {})
     }
-  }, [isEnabled, pendingGuestFiles.length, pendingUserFiles.length])
+  }, [isEnabled, presenceFiles.length, presenceAttachments])
+
+  useEffect(() => {
+    if (!presenceTargetKey || !open || presenceAttachments.length === 0) return
+    sendPresence()
+  }, [presenceTargetKey, open, presenceAttachments, sendPresence])
 
   useEffect(() => {
     if (!presenceTargetKey) return

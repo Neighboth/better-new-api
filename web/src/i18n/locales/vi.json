@@ -10318,6 +10318,12 @@
     "Studio reference is empty": "Tệp tham chiếu Studio trống",
     "Studio reference exceeds the selected model's size limit ({{limit}})": "Tệp tham chiếu Studio vượt quá giới hạn kích thước của mô hình đã chọn ({{limit}})",
     "The selected model does not support video editing. Choose a model that accepts reference videos or generate without a source video.": "Mô hình đã chọn không hỗ trợ chỉnh sửa video. Hãy chọn mô hình chấp nhận video tham chiếu hoặc tạo mà không có video nguồn.",
-    "reference file exceeds the selected model's size limit ({{limit}})": "tệp tham chiếu vượt quá giới hạn kích thước của mô hình đã chọn ({{limit}})"
+    "reference file exceeds the selected model's size limit ({{limit}})": "tệp tham chiếu vượt quá giới hạn kích thước của mô hình đã chọn ({{limit}})",
+    "Mail delivery": "Gửi thư",
+    "Mail kind": "Loại thư",
+    "Recipient": "Người nhận",
+    "Delivery status": "Trạng thái gửi",
+    "Error class": "Nhóm lỗi",
+    "No measured requests for this provider": "Chưa có yêu cầu nào được đo cho nhà cung cấp này"
   }
 }

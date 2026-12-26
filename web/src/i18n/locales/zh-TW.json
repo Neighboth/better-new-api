@@ -10318,6 +10318,12 @@
     "Studio reference is empty": "Studio 參考檔案是空的",
     "Studio reference exceeds the selected model's size limit ({{limit}})": "Studio 參考檔案超出所選模型的大小限制（{{limit}}）",
     "The selected model does not support video editing. Choose a model that accepts reference videos or generate without a source video.": "所選模型不支援影片編輯。請選擇接受參考影片的模型，或不帶來源影片產生。",
-    "reference file exceeds the selected model's size limit ({{limit}})": "參考檔案超出所選模型的大小限制（{{limit}}）"
+    "reference file exceeds the selected model's size limit ({{limit}})": "參考檔案超出所選模型的大小限制（{{limit}}）",
+    "Mail delivery": "郵件寄送",
+    "Mail kind": "郵件類型",
+    "Recipient": "收件者",
+    "Delivery status": "寄送狀態",
+    "Error class": "錯誤類別",
+    "No measured requests for this provider": "此供應商尚無已測量的請求"
   }
 }

@@ -10,6 +10,7 @@ type Store interface {
 type Sample struct {
 	Model        string
 	Group        string
+	ChannelId    int
 	LatencyMs    int64
 	TtftMs       int64
 	HasTtft      bool
@@ -79,9 +80,22 @@ type SummaryAllResult struct {
 }
 
 type bucketKey struct {
-	model    string
-	group    string
-	bucketTs int64
+	model     string
+	group     string
+	bucketTs  int64
+	channelId int
+}
+
+// ChannelSummary is the measured performance of one channel (provider) over
+// the requested window. It is keyed by the channel id, not by the model: the
+// provider row of the model square must report what that provider actually
+// served instead of repeating the model-level number.
+type ChannelSummary struct {
+	ChannelId     int            `json:"channel_id"`
+	RequestCount  int64          `json:"-"`
+	SuccessRate   float64        `json:"success_rate"`
+	AvgTps        float64        `json:"avg_tps"`
+	UptimeBuckets []UptimeBucket `json:"uptime_buckets,omitempty"`
 }
 
 type counters struct {

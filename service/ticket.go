@@ -40,17 +40,28 @@ type TicketClientTimezone struct {
 	HasOffset bool
 }
 
+// TicketPresenceAttachment is a pending draft attachment preview shared with
+// the admin who is viewing the live-support ticket. Only a small thumbnail
+// (data URL) for images/videos is kept in memory with the ephemeral presence.
+type TicketPresenceAttachment struct {
+	Name    string `json:"name,omitempty"`
+	Kind    string `json:"kind,omitempty"`
+	Size    int64  `json:"size,omitempty"`
+	Preview string `json:"preview,omitempty"`
+}
+
 // TicketPresence is the ephemeral live-support presence of the user/visitor of
 // a ticket: the page they are on, whether the widget is open and the draft text
 // they are currently typing. It is intentionally kept in memory only and
 // expires automatically when the client stops reporting.
 type TicketPresence struct {
-	Page             string `json:"page,omitempty"`
-	WidgetOpen       bool   `json:"widget_open"`
-	Draft            string `json:"draft,omitempty"`
-	AttachmentsCount int    `json:"attachments_count,omitempty"`
-	IsTyping         bool   `json:"is_typing"`
-	UpdatedAt        int64  `json:"updated_at,omitempty"`
+	Page             string                     `json:"page,omitempty"`
+	WidgetOpen       bool                       `json:"widget_open"`
+	Draft            string                     `json:"draft,omitempty"`
+	Attachments      []TicketPresenceAttachment `json:"attachments,omitempty"`
+	AttachmentsCount int                        `json:"attachments_count,omitempty"`
+	IsTyping         bool                       `json:"is_typing"`
+	UpdatedAt        int64                      `json:"updated_at,omitempty"`
 }
 
 type TicketHub struct {
@@ -199,11 +210,62 @@ func sanitizePresenceText(value string, maxRunes int) string {
 	return strings.TrimSpace(b.String())
 }
 
-// SetUserPresence records the visitor's current page, widget state and draft
-// text, then broadcasts it to admins viewing this ticket.
-func (h *TicketHub) SetUserPresence(ticketId int, page string, widgetOpen bool, draft string, isTyping bool, attachmentsCount int) {
+const (
+	ticketPresenceMaxAttachments  = 6
+	ticketPresenceMaxPreviewChars = 96 << 10
+	ticketPresenceMaxTotalPreview = 240 << 10
+)
+
+func sanitizePresenceAttachments(items []TicketPresenceAttachment) []TicketPresenceAttachment {
+	if len(items) == 0 {
+		return nil
+	}
+	out := make([]TicketPresenceAttachment, 0, min(len(items), ticketPresenceMaxAttachments))
+	totalPreview := 0
+	for _, item := range items {
+		if len(out) >= ticketPresenceMaxAttachments {
+			break
+		}
+		kind := strings.ToLower(strings.TrimSpace(item.Kind))
+		if kind != "image" && kind != "video" && kind != "file" {
+			kind = "file"
+		}
+		name := sanitizePresenceText(item.Name, 120)
+		size := item.Size
+		if size < 0 {
+			size = 0
+		}
+		if size > 1<<40 {
+			size = 1 << 40
+		}
+		preview := strings.TrimSpace(item.Preview)
+		if kind == "image" || kind == "video" {
+			if strings.HasPrefix(preview, "data:image/") &&
+				len(preview) <= ticketPresenceMaxPreviewChars &&
+				totalPreview+len(preview) <= ticketPresenceMaxTotalPreview &&
+				!strings.ContainsAny(preview, "\r\n") {
+				totalPreview += len(preview)
+			} else {
+				preview = ""
+			}
+		} else {
+			preview = ""
+		}
+		out = append(out, TicketPresenceAttachment{Name: name, Kind: kind, Size: size, Preview: preview})
+	}
+	return out
+}
+
+// SetUserPresence records the visitor's current page, widget state, draft
+// text and pending attachment previews, then broadcasts it to admins viewing
+// this ticket.
+func (h *TicketHub) SetUserPresence(ticketId int, page string, widgetOpen bool, draft string, isTyping bool, attachments []TicketPresenceAttachment, attachmentsCount int) {
 	if ticketId <= 0 {
 		return
+	}
+	cleanAttachments := sanitizePresenceAttachments(attachments)
+	if len(cleanAttachments) > 0 {
+		attachmentsCount = len(cleanAttachments)
 	}
 	if attachmentsCount < 0 {
 		attachmentsCount = 0
@@ -215,6 +277,7 @@ func (h *TicketHub) SetUserPresence(ticketId int, page string, widgetOpen bool, 
 		Page:             sanitizePresenceText(page, 300),
 		WidgetOpen:       widgetOpen,
 		Draft:            sanitizePresenceText(draft, 500),
+		Attachments:      cleanAttachments,
 		AttachmentsCount: attachmentsCount,
 		IsTyping:         (isTyping && sanitizePresenceText(draft, 500) != "") || attachmentsCount > 0,
 		UpdatedAt:        time.Now().Unix(),
@@ -510,7 +573,13 @@ func (c *TicketClient) readPump() {
 			if rawCount, ok := incoming["attachments_count"].(float64); ok && rawCount > 0 {
 				attachmentsCount = int(rawCount)
 			}
-			c.Hub.SetUserPresence(ticketId, page, widgetOpen, draft, isTyping, attachmentsCount)
+			var attachments []TicketPresenceAttachment
+			if rawAttachments, ok := incoming["attachments"]; ok && rawAttachments != nil {
+				if encoded, mErr := common.Marshal(rawAttachments); mErr == nil {
+					_ = common.Unmarshal(encoded, &attachments)
+				}
+			}
+			c.Hub.SetUserPresence(ticketId, page, widgetOpen, draft, isTyping, attachments, attachmentsCount)
 		case "send_message":
 			// Live chat or ticket message sent over WebSocket
 			content, _ := incoming["content"].(string)

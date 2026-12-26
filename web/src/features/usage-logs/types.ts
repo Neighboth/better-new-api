@@ -184,6 +184,13 @@ export interface LogOtherData {
     dimension?: string
     candidates?: number
   }
+  // Outbound mail delivery metadata (usage log type 8).
+  mail?: {
+    kind?: string
+    recipient?: string
+    status?: string
+    error_class?: string
+  }
   request_conversion?: string[]
   ws?: boolean
   audio?: boolean

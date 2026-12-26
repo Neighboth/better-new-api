@@ -128,6 +128,61 @@ func PerfMetricStartTime(hours int) int64 {
 	}
 	return time.Now().Add(-time.Duration(hours) * time.Hour).Unix()
 }
+
+// PerfMetricChannel stores aggregated relay performance per channel (provider)
+// and bucket. It powers the per-provider uptime and TPS on the model square
+// instead of copying the model-level value onto every provider row.
+type PerfMetricChannel struct {
+	Id           int   `json:"id" gorm:"primaryKey"`
+	ChannelId    int   `json:"channel_id" gorm:"uniqueIndex:idx_perf_channel_bucket,priority:1;index:idx_perf_channel_ts"`
+	BucketTs     int64 `json:"bucket_ts" gorm:"uniqueIndex:idx_perf_channel_bucket,priority:2"`
+	RequestCount int64 `json:"-" gorm:"default:0"`
+	SuccessCount int64 `json:"-" gorm:"default:0"`
+	OutputTokens int64 `json:"-" gorm:"default:0"`
+	GenerationMs int64 `json:"-" gorm:"default:0"`
+}
+
+func (PerfMetricChannel) TableName() string {
+	return "perf_metric_channels"
+}
+
+func UpsertPerfMetricChannel(metric *PerfMetricChannel) error {
+	if metric == nil || metric.RequestCount == 0 || metric.ChannelId <= 0 {
+		return nil
+	}
+	return DB.Clauses(clause.OnConflict{
+		Columns: []clause.Column{{Name: "channel_id"}, {Name: "bucket_ts"}},
+		DoUpdates: clause.Assignments(map[string]interface{}{
+			"request_count": gorm.Expr("perf_metric_channels.request_count + ?", metric.RequestCount),
+			"success_count": gorm.Expr("perf_metric_channels.success_count + ?", metric.SuccessCount),
+			"output_tokens": gorm.Expr("perf_metric_channels.output_tokens + ?", metric.OutputTokens),
+			"generation_ms": gorm.Expr("perf_metric_channels.generation_ms + ?", metric.GenerationMs),
+		}),
+	}).Create(metric).Error
+}
+
+func GetPerfMetricChannels(startTs int64, endTs int64) ([]PerfMetricChannel, error) {
+	var metrics []PerfMetricChannel
+	err := DB.Model(&PerfMetricChannel{}).
+		Where("bucket_ts >= ? AND bucket_ts <= ?", startTs, endTs).
+		Order("bucket_ts ASC").
+		Find(&metrics).Error
+	return metrics, err
+}
+
+func DeletePerfMetricChannelsBefore(cutoffTs int64) error {
+	if cutoffTs <= 0 {
+		return nil
+	}
+	return DB.Where("bucket_ts < ?", cutoffTs).Delete(&PerfMetricChannel{}).Error
+}
+
 func DeleteAllPerfMetrics() error {
-	return DB.Exec("DELETE FROM perf_metrics").Error
+	if err := DB.Exec("DELETE FROM perf_metrics").Error; err != nil {
+		return err
+	}
+	if err := DB.Exec("DELETE FROM perf_metric_channels").Error; err != nil {
+		return err
+	}
+	return nil
 }

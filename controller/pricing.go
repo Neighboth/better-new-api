@@ -59,18 +59,24 @@ var pricingUptimeCache = struct {
 	sync.Mutex
 	fetchedAt time.Time
 	models    map[string]pricingUptimeEntry
+	channels  map[int]pricingUptimeEntry
 }{}
 
 const pricingUptimeTTL = 30 * time.Second
 
-func loadPricingUptime() map[string]pricingUptimeEntry {
+// loadPricingUptime returns the measured performance of every model and every
+// channel (provider). The uptime of a provider row is the rate of the requests
+// that this provider actually served, not a copy of the model-level rate: a
+// provider without a measurement stays absent and its row shows a dash.
+func loadPricingUptime() (map[string]pricingUptimeEntry, map[int]pricingUptimeEntry) {
 	pricingUptimeCache.Lock()
 	defer pricingUptimeCache.Unlock()
 	if len(pricingUptimeCache.models) > 0 && time.Since(pricingUptimeCache.fetchedAt) < pricingUptimeTTL {
-		return pricingUptimeCache.models
+		return pricingUptimeCache.models, pricingUptimeCache.channels
 	}
 
 	models := map[string]pricingUptimeEntry{}
+	channels := map[int]pricingUptimeEntry{}
 	// The window of the card is the last day, the same window the card draws.
 	summary, err := perfmetrics.QuerySummaryAll(24, nil)
 	if err == nil {
@@ -91,21 +97,35 @@ func loadPricingUptime() map[string]pricingUptimeEntry {
 			models[item.ModelName] = pricingUptimeEntry{Rate: item.SuccessRate, History: history, AvgTps: item.AvgTps}
 		}
 	}
+	if channelSummary, channelErr := perfmetrics.QueryChannelSummaryAll(24); channelErr == nil {
+		for channelId, item := range channelSummary {
+			history := make([]*float64, len(item.UptimeBuckets))
+			for index, bucket := range item.UptimeBuckets {
+				if bucket.RequestCount == 0 {
+					continue
+				}
+				rate := bucket.SuccessRate
+				history[index] = &rate
+			}
+			channels[channelId] = pricingUptimeEntry{Rate: item.SuccessRate, History: history, AvgTps: item.AvgTps}
+		}
+	}
 
 	pricingUptimeCache.models = models
+	pricingUptimeCache.channels = channels
 	pricingUptimeCache.fetchedAt = time.Now()
-	return models
+	return models, channels
 }
 
 // applyPricingUptime writes the measured uptime into the pricing payload.
 //
-// Every channel of a model serves the requests of the model, the measured
-// uptime is therefore the uptime of the model and it is written on every
-// channel of it. The number of the channel table and the number of the card are
-// the same number.
+// Every provider row carries the measurement of its own channel; a channel
+// that served no measured request keeps Uptime nil instead of borrowing the
+// model-level rate, so the provider table never shows the same number for
+// every provider.
 func applyPricingUptime(pricing []model.Pricing) []model.Pricing {
-	uptimes := loadPricingUptime()
-	if len(uptimes) == 0 {
+	_, channelUptimes := loadPricingUptime()
+	if len(channelUptimes) == 0 {
 		return pricing
 	}
 	// The channels of the cached pricing are shared by every request of the
@@ -116,17 +136,16 @@ func applyPricingUptime(pricing []model.Pricing) []model.Pricing {
 			channels := make([]model.PricingChannel, len(item.Channels))
 			copy(channels, item.Channels)
 			item.Channels = channels
-			if entry, ok := uptimes[item.ModelName]; ok {
+			for channelIndex := range channels {
+				entry, ok := channelUptimes[channels[channelIndex].Id]
+				if !ok {
+					continue
+				}
 				rate := entry.Rate
-				for channelIndex := range channels {
-					channels[channelIndex].Uptime = &rate
-					channels[channelIndex].UptimeHistory = entry.History
-					// The measured throughput of the model is the only real
-					// throughput available for its rows; a model without a
-					// measurement keeps TPS unset instead of a fabricated value.
-					if entry.AvgTps > 0 {
-						channels[channelIndex].TPS = entry.AvgTps
-					}
+				channels[channelIndex].Uptime = &rate
+				channels[channelIndex].UptimeHistory = entry.History
+				if entry.AvgTps > 0 {
+					channels[channelIndex].TPS = entry.AvgTps
 				}
 			}
 		}

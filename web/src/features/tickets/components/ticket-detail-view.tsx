@@ -57,7 +57,13 @@ import {
   classifyLocalFile,
   TICKET_MAX_MESSAGE_BYTES,
 } from '../lib/attachment-files'
-import type { Ticket, TicketMessage, TicketPresence } from '../types'
+import { buildTicketPresenceAttachments } from '../lib/presence-attachments'
+import type {
+  Ticket,
+  TicketMessage,
+  TicketPresence,
+  TicketPresenceAttachment,
+} from '../types'
 import {
   TicketAttachmentPreviewBar,
   TicketMessageAttachments,
@@ -88,6 +94,9 @@ export function TicketDetailView({
   const [loading, setLoading] = useState(true)
   const [replyText, setReplyText] = useState('')
   const [pendingFiles, setPendingFiles] = useState<PendingTicketFile[]>([])
+  const [presenceAttachments, setPresenceAttachments] = useState<
+    TicketPresenceAttachment[]
+  >([])
   const [sending, setSending] = useState(false)
   const [csatHover, setCsatHover] = useState(0)
   const [csatSaving, setCsatSaving] = useState(false)
@@ -109,6 +118,26 @@ export function TicketDetailView({
   const presenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const userTypingResetRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
+  // Build compact thumbnails for pending draft attachments so admins can see
+  // what the visitor is about to send, before the message is submitted.
+  useEffect(() => {
+    if (isAdminView || pendingFiles.length === 0) {
+      setPresenceAttachments([])
+      return
+    }
+    let cancelled = false
+    void buildTicketPresenceAttachments(pendingFiles)
+      .then((items) => {
+        if (!cancelled) setPresenceAttachments(items)
+      })
+      .catch(() => {
+        if (!cancelled) setPresenceAttachments([])
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [isAdminView, pendingFiles])
+
   const sendUserPresence = useCallback(
     (draft: string, isTyping: boolean) => {
       if (isAdminView || !ticketId) return
@@ -121,12 +150,19 @@ export function TicketDetailView({
         page,
         widget_open: false,
         draft: draft.slice(0, 500),
-        attachments_count: pendingFiles.length,
-        is_typing: isTyping || pendingFiles.length > 0,
+        attachments: presenceAttachments,
+        attachments_count: presenceAttachments.length || pendingFiles.length,
+        is_typing:
+          isTyping || pendingFiles.length > 0 || presenceAttachments.length > 0,
       }).catch(() => {})
     },
-    [isAdminView, ticketId, pendingFiles.length]
+    [isAdminView, ticketId, pendingFiles.length, presenceAttachments]
   )
+
+  useEffect(() => {
+    if (isAdminView || !ticketId || presenceAttachments.length === 0) return
+    sendUserPresence(replyTextRef.current, false)
+  }, [isAdminView, ticketId, presenceAttachments, sendUserPresence])
 
   const fetchDetail = useCallback(
     async (opts?: { silent?: boolean }) => {
@@ -915,7 +951,8 @@ export function TicketDetailView({
               {isAdminView &&
                 ticket?.is_live_support &&
                 (userPresence?.draft?.trim() ||
-                  (userPresence?.attachments_count ?? 0) > 0) && (
+                  (userPresence?.attachments_count ?? 0) > 0 ||
+                  (userPresence?.attachments?.length ?? 0) > 0) && (
                   <div
                     role='status'
                     aria-label={t('Draft message (not sent yet)')}
@@ -934,6 +971,39 @@ export function TicketDetailView({
                         </span>
                       )}
                     </div>
+                    {(userPresence?.attachments?.length ?? 0) > 0 && (
+                      <div className='flex flex-wrap gap-1.5'>
+                        {userPresence?.attachments?.map((attachment) => (
+                          <span
+                            key={`${attachment.name ?? 'attachment'}:${attachment.size ?? 0}:${attachment.preview?.slice(-24) ?? ''}`}
+                            className='bg-background inline-flex max-w-[220px] items-center gap-1.5 rounded border p-1 text-[11px]'
+                          >
+                            {attachment.preview ? (
+                              <img
+                                src={attachment.preview}
+                                alt={attachment.name ?? ''}
+                                className='h-10 w-10 shrink-0 rounded object-cover'
+                              />
+                            ) : (
+                              <Paperclip
+                                className='text-muted-foreground h-4 w-4 shrink-0'
+                                aria-hidden='true'
+                              />
+                            )}
+                            <span className='min-w-0'>
+                              <span className='block truncate font-medium'>
+                                {attachment.name || t('Attachment')}
+                              </span>
+                              {attachment.kind && (
+                                <span className='text-muted-foreground block text-[10px] uppercase'>
+                                  {attachment.kind}
+                                </span>
+                              )}
+                            </span>
+                          </span>
+                        ))}
+                      </div>
+                    )}
                     <div className='text-foreground text-sm leading-relaxed break-words whitespace-pre-wrap'>
                       {userPresence?.draft?.trim()
                         ? userPresence.draft

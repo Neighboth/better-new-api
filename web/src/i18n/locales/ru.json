@@ -10318,6 +10318,12 @@
     "Studio reference is empty": "Референс Studio пуст",
     "Studio reference exceeds the selected model's size limit ({{limit}})": "Референс Studio превышает ограничение размера выбранной модели ({{limit}})",
     "The selected model does not support video editing. Choose a model that accepts reference videos or generate without a source video.": "Выбранная модель не поддерживает редактирование видео. Выберите модель, принимающую референсные видео, или создайте видео без исходного клипа.",
-    "reference file exceeds the selected model's size limit ({{limit}})": "референсный файл превышает ограничение размера выбранной модели ({{limit}})"
+    "reference file exceeds the selected model's size limit ({{limit}})": "референсный файл превышает ограничение размера выбранной модели ({{limit}})",
+    "Mail delivery": "Отправка письма",
+    "Mail kind": "Тип письма",
+    "Recipient": "Получатель",
+    "Delivery status": "Статус доставки",
+    "Error class": "Класс ошибки",
+    "No measured requests for this provider": "Нет измеренных запросов для этого провайдера"
   }
 }

@@ -50,6 +50,7 @@ func RecordRelaySample(info *relaycommon.RelayInfo, success bool, outputTokens i
 	Record(Sample{
 		Model:        modelName,
 		Group:        info.UsingGroup,
+		ChannelId:    info.ChannelId,
 		LatencyMs:    latencyMs,
 		TtftMs:       ttftMs,
 		HasTtft:      hasTtft,
@@ -79,6 +80,12 @@ func Record(sample Sample) {
 	actual, _ := hotBuckets.LoadOrStore(key, &atomicBucket{})
 	actual.(*atomicBucket).add(sample)
 	recordRedis(key, sample)
+	if sample.ChannelId > 0 {
+		channelKey := bucketKey{bucketTs: key.bucketTs, channelId: sample.ChannelId}
+		channelActual, _ := hotBuckets.LoadOrStore(channelKey, &atomicBucket{})
+		channelActual.(*atomicBucket).add(sample)
+		recordRedis(channelKey, sample)
+	}
 }
 
 func Query(params QueryParams) (QueryResult, error) {
@@ -114,6 +121,9 @@ func Query(params QueryParams) (QueryResult, error) {
 
 	hotBuckets.Range(func(key, value any) bool {
 		k := key.(bucketKey)
+		if k.channelId != 0 {
+			return true
+		}
 		if k.model != params.Model || k.bucketTs < startTs || k.bucketTs > endTs {
 			return true
 		}
@@ -159,6 +169,9 @@ func QuerySummaryAll(hours int, groups []string) (SummaryAllResult, error) {
 
 	hotBuckets.Range(func(key, value any) bool {
 		k := key.(bucketKey)
+		if k.channelId != 0 {
+			return true
+		}
 		if k.bucketTs < startTs || k.bucketTs > endTs {
 			return true
 		}
@@ -512,7 +525,85 @@ func mergeRedisActiveBuckets(merged map[bucketKey]counters, params QueryParams, 
 }
 
 func redisBucketKey(key bucketKey) string {
+	if key.channelId > 0 {
+		return fmt.Sprintf("perf-ch:%d:%d", key.channelId, key.bucketTs)
+	}
 	return fmt.Sprintf("perf:%s:%s:%d", key.model, key.group, key.bucketTs)
+}
+
+// QueryChannelSummaryAll returns the measured uptime and throughput of every
+// channel (provider) that served at least one request in the window. Channels
+// without a measurement stay absent so the square can show a dash instead of a
+// copied model-level number.
+func QueryChannelSummaryAll(hours int) (map[int]ChannelSummary, error) {
+	if hours <= 0 {
+		hours = 24
+	}
+	if hours > 24*30 {
+		hours = 24 * 30
+	}
+	endTs := time.Now().Unix()
+	startTs := endTs - int64(hours)*3600
+
+	rows, err := model.GetPerfMetricChannels(startTs, endTs)
+	if err != nil {
+		return nil, err
+	}
+	totals := map[int]counters{}
+	buckets := map[int]map[int64]counters{}
+	add := func(channelId int, bucketTs int64, value counters) {
+		if channelId <= 0 || value.requestCount == 0 {
+			return
+		}
+		current := totals[channelId]
+		current.requestCount += value.requestCount
+		current.successCount += value.successCount
+		current.totalLatencyMs += value.totalLatencyMs
+		current.ttftSumMs += value.ttftSumMs
+		current.ttftCount += value.ttftCount
+		current.outputTokens += value.outputTokens
+		current.generationMs += value.generationMs
+		totals[channelId] = current
+		if _, ok := buckets[channelId]; !ok {
+			buckets[channelId] = map[int64]counters{}
+		}
+		bucket := buckets[channelId][bucketTs]
+		bucket.requestCount += value.requestCount
+		bucket.successCount += value.successCount
+		buckets[channelId][bucketTs] = bucket
+	}
+	for _, row := range rows {
+		add(row.ChannelId, row.BucketTs, counters{
+			requestCount: row.RequestCount,
+			successCount: row.SuccessCount,
+			outputTokens: row.OutputTokens,
+			generationMs: row.GenerationMs,
+		})
+	}
+	hotBuckets.Range(func(key, value any) bool {
+		k := key.(bucketKey)
+		if k.channelId <= 0 || k.bucketTs < startTs || k.bucketTs > endTs {
+			return true
+		}
+		add(k.channelId, k.bucketTs, value.(*atomicBucket).snapshot())
+		return true
+	})
+
+	summaries := make(map[int]ChannelSummary, len(totals))
+	for channelId, total := range totals {
+		if total.requestCount == 0 {
+			continue
+		}
+		rate := float64(total.successCount) / float64(total.requestCount) * 100
+		summaries[channelId] = ChannelSummary{
+			ChannelId:     channelId,
+			RequestCount:  total.requestCount,
+			SuccessRate:   math.Round(rate*100) / 100,
+			AvgTps:        math.Round(avgTps(total)*100) / 100,
+			UptimeBuckets: alignedUptimeBuckets(buckets[channelId], startTs, endTs, hourSeconds),
+		}
+	}
+	return summaries, nil
 }
 func ResetAll() {
 	hotBuckets.Range(func(key, value any) bool {

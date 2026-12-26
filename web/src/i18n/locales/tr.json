@@ -10318,6 +10318,12 @@
     "Studio reference is empty": "Studio referansı boş",
     "Studio reference exceeds the selected model's size limit ({{limit}})": "Studio referansı seçilen modelin boyut sınırını aşıyor ({{limit}})",
     "The selected model does not support video editing. Choose a model that accepts reference videos or generate without a source video.": "Seçilen model video düzenlemeyi desteklemiyor. Referans video kabul eden bir model seçin veya kaynak video olmadan oluşturun.",
-    "reference file exceeds the selected model's size limit ({{limit}})": "referans dosyası seçilen modelin boyut sınırını aşıyor ({{limit}})"
+    "reference file exceeds the selected model's size limit ({{limit}})": "referans dosyası seçilen modelin boyut sınırını aşıyor ({{limit}})",
+    "Mail delivery": "Posta gönderimi",
+    "Mail kind": "Posta türü",
+    "Recipient": "Alıcı",
+    "Delivery status": "Teslim durumu",
+    "Error class": "Hata sınıfı",
+    "No measured requests for this provider": "Bu sağlayıcı için ölçülmüş istek yok"
   }
 }

@@ -10318,6 +10318,12 @@
     "Studio reference is empty": "Studio の参照ファイルが空です",
     "Studio reference exceeds the selected model's size limit ({{limit}})": "Studio の参照ファイルが選択したモデルのサイズ上限（{{limit}}）を超えています",
     "The selected model does not support video editing. Choose a model that accepts reference videos or generate without a source video.": "選択したモデルは動画編集に対応していません。参照動画を受け付けるモデルを選ぶか、元動画なしで生成してください。",
-    "reference file exceeds the selected model's size limit ({{limit}})": "参照ファイルが選択したモデルのサイズ上限（{{limit}}）を超えています"
+    "reference file exceeds the selected model's size limit ({{limit}})": "参照ファイルが選択したモデルのサイズ上限（{{limit}}）を超えています",
+    "Mail delivery": "メール配信",
+    "Mail kind": "メール種別",
+    "Recipient": "宛先",
+    "Delivery status": "配信状態",
+    "Error class": "エラークラス",
+    "No measured requests for this provider": "このプロバイダーには計測されたリクエストがありません"
   }
 }

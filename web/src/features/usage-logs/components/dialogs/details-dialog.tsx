@@ -17,24 +17,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import type { TFunction } from 'i18next'
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 import {
   Copy,
   Check,
@@ -50,6 +32,7 @@ import {
   Info,
   LogIn,
 } from 'lucide-react'
+import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Dialog } from '@/components/dialog'
@@ -611,6 +594,19 @@ export function DetailsDialog(props: DetailsDialogProps) {
   const servedModel = other?.served_model ?? other?.admin_info?.served_model
   const fallbackChain = other?.admin_info?.fallback_chain ?? []
   const autoModel = other?.auto_model
+  const mail = other?.mail
+  let mailStatusNode: ReactNode = mail?.status || '-'
+  if (mail?.status === 'sent') {
+    mailStatusNode = (
+      <span className='font-medium text-green-600 dark:text-green-400'>
+        {t('Sent')}
+      </span>
+    )
+  } else if (mail?.status === 'failed') {
+    mailStatusNode = (
+      <span className='text-destructive font-medium'>{t('Failed')}</span>
+    )
+  }
   const showAutoRouting = Boolean(autoModel?.model)
   const showModelRouting =
     props.isAdmin &&
@@ -1069,6 +1065,26 @@ export function DetailsDialog(props: DetailsDialogProps) {
               value={other.upstream_model_name}
               mono
             />
+          </DetailSection>
+        )}
+
+        {/* Outbound mail delivery metadata (type=8) */}
+        {mail && (
+          <DetailSection label={t('Mail delivery')}>
+            <DetailRow label={t('Mail kind')} value={mail.kind || '-'} mono />
+            <DetailRow
+              label={t('Recipient')}
+              value={mail.recipient || '-'}
+              mono
+            />
+            <DetailRow label={t('Delivery status')} value={mailStatusNode} />
+            {mail.error_class && (
+              <DetailRow
+                label={t('Error class')}
+                value={mail.error_class}
+                mono
+              />
+            )}
           </DetailSection>
         )}
 

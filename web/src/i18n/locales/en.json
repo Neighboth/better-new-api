@@ -10318,6 +10318,12 @@
     "Studio reference is empty": "Studio reference is empty",
     "Studio reference exceeds the selected model's size limit ({{limit}})": "Studio reference exceeds the selected model's size limit ({{limit}})",
     "The selected model does not support video editing. Choose a model that accepts reference videos or generate without a source video.": "The selected model does not support video editing. Choose a model that accepts reference videos or generate without a source video.",
-    "reference file exceeds the selected model's size limit ({{limit}})": "reference file exceeds the selected model's size limit ({{limit}})"
+    "reference file exceeds the selected model's size limit ({{limit}})": "reference file exceeds the selected model's size limit ({{limit}})",
+    "Mail delivery": "Mail delivery",
+    "Mail kind": "Mail kind",
+    "Recipient": "Recipient",
+    "Delivery status": "Delivery status",
+    "Error class": "Error class",
+    "No measured requests for this provider": "No measured requests for this provider"
   }
 }

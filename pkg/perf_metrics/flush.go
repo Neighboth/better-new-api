@@ -38,6 +38,24 @@ func flushCompletedBuckets() {
 			return true
 		}
 
+		if k.channelId > 0 {
+			err := model.UpsertPerfMetricChannel(&model.PerfMetricChannel{
+				ChannelId:    k.channelId,
+				BucketTs:     k.bucketTs,
+				RequestCount: drained.requestCount,
+				SuccessCount: drained.successCount,
+				OutputTokens: drained.outputTokens,
+				GenerationMs: drained.generationMs,
+			})
+			if err != nil {
+				bucket.addCounters(drained)
+				common.SysError(fmt.Sprintf("failed to flush channel perf metric bucket channel=%d bucket=%d: %s", k.channelId, k.bucketTs, err.Error()))
+				return true
+			}
+			deleteOldEmptyBucket(k, key)
+			return true
+		}
+
 		err := model.UpsertPerfMetric(&model.PerfMetric{
 			ModelName:      k.model,
 			Group:          k.group,
@@ -74,6 +92,9 @@ func cleanupExpiredMetrics(retentionDays int) {
 	cutoff := time.Now().Add(-time.Duration(retentionDays) * 24 * time.Hour).Unix()
 	if err := model.DeletePerfMetricsBefore(cutoff); err != nil {
 		common.SysError("failed to cleanup expired perf metrics: " + err.Error())
+	}
+	if err := model.DeletePerfMetricChannelsBefore(cutoff); err != nil {
+		common.SysError("failed to cleanup expired channel perf metrics: " + err.Error())
 	}
 }
 
