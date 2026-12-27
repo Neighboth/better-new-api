@@ -775,6 +775,20 @@ export function DetailsDialog(props: DetailsDialogProps) {
                     mono
                   />
                 )}
+                {other?.upstream_domain && (
+                  <DetailRow
+                    label={t('Request domain')}
+                    value={other.upstream_domain}
+                    mono
+                  />
+                )}
+                {other?.upstream_ip && (
+                  <DetailRow
+                    label={t('Upstream IP')}
+                    value={other.upstream_ip}
+                    mono
+                  />
+                )}
                 <div className='flex min-w-0 items-center gap-1.5 text-xs'>
                   <Route
                     className='text-muted-foreground size-3'
@@ -1353,7 +1367,7 @@ export function DetailsDialog(props: DetailsDialogProps) {
         )}
 
         {/* Prompt & Response Payload Inspection */}
-        {isDisplayableType(props.log.type) && (
+        {isDisplayableType(props.log.type) && !other?.payload_not_recorded && (
           <LogPayloadSection
             logId={props.log.id}
             requestId={props.log.request_id}
@@ -1361,8 +1375,41 @@ export function DetailsDialog(props: DetailsDialogProps) {
           />
         )}
 
+        {/* Error log: keep the failure visible instead of looking like a
+            normal assistant answer. */}
+        {props.log.type === 5 && (
+          <DetailSection label={t('Error')} variant='danger'>
+            <div className='space-y-1.5'>
+              {other?.status_code != null && (
+                <DetailRow
+                  label={t('Status code')}
+                  value={String(other.status_code)}
+                  mono
+                />
+              )}
+              {other?.error_code && (
+                <DetailRow
+                  label={t('Error code')}
+                  value={String(other.error_code)}
+                  mono
+                />
+              )}
+              {other?.error_type && (
+                <DetailRow
+                  label={t('Error type')}
+                  value={String(other.error_type)}
+                  mono
+                />
+              )}
+              {details && (
+                <DetailRow label={t('Error message')} value={details} />
+              )}
+            </div>
+          </DetailSection>
+        )}
+
         {/* Content */}
-        {details && (
+        {details && props.log.type !== 5 && (
           <div className='space-y-1.5'>
             <Label className='text-xs font-semibold'>{t('Content')}</Label>
             <div className='bg-muted/30 relative min-w-0 overflow-hidden rounded-md border p-2.5'>

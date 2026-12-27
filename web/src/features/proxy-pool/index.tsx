@@ -119,7 +119,6 @@ import {
   listProxies,
   rebalanceAllChannels,
   refreshVPNGateFeed,
-  refreshVPNGateSlot,
   rotateChannelPsiphon,
   testProxy,
   unassignProxy,
@@ -1530,7 +1529,6 @@ export function ProxyPool() {
                                   `Psiphon ${psCount} · VPNGate ${vgActive}/${vgTarget} · ${psShortLabel}`
                                 }
                               >
-                                <Shield className='mr-1 h-3 w-3 shrink-0' />
                                 Psiphon {psCount} · VPNGate {vgActive}/
                                 {vgTarget}
                               </Badge>
@@ -2699,7 +2697,6 @@ export function ProxyPool() {
                       <div className='border-border/60 bg-muted/20 flex flex-col gap-3 rounded-xl border p-4'>
                         <div className='flex flex-wrap items-center justify-between gap-2'>
                           <div className='flex flex-wrap items-center gap-2'>
-                            <Waypoints className='size-4 text-emerald-600' />
                             <span className='text-sm font-medium'>
                               {t('VPNGate Backup Tunnel Pool')}
                             </span>
@@ -2772,22 +2769,12 @@ export function ProxyPool() {
                               <TableHeader>
                                 <TableRow>
                                   <TableHead className='w-14'>#</TableHead>
-                                  <TableHead>{t('Country')}</TableHead>
-                                  <TableHead>{t('Server IP')}</TableHead>
-                                  <TableHead>{t('Egress IP')}</TableHead>
-                                  <TableHead className='text-right'>
-                                    {t('Sessions')}
-                                  </TableHead>
+                                  <TableHead>{t('Exit IP')}</TableHead>
+                                  <TableHead>{t('Region')}</TableHead>
                                   <TableHead className='text-right'>
                                     {t('Latency')}
                                   </TableHead>
-                                  <TableHead className='text-right'>
-                                    {t('Inflight')}
-                                  </TableHead>
                                   <TableHead>{t('Status')}</TableHead>
-                                  <TableHead className='text-right'>
-                                    {t('Actions')}
-                                  </TableHead>
                                 </TableRow>
                               </TableHeader>
                               <TableBody>
@@ -2810,25 +2797,16 @@ export function ProxyPool() {
                                       <TableCell className='font-mono text-xs'>
                                         #{slot.slot_index + 1}
                                       </TableCell>
-                                      <TableCell className='text-xs font-medium'>
-                                        {slot.country || '-'}
-                                      </TableCell>
                                       <TableCell className='font-mono text-xs'>
-                                        {slot.ip || '-'}
+                                        {slot.egress_ip || slot.ip || '—'}
                                       </TableCell>
-                                      <TableCell className='font-mono text-xs'>
-                                        {slot.egress_ip || '—'}
-                                      </TableCell>
-                                      <TableCell className='text-right font-mono text-xs'>
-                                        {slot.sessions}
+                                      <TableCell className='text-xs'>
+                                        {slot.country || '—'}
                                       </TableCell>
                                       <TableCell className='text-right font-mono text-xs'>
                                         {slot.latency_ms > 0
                                           ? `${slot.latency_ms}ms`
-                                          : '-'}
-                                      </TableCell>
-                                      <TableCell className='text-right font-mono text-xs'>
-                                        {slot.inflight}
+                                          : '—'}
                                       </TableCell>
                                       <TableCell>
                                         <Badge
@@ -2846,36 +2824,6 @@ export function ProxyPool() {
                                             ({slot.cooldown_sec}s)
                                           </span>
                                         )}
-                                      </TableCell>
-                                      <TableCell className='text-right'>
-                                        <Button
-                                          size='icon'
-                                          variant='ghost'
-                                          className='h-6 w-6'
-                                          title={t('Replace slot')}
-                                          onClick={async () => {
-                                            try {
-                                              await refreshVPNGateSlot(
-                                                slot.slot_index
-                                              )
-                                              toast.success(
-                                                t(
-                                                  'Replacing VPNGate slot #{{index}}',
-                                                  {
-                                                    index: slot.slot_index + 1,
-                                                  }
-                                                )
-                                              )
-                                              void channelDetailQuery.refetch()
-                                            } catch {
-                                              toast.error(
-                                                t('Failed to refresh slot')
-                                              )
-                                            }
-                                          }}
-                                        >
-                                          <RefreshCw className='h-3 w-3' />
-                                        </Button>
                                       </TableCell>
                                     </TableRow>
                                   )
@@ -2896,7 +2844,6 @@ export function ProxyPool() {
                       <div className='border-border/60 bg-muted/20 flex flex-col gap-3 rounded-xl border p-4'>
                         <div className='flex flex-wrap items-center justify-between gap-2'>
                           <div className='flex flex-wrap items-center gap-2'>
-                            <Shield className='text-foreground size-4' />
                             <span className='text-sm font-medium'>
                               {t('Psiphon Primary Tunnel Pool')}
                             </span>
@@ -2938,6 +2885,9 @@ export function ProxyPool() {
                                       <TableHead className='w-14'>#</TableHead>
                                       <TableHead>{t('Exit IP')}</TableHead>
                                       <TableHead>{t('Region')}</TableHead>
+                                      <TableHead className='text-right'>
+                                        {t('Latency')}
+                                      </TableHead>
                                       <TableHead>{t('Status')}</TableHead>
                                     </TableRow>
                                   </TableHeader>
@@ -2957,6 +2907,9 @@ export function ProxyPool() {
                                             channelDetailData.psiphon?.region ||
                                             '—'}
                                         </TableCell>
+                                        <TableCell className='text-right font-mono text-xs'>
+                                          —
+                                        </TableCell>
                                         <TableCell>
                                           <Badge
                                             variant='outline'
@@ -2970,7 +2923,7 @@ export function ProxyPool() {
                                     {exits.length === 0 && (
                                       <TableRow>
                                         <TableCell
-                                          colSpan={4}
+                                          colSpan={5}
                                           className='text-muted-foreground text-xs'
                                         >
                                           {psiphonCount > 0
@@ -3017,22 +2970,52 @@ export function ProxyPool() {
                     </div>
                   )}
                   {channelDetailData.warp?.enabled && (
-                    <div className='border-border/60 bg-muted/20 flex flex-col gap-2 rounded-xl border p-4'>
-                      <div className='flex flex-wrap items-center gap-2'>
-                        <Shield className='text-foreground size-4' />
-                        <span className='text-sm font-medium'>
-                          {t('WARP Tunnel (Userspace WireGuard)')}
-                        </span>
-                        <Badge variant='outline' className={cn(warpBadgeClass)}>
-                          {warpStatusLabel}
-                        </Badge>
+                    <div className='border-border/60 bg-muted/20 flex flex-col gap-3 rounded-xl border p-4'>
+                      <div className='flex flex-wrap items-center justify-between gap-2'>
+                        <div className='flex flex-wrap items-center gap-2'>
+                          <span className='text-sm font-medium'>
+                            {t('WARP Tunnel (Userspace WireGuard)')}
+                          </span>
+                          <Badge variant='outline' className={cn(warpBadgeClass)}>
+                            {warpStatusLabel}
+                          </Badge>
+                        </div>
                       </div>
-                      <p className='text-muted-foreground text-xs'>
-                        {t('WARP egress IP')}:{' '}
-                        <span className='font-mono'>
-                          {channelDetailData.warp.egress_ip || '—'}
-                        </span>
-                      </p>
+                      <div className='bg-background/80 max-h-64 overflow-y-auto rounded-md border'>
+                        <Table aria-label={t('WARP Tunnel (Userspace WireGuard)')}>
+                          <TableHeader>
+                            <TableRow>
+                              <TableHead className='w-14'>#</TableHead>
+                              <TableHead>{t('Exit IP')}</TableHead>
+                              <TableHead>{t('Region')}</TableHead>
+                              <TableHead className='text-right'>
+                                {t('Latency')}
+                              </TableHead>
+                              <TableHead>{t('Status')}</TableHead>
+                            </TableRow>
+                          </TableHeader>
+                          <TableBody>
+                            <TableRow>
+                              <TableCell className='font-mono text-xs'>#1</TableCell>
+                              <TableCell className='font-mono text-xs'>
+                                {channelDetailData.warp.egress_ip || '—'}
+                              </TableCell>
+                              <TableCell className='text-xs'>—</TableCell>
+                              <TableCell className='text-right font-mono text-xs'>
+                                —
+                              </TableCell>
+                              <TableCell>
+                                <Badge
+                                  variant='outline'
+                                  className={cn('text-[10px]', warpBadgeClass)}
+                                >
+                                  {warpStatusLabel}
+                                </Badge>
+                              </TableCell>
+                            </TableRow>
+                          </TableBody>
+                        </Table>
+                      </div>
                       {channelDetailData.warp.last_error && (
                         <p className='text-xs text-amber-600'>
                           {channelDetailData.warp.last_error}

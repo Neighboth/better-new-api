@@ -59,6 +59,81 @@ func TestParseArtificialAnalysisModelsAndMatchExplicitAndNormalized(t *testing.T
 	assert.False(t, ok, "an explicit id that is missing must not fall back to the name")
 }
 
+func TestSyncArtificialAnalysisFollowsPaginationAndUsesSupportedEndpoint(t *testing.T) {
+	setupArtificialAnalysisDB(t)
+	var pages []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		pages = append(pages, r.URL.Query().Get("page"))
+		assert.Equal(t, "/free", r.URL.Path) // env override URL path is unchanged here
+		if r.URL.Query().Get("page") == "1" {
+			_, _ = w.Write([]byte(`{"tier":"free","pagination":{"page":1,"page_size":1,"total_pages":2,"has_more":true},"data":[{"id":"gpt-5","name":"GPT-5","slug":"gpt-5"}]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"tier":"free","pagination":{"page":2,"page_size":1,"total_pages":2,"has_more":false},"data":[{"id":"claude-4","name":"Claude 4","slug":"claude-4"}]}`))
+	}))
+	defer server.Close()
+	t.Setenv("ARTIFICIAL_ANALYSIS_API_URL", server.URL+"/free")
+
+	setting := operation_setting.GetArtificialAnalysisSetting()
+	previousKey, previousLimit, previousInterval := setting.ApiKey, setting.DailyLimit, setting.SyncIntervalMinutes
+	setting.ApiKey = "test-key"
+	setting.DailyLimit = 90
+	setting.SyncIntervalMinutes = 30
+	t.Cleanup(func() {
+		setting.ApiKey = previousKey
+		setting.DailyLimit = previousLimit
+		setting.SyncIntervalMinutes = previousInterval
+	})
+
+	require.NoError(t, SyncArtificialAnalysisNow(t.Context()))
+	assert.Equal(t, []string{"1", "2"}, pages)
+	status := GetArtificialAnalysisStatus()
+	assert.Equal(t, 2, status.RequestsToday)
+	assert.Equal(t, 2, status.TotalModels)
+	models, err := model.ListArtificialAnalysisModels()
+	require.NoError(t, err)
+	assert.Len(t, models, 2)
+}
+
+func TestArtificialAnalysisProEndpointFallsBackToFreeOnForbidden(t *testing.T) {
+	setupArtificialAnalysisDB(t)
+	var paths []string
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		if r.URL.Path == "/pro" {
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"error":"pro required"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":[{"id":"gpt-5","name":"GPT-5"}]}`))
+	}))
+	defer server.Close()
+	previousPro, previousFree := artificialAnalysisProURL, artificialAnalysisFreeURL
+	artificialAnalysisProURL = server.URL + "/pro"
+	artificialAnalysisFreeURL = server.URL + "/free"
+	t.Cleanup(func() {
+		artificialAnalysisProURL = previousPro
+		artificialAnalysisFreeURL = previousFree
+	})
+	t.Setenv("ARTIFICIAL_ANALYSIS_API_URL", "")
+
+	setting := operation_setting.GetArtificialAnalysisSetting()
+	previousKey, previousLimit := setting.ApiKey, setting.DailyLimit
+	setting.ApiKey = "free-tier-key"
+	setting.DailyLimit = 90
+	t.Cleanup(func() {
+		setting.ApiKey = previousKey
+		setting.DailyLimit = previousLimit
+	})
+
+	require.NoError(t, SyncArtificialAnalysisNow(t.Context()))
+	assert.Equal(t, []string{"/pro", "/free"}, paths)
+	status := GetArtificialAnalysisStatus()
+	assert.Equal(t, 2, status.RequestsToday)
+	assert.Equal(t, 1, status.TotalModels)
+}
+
 func TestSyncArtificialAnalysisRespectsDailyRequestCap(t *testing.T) {
 	setupArtificialAnalysisDB(t)
 	var calls atomic.Int32

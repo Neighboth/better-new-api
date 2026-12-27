@@ -23,6 +23,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Dialog } from '@/components/dialog'
 import {
   ReasoningEffortSlider,
@@ -110,6 +111,7 @@ export function BlogManager() {
   const researchLogRef = useRef<HTMLDivElement | null>(null)
   const [activeLanguage, setActiveLanguage] = useState('en')
   const [commentsPostId, setCommentsPostId] = useState<number | null>(null)
+  const [deletePostTarget, setDeletePostTarget] = useState<BlogPostItem | null>(null)
   const [isBlogApiOpen, setIsBlogApiOpen] = useState(false)
   const [isAiOpen, setIsAiOpen] = useState(false)
   const [isAiGenerated, setIsAiGenerated] = useState(false)
@@ -1335,11 +1337,7 @@ CRITICAL RULES:
                   type='button'
                   variant='ghost'
                   size='icon'
-                  onClick={() => {
-                    if (window.confirm(t('Delete this post?'))) {
-                      deletePost.mutate(post.id)
-                    }
-                  }}
+                  onClick={() => setDeletePostTarget(post)}
                   aria-label={t('Delete post')}
                 >
                   <Trash2 className='h-4 w-4' />
@@ -1707,6 +1705,24 @@ CRITICAL RULES:
         </div>
       </Dialog>
 
+      <ConfirmDialog
+        open={deletePostTarget !== null}
+        onOpenChange={(next) => {
+          if (!next) setDeletePostTarget(null)
+        }}
+        title={t('Delete post')}
+        desc={t('Delete this post?')}
+        destructive
+        isLoading={deletePost.isPending}
+        confirmText={t('Delete')}
+        handleConfirm={() => {
+          if (deletePostTarget) {
+            deletePost.mutate(deletePostTarget.id)
+            setDeletePostTarget(null)
+          }
+        }}
+      />
+
       <CommentsDialog
         postId={commentsPostId}
         onClose={() => setCommentsPostId(null)}
@@ -1724,6 +1740,7 @@ CRITICAL RULES:
 /** Admin comment moderation for one post: list + delete. */
 function CommentsDialog(props: { postId: number | null; onClose: () => void }) {
   const { t } = useTranslation()
+  const [deleteTarget, setDeleteTarget] = useState<BlogComment | null>(null)
 
   const { data, isLoading, refetch } = useQuery({
     queryKey: ['admin-blog-comments', props.postId],
@@ -1748,6 +1765,7 @@ function CommentsDialog(props: { postId: number | null; onClose: () => void }) {
   const comments: BlogComment[] = data?.success ? (data.data.comments ?? []) : []
 
   return (
+    <>
     <Dialog
       open={props.postId !== null}
       onOpenChange={(open) => {
@@ -1790,11 +1808,7 @@ function CommentsDialog(props: { postId: number | null; onClose: () => void }) {
             variant='ghost'
             size='icon'
             disabled={deleteComment.isPending}
-            onClick={() => {
-              if (window.confirm(t('Delete comment'))) {
-                deleteComment.mutate(comment.id)
-              }
-            }}
+            onClick={() => setDeleteTarget(comment)}
             aria-label={t('Delete comment')}
           >
             <Trash2 className='h-4 w-4' />
@@ -1802,6 +1816,24 @@ function CommentsDialog(props: { postId: number | null; onClose: () => void }) {
         </div>
       ))}
     </Dialog>
+    <ConfirmDialog
+      open={deleteTarget !== null}
+      onOpenChange={(next) => {
+        if (!next) setDeleteTarget(null)
+      }}
+      title={t('Delete comment')}
+      desc={t('Delete comment')}
+      destructive
+      isLoading={deleteComment.isPending}
+      confirmText={t('Delete')}
+      handleConfirm={() => {
+        if (deleteTarget) {
+          deleteComment.mutate(deleteTarget.id)
+          setDeleteTarget(null)
+        }
+      }}
+    />
+    </>
   )
 }
 

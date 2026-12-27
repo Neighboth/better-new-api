@@ -74,7 +74,7 @@ export function BlogInteractiveGuide() {
       </p>
       <p>
         {t(
-          'Server mode sends requests for the block’s single HTTPS origin through this site’s server instead: fetch() calls and iframe sources are forwarded without cookies, with public-URL SSRF checks, a 15-second timeout and 256 KiB limits. Use it when the target blocks browser requests with CORS or frame rules.'
+          'Server mode sends requests for the block’s single HTTPS origin through this site’s server instead: fetch() calls are forwarded without cookies, with public-URL SSRF checks, a 15-second timeout and 256 KiB limits. Every HTTPS iframe source (for example a Google Maps embed) is also loaded through this site’s server. Use it when the target blocks browser requests with CORS or frame rules.'
         )}
       </p>
       <p>

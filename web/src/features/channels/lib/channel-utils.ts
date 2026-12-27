@@ -127,6 +127,40 @@ export function getChannelTypeIcon(type: number): string {
     12: 'OpenAI', // API2GPT
     13: 'OpenAI', // AIGC2D
     9: 'OpenAI', // AILS
+    70: 'OrcaRouter', // OrcaRouter
+    71: 'Numes', // Numes
+    72: 'SalgRouter', // SalgRouter
+    73: 'Freepi', // Freepi
+    74: 'SandBase', // SandBase
+    75: 'WowRouter', // WowRouter
+    76: 'TokenRouter', // TokenRouter
+    77: 'Requesty', // Requesty AI
+    78: 'NvidiaNIM', // NVIDIA NIM
+    79: 'Routeway', // Routeway
+    80: 'Plugsky', // Plugsky
+    81: 'Meganova', // Meganova.ai
+    82: 'PawanKrd', // Pawan.Krd
+    83: 'RoutMy', // Rout.my
+    84: 'ExosAI', // ExosAI
+    85: 'LLMAPI', // LLM API
+    86: 'TrustedRouter', // TrustedRouter
+    87: 'NanoGPT', // NanoGPT
+    88: 'TogetherAI', // Together AI
+    89: 'FireworksAI', // Fireworks AI
+    90: 'Cerebras', // Cerebras
+    91: 'SambaNova', // SambaNova
+    92: 'Hyperbolic', // Hyperbolic
+    93: 'Nebius', // Nebius
+    94: 'Chutes', // Chutes
+    95: 'VeniceAI', // Venice AI
+    96: 'Featherless', // Featherless
+    97: 'AIMLAPI', // AIML API
+    98: 'Portkey', // Portkey
+    99: 'HeliconeGateway', // Helicone AI Gateway
+    100: 'VercelAIGateway', // Vercel AI Gateway
+    101: 'Opper', // Opper
+    102: 'LLM7', // LLM7.io
+    103: 'GLHF', // GLHF.chat
   }
 
   return TYPE_TO_ICON[type] || 'OpenAI'

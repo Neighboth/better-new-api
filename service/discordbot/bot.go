@@ -277,7 +277,18 @@ func sessionUserID(s *discordgo.Session) string {
 }
 
 func (b *Bot) messageCreate(s *discordgo.Session, m *discordgo.MessageCreate) {
-	if m.Author == nil || m.Type == discordgo.MessageTypeChannelPinnedMessage {
+	if m == nil || m.Message == nil {
+		return
+	}
+	// Discord posts a channel notice every time someone pins a message. The
+	// bot deletes those notices so the channel stays clean.
+	if m.Type == discordgo.MessageTypeChannelPinnedMessage {
+		if currentSettings().Enabled && m.ChannelID != "" && m.ID != "" {
+			_ = s.ChannelMessageDelete(m.ChannelID, m.ID)
+		}
+		return
+	}
+	if m.Author == nil {
 		return
 	}
 

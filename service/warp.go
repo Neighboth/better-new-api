@@ -113,7 +113,20 @@ func setWarpState(inst *warpTunnelInstance, fn func(*warpTunnelInstance)) bool {
 
 func runWarpInstance(ctx context.Context, inst *warpTunnelInstance) {
 	dataDir := warpChannelDataDir(inst.channelID)
-	client, err := warp.NewClient(warp.Config{DataDir: dataDir})
+	// Try the public WARP ingress ports instead of one fixed endpoint. Some
+	// networks block UDP 2408 (wireguard handshake timed out) while 500, 1701
+	// or 4500 pass; the SDK walks the list until one establishes a tunnel.
+	client, err := warp.NewClient(warp.Config{
+		DataDir: dataDir,
+		Endpoints: []string{
+			"162.159.192.1:2408",
+			"162.159.192.1:500",
+			"162.159.192.1:1701",
+			"162.159.192.1:4500",
+			"162.159.193.1:2408",
+			"engage.cloudflareclient.com:2408",
+		},
+	})
 	if err != nil {
 		setWarpState(inst, func(w *warpTunnelInstance) {
 			w.status = "error"

@@ -1142,6 +1142,29 @@ func markTicketHumanConnected(c *gin.Context, ticket *model.Ticket) {
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": ticket})
 }
 
+// ensureGuestTicketContactVerified validates a Gmail guest contact before the
+// live-support handoff when the administrator enabled Gmail recipient
+// verification. No message is sent; only the optional RCPT TO mailbox check
+// runs. Phone numbers and non-Gmail addresses pass untouched.
+func ensureGuestTicketContactVerified(c *gin.Context, ticket *model.Ticket) bool {
+	if ticket == nil {
+		return true
+	}
+	contact := strings.TrimSpace(ticket.GuestContact)
+	if contact == "" || !strings.Contains(contact, "@") {
+		return true
+	}
+	if err := common.VerifyGmailRecipient(contact); err != nil {
+		c.JSON(http.StatusOK, gin.H{
+			"success": false,
+			"code":    "GMAIL_RECIPIENT_UNVERIFIED",
+			"message": "This Gmail address could not be verified. Please use a valid Gmail address or a phone number.",
+		})
+		return false
+	}
+	return true
+}
+
 func ConnectHumanGuest(c *gin.Context) {
 	if !operation_setting.IsTicketEnabled() {
 		c.JSON(http.StatusForbidden, gin.H{"success": false, "message": "Ticket system is disabled"})
@@ -1158,6 +1181,9 @@ func ConnectHumanGuest(c *gin.Context) {
 	ticket, err := model.GetTicketBySessionKey(sessionKey)
 	if err != nil || ticket == nil {
 		c.JSON(http.StatusOK, gin.H{"success": false, "message": "Ticket not found"})
+		return
+	}
+	if !ensureGuestTicketContactVerified(c, ticket) {
 		return
 	}
 	markTicketHumanConnected(c, ticket)
@@ -1181,6 +1207,9 @@ func ConnectHuman(c *gin.Context) {
 					if role < common.RoleAdminUser && liveSupportDisabledBlocked(c) {
 						return
 					}
+					if role < common.RoleAdminUser && !ensureGuestTicketContactVerified(c, guestTicket) {
+						return
+					}
 					markTicketHumanConnected(c, guestTicket)
 					return
 				}
@@ -1194,6 +1223,9 @@ func ConnectHuman(c *gin.Context) {
 			if body.SessionKey != "" && (userId == 0 || role >= common.RoleAdminUser) {
 				if guestTicket, gErr := model.GetTicketBySessionKey(strings.TrimSpace(body.SessionKey)); gErr == nil && guestTicket != nil {
 					if role < common.RoleAdminUser && liveSupportDisabledBlocked(c) {
+						return
+					}
+					if role < common.RoleAdminUser && !ensureGuestTicketContactVerified(c, guestTicket) {
 						return
 					}
 					markTicketHumanConnected(c, guestTicket)

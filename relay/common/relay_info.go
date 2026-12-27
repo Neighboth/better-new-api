@@ -102,6 +102,7 @@ type RelayInfo struct {
 	UserGroup         string // 用户所在分组
 	TokenUnlimited    bool
 	StartTime         time.Time
+	AttemptStartTime  time.Time
 	FirstResponseTime time.Time
 	isFirstResponse   bool
 	//SendLastReasoningResponse bool
@@ -404,6 +405,40 @@ var streamSupportedChannels = map[int]bool{
 	constant.ChannelTypeDeepSeekWeb:    true,
 	constant.ChannelTypeTencent:        true,
 	constant.ChannelTypeClaudeSub:      true,
+	constant.ChannelTypeOrcaRouter: true,
+	constant.ChannelTypeNumes: true,
+	constant.ChannelTypeSalgRouter: true,
+	constant.ChannelTypeFreepi: true,
+	constant.ChannelTypeSandBase: true,
+	constant.ChannelTypeWowRouter: true,
+	constant.ChannelTypeTokenRouter: true,
+	constant.ChannelTypeRequesty: true,
+	constant.ChannelTypeNvidiaNIM: true,
+	constant.ChannelTypeRouteway: true,
+	constant.ChannelTypePlugsky: true,
+	constant.ChannelTypeMeganova: true,
+	constant.ChannelTypePawanKrd: true,
+	constant.ChannelTypeRoutMy: true,
+	constant.ChannelTypeExosAI: true,
+	constant.ChannelTypeLLMAPI: true,
+	constant.ChannelTypeTrustedRouter: true,
+	constant.ChannelTypeNanoGPT: true,
+	constant.ChannelTypeTogetherAI: true,
+	constant.ChannelTypeFireworksAI: true,
+	constant.ChannelTypeCerebras: true,
+	constant.ChannelTypeSambaNova: true,
+	constant.ChannelTypeHyperbolic: true,
+	constant.ChannelTypeNebius: true,
+	constant.ChannelTypeChutes: true,
+	constant.ChannelTypeVeniceAI: true,
+	constant.ChannelTypeFeatherless: true,
+	constant.ChannelTypeAIMLAPI: true,
+	constant.ChannelTypePortkey: true,
+	constant.ChannelTypeHeliconeGateway: true,
+	constant.ChannelTypeVercelAIGateway: true,
+	constant.ChannelTypeOpper: true,
+	constant.ChannelTypeLLM7: true,
+	constant.ChannelTypeGLHF: true,
 }
 
 func GenRelayInfoWs(c *gin.Context, ws *websocket.Conn) *RelayInfo {
@@ -913,6 +948,7 @@ func (info *RelayInfo) SetFirstResponseTime() {
 // or fallback attempt so the winning attempt always records an accurate FRT.
 func (info *RelayInfo) ResetFirstResponseTime() {
 	info.isFirstResponse = true
+	info.AttemptStartTime = time.Now()
 	info.FirstResponseTime = info.StartTime.Add(-time.Second)
 }
 

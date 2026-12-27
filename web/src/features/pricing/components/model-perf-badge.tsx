@@ -161,27 +161,26 @@ export function useModelPerfData(
     // window failed, a measured zero is a measurement and it stays a zero.
     const rate = measuredRate ?? channelUptime?.uptime ?? null
 
-    if (channels && channels.length > 0) {
-      const validTtfts = channels
-        .map((c) => c.ttft)
-        .filter((t): t is number => t != null && t > 0)
-      const validRespTimes = channels
-        .map((c) => c.response_time)
-        .filter((r): r is number => r != null && r > 0)
-      const validTps = channels
-        .map((c) => c.tps)
-        .filter((s): s is number => s != null && s > 0)
+    const validTtfts = (channels ?? [])
+      .map((c) => c.ttft)
+      .filter((t): t is number => t != null && t > 0)
+    const validRespTimes = (channels ?? [])
+      .map((c) => c.response_time)
+      .filter((r): r is number => r != null && r > 0)
+    const validTps = (channels ?? [])
+      .map((c) => c.tps)
+      .filter((s): s is number => s != null && s > 0)
 
-      if (lat === '-') {
-        if (validTtfts.length > 0) {
-          lat = `${Math.min(...validTtfts).toFixed(2)}s`
-        } else if (validRespTimes.length > 0) {
-          lat = `${Math.min(...validRespTimes)}ms`
-        }
-      }
-      if (tps === '-' && validTps.length > 0) {
-        tps = `${Math.max(...validTps).toFixed(1)}t/s`
-      }
+    // The card shows the fastest reachable provider, not the average that
+    // includes a slow or failing channel: the lowest TTFT (or response time when
+    // TTFT is not published per channel) wins over the model-wide latency.
+    if (validTtfts.length > 0) {
+      lat = `${Math.min(...validTtfts).toFixed(2)}s`
+    } else if (validRespTimes.length > 0) {
+      lat = `${Math.min(...validRespTimes)}ms`
+    }
+    if (tps === '-' && validTps.length > 0) {
+      tps = `${Math.max(...validTps).toFixed(1)}t/s`
     }
 
     return {

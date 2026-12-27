@@ -175,6 +175,12 @@ export interface LogOtherData {
   login_method?: string
   user_agent?: string
   request_path?: string
+  upstream_domain?: string
+  upstream_ip?: string
+  status_code?: number | string
+  error_code?: string
+  error_type?: string
+  payload_not_recorded?: boolean
   requested_model?: string
   served_model?: string
   // Auto Model router decision for a request that asked for the virtual model.

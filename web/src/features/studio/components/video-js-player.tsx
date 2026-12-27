@@ -549,8 +549,23 @@ function VideoPlayback({
 
   const handleCopyUrlAtTime = useCallback(async () => {
     const full = toAbsoluteUrl(currentSrc)
+    // A live-transcoded quality/FPS variant is a non-seekable fragmented
+    // stream started at 0, so the browser ignores the #t= media fragment and
+    // plays it from the beginning. The original rendition supports Range and
+    // therefore seeks to the requested second.
+    let seekable = full
+    try {
+      const parsed = new URL(full)
+      if (parsed.pathname === '/api/media/cache') {
+        parsed.searchParams.delete('height')
+        parsed.searchParams.delete('h')
+        parsed.searchParams.delete('fps')
+        parsed.hash = ''
+        seekable = parsed.toString()
+      }
+    } catch {}
     const time = Math.floor(videoRef.current?.currentTime || 0)
-    const urlWithTime = `${full}#t=${time}`
+    const urlWithTime = `${seekable}#t=${time}`
     await navigator.clipboard.writeText(urlWithTime)
     toast.success(t('Video URL at {{time}}s copied to clipboard', { time }))
   }, [currentSrc, t])

@@ -284,6 +284,7 @@ func testChannelInternal(ctx context.Context, channel *model.Channel, testUserID
 	//c.Request.Header.Set("Authorization", "Bearer "+channel.Key)
 	c.Request.Header.Set("Content-Type", "application/json")
 	c.Set("channel", channel.Type)
+	c.Set("channel_test_request", true)
 	c.Set("base_url", channel.GetBaseURL())
 	group, _ := model.GetUserGroup(testUserID, false)
 	c.Set("group", group)

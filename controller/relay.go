@@ -92,7 +92,13 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		capturedReqBody []byte
 	)
 
-	if relayFormat != types.RelayFormatOpenAIRealtime {
+	payloadLoggingDisabled := false
+	if rawSetting, exists := c.Get(string(constant.ContextKeyUserSetting)); exists {
+		if userSetting, ok := rawSetting.(dto.UserSetting); ok && userSetting.DisableRequestLogging {
+			payloadLoggingDisabled = true
+		}
+	}
+	if !payloadLoggingDisabled && relayFormat != types.RelayFormatOpenAIRealtime {
 		payloadCapture = service.NewLogPayloadResponseWriter(c.Writer)
 		c.Writer = payloadCapture
 	}
@@ -205,7 +211,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			if _, seekErr := bs.Seek(0, io.SeekStart); seekErr == nil {
 				if rawBytes, readErr := io.ReadAll(io.LimitReader(bs, 256*1024)); readErr == nil && len(rawBytes) > 0 {
 					capturedReqBody = rawBytes
-					if uid := c.GetInt("id"); uid > 0 {
+					if uid := c.GetInt("id"); uid > 0 && !payloadLoggingDisabled {
 						uname := c.GetString("username")
 						clientIP := c.ClientIP()
 						go model.ObserveRelayConversationForAbuse(uid, uname, clientIP, capturedReqBody)
@@ -641,7 +647,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		// intentionally retain their affinity and follow the normal retry policy.
 		// A failed response that has already reached the client (for example a
 		// partial stream) cannot be repaired by another channel or model.
-		if c.Writer != nil && c.Writer.Written() {
+		if c.Writer != nil && c.Writer.Written() && !c.GetBool("sse_ping_only") {
 			break
 		}
 		// Request-local failures would be rejected by every channel and model
@@ -740,6 +746,13 @@ func shouldRetryOtherChannel(c *gin.Context, apiErr *types.NewAPIError) bool {
 // channel or fallback model cannot change the outcome.
 func isTerminalRelayRequestError(apiErr *types.NewAPIError) bool {
 	if apiErr == nil {
+		return false
+	}
+	// A failure with the same code from an upstream API belongs to that channel
+	// (for example a provider's own 402 "insufficient_user_quota") and must not
+	// be mistaken for a terminal error of this gateway's billing. Only local
+	// NewAPIError failures stop the channel/fallback chain.
+	if apiErr.GetErrorType() != types.ErrorTypeNewAPIError {
 		return false
 	}
 	switch apiErr.GetErrorCode() {
@@ -1085,6 +1098,12 @@ func recordRelayErrorLog(c *gin.Context, relayInfo *relaycommon.RelayInfo, err *
 	other := make(map[string]interface{})
 	if c.Request != nil && c.Request.URL != nil {
 		other["request_path"] = c.Request.URL.Path
+	}
+	if domain := strings.TrimSpace(c.GetString("upstream_domain")); domain != "" {
+		other["upstream_domain"] = domain
+	}
+	if ip := strings.TrimSpace(c.GetString("upstream_remote_ip")); ip != "" {
+		other["upstream_ip"] = ip
 	}
 	other["error_type"] = err.GetErrorType()
 	other["error_code"] = err.GetErrorCode()

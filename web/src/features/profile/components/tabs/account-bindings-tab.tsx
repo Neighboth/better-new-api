@@ -109,10 +109,64 @@ export function AccountBindingsTab({
   const [unbinding, setUnbinding] = useState(false)
   const [linkCode, setLinkCode] = useState(pendingDiscordCode)
   const [startingLink, setStartingLink] = useState(false)
+  const [linkError, setLinkError] = useState('')
+  const autoLinkedRef = useRef(false)
+  const hadPendingCode = useRef(Boolean(pendingDiscordCode()))
   useEffect(() => {
     forgetDiscordLink()
   }, [])
   const pendingOAuthBinding = useRef<PendingOAuthBinding | null>(null)
+
+  // Entering the code from /link proves the Discord account; bind it directly
+  // to the signed-in site account without opening another OAuth flow.
+  const bindDiscordCode = useCallback(
+    async (rawCode: string) => {
+      const code = rawCode.trim()
+      if (!discordLinkCode.safeParse(code).success) return
+      setStartingLink(true)
+      setLinkError('')
+      try {
+        const response = await api.post(
+          '/api/oauth/discord/bind-code',
+          { code },
+          { skipErrorHandler: true }
+        )
+        if (response.data?.success) {
+          setLinkCode('')
+          toast.success(t('Binding successful!'))
+          onUpdate()
+          return
+        }
+        const message = response.data?.message || t('OAuth failed')
+        setLinkError(message)
+        toast.error(message)
+      } catch (error: unknown) {
+        const message =
+          (error as { response?: { data?: { message?: string } } }).response
+            ?.data?.message || t('OAuth failed')
+        setLinkError(message)
+        toast.error(message)
+      } finally {
+        setStartingLink(false)
+      }
+    },
+    [onUpdate, t]
+  )
+
+  useEffect(() => {
+    if (
+      !hadPendingCode.current ||
+      autoLinkedRef.current ||
+      startingLink ||
+      profile?.discord_id ||
+      !status?.discord_link_enabled ||
+      !discordLinkCode.safeParse(linkCode.trim()).success
+    ) {
+      return
+    }
+    autoLinkedRef.current = true
+    void bindDiscordCode(linkCode)
+  }, [bindDiscordCode, linkCode, profile?.discord_id, startingLink, status?.discord_link_enabled])
 
   const clearPendingOAuthBinding = useCallback(
     (expected?: PendingOAuthBinding) => {
@@ -454,20 +508,13 @@ export function AccountBindingsTab({
 
   return (
     <>
-      {status?.discord_oauth &&
-        status.discord_link_enabled &&
-        discordClient &&
-        !profile.discord_id && (
+      {status?.discord_link_enabled && !profile.discord_id && (
           <form
             className='mb-3 space-y-2 rounded-lg border p-3'
             onSubmit={(event) => {
               event.preventDefault()
               if (!validCode || startingLink) return
-              void startOAuthBinding(
-                'discord',
-                (state) => buildDiscordOAuthUrl(discordClient, state),
-                linkCode.trim()
-              )
+              void bindDiscordCode(linkCode)
             }}
           >
             <label className='text-sm font-medium' htmlFor='discord-link-code'>
@@ -475,7 +522,7 @@ export function AccountBindingsTab({
             </label>
             <p className='text-muted-foreground text-xs' id='discord-link-help'>
               {t(
-                'Use /link in Discord. Confirm with the same Discord account within five minutes.'
+                'Use /link in Discord and enter the code here. The code binds that Discord account to this site account for five minutes; no OAuth pop-up is needed.'
               )}
             </p>
             <div className='flex flex-col gap-2 sm:flex-row'>
@@ -490,9 +537,14 @@ export function AccountBindingsTab({
                 aria-invalid={!!linkCode && !validCode}
               />
               <Button type='submit' disabled={!validCode || startingLink}>
-                {t('Verify with Discord')}
+                {startingLink ? t('Binding...') : t('Bind Discord')}
               </Button>
             </div>
+            {linkError && (
+              <p className='text-destructive text-xs' role='alert'>
+                {linkError}
+              </p>
+            )}
           </form>
         )}
       <div className='grid grid-cols-1 gap-2.5 sm:grid-cols-2 sm:gap-3'>

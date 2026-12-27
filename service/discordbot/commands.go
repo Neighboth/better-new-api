@@ -123,6 +123,10 @@ func (b *Bot) HandleInteraction(s *discordgo.Session, i *discordgo.InteractionCr
 			b.handleOwnerPanelComponent(s, i, data)
 			return
 		}
+		if strings.HasPrefix(data.CustomID, "dv:") {
+			b.handleVideoComponent(s, i, data.CustomID)
+			return
+		}
 		if data.CustomID == "model_select" && len(data.Values) > 0 {
 			_ = respondPanel(s, i, b.modelsPanel(interactionUserID(i))...)
 			return
@@ -137,22 +141,36 @@ func (b *Bot) HandleInteraction(s *discordgo.Session, i *discordgo.InteractionCr
 	_ = s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{Type: discordgo.InteractionResponseDeferredMessageUpdate})
 }
 
-func discordLinkMessage(userID string) string {
-	const unavailable = "Bağlantı oluşturulamadı. Lütfen daha sonra tekrar deneyin."
+// discordLinkPanel builds the ephemeral /link panel: a coloured embed-like
+// container with the one-time code and a link button to the profile page. The
+// code is submitted directly in the profile; it does not need another OAuth
+// round trip.
+func discordLinkPanel(userID string) []discordgo.MessageComponent {
+	const unavailable = "Ba?lant? olu?turulamad?. L?tfen daha sonra tekrar deneyin."
 	base, err := url.Parse(strings.TrimSpace(system_setting.ServerAddress))
 	if err != nil || base.Scheme != "https" || base.Hostname() == "" || base.User != nil ||
 		(base.Path != "" && base.Path != "/") || base.RawQuery != "" || base.Fragment != "" ||
 		!model.ValidDiscordID(userID) || !model.DiscordLinkEnabled() {
-		return unavailable
+		return []discordgo.MessageComponent{textDisplay(unavailable)}
 	}
 	code, _, err := model.CreateAuthFlow(model.AuthFlowCreate{
 		Purpose: model.AuthFlowPurposeDiscordLink, Provider: "discord", Intent: model.AuthFlowIntentBind,
 		Payload: userID, ExpiresAt: time.Now().Add(5 * time.Minute),
 	})
 	if err != nil {
-		return unavailable
+		return []discordgo.MessageComponent{textDisplay(unavailable)}
 	}
-	return fmt.Sprintf("5 dakika içinde kendi hesabına giriş yapıp Discord ile onayla. Bu kodu ve bağlantıyı paylaşma.\n<https://%s/profile#discord-link=%s>\nProfil → Hesap bağlantıları için tek kullanımlık kod: `%s`", base.Host, code, code)
+	link := fmt.Sprintf("https://%s/profile#discord-link=%s", base.Host, code)
+	return []discordgo.MessageComponent{
+		textDisplay("## Discord Hesap Bağlama"),
+		textDisplay("5 dakika içinde siteye giriş yap ve aşağıdaki kodu profilindeki Discord bağlama alanına gir. Kodu ve bağlantıyı paylaşma."),
+		textDisplay("**Tek kullanımlık kod:**\n`" + code + "`"),
+		actionRow(discordgo.Button{
+			Style: discordgo.LinkButton,
+			Label: "Site profilini aç",
+			URL:   link,
+		}),
+	}
 }
 
 func (b *Bot) handleApplicationCommand(s *discordgo.Session, i *discordgo.InteractionCreate) {
@@ -161,10 +179,7 @@ func (b *Bot) handleApplicationCommand(s *discordgo.Session, i *discordgo.Intera
 	userID := interactionUserID(i)
 	switch strings.ToLower(data.Name) {
 	case "link":
-		_ = s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
-			Type: discordgo.InteractionResponseChannelMessageWithSource,
-			Data: &discordgo.InteractionResponseData{Flags: discordgo.MessageFlagsEphemeral, Content: discordLinkMessage(userID), AllowedMentions: &discordgo.MessageAllowedMentions{}},
-		})
+		_ = respondPanel(s, i, discordLinkPanel(userID)...)
 	case "help":
 		_ = respondPanel(s, i, textDisplay(commandHelp(settings, "/")))
 	case "reset":

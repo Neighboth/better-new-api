@@ -54,11 +54,21 @@ func appendRequestPath(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, other
 	if other == nil {
 		return
 	}
-	if ctx != nil && ctx.Request != nil && ctx.Request.URL != nil {
-		if path := ctx.Request.URL.Path; path != "" {
-			other["request_path"] = path
-			return
+	if ctx != nil {
+		if ctx.Request != nil && ctx.Request.URL != nil {
+			if path := ctx.Request.URL.Path; path != "" {
+				other["request_path"] = path
+			}
 		}
+		if domain := strings.TrimSpace(ctx.GetString("upstream_domain")); domain != "" {
+			other["upstream_domain"] = domain
+		}
+		if ip := strings.TrimSpace(ctx.GetString("upstream_remote_ip")); ip != "" {
+			other["upstream_ip"] = ip
+		}
+	}
+	if _, exists := other["request_path"]; exists {
+		return
 	}
 	if relayInfo != nil && relayInfo.RequestURLPath != "" {
 		path := relayInfo.RequestURLPath
@@ -130,6 +140,9 @@ func GenerateTextOtherInfo(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, m
 	}
 
 	other["admin_info"] = adminInfo
+	if relayInfo.UserSetting.DisableRequestLogging {
+		other["payload_not_recorded"] = true
+	}
 	appendRequestPath(ctx, relayInfo, other)
 	appendRequestConversionChain(relayInfo, other)
 	appendFinalRequestFormat(relayInfo, other)

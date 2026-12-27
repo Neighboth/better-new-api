@@ -770,12 +770,11 @@ export function DiscordBotSettingsSection({
                   <SettingsSwitchItem>
                     <SettingsSwitchContent>
                       <FormLabel>
-                        {t('Charge Only Linked User Accounts')}
+                        {t('Only allow linked accounts to use AI features')}
                       </FormLabel>
                       <FormDescription>
                         {t(
-                          'When enabled, each linked account needs one active API key named discord-bot:<Discord ID>. Otherwise, set DISCORD_RELAY_API_KEY on the server to a regular user’s quota-limited key named discord-bot.',
-                          { nsSeparator: false }
+                          'When enabled, Discord users without a linked site account can never use the bot’s AI chat, image or video features. Linked accounts are charged directly from their own balance; no manual API key and no server environment key are required.'
                         )}
                       </FormDescription>
                       <FormMessage />

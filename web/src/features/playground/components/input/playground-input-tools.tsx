@@ -19,7 +19,6 @@ For commercial licensing, please contact support@quantumnous.com
 import {
   BrainIcon,
   DownloadIcon,
-  FileCode2Icon,
   GlobeIcon,
   ImageIcon,
   LayersIcon,
@@ -109,15 +108,10 @@ const TOOL_ITEMS: Array<{
     icon: GlobeIcon,
   },
   {
-    id: 'fetch_webpage',
-    labelKey: 'Web scraper',
-    descKey: 'Read and extract full text from any public URL',
-    icon: FileCode2Icon,
-  },
-  {
     id: 'execute_code',
     labelKey: 'Code execution',
-    descKey: 'Run JS, TS, Python, PHP, Go, Ruby, Lua, SQL, shell, or WASM in sandbox',
+    descKey:
+      'Run JS, TS, Python, PHP, Go, Ruby, Lua, SQL, shell, or WASM in sandbox (with built-in webread library)',
     icon: TerminalIcon,
   },
   {

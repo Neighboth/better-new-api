@@ -312,6 +312,37 @@ func ImportProxySourceBatch(ctx context.Context, sweep string, proxies []ProxyPo
 
 // PublicProxyHealthBatch bounds memory while the service filters live cooldowns
 // and paginates observations. Keyset iteration avoids loading the whole pool.
+// PublicProxyHealthPage returns one SQL page of public inventory proxies whose
+// last egress check is fresh. Pushing the filter and pagination into the query
+// keeps the proxy-list popup fast even when the inventory has tens of thousands
+// of rows.
+func PublicProxyHealthPage(notBefore int64, limit, offset int) ([]ProxyPoolProxy, int64, error) {
+	if DB == nil {
+		return []ProxyPoolProxy{}, 0, nil
+	}
+	if limit <= 0 || limit > 2000 {
+		limit = 20
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	base := func() *gorm.DB {
+		return DB.Model(&ProxyPoolProxy{}).Where(
+			"source_name <> ? AND enabled = ? AND auto_disabled = ? AND last_test_status = ? AND last_tested_at >= ?",
+			"", true, false, "ok", notBefore,
+		)
+	}
+	var total int64
+	if err := base().Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	rows := []ProxyPoolProxy{}
+	if err := base().Order("last_tested_at DESC, id ASC").Offset(offset).Limit(limit).Find(&rows).Error; err != nil {
+		return nil, 0, err
+	}
+	return rows, total, nil
+}
+
 func PublicProxyHealthBatch(afterID int, notBefore int64) ([]ProxyPoolProxy, error) {
 	rows := []ProxyPoolProxy{}
 	if DB == nil {
@@ -458,9 +489,7 @@ func ProxyAutoTestBatch(ctx context.Context, dueAt, afterTestedAt int64, afterID
 	}
 	err := DB.WithContext(ctx).Where("(enabled = ? OR auto_disabled = ?) AND last_tested_at <= ?", true, true, dueAt).
 		Where("last_tested_at > ? OR (last_tested_at = ? AND id > ?)", afterTestedAt, afterTestedAt, afterID).
-		// Manual rows are the table operators manage and expect to be checked
-		// hourly; huge public-inventory queues must not starve them.
-		Order("CASE WHEN source_name = '' THEN 0 ELSE 1 END ASC, last_tested_at ASC, id ASC").Limit(64).Find(&rows).Error
+		Order("CASE WHEN source_name = '' THEN 0 ELSE 1 END ASC, last_tested_at ASC, id ASC").Limit(256).Find(&rows).Error
 	return rows, err
 }
 

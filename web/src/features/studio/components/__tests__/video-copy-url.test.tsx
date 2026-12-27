@@ -82,3 +82,29 @@ it('includes the selected quality parameter in the copied URL', async () => {
     )
   )
 })
+
+it('copies a seekable URL at the current time without the live transcode parameters', async () => {
+  const { container } = render(
+    <VideoJsPlayer src='/uploads/videos/7/result.mp4' />
+  )
+  const video = container.querySelector('video')
+  Object.defineProperty(video, 'currentTime', {
+    configurable: true,
+    value: 12.7,
+  })
+
+  openContextMenu(container)
+  fireEvent.click(screen.getByRole('button', { name: /Quality/ }))
+  fireEvent.click(screen.getByRole('button', { name: '480p' }))
+
+  openContextMenu(container)
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Copy video URL at current time' })
+  )
+
+  await waitFor(() =>
+    expect(writeText).toHaveBeenCalledWith(
+      `${window.location.origin}/api/media/cache?url=${encodeURIComponent('/uploads/videos/7/result.mp4')}#t=12`
+    )
+  )
+})

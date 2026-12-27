@@ -34,12 +34,19 @@ func RecordRelaySample(info *relaycommon.RelayInfo, success bool, outputTokens i
 		modelName = info.OriginModelName
 	}
 	now := time.Now()
+	// A successful fallback happens on a later channel attempt: measuring from
+	// the request start would count the failed provider's timeout as latency and
+	// TTFT of the healthy provider that actually answered.
+	start := info.AttemptStartTime
+	if start.IsZero() {
+		start = info.StartTime
+	}
 	hasTtft := info.IsStream && info.HasSendResponse()
 	ttftMs := int64(0)
 	if hasTtft {
-		ttftMs = info.FirstResponseTime.Sub(info.StartTime).Milliseconds()
+		ttftMs = info.FirstResponseTime.Sub(start).Milliseconds()
 	}
-	latencyMs := now.Sub(info.StartTime).Milliseconds()
+	latencyMs := now.Sub(start).Milliseconds()
 	generationMs := latencyMs
 	if hasTtft {
 		generationMs = now.Sub(info.FirstResponseTime).Milliseconds()

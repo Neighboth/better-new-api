@@ -67,6 +67,40 @@ const (
 	ChannelTypeClaudeSub      = 67
 	ChannelTypeKiloCodeAnon   = 68
 	ChannelTypeOHVCloudAnon   = 69
+	ChannelTypeOrcaRouter         = 70
+	ChannelTypeNumes              = 71
+	ChannelTypeSalgRouter         = 72
+	ChannelTypeFreepi             = 73
+	ChannelTypeSandBase           = 74
+	ChannelTypeWowRouter          = 75
+	ChannelTypeTokenRouter        = 76
+	ChannelTypeRequesty           = 77
+	ChannelTypeNvidiaNIM          = 78
+	ChannelTypeRouteway           = 79
+	ChannelTypePlugsky            = 80
+	ChannelTypeMeganova           = 81
+	ChannelTypePawanKrd           = 82
+	ChannelTypeRoutMy             = 83
+	ChannelTypeExosAI             = 84
+	ChannelTypeLLMAPI             = 85
+	ChannelTypeTrustedRouter      = 86
+	ChannelTypeNanoGPT            = 87
+	ChannelTypeTogetherAI         = 88
+	ChannelTypeFireworksAI        = 89
+	ChannelTypeCerebras           = 90
+	ChannelTypeSambaNova          = 91
+	ChannelTypeHyperbolic         = 92
+	ChannelTypeNebius             = 93
+	ChannelTypeChutes             = 94
+	ChannelTypeVeniceAI           = 95
+	ChannelTypeFeatherless        = 96
+	ChannelTypeAIMLAPI            = 97
+	ChannelTypePortkey            = 98
+	ChannelTypeHeliconeGateway    = 99
+	ChannelTypeVercelAIGateway    = 100
+	ChannelTypeOpper              = 101
+	ChannelTypeLLM7               = 102
+	ChannelTypeGLHF               = 103
 	ChannelTypeDummy          // this one is only for count, do not add any channel after this
 )
 
@@ -141,6 +175,40 @@ var ChannelBaseURLs = []string{
 	"https://api.anthropic.com",                 //67 Claude subscription
 	"https://ai-gateway.kilo.ai/api",            //68 Kilo Code Anon
 	"https://oai.endpoints.kepler.ai.cloud.ovh.net", //69 OHVCloud Anon — no /v1 suffix; adaptors append it
+	"https://api.orcarouter.ai/v1", // 70 OrcaRouter
+	"https://api.numes.ai/api/v1", // 71 Numes
+	"https://api.ai.salgr.top/v1", // 72 SalgRouter
+	"https://inference.freepi.ai/v1", // 73 Freepi
+	"https://api.sandbase.ai/v1", // 74 SandBase
+	"https://api.wowrouter.org/v1", // 75 WowRouter
+	"https://api.tokenrouter.io/v1", // 76 TokenRouter
+	"https://router.requesty.ai/v1", // 77 Requesty AI
+	"https://integrate.api.nvidia.com/v1", // 78 NVIDIA NIM
+	"https://api.routeway.ai/v1", // 79 Routeway
+	"https://api.plugsky.com/v1", // 80 Plugsky
+	"https://api.meganova.ai/v1", // 81 Meganova.ai
+	"https://api.pawan.krd/v1", // 82 Pawan.Krd
+	"https://api.rout.my/v1", // 83 Rout.my
+	"https://api.exosai.tech/v1", // 84 ExosAI
+	"https://api.llmapi.ai/v1", // 85 LLM API
+	"https://api.trustedrouter.com/v1", // 86 TrustedRouter
+	"https://nano-gpt.com/api/v1", // 87 NanoGPT
+	"https://api.together.xyz/v1", // 88 Together AI
+	"https://api.fireworks.ai/inference/v1", // 89 Fireworks AI
+	"https://api.cerebras.ai/v1", // 90 Cerebras
+	"https://api.sambanova.ai/v1", // 91 SambaNova
+	"https://api.hyperbolic.xyz/v1", // 92 Hyperbolic
+	"https://api.studio.nebius.ai/v1", // 93 Nebius
+	"https://llm.chutes.ai/v1", // 94 Chutes
+	"https://api.venice.ai/api/v1", // 95 Venice AI
+	"https://api.featherless.ai/v1", // 96 Featherless
+	"https://api.aimlapi.com/v1", // 97 AIML API
+	"https://api.portkey.ai/v1", // 98 Portkey
+	"https://ai-gateway.helicone.ai/v1", // 99 Helicone AI Gateway
+	"https://ai-gateway.vercel.sh/v1", // 100 Vercel AI Gateway
+	"https://api.opper.ai/v1", // 101 Opper
+	"https://api.llm7.io/v1", // 102 LLM7.io
+	"https://glhf.chat/api/openai/v1", // 103 GLHF.chat
 }
 
 var ChannelTypeNames = map[int]string{
@@ -210,6 +278,40 @@ var ChannelTypeNames = map[int]string{
 	ChannelTypeClaudeSub:      "Claude Subscription (Claude Code)",
 	ChannelTypeKiloCodeAnon:   "Kilo Code (Anon)",
 	ChannelTypeOHVCloudAnon:   "OHVCloud (Anon)",
+	ChannelTypeOrcaRouter: "OrcaRouter",
+	ChannelTypeNumes: "Numes",
+	ChannelTypeSalgRouter: "SalgRouter",
+	ChannelTypeFreepi: "Freepi",
+	ChannelTypeSandBase: "SandBase",
+	ChannelTypeWowRouter: "WowRouter",
+	ChannelTypeTokenRouter: "TokenRouter",
+	ChannelTypeRequesty: "Requesty AI",
+	ChannelTypeNvidiaNIM: "NVIDIA NIM",
+	ChannelTypeRouteway: "Routeway",
+	ChannelTypePlugsky: "Plugsky",
+	ChannelTypeMeganova: "Meganova.ai",
+	ChannelTypePawanKrd: "Pawan.Krd",
+	ChannelTypeRoutMy: "Rout.my",
+	ChannelTypeExosAI: "ExosAI",
+	ChannelTypeLLMAPI: "LLM API",
+	ChannelTypeTrustedRouter: "TrustedRouter",
+	ChannelTypeNanoGPT: "NanoGPT",
+	ChannelTypeTogetherAI: "Together AI",
+	ChannelTypeFireworksAI: "Fireworks AI",
+	ChannelTypeCerebras: "Cerebras",
+	ChannelTypeSambaNova: "SambaNova",
+	ChannelTypeHyperbolic: "Hyperbolic",
+	ChannelTypeNebius: "Nebius",
+	ChannelTypeChutes: "Chutes",
+	ChannelTypeVeniceAI: "Venice AI",
+	ChannelTypeFeatherless: "Featherless",
+	ChannelTypeAIMLAPI: "AIML API",
+	ChannelTypePortkey: "Portkey",
+	ChannelTypeHeliconeGateway: "Helicone AI Gateway",
+	ChannelTypeVercelAIGateway: "Vercel AI Gateway",
+	ChannelTypeOpper: "Opper",
+	ChannelTypeLLM7: "LLM7.io",
+	ChannelTypeGLHF: "GLHF.chat",
 }
 
 func GetChannelTypeName(channelType int) string {

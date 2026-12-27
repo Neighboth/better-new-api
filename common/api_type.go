@@ -99,6 +99,74 @@ func ChannelType2APIType(channelType int) (int, bool) {
 		apiType = constant.APITypeKiloCodeAnon
 	case constant.ChannelTypeOHVCloudAnon:
 		apiType = constant.APITypeOHVCloudAnon
+	case constant.ChannelTypeOrcaRouter:
+		apiType = constant.APITypeOpenAI
+	case constant.ChannelTypeNumes:
+		apiType = constant.APITypeOpenAI
+	case constant.ChannelTypeSalgRouter:
+		apiType = constant.APITypeOpenAI
+	case constant.ChannelTypeFreepi:
+		apiType = constant.APITypeOpenAI
+	case constant.ChannelTypeSandBase:
+		apiType = constant.APITypeOpenAI
+	case constant.ChannelTypeWowRouter:
+		apiType = constant.APITypeOpenAI
+	case constant.ChannelTypeTokenRouter:
+		apiType = constant.APITypeOpenAI
+	case constant.ChannelTypeRequesty:
+		apiType = constant.APITypeOpenAI
+	case constant.ChannelTypeNvidiaNIM:
+		apiType = constant.APITypeOpenAI
+	case constant.ChannelTypeRouteway:
+		apiType = constant.APITypeOpenAI
+	case constant.ChannelTypePlugsky:
+		apiType = constant.APITypeOpenAI
+	case constant.ChannelTypeMeganova:
+		apiType = constant.APITypeOpenAI
+	case constant.ChannelTypePawanKrd:
+		apiType = constant.APITypeOpenAI
+	case constant.ChannelTypeRoutMy:
+		apiType = constant.APITypeOpenAI
+	case constant.ChannelTypeExosAI:
+		apiType = constant.APITypeOpenAI
+	case constant.ChannelTypeLLMAPI:
+		apiType = constant.APITypeOpenAI
+	case constant.ChannelTypeTrustedRouter:
+		apiType = constant.APITypeOpenAI
+	case constant.ChannelTypeNanoGPT:
+		apiType = constant.APITypeOpenAI
+	case constant.ChannelTypeTogetherAI:
+		apiType = constant.APITypeOpenAI
+	case constant.ChannelTypeFireworksAI:
+		apiType = constant.APITypeOpenAI
+	case constant.ChannelTypeCerebras:
+		apiType = constant.APITypeOpenAI
+	case constant.ChannelTypeSambaNova:
+		apiType = constant.APITypeOpenAI
+	case constant.ChannelTypeHyperbolic:
+		apiType = constant.APITypeOpenAI
+	case constant.ChannelTypeNebius:
+		apiType = constant.APITypeOpenAI
+	case constant.ChannelTypeChutes:
+		apiType = constant.APITypeOpenAI
+	case constant.ChannelTypeVeniceAI:
+		apiType = constant.APITypeOpenAI
+	case constant.ChannelTypeFeatherless:
+		apiType = constant.APITypeOpenAI
+	case constant.ChannelTypeAIMLAPI:
+		apiType = constant.APITypeOpenAI
+	case constant.ChannelTypePortkey:
+		apiType = constant.APITypeOpenAI
+	case constant.ChannelTypeHeliconeGateway:
+		apiType = constant.APITypeOpenAI
+	case constant.ChannelTypeVercelAIGateway:
+		apiType = constant.APITypeOpenAI
+	case constant.ChannelTypeOpper:
+		apiType = constant.APITypeOpenAI
+	case constant.ChannelTypeLLM7:
+		apiType = constant.APITypeOpenAI
+	case constant.ChannelTypeGLHF:
+		apiType = constant.APITypeOpenAI
 	}
 	if apiType == -1 {
 		return constant.APITypeOpenAI, false

@@ -156,6 +156,10 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 	if resp == nil || dataHandler == nil {
 		return
 	}
+	// A real upstream response is now being streamed: bytes written from here
+	// on are answer content, not only keep-alive pings, so a later failure must
+	// not trigger another fallback channel.
+	c.Set("sse_ping_only", false)
 
 	// 无条件新建 StreamStatus
 	info.StreamStatus = relaycommon.NewStreamStatus()

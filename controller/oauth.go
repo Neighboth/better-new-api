@@ -56,6 +56,33 @@ func providerParams(name string) map[string]any {
 	return map[string]any{"Provider": name}
 }
 
+// BindDiscordLinkCode binds the Discord identity carried by a /link code to
+// the current site account. The one-time code already proves the Discord side,
+// so entering it in the profile binds directly instead of opening OAuth.
+func BindDiscordLinkCode(c *gin.Context) {
+	var request struct {
+		Code string `json:"code"`
+	}
+	if err := common.DecodeJson(c.Request.Body, &request); err != nil {
+		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+		return
+	}
+	request.Code = strings.TrimSpace(request.Code)
+	if len(request.Code) != 43 || !model.DiscordLinkEnabled() {
+		common.ApiErrorI18n(c, i18n.MsgOAuthStateInvalid)
+		return
+	}
+	discordID, err := model.BindDiscordByLinkCode(c.GetInt("id"), request.Code)
+	switch {
+	case errors.Is(err, model.ErrDiscordAlreadyBound):
+		common.ApiErrorI18n(c, i18n.MsgOAuthAlreadyBound, providerParams("Discord"))
+	case err != nil:
+		common.ApiErrorI18n(c, i18n.MsgOAuthStateInvalid)
+	default:
+		common.ApiSuccess(c, gin.H{"discord_id": discordID})
+	}
+}
+
 // GenerateOAuthCode generates a state code for OAuth CSRF protection
 func GenerateOAuthCode(c *gin.Context) {
 	var request oauthStateRequest

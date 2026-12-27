@@ -135,7 +135,7 @@ func injectBlogProxyBase(payload []byte, target string) []byte {
 	return append(out, payload...)
 }
 
-const blogProxyRenderCSP = "sandbox allow-scripts allow-forms; default-src 'none'; script-src 'unsafe-inline' https:; style-src 'unsafe-inline' https:; img-src data: blob: https:; media-src data: blob: https:; font-src data: https:; connect-src https:; frame-src https:; worker-src 'none'; object-src 'none'; form-action https:; base-uri %s"
+const blogProxyRenderCSP = "sandbox allow-scripts allow-forms; default-src 'none'; script-src 'unsafe-inline' https:; style-src 'unsafe-inline' https:; img-src data: blob: https:; media-src data: blob: https:; font-src data: https:; connect-src https:; frame-src https:; worker-src blob: https:; object-src 'none'; form-action https:; base-uri %s"
 
 func validateBlogProxyTarget(raw string) (string, error) {
 	target := strings.TrimSpace(raw)

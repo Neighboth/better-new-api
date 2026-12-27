@@ -45,11 +45,14 @@ export {
 export async function pollStudioGeneration(
   itemId: string,
   signal?: AbortSignal,
-  untilTask = false
+  untilTask = false,
+  maxMissingPolls = 0
 ): Promise<StudioItem> {
   const deadline = Date.now() + 45 * 60 * 1000
+  let missingPolls = 0
   while (Date.now() < deadline) {
     signal?.throwIfAborted()
+    let found = false
     try {
       const response = await api.get('/api/studio/items', {
         params: { item_id: itemId },
@@ -58,11 +61,19 @@ export async function pollStudioGeneration(
       } as Record<string, unknown>)
       const item: unknown = response.data?.data?.items?.[0]?.payload
       if (isStudioItem(item)) {
+        found = true
+        missingPolls = 0
         if (item.status !== 'pending' || (untilTask && item.taskId)) return item
       }
     } catch {
       // A lost poll response is not a failed (or a new) billable generation.
       signal?.throwIfAborted()
+    }
+    if (!found) {
+      missingPolls += 1
+      if (maxMissingPolls > 0 && missingPolls >= maxMissingPolls) {
+        throw new Error('The studio item could not be found')
+      }
     }
     await new Promise<void>((resolve, reject) => {
       const onAbort = () => {

@@ -30,6 +30,40 @@ export const CHANNEL_TYPE_GROQ = 66
 export const CHANNEL_TYPE_CLAUDE_SUB = 67
 export const CHANNEL_TYPE_KILO_CODE_ANON = 68
 export const CHANNEL_TYPE_OVCLOUD_ANON = 69
+export const CHANNEL_TYPE_ORCA_ROUTER = 70
+export const CHANNEL_TYPE_NUMES = 71
+export const CHANNEL_TYPE_SALG_ROUTER = 72
+export const CHANNEL_TYPE_FREEPI = 73
+export const CHANNEL_TYPE_SAND_BASE = 74
+export const CHANNEL_TYPE_WOW_ROUTER = 75
+export const CHANNEL_TYPE_TOKEN_ROUTER = 76
+export const CHANNEL_TYPE_REQUESTY = 77
+export const CHANNEL_TYPE_NVIDIA_N_I_M = 78
+export const CHANNEL_TYPE_ROUTEWAY = 79
+export const CHANNEL_TYPE_PLUGSKY = 80
+export const CHANNEL_TYPE_MEGANOVA = 81
+export const CHANNEL_TYPE_PAWAN_KRD = 82
+export const CHANNEL_TYPE_ROUT_MY = 83
+export const CHANNEL_TYPE_EXOS_A_I = 84
+export const CHANNEL_TYPE_L_L_M_A_P_I = 85
+export const CHANNEL_TYPE_TRUSTED_ROUTER = 86
+export const CHANNEL_TYPE_NANO_G_P_T = 87
+export const CHANNEL_TYPE_TOGETHER_A_I = 88
+export const CHANNEL_TYPE_FIREWORKS_A_I = 89
+export const CHANNEL_TYPE_CEREBRAS = 90
+export const CHANNEL_TYPE_SAMBA_NOVA = 91
+export const CHANNEL_TYPE_HYPERBOLIC = 92
+export const CHANNEL_TYPE_NEBIUS = 93
+export const CHANNEL_TYPE_CHUTES = 94
+export const CHANNEL_TYPE_VENICE_A_I = 95
+export const CHANNEL_TYPE_FEATHERLESS = 96
+export const CHANNEL_TYPE_A_I_M_L_A_P_I = 97
+export const CHANNEL_TYPE_PORTKEY = 98
+export const CHANNEL_TYPE_HELICONE_GATEWAY = 99
+export const CHANNEL_TYPE_VERCEL_A_I_GATEWAY = 100
+export const CHANNEL_TYPE_OPPER = 101
+export const CHANNEL_TYPE_L_L_M7 = 102
+export const CHANNEL_TYPE_G_L_H_F = 103
 
 export const CHANNEL_TYPES = {
   0: 'Unknown',
@@ -98,12 +132,47 @@ export const CHANNEL_TYPES = {
   67: 'Claude Subscription (Claude Code)',
   68: 'Kilo Code (Anon)',
   69: 'OHVCloud (Anon)',
+  70: 'OrcaRouter',
+  71: 'Numes',
+  72: 'SalgRouter',
+  73: 'Freepi',
+  74: 'SandBase',
+  75: 'WowRouter',
+  76: 'TokenRouter',
+  77: 'Requesty AI',
+  78: 'NVIDIA NIM',
+  79: 'Routeway',
+  80: 'Plugsky',
+  81: 'Meganova.ai',
+  82: 'Pawan.Krd',
+  83: 'Rout.my',
+  84: 'ExosAI',
+  85: 'LLM API',
+  86: 'TrustedRouter',
+  87: 'NanoGPT',
+  88: 'Together AI',
+  89: 'Fireworks AI',
+  90: 'Cerebras',
+  91: 'SambaNova',
+  92: 'Hyperbolic',
+  93: 'Nebius',
+  94: 'Chutes',
+  95: 'Venice AI',
+  96: 'Featherless',
+  97: 'AIML API',
+  98: 'Portkey',
+  99: 'Helicone AI Gateway',
+  100: 'Vercel AI Gateway',
+  101: 'Opper',
+  102: 'LLM7.io',
+  103: 'GLHF.chat',
 } as const
 
 const CHANNEL_TYPE_DISPLAY_ORDER: number[] = [
   1, 14, 33, 24, 61, 62, 63, 43, 57, 3, 41, 48, 60, 58, 42, 34, 20, 4, 40, 27, 25, 17, 26, 15,
   46, 23, 18, 45, 31, 35, 49, 19, 47, 37, 38, 39, 11, 8, 59, 22, 21, 44, 2,
   5, 36, 50, 51, 52, 53, 54, 55, 56, 64, 65, 66, 67, 68, 69,
+  70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103,
 ]
 
 export const CHANNEL_TYPE_OPTIONS: { value: number; label: string }[] = (() => {

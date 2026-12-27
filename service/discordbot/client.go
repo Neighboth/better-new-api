@@ -26,7 +26,6 @@ var relayHTTP = &http.Client{Timeout: 120 * time.Second, CheckRedirect: func(*ht
 type localRelay struct {
 	ctx       context.Context
 	discordID string
-	linked    bool
 	tokenID   int
 	accountID int
 }
@@ -35,7 +34,7 @@ func (b *Bot) relayFor(discordID string, settings Settings) (*localRelay, error)
 	if _, err := strconv.ParseUint(discordID, 10, 64); err != nil || !settings.Enabled {
 		return nil, errors.New("Discord relay unavailable")
 	}
-	client := &localRelay{ctx: b.ctx, discordID: discordID, linked: settings.OnlyLinkedAccounts}
+	client := &localRelay{ctx: b.ctx, discordID: discordID}
 	token, err := client.identity()
 	if err != nil {
 		return nil, err
@@ -46,22 +45,24 @@ func (b *Bot) relayFor(discordID string, settings Settings) (*localRelay, error)
 
 // Recheck revocation and ownership for every tool turn and task read. A
 // different token must never take over an existing task, even after relinking.
+// Linked accounts are billed directly (wallet or subscription) through an
+// automatic hidden token; no user-created API key and no administrator ENV key
+// is required.
 func (l *localRelay) identity() (*model.Token, error) {
 	settings := currentSettings()
-	if l.ctx.Err() != nil || !settings.Enabled || settings.OnlyLinkedAccounts != l.linked {
+	if l.ctx.Err() != nil || !settings.Enabled {
 		return nil, errors.New("Discord relay disabled or settings changed")
 	}
-	var token *model.Token
-	var err error
-	if l.linked {
-		token, err = model.DiscordLinkedRelayToken(l.discordID)
-		if err != nil {
-			return nil, errors.New("Link your account and enable one API key named discord-bot:<Discord ID>.")
+	token, err := model.DiscordLinkedRelayToken(l.discordID)
+	if err != nil {
+		if settings.OnlyLinkedAccounts {
+			return nil, errors.New("Link your site account with /link to use AI features.")
 		}
-	} else {
+		// Optional legacy shared key: used only when the administrator set it
+		// up; otherwise an unlinked Discord user must link an account.
 		token, err = model.DiscordSharedRelayToken(strings.TrimPrefix(strings.TrimSpace(os.Getenv("DISCORD_RELAY_API_KEY")), "sk-"))
 		if err != nil {
-			return nil, errors.New("The administrator must configure a dedicated Discord relay key.")
+			return nil, errors.New("Link your site account with /link to use AI features.")
 		}
 	}
 	if token.Key == "" || strings.ContainsAny(token.Key, "- \t\r\n") || token.Id <= 0 || (token.ExpiredTime != -1 && token.ExpiredTime <= common.GetTimestamp()) || (l.tokenID != 0 && (l.tokenID != token.Id || l.accountID != token.UserId)) {

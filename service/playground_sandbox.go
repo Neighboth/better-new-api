@@ -85,11 +85,11 @@ var (
 	sandboxDockerCheckOnce sync.Once
 	sandboxDockerBin       string
 
-	sandboxBwrapBin       string
+	sandboxBwrapBin           string
 	sandboxBwrapNamespaceArgs []string
-	sandboxBwrapMu          sync.Mutex
-	sandboxBwrapRetryAt     time.Time
-	sandboxBwrapProbeError  string
+	sandboxBwrapMu            sync.Mutex
+	sandboxBwrapRetryAt       time.Time
+	sandboxBwrapProbeError    string
 )
 
 const sandboxBwrapReprobeInterval = 30 * time.Second
@@ -198,7 +198,11 @@ func detectBwrapBinary() string {
 			sandboxBwrapProbeError = runErr.Error()
 		}
 	}
-	common.SysError(fmt.Sprintf("sandbox: bwrap at %s cannot build an unprivileged namespace sandbox on this host (%s); retrying after %s", bin, sandboxBwrapProbeError, sandboxBwrapReprobeInterval))
+	if detectLandlockABI() >= 4 {
+		common.SysLog(fmt.Sprintf("sandbox: bwrap namespace sandbox unavailable (%s); using Landlock + seccomp isolation", sandboxBwrapProbeError))
+	} else {
+		common.SysError(fmt.Sprintf("sandbox: bwrap at %s cannot build an unprivileged namespace sandbox on this host (%s); retrying after %s", bin, sandboxBwrapProbeError, sandboxBwrapReprobeInterval))
+	}
 	return ""
 }
 
@@ -638,6 +642,13 @@ func RenderPlaygroundArtifact(ctx context.Context, workspaceDir string, files ma
 
 // buildScrubbedSandboxEnv creates an isolated environment containing ONLY safe
 // standard paths and explicit user/artifact env variables (ZERO host secrets).
+func sandboxWorkerWorkspacePath(scriptName string) string {
+	if ws := strings.TrimSpace(os.Getenv("PLAYGROUND_SANDBOX_WORKSPACE")); ws != "" {
+		return filepath.Join(ws, scriptName)
+	}
+	return ""
+}
+
 func buildScrubbedSandboxEnv(workspaceDir string, userEnv map[string]string, extra map[string]string) []string {
 	absWS, _ := filepath.Abs(workspaceDir)
 	tmpDir := filepath.Join(absWS, ".tmp")
@@ -664,7 +675,7 @@ func buildScrubbedSandboxEnv(workspaceDir string, userEnv map[string]string, ext
 			envMap["PATH"] = pathEnv
 		}
 	} else {
-		envMap["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+		envMap["PATH"] = filepath.Join(absWS, ".webtools") + ":/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 	}
 	for k, v := range extra {
 		envMap[k] = v
@@ -850,7 +861,9 @@ func runIsolatedPython(ctx context.Context, code, workspaceDir string, maxStorag
 		envList := buildScrubbedSandboxEnv(workspaceDir, userEnv, extraEnv)
 		// Run with -I (isolated mode off for PYTHONPATH so user-installed .pylibs work) -B (no __pycache__ clutter)
 		scriptArg := scriptName
-		if detectBwrapBinary() != "" {
+		if workerPath := sandboxWorkerWorkspacePath(scriptName); workerPath != "" {
+			scriptArg = workerPath
+		} else if detectBwrapBinary() != "" {
 			scriptArg = "/workspace/" + scriptName
 		}
 		cmd, tier := wrapWithBwrapIfAvailable(ctx, workspaceDir, []string{pyBin, "-B", scriptArg}, envList)
@@ -901,19 +914,31 @@ func runIsolatedPHP(ctx context.Context, code, workspaceDir string, setting *ope
 		absWS, _ := filepath.Abs(workspaceDir)
 		envList := buildScrubbedSandboxEnv(workspaceDir, userEnv, nil)
 		scriptArg := scriptName
-		baseDir := absWS + ":/tmp"
-		if detectBwrapBinary() != "" {
+		baseDir := absWS + ":" + filepath.Join(absWS, ".tmp")
+		if workerPath := sandboxWorkerWorkspacePath(scriptName); workerPath != "" {
+			scriptArg = workerPath
+		} else if detectBwrapBinary() != "" {
 			scriptArg = "/workspace/" + scriptName
 			baseDir = "/workspace:/tmp"
 		}
+		phpHelper := filepath.Join(absWS, ".webtools", "webread.php")
 		phpArgs := []string{
 			phpBin,
 			"-d", "display_errors=1",
 			"-d", "disable_functions=exec,shell_exec,system,passthru,popen,proc_open,pcntl_exec,dl",
 			"-d", "open_basedir=" + baseDir,
+		}
+		if info, statErr := os.Stat(phpHelper); statErr == nil && info.Mode().IsRegular() {
+			prepend := phpHelper
+			if strings.TrimSpace(os.Getenv("PLAYGROUND_SANDBOX_WORKSPACE")) == "" && detectBwrapBinary() != "" {
+				prepend = "/workspace/.webtools/webread.php"
+			}
+			phpArgs = append(phpArgs, "-d", "auto_prepend_file="+prepend)
+		}
+		phpArgs = append(phpArgs,
 			"-d", fmt.Sprintf("memory_limit=%dM", maxInt(setting.CodeExecPerContainerRAMMB, 64)),
 			scriptArg,
-		}
+		)
 		cmd, tier := wrapWithBwrapIfAvailable(ctx, workspaceDir, phpArgs, envList)
 		var outBuf, errBuf bytes.Buffer
 		cmd.Stdout = &limitedWriter{w: &outBuf, limit: maxSandboxOutputBytes + 4096}
@@ -1040,9 +1065,15 @@ func runIsolatedRuby(ctx context.Context, code, workspaceDir string, setting *op
 	if err != nil {
 		return "", "ruby runtime is not installed in this sandbox environment", 127, "embedded"
 	}
-	envList := buildScrubbedSandboxEnv(workspaceDir, userEnv, nil)
+	absWS, _ := filepath.Abs(workspaceDir)
+	envList := buildScrubbedSandboxEnv(workspaceDir, userEnv, map[string]string{
+		"RUBYLIB": filepath.Join(absWS, ".webtools"),
+		"RUBYOPT": "-rwebread",
+	})
 	scriptArg := scriptName
-	if detectBwrapBinary() != "" {
+	if workerPath := sandboxWorkerWorkspacePath(scriptName); workerPath != "" {
+		scriptArg = workerPath
+	} else if detectBwrapBinary() != "" {
 		scriptArg = "/workspace/" + scriptName
 	}
 	cmd, tier := wrapWithBwrapIfAvailable(ctx, workspaceDir, []string{rubyBin, scriptArg}, envList)
@@ -1381,13 +1412,27 @@ func runGojaJS(ctx context.Context, code, workspaceDir string, maxStorageBytes i
 		return vm.ToValue(promise)
 	})
 
+	// Built-in webpage reader: fetch a public page and return Markdown with
+	// client-side JavaScript pages rendered through the parent broker when the
+	// isolated webpage renderer is configured.
+	_ = vm.Set("webread", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) == 0 {
+			panic(vm.NewTypeError("webread requires a URL"))
+		}
+		markdown, err := sandboxReadPage(ctx, call.Arguments[0].String())
+		if err != nil {
+			panic(vm.NewGoError(err))
+		}
+		return vm.ToValue(markdown)
+	})
+
 	envCopy := map[string]string{}
 	for k, v := range env {
 		envCopy[k] = v
 	}
 	processObj := vm.NewObject()
 	_ = processObj.Set("env", envCopy)
-	_ = processObj.Set("cwd", func() string { return "/workspace" })
+	_ = processObj.Set("cwd", func() string { return workspaceDir })
 	_ = vm.Set("process", processObj)
 
 	fsObj := vm.NewObject()

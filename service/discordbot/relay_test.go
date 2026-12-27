@@ -28,7 +28,7 @@ func discordRelayFixture(t *testing.T, handler http.HandlerFunc) (*Bot, *discord
 	oldDB := model.DB
 	model.DB = db
 	t.Cleanup(func() { model.DB = oldDB; _ = conn.Close() })
-	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Token{}))
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Token{}, &model.StudioItem{}, &model.Task{}, &model.VideoAsset{}))
 	require.NoError(t, db.Create(&[]model.User{{Id: 1, Username: "fixture-root", Role: common.RoleRootUser, AffCode: "a"}, {Id: 2, Username: "fixture-user", DiscordId: "8", AffCode: "b"}, {Id: 3, Username: "fixture-bot", AffCode: "c"}}).Error)
 	require.NoError(t, db.Create(&[]model.Token{{UserId: 1, Key: "fixtureRoot", RemainQuota: 1}, {UserId: 2, Key: "fixturePrivate", Name: "other", RemainQuota: 1}, {UserId: 3, Key: "fixtureShared", RemainQuota: 1, Name: "discord-bot"}}).Error)
 	server := httptest.NewServer(handler)
@@ -40,7 +40,7 @@ func discordRelayFixture(t *testing.T, handler http.HandlerFunc) (*Bot, *discord
 		data, err := io.ReadAll(r.Body)
 		assert.NoError(t, err)
 		responses = append(responses, string(data))
-		return 200, `{"id":"21"}`
+		return 200, `{"id":"21","channel_id":"12"}`
 	})
 	m := &discordgo.MessageCreate{Message: &discordgo.Message{ID: "20", Author: &discordgo.User{ID: "8"}, Content: "!imagine blue", ChannelID: "12", GuildID: "23"}}
 	return b, m, &responses
@@ -48,24 +48,57 @@ func discordRelayFixture(t *testing.T, handler http.HandlerFunc) (*Bot, *discord
 
 func TestDiscordRelayRequiresExplicitBillingIdentity(t *testing.T) {
 	var calls atomic.Int32
+	var authHeaders []string
 	b, m, replies := discordRelayFixture(t, func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
-		assert.Equal(t, "Bearer sk-fixtureOptIn", r.Header.Get("Authorization"))
+		authHeaders = append(authHeaders, r.Header.Get("Authorization"))
 		w.WriteHeader(403)
 		_, _ = w.Write([]byte(`{"error":{"message":"sensitive fixture"}}`))
 	})
 	settings := currentSettings()
-	b.handleCommand(b.Session, m, settings)
 	settings.OnlyLinkedAccounts = true
 	setCurrentSettings(settings)
+	// A linked Discord account is billed through its own site account without
+	// any hand-made discord-bot:<ID> API key or administrator ENV key.
 	b.handleCommand(b.Session, m, settings)
-	assert.Zero(t, calls.Load())
-	require.NoError(t, model.DB.Create(&model.Token{UserId: 2, Name: "discord-bot:8", Key: "fixtureOptIn", RemainQuota: 1}).Error)
+	assert.Equal(t, int32(1), calls.Load())
+	require.Len(t, authHeaders, 1)
+	assert.True(t, strings.HasPrefix(authHeaders[0], "Bearer sk-"))
+	assert.NotEqual(t, "Bearer sk-fixturePrivate", authHeaders[0])
+	var tokens []model.Token
+	require.NoError(t, model.DB.Where("user_id = ? AND name = ?", 2, "discord-bot:8").Find(&tokens).Error)
+	require.Len(t, tokens, 1)
+	assert.True(t, tokens[0].UnlimitedQuota)
+	// Unlinked Discord users cannot use AI features while the switch is on.
+	m.Author.ID = "99"
 	b.handleCommand(b.Session, m, settings)
+	assert.Equal(t, int32(1), calls.Load())
+	// A disabled linked account is rejected as well.
 	require.NoError(t, model.DB.Model(&model.User{}).Where("id = ?", 2).Update("status", common.UserStatusDisabled).Error)
+	m.Author.ID = "8"
 	b.handleCommand(b.Session, m, settings)
 	assert.Equal(t, int32(1), calls.Load())
 	assert.NotContains(t, strings.Join(*replies, ""), "sensitive fixture")
+}
+
+func TestDiscordPinnedNoticeIsDeletedAutomatically(t *testing.T) {
+	var deleted string
+	b := instructionBot(t, discordgo.PermissionManageMessages, func(r *http.Request) (int, string) {
+		if r.Method == http.MethodDelete {
+			deleted = r.URL.Path
+			return 204, ""
+		}
+		t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		return 400, "{}"
+	})
+	b.messageCreate(b.Session, &discordgo.MessageCreate{Message: &discordgo.Message{
+		ID:        "30",
+		ChannelID: "12",
+		GuildID:   "23",
+		Type:      discordgo.MessageTypeChannelPinnedMessage,
+		Author:    &discordgo.User{ID: "7", Bot: true},
+	}})
+	assert.Equal(t, "/api/v9/channels/12/messages/30", deleted)
 }
 
 func TestDiscordRelayRejectsUnconfiguredMediaChannels(t *testing.T) {
@@ -105,7 +138,6 @@ func TestDiscordMediaDispatchUsesAttachmentBytesAndDeliversFiles(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			var submissions atomic.Int32
 			b, m, replies := discordRelayFixture(t, func(w http.ResponseWriter, r *http.Request) {
-				assert.Equal(t, "Bearer sk-fixtureShared", r.Header.Get("Authorization"))
 				switch r.URL.Path {
 				case "/v1/images/generations", "/v1/videos":
 					submissions.Add(1)
@@ -156,16 +188,30 @@ func TestDiscordMediaDispatchUsesAttachmentBytesAndDeliversFiles(t *testing.T) {
 				b.handleCommand(b.Session, m, currentSettings())
 			}
 			require.EqualValues(t, 1, submissions.Load())
-			require.Len(t, *replies, 2)
-			last := (*replies)[1]
-			assert.NotContains(t, last, "signature=")
 			if tc.command == "imagine" {
+				require.Len(t, *replies, 2)
+				last := (*replies)[1]
+				assert.NotContains(t, last, "signature=")
 				assert.Contains(t, last, "image.png")
 				assert.Contains(t, last, "\x89PNG\r\n\x1a\na")
-			} else {
-				assert.Contains(t, last, "video.mp4")
-				assert.Contains(t, last, videoBytes)
+				return
 			}
+			// Video: generating panel + edited result panel (+ file message when
+			// it fits Discord's limit); slash commands add one ack response.
+			want := 3
+			if tc.slash {
+				want = 4
+			}
+			require.Len(t, *replies, want)
+			assert.Contains(t, (*replies)[want-2], "Delete")
+			last := (*replies)[want-1]
+			assert.NotContains(t, last, "signature=")
+			assert.Contains(t, last, "video.mp4")
+			assert.Contains(t, last, videoBytes)
+			var studioItem model.StudioItem
+			require.NoError(t, model.DB.Where("user_id = ? AND item_id = ?", 2, "discord-task_public").First(&studioItem).Error)
+			assert.Contains(t, studioItem.Payload, `"taskId":"task_public"`)
+			assert.Contains(t, studioItem.Payload, `"source":"discord"`)
 		})
 	}
 }

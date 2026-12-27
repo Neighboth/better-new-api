@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -18,10 +19,20 @@ import (
 )
 
 const (
-	artificialAnalysisModelsURL        = "https://artificialanalysis.ai/api/v2/data/llms/models"
+	// Artificial Analysis retired /api/v2/data/llms/models on 2026-11-04 (HTTP
+	// 410 Gone). The supported V2 language endpoints are used instead; the Pro
+	// endpoint is tried first and a 403 (Free-tier key) falls back to /free.
 	artificialAnalysisMaxDailyRequests = 90
 	artificialAnalysisMaxBodyBytes     = 24 << 20
+	artificialAnalysisMaxPages         = 40
 )
+
+var (
+	artificialAnalysisProURL  = "https://artificialanalysis.ai/api/v2/language/models"
+	artificialAnalysisFreeURL = "https://artificialanalysis.ai/api/v2/language/models/free"
+)
+
+var errArtificialAnalysisForbidden = errors.New("Artificial Analysis endpoint requires a higher subscription tier")
 
 var (
 	ErrArtificialAnalysisNotConfigured = errors.New("Artificial Analysis API key is not configured")
@@ -44,11 +55,8 @@ type ArtificialAnalysisStatus struct {
 	TotalModels         int    `json:"total_models"`
 }
 
-func artificialAnalysisURL() string {
-	if raw := strings.TrimSpace(os.Getenv("ARTIFICIAL_ANALYSIS_API_URL")); raw != "" {
-		return raw
-	}
-	return artificialAnalysisModelsURL
+func artificialAnalysisOverrideURL() string {
+	return strings.TrimSpace(os.Getenv("ARTIFICIAL_ANALYSIS_API_URL"))
 }
 
 func artificialAnalysisDailyLimit(setting *operation_setting.ArtificialAnalysisSetting) int {
@@ -148,16 +156,10 @@ func SyncArtificialAnalysisNow(ctx context.Context) error {
 	return syncArtificialAnalysis(ctx, time.Now(), setting)
 }
 
-func syncArtificialAnalysis(ctx context.Context, now time.Time, setting *operation_setting.ArtificialAnalysisSetting) error {
-	artificialAnalysisSyncMu.Lock()
-	defer artificialAnalysisSyncMu.Unlock()
-
-	limit := artificialAnalysisDailyLimit(setting)
+// consumeArtificialAnalysisRequest reserves one request of today's budget and
+// persists the increment before the HTTP call leaves the process.
+func consumeArtificialAnalysisRequest(state *model.ArtificialAnalysisSyncState, now time.Time, limit int) error {
 	today := now.UTC().Format("2006-01-02")
-	state, err := model.GetArtificialAnalysisState()
-	if err != nil {
-		return err
-	}
 	if state.Day != today {
 		state.Day = today
 		state.RequestsToday = 0
@@ -165,45 +167,75 @@ func syncArtificialAnalysis(ctx context.Context, now time.Time, setting *operati
 	if state.RequestsToday >= limit {
 		return ErrArtificialAnalysisDailyLimit
 	}
-	// Persist the request before sending it: a crash after the provider counted
-	// the call must not give the next process a fresh request.
 	state.RequestsToday++
 	state.LastAttemptAt = now.Unix()
 	state.LastError = ""
-	_ = model.SaveArtificialAnalysisState(&state)
+	_ = model.SaveArtificialAnalysisState(state)
+	return nil
+}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, artificialAnalysisURL(), nil)
+func syncArtificialAnalysis(ctx context.Context, now time.Time, setting *operation_setting.ArtificialAnalysisSetting) error {
+	artificialAnalysisSyncMu.Lock()
+	defer artificialAnalysisSyncMu.Unlock()
+
+	limit := artificialAnalysisDailyLimit(setting)
+	state, err := model.GetArtificialAnalysisState()
 	if err != nil {
-		return finishArtificialAnalysisFailure(&state, err)
+		return err
 	}
 	key := strings.TrimSpace(setting.ApiKey)
-	req.Header.Set("x-api-key", key)
-	req.Header.Set("Accept", "application/json")
-	resp, err := artificialAnalysisClient.Do(req)
-	if err != nil {
-		return finishArtificialAnalysisFailure(&state, fmt.Errorf("Artificial Analysis request failed: %w", err))
+	overridden := artificialAnalysisOverrideURL() != ""
+	baseURL := artificialAnalysisProURL
+	if overridden {
+		baseURL = artificialAnalysisOverrideURL()
 	}
-	defer resp.Body.Close()
-	body, readErr := io.ReadAll(io.LimitReader(resp.Body, artificialAnalysisMaxBodyBytes+1))
-	if readErr != nil {
-		return finishArtificialAnalysisFailure(&state, fmt.Errorf("Artificial Analysis response could not be read: %w", readErr))
+
+	allEntries := make([]model.ArtificialAnalysisModel, 0)
+	seen := map[string]bool{}
+	for page := 1; page <= artificialAnalysisMaxPages; page++ {
+		if err := consumeArtificialAnalysisRequest(&state, now, limit); err != nil {
+			if len(allEntries) > 0 {
+				break
+			}
+			return err
+		}
+		entries, hasMore, fetchErr := fetchArtificialAnalysisPage(ctx, baseURL, key, page)
+		if errors.Is(fetchErr, errArtificialAnalysisForbidden) && !overridden && baseURL == artificialAnalysisProURL {
+			if err := consumeArtificialAnalysisRequest(&state, now, limit); err != nil {
+				return err
+			}
+			baseURL = artificialAnalysisFreeURL
+			entries, hasMore, fetchErr = fetchArtificialAnalysisPage(ctx, baseURL, key, page)
+		}
+		if fetchErr != nil {
+			if len(allEntries) > 0 {
+				state.LastError = truncateArtificialAnalysisError(fetchErr.Error())
+				_ = model.SaveArtificialAnalysisState(&state)
+				break
+			}
+			return finishArtificialAnalysisFailure(&state, fetchErr)
+		}
+		for _, entry := range entries {
+			key := strings.ToLower(entry.ExternalId)
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			allEntries = append(allEntries, entry)
+		}
+		if !hasMore {
+			break
+		}
 	}
-	if len(body) > artificialAnalysisMaxBodyBytes {
-		return finishArtificialAnalysisFailure(&state, errors.New("Artificial Analysis response is too large"))
+	if len(allEntries) == 0 {
+		return finishArtificialAnalysisFailure(&state, errors.New("Artificial Analysis response contains no models"))
 	}
-	if resp.StatusCode != http.StatusOK {
-		return finishArtificialAnalysisFailure(&state, fmt.Errorf("Artificial Analysis returned HTTP %d", resp.StatusCode))
-	}
-	entries, parseErr := parseArtificialAnalysisModels(body)
-	if parseErr != nil {
-		return finishArtificialAnalysisFailure(&state, parseErr)
-	}
-	if err := model.ReplaceArtificialAnalysisModels(entries, now.Unix()); err != nil {
+	if err := model.ReplaceArtificialAnalysisModels(allEntries, now.Unix()); err != nil {
 		return finishArtificialAnalysisFailure(&state, fmt.Errorf("Artificial Analysis cache could not be saved: %w", err))
 	}
 	state.LastSuccessAt = now.Unix()
 	state.LastError = ""
-	state.TotalModels = len(entries)
+	state.TotalModels = len(allEntries)
 	_ = model.SaveArtificialAnalysisState(&state)
 	return nil
 }
@@ -224,12 +256,51 @@ func truncateArtificialAnalysisError(message string) string {
 	return message
 }
 
-func parseArtificialAnalysisModels(body []byte) ([]model.ArtificialAnalysisModel, error) {
+func fetchArtificialAnalysisPage(ctx context.Context, baseURL, key string, page int) ([]model.ArtificialAnalysisModel, bool, error) {
+	parsedURL, err := url.Parse(baseURL)
+	if err != nil {
+		return nil, false, errors.New("Artificial Analysis API URL is invalid")
+	}
+	query := parsedURL.Query()
+	query.Set("page", strconv.Itoa(page))
+	parsedURL.RawQuery = query.Encode()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, parsedURL.String(), nil)
+	if err != nil {
+		return nil, false, errors.New("Artificial Analysis request could not be built")
+	}
+	req.Header.Set("x-api-key", key)
+	req.Header.Set("Accept", "application/json")
+	resp, err := artificialAnalysisClient.Do(req)
+	if err != nil {
+		return nil, false, fmt.Errorf("Artificial Analysis request failed: %w", err)
+	}
+	defer resp.Body.Close()
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, artificialAnalysisMaxBodyBytes+1))
+	if readErr != nil {
+		return nil, false, fmt.Errorf("Artificial Analysis response could not be read: %w", readErr)
+	}
+	if len(body) > artificialAnalysisMaxBodyBytes {
+		return nil, false, errors.New("Artificial Analysis response is too large")
+	}
+	if resp.StatusCode == http.StatusForbidden {
+		return nil, false, errArtificialAnalysisForbidden
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, false, fmt.Errorf("Artificial Analysis returned HTTP %d", resp.StatusCode)
+	}
+	return parseArtificialAnalysisPage(body)
+}
+
+func parseArtificialAnalysisPage(body []byte) ([]model.ArtificialAnalysisModel, bool, error) {
 	var root any
 	if err := common.Unmarshal(body, &root); err != nil {
-		return nil, errors.New("Artificial Analysis response is not valid JSON")
+		return nil, false, errors.New("Artificial Analysis response is not valid JSON")
 	}
-	var list []any
+	var (
+		list    []any
+		hasMore bool
+	)
 	switch typed := root.(type) {
 	case []any:
 		list = typed
@@ -240,10 +311,23 @@ func parseArtificialAnalysisModels(body []byte) ([]model.ArtificialAnalysisModel
 				break
 			}
 		}
+		if pagination, ok := typed["pagination"].(map[string]any); ok {
+			if more, ok := pagination["has_more"].(bool); ok {
+				hasMore = more
+			}
+		}
 	}
 	if len(list) == 0 {
-		return nil, errors.New("Artificial Analysis response contains no models")
+		return nil, false, errors.New("Artificial Analysis response contains no models")
 	}
+	entries, err := parseArtificialAnalysisEntries(list)
+	if err != nil {
+		return nil, false, err
+	}
+	return entries, hasMore, nil
+}
+
+func parseArtificialAnalysisEntries(list []any) ([]model.ArtificialAnalysisModel, error) {
 	entries := make([]model.ArtificialAnalysisModel, 0, len(list))
 	seen := map[string]bool{}
 	for _, rawItem := range list {
@@ -294,6 +378,13 @@ func parseArtificialAnalysisModels(body []byte) ([]model.ArtificialAnalysisModel
 		return nil, errors.New("Artificial Analysis response contains no usable models")
 	}
 	return entries, nil
+}
+
+// parseArtificialAnalysisModels keeps the page parser entry point used by the
+// regression tests: a single response body is parsed into cached entries.
+func parseArtificialAnalysisModels(body []byte) ([]model.ArtificialAnalysisModel, error) {
+	entries, _, err := parseArtificialAnalysisPage(body)
+	return entries, err
 }
 
 func firstArtificialAnalysisString(item map[string]any, keys ...string) string {

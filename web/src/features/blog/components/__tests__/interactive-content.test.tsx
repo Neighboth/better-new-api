@@ -138,6 +138,17 @@ it('routes fetch and iframe requests through the site server in server mode', ()
   expect(source).not.toContain('connect-src https://api.example.org')
 })
 
+it('proxies every HTTPS iframe, such as a Google Maps embed, through the site server in server mode', () => {
+  const content =
+    '<interactive-html url="https://api.example.org" mode="server">\n<iframe src="https://www.google.com/maps/embed?pb=test" title="Map"></iframe>\n</interactive-html>'
+  render(<BlogMarkdown content={content} />)
+  const source =
+    screen.getByTitle('Interactive example').getAttribute('srcdoc') ?? ''
+  expect(source).toContain('resolved.protocol!==\'https:\'')
+  expect(source).toContain("PROXY+encodeURIComponent(resolved.href)+'&render=1'")
+  expect(source).toContain('https://www.google.com/maps/embed?pb=test')
+})
+
 it('accepts the server token on an interactive-html fence', () => {
   render(
     <BlogMarkdown

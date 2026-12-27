@@ -484,15 +484,26 @@ export function useStudioGeneration() {
 
       const resumePolling = async () => {
         try {
-          if (item.serverManaged) {
-            const finished = await pollStudioGeneration(
-              item.id,
-              controller.signal
-            )
-            patchItem(item.id, finished)
-            return
-          }
           let currentTaskId = item.taskId
+          if (item.serverManaged) {
+            try {
+              const serverItem = await pollStudioGeneration(
+                item.id,
+                controller.signal,
+                item.mode === 'video',
+                5
+              )
+              patchItem(item.id, serverItem)
+              if (serverItem.status !== 'pending' || item.mode !== 'video') {
+                return
+              }
+              currentTaskId = serverItem.taskId || currentTaskId
+            } catch (serverError) {
+              if (controller.signal.aborted) throw serverError
+              // The server row can be missing after a lost save; fall back to
+              // the local task id/lookup path instead of leaving the card at 0%.
+            }
+          }
           if (!currentTaskId) {
             // The task may take a long time to become visible - the network can
             // be down for hours (airplane mode) and the submit may have

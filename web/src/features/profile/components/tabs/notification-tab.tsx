@@ -80,6 +80,7 @@ export function NotificationTab({ profile, onUpdate }: NotificationTabProps) {
     gotify_priority: 5,
     accept_unset_model_ratio_model: false,
     record_ip_log: false,
+    disable_request_logging: false,
     upstream_model_update_notify_enabled: false,
     marketing_email_opt_out: false,
   })
@@ -109,6 +110,7 @@ export function NotificationTab({ profile, onUpdate }: NotificationTabProps) {
         accept_unset_model_ratio_model:
           parsed.accept_unset_model_ratio_model || false,
         record_ip_log: parsed.record_ip_log || false,
+        disable_request_logging: parsed.disable_request_logging || false,
         upstream_model_update_notify_enabled:
           parsed.upstream_model_update_notify_enabled || false,
         marketing_email_opt_out: parsed.marketing_email_opt_out || false,
@@ -395,6 +397,28 @@ export function NotificationTab({ profile, onUpdate }: NotificationTabProps) {
             className='shrink-0'
             checked={settings.record_ip_log}
             onCheckedChange={(checked) => updateField('record_ip_log', checked)}
+          />
+        </div>
+
+        {/* Disable request payload logging */}
+        <div className='flex items-start justify-between gap-3 rounded-lg border p-3 sm:items-center sm:p-4'>
+          <div className='space-y-0.5'>
+            <Label htmlFor='disableRequestLogging'>
+              {t('Disable request payload logging')}
+            </Label>
+            <p className='text-muted-foreground text-xs sm:text-sm'>
+              {t(
+                'When enabled, the message contents (request and response payloads) of your requests are not saved. Usage totals, model names and billing still remain in the logs.'
+              )}
+            </p>
+          </div>
+          <Switch
+            id='disableRequestLogging'
+            className='shrink-0'
+            checked={settings.disable_request_logging}
+            onCheckedChange={(checked) =>
+              updateField('disable_request_logging', checked)
+            }
           />
         </div>
 

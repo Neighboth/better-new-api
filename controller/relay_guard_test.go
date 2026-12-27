@@ -68,6 +68,12 @@ func TestTerminalRelayRequestErrorsStopChannelAndModelFallback(t *testing.T) {
 
 	upstream400 := types.NewErrorWithStatusCode(errors.New("context canceled"), types.ErrorCodeBadResponse, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 	require.False(t, isTerminalRelayRequestError(upstream400), "upstream 400 may succeed on another channel")
+	upstream402 := types.WithOpenAIError(types.OpenAIError{
+		Message: "insufficient quota",
+		Type:    "insufficient_user_quota",
+		Code:    "insufficient_user_quota",
+	}, http.StatusPaymentRequired)
+	require.False(t, isTerminalRelayRequestError(upstream402), "a provider's own 402 quota code must fall back to other channels")
 	channelCanceled := types.NewError(errors.New("context canceled"), types.ErrorCodeDoRequestFailed)
 	require.False(t, isTerminalRelayRequestError(channelCanceled), "a cancelled upstream attempt may fall back")
 	assert.True(t, shouldRetryOtherChannel(nilContextForRetry(), channelCanceled))

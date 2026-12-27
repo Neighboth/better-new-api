@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"io"
 	"net/http"
 	"strconv"
@@ -8,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/gin-gonic/gin"
 )
 
@@ -67,14 +69,27 @@ func AnonymousChannelCooldownResponse(c *gin.Context, channelID int) *http.Respo
 	return RateLimitResponse(c, webRateLimit(value.(time.Time), now).Seconds)
 }
 
-func RateLimitResponse(c *gin.Context, seconds int64) *http.Response {
+func RateLimitResponse(c *gin.Context, seconds int64, reason ...string) *http.Response {
 	retryAfter := strconv.FormatInt(seconds, 10)
 	if c != nil {
 		c.Header("Retry-After", retryAfter)
 	}
+	message := "Upstream rate limit cooldown is active"
+	if len(reason) > 0 && strings.TrimSpace(reason[0]) != "" {
+		// The fallback chain keeps the provider's real error instead of only
+		// the local cooldown notice.
+		message += " (last upstream error: " + strings.TrimSpace(reason[0]) + ")"
+	}
+	payload, _ := common.Marshal(map[string]any{
+		"error": map[string]any{
+			"message": message,
+			"type":    "rate_limit_error",
+			"code":    "rate_limit_exceeded",
+		},
+	})
 	return &http.Response{
 		StatusCode: http.StatusTooManyRequests,
 		Header:     http.Header{"Retry-After": {retryAfter}, "Content-Type": {"application/json"}},
-		Body:       io.NopCloser(strings.NewReader(`{"error":{"message":"Upstream rate limit cooldown is active","type":"rate_limit_error","code":"rate_limit_exceeded"}}`)),
+		Body:       io.NopCloser(bytes.NewReader(payload)),
 	}
 }

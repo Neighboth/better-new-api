@@ -30,6 +30,10 @@ type UserSetting struct {
 	// user_blocklist_setting option.
 	BlockedChannels []int    `json:"blocked_channels,omitempty"`
 	BlockedModels   []string `json:"blocked_models,omitempty"`
+	// DisableRequestLogging stops saving the request/response payload (message
+	// contents) of this user's relay calls. Usage totals, model names, timing
+	// and billing remain in the logs.
+	DisableRequestLogging bool `json:"disable_request_logging,omitempty"`
 }
 
 var (

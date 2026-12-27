@@ -27,10 +27,21 @@ const sandboxWorkerFlag = "--playground-isolated-worker"
 // ErrSandboxUnavailable identifies an isolation/runtime failure, not bad user code.
 var ErrSandboxUnavailable = errors.New("secure code execution is unavailable")
 
+var errSandboxLandlockUnsupported = errors.New("landlock isolation is unsupported on this platform")
+
+// sandboxBrokerDirPath is the in-namespace broker directory. The bwrap worker
+// mounts /run/sandbox-broker; the Landlock fallback passes a private temp dir.
+func sandboxBrokerDirPath() string {
+	if dir := strings.TrimSpace(os.Getenv("PLAYGROUND_SANDBOX_BROKER_DIR")); dir != "" {
+		return dir
+	}
+	return defaultSandboxHTTPBrokerDir
+}
+
 const (
 	maxSandboxBrokerFrameBytes    = 4 * 1024 * 1024
 	maxSandboxBrokerRequests      = 64
-	sandboxHTTPBrokerDir          = "/run/sandbox-broker"
+	defaultSandboxHTTPBrokerDir   = "/run/sandbox-broker"
 	sandboxHTTPBrokerRequestName  = "request"
 	sandboxHTTPBrokerResponseName = "response"
 	sandboxHTTPBrokerSocketName   = "egress.sock"
@@ -42,6 +53,9 @@ type sandboxHTTPBrokerRequest struct {
 	URL     string            `json:"url"`
 	Headers map[string]string `json:"headers,omitempty"`
 	Body    []byte            `json:"body,omitempty"`
+	// Read asks the parent to fetch the URL and convert it to model-friendly
+	// markdown (with the isolated browser renderer when configured).
+	Read bool `json:"read,omitempty"`
 }
 
 type sandboxHTTPBrokerResponse struct {
@@ -90,6 +104,52 @@ func readSandboxBrokerFrame(r io.Reader) ([]byte, error) {
 	return data, nil
 }
 
+func sandboxReadPageResponse(ctx context.Context, rawURL string) (int, map[string]string, []byte, error) {
+	result, err := ReadWebpageMarkdown(ctx, rawURL)
+	if err != nil {
+		return 0, nil, nil, err
+	}
+	payload, err := common.Marshal(result)
+	if err != nil {
+		return 0, nil, nil, err
+	}
+	return http.StatusOK, map[string]string{"Content-Type": "application/json"}, payload, nil
+}
+
+func sandboxBrokerReadPage(rawURL string) (string, error) {
+	var response sandboxHTTPBrokerResponse
+	request, err := common.Marshal(sandboxHTTPBrokerRequest{Method: http.MethodGet, URL: rawURL, Read: true})
+	if err != nil {
+		return "", err
+	}
+	playgroundBrokerMu.Lock()
+	defer playgroundBrokerMu.Unlock()
+	if playgroundBrokerRequestPipe == nil || playgroundBrokerResponsePipe == nil {
+		return "", errors.New("sandbox network broker is unavailable")
+	}
+	if err := writeSandboxBrokerFrame(playgroundBrokerRequestPipe, request); err != nil {
+		return "", errors.New("sandbox network broker request failed")
+	}
+	responseData, err := readSandboxBrokerFrame(playgroundBrokerResponsePipe)
+	if err != nil {
+		return "", errors.New("sandbox network broker response failed")
+	}
+	if err := common.Unmarshal(responseData, &response); err != nil {
+		return "", errors.New("invalid sandbox network broker response")
+	}
+	if response.Error != "" {
+		return "", errors.New(response.Error)
+	}
+	var page WebpageReadResult
+	if err := common.Unmarshal(response.Body, &page); err != nil {
+		return "", errors.New("invalid webpage reader response")
+	}
+	if strings.TrimSpace(page.Title) != "" && !strings.HasPrefix(strings.TrimSpace(page.Markdown), "# ") {
+		return "# " + strings.TrimSpace(page.Title) + "\n\n" + page.Markdown, nil
+	}
+	return page.Markdown, nil
+}
+
 func sandboxBrokerHTTPFetch(method, rawURL string, headers map[string]string, body []byte) (int, map[string]string, []byte, error) {
 	playgroundBrokerMu.Lock()
 	defer playgroundBrokerMu.Unlock()
@@ -132,6 +192,11 @@ func brokerSandboxHTTP(ctx context.Context, requests io.Reader, responses io.Wri
 			response.Error = "invalid sandbox network request"
 		} else if len(request.Body) > maxSandboxHTTPBodyBytes {
 			response.Error = "sandbox network request body limit exceeded"
+		} else if request.Read {
+			response.Status, response.Headers, response.Body, err = sandboxReadPageResponse(ctx, request.URL)
+			if err != nil {
+				response.Error = err.Error()
+			}
 		} else {
 			response.Status, response.Headers, response.Body, err = sandboxSafeHTTPFetch(ctx, request.Method, request.URL, request.Headers, request.Body)
 			if err != nil {
@@ -150,7 +215,7 @@ func brokerSandboxHTTP(ctx context.Context, requests io.Reader, responses io.Wri
 }
 
 func sandboxBrokerTunnel(hostPort string) (net.Conn, error) {
-	conn, err := net.DialTimeout("unix", filepath.Join(sandboxHTTPBrokerDir, sandboxHTTPBrokerSocketName), 5*time.Second)
+	conn, err := net.DialTimeout("unix", filepath.Join(sandboxBrokerDirPath(), sandboxHTTPBrokerSocketName), 5*time.Second)
 	if err != nil {
 		return nil, errors.New("sandbox network tunnel is unavailable")
 	}
@@ -187,6 +252,10 @@ func startSandboxHTTPProxy() (*http.Server, string, error) {
 	}
 	proxy := &http.Server{
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL != nil && r.URL.Path == "/__webread" {
+				sandboxWebreadHandler(w, r)
+				return
+			}
 			if r.Method == http.MethodConnect {
 				sandboxHTTPConnectProxy(w, r)
 				return
@@ -230,6 +299,25 @@ func startSandboxHTTPProxy() (*http.Server, string, error) {
 	}
 	go func() { _ = proxy.Serve(listener) }()
 	return proxy, "http://" + listener.Addr().String(), nil
+}
+
+func sandboxWebreadHandler(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	target := strings.TrimSpace(r.URL.Query().Get("url"))
+	if target == "" {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"ok":false,"error":"url is required"}`))
+		return
+	}
+	markdown, err := sandboxBrokerReadPage(target)
+	if err != nil {
+		payload, _ := common.Marshal(map[string]any{"ok": false, "error": err.Error()})
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = w.Write(payload)
+		return
+	}
+	payload, _ := common.Marshal(map[string]any{"ok": true, "url": target, "markdown": markdown})
+	_, _ = w.Write(payload)
 }
 
 func sandboxHTTPConnectProxy(w http.ResponseWriter, r *http.Request) {
@@ -501,8 +589,13 @@ func sandboxHardenedNamespaceArgs() []string {
 func runSandboxWorker(ctx context.Context, req SandboxExecRequest, workspace string, maxBytes int64, setting *operation_setting.PlaygroundSetting) (string, string, int, error) {
 	ctx = withSandboxBandwidthLimits(ctx, setting)
 	bwrap := detectBwrapBinary()
+	landlockMode := false
 	if bwrap == "" {
-		return "", "", 1, fmt.Errorf("%w: OS isolation is required; unsafe fallback is disabled (%s)", ErrSandboxUnavailable, bwrapProbeDetail())
+		if probeLandlockSandbox() {
+			landlockMode = true
+		} else {
+			return "", "", 1, fmt.Errorf("%w: OS isolation is required; unsafe fallback is disabled (bwrap: %s; landlock ABI %d)", ErrSandboxUnavailable, bwrapProbeDetail(), detectLandlockABI())
+		}
 	}
 	executable, err := os.Executable()
 	if err != nil {
@@ -553,17 +646,28 @@ func runSandboxWorker(ctx context.Context, req SandboxExecRequest, workspace str
 		_ = egressListener.Close()
 		<-tunnelDone
 	}
-	args := append(sandboxNamespaceArgs(),
-		"--ro-bind", "/usr", "/usr", "--ro-bind", "/bin", "/bin",
-		"--ro-bind-try", "/lib", "/lib", "--ro-bind-try", "/lib64", "/lib64",
-		"--ro-bind-try", "/etc/ssl", "/etc/ssl", "--ro-bind-try", "/etc/ca-certificates", "/etc/ca-certificates",
-		"--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--dir", "/run", "--ro-bind", brokerDir, sandboxHTTPBrokerDir,
-		"--bind", isolated, "/workspace", "--ro-bind", executable, "/sandbox-worker",
-		"--chdir", "/workspace", "--clearenv",
-		"--setenv", "HOME", "/workspace", "--setenv", "PATH", "/usr/local/bin:/usr/bin:/bin",
-		"--setenv", "PLAYGROUND_ISOLATED_WORKER", "1", "--", "/sandbox-worker", sandboxWorkerFlag)
-	cmd := exec.CommandContext(ctx, bwrap, args...)
-	cmd.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin"}
+	var cmd *exec.Cmd
+	if landlockMode {
+		if err := os.MkdirAll(filepath.Join(isolated, ".tmp"), 0o700); err != nil {
+			stopTunnelBroker()
+			return "", "", 1, fmt.Errorf("%w: %w", ErrSandboxWorkspaceUnavailable, err)
+		}
+		cmd = exec.CommandContext(ctx, executable, sandboxWorkerFlag)
+		cmd.Dir = isolated
+		cmd.Env = landlockWorkerEnvironment(isolated, brokerDir, executable)
+	} else {
+		args := append(sandboxNamespaceArgs(),
+			"--ro-bind", "/usr", "/usr", "--ro-bind", "/bin", "/bin",
+			"--ro-bind-try", "/lib", "/lib", "--ro-bind-try", "/lib64", "/lib64",
+			"--ro-bind-try", "/etc/ssl", "/etc/ssl", "--ro-bind-try", "/etc/ca-certificates", "/etc/ca-certificates",
+			"--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--dir", "/run", "--ro-bind", brokerDir, defaultSandboxHTTPBrokerDir,
+			"--bind", isolated, "/workspace", "--ro-bind", executable, "/sandbox-worker",
+			"--chdir", "/workspace", "--clearenv",
+			"--setenv", "HOME", "/workspace", "--setenv", "PATH", "/usr/local/bin:/usr/bin:/bin",
+			"--setenv", "PLAYGROUND_ISOLATED_WORKER", "1", "--", "/sandbox-worker", sandboxWorkerFlag)
+		cmd = exec.CommandContext(ctx, bwrap, args...)
+		cmd.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin"}
+	}
 	cmd.Stdin = bytes.NewReader(payload)
 	stdout := &boundedSandboxBuffer{limit: 8*maxSandboxOutputBytes + 32768}
 	stderr := &boundedSandboxBuffer{limit: 4096}
@@ -632,11 +736,11 @@ func RunPlaygroundSandboxWorker() bool {
 		os.Exit(1)
 	}
 	var err error
-	playgroundBrokerRequestPipe, err = os.OpenFile(filepath.Join(sandboxHTTPBrokerDir, sandboxHTTPBrokerRequestName), os.O_WRONLY, 0)
+	playgroundBrokerRequestPipe, err = os.OpenFile(filepath.Join(sandboxBrokerDirPath(), sandboxHTTPBrokerRequestName), os.O_WRONLY, 0)
 	if err != nil {
 		os.Exit(1)
 	}
-	playgroundBrokerResponsePipe, err = os.OpenFile(filepath.Join(sandboxHTTPBrokerDir, sandboxHTTPBrokerResponseName), os.O_RDONLY, 0)
+	playgroundBrokerResponsePipe, err = os.OpenFile(filepath.Join(sandboxBrokerDirPath(), sandboxHTTPBrokerResponseName), os.O_RDONLY, 0)
 	if err != nil {
 		os.Exit(1)
 	}
@@ -654,13 +758,20 @@ func RunPlaygroundSandboxWorker() bool {
 	defer func() { _ = proxy.Close() }()
 	debug.SetMemoryLimit(int64(max(64, input.Setting.CodeExecPerContainerRAMMB)) * 1024 * 1024 * 3 / 4)
 	req := input.Request
-	req.WorkspaceDir = "/workspace"
+	workspaceDir := strings.TrimSpace(os.Getenv("PLAYGROUND_SANDBOX_WORKSPACE"))
+	if workspaceDir == "" {
+		workspaceDir = "/workspace"
+	}
+	req.WorkspaceDir = workspaceDir
 	if req.Env == nil {
 		req.Env = make(map[string]string)
 	}
 	for _, key := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"} {
 		req.Env[key] = proxyURL
 	}
+	webreadEndpoint := strings.TrimRight(proxyURL, "/") + "/__webread"
+	req.Env["WEBREAD_ENDPOINT"] = webreadEndpoint
+	_ = os.Setenv("WEBREAD_ENDPOINT", webreadEndpoint)
 	_ = os.Setenv("HTTP_PROXY", proxyURL)
 	_ = os.Setenv("HTTPS_PROXY", proxyURL)
 	_ = os.Setenv("ALL_PROXY", proxyURL)
@@ -668,6 +779,17 @@ func RunPlaygroundSandboxWorker() bool {
 	_ = os.Setenv("https_proxy", proxyURL)
 	_ = os.Setenv("all_proxy", proxyURL)
 	maxBytes := int64(max(1, input.Setting.CodeExecPerContainerStorageMB)) * 1024 * 1024
+	ensureSandboxWebreadHelpers(req.WorkspaceDir)
+	if os.Getenv("PLAYGROUND_LANDLOCK") == "1" {
+		if err := os.MkdirAll(filepath.Join(req.WorkspaceDir, ".tmp"), 0o700); err != nil {
+			os.Exit(1)
+		}
+		port := sandboxProxyPort(proxyURL)
+		if err := applyWorkerLandlockSandbox(req.WorkspaceDir, sandboxBrokerDirPath(), port); err != nil {
+			_, _ = os.Stderr.WriteString("sandbox: " + err.Error() + "\n")
+			os.Exit(1)
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), input.Setting.CodeExecTimeoutDuration())
 	defer cancel()
 	var out, errout string

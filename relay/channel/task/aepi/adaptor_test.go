@@ -234,41 +234,64 @@ func TestConvertToAepiJobRequest_VideoEditUsesReferenceVideosWhenSupported(t *te
 	assert.Equal(t, "seedance-2.0", job.Model)
 }
 
-func TestConvertToAepiJobRequest_VideoEditWithoutReferenceVideoSupportFailsClearly(t *testing.T) {
+func TestConvertToAepiJobRequest_VideoEditWithoutReferenceVideoSupportUsesOfficialRetake(t *testing.T) {
 	adaptor := &TaskAdaptor{baseURL: "https://videoapi.aerobox.eu.cc"}
 	req := &relaycommon.TaskSubmitReq{
 		Prompt:   "Make it rain",
 		Model:    "veo-3.1",
+		Duration: 8,
 		Metadata: map[string]interface{}{"operation": "edit", "source": "upload_video_1"},
 	}
 	info := &relaycommon.RelayInfo{
 		ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: "veo-3.1"},
 	}
 
-	_, err := adaptor.convertToAepiJobRequest(nil, req, info)
+	job, err := adaptor.convertToAepiJobRequest(nil, req, info)
 
-	require.ErrorIs(t, err, errVideoEditingUnsupported)
-	assert.Equal(t, VideoEditingUnsupportedMessage, err.Error())
-	assert.NotContains(t, strings.ToLower(err.Error()), "unknown operation")
+	require.NoError(t, err)
+	assert.Equal(t, "video_retake", job.Operation)
+	assert.Equal(t, "upload_video_1", job.Source)
+	assert.Empty(t, job.VideoReferences)
+	assert.Equal(t, 0, job.Start)
+	assert.Equal(t, 8, job.Seconds)
+	assert.Equal(t, "video", job.Mode)
+	assert.Equal(t, "veo-3.1", job.Model)
 }
 
-func TestValidateRequestRejectsVideoEditOnUnsupportedModelBeforeBilling(t *testing.T) {
+func TestConvertToAepiJobRequest_VideoRetakeClampsDurationToToolRange(t *testing.T) {
+	adaptor := &TaskAdaptor{baseURL: "https://videoapi.aerobox.eu.cc"}
+	req := &relaycommon.TaskSubmitReq{
+		Prompt:   "Change the sky",
+		Model:    "kling-4.0",
+		Duration: 30,
+		Metadata: map[string]interface{}{"operation": "edit", "source": "upload_video_1"},
+	}
+	info := &relaycommon.RelayInfo{
+		ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: "kling-4.0"},
+	}
+
+	job, err := adaptor.convertToAepiJobRequest(nil, req, info)
+
+	require.NoError(t, err)
+	assert.Equal(t, "video_retake", job.Operation)
+	assert.Equal(t, 20, job.Seconds)
+}
+
+func TestValidateRequestAcceptsVideoEditOnAnyAepiVideoModel(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
-	body := `{"model":"veo-3.1","prompt":"Make it rain","metadata":{"operation":"edit","source":"upload_video_1"}}`
+	body := `{"model":"veo-3.1","prompt":"Make it rain","duration":6,"metadata":{"operation":"edit","source":"upload_video_1"}}`
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/videos", strings.NewReader(body))
 	c.Request.Header.Set("Content-Type", "application/json")
 	info := &relaycommon.RelayInfo{
-		ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: "veo-3.1"},
+		ChannelMeta:   &relaycommon.ChannelMeta{UpstreamModelName: "veo-3.1"},
+		TaskRelayInfo: &relaycommon.TaskRelayInfo{},
 	}
 
 	taskErr := (&TaskAdaptor{}).ValidateRequestAndSetAction(c, info)
 
-	require.NotNil(t, taskErr)
-	assert.Equal(t, http.StatusBadRequest, taskErr.StatusCode)
-	assert.Equal(t, "invalid_request", taskErr.Code)
-	assert.Equal(t, VideoEditingUnsupportedMessage, taskErr.Message)
+	require.Nil(t, taskErr)
 }
 
 func TestConvertToOpenAIVideo(t *testing.T) {

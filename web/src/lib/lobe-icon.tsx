@@ -34,6 +34,7 @@ import { IconKilo } from '@/assets/custom/icon-kilo'
 import { IconOpenCode } from '@/assets/custom/icon-opencode'
 import { IconOvhCloud } from '@/assets/custom/icon-ovhcloud'
 import { IconSub2api } from '@/assets/custom/icon-sub2api'
+import { CHANNEL_BRAND_ICONS } from '@/assets/custom/channel-icons'
 
 const CUSTOM_ICONS: Record<string, React.ComponentType<{ size?: number }>> = {
   Sub2API: IconSub2api,
@@ -42,6 +43,7 @@ const CUSTOM_ICONS: Record<string, React.ComponentType<{ size?: number }>> = {
   OpenCode: IconOpenCode,
   Kilo: IconKilo,
   OvhCloud: IconOvhCloud,
+  ...CHANNEL_BRAND_ICONS,
 }
 
 /**

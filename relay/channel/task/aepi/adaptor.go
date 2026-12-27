@@ -45,6 +45,9 @@ type AepiJobRequest struct {
 	EndFrame        string   `json:"endFrame,omitempty"`
 	ReferenceImages []string `json:"referenceImages,omitempty"`
 	VideoReferences []string `json:"videoReferences,omitempty"`
+	Start           int      `json:"start,omitempty"`
+	Seconds         int      `json:"seconds,omitempty"`
+	Mode            string   `json:"mode,omitempty"`
 	NegativePrompt  string   `json:"negative_prompt,omitempty"`
 }
 
@@ -637,6 +640,21 @@ func (a *TaskAdaptor) convertToAepiJobRequest(c *gin.Context, req *relaycommon.T
 			job.Source = sourceID
 		}
 	}
+	if operation == "video_retake" {
+		seconds := req.Duration
+		if seconds <= 0 {
+			seconds = 5
+		}
+		if seconds < 2 {
+			seconds = 2
+		}
+		if seconds > 20 {
+			seconds = 20
+		}
+		job.Start = 0
+		job.Seconds = seconds
+		job.Mode = "video"
+	}
 
 	return job, nil
 }
@@ -697,7 +715,13 @@ func resolveAepiOperation(operation, modelName string) (resolved string, editInt
 		if SupportsVideoReferences(modelName) {
 			return "create", true, nil
 		}
-		return "", true, errVideoEditingUnsupported
+		// The official Retake tool changes the requested part of an existing
+		// video with a prompt (video_retake; 2-20 s, default whole short clip).
+		// Studio sends "edit" for a model whose video editing setting is on;
+		// using the official tool keeps that promise for video models whose
+		// catalogue entry has no referenceVideos support, instead of rejecting
+		// the edit locally or sending the removed "edit" operation upstream.
+		return "video_retake", false, nil
 	}
 	if op == "" {
 		switch modelName {

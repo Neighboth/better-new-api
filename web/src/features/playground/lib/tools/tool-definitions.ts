@@ -25,7 +25,7 @@ import type {
 } from '../../types'
 
 const TOOL_DEFINITIONS: Record<
-  Exclude<PlaygroundToolId, 'artifacts'>,
+  Exclude<PlaygroundToolId, 'artifacts' | 'fetch_webpage'>,
   ChatCompletionTool
 > = {
   generate_image: {
@@ -98,30 +98,12 @@ const TOOL_DEFINITIONS: Record<
       },
     },
   },
-  fetch_webpage: {
-    type: 'function',
-    function: {
-      name: 'fetch_webpage',
-      description:
-        'Fetch and scrape the readable text and markdown content of a public web page URL.',
-      parameters: {
-        type: 'object',
-        properties: {
-          url: {
-            type: 'string',
-            description: 'Full http(s) URL of the public web page to read.',
-          },
-        },
-        required: ['url'],
-      },
-    },
-  },
   execute_code: {
     type: 'function',
     function: {
       name: 'execute_code',
       description:
-        'Execute code inside the isolated server sandbox (supports python with real pip install, javascript/typescript with fetch(), php, go, ruby, lua, sql, shell with curl/pip, and wasm). Can read/write files in /workspace (including any files or binaries uploaded by the user) and read artifact environment variables via process.env / os.environ.',
+        'Execute code inside the isolated server sandbox (supports python with real pip install, javascript/typescript with fetch(), php, go, ruby, lua, sql, shell with curl/pip, and wasm). Can read/write files in /workspace (including any files or binaries uploaded by the user) and read artifact environment variables via process.env / os.environ. A built-in webread(url) library reads public web pages as Markdown (including JavaScript-rendered pages when available): JavaScript `webread(url)`, Python `from webread import read; read(url)`, PHP `webread($url)`, Ruby `webread(url)`, Shell `webread URL`.',
       parameters: {
         type: 'object',
         properties: {
@@ -336,7 +318,6 @@ export function buildPlaygroundToolDefinitions(
   const tools: ChatCompletionTool[] = []
 
   if (toolsEnabled.web_search) tools.push(TOOL_DEFINITIONS.web_search)
-  if (toolsEnabled.fetch_webpage) tools.push(TOOL_DEFINITIONS.fetch_webpage)
   if (toolsEnabled.execute_code) tools.push(TOOL_DEFINITIONS.execute_code)
   if (toolsEnabled.artifacts) {
     tools.push(
@@ -391,14 +372,9 @@ export function buildToolAvailabilityPrompt(
       '`web_search` - searches the public web and returns titles, links, and snippets'
     )
   }
-  if (toolsEnabled.fetch_webpage) {
-    available.push(
-      '`fetch_webpage` - fetches and extracts readable markdown content from any public URL'
-    )
-  }
   if (toolsEnabled.execute_code) {
     available.push(
-      '`execute_code` - runs code in the isolated server sandbox (python with pip install, javascript/typescript with fetch(), php, go, ruby, lua, sql, shell with curl/pip, wasm) with access to uploaded /workspace files and artifact env vars'
+      '`execute_code` - runs code in the isolated server sandbox (python with pip install, javascript/typescript with fetch(), php, go, ruby, lua, sql, shell with curl/pip, wasm) with access to uploaded /workspace files and artifact env vars. It includes a built-in `webread(url)` library for reading web pages as Markdown (including JavaScript-rendered pages when the server renderer is configured): JavaScript `webread(url)`, Python `from webread import read; read(url)`, PHP `webread($url)`, Ruby `webread(url)`, Shell `webread URL`. Use it instead of a separate web-reader tool.'
     )
   }
   if (toolsEnabled.artifacts) {

@@ -187,10 +187,12 @@ describe('Observed tunnel counts', () => {
     const vpnTable = within(dialog).getByRole('table', {
       name: 'VPNGate Backup Tunnel Pool',
     })
-    expect(within(vpnTable).getByText('Server IP')).toBeVisible()
-    expect(within(vpnTable).getByText('Egress IP')).toBeVisible()
-    expect(within(vpnTable).getByText('203.0.113.50')).toBeVisible()
+    expect(within(vpnTable).getByText('Exit IP')).toBeVisible()
+    expect(within(vpnTable).getByText('Region')).toBeVisible()
+    expect(within(vpnTable).getByText('Latency')).toBeVisible()
     expect(within(vpnTable).getByText('198.51.100.50')).toBeVisible()
+    expect(within(vpnTable).getByText('30ms')).toBeVisible()
+    expect(within(vpnTable).queryByText('203.0.113.50')).toBeNull()
   })
 
   it('does not invent a VPNGate target or show a stale IP when there are no observations', async () => {

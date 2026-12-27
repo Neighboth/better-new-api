@@ -2627,7 +2627,7 @@
     "Connect your Discord account": "Kết nối tài khoản Discord của bạn",
     "Discord link code": "Mã liên kết Discord",
     "Verify with Discord": "Xác minh qua Discord",
-    "Use /link in Discord. Confirm with the same Discord account within five minutes.": "Dùng lệnh /link trong Discord. Xác nhận bằng cùng tài khoản Discord trong vòng năm phút.",
+    "Use /link in Discord. Confirm with the same Discord account within five minutes.": "Dùng /link trong Discord rồi nhập mã vào đây. Mã sẽ liên kết tài khoản Discord đó với tài khoản trang web này trong năm phút; không cần mở cửa sổ OAuth.",
     "Connected": "Đã kết nối",
     "Connected & Auto-Refresh Active": "Đã kết nối & Tự động làm mới",
     "Connected to Google Colab": "Đã kết nối với Google Colab",
@@ -10372,6 +10372,20 @@
     "Anonymous API settings saved successfully": "Đã lưu cài đặt API ẩn danh",
     "Anonymous": "Ẩn danh",
     "This model can be called without an API key.": "Mô hình này có thể gọi mà không cần khóa API.",
-    "No models selected yet.": "Chưa chọn mô hình nào."
+    "No models selected yet.": "Chưa chọn mô hình nào.",
+    "Server mode sends requests for the block’s single HTTPS origin through this site’s server instead: fetch() calls are forwarded without cookies, with public-URL SSRF checks, a 15-second timeout and 256 KiB limits. Every HTTPS iframe source (for example a Google Maps embed) is also loaded through this site’s server. Use it when the target blocks browser requests with CORS or frame rules.": "Chế độ máy chủ gửi các yêu cầu đến nguồn HTTPS duy nhất của khối thông qua máy chủ của trang này: các lệnh gọi fetch() được chuyển tiếp không kèm cookie, có kiểm tra SSRF cho URL công khai, giới hạn thời gian 15 giây và dung lượng 256 KiB. Mọi iframe HTTPS (ví dụ bản nhúng Google Maps) cũng được tải qua máy chủ của trang này. Hãy dùng chế độ này khi mục tiêu chặn yêu cầu của trình duyệt bằng CORS hoặc quy tắc khung.",
+    "Disable request payload logging": "Tắt ghi nội dung yêu cầu",
+    "When enabled, the message contents (request and response payloads) of your requests are not saved. Usage totals, model names and billing still remain in the logs.": "Khi bật, nội dung tin nhắn của các yêu cầu (payload yêu cầu và phản hồi) sẽ không được lưu. Tổng mức sử dụng, tên mô hình và thông tin thanh toán vẫn được giữ trong nhật ký.",
+    "Request domain": "Tên miền yêu cầu",
+    "Upstream IP": "IP thượng nguồn",
+    "Status code": "Mã trạng thái",
+    "Error code": "Mã lỗi",
+    "Error type": "Loại lỗi",
+    "Error message": "Thông báo lỗi",
+    "Only allow linked accounts to use AI features": "Chỉ cho phép tài khoản đã liên kết sử dụng tính năng AI",
+    "When enabled, Discord users without a linked site account can never use the bot’s AI chat, image or video features. Linked accounts are charged directly from their own balance; no manual API key and no server environment key are required.": "Khi bật, người dùng Discord chưa liên kết tài khoản trên trang web sẽ không bao giờ dùng được tính năng trò chuyện, tạo ảnh hoặc video AI của bot. Tài khoản đã liên kết được trừ tiền trực tiếp từ số dư của chính họ; không cần tự tạo khóa API hay đặt biến môi trường máy chủ.",
+    "Use /link in Discord and enter the code here. The code binds that Discord account to this site account for five minutes; no OAuth pop-up is needed.": "Dùng /link trong Discord rồi nhập mã vào đây. Mã sẽ liên kết tài khoản Discord đó với tài khoản trang web này trong năm phút; không cần mở cửa sổ OAuth.",
+    "Bind Discord": "Liên kết Discord",
+    "Run JS, TS, Python, PHP, Go, Ruby, Lua, SQL, shell, or WASM in sandbox (with built-in webread library)": "Chạy JS, TS, Python, PHP, Go, Ruby, Lua, SQL, shell hoặc WASM trong hộp cát (kèm thư viện webread tích hợp)"
   }
 }

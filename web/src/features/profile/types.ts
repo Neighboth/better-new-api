@@ -122,6 +122,8 @@ export interface UserSettings {
   accept_unset_model_ratio_model?: boolean
   /** Record IP log */
   record_ip_log?: boolean
+  /** Do not save the request/response payload (message contents) of this user */
+  disable_request_logging?: boolean
   /** Receive upstream model update notifications (admin only) */
   upstream_model_update_notify_enabled?: boolean
   /** Preferred interface/API response language */
@@ -162,6 +164,7 @@ export interface UpdateUserSettingsRequest {
   gotify_priority?: number
   accept_unset_model_ratio_model?: boolean
   record_ip_log?: boolean
+  disable_request_logging?: boolean
   upstream_model_update_notify_enabled?: boolean
   /** The user turned the announcements of the site off */
   marketing_email_opt_out?: boolean

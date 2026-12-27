@@ -1,8 +1,10 @@
 package service
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -10,6 +12,11 @@ import (
 	"sync"
 	"time"
 )
+
+type replayBody struct {
+	io.Reader
+	io.Closer
+}
 
 // FetchRetryDeadline never shortens a provider's Retry-After to one day.
 // An unrepresentable duration saturates instead of wrapping.
@@ -37,6 +44,10 @@ type WebRateLimitError struct {
 	// Only set when this request actually received a 429. A local rejection
 	// must not penalize a proxy that never handled the request.
 	observedDeadline time.Time
+	// Reason is the last real upstream error that started the cooldown, kept
+	// for the admin fallback chain instead of hiding it behind the local
+	// "cooldown is active" message.
+	Reason string
 }
 
 func (e *WebRateLimitError) Error() string {
@@ -52,9 +63,16 @@ func webRateLimit(deadline, now time.Time) *WebRateLimitError {
 	return &WebRateLimitError{Seconds: max(1, seconds)}
 }
 
+func webRateLimitWithReason(deadline, now time.Time, reason string) *WebRateLimitError {
+	limit := webRateLimit(deadline, now)
+	limit.Reason = reason
+	return limit
+}
+
 type webHostState struct {
-	active   int
-	deadline time.Time
+	active    int
+	deadline  time.Time
+	lastError string
 }
 
 type webRequestLimits struct {
@@ -96,7 +114,7 @@ func ProviderCooldown(target *url.URL) *WebRateLimitError {
 	defer providerLimits.Unlock()
 	now := time.Now()
 	if state := providerLimits.hosts[providerKey(target)]; state != nil && state.deadline.After(now) {
-		return webRateLimit(state.deadline, now)
+		return webRateLimitWithReason(state.deadline, now, state.lastError)
 	}
 	return nil
 }
@@ -155,13 +173,26 @@ func (t webLimitTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 			retryAfter = connect.retryAfter
 		} else {
 			retryAfter = res.Header.Get("Retry-After")
+			// Keep a short preview of the real upstream 429 body for the
+			// fallback chain while leaving the body readable for the caller.
+			if res.Body != nil {
+				raw, _ := io.ReadAll(io.LimitReader(res.Body, 512))
+				res.Body = replayBody{Reader: io.MultiReader(bytes.NewReader(raw), res.Body), Closer: res.Body}
+				preview := strings.TrimSpace(string(raw))
+				if len(preview) > 400 {
+					preview = preview[:400]
+				}
+				if preview != "" {
+					state.lastError = fmt.Sprintf("HTTP %d %s", res.StatusCode, preview)
+				}
+			}
 		}
 		deadline = FetchRetryDeadline(retryAfter, now)
 		if !t.anonymous && deadline.After(state.deadline) {
 			state.deadline = deadline
 		}
 		if connectLimited || !t.keepResponse {
-			limit := webRateLimit(deadline, now)
+			limit := webRateLimitWithReason(deadline, now, state.lastError)
 			limit.observedDeadline = deadline
 			err = limit
 		}
@@ -205,6 +236,14 @@ func DoRelayRequest(client *http.Client, req *http.Request, target *url.URL) (*h
 	return doProviderRequest(client, req, providerKey(target), true, false)
 }
 
+// DoRelayRequestTest is the diagnostic variant used by the admin channel test.
+// It returns the upstream response (including a 429 with its original body)
+// without consulting or writing the provider-wide cooldown, so a test never
+// reports a generic local cooldown instead of the provider's real error.
+func DoRelayRequestTest(client *http.Client, req *http.Request, target *url.URL) (*http.Response, error) {
+	return doProviderRequest(client, req, providerKey(target), true, true)
+}
+
 // DoRelayRequestAnonymous is DoRelayRequest for an anonymous channel that
 // rotates exits on 429. It reports a 429 response (or a proxy CONNECT 429
 // error) without writing a provider-wide cooldown; the caller records that
@@ -216,6 +255,14 @@ func DoRelayRequestAnonymous(client *http.Client, req *http.Request, target *url
 // RecordProviderRateLimit writes the provider-wide cooldown after an anonymous
 // request exhausted its exits or an ordinary request received a final 429.
 func RecordProviderRateLimit(target *url.URL, retryAfter string) {
+	recordProviderRateLimit(target, retryAfter, "")
+}
+
+func RecordProviderRateLimitWithReason(target *url.URL, retryAfter, reason string) {
+	recordProviderRateLimit(target, retryAfter, reason)
+}
+
+func recordProviderRateLimit(target *url.URL, retryAfter, limitReason string) {
 	if target == nil {
 		return
 	}
@@ -237,6 +284,9 @@ func RecordProviderRateLimit(target *url.URL, retryAfter string) {
 		}
 		state = &webHostState{}
 		providerLimits.hosts[host] = state
+	}
+	if reason := strings.TrimSpace(limitReason); reason != "" {
+		state.lastError = reason
 	}
 	if deadline := FetchRetryDeadline(retryAfter, now); deadline.After(state.deadline) {
 		state.deadline = deadline

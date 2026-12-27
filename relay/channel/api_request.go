@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"regexp"
 	"strings"
@@ -529,6 +530,7 @@ func sendPingData(c *gin.Context, mutex *sync.Mutex) error {
 	}
 
 	logger.LogDebug(c, "SSE ping data sent")
+	c.Set("sse_ping_only", true)
 	return nil
 }
 
@@ -575,7 +577,7 @@ func proxyRejection(c *gin.Context, err error) *http.Response {
 	var limited *service.WebRateLimitError
 	if errors.As(err, &limited) {
 		c.Set(ProviderRateLimited, true)
-		return service.RateLimitResponse(c, limited.Seconds)
+		return service.RateLimitResponse(c, limited.Seconds, limited.Reason)
 	}
 	c.Set(ProxyUnavailable, err.Error())
 	body, _ := common2.Marshal(map[string]any{"error": map[string]string{"code": "proxy_unavailable", "message": err.Error()}})
@@ -608,17 +610,20 @@ func isRetryableUnifiedTunnelError(ctx context.Context, err error) bool {
 func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http.Response, error) {
 	providerURL := req.URL
 	isAnonChannel := info.ChannelType == rootconstant.ChannelTypeOpenCode || info.ChannelType == rootconstant.ChannelTypeKiloCodeAnon || info.ChannelType == rootconstant.ChannelTypeOHVCloudAnon
-	if limit := service.ProviderCooldown(providerURL); limit != nil {
-		c.Set(ProviderRateLimited, true)
-		if isAnonChannel {
-			c.Set(service.AnonymousRateLimitContextKey, true)
-		}
-		return service.RateLimitResponse(c, limit.Seconds), nil
-	}
-	if isAnonChannel {
-		if resp := service.AnonymousChannelCooldownResponse(c, info.ChannelId); resp != nil {
+	isChannelTest := c.GetBool("channel_test_request")
+	if !isChannelTest {
+		if limit := service.ProviderCooldown(providerURL); limit != nil {
 			c.Set(ProviderRateLimited, true)
-			return resp, nil
+			if isAnonChannel {
+				c.Set(service.AnonymousRateLimitContextKey, true)
+			}
+			return service.RateLimitResponse(c, limit.Seconds, limit.Reason), nil
+		}
+		if isAnonChannel {
+			if resp := service.AnonymousChannelCooldownResponse(c, info.ChannelId); resp != nil {
+				c.Set(ProviderRateLimited, true)
+				return resp, nil
+			}
 		}
 	}
 	if info != nil && info.ChannelSetting.RequestIntervalSeconds > 0 {
@@ -801,10 +806,28 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 			}
 		}
 
-		if isAnonChannel {
-			resp, transportErr = service.DoRelayRequestAnonymous(&relayClient, req.WithContext(c.Request.Context()), providerURL)
-		} else {
-			resp, transportErr = service.DoRelayRequest(&relayClient, req.WithContext(c.Request.Context()), providerURL)
+		c.Set("upstream_domain", providerURL.Hostname())
+		trace := &httptrace.ClientTrace{
+			GotConn: func(connInfo httptrace.GotConnInfo) {
+				if connInfo.Conn == nil {
+					return
+				}
+				addr := connInfo.Conn.RemoteAddr().String()
+				if host, _, err := net.SplitHostPort(addr); err == nil && host != "" {
+					c.Set("upstream_remote_ip", host)
+				} else if addr != "" {
+					c.Set("upstream_remote_ip", addr)
+				}
+			},
+		}
+		tracedCtx := httptrace.WithClientTrace(c.Request.Context(), trace)
+		switch {
+		case isChannelTest:
+			resp, transportErr = service.DoRelayRequestTest(&relayClient, req.WithContext(tracedCtx), providerURL)
+		case isAnonChannel:
+			resp, transportErr = service.DoRelayRequestAnonymous(&relayClient, req.WithContext(tracedCtx), providerURL)
+		default:
+			resp, transportErr = service.DoRelayRequest(&relayClient, req.WithContext(tracedCtx), providerURL)
 		}
 		var limited *service.WebRateLimitError
 		if errors.As(transportErr, &limited) {
@@ -826,7 +849,7 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 				continue
 			}
 			c.Set(ProviderRateLimited, true)
-			resp = service.RateLimitResponse(c, limited.Seconds)
+			resp = service.RateLimitResponse(c, limited.Seconds, limited.Reason)
 			if isAnonChannel {
 				service.RecordAnonymousChannelRateLimit(c, info.ChannelId, cooldownProxyURL, resp)
 			} else if cooldownProxyURL != "" {

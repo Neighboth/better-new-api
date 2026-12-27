@@ -21,7 +21,7 @@ import (
 // Capacity is bounded but parallel: a single serial slot checked roughly four
 // proxies per minute, leaving most of the inventory staler than the hourly
 // window. Eight workers keep the due queue moving while staying polite.
-const proxyHealthConcurrency = 8
+const proxyHealthConcurrency = 24
 
 var proxyHealthSlot = make(chan struct{}, proxyHealthConcurrency)
 

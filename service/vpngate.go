@@ -1076,6 +1076,7 @@ func (m *VPNGateManager) RunHealthWatchdog(ctx context.Context) {
 					replace := false
 					m.mu.Lock()
 					if m.slots[slot.index] == slot && !slot.replacing {
+						slot.lastError = err.Error()
 						slot.probeFailures++
 						if slot.probeFailures >= 2 {
 							replace = true

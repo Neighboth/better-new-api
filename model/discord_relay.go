@@ -5,26 +5,60 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"gorm.io/gorm"
 )
 
 var errDiscordRelayIdentity = errors.New("a dedicated Discord relay key is required")
 
-// A binding alone is not consent to bill an arbitrary personal API key. The
-// token name ties the opt-in to this Discord ID even after unlinking/rebinding.
+// DiscordLinkedRelayToken returns the hidden relay token of the site account
+// linked to this Discord user. The account is billed directly (wallet or
+// subscription), so the user never has to create an API key by hand and no
+// administrator-provided shared key is required. The token is created on
+// first use and hidden from the user's token list.
 func DiscordLinkedRelayToken(discordID string) (*Token, error) {
-	if discordID == "" {
+	if !ValidDiscordID(discordID) {
 		return nil, errDiscordRelayIdentity
 	}
-	var users []User
-	if err := DB.Select("id", "status").Where("discord_id = ?", discordID).Limit(2).Find(&users).Error; err != nil || len(users) != 1 || users[0].Status != common.UserStatusEnabled {
+	var user User
+	if err := DB.Where("discord_id = ?", discordID).Limit(1).Find(&user).Error; err != nil || user.Id <= 0 || user.Status != common.UserStatusEnabled {
 		return nil, errDiscordRelayIdentity
 	}
 	name := "discord-bot:" + discordID
 	var tokens []Token
-	if err := DB.Where("user_id = ? AND name = ? AND status = ?", users[0].Id, name, common.TokenStatusEnabled).Limit(2).Find(&tokens).Error; err != nil || len(tokens) != 1 || tokens[0].Name != name {
+	if err := DB.Where("user_id = ? AND name = ? AND status = ?", user.Id, name, common.TokenStatusEnabled).Limit(2).Find(&tokens).Error; err != nil || len(tokens) > 1 {
 		return nil, errDiscordRelayIdentity
 	}
-	return &tokens[0], nil
+	if len(tokens) == 1 {
+		if tokens[0].Key == "" || strings.ContainsAny(tokens[0].Key, "- \t\r\n") {
+			return nil, errDiscordRelayIdentity
+		}
+		return &tokens[0], nil
+	}
+	key, err := common.GenerateKey()
+	if err != nil || key == "" {
+		return nil, errDiscordRelayIdentity
+	}
+	now := common.GetTimestamp()
+	token := Token{
+		UserId:         user.Id,
+		Key:            key,
+		Status:         common.TokenStatusEnabled,
+		Name:           name,
+		CreatedTime:    now,
+		AccessedTime:   now,
+		ExpiredTime:    -1,
+		UnlimitedQuota: true,
+		Group:          user.Group,
+	}
+	if err := DB.Create(&token).Error; err != nil {
+		// A concurrent request may have created the row before this insert.
+		var existing []Token
+		if DB.Where("user_id = ? AND name = ? AND status = ?", user.Id, name, common.TokenStatusEnabled).Limit(2).Find(&existing).Error != nil || len(existing) != 1 {
+			return nil, errDiscordRelayIdentity
+		}
+		return &existing[0], nil
+	}
+	return &token, nil
 }
 
 // Shared use requires an operator-provisioned, quota-limited service key.
@@ -42,4 +76,46 @@ func DiscordSharedRelayToken(key string) (*Token, error) {
 		return nil, errDiscordRelayIdentity
 	}
 	return &token, nil
+}
+
+// BindDiscordByLinkCode binds a Discord identity to the authenticated site
+// user using the one-time code from the /link command. The code itself proves
+// control of the Discord account, so no second OAuth round-trip is required;
+// later OAuth logins reuse the same discord_id.
+func BindDiscordByLinkCode(userID int, code string) (string, error) {
+	if userID <= 0 || len(strings.TrimSpace(code)) != 43 {
+		return "", ErrAuthFlowInvalid
+	}
+	match := AuthFlowMatch{Purpose: AuthFlowPurposeDiscordLink, Provider: "discord", Intent: AuthFlowIntentBind}
+	flow, err := ConsumeAuthFlow(strings.TrimSpace(code), match)
+	if err != nil {
+		return "", err
+	}
+	discordID := strings.TrimSpace(flow.Payload)
+	if !ValidDiscordID(discordID) {
+		return "", ErrAuthFlowInvalid
+	}
+	err = DB.Transaction(func(tx *gorm.DB) error {
+		if err := CheckDiscordClaim(tx, discordID, true); err != nil {
+			return err
+		}
+		var current User
+		if err := lockForUpdate(tx).Select("id", "status").First(&current, userID).Error; err != nil || current.Status != common.UserStatusEnabled {
+			return ErrAuthFlowInvalid
+		}
+		result := tx.Model(&User{}).Where("id = ? AND status = ?", userID, common.UserStatusEnabled).
+			Where("discord_id IS NULL OR discord_id = ?", "").
+			Update("discord_id", discordID)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return ErrDiscordAlreadyBound
+		}
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	return discordID, nil
 }

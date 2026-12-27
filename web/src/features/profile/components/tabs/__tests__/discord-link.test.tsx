@@ -9,7 +9,6 @@ import {
 import { afterEach, expect, test, vi } from 'vitest'
 
 import { createOAuthFlow } from '@/features/auth/api'
-import { OAUTH_BIND_CALLBACK_MESSAGE } from '@/features/auth/constants'
 import {
   captureDiscordLink,
   forgetDiscordLink,
@@ -62,13 +61,19 @@ function renderBindings(botEnabled = true, bound = false) {
     close: vi.fn(),
     postMessage: vi.fn(),
   }
-  vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
-  const post = vi.spyOn(api, 'post').mockResolvedValue({
-    data: { success: true, data: { flow_token: 'session-state' } },
-  })
-  const get = vi
-    .spyOn(api, 'get')
-    .mockResolvedValue({ data: { success: true, data: { action: 'bind' } } })
+  const open = vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
+  const post = vi
+    .spyOn(api, 'post')
+    .mockImplementation(async (url: string) => {
+      if (url === '/api/oauth/discord/bind-code') {
+        return {
+          data: { success: true, data: { discord_id: '8' } },
+        }
+      }
+      return {
+        data: { success: true, data: { flow_token: 'session-state' } },
+      }
+    })
   render(
     <QueryClientProvider client={client}>
       <AccountBindingsTab
@@ -77,7 +82,7 @@ function renderBindings(botEnabled = true, bound = false) {
       />
     </QueryClientProvider>
   )
-  return { onUpdate, popup, post, get }
+  return { onUpdate, popup, post, open }
 }
 
 test('Discord asks for the identify scope and a same-origin callback', () => {
@@ -88,67 +93,40 @@ test('Discord asks for the identify scope and a same-origin callback', () => {
   )
 })
 
-test('entering a link code requires confirmation and only a matching popup can complete it', async () => {
-  const { onUpdate, popup, post, get } = renderBindings()
+test('entering a link code binds directly without opening OAuth', async () => {
+  const { onUpdate, post, open } = renderBindings()
   const input = screen.getByLabelText('Discord link code')
-  const submit = screen.getByRole('button', { name: 'Verify with Discord' })
+  const submit = screen.getByRole('button', { name: 'Bind Discord' })
   expect(submit).toBeDisabled()
   fireEvent.change(input, { target: { value: 'bad' } })
   expect(submit).toBeDisabled()
   fireEvent.change(input, { target: { value: code } })
   expect(post).not.toHaveBeenCalled()
   fireEvent.click(submit)
-  await waitFor(() => expect(popup.location.replace).toHaveBeenCalledOnce())
+  await waitFor(() => expect(onUpdate).toHaveBeenCalledOnce())
   expect(post).toHaveBeenCalledWith(
-    '/api/oauth/state',
-    expect.objectContaining({
-      provider: 'discord',
-      intent: 'bind',
-      discord_link_code: code,
-    }),
+    '/api/oauth/discord/bind-code',
+    { code },
     expect.anything()
   )
+  expect(open).not.toHaveBeenCalled()
   expect(input).toHaveValue('')
-  expect(popup.location.replace.mock.calls[0][0]).not.toContain(code)
-  const data = {
-    type: OAUTH_BIND_CALLBACK_MESSAGE,
-    provider: 'discord',
-    state: 'session-state',
-    code: 'oauth-code',
-  }
-  fireEvent(
-    window,
-    new MessageEvent('message', {
-      origin: location.origin,
-      data,
-      source: window,
-    })
-  )
-  expect(get).not.toHaveBeenCalled()
-  fireEvent(
-    window,
-    new MessageEvent('message', {
-      origin: location.origin,
-      data,
-      source: popup as unknown as Window,
-    })
-  )
-  await waitFor(() => expect(onUpdate).toHaveBeenCalledOnce())
-  expect(get).toHaveBeenCalledWith(
-    '/api/oauth/discord',
-    expect.objectContaining({
-      params: { state: 'session-state', code: 'oauth-code' },
-    })
-  )
 })
 
-test('a profile link pre-fills the code in memory, without submitting or exposing it in the login target', async () => {
+test('a profile link auto-binds the code in memory without exposing it in storage', async () => {
   window.history.replaceState(null, '', `/profile#discord-link=${code}`)
   captureDiscordLink()
   expect(location.href).toBe(`${location.origin}/profile`)
-  const { post } = renderBindings()
-  expect(screen.getByLabelText('Discord link code')).toHaveValue(code)
-  expect(post).not.toHaveBeenCalled()
+  const { post, onUpdate, open } = renderBindings()
+  await waitFor(() =>
+    expect(post).toHaveBeenCalledWith(
+      '/api/oauth/discord/bind-code',
+      { code },
+      expect.anything()
+    )
+  )
+  await waitFor(() => expect(onUpdate).toHaveBeenCalled())
+  expect(open).not.toHaveBeenCalled()
   expect(JSON.stringify(sessionStorage)).not.toContain(code)
   expect(JSON.stringify(localStorage)).not.toContain(code)
 })
@@ -174,28 +152,31 @@ test('a full-page OAuth login resumes at the profile without persisting or sendi
   expect(pendingDiscordCode()).toBe(replacement)
 })
 
-test('blocked popup leaves a valid code usable without spending it', () => {
+test('a failed bind keeps the code and shows the server message', async () => {
   const { post } = renderBindings()
-  vi.mocked(window.open).mockReturnValue(null)
+  post.mockResolvedValueOnce({
+    data: { success: false, message: 'This link code has expired' },
+  })
   const input = screen.getByLabelText('Discord link code')
   fireEvent.change(input, { target: { value: code } })
-  fireEvent.click(screen.getByRole('button', { name: 'Verify with Discord' }))
-  expect(post).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'Bind Discord' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'This link code has expired'
+  )
   expect(input).toHaveValue(code)
 })
 
 test('a disabled bot leaves ordinary Discord OAuth available without a code', async () => {
-  const { post } = renderBindings(false)
+  const { post, open } = renderBindings(false)
   expect(screen.queryByLabelText('Discord link code')).toBeNull()
   fireEvent.click(
     screen.getByRole('button', { name: 'Connect your Discord account' })
   )
-  await waitFor(() =>
-    expect(post).toHaveBeenCalledWith(
-      '/api/oauth/state',
-      expect.objectContaining({ provider: 'discord', intent: 'bind' }),
-      expect.anything()
-    )
+  await waitFor(() => expect(open).toHaveBeenCalled())
+  expect(post).toHaveBeenCalledWith(
+    '/api/oauth/state',
+    expect.objectContaining({ provider: 'discord', intent: 'bind' }),
+    expect.anything()
   )
   expect(post.mock.calls[0][1]).not.toHaveProperty('discord_link_code')
 })

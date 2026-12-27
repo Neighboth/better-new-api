@@ -1,6 +1,8 @@
 package model
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -35,6 +37,103 @@ type StudioItem struct {
 }
 
 func (StudioItem) TableName() string { return "studio_items" }
+
+// DiscordStudioVideoItemID is the stable Studio item id of a Discord video.
+func DiscordStudioVideoItemID(taskID string) string {
+	id := "discord-" + strings.TrimSpace(taskID)
+	if len(id) <= 64 {
+		return id
+	}
+	sum := sha256.Sum256([]byte(taskID))
+	return "discord-" + hex.EncodeToString(sum[:16])
+}
+
+// EnsureDiscordStudioVideo records a Discord generation as a pending Studio
+// item. The existing reconcile pass resolves the task/video_asset to ready or
+// error when the Studio page loads, so the video appears in the account's
+// Studio history without any browser tab having started it.
+func EnsureDiscordStudioVideo(userID int, taskID, prompt, modelName string, now int64) {
+	if DB == nil || userID <= 0 || strings.TrimSpace(taskID) == "" {
+		return
+	}
+	itemID := DiscordStudioVideoItemID(taskID)
+	var count int64
+	if err := DB.Model(&StudioItem{}).Where("user_id = ? AND item_id = ?", userID, itemID).Count(&count).Error; err != nil || count > 0 {
+		return
+	}
+	settings := map[string]interface{}{"model": modelName}
+	details := map[string]interface{}{}
+	payload := map[string]interface{}{
+		"id":            itemID,
+		"mode":          "video",
+		"prompt":        prompt,
+		"status":        "pending",
+		"progress":      "0%",
+		"urls":          []string{},
+		"settings":      settings,
+		"details":       details,
+		"inputs":        map[string]interface{}{"prompt": prompt, "settings": settings, "details": details},
+		"createdAt":     now * 1000,
+		"updatedAt":     now * 1000,
+		"taskId":        taskID,
+		"serverManaged": false,
+		"source":        "discord",
+	}
+	raw, err := common.Marshal(payload)
+	if err != nil {
+		return
+	}
+	_ = UpsertStudioItem(userID, itemID, string(raw), now)
+}
+
+// SetDiscordStudioVideoMessages records the Discord message ids of a video
+// panel on the Studio item payload so the creator-only Delete button can also
+// remove the attached video message.
+func SetDiscordStudioVideoMessages(userID int, itemID, channelID, messageID, fileMessageID string) {
+	if DB == nil || userID <= 0 || itemID == "" {
+		return
+	}
+	item, err := GetStudioItem(userID, itemID)
+	if err != nil || item == nil {
+		return
+	}
+	payload := map[string]interface{}{}
+	if common.UnmarshalJsonStr(item.Payload, &payload) != nil {
+		return
+	}
+	payload["discord"] = map[string]interface{}{
+		"channel_id":      channelID,
+		"message_id":      messageID,
+		"file_message_id": fileMessageID,
+	}
+	encoded, err := common.Marshal(payload)
+	if err != nil {
+		return
+	}
+	_ = DB.Model(&StudioItem{}).Where("user_id = ? AND item_id = ?", userID, itemID).Updates(map[string]interface{}{
+		"payload":    string(encoded),
+		"updated_at": common.GetTimestamp(),
+	}).Error
+}
+
+// DiscordVideoPublicURL resolves the local public URL of a completed video
+// task of the user. Empty when no stored file exists.
+func DiscordVideoPublicURL(userID int, taskID string) string {
+	if DB == nil || userID <= 0 || strings.TrimSpace(taskID) == "" {
+		return ""
+	}
+	var task Task
+	if err := DB.Where("user_id = ? AND task_id = ?", userID, taskID).Limit(1).Find(&task).Error; err == nil {
+		if url := strings.TrimSpace(task.GetResultURL()); strings.HasPrefix(url, "/uploads/videos/") {
+			return url
+		}
+	}
+	var asset VideoAsset
+	if err := DB.Where("user_id = ? AND task_id = ? AND deleted = ?", userID, taskID, false).Order("id DESC").Limit(1).Find(&asset).Error; err == nil && strings.TrimSpace(asset.FileName) != "" {
+		return fmt.Sprintf("/uploads/videos/%d/%s", userID, asset.FileName)
+	}
+	return ""
+}
 
 // ListStudioItems returns the caller's stored items, newest first.
 func ListStudioItems(userId int, limit int) ([]StudioItem, error) {
