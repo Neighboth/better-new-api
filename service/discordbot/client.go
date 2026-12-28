@@ -119,7 +119,18 @@ func (l *localRelay) request(path string, payload any, output any) ([]byte, stri
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusTooManyRequests {
-		relayPause.record(resp.Header.Get("Retry-After"), 0)
+		// Upstream providers sometimes return day-scale Retry-After values.
+		// Bound the local bot cooldown so a single 429 cannot freeze the bot
+		// for hours while channels rotate and recover.
+		retryAfter := strings.TrimSpace(resp.Header.Get("Retry-After"))
+		if seconds, err := strconv.ParseFloat(retryAfter, 64); err == nil && seconds > 0 {
+			if seconds > 600 {
+				seconds = 600
+			}
+			relayPause.record("", seconds)
+		} else {
+			relayPause.record("", 60)
+		}
 		return nil, "", fmt.Errorf("relay rate limited (429); retry after %d s", int64(time.Until(relayPause.deadline())/time.Second)+1)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {

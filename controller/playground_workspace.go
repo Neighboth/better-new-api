@@ -364,6 +364,9 @@ func ExecutePlaygroundCode(c *gin.Context) {
 		case errors.Is(err, service.ErrSandboxWorkspaceUnavailable):
 			playgroundExecutionError(c, http.StatusServiceUnavailable, "sandbox_workspace_unavailable", "The sandbox workspace is unavailable. Ask an administrator to check storage and permissions.")
 		default:
+			// Keep worker stderr and host paths out of the tool transcript, but
+			// record the actual isolation failure in the server log for admins.
+			common.SysError("playground sandbox unavailable: " + err.Error())
 			playgroundExecutionError(c, http.StatusServiceUnavailable, "sandbox_unavailable", "OS isolation is required. Ask an administrator to check the sandbox worker.")
 		}
 		return

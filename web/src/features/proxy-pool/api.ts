@@ -58,6 +58,10 @@ export interface ProxyPoolChannel {
   vpngate_active_slots?: number
   vpngate_target_slots?: number
   vpngate_total_candidates?: number
+  warp_enabled?: boolean
+  warp_status?: string
+  warp_egress_ip?: string
+  proxy_list_total?: number
 }
 
 export interface ProxyPoolAssignment {
@@ -239,6 +243,7 @@ export interface PsiphonTunnelExit {
   index: number
   egress_ip: string
   region?: string
+  latency_ms?: number
 }
 
 export interface PublicProxyObservationPage {

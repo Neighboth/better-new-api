@@ -80,6 +80,13 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	}
 
 	requestId := c.GetString(common.RequestIdKey)
+	// Keep the caller's context separate from per-attempt upstream contexts.
+	// An internal cancellation (moderation gate, proxy rotation, transport
+	// cancellation) must never poison later channel/model fallback attempts,
+	// while a real client disconnect still stops the relay.
+	requestCtx := c.Request.Context()
+	var finishAttempt = func() {}
+	defer func() { finishAttempt() }()
 	//group := common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
 	//originalModel := common.GetContextKeyString(c, constant.ContextKeyOriginalModel)
 
@@ -442,7 +449,15 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	contextExceededLimit := 0
 
 	for {
-		if ctxErr := c.Request.Context().Err(); ctxErr != nil {
+		finishAttempt()
+		attemptCtx, cancelAttempt := context.WithCancel(context.WithoutCancel(requestCtx))
+		stopAttempt := context.AfterFunc(requestCtx, cancelAttempt)
+		finishAttempt = func() {
+			stopAttempt()
+			cancelAttempt()
+		}
+		c.Request = c.Request.WithContext(attemptCtx)
+		if ctxErr := requestCtx.Err(); ctxErr != nil {
 			newAPIError = types.NewErrorWithStatusCode(ctxErr, types.ErrorCodeReadRequestBodyFailed, 499, types.ErrOptionWithSkipRetry())
 			break
 		}
@@ -595,7 +610,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		// the user-facing rewrites below hide provider details.
 		fallbackError := newAPIError
 		newAPIError, fallbackError = classifyRelayAttemptFailure(c, newAPIError, moderation)
-		if channelapi.DiscordRelay(c) {
+		if channelapi.DiscordRelay(c) && !channelapi.DiscordRelayMayFallBack(c, newAPIError.StatusCode) {
 			break
 		}
 
@@ -1096,15 +1111,6 @@ func recordRelayErrorLog(c *gin.Context, relayInfo *relaycommon.RelayInfo, err *
 	userGroup := c.GetString("group")
 	channelId := c.GetInt("channel_id")
 	other := make(map[string]interface{})
-	if c.Request != nil && c.Request.URL != nil {
-		other["request_path"] = c.Request.URL.Path
-	}
-	if domain := strings.TrimSpace(c.GetString("upstream_domain")); domain != "" {
-		other["upstream_domain"] = domain
-	}
-	if ip := strings.TrimSpace(c.GetString("upstream_remote_ip")); ip != "" {
-		other["upstream_ip"] = ip
-	}
 	other["error_type"] = err.GetErrorType()
 	other["error_code"] = err.GetErrorCode()
 	other["status_code"] = err.StatusCode
@@ -1133,6 +1139,7 @@ func recordRelayErrorLog(c *gin.Context, relayInfo *relaycommon.RelayInfo, err *
 		}
 	}
 	other["admin_info"] = adminInfo
+	service.AttachRequestOrigin(c, other)
 	startTime := common.GetContextKeyTime(c, constant.ContextKeyRequestStartTime)
 	if startTime.IsZero() {
 		startTime = time.Now()
@@ -1391,7 +1398,7 @@ func RelayTask(c *gin.Context) {
 				taskErr = service.TaskErrorWrapperLocal(errors.New(reason), "proxy_unavailable", http.StatusServiceUnavailable)
 				respondTaskError(c, taskErr)
 				return
-			} else if channelapi.DiscordRelay(c) {
+			} else if channelapi.DiscordRelay(c) && !channelapi.DiscordRelayMayFallBack(c, taskErr.StatusCode) {
 				respondTaskError(c, taskErr)
 				return
 			}

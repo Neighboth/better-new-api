@@ -3,6 +3,7 @@ package service
 import (
 	"encoding/base64"
 	"fmt"
+	"net"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -50,23 +51,54 @@ func attachQuotaSaturation(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, o
 		clamp.Op, clamp.Kind, clamp.Original, clamp.Clamped, relayInfo.UserId, relayInfo.OriginModelName))
 }
 
-func appendRequestPath(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, other map[string]interface{}) {
-	if other == nil {
+// attachRequestOrigin records the domain and IP the client used to reach this
+// gateway. Upstream domain/IP stay in the log for admin diagnostics, but must
+// not be presented as the incoming request origin.
+func AttachRequestOrigin(ctx *gin.Context, other map[string]interface{}) {
+	if ctx == nil || other == nil {
 		return
 	}
-	if ctx != nil {
-		if ctx.Request != nil && ctx.Request.URL != nil {
+	if ctx.Request != nil {
+		host := strings.TrimSpace(ctx.Request.Host)
+		if hostname, _, err := net.SplitHostPort(host); err == nil {
+			host = hostname
+		}
+		host = strings.Trim(host, "[]")
+		if host != "" {
+			other["request_domain"] = host
+		}
+		if ip := strings.TrimSpace(ctx.ClientIP()); ip != "" {
+			other["request_ip"] = ip
+		}
+		if ctx.Request.URL != nil {
 			if path := ctx.Request.URL.Path; path != "" {
 				other["request_path"] = path
 			}
 		}
-		if domain := strings.TrimSpace(ctx.GetString("upstream_domain")); domain != "" {
-			other["upstream_domain"] = domain
-		}
-		if ip := strings.TrimSpace(ctx.GetString("upstream_remote_ip")); ip != "" {
-			other["upstream_ip"] = ip
-		}
 	}
+	upstreamDomain := strings.TrimSpace(ctx.GetString("upstream_domain"))
+	upstreamIP := strings.TrimSpace(ctx.GetString("upstream_remote_ip"))
+	if upstreamDomain == "" && upstreamIP == "" {
+		return
+	}
+	adminInfo, ok := other["admin_info"].(map[string]interface{})
+	if !ok || adminInfo == nil {
+		adminInfo = make(map[string]interface{})
+		other["admin_info"] = adminInfo
+	}
+	if upstreamDomain != "" {
+		adminInfo["upstream_domain"] = upstreamDomain
+	}
+	if upstreamIP != "" {
+		adminInfo["upstream_ip"] = upstreamIP
+	}
+}
+
+func appendRequestPath(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, other map[string]interface{}) {
+	if other == nil {
+		return
+	}
+	AttachRequestOrigin(ctx, other)
 	if _, exists := other["request_path"]; exists {
 		return
 	}

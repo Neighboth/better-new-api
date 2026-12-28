@@ -10377,6 +10377,7 @@
     "Disable request payload logging": "İstek yükü günlüklemesini kapat",
     "When enabled, the message contents (request and response payloads) of your requests are not saved. Usage totals, model names and billing still remain in the logs.": "Açıldığında isteklerinizin mesaj içerikleri (istek ve yanıt yükleri) kaydedilmez. Kullanım toplamları, model adları ve faturalama bilgileri günlüklerde korunmaya devam eder.",
     "Request domain": "İstek gönderilen alan adı",
+    "Request IP": "İstek IP adresi",
     "Upstream IP": "Üst akış IP adresi",
     "Status code": "Durum kodu",
     "Error code": "Hata kodu",

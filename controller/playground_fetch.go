@@ -31,8 +31,10 @@ import (
 // fetchWebpageMaxBodyBytes caps the body of one fetched page.
 const fetchWebpageMaxBodyBytes = 512 * 1024
 
-// fetchWebpageTimeout is the total timeout of one fetch.
-const fetchWebpageTimeout = 15 * time.Second
+// fetchWebpageTimeout is the total timeout of one fetch. It leaves room for a
+// quick transient retry plus the isolated renderer fallback without hitting a
+// gateway 504 on slow public pages.
+const fetchWebpageTimeout = 25 * time.Second
 
 var (
 	fetchScriptStyleRe = regexp.MustCompile(`(?is)<(script|style|noscript|template|svg)[^>]*>.*?</(script|style|noscript|template|svg)>`)
@@ -390,7 +392,7 @@ func PlaygroundFetchWebpage(c *gin.Context) {
 			return
 		}
 		if errors.Is(err, context.DeadlineExceeded) {
-			c.JSON(http.StatusGatewayTimeout, gin.H{"success": false, "message": "the page timed out after 15 seconds"})
+			c.JSON(http.StatusGatewayTimeout, gin.H{"success": false, "message": "the page timed out after 25 seconds"})
 			return
 		}
 		c.JSON(http.StatusBadGateway, gin.H{"success": false, "message": "could not fetch the page: " + err.Error()})

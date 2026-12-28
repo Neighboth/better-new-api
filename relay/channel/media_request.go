@@ -12,11 +12,23 @@ import (
 
 const ProviderRateLimited = "provider_rate_limited"
 
-// The name comes from the authenticated token, not a request header. For
-// these keys do not replay paid submissions under a different identity.
+// The name comes from the authenticated token, not a request header.
 func DiscordRelay(c *gin.Context) bool {
 	name := c.GetString("token_name")
 	return name == "discord-bot" || strings.HasPrefix(name, "discord-bot:")
+}
+
+// DiscordRelayMayFallBack reports whether a Discord-linked request can safely
+// try another channel of the same model. A 429 or 503 capacity rejection
+// happens before any paid submission was accepted, and the authenticated
+// billing identity stays identical across channels. Ambiguous transport
+// failures (for example a cancel after sending the payload) must never replay
+// a submission through a different provider.
+func DiscordRelayMayFallBack(c *gin.Context, statusCode int) bool {
+	if !DiscordRelay(c) {
+		return false
+	}
+	return statusCode == http.StatusTooManyRequests || statusCode == http.StatusServiceUnavailable
 }
 
 // Record the original status before a converter or channel can remap it.

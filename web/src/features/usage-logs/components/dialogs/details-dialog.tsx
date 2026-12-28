@@ -775,17 +775,17 @@ export function DetailsDialog(props: DetailsDialogProps) {
                     mono
                   />
                 )}
-                {other?.upstream_domain && (
+                {other?.request_domain && (
                   <DetailRow
                     label={t('Request domain')}
-                    value={other.upstream_domain}
+                    value={other.request_domain}
                     mono
                   />
                 )}
-                {other?.upstream_ip && (
+                {other?.request_ip && (
                   <DetailRow
-                    label={t('Upstream IP')}
-                    value={other.upstream_ip}
+                    label={t('Request IP')}
+                    value={other.request_ip}
                     mono
                   />
                 )}
@@ -1206,41 +1206,50 @@ export function DetailsDialog(props: DetailsDialogProps) {
                   {t('Fallback chain (every failed attempt)')}
                 </p>
                 <ol className='space-y-1'>
-                  {fallbackChain.map((hop, index) => (
-                    <li
-                      className='bg-background/60 space-y-0.5 rounded border px-2 py-1 text-[11px]'
-                      key={`${hop.channel_id ?? 'x'}-${hop.model ?? 'm'}-${index}`}
-                    >
-                      <div className='flex items-center gap-1.5'>
-                        <span className='text-muted-foreground'>
-                          {index + 1}.
-                        </span>
-                        <span className='font-mono font-medium'>
-                          {hop.model || '-'}
-                        </span>
-                        {hop.channel_id ? (
-                          <span className='text-muted-foreground'>
-                            {hop.channel_name
-                              ? `${hop.channel_name} (#${hop.channel_id})`
-                              : `#${hop.channel_id}`}
-                          </span>
-                        ) : null}
-                        {hop.status_code ? (
-                          <StatusBadge
-                            copyable={false}
-                            label={String(hop.status_code)}
-                            size='sm'
-                            variant='red'
-                          />
-                        ) : null}
-                      </div>
-                      {hop.error && (
-                        <p className='text-muted-foreground font-mono break-words'>
-                          {hop.error}
-                        </p>
-                      )}
-                    </li>
-                  ))}
+                  {fallbackChain
+                    .map((hop, index) => ({
+                      hop,
+                      order: index + 1,
+                      key: `${hop.channel_id ?? 'x'}-${hop.model ?? 'm'}-${hop.status_code ?? 's'}-${index}`,
+                    }))
+                    .map((row) => {
+                      const hop = row.hop
+                      return (
+                        <li
+                          className='bg-background/60 space-y-0.5 rounded border px-2 py-1 text-[11px]'
+                          key={row.key}
+                        >
+                          <div className='flex items-center gap-1.5'>
+                            <span className='text-muted-foreground'>
+                              {row.order}.
+                            </span>
+                            <span className='font-mono font-medium'>
+                              {hop.model || '-'}
+                            </span>
+                            {hop.channel_id ? (
+                              <span className='text-muted-foreground'>
+                                {hop.channel_name
+                                  ? `${hop.channel_name} (#${hop.channel_id})`
+                                  : `#${hop.channel_id}`}
+                              </span>
+                            ) : null}
+                            {hop.status_code ? (
+                              <StatusBadge
+                                copyable={false}
+                                label={String(hop.status_code)}
+                                size='sm'
+                                variant='red'
+                              />
+                            ) : null}
+                          </div>
+                          {hop.error && (
+                            <p className='text-muted-foreground font-mono break-words'>
+                              {hop.error}
+                            </p>
+                          )}
+                        </li>
+                      )
+                    })}
                 </ol>
               </div>
             )}

@@ -10377,6 +10377,7 @@
     "Disable request payload logging": "Отключить сохранение содержимого запросов",
     "When enabled, the message contents (request and response payloads) of your requests are not saved. Usage totals, model names and billing still remain in the logs.": "При включении содержимое сообщений ваших запросов (тела запросов и ответов) не сохраняется. Итоги использования, названия моделей и данные оплаты по-прежнему остаются в журналах.",
     "Request domain": "Домен запроса",
+    "Request IP": "IP запроса",
     "Upstream IP": "IP-адрес источника",
     "Status code": "Код состояния",
     "Error code": "Код ошибки",

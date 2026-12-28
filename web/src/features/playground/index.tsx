@@ -77,7 +77,7 @@ export function Playground() {
   const toolsAvailable = useMemo<Record<AlwaysOnToolId, boolean>>(
     () => ({
       web_search: Boolean(runtime.web_search.playground),
-      fetch_webpage: false,
+      fetch_webpage: true,
       execute_code: runtime.code_execution?.enabled !== false,
       artifacts: true,
       create_download_file: true,
@@ -91,7 +91,8 @@ export function Playground() {
     () => ({
       web_search:
         toolsAvailable.web_search && Boolean(userToolsEnabled.web_search),
-      fetch_webpage: false,
+      fetch_webpage:
+        toolsAvailable.fetch_webpage && Boolean(userToolsEnabled.fetch_webpage),
       execute_code:
         toolsAvailable.execute_code && Boolean(userToolsEnabled.execute_code),
       artifacts:

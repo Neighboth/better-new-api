@@ -10377,6 +10377,7 @@
     "Disable request payload logging": "Désactiver l’enregistrement du contenu des requêtes",
     "When enabled, the message contents (request and response payloads) of your requests are not saved. Usage totals, model names and billing still remain in the logs.": "Lorsque cette option est activée, le contenu des messages de vos requêtes (charges utiles des requêtes et des réponses) n’est pas enregistré. Les totaux d’utilisation, les noms de modèles et la facturation restent dans les journaux.",
     "Request domain": "Domaine de la requête",
+    "Request IP": "IP de la requête",
     "Upstream IP": "IP en amont",
     "Status code": "Code de statut",
     "Error code": "Code d’erreur",

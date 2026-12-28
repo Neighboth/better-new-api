@@ -2,6 +2,7 @@ package controller
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
@@ -26,12 +27,23 @@ func GetArtificialAnalysisModel(c *gin.Context) {
 		common.ApiSuccess(c, nil)
 		return
 	}
+	payload := model.MarshalArtificialAnalysisPayload(entry.Payload)
+	// AA website model links use the slug, while the V2 API's "id" can be a
+	// UUID. Expose the slug when present so "View on Artificial Analysis"
+	// opens the real model page even for older cache rows.
+	externalID := entry.ExternalId
+	if parsed, ok := payload.(map[string]any); ok {
+		if slug, ok := parsed["slug"].(string); ok && strings.TrimSpace(slug) != "" {
+			externalID = strings.TrimSpace(slug)
+		}
+	}
 	common.ApiSuccess(c, gin.H{
-		"external_id": entry.ExternalId,
+		"external_id": externalID,
+		"slug":        externalID,
 		"name":        entry.Name,
 		"creator":     entry.Creator,
 		"updated_at":  entry.UpdatedAt,
-		"data":        model.MarshalArtificialAnalysisPayload(entry.Payload),
+		"data":        payload,
 	})
 }
 

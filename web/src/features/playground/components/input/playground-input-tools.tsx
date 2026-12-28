@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import {
+  BookOpenTextIcon,
   BrainIcon,
   DownloadIcon,
   GlobeIcon,
@@ -106,6 +107,13 @@ const TOOL_ITEMS: Array<{
     labelKey: 'Web search',
     descKey: 'Search the live web for fresh facts and links',
     icon: GlobeIcon,
+  },
+  {
+    id: 'fetch_webpage',
+    labelKey: 'Web scraper',
+    descKey:
+      'Read a public page as Markdown with the built-in reader library',
+    icon: BookOpenTextIcon,
   },
   {
     id: 'execute_code',

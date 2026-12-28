@@ -36,6 +36,7 @@ import {
   buildNativeThinkingSystemPrompt,
   buildPlaygroundToolDefinitions,
   buildThinkToolSystemPrompt,
+  buildToolAvailabilityPrompt,
 } from '../tools/tool-definitions'
 
 afterEach(() => {
@@ -113,6 +114,16 @@ describe('buildPlaygroundToolDefinitions', () => {
     expect(tools.map((tool) => tool.function.name)).toEqual([
       'generate_image',
     ])
+  })
+
+  it('offers fetch_webpage backed by the embedded reader library', () => {
+    const tools = buildPlaygroundToolDefinitions({ fetch_webpage: true })
+    expect(tools.map((tool) => tool.function.name)).toEqual(['fetch_webpage'])
+    expect(tools[0].function.parameters.required).toEqual(['url'])
+    expect(tools[0].function.description).toContain('webread')
+    expect(
+      buildToolAvailabilityPrompt({ fetch_webpage: true, execute_code: true })
+    ).toContain('`fetch_webpage`')
   })
 
   it('adds the think tool only when forced thinking is on', () => {

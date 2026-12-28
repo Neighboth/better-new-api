@@ -174,6 +174,18 @@ func GlobalWebRateLimit() func(c *gin.Context) {
 	return defNext
 }
 
+// BlogProxyRateLimit gives interactive blog examples a higher per-IP budget
+// than ordinary web endpoints: one rendered iframe can fetch dozens of
+// sub-resources through /api/blog/proxy. SSRF checks and response caps still
+// bound the work performed per request.
+func BlogProxyRateLimit() func(c *gin.Context) {
+	if !common.GlobalWebRateLimitEnable {
+		return defNext
+	}
+	limit := max(common.GlobalWebRateLimitNum*5, 600)
+	return rateLimitFactory(limit, common.GlobalWebRateLimitDuration, "BP")
+}
+
 func GlobalAPIRateLimit() func(c *gin.Context) {
 	if common.GlobalApiRateLimitEnable {
 		limiter := rateLimitFactory(common.GlobalApiRateLimitNum, common.GlobalApiRateLimitDuration, "GA")

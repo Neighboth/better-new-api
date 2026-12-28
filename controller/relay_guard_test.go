@@ -145,3 +145,33 @@ func TestAffinitySkipRetryStillTriesAnotherChannelForSameModel(t *testing.T) {
 	require.True(t, shouldRetryOtherChannel(c, channelCanceled))
 	assert.True(t, types.IsSkipRetryError(types.NewErrorWithStatusCode(errors.New("bad"), types.ErrorCodeBadResponse, http.StatusBadRequest, types.ErrOptionWithSkipRetry())))
 }
+
+func TestDiscordRelayFallbackAllowsOnlyPreSubmissionCapacityRejections(t *testing.T) {
+	c := nilContextForRetry()
+	c.Set("token_name", "discord-bot:12345")
+	assert.True(t, channelapi.DiscordRelayMayFallBack(c, http.StatusTooManyRequests))
+	assert.True(t, channelapi.DiscordRelayMayFallBack(c, http.StatusServiceUnavailable))
+	assert.False(t, channelapi.DiscordRelayMayFallBack(c, http.StatusInternalServerError))
+	assert.False(t, channelapi.DiscordRelayMayFallBack(c, http.StatusBadGateway))
+	assert.False(t, channelapi.DiscordRelayMayFallBack(c, http.StatusBadRequest))
+
+	ordinary := nilContextForRetry()
+	ordinary.Set("token_name", "normal-key")
+	assert.False(t, channelapi.DiscordRelayMayFallBack(ordinary, http.StatusTooManyRequests))
+}
+
+func TestClassifyRelayAttemptFailureDoesNotReportModerationBlockOnTransportCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	gate := newModerationGate(c.Writer, ctx, cancel, false)
+	raw := types.NewError(context.Canceled, types.ErrorCodeDoRequestFailed)
+
+	public, chain := classifyRelayAttemptFailure(c, raw, gate)
+	require.NotNil(t, public)
+	assert.Equal(t, types.ErrorCodeDoRequestFailed, public.GetErrorCode())
+	assert.False(t, isTerminalRelayRequestError(public))
+	assert.True(t, shouldRetryOtherChannel(c, public))
+	assert.Equal(t, public.Error(), chain.Error())
+}

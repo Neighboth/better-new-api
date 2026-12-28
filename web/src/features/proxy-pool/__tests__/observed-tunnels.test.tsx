@@ -109,9 +109,24 @@ function renderPool(
               exits:
                 connected && tunnelCount && tunnelCount > 0
                   ? [
-                      { index: 0, egress_ip: '192.0.2.7', region: 'US' },
-                      { index: 1, egress_ip: '198.51.100.4', region: 'US' },
-                      { index: 2, egress_ip: '203.0.113.9', region: 'US' },
+                      {
+                        index: 0,
+                        egress_ip: '192.0.2.7',
+                        region: 'US',
+                        latency_ms: 45,
+                      },
+                      {
+                        index: 1,
+                        egress_ip: '198.51.100.4',
+                        region: 'US',
+                        latency_ms: 61,
+                      },
+                      {
+                        index: 2,
+                        egress_ip: '203.0.113.9',
+                        region: 'US',
+                        latency_ms: 77,
+                      },
                     ].slice(0, tunnelCount)
                   : [],
             },
@@ -181,6 +196,8 @@ describe('Observed tunnel counts', () => {
     expect(within(table).getByText('192.0.2.7')).toBeVisible()
     expect(within(table).getByText('198.51.100.4')).toBeVisible()
     expect(within(table).getByText('203.0.113.9')).toBeVisible()
+    expect(within(table).getByText('45 ms')).toBeVisible()
+    expect(within(table).getByText('61 ms')).toBeVisible()
     expect(within(table).getByText('Exit IP')).toBeVisible()
     expect(within(table).getAllByRole('row')).toHaveLength(4)
     expect(dialog).not.toHaveTextContent('3 / 24')
@@ -332,5 +349,68 @@ describe('Observed tunnel counts', () => {
     expect(
       within(row).queryByRole('button', { name: 'Enable VPNGate + Psiphon' })
     ).not.toBeInTheDocument()
+  })
+
+  it('includes WARP and observed proxy-list totals in the assigned badge with consistent active/target counts', async () => {
+    vi.mocked(api.get).mockImplementation(async (url) => {
+      if (url === '/api/proxy-pool/channels') {
+        return {
+          data: {
+            success: true,
+            data: [
+              {
+                id: 1,
+                name: 'Unified tunnel channel',
+                type: 65,
+                status: 1,
+                group: 'default',
+                multi_key_size: 1,
+                assigned_keys: 0,
+                psiphon_enabled: true,
+                psiphon_status: 'connected',
+                psiphon_tunnel_count: 3,
+                vpngate_active_slots: 2,
+                vpngate_target_slots: 24,
+                warp_enabled: true,
+                warp_status: 'connected',
+                proxy_list_total: 18,
+              },
+            ],
+          },
+        }
+      }
+      if (String(url).startsWith('/api/proxy-pool/public-lists?')) {
+        return {
+          data: {
+            success: true,
+            data: {
+              items: [],
+              total: 18,
+              page: 1,
+              page_size: 20,
+              check_scope: 'egress_only',
+            },
+          },
+        }
+      }
+      return { data: { success: true, data: [] } }
+    })
+    const localClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    clients.push(localClient)
+    render(
+      <QueryClientProvider client={localClient}>
+        <ProxyPool />
+      </QueryClientProvider>
+    )
+    const row = await screen.findByRole('row', {
+      name: /Unified tunnel channel/,
+    })
+    await waitFor(() =>
+      expect(row).toHaveTextContent(
+        'Psiphon 3 · VPNGate 2/24 · WARP 1/1 · Proxy Lists 18'
+      )
+    )
   })
 })

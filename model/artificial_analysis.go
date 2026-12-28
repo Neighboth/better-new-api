@@ -120,6 +120,29 @@ func normalizeArtificialAnalysisKey(value string) string {
 	return builder.String()
 }
 
+// artificialAnalysisPayloadString reads one top-level string field from a cached
+// API payload. The V2 API uses a UUID for "id" and a model URL slug for "slug";
+// both must be usable as explicit identifiers or model-name matches.
+func artificialAnalysisPayloadString(payload, key string) string {
+	var parsed map[string]any
+	if strings.TrimSpace(payload) == "" || common.UnmarshalJsonStr(payload, &parsed) != nil {
+		return ""
+	}
+	if value, ok := parsed[key].(string); ok {
+		return strings.TrimSpace(value)
+	}
+	return ""
+}
+
+func artificialAnalysisAliases(item *ArtificialAnalysisModel) []string {
+	return []string{
+		item.ExternalId,
+		artificialAnalysisPayloadString(item.Payload, "slug"),
+		artificialAnalysisPayloadString(item.Payload, "id"),
+		item.Name,
+	}
+}
+
 // FindArtificialAnalysisModel matches a model of this installation against the
 // cached Artificial Analysis catalogue. An explicit id/link always wins. Without
 // one, the model id, the id without a vendor prefix and the display name are
@@ -133,22 +156,26 @@ func FindArtificialAnalysisModel(modelName, explicitID string) (*ArtificialAnaly
 	if explicit := ExtractArtificialAnalysisID(explicitID); explicit != "" {
 		explicitNorm := normalizeArtificialAnalysisKey(explicit)
 		for i := range items {
-			if strings.EqualFold(items[i].ExternalId, explicit) ||
-				(explicitNorm != "" && normalizeArtificialAnalysisKey(items[i].ExternalId) == explicitNorm) {
-				return &items[i], true
+			for _, alias := range artificialAnalysisAliases(&items[i]) {
+				if strings.EqualFold(alias, explicit) ||
+					(explicitNorm != "" && normalizeArtificialAnalysisKey(alias) == explicitNorm) {
+					return &items[i], true
+				}
 			}
 		}
 		explicitMap := map[string]int{}
 		ambiguous := map[string]bool{}
 		for i := range items {
-			key := normalizeArtificialAnalysisKey(items[i].ExternalId)
-			if key == "" {
-				continue
-			}
-			if _, exists := explicitMap[key]; exists {
-				ambiguous[key] = true
-			} else {
-				explicitMap[key] = i
+			for _, alias := range artificialAnalysisAliases(&items[i]) {
+				key := normalizeArtificialAnalysisKey(alias)
+				if key == "" {
+					continue
+				}
+				if _, exists := explicitMap[key]; exists && explicitMap[key] != i {
+					ambiguous[key] = true
+				} else {
+					explicitMap[key] = i
+				}
 			}
 		}
 		if idx, ok := explicitMap[explicitNorm]; ok && !ambiguous[explicitNorm] {
@@ -170,8 +197,9 @@ func FindArtificialAnalysisModel(modelName, explicitID string) (*ArtificialAnaly
 		byKey[key] = index
 	}
 	for i := range items {
-		addKey(normalizeArtificialAnalysisKey(items[i].ExternalId), i)
-		addKey(normalizeArtificialAnalysisKey(items[i].Name), i)
+		for _, alias := range artificialAnalysisAliases(&items[i]) {
+			addKey(normalizeArtificialAnalysisKey(alias), i)
+		}
 	}
 	queries := []string{strings.TrimSpace(modelName)}
 	if idx := strings.LastIndex(queries[0], "/"); idx >= 0 && idx+1 < len(queries[0]) {

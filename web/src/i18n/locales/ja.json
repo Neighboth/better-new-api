@@ -10377,6 +10377,7 @@
     "Disable request payload logging": "リクエストペイロードの記録を無効にする",
     "When enabled, the message contents (request and response payloads) of your requests are not saved. Usage totals, model names and billing still remain in the logs.": "有効にすると、リクエストのメッセージ内容（リクエストとレスポンスのペイロード）は保存されません。使用量の合計、モデル名、課金情報はログに残ります。",
     "Request domain": "リクエスト先ドメイン",
+    "Request IP": "リクエスト IP",
     "Upstream IP": "上流 IP",
     "Status code": "ステータスコード",
     "Error code": "エラーコード",

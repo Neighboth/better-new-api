@@ -29,6 +29,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -37,13 +38,16 @@ import (
 )
 
 const (
-	blogProxyMaxBodyBytes     = 256 << 10
-	blogProxyMaxResponseBytes = 256 << 10
-	blogProxyTimeout          = 15 * time.Second
-	blogProxyMaxHeaderCount   = 32
-	blogProxyMaxHeaderName    = 64
-	blogProxyMaxHeaderValue   = 2048
-	blogProxyMaxHeaderBytes   = 16 << 10
+	blogProxyMaxBodyBytes         = 256 << 10
+	blogProxyMaxResponseBytes     = 1 << 20
+	blogProxyRenderMaxBytes       = 2 << 20
+	blogProxyTimeout              = 25 * time.Second
+	blogProxyRenderTimeout        = 30 * time.Second
+	blogProxyBrowserUserAgent     = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+	blogProxyMaxHeaderCount       = 32
+	blogProxyMaxHeaderName        = 64
+	blogProxyMaxHeaderValue       = 2048
+	blogProxyMaxHeaderBytes       = 16 << 10
 )
 
 var blogProxyForbiddenHeaders = map[string]struct{}{
@@ -135,7 +139,54 @@ func injectBlogProxyBase(payload []byte, target string) []byte {
 	return append(out, payload...)
 }
 
-const blogProxyRenderCSP = "sandbox allow-scripts allow-forms; default-src 'none'; script-src 'unsafe-inline' https:; style-src 'unsafe-inline' https:; img-src data: blob: https:; media-src data: blob: https:; font-src data: https:; connect-src https:; frame-src https:; worker-src blob: https:; object-src 'none'; form-action https:; base-uri %s"
+// The rendered document lives in an opaque-origin credentialless frame, so
+// inherited X-Frame-Options: SAMEORIGIN and CSP frame-ancestors 'self' would
+// reject the embed. frame-ancestors * is safe here because the response is
+// sandboxed with an opaque origin, no site cookies and a fixed base-uri.
+const blogProxyRenderCSP = "sandbox allow-scripts allow-forms; default-src 'none'; script-src 'unsafe-inline' https:; style-src 'unsafe-inline' https:; img-src data: blob: https:; media-src data: blob: https:; font-src data: https:; connect-src %s https:; frame-src %s https:; worker-src blob: https:; object-src 'none'; form-action https:; base-uri %s; frame-ancestors *"
+
+var blogProxySafeOriginRe = regexp.MustCompile(`^[a-zA-Z0-9.-]+(:[0-9]{1,5})?$`)
+
+func blogProxySiteOrigin(c *gin.Context) string {
+	host := strings.TrimSpace(c.Request.Host)
+	if !blogProxySafeOriginRe.MatchString(host) {
+		return ""
+	}
+	scheme := "https"
+	if c.Request.TLS == nil && !strings.EqualFold(c.GetHeader("X-Forwarded-Proto"), "https") {
+		scheme = "http"
+	}
+	return scheme + "://" + host
+}
+
+// injectBlogProxyBootstrap rewrites same-origin fetches, XHR and nested frames
+// inside a rendered document to this site's proxy so server-mode examples do
+// not depend on the remote site's CORS or frame-ancestors policy.
+func injectBlogProxyBootstrap(payload []byte, siteOrigin, targetOrigin string) []byte {
+	if siteOrigin == "" || targetOrigin == "" {
+		return payload
+	}
+	script := []byte(`<script>` +
+		`(function(){var ALLOWED=` + strconv.Quote(targetOrigin) + `;var PROXY=` + strconv.Quote(siteOrigin+"/api/blog/proxy?url=") + `;` +
+		`var resolve=function(href){try{return new URL(href,ALLOWED+'/');}catch(e){return null;}};` +
+		`var proxied=function(u){var r=resolve(u);return r&&r.origin===ALLOWED?PROXY+encodeURIComponent(r.href):u;};` +
+		`if(window.fetch){var nativeFetch=window.fetch.bind(window);window.fetch=function(i,init){var href=typeof i==='string'?i:(i&&typeof i.url==='string'?i.url:'');if(!href)return nativeFetch(i,init);var r=resolve(href);return r&&r.origin===ALLOWED?nativeFetch(PROXY+encodeURIComponent(r.href),init):nativeFetch(i,init);};}` +
+		`var nativeOpen=XMLHttpRequest&&XMLHttpRequest.prototype.open;if(nativeOpen){XMLHttpRequest.prototype.open=function(m,u){var args=Array.prototype.slice.call(arguments);args[1]=proxied(String(u));return nativeOpen.apply(this,args);};}` +
+		`var rewrite=function(){var frames=document.querySelectorAll('iframe[src]');for(var i=0;i<frames.length;i++){var f=frames[i];if(f.getAttribute('data-proxied'))continue;var src=f.getAttribute('src');if(!src)continue;var r=resolve(src);if(!r||r.origin!==ALLOWED||r.protocol!=='https:')continue;f.setAttribute('data-proxied','1');f.src=PROXY+encodeURIComponent(r.href)+'&render=1';}};` +
+		`if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',rewrite);else rewrite();` +
+		`if(window.MutationObserver)new MutationObserver(rewrite).observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['src']});` +
+		`})();</script>`)
+	if loc := blogProxyHeadOpen.FindIndex(payload); loc != nil {
+		out := make([]byte, 0, len(payload)+len(script))
+		out = append(out, payload[:loc[1]]...)
+		out = append(out, script...)
+		out = append(out, payload[loc[1]:]...)
+		return out
+	}
+	out := make([]byte, 0, len(payload)+len(script))
+	out = append(out, script...)
+	return append(out, payload...)
+}
 
 func validateBlogProxyTarget(raw string) (string, error) {
 	target := strings.TrimSpace(raw)
@@ -255,7 +306,14 @@ func BlogProxy(c *gin.Context) {
 		}
 	}
 
-	ctx, cancel := context.WithTimeout(c.Request.Context(), blogProxyTimeout)
+	render := c.Query("render") == "1"
+	timeout := blogProxyTimeout
+	maxBytes := blogProxyMaxResponseBytes
+	if render {
+		timeout = blogProxyRenderTimeout
+		maxBytes = blogProxyRenderMaxBytes
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), timeout)
 	defer cancel()
 	upstream, err := http.NewRequestWithContext(ctx, method, target, body)
 	if err != nil {
@@ -268,15 +326,28 @@ func BlogProxy(c *gin.Context) {
 		}
 	}
 	if upstream.Header.Get("Accept") == "" {
-		upstream.Header.Set("Accept", "*/*")
+		if render {
+			upstream.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+		} else {
+			upstream.Header.Set("Accept", "*/*")
+		}
 	}
-	upstream.Header.Set("User-Agent", "NewAPI-BlogProxy/1.0")
+	if upstream.Header.Get("Accept-Language") == "" {
+		upstream.Header.Set("Accept-Language", "en-US,en;q=0.9")
+	}
+	// Many embedded sites (including Google) serve bot-blocked or stripped
+	// documents to non-browser user agents. Rendered frames need a browser UA.
+	if render {
+		upstream.Header.Set("User-Agent", blogProxyBrowserUserAgent)
+	} else {
+		upstream.Header.Set("User-Agent", "NewAPI-BlogProxy/1.0")
+	}
 
 	client := service.GetSSRFProtectedHTTPClient()
 	resp, err := client.Do(upstream)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			writeBlogProxyError(c, http.StatusGatewayTimeout, "the request timed out after 15 seconds")
+			writeBlogProxyError(c, http.StatusGatewayTimeout, "the request timed out")
 			return
 		}
 		writeBlogProxyError(c, http.StatusBadGateway, "the request failed")
@@ -284,20 +355,23 @@ func BlogProxy(c *gin.Context) {
 	}
 	defer resp.Body.Close()
 
-	payload, readErr := io.ReadAll(io.LimitReader(resp.Body, blogProxyMaxResponseBytes+1))
+	payload, readErr := io.ReadAll(io.LimitReader(resp.Body, int64(maxBytes)+1))
 	if readErr != nil && len(payload) == 0 {
 		writeBlogProxyError(c, http.StatusBadGateway, "could not read the response")
 		return
 	}
-	truncated := len(payload) > blogProxyMaxResponseBytes
+	truncated := len(payload) > maxBytes
 	if truncated {
-		payload = payload[:blogProxyMaxResponseBytes]
+		payload = payload[:maxBytes]
 		c.Header("X-Blog-Proxy-Truncated", "1")
 	}
 	if retryAfter := resp.Header.Get("Retry-After"); retryAfter != "" {
 		c.Header("Retry-After", retryAfter)
 	}
 	c.Header("X-Content-Type-Options", "nosniff")
+	if method == http.MethodGet && resp.StatusCode >= 200 && resp.StatusCode < 300 && !truncated {
+		c.Header("Cache-Control", "public, max-age=60")
+	}
 	upstreamType := resp.Header.Get("Content-Type")
 	if method == http.MethodHead || resp.StatusCode == http.StatusNoContent || resp.StatusCode == http.StatusNotModified {
 		c.Status(resp.StatusCode)
@@ -306,14 +380,18 @@ func BlogProxy(c *gin.Context) {
 	// render=1 turns a proxied HTML page into a CSP-sandboxed document with an
 	// opaque origin so an author's <iframe> can display it server-side without
 	// touching this site. The base tag keeps relative resources resolving to
-	// the original page.
-	if c.Query("render") == "1" && blogProxyIsHTML(upstreamType) {
+	// the original page, and the bootstrap routes same-origin calls back here.
+	if render && blogProxyIsHTML(upstreamType) {
 		parsed, err := url.Parse(target)
 		if err == nil {
 			origin := parsed.Scheme + "://" + parsed.Host
-			c.Header("Content-Security-Policy", fmt.Sprintf(blogProxyRenderCSP, origin))
+			site := blogProxySiteOrigin(c)
+			c.Header("Content-Security-Policy", fmt.Sprintf(blogProxyRenderCSP, site, site, origin))
 			c.Header("Referrer-Policy", "no-referrer")
-			c.Data(resp.StatusCode, "text/html; charset=utf-8", injectBlogProxyBase(payload, target))
+			c.Writer.Header().Del("X-Frame-Options")
+			document := injectBlogProxyBase(payload, target)
+			document = injectBlogProxyBootstrap(document, site, origin)
+			c.Data(resp.StatusCode, "text/html; charset=utf-8", document)
 			return
 		}
 	}

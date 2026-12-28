@@ -103,8 +103,8 @@ func TestPsiphonStatusReportsOnlyObservedDistinctExits(t *testing.T) {
 	assert.Equal(t, 2, st.Exits[2].Index)
 
 	psiphonMu.Lock()
-	recordPsiphonExitLocked(inst, "203.0.113.9")
-	recordPsiphonExitLocked(inst, "192.0.2.99")
+	recordPsiphonExitLocked(inst, "203.0.113.9", 45)
+	recordPsiphonExitLocked(inst, "192.0.2.99", 78)
 	require.Len(t, inst.egressIPs, 3)
 	psiphonMu.Unlock()
 

@@ -349,13 +349,22 @@ func ListProxyPoolChannels(c *gin.Context) {
 		VPNGateActiveSlots     int    `json:"vpngate_active_slots,omitempty"`
 		VPNGateTargetSlots     int    `json:"vpngate_target_slots"`
 		VPNGateTotalCandidates int    `json:"vpngate_total_candidates,omitempty"`
+		WarpEnabled            bool   `json:"warp_enabled"`
+		WarpStatus             string `json:"warp_status,omitempty"`
+		WarpEgressIP           string `json:"warp_egress_ip,omitempty"`
+		ProxyListTotal         int    `json:"proxy_list_total,omitempty"`
 	}
 	vgPool := service.GetVPNGatePoolStatus()
+	proxyPage, proxyPageErr := service.ListPublicProxyObservations(1, 1)
+	if proxyPageErr != nil || proxyPage == nil {
+		proxyPage = &service.PublicProxyObservationPage{}
+	}
 	summaries := make([]channelSummary, 0, len(channels))
 	for _, channel := range channels {
 		item := channelSummary{
 			MultiKeyChannelSummary: channel,
 			AssignedKeys:           assignedByChannel[channel.Id],
+			ProxyListTotal:         proxyPage.Total,
 		}
 		if isPsiphonSupportedChannel(channel.Type) {
 			ps := service.GetPsiphonStatus(channel.Id)
@@ -366,6 +375,10 @@ func ListProxyPoolChannels(c *gin.Context) {
 			item.PsiphonError = ps.LastError
 			item.PsiphonTunnelCount = ps.TunnelCount
 			item.PsiphonTargetTunnels = ps.TargetTunnels
+			warp := service.GetWarpStatus(channel.Id)
+			item.WarpEnabled = warp.Enabled
+			item.WarpStatus = warp.Status
+			item.WarpEgressIP = warp.EgressIP
 			if ps.Enabled && channel.Status == common.ChannelStatusEnabled {
 				item.VPNGateActiveSlots = vgPool.ActiveSlots
 				item.VPNGateTargetSlots = vgPool.TargetSlots

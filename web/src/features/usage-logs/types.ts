@@ -175,6 +175,8 @@ export interface LogOtherData {
   login_method?: string
   user_agent?: string
   request_path?: string
+  request_domain?: string
+  request_ip?: string
   upstream_domain?: string
   upstream_ip?: string
   status_code?: number | string

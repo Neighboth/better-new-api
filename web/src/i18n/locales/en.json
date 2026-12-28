@@ -10377,6 +10377,7 @@
     "Disable request payload logging": "Disable request payload logging",
     "When enabled, the message contents (request and response payloads) of your requests are not saved. Usage totals, model names and billing still remain in the logs.": "When enabled, the message contents (request and response payloads) of your requests are not saved. Usage totals, model names and billing still remain in the logs.",
     "Request domain": "Request domain",
+    "Request IP": "Request IP",
     "Upstream IP": "Upstream IP",
     "Status code": "Status code",
     "Error code": "Error code",

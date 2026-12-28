@@ -27,9 +27,10 @@ import (
 // connections across its tunnel pool, so repeated probes reveal individual
 // exits instead of repeating one pool-wide address.
 type PsiphonTunnelExit struct {
-	Index    int    `json:"index"`
-	EgressIP string `json:"egress_ip"`
-	Region   string `json:"region,omitempty"`
+	Index     int    `json:"index"`
+	EgressIP  string `json:"egress_ip"`
+	Region    string `json:"region,omitempty"`
+	LatencyMs int64  `json:"latency_ms,omitempty"`
 }
 
 // PsiphonRuntimeStatus captures the live tunnel status for an OpenCode channel.
@@ -65,6 +66,7 @@ type psiphonTunnelInstance struct {
 	status           string
 	egressIP         string
 	egressIPs        []string
+	egressLatency    map[string]int64
 	tunnelCount      int
 	lastError        string
 	rotatedAt        time.Time
@@ -522,60 +524,96 @@ const (
 	psiphonExitProbeTimeout  = 8 * time.Second
 )
 
-// fetchPsiphonEgressIP opens one fresh SOCKS connection through the local
-// Psiphon proxy. A new client per call is intentional: keep-alive reuse would
-// stay on the same core tunnel and never reveal the other exits.
-func fetchPsiphonEgressIP(channelID int, proxyURL string, timeout time.Duration) string {
+// fetchPsiphonEgressProbe opens one fresh SOCKS connection through the local
+// Psiphon proxy and returns the observed exit IP and probe latency. A new
+// client per call is intentional: keep-alive reuse would stay on the same core
+// tunnel and never reveal the other exits.
+func fetchPsiphonEgressProbe(channelID int, proxyURL string, timeout time.Duration) (string, int64) {
+	return fetchTunnelEgressProbe(channelID, proxyURL, timeout, egressCheckURL)
+}
+
+// fetchTunnelEgressProbe measures the exit IP and latency of one fresh SOCKS
+// connection through a managed tunnel. A new client per call is intentional:
+// keep-alive reuse would stay on the same core tunnel and never reveal other
+// exits.
+func fetchTunnelEgressProbe(channelID int, proxyURL string, timeout time.Duration, targetURL string) (string, int64) {
 	if IsProxyRateLimited(proxyURL) {
-		return ""
+		return "", 0
 	}
 	parsedProxy, err := url.Parse(proxyURL)
 	if err != nil {
-		return ""
+		return "", 0
 	}
 	client, err := newProxyHTTPClient(parsedProxy)
 	if err != nil {
-		return ""
+		return "", 0
 	}
 	defer client.CloseIdleConnections()
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.ipify.org?format=json", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
 	if err != nil {
-		return ""
+		return "", 0
 	}
+	start := time.Now()
 	resp, err := DoProviderRequest(client, req)
 	if err != nil {
 		if limit, ok := err.(*WebRateLimitError); ok && !limit.observedDeadline.IsZero() {
 			recordProxyDeadline(proxyURL, channelID, limit.observedDeadline)
 		}
-		return ""
+		return "", 0
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return ""
+		return "", 0
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1024))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 2048))
 	if err != nil {
-		return ""
+		return "", 0
 	}
+	latency := time.Since(start).Milliseconds()
+	ip := parseEgressProbeBody(string(body))
+	if net.ParseIP(ip) != nil {
+		return ip, latency
+	}
+	return "", 0
+}
+
+func parseEgressProbeBody(body string) string {
 	var parsed struct {
 		IP string `json:"ip"`
 	}
-	if common.Unmarshal(body, &parsed) == nil && net.ParseIP(parsed.IP) != nil {
+	if common.Unmarshal([]byte(body), &parsed) == nil && net.ParseIP(parsed.IP) != nil {
 		return parsed.IP
+	}
+	for _, line := range strings.Split(body, "\n") {
+		key, value, ok := strings.Cut(strings.TrimSpace(line), "=")
+		if ok && key == "ip" && net.ParseIP(strings.TrimSpace(value)) != nil {
+			return strings.TrimSpace(value)
+		}
 	}
 	return ""
 }
 
+func fetchPsiphonEgressIP(channelID int, proxyURL string, timeout time.Duration) string {
+	ip, _ := fetchPsiphonEgressProbe(channelID, proxyURL, timeout)
+	return ip
+}
+
 // recordPsiphonExitLocked appends one distinct observed exit IP. Caller holds psiphonMu.
-func recordPsiphonExitLocked(inst *psiphonTunnelInstance, ip string) bool {
+func recordPsiphonExitLocked(inst *psiphonTunnelInstance, ip string, latencyMs int64) bool {
 	if inst == nil || net.ParseIP(ip) == nil || inst.status != "connected" || inst.tunnelCount <= 0 {
 		return false
 	}
 	maxExits := inst.tunnelCount
 	if maxExits > psiphonTunnelPoolSize {
 		maxExits = psiphonTunnelPoolSize
+	}
+	if inst.egressLatency == nil {
+		inst.egressLatency = make(map[string]int64)
+	}
+	if latencyMs > 0 {
+		inst.egressLatency[ip] = latencyMs
 	}
 	for _, existing := range inst.egressIPs {
 		if existing == ip {
@@ -592,13 +630,13 @@ func recordPsiphonExitLocked(inst *psiphonTunnelInstance, ip string) bool {
 
 // probePsiphonEgressIPSync records one freshly observed exit and returns it.
 func probePsiphonEgressIPSync(channelID int, inst *psiphonTunnelInstance, proxyURL string, timeout time.Duration) string {
-	ip := fetchPsiphonEgressIP(channelID, proxyURL, timeout)
+	ip, latencyMs := fetchPsiphonEgressProbe(channelID, proxyURL, timeout)
 	if ip == "" {
 		return ""
 	}
 	psiphonMu.Lock()
 	if psiphonInstances[channelID] == inst {
-		recordPsiphonExitLocked(inst, ip)
+		recordPsiphonExitLocked(inst, ip, latencyMs)
 		reg := inst.region
 		st := inst.status
 		lastErr := inst.lastError
@@ -666,13 +704,13 @@ func probePsiphonEgressIP(channelID int, inst *psiphonTunnelInstance, proxyURL s
 				if !current || done || int(next.Add(1)) > attempts {
 					return
 				}
-				ip := fetchPsiphonEgressIP(channelID, proxyURL, psiphonExitProbeTimeout)
+				ip, latencyMs := fetchPsiphonEgressProbe(channelID, proxyURL, psiphonExitProbeTimeout)
 				if ip == "" {
 					continue
 				}
 				psiphonMu.Lock()
 				if psiphonInstances[channelID] == inst {
-					recordPsiphonExitLocked(inst, ip)
+					recordPsiphonExitLocked(inst, ip, latencyMs)
 				}
 				psiphonMu.Unlock()
 			}
@@ -974,16 +1012,17 @@ func (inst *psiphonTunnelInstance) runtimeStatusLocked() PsiphonRuntimeStatus {
 					break
 				}
 				st.Exits = append(st.Exits, PsiphonTunnelExit{
-					Index:    idx,
-					EgressIP: ip,
-					Region:   inst.region,
+					Index:     idx,
+					EgressIP:  ip,
+					Region:    inst.region,
+					LatencyMs: inst.egressLatency[ip],
 				})
 			}
 			st.EgressIP = st.Exits[0].EgressIP
 		} else if net.ParseIP(inst.egressIP) != nil {
 			// Backward-compatible single observed exit (legacy instances/tests).
 			st.EgressIP = inst.egressIP
-			st.Exits = []PsiphonTunnelExit{{Index: 0, EgressIP: inst.egressIP, Region: inst.region}}
+			st.Exits = []PsiphonTunnelExit{{Index: 0, EgressIP: inst.egressIP, Region: inst.region, LatencyMs: inst.egressLatency[inst.egressIP]}}
 		}
 	}
 	return st

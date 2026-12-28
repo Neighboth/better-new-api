@@ -179,6 +179,39 @@ func TestBlogProxyDowngradesActiveContentAndSandboxesRenderedHtml(t *testing.T) 
 	assert.Equal(t, "text/plain; charset=utf-8", script.Header().Get("Content-Type"))
 }
 
+func TestBlogProxyRenderRemovesInheritedFrameHeadersAndRoutesRequests(t *testing.T) {
+	setting := system_setting.GetFetchSetting()
+	previous := *setting
+	t.Cleanup(func() { *setting = previous })
+	setting.EnableSSRFProtection = false
+	service.InitHttpClient()
+
+	var seenUserAgent string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenUserAgent = r.Header.Get("User-Agent")
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte("<!doctype html><html><head><title>Embed</title></head><body>ok</body></html>"))
+	}))
+	defer upstream.Close()
+
+	engine := gin.New()
+	engine.Use(func(c *gin.Context) {
+		c.Header("X-Frame-Options", "SAMEORIGIN")
+		c.Next()
+	})
+	engine.GET("/api/blog/proxy", BlogProxy)
+	recorder := httptest.NewRecorder()
+	engine.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/blog/proxy?render=1&url="+url.QueryEscape(upstream.URL+"/embed"), nil))
+	require.Equal(t, http.StatusOK, recorder.Code)
+	assert.Empty(t, recorder.Header().Get("X-Frame-Options"))
+	assert.Contains(t, recorder.Header().Get("Content-Security-Policy"), "frame-ancestors *")
+	assert.Contains(t, recorder.Header().Get("Content-Security-Policy"), "connect-src http://example.com")
+	assert.Equal(t, "public, max-age=60", recorder.Header().Get("Cache-Control"))
+	assert.Contains(t, seenUserAgent, "Chrome/")
+	assert.Contains(t, recorder.Body.String(), `<base href="`+upstream.URL+`/embed">`)
+	assert.Contains(t, recorder.Body.String(), "XMLHttpRequest.prototype.open")
+}
+
 func TestBlogProxyCapsResponseSizeAndMarksTruncation(t *testing.T) {
 	setting := system_setting.GetFetchSetting()
 	previous := *setting

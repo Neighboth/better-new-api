@@ -59,6 +59,29 @@ func TestParseArtificialAnalysisModelsAndMatchExplicitAndNormalized(t *testing.T
 	assert.False(t, ok, "an explicit id that is missing must not fall back to the name")
 }
 
+func TestFindArtificialAnalysisModelMatchesUuidAndSlugPayload(t *testing.T) {
+	setupArtificialAnalysisDB(t)
+	body := []byte(`{"data":[
+		{"id":"0b6a6e4e-1111-2222-3333-444455556666","slug":"gpt-5-2","name":"GPT-5.2","model_creator":{"name":"OpenAI"},"evaluations":{"artificial_analysis_intelligence_index":82}},
+		{"id":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee","slug":"claude-opus-5","name":"Claude Opus 5","model_creator":{"name":"Anthropic"},"pricing":{"price_1m_input_tokens":5}}
+	]}`)
+	entries, err := parseArtificialAnalysisModels(body)
+	require.NoError(t, err)
+	require.NoError(t, model.ReplaceArtificialAnalysisModels(entries, 1700000000))
+
+	found, ok := model.FindArtificialAnalysisModel("", "https://artificialanalysis.ai/models/gpt-5-2")
+	require.True(t, ok, "explicit AA model link uses the slug, not the UUID")
+	assert.Equal(t, "GPT-5.2", found.Name)
+
+	found, ok = model.FindArtificialAnalysisModel("", "0b6a6e4e-1111-2222-3333-444455556666")
+	require.True(t, ok, "raw UUID must also match the cached entry")
+	assert.Equal(t, "GPT-5.2", found.Name)
+
+	found, ok = model.FindArtificialAnalysisModel("anthropic/claude-opus-5", "")
+	require.True(t, ok, "model name should match the cached slug alias")
+	assert.Equal(t, "Claude Opus 5", found.Name)
+}
+
 func TestSyncArtificialAnalysisFollowsPaginationAndUsesSupportedEndpoint(t *testing.T) {
 	setupArtificialAnalysisDB(t)
 	var pages []string

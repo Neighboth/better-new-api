@@ -348,14 +348,39 @@ func (t *TokensFunding) Settle(delta int) error {
 		return nil
 	}
 	if delta > 0 {
-		return model.DecreaseUserTokens(t.userId, int64(delta))
+		// Never let a post-consumption settlement push the prepaid token pool
+		// into debt; consume at most the remaining balance and stop requests
+		// on the next PreConsume.
+		curr, err := model.GetUserTokens(t.userId)
+		if err != nil {
+			return err
+		}
+		if curr <= 0 {
+			return ErrInsufficientTokens
+		}
+		actual := min(int64(delta), curr)
+		if err := model.DecreaseUserTokens(t.userId, actual); err != nil {
+			return err
+		}
+		t.consumed += actual
+		return nil
 	}
-	return model.IncreaseUserTokens(t.userId, int64(-delta))
+	refund := int64(-delta)
+	if err := model.IncreaseUserTokens(t.userId, refund); err != nil {
+		return err
+	}
+	t.consumed -= refund
+	if t.consumed < 0 {
+		t.consumed = 0
+	}
+	return nil
 }
 
 func (t *TokensFunding) Refund() error {
 	if t.consumed <= 0 {
 		return nil
 	}
-	return model.IncreaseUserTokens(t.userId, t.consumed)
+	amount := t.consumed
+	t.consumed = 0
+	return model.IncreaseUserTokens(t.userId, amount)
 }

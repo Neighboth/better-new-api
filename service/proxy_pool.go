@@ -145,6 +145,12 @@ func proxyPoolSettings() (bool, time.Duration, bool) {
 	if err != nil || minutes < 1 || minutes > 1440 {
 		minutes = 60
 	}
+	// A saved 4-hour interval leaves public proxy evidence stale for most of
+	// the day. Never schedule checks less often than hourly, even if the stored
+	// option is higher.
+	if minutes > 60 {
+		minutes = 60
+	}
 	return common.OptionMap["ProxyPoolEnabled"] == "true", time.Duration(minutes) * time.Minute, common.OptionMap["ProxyAutoDisableUnhealthy"] == "true"
 }
 
@@ -321,13 +327,7 @@ func AcquireRelayProxyExcluding(channelID, keyIndex int, anonymous bool, configu
 	if delay := ProxyCooldownSeconds(route.URL); delay > 0 {
 		return RelayProxy{}, &WebRateLimitError{Seconds: delay}
 	}
-	proxyUsage.Lock()
-	defer proxyUsage.Unlock()
-	if proxyUsage.active[route.URL] >= maxProxyInflight || len(proxyUsage.active) >= 4096 {
-		return RelayProxy{}, ErrProxyBusy
-	}
-	proxyUsage.active[route.URL]++
-	route.Release = sync.OnceFunc(func() {
+	releaseRoute := sync.OnceFunc(func() {
 		proxyUsage.Lock()
 		defer proxyUsage.Unlock()
 		proxyUsage.active[route.URL]--
@@ -335,7 +335,23 @@ func AcquireRelayProxyExcluding(channelID, keyIndex int, anonymous bool, configu
 			delete(proxyUsage.active, route.URL)
 		}
 	})
-	return route, nil
+	// Short bursts should wait for an in-flight response to finish instead of
+	// failing immediately with "proxy capacity is busy" (503).
+	deadline := time.Now().Add(300 * time.Millisecond)
+	for {
+		proxyUsage.Lock()
+		if proxyUsage.active[route.URL] < maxProxyInflight && len(proxyUsage.active) < 4096 {
+			proxyUsage.active[route.URL]++
+			proxyUsage.Unlock()
+			route.Release = releaseRoute
+			return route, nil
+		}
+		proxyUsage.Unlock()
+		if !time.Now().Before(deadline) {
+			return RelayProxy{}, ErrProxyBusy
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
 
 type leasedProxyBody struct {

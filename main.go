@@ -64,6 +64,9 @@ func main() {
 	if service.RunPlaygroundSandboxWorker() {
 		return
 	}
+	if service.RunPlaygroundLandlockProbe() {
+		return
+	}
 	startTime := time.Now()
 	kitutil.SetLogging(common.SysLog, func(message string) {
 		logger.LogError(nil, message)
@@ -347,6 +350,16 @@ func InitResources() error {
 	}
 
 	model.CheckSetup()
+
+	// Repair pre-existing negative token balances left by older settlements.
+	if common.IsMasterNode {
+		repaired, err := model.RepairNegativeTokenBalances()
+		if err != nil {
+			common.SysError("failed to repair negative token balances: " + err.Error())
+		} else if repaired > 0 {
+			common.SysLog(fmt.Sprintf("repaired %d negative token balances", repaired))
+		}
+	}
 
 	// Initialize options, should after model.InitDB()
 	if common.IsMasterNode {

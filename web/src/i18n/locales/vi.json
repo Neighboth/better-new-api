@@ -10377,6 +10377,7 @@
     "Disable request payload logging": "Tắt ghi nội dung yêu cầu",
     "When enabled, the message contents (request and response payloads) of your requests are not saved. Usage totals, model names and billing still remain in the logs.": "Khi bật, nội dung tin nhắn của các yêu cầu (payload yêu cầu và phản hồi) sẽ không được lưu. Tổng mức sử dụng, tên mô hình và thông tin thanh toán vẫn được giữ trong nhật ký.",
     "Request domain": "Tên miền yêu cầu",
+    "Request IP": "IP yêu cầu",
     "Upstream IP": "IP thượng nguồn",
     "Status code": "Mã trạng thái",
     "Error code": "Mã lỗi",

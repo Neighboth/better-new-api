@@ -10377,6 +10377,7 @@
     "Disable request payload logging": "停用請求承載內容記錄",
     "When enabled, the message contents (request and response payloads) of your requests are not saved. Usage totals, model names and billing still remain in the logs.": "啟用後，不會儲存您請求中的訊息內容（請求與回應承載內容）。使用總量、模型名稱與計費資訊仍會保留在記錄中。",
     "Request domain": "請求網域",
+    "Request IP": "請求 IP",
     "Upstream IP": "上游 IP",
     "Status code": "狀態碼",
     "Error code": "錯誤碼",

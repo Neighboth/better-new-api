@@ -18,12 +18,13 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
 import { RotateCcw } from 'lucide-react'
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import * as z from 'zod'
 
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Button } from '@/components/ui/button'
 import {
   Form,
@@ -130,6 +131,8 @@ export function MonitoringSettingsSection({
 }: MonitoringSettingsSectionProps) {
   const { t } = useTranslation()
   const updateOption = useUpdateOption()
+  const [resetConfirmOpen, setResetConfirmOpen] = useState(false)
+  const [resettingMetrics, setResettingMetrics] = useState(false)
   const baselineRef = useRef<FlatMonitoringDefaults>(
     normalizeDefaults(defaultValues)
   )
@@ -226,19 +229,7 @@ export function MonitoringSettingsSection({
               variant='outline'
               size='sm'
               className='text-destructive hover:text-destructive shrink-0'
-              onClick={async () => {
-                if (!confirm(t('Are you sure you want to reset all performance health metrics data?'))) return
-                try {
-                  const res = await api.delete('/api/perf-metrics')
-                  if (res.data?.success) {
-                    toast.success(t('Performance metrics reset successfully'))
-                  } else {
-                    toast.error(res.data?.message || t('Failed to reset metrics'))
-                  }
-                } catch {
-                  toast.error(t('Failed to reset metrics'))
-                }
-              }}
+              onClick={() => setResetConfirmOpen(true)}
             >
               <RotateCcw className='mr-1.5 h-4 w-4' />
               {t('Reset Performance Health Data')}
@@ -342,6 +333,33 @@ export function MonitoringSettingsSection({
           </div>
         </SettingsForm>
       </Form>
+      <ConfirmDialog
+        open={resetConfirmOpen}
+        onOpenChange={setResetConfirmOpen}
+        title={t('Reset Performance Health Data')}
+        desc={t(
+          'Are you sure you want to reset all performance health metrics data?'
+        )}
+        confirmText={t('Reset')}
+        destructive
+        isLoading={resettingMetrics}
+        handleConfirm={async () => {
+          setResettingMetrics(true)
+          try {
+            const res = await api.delete('/api/perf-metrics')
+            if (res.data?.success) {
+              toast.success(t('Performance metrics reset successfully'))
+              setResetConfirmOpen(false)
+            } else {
+              toast.error(res.data?.message || t('Failed to reset metrics'))
+            }
+          } catch {
+            toast.error(t('Failed to reset metrics'))
+          } finally {
+            setResettingMetrics(false)
+          }
+        }}
+      />
     </SettingsSection>
   )
 }

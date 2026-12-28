@@ -25,7 +25,7 @@ import type {
 } from '../../types'
 
 const TOOL_DEFINITIONS: Record<
-  Exclude<PlaygroundToolId, 'artifacts' | 'fetch_webpage'>,
+  Exclude<PlaygroundToolId, 'artifacts'>,
   ChatCompletionTool
 > = {
   generate_image: {
@@ -73,6 +73,24 @@ const TOOL_DEFINITIONS: Record<
           },
         },
         required: ['prompt'],
+      },
+    },
+  },
+  fetch_webpage: {
+    type: 'function',
+    function: {
+      name: 'fetch_webpage',
+      description:
+        'Read one public web page and return its title and clean Markdown. Powered by the built-in webpage reader library shared with the sandbox webread(url) helper: fast text extraction with an isolated browser fallback for JavaScript pages, retry on transient errors, and SSRF protection.',
+      parameters: {
+        type: 'object',
+        properties: {
+          url: {
+            type: 'string',
+            description: 'Full public HTTP(S) URL of the page to read.',
+          },
+        },
+        required: ['url'],
       },
     },
   },
@@ -318,6 +336,7 @@ export function buildPlaygroundToolDefinitions(
   const tools: ChatCompletionTool[] = []
 
   if (toolsEnabled.web_search) tools.push(TOOL_DEFINITIONS.web_search)
+  if (toolsEnabled.fetch_webpage) tools.push(TOOL_DEFINITIONS.fetch_webpage)
   if (toolsEnabled.execute_code) tools.push(TOOL_DEFINITIONS.execute_code)
   if (toolsEnabled.artifacts) {
     tools.push(
@@ -372,9 +391,14 @@ export function buildToolAvailabilityPrompt(
       '`web_search` - searches the public web and returns titles, links, and snippets'
     )
   }
+  if (toolsEnabled.fetch_webpage) {
+    available.push(
+      '`fetch_webpage` - reads one public web page and returns its title and clean Markdown using the built-in webpage reader library (with an isolated browser fallback for JavaScript-rendered pages); prefer it over raw fetch when you need readable page content'
+    )
+  }
   if (toolsEnabled.execute_code) {
     available.push(
-      '`execute_code` - runs code in the isolated server sandbox (python with pip install, javascript/typescript with fetch(), php, go, ruby, lua, sql, shell with curl/pip, wasm) with access to uploaded /workspace files and artifact env vars. It includes a built-in `webread(url)` library for reading web pages as Markdown (including JavaScript-rendered pages when the server renderer is configured): JavaScript `webread(url)`, Python `from webread import read; read(url)`, PHP `webread($url)`, Ruby `webread(url)`, Shell `webread URL`. Use it instead of a separate web-reader tool.'
+      '`execute_code` - runs code in the isolated server sandbox (python with pip install, javascript/typescript with fetch(), php, go, ruby, lua, sql, shell with curl/pip, wasm) with access to uploaded /workspace files and artifact env vars. It includes the same built-in `webread(url)` library as `fetch_webpage` for reading web pages as Markdown: JavaScript `webread(url)`, Python `from webread import read; read(url)`, PHP `webread($url)`, Ruby `webread(url)`, Shell `webread URL`.'
     )
   }
   if (toolsEnabled.artifacts) {
@@ -405,16 +429,14 @@ export function buildToolAvailabilityPrompt(
   const lines: string[] = []
   if (available.length > 0) {
     lines.push('You have the following tools attached to this request:')
-    lines.push(available.join('; ') + '.')
+    lines.push(`${available.join('; ')}.`)
     lines.push(
       'Call a tool whenever it helps fulfill the request directly. When listing your capabilities, list exactly the tools above - do not describe yourself as limited to image or video generation.'
     )
   }
   if (unavailable.length > 0) {
     lines.push(
-      'Turned off for this chat (do not claim these work): ' +
-        unavailable.join(', ') +
-        '.'
+      `Turned off for this chat (do not claim these work): ${unavailable.join(', ')}.`
     )
   }
   return lines.join(' ')

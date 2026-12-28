@@ -1710,12 +1710,39 @@ func IncreaseUserTokens(id int, count int64) error {
 		Update("tokens_balance", gorm.Expr("tokens_balance + ?", count)).Error
 }
 
+// DecreaseUserTokens clamps the token pool at zero. Token billing is prepaid,
+// so a settlement larger than the remaining balance consumes what is left and
+// stops further token requests instead of creating a negative token balance.
 func DecreaseUserTokens(id int, count int64) error {
 	if count <= 0 {
 		return nil
 	}
 	return DB.Model(&User{}).Where("id = ?", id).
-		Update("tokens_balance", gorm.Expr("tokens_balance - ?", count)).Error
+		Update("tokens_balance", gorm.Expr("CASE WHEN tokens_balance >= ? THEN tokens_balance - ? ELSE 0 END", count, count)).Error
+}
+
+// RepairNegativeTokenBalances resets pre-existing negative token balances left
+// by earlier settlements and refreshes their cached user snapshots.
+func RepairNegativeTokenBalances() (int64, error) {
+	var ids []int
+	if err := DB.Model(&User{}).Where("tokens_balance < 0").Pluck("id", &ids).Error; err != nil {
+		return 0, err
+	}
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	result := DB.Model(&User{}).Where("tokens_balance < 0").Update("tokens_balance", 0)
+	if result.Error != nil {
+		return 0, result.Error
+	}
+	if common.RedisEnabled {
+		for _, id := range ids {
+			if err := invalidateUserCache(id); err != nil {
+				common.SysLog("failed to invalidate repaired token balance cache: " + err.Error())
+			}
+		}
+	}
+	return result.RowsAffected, nil
 }
 
 func GetUserTokens(id int) (count int64, err error) {

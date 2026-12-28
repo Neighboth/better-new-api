@@ -10377,6 +10377,7 @@
     "Disable request payload logging": "禁用请求负载记录",
     "When enabled, the message contents (request and response payloads) of your requests are not saved. Usage totals, model names and billing still remain in the logs.": "启用后，不会保存您请求中的消息内容（请求和响应负载）。使用总量、模型名称和计费信息仍会保留在日志中。",
     "Request domain": "请求域名",
+    "Request IP": "请求 IP",
     "Upstream IP": "上游 IP",
     "Status code": "状态码",
     "Error code": "错误码",

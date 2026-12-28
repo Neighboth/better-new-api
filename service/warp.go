@@ -44,9 +44,21 @@ var (
 
 const (
 	warpStartupProbeTimeout = 30 * time.Second
-	warpEgressProbeTimeout  = 5 * time.Second
+	warpEgressProbeTimeout  = 8 * time.Second
 	warpRotateTimeout       = 25 * time.Second
+	warpTraceURL            = "https://www.cloudflare.com/cdn-cgi/trace"
 )
+
+// probeWarpEgressIP tries more than one egress oracle: ipify is sometimes
+// blocked or slow from WARP exits even when the tunnel itself works, so a
+// Cloudflare trace check acts as a fallback before reporting an error.
+func probeWarpEgressIP(channelID int, proxyURL string) string {
+	if ip := fetchPsiphonEgressIP(channelID, proxyURL, warpEgressProbeTimeout); ip != "" {
+		return ip
+	}
+	ip, _ := fetchTunnelEgressProbe(channelID, proxyURL, warpEgressProbeTimeout, warpTraceURL)
+	return ip
+}
 
 // warpChannelDataDir keeps the device identity in a private per-channel
 // directory (0700) with a writable temp fallback, matching the Psiphon runtime
@@ -168,7 +180,7 @@ func runWarpInstance(ctx context.Context, inst *warpTunnelInstance) {
 			return
 		default:
 		}
-		if ip := fetchPsiphonEgressIP(inst.channelID, proxyURL, warpEgressProbeTimeout); ip != "" {
+		if ip := probeWarpEgressIP(inst.channelID, proxyURL); ip != "" {
 			egress = ip
 			break
 		}
@@ -278,7 +290,7 @@ func RotateWarpForChannel(channelID int) (string, error) {
 		})
 		return "", err
 	}
-	egress := fetchPsiphonEgressIP(channelID, proxyURL, warpEgressProbeTimeout)
+	egress := probeWarpEgressIP(channelID, proxyURL)
 	if egress == "" {
 		setWarpState(inst, func(w *warpTunnelInstance) {
 			w.status = "connected"

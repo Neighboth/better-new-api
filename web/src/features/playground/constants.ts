@@ -59,7 +59,7 @@ export const DEFAULT_TOOLS_ENABLED: PlaygroundToolsEnabled = {
   generate_image: true,
   generate_video: true,
   web_search: true,
-  fetch_webpage: false,
+  fetch_webpage: true,
   execute_code: true,
   artifacts: true,
   create_download_file: true,

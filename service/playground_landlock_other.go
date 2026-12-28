@@ -4,7 +4,8 @@ package service
 
 func detectLandlockABI() int { return 0 }
 
-func probeLandlockSandbox() bool { return false }
+func probeLandlockSandbox() bool            { return false }
+func RunPlaygroundLandlockProbe() bool      { return false }
 
 func applyWorkerLandlockSandbox(string, string, int) error {
 	return errSandboxLandlockUnsupported

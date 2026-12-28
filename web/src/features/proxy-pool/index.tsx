@@ -551,9 +551,11 @@ export function ProxyPool() {
       }
       return res.data
     },
-    enabled: detailChannelId !== null,
+    // Proxy lists are a first-class pool type: load them as soon as the popup
+    // opens instead of waiting for a channel detail selection.
+    enabled: true,
     staleTime: 30_000,
-    refetchInterval: detailChannelId !== null ? 30_000 : false,
+    refetchInterval: 30_000,
     placeholderData: (previous) => previous,
   })
   const channelDetailData = channelDetailQuery.data
@@ -1520,17 +1522,36 @@ export function ProxyPool() {
                               psBadgeClass =
                                 'border-destructive/40 text-destructive'
                             }
+                            const warpActive =
+                              (liveDetail?.warp?.status ??
+                                channel.warp_status) === 'connected'
+                                ? 1
+                                : 0
+                            const proxyListTotal =
+                              publicListsQuery.data?.total ??
+                              channel.proxy_list_total ??
+                              0
+                            const assignedSummary = [
+                              `Psiphon ${psCount}`,
+                              `VPNGate ${vgActive}/${vgTarget}`,
+                              ...(channel.warp_enabled ||
+                              liveDetail?.warp?.enabled
+                                ? [`WARP ${warpActive}/1`]
+                                : []),
+                              ...(proxyListTotal > 0
+                                ? [`${t('Proxy Lists')} ${proxyListTotal}`]
+                                : []),
+                            ].join(' · ')
                             statusNode = (
                               <Badge
                                 variant='outline'
                                 className={cn(psBadgeClass)}
                                 title={
                                   psiphonError ||
-                                  `Psiphon ${psCount} · VPNGate ${vgActive}/${vgTarget} · ${psShortLabel}`
+                                  `${assignedSummary} · ${psShortLabel}`
                                 }
                               >
-                                Psiphon {psCount} · VPNGate {vgActive}/
-                                {vgTarget}
+                                {assignedSummary}
                               </Badge>
                             )
                           } else {
@@ -2908,7 +2929,9 @@ export function ProxyPool() {
                                             '—'}
                                         </TableCell>
                                         <TableCell className='text-right font-mono text-xs'>
-                                          —
+                                          {exit.latency_ms && exit.latency_ms > 0
+                                            ? `${exit.latency_ms} ms`
+                                            : '—'}
                                         </TableCell>
                                         <TableCell>
                                           <Badge
