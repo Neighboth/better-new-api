@@ -34,17 +34,17 @@ func proxyTestDB(t *testing.T) *gorm.DB {
 	return db
 }
 
-func TestProxyHealthCheck429DoesNotMarkBroken(t *testing.T) {
+func TestProxyHealthCheck429ReportsRateLimitedWithoutCooldownBlocking(t *testing.T) {
 	db := proxyTestDB(t)
 	var calls atomic.Int32
 	worker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
-		w.WriteHeader(http.StatusInternalServerError)
+		w.Header().Set("Retry-After", "90001")
+		w.WriteHeader(http.StatusTooManyRequests)
 	}))
 	defer worker.Close()
 	p := model.ProxyPoolProxy{URL: worker.URL, ProxyType: "cloudflare_worker", Enabled: true, LastTestStatus: "ok", EgressIP: "192.0.2.4", LastTestedAt: 151}
 	require.NoError(t, db.Create(&p).Error)
-	service.RecordProxyResponseLimit(worker.URL, 0, &http.Response{StatusCode: 429, Header: http.Header{"Retry-After": {"90001"}}})
 	for i := 0; i < 2; i++ {
 		w := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(w)
@@ -52,22 +52,107 @@ func TestProxyHealthCheck429DoesNotMarkBroken(t *testing.T) {
 		c.Params = gin.Params{{Key: "id", Value: strconv.Itoa(p.Id)}}
 		TestProxyPoolProxy(c)
 		var result struct {
-			Data struct {
-				Skipped    bool  `json:"skipped"`
-				RetryAfter int64 `json:"retry_after"`
+			Success bool `json:"success"`
+			Data    struct {
+				OK          bool   `json:"ok"`
+				Skipped     bool   `json:"skipped"`
+				RateLimited bool   `json:"rate_limited"`
+				Status      string `json:"status"`
+				Error       string `json:"error"`
+				RetryAfter  int64  `json:"retry_after"`
+				EgressIP    string `json:"egress_ip"`
 			} `json:"data"`
 		}
 		require.NoError(t, common.Unmarshal(w.Body.Bytes(), &result))
-		assert.True(t, result.Data.Skipped)
+		require.True(t, result.Success, w.Body.String())
+		assert.False(t, result.Data.OK)
+		assert.False(t, result.Data.Skipped, "a real 429 result must not be hidden as a generic skip")
+		assert.True(t, result.Data.RateLimited)
+		assert.Equal(t, "rate_limited", result.Data.Status)
+		assert.Contains(t, result.Data.Error, "429")
+		assert.Equal(t, "192.0.2.4", result.Data.EgressIP)
 		assert.Greater(t, result.Data.RetryAfter, int64(86400))
 		assert.Equal(t, strconv.FormatInt(result.Data.RetryAfter, 10), w.Header().Get("Retry-After"))
+		assert.Zero(t, service.ProxyCooldownSeconds(worker.URL), "429 must never create cross-request proxy cooldown")
 	}
-	assert.Zero(t, calls.Load())
+	assert.GreaterOrEqual(t, calls.Load(), int32(4), "the second manual test must probe again without cooldown blocking")
+	saved, err := model.GetProxyPoolProxy(p.Id)
+	require.NoError(t, err)
+	assert.Equal(t, "rate_limited", saved.LastTestStatus)
+	assert.Equal(t, "192.0.2.4", saved.EgressIP)
+	assert.Contains(t, saved.LastTestError, "429")
+}
+
+func TestProxyPoolTestEndpointReturnsManualProxyLatencyAndFailureReason(t *testing.T) {
+	db := proxyTestDB(t)
+	var calls atomic.Int32
+	worker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch calls.Add(1) {
+		case 1:
+			_, _ = w.Write([]byte(`{"ip":"192.0.2.77"}`))
+		default:
+			w.WriteHeader(http.StatusBadGateway)
+		}
+	}))
+	defer worker.Close()
+	p := model.ProxyPoolProxy{Name: "manual", URL: worker.URL, ProxyType: "cloudflare_worker", Enabled: true}
+	require.NoError(t, db.Create(&p).Error)
+
+	run := func() (struct {
+		Success bool `json:"success"`
+		Data    struct {
+			OK        bool   `json:"ok"`
+			Skipped   bool   `json:"skipped"`
+			Status    string `json:"status"`
+			Error     string `json:"error"`
+			EgressIP  string `json:"egress_ip"`
+			LatencyMs int64  `json:"latency_ms"`
+		} `json:"data"`
+	}, *httptest.ResponseRecorder) {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodPost, "/test", nil)
+		c.Params = gin.Params{{Key: "id", Value: strconv.Itoa(p.Id)}}
+		TestProxyPoolProxy(c)
+		var result struct {
+			Success bool `json:"success"`
+			Data    struct {
+				OK        bool   `json:"ok"`
+				Skipped   bool   `json:"skipped"`
+				Status    string `json:"status"`
+				Error     string `json:"error"`
+				EgressIP  string `json:"egress_ip"`
+				LatencyMs int64  `json:"latency_ms"`
+			} `json:"data"`
+		}
+		require.NoError(t, common.Unmarshal(w.Body.Bytes(), &result))
+		return result, w
+	}
+
+	okResult, _ := run()
+	require.True(t, okResult.Success)
+	assert.True(t, okResult.Data.OK)
+	assert.False(t, okResult.Data.Skipped)
+	assert.Equal(t, "ok", okResult.Data.Status)
+	assert.Equal(t, "192.0.2.77", okResult.Data.EgressIP)
+	assert.Positive(t, okResult.Data.LatencyMs)
+	assert.Empty(t, okResult.Data.Error)
 	saved, err := model.GetProxyPoolProxy(p.Id)
 	require.NoError(t, err)
 	assert.Equal(t, "ok", saved.LastTestStatus)
-	assert.Equal(t, p.EgressIP, saved.EgressIP)
-	assert.Equal(t, p.LastTestedAt, saved.LastTestedAt)
+	assert.Equal(t, "192.0.2.77", saved.EgressIP)
+	assert.Positive(t, saved.LastTestedAt)
+
+	failResult, _ := run()
+	require.True(t, failResult.Success)
+	assert.False(t, failResult.Data.OK)
+	assert.False(t, failResult.Data.Skipped)
+	assert.Equal(t, "fail", failResult.Data.Status)
+	assert.Contains(t, failResult.Data.Error, "HTTP 502")
+	saved, err = model.GetProxyPoolProxy(p.Id)
+	require.NoError(t, err)
+	assert.Equal(t, "fail", saved.LastTestStatus)
+	assert.Contains(t, saved.LastTestError, "HTTP 502")
 }
 
 func TestProxyHealthRequiredOnManualAndAutoAssignment(t *testing.T) {

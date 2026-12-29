@@ -65,3 +65,14 @@ func TestPercentOfAnEmptySlot(t *testing.T) {
 	assert.Equal(t, 0.0, Percent(2, 5))
 	assert.Equal(t, 100.0, Percent(2, -5))
 }
+
+// Availability of a model is the share of its windows where at least one
+// provider answered: one success is enough to make the window available, a
+// window without a single answer is the only outage.
+func TestAvailabilityPercentOfAModel(t *testing.T) {
+	assert.Equal(t, 0.0, AvailabilityPercent(0, 0))
+	assert.Equal(t, 0.0, AvailabilityPercent(10, 0))
+	assert.Equal(t, 0.0, AvailabilityPercent(10, -1))
+	assert.Equal(t, 100.0, AvailabilityPercent(10, 1))
+	assert.Equal(t, 100.0, AvailabilityPercent(4, 4))
+}

@@ -21,6 +21,7 @@ import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { useConfirmDialog } from '@/hooks/use-confirm-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -86,6 +87,7 @@ function parseTargetList(val?: string): string[] {
 
 export function ByogRulesTab() {
   const { t } = useTranslation()
+  const { confirm, dialog: confirmDialog } = useConfirmDialog()
   const [rules, setRules] = useState<ByogAssignmentRule[]>([])
   const [availableModels, setAvailableModels] = useState<ByogModel[]>([])
   const [availableLoras, setAvailableLoras] = useState<ByogModelLora[]>([])
@@ -191,7 +193,13 @@ export function ByogRulesTab() {
   }
 
   async function handleDelete(id: number) {
-    if (!window.confirm(t('byog.admin.confirm_delete_rule'))) return
+    const confirmed = await confirm({
+      title: t('Confirm'),
+      desc: t('byog.admin.confirm_delete_rule'),
+      confirmText: t('Delete'),
+      destructive: true,
+    })
+    if (!confirmed) return
     try {
       await deleteAdminRule(id)
       toast.success(t('byog.admin.rule_deleted_success'))
@@ -226,6 +234,7 @@ export function ByogRulesTab() {
 
   return (
     <div className='space-y-6'>
+      {confirmDialog}
       <Card>
         <CardHeader>
           <div className='flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between'>

@@ -193,6 +193,12 @@ const defaultOperationsSettings: OperationsSettings = {
   'discord_bot.video_enabled': false,
   'discord_bot.video_model': '',
   'discord_bot.only_linked_accounts': false,
+  'discord_bot.dm_enabled': true,
+  'discord_bot.guild_id': '',
+  'discord_bot.chat_role_ids': '',
+  'discord_bot.image_role_ids': '',
+  'discord_bot.video_role_ids': '',
+  'discord_bot.dm_role_ids': '',
 }
 
 export function OperationsSettings() {

@@ -55,6 +55,9 @@ export interface Model {
   pin_color?: string
   announcement_bar?: string
   artificial_analysis_id?: string
+  prompt_model_enabled?: boolean
+  prompt_model_backend?: string
+  prompt_model_system_prompt?: string
   // Runtime fields
   bound_channels?: BoundChannel[]
   enable_groups?: string[]

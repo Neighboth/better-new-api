@@ -1,4 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod'
+import { useQuery } from '@tanstack/react-query'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -25,6 +26,7 @@ import {
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { useSiteModelOptions } from '@/features/channels/hooks/use-site-model-options'
+import { api } from '@/lib/api'
 
 import {
   SettingsForm,
@@ -35,6 +37,127 @@ import {
 import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOptionsBulk } from '../hooks/use-update-option'
+
+const SITE_LANGUAGES = [
+  { value: 'en', label: 'English (en)' },
+  { value: 'tr', label: 'Türkçe (tr)' },
+  { value: 'zh', label: '简体中文 (zh)' },
+  { value: 'zh-TW', label: '繁體中文 (zh-TW)' },
+  { value: 'fr', label: 'Français (fr)' },
+  { value: 'ru', label: 'Русский (ru)' },
+  { value: 'ja', label: '日本語 (ja)' },
+  { value: 'vi', label: 'Tiếng Việt (vi)' },
+] as const
+
+type DiscordOption = { id: string; name: string }
+
+function normalizeLanguage(value?: string) {
+  const normalized = (value ?? '').trim().toLowerCase().replace('_', '-')
+  if (normalized === 'zh' || normalized === 'zh-cn') return 'zh'
+  if (normalized === 'zh-tw') return 'zh-TW'
+  const match = SITE_LANGUAGES.find((language) => language.value === normalized)
+  return match ? match.value : 'en'
+}
+
+function parseIdList(value?: string) {
+  return (value ?? '')
+    .split(/[,\s;]+/)
+    .map((entry) => entry.trim())
+    .filter(Boolean)
+}
+
+async function fetchDiscordOptions(path: string, guildId: string) {
+  if (!guildId.trim()) return [] as DiscordOption[]
+  const res = await api.get<{ success: boolean; data?: DiscordOption[] }>(path, {
+    params: { guild_id: guildId.trim() },
+  })
+  if (!res.data?.success || !Array.isArray(res.data.data)) return []
+  return res.data.data
+}
+
+function DiscordChannelField(props: {
+  label: string
+  description: string
+  value: string
+  options: DiscordOption[]
+  onChange: (value: string) => void
+}) {
+  const { t } = useTranslation()
+  return (
+    <FormItem>
+      <FormLabel>{props.label}</FormLabel>
+      <div className='space-y-2'>
+        {props.options.length > 0 && (
+          <Select
+            value={props.value}
+            onValueChange={(value) => props.onChange(value ?? '')}
+          >
+            <SelectTrigger aria-label={props.label}>
+              <SelectValue placeholder={t('Select a channel')} />
+            </SelectTrigger>
+            <SelectContent>
+              {props.value === '' && (
+                <SelectItem value=''>{t('Not set')}</SelectItem>
+              )}
+              {props.options.map((option) => (
+                <SelectItem key={option.id} value={option.id}>
+                  {option.name} ({option.id})
+                </SelectItem>
+              ))}
+              {props.value !== '' &&
+                !props.options.some((option) => option.id === props.value) && (
+                  <SelectItem value={props.value}>{props.value}</SelectItem>
+                )}
+            </SelectContent>
+          </Select>
+        )}
+        <Input
+          aria-label={props.label}
+          placeholder='123456789012345678'
+          value={props.value}
+          onChange={(event) => props.onChange(event.target.value)}
+        />
+      </div>
+      <FormDescription>{props.description}</FormDescription>
+      <FormMessage />
+    </FormItem>
+  )
+}
+
+function DiscordRoleMultiField(props: {
+  label: string
+  description: string
+  value: string
+  options: { value: string; label: string }[]
+  onChange: (value: string) => void
+}) {
+  const { t } = useTranslation()
+  const selected = parseIdList(props.value)
+  return (
+    <FormItem>
+      <FormLabel>{props.label}</FormLabel>
+      <div className='space-y-2'>
+        {props.options.length > 0 && (
+          <MultiSelect
+            aria-label={props.label}
+            options={props.options}
+            emptyText={t('No matching items')}
+            selected={selected}
+            onChange={(ids) => props.onChange(ids.join(','))}
+          />
+        )}
+        <Input
+          aria-label={props.label}
+          placeholder={t('Role IDs separated by commas')}
+          value={props.value}
+          onChange={(event) => props.onChange(event.target.value)}
+        />
+      </div>
+      <FormDescription>{props.description}</FormDescription>
+      <FormMessage />
+    </FormItem>
+  )
+}
 
 const schema = z.object({
   enabled: z.boolean(),
@@ -62,6 +185,12 @@ const schema = z.object({
   videoEnabled: z.boolean(),
   videoModel: z.string().optional(),
   onlyLinkedAccounts: z.boolean(),
+  dmEnabled: z.boolean(),
+  guildId: z.string().optional(),
+  chatRoleIds: z.string().optional(),
+  imageRoleIds: z.string().optional(),
+  videoRoleIds: z.string().optional(),
+  dmRoleIds: z.string().optional(),
 })
 
 type Values = z.infer<typeof schema>
@@ -96,6 +225,12 @@ export function DiscordBotSettingsSection({
     videoEnabled?: boolean
     videoModel?: string
     onlyLinkedAccounts?: boolean
+    dmEnabled?: boolean
+    guildId?: string
+    chatRoleIds?: string
+    imageRoleIds?: string
+    videoRoleIds?: string
+    dmRoleIds?: string
   }
 }) {
   const { t } = useTranslation()
@@ -110,7 +245,7 @@ export function DiscordBotSettingsSection({
       botName: defaultValues.botName ?? 'MyAIBot',
       prefix: defaultValues.prefix ?? '!',
       status: defaultValues.status ?? 'Ready to help',
-      language: defaultValues.language ?? 'en',
+      language: normalizeLanguage(defaultValues.language ?? 'en'),
       embedColor: defaultValues.embedColor ?? '#00ff00',
       aiSystemPrompt:
         defaultValues.aiSystemPrompt ?? 'You are a helpful AI assistant.',
@@ -131,12 +266,39 @@ export function DiscordBotSettingsSection({
       videoEnabled: defaultValues.videoEnabled ?? false,
       videoModel: defaultValues.videoModel ?? '',
       onlyLinkedAccounts: defaultValues.onlyLinkedAccounts ?? false,
+      dmEnabled: defaultValues.dmEnabled ?? true,
+      guildId: defaultValues.guildId ?? '',
+      chatRoleIds: defaultValues.chatRoleIds ?? '',
+      imageRoleIds: defaultValues.imageRoleIds ?? '',
+      videoRoleIds: defaultValues.videoRoleIds ?? '',
+      dmRoleIds: defaultValues.dmRoleIds ?? '',
     },
   })
 
   const { isDirty, isSubmitting } = form.formState
   const botEnabled = oauthEnabled && form.watch('enabled')
   const { modelOptions, modelEmptyText } = useSiteModelOptions(botEnabled)
+  const guildId = form.watch('guildId') ?? ''
+  const channelsQuery = useQuery({
+    queryKey: ['discord-bot', 'channels', guildId],
+    queryFn: () =>
+      fetchDiscordOptions('/api/option/discord-bot/channels', guildId),
+    enabled: botEnabled && guildId.trim().length > 0,
+    staleTime: 60_000,
+    retry: false,
+  })
+  const rolesQuery = useQuery({
+    queryKey: ['discord-bot', 'roles', guildId],
+    queryFn: () => fetchDiscordOptions('/api/option/discord-bot/roles', guildId),
+    enabled: botEnabled && guildId.trim().length > 0,
+    staleTime: 60_000,
+    retry: false,
+  })
+  const channelOptions = channelsQuery.data ?? []
+  const roleOptions = (rolesQuery.data ?? []).map((role) => ({
+    value: role.id,
+    label: role.name ? `${role.name} (${role.id})` : role.id,
+  }))
 
   async function onSubmit(values: Values) {
     try {
@@ -177,6 +339,12 @@ export function DiscordBotSettingsSection({
         'discord_bot.video_enabled': String(values.videoEnabled),
         'discord_bot.video_model': values.videoModel ?? '',
         'discord_bot.only_linked_accounts': String(values.onlyLinkedAccounts),
+        'discord_bot.dm_enabled': String(values.dmEnabled),
+        'discord_bot.guild_id': values.guildId ?? '',
+        'discord_bot.chat_role_ids': values.chatRoleIds ?? '',
+        'discord_bot.image_role_ids': values.imageRoleIds ?? '',
+        'discord_bot.video_role_ids': values.videoRoleIds ?? '',
+        'discord_bot.dm_role_ids': values.dmRoleIds ?? '',
       })
       form.reset({ ...values, botToken: '' })
       toast.success(t('Discord Bot settings saved successfully'))
@@ -328,7 +496,7 @@ export function DiscordBotSettingsSection({
                     <FormItem>
                       <FormLabel>{t('Default Language')}</FormLabel>
                       <Select
-                        value={field.value ?? 'en'}
+                        value={normalizeLanguage(field.value)}
                         onValueChange={field.onChange}
                       >
                         <FormControl>
@@ -337,23 +505,14 @@ export function DiscordBotSettingsSection({
                           </SelectTrigger>
                         </FormControl>
                         <SelectContent>
-                          <SelectItem value='tr'>Türkçe (tr)</SelectItem>
-                          <SelectItem value='en'>English (en)</SelectItem>
-                          <SelectItem value='zh_CN'>
-                            简体中文 (zh-CN)
-                          </SelectItem>
-                          <SelectItem value='zh_TW'>
-                            繁體中文 (zh-TW)
-                          </SelectItem>
-                          <SelectItem value='ja'>日本語 (ja)</SelectItem>
-                          <SelectItem value='ko'>한국어 (ko)</SelectItem>
-                          <SelectItem value='de'>Deutsch (de)</SelectItem>
-                          <SelectItem value='fr'>Français (fr)</SelectItem>
-                          <SelectItem value='es'>Español (es)</SelectItem>
-                          <SelectItem value='ru'>Русский (ru)</SelectItem>
-                          <SelectItem value='vi'>Tiếng Việt (vi)</SelectItem>
-                          <SelectItem value='ar'>العربية (ar)</SelectItem>
-                          <SelectItem value='pt'>Português (pt)</SelectItem>
+                          {SITE_LANGUAGES.map((language) => (
+                            <SelectItem
+                              key={language.value}
+                              value={language.value}
+                            >
+                              {language.label}
+                            </SelectItem>
+                          ))}
                         </SelectContent>
                       </Select>
                       <FormDescription>
@@ -387,10 +546,10 @@ export function DiscordBotSettingsSection({
 
                 <FormField
                   control={form.control}
-                  name='autoReplyChannelId'
+                  name='guildId'
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>{t('Auto-Reply Channel ID')}</FormLabel>
+                      <FormLabel>{t('Discord Server ID (Guild ID)')}</FormLabel>
                       <FormControl>
                         <Input
                           placeholder='123456789012345678'
@@ -400,11 +559,27 @@ export function DiscordBotSettingsSection({
                       </FormControl>
                       <FormDescription>
                         {t(
-                          'Specific Discord Channel ID where the bot automatically replies to all incoming messages'
+                          'Server used to load channel and role dropdowns and to verify DM role permissions'
                         )}
                       </FormDescription>
                       <FormMessage />
                     </FormItem>
+                  )}
+                />
+
+                <FormField
+                  control={form.control}
+                  name='autoReplyChannelId'
+                  render={({ field }) => (
+                    <DiscordChannelField
+                      label={t('Auto-Reply Channel ID')}
+                      description={t(
+                        'Specific Discord Channel ID where the bot automatically replies to all incoming messages'
+                      )}
+                      value={field.value ?? ''}
+                      options={channelOptions}
+                      onChange={field.onChange}
+                    />
                   )}
                 />
 
@@ -435,22 +610,15 @@ export function DiscordBotSettingsSection({
                   control={form.control}
                   name='chatChannelId'
                   render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>{t('Chat Channel ID')}</FormLabel>
-                      <FormControl>
-                        <Input
-                          placeholder='123456789012345678'
-                          {...field}
-                          value={field.value ?? ''}
-                        />
-                      </FormControl>
-                      <FormDescription>
-                        {t(
-                          'Channel where normal messages receive AI chat replies'
-                        )}
-                      </FormDescription>
-                      <FormMessage />
-                    </FormItem>
+                    <DiscordChannelField
+                      label={t('Chat Channel ID')}
+                      description={t(
+                        'Channel where normal messages receive AI chat replies'
+                      )}
+                      value={field.value ?? ''}
+                      options={channelOptions}
+                      onChange={field.onChange}
+                    />
                   )}
                 />
 
@@ -458,20 +626,15 @@ export function DiscordBotSettingsSection({
                   control={form.control}
                   name='imageChannelId'
                   render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>{t('Image Channel ID')}</FormLabel>
-                      <FormControl>
-                        <Input
-                          placeholder='123456789012345678'
-                          {...field}
-                          value={field.value ?? ''}
-                        />
-                      </FormControl>
-                      <FormDescription>
-                        {t('Channel where image commands are accepted')}
-                      </FormDescription>
-                      <FormMessage />
-                    </FormItem>
+                    <DiscordChannelField
+                      label={t('Image Channel ID')}
+                      description={t(
+                        'Channel where plain messages and image commands generate images'
+                      )}
+                      value={field.value ?? ''}
+                      options={channelOptions}
+                      onChange={field.onChange}
+                    />
                   )}
                 />
 
@@ -479,20 +642,15 @@ export function DiscordBotSettingsSection({
                   control={form.control}
                   name='videoChannelId'
                   render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>{t('Video Channel ID')}</FormLabel>
-                      <FormControl>
-                        <Input
-                          placeholder='123456789012345678'
-                          {...field}
-                          value={field.value ?? ''}
-                        />
-                      </FormControl>
-                      <FormDescription>
-                        {t('Channel where video commands are accepted')}
-                      </FormDescription>
-                      <FormMessage />
-                    </FormItem>
+                    <DiscordChannelField
+                      label={t('Video Channel ID')}
+                      description={t(
+                        'Channel where plain messages and video commands generate videos'
+                      )}
+                      value={field.value ?? ''}
+                      options={channelOptions}
+                      onChange={field.onChange}
+                    />
                   )}
                 />
 
@@ -774,7 +932,7 @@ export function DiscordBotSettingsSection({
                       </FormLabel>
                       <FormDescription>
                         {t(
-                          'When enabled, Discord users without a linked site account can never use the bot’s AI chat, image or video features. Linked accounts are charged directly from their own balance; no manual API key and no server environment key are required.'
+                          'When enabled, only linked site accounts can use AI features and their own balance is charged; no manual API key and no server environment key are required. When disabled, anyone can use the bot through the shared bot identity and linked accounts are not charged.'
                         )}
                       </FormDescription>
                       <FormMessage />
@@ -788,6 +946,98 @@ export function DiscordBotSettingsSection({
                   </SettingsSwitchItem>
                 )}
               />
+
+              <FormField
+                control={form.control}
+                name='dmEnabled'
+                render={({ field }) => (
+                  <SettingsSwitchItem>
+                    <SettingsSwitchContent>
+                      <FormLabel>{t('Allow using the bot in Direct Messages')}</FormLabel>
+                      <FormDescription>
+                        {t(
+                          'Let users chat with the bot in DMs. Use the DM role whitelist below to restrict it to specific roles.'
+                        )}
+                      </FormDescription>
+                      <FormMessage />
+                    </SettingsSwitchContent>
+                    <FormControl>
+                      <Switch
+                        checked={field.value}
+                        onCheckedChange={field.onChange}
+                      />
+                    </FormControl>
+                  </SettingsSwitchItem>
+                )}
+              />
+
+              <div className='bg-muted/20 space-y-4 rounded-lg p-4'>
+                <div className='text-sm font-semibold'>
+                  {t('Role Permissions')}
+                </div>
+                <div className='grid gap-4 sm:grid-cols-2'>
+                  <FormField
+                    control={form.control}
+                    name='chatRoleIds'
+                    render={({ field }) => (
+                      <DiscordRoleMultiField
+                        label={t('Chat Allowed Roles')}
+                        description={t(
+                          'Only members with one of these roles can use chat. Leave empty to allow everyone.'
+                        )}
+                        value={field.value ?? ''}
+                        options={roleOptions}
+                        onChange={field.onChange}
+                      />
+                    )}
+                  />
+                  <FormField
+                    control={form.control}
+                    name='imageRoleIds'
+                    render={({ field }) => (
+                      <DiscordRoleMultiField
+                        label={t('Image Allowed Roles')}
+                        description={t(
+                          'Only members with one of these roles can generate images. Leave empty to allow everyone.'
+                        )}
+                        value={field.value ?? ''}
+                        options={roleOptions}
+                        onChange={field.onChange}
+                      />
+                    )}
+                  />
+                  <FormField
+                    control={form.control}
+                    name='videoRoleIds'
+                    render={({ field }) => (
+                      <DiscordRoleMultiField
+                        label={t('Video Allowed Roles')}
+                        description={t(
+                          'Only members with one of these roles can generate videos. Leave empty to allow everyone.'
+                        )}
+                        value={field.value ?? ''}
+                        options={roleOptions}
+                        onChange={field.onChange}
+                      />
+                    )}
+                  />
+                  <FormField
+                    control={form.control}
+                    name='dmRoleIds'
+                    render={({ field }) => (
+                      <DiscordRoleMultiField
+                        label={t('DM Allowed Roles')}
+                        description={t(
+                          'Only members with one of these roles can use the bot in DMs. Leave empty to allow everyone.'
+                        )}
+                        value={field.value ?? ''}
+                        options={roleOptions}
+                        onChange={field.onChange}
+                      />
+                    )}
+                  />
+                </div>
+              </div>
             </>
           )}
 

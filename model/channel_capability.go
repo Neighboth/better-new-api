@@ -144,6 +144,18 @@ func ChannelSupportsSelection(channel *Channel, opts ChannelSelectionOptions) bo
 	if channel == nil {
 		return false
 	}
+	if opts.Model != "" {
+		eligible := false
+		for _, variant := range channel.ModelVariants(opts.Model) {
+			if variant.MaxContextTokens == 0 || opts.RequiredContextTokens <= variant.MaxContextTokens {
+				eligible = true
+				break
+			}
+		}
+		if !eligible {
+			return false
+		}
+	}
 	if channel.Type == constant.ChannelTypeAdvancedCustom {
 		config := channel.GetOtherSettings().AdvancedCustom
 		if config == nil || !config.SupportsPathForModel(opts.RequestPath, opts.Model) {

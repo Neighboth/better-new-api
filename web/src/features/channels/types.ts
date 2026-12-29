@@ -95,6 +95,23 @@ export interface ChannelSettings {
   client_profiles?: string[]
   client_headers?: Record<string, string>
   capabilities?: ChannelCapabilities
+  combined_models?: Record<string, CombinedModel>
+}
+
+export interface CombinedModelVariant {
+  model: string
+  max_context_tokens?: number
+}
+
+export interface CombinedModel {
+  show_variants?: boolean
+  variants: CombinedModelVariant[]
+}
+
+export interface CombinedModelRow extends Omit<CombinedModel, 'variants'> {
+  editor_id?: string
+  alias: string
+  variants: Array<CombinedModelVariant & { editor_id?: string }>
 }
 
 export interface ChannelClientProfile {
@@ -272,6 +289,13 @@ export interface MultiKeyStatusResponse {
   }
 }
 
+export interface ChannelUpdatePayload extends Partial<Channel> {
+  multi_key_mode?: 'random' | 'polling'
+  key_mode?: 'append' | 'replace'
+  is_multi_key?: boolean
+  keep_key_index?: number
+}
+
 // ============================================================================
 // API Request Parameters
 // ============================================================================
@@ -402,6 +426,8 @@ export interface ChannelFormData {
   multi_key_mode?: 'single' | 'batch' | 'multi_to_single'
   multi_key_type?: 'random' | 'polling'
   batch_add_set_key_prefix_2_name?: boolean
+  edit_key_mode?: 'single' | 'multi'
+  keep_key_index?: number
 }
 
 // ============================================================================

@@ -651,6 +651,17 @@ export const CHANNEL_TYPE_CONFIGS: Record<number, ChannelTypeConfig> = {
       models: 'Use model IDs from GLHF.chat',
     },
   },
+  104: {
+    id: 104,
+    name: CHANNEL_TYPES[104],
+    icon: 'Deepgram',
+    defaultBaseUrl: 'https://api.deepgram.com/v1',
+    hints: {
+      baseUrl: 'Default: https://api.deepgram.com/v1',
+      key: 'DeepGram API Key',
+      models: 'Nova / Aura TTS and Whisper / Deepgram STT models',
+    },
+  },
 }
 
 /**

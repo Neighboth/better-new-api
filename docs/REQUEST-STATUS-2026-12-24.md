@@ -556,3 +556,156 @@ Bu bölüm 27 Aralık 2026 tarihli 10 maddelik isteğin uygulama ve doğrulama k
 - **Frontend:** `bun run typecheck` 0 hata; dokunulan 13 test dosyası / 88 test PASS; `bun run lint` ilgili dosyalarda 0 error; `bun run i18n:sync` 8 dilde 0 missing / 0 extras.
 - **Önceden var olan başarısız testler (HEAD c04e870'de de aynı):** `service.TestPublicProxyObservationsExcludeUnusableHealthAndHideCredentials`, `service.TestPublicProxyObservationsPaginateBeyondAHealthBatchWithFilteredRows` ve yük altında `model.TestModelWindowAcrossProcesses/sqlite` (tek başına PASS). Bu turda değiştirilmedi, sitede bulunan diğer bug olarak raporlandı.
 - **Canlı doğrulama sınırı:** Gerçek WARP kaydı/tüneli, gerçek Artificial Analysis API anahtarı, canlı Psiphon/VPNGate 24 çıkışı, gerçek Discord 429 rotasyonu ve Google iframe piksel kontrolü bu ortamda doğrulanamadı; yalnızca yerel test/fixture ve Linux çapraz derleme kanıtı var.
+
+## 18. Round 5 (29 Aralık) — kod teslimi, açık kabul sınırları
+
+29 maddenin ayrıntılı sonucu: [Round 5 teslim ve açık işler](ROUND5-DELIVERY-2026-12-29.md).
+Son kullanıcı talimatıyla uzun tam-test ve yeni screenshot/sandbox kabulü
+istenmiyor; kısa Go kontrolleri ve derlemeler yapıldı. Aşağıdaki önceki kilometre
+taşları tarihsel kayıttır; güncel teslim durumu §18.4–18.5'tedir. Sandbox ve canlı
+entegrasyon engelleri kod teslimiyle tamamlanmış sayılmaz.
+
+### 18.1 Prompt modelleri ve Deepgram — yerel kabul
+
+- Prompt modelinde önce yönetici promptuyla seçili backend, sonra promptsuz özgün
+  görünür model, ardından genel fallback denenir. Erişim engelleri atlanmaz.
+  İstemcinin mevcut talimatları/cache kontrolleri/toolları korunur. Tahmin ve
+  rezervasyon promptu içerir; görünür modelin fiyat/mode/fonlama kimliği değişmez.
+  Gerçek Distribute→Relay loopback testlerinde direct BYOG/deployment/affinity ve
+  fine-tune çakışmaları, ücretli billing ve fallback restorasyonu doğrulandı.
+- Deepgram kanalının kapsamı synchronous STT/TTS REST ve bu API'lerin seçenekleri,
+  zenginleştirmesi/subtitle çıktılarıdır. WebSocket/Voice Agent/Read/Flux veya
+  asynchronous callback desteği iddia edilmez. Yanıtlar yazılmadan önce doğrulanır;
+  bozuk yanıtta ücret yoktur. Sesin 3600 saniyeyi aşan kısmı kırpılmaz. Destek ve
+  codec sınırları: [deepgram-channel.md](deepgram-channel.md).
+- En son expanded audio/prompt/fallback/fonlama kabulü altı pakette PASS;
+  filtresiz service testi PASS (14.087 s), root build ve bağımsız relaykit build PASS.
+  Loglar: `round5-audio-prompt-acceptance-fixed.log`,
+  `round5-service-fixtures-fixed.log`, `round5-audio-prompt-build.log`,
+  `round5-relaykit-current-build.log` (oturum temp dizini).
+- İlk filtreli koşumdaki `aff_code` UNIQUE ve boş quoted kolon hataları test
+  fixture temizliği/başlatması kaynaklıydı; minimal yeniden üretimden sonra
+  düzeltildi. Bunlar üretim billing hatası diye raporlanmıyor.
+- Canlı Deepgram/Discord/NVIDIA/AA/proxy-tüneli/production doğrulanmadı.
+  Buradaki 176 dosya / 815 test PASS önceki kilometre taşıdır. Sonraki tam koşum
+  178 dosya / 838 testte HF Endpoints small-screen vakasıyla FAIL olmuştur;
+  kullanıcı talimatıyla yeni tam koşum yapılmadı. Güncel kısa kanıtlar §18.5'tedir.
+
+### 18.2 Tek kullanıcı arşivi — `VERIFIED_LOCAL`, saklama sınırlarıyla
+
+- Kullanıcı ayrıntısında **İndir** format seçicisi: ZIP, TAR, TAR.GZ. RAR ve 7Z
+  üretilmiyor; desteklenmeyen uzantılı ZIP dosyası verilmiyor. Endpoint:
+  `GET /api/user/:id/archive?format=zip|tar|tar.gz` (tek format parametresi).
+- Hem `user:read` hem `log:read` ve hedef hesaptan kesin yüksek rol zorunlu;
+  root başka bir root hesabı dışa aktaramaz. Silinmiş hesaplar ve saklanan
+  soft-deleted kayıtlar da aynı yetki denetiminden geçer. Hassas arşiv serbest
+  bırakılmadan önce eşzamanlı audit kaydı yazılır; audit hatasında byte gönderilmez.
+  Audit, teslimatın tamamlandığını değil indirme için serbest bırakıldığını söyler.
+- `records/*.jsonl`: 46 sahipli veri kümesi; hesap/API ayarları, OAuth bağları,
+  güvenli oturum/passkey/2FA metadata'sı, ödemeler/abonelikler/bakiye paketleri,
+  uyarı/şüpheli olay/IP kayıtları, destek mesajları, sohbet/Studio/görev kayıtları,
+  fine-tuning/deployment ve BYOG kayıtları. `manifest.json` küme ve satır sayılarını,
+  eksik payload durumlarını ve bütün saklama/çıkarma sınırlarını açıklar.
+- İngilizce `usage_logs/log-<id>.txt` bütün saklanan kullanım alanlarını ve
+  orijinal `other` JSON'unu içerir; payload yerine ilgili
+  `log_payloads/request-<ilk-sahipli-log-id>.txt` dosyasını gösterir. Aynı isteğin
+  sahipli logları tek payload dosyasında birleştirilir. Saklanan tam request JSON,
+  messages/tools, response ve ilişkili kullanım bilgileri korunur; dosya adları
+  ham request ID'lerinden oluşturulmaz.
+- **Tamlık sınırı:** geçmişte tutulmayan/redakte edilmiş veri geri getirilemez.
+  Yanıt yakalama 256 KiB ile sınırlıdır; geçmiş kayıtlarda raw request/tools eksik
+  olabilir. İkili medya/dosyalar, şifreler, API anahtarlarının sırları, oturum/refresh
+  kimlikleri, passkey materyali, 2FA sırları ve gizli bildirim URL'leri dışarı
+  verilmez. İlişkili başka kullanıcıların şüpheli-olay detayları ve münhasır
+  sahipliği olmayan ortak/IP-temelli veriler dışa aktarılmaz. Bu, anlık ve
+  transactionally consistent bir DB snapshot'ı değildir.
+- Payload okuma önce log sahipliğini doğrular; çakışan başka sahip varsa payload
+  verilmez. DB-first okuma, request-ID doğrulaması, private dizin, symlink/path
+  confinement, ayrı LOG_DB ve bounded batch işlemleri kullanılır. Limitte sessiz
+  kırpma değil hata: süreç başına hazırlama+indirme boyunca tek slot, 20 dakika
+  hazırlama süresi, 2 GiB kümülatif girdi ve ayrıca geçici+çıktı toplam disk bütçesi,
+  payload başına 16 MiB, en fazla 100.000 arşiv girdisi. İptal/hata/indirme sonu
+  özel geçici dosyalar temizlenir; indirilen arşivi kullanıcı gizli tutmalıdır.
+- UI authenticated Blob indirmesini ayrı `archive-api.ts` içinde yürütür;
+  React Query cache'ine arşiv yazmaz. Çift gönderim eşzamanlı engellenir; hedef,
+  operatör veya yetki değişince ve unmount'ta istek iptal edilir. Hata gövdeleri
+  64 KiB ile sınırlı, güvenli kodlarla sekiz dilde gösterilir.
+- **Kanıt:** model/service arşiv guard testleri PASS (2.601 s / 17.292 s);
+  Linux'ta sekiz top-level arşiv testi ve alt senaryolar, symlink dahil SKIP yok.
+  Son route/authz/teslimat/audit testi PASS (router 5.884 s). UI üç dosya/25 test,
+  typecheck, odaklı oxlint, sekiz locale sync ve build (24.3 s) PASS.
+- **Tarayıcı:** sandbox açık Chromium, gerçek production React bileşeni ve
+  production CSS, açıkça sentetik yerel HTTP yanıtları: 15 kontrol/14 screenshot,
+  sıfır page error. Sekiz dil, 320 px dar ekran, 320×240 karanlık/kısa ekran,
+  Escape/odak dönüşü, üç formatın gerçekten açılması, hata/yeniden deneme, pending
+  iptal, izin kaybı, hedef değişimi ve eşit-rolde gizleme doğrulandı. Kanıt:
+  `%LOCALAPPDATA%/Temp/opencode/round5-archive-browser/evidence.json` ve
+  `screenshots/`; Fransızca dar, karanlık kısa ve hata ekranları ayrıca incelendi.
+  Bunlar canlı hesap/backend entegrasyonu veya production indirmesi kanıtı değildir.
+
+### 18.3 Cooldown ve test fixture devamı
+
+- Relay medya yükleme ve Aepi açık task-poll istekleri ortak `DoRelayRequest`
+  yolunu kullanır: mevcut upstream 429/Retry-After korunur, sonraki açık istemci
+  isteği geçmiş 429 yüzünden yerelde kesilmez. Aepi poll için 120 saniye bütçe var.
+  İki ardışık istek regresyonları önce cooldown ile FAIL, onarım sonrası PASS.
+  Proxy sağlık/kaynak indirme, kur ve runtime kurulumunun ayrı system-fetch
+  cooldown'ları bu istekle kaldırılmadı.
+- Service test DB'sinde `:memory:` SQLite'ın bağlantısı default lifetime ile
+  kapanınca şema kayboluyordu: `SQL_MAX_LIFETIME=1` altında archive→video minimal
+  koşumu `no such table: users` ile FAIL oldu. Yalnız test bağlantısına
+  `SetConnMaxLifetime(0)` eklendi; aynı yeniden üretim PASS (16.186 s), filtresiz
+  service PASS (30.366 s). Üretim havuz ayarı değiştirilmedi.
+- Eski reseller overflow testinin int32 girdisi güncel 53-bit wallet sınırını
+  aşmıyordu; test `common.MaxWalletQuota/100+1` kullanacak şekilde düzeltildi.
+  Son karma controller koşumu başka bir fixture'ın asenkron IP risk işi DB
+  restore sonrası devam ettiği için panic verdi. Bu nedenle son tam backend
+  kapısı henüz PASS değildir; izole başarılar bu başarısızlığı silmez.
+
+### 18.4 Birleşik model, protokol ve son düzeltmeler
+
+- Kanal `combined_models` ayarı alias başına sıralı varyantlar, ayrı context
+  tavanları ve `show_variants` içerir. Uygun farklı anahtarlar → sonraki varyant →
+  başka alias kanalı → global fallback sırası uygulanır. Parasal token sayımı
+  kapalı olsa da context uygunluğu hesaplanır. Alias fiyat/fonlama/grant kimliği
+  sabittir; varyantlar kullanıcı engelleri/üyelik/window kurallarına uyar.
+- Publication/cache/discovery raw Models ve mapping kökenlerinden gizli varyant
+  sızdırmaz. Backend ayarları nested/duplicate/invalid/mapping-conflict
+  yapılandırmayı reddeder. UI kontrollü satırlar ve yalnız editöre ait stable ID
+  kullanır; sekiz dil. Önceki kanal UI koşumu 12 dosya/60 test PASS.
+- Model-only JSON/multipart rewrite resim/rerank/image-edit'te seçili mapped
+  varyantı gönderir; orijinal storage, boundary, part sırası/tekrarları, dosya
+  byte'ları ve raw header/transfer-encoding korunur. Deneme Content-Type'ı geri
+  yüklenir ve converted→passthrough fallback yeniden oynatılabilir.
+- Eksik image/mask-only isteğinin combined erken dönüşünde validasyonu atlaması
+  önce FAIL ile üretildi, sonra image doğrulaması sonrası rewrite ile düzeltildi.
+  Pinned ordinary upstream 502'nin mevcut terminal davranışı korundu; yeni retry
+  politikası icat edilmedi. Eski Retry-After başarılı dispatch'e taşınmaz.
+- Uygun kanal kalmadığında nil ChannelMeta metric panic'i deterministik FAIL ile
+  yeniden üretildi; channel ID=0 ile model failure metriği korunarak düzeltildi.
+
+### 18.5 Son kısa doğrulama, temizlik ve sınırlar
+
+- `round5-final-go-quick.log`: 10 ilgili Go paketinde PASS; controller 2.744 s,
+  model 2.971 s, router 5.090 s, service 22.640 s. İlk filtre Discord testlerini
+  seçmedi; ayrı filtresiz `service/discordbot` PASS (0.610 s).
+- Son combined publication/validation ve nil-channel metrics ek koşumu:
+  model .100 s / perf_metrics .073 s PASS. Combined/protocol odaklı önceki son
+  koşum controller .508 s / openai .116 s / relay-common .100 s PASS.
+- Root `go build ./...` ve bağımsız `relaykit` `GOWORK=off go build ./...` PASS.
+  İlk paralel root build geçici harness temizliğiyle çakışıp “no Go files” verdi;
+  boş dizin kaldırılınca temiz tekrar PASS. Hata gizlenmedi.
+- Frontend `bun run build:check` (typecheck+production build) PASS; son küçük
+  lint düzeltmeleri sonrasında tekrarlandı. Ek kısa UI: 2 dosya/12 test ve blog
+  1 dosya/28 test PASS. Sekiz dil sync missing/extras/untranslated=0.
+- Touched-file lint **tam yeşil değildir**: aynı config ile HEAD snapshot'ında
+  59, mevcut dosyalarda 54 eski hata. BYOG hooks uyarısında yalnız aynı iki
+  bağımlılığın mesaj sırası değişmiştir; ilgili effect bu turda değiştirilmedi.
+  Yeni nested-ternary, t-dependency, non-null assertion ve replaceAll bulguları
+  giderildi. Eski hooks/nested/Fast Refresh borcu ilgisiz refactor ile örtülmedi.
+- Geçici `tmp_live_blog`, `tmp_live_ssrf`, `tmp-dump.test.tsx` temizlendi;
+  arşiv fixture sunucusu kapatıldı. Node_modules/build cache rastgele silinmedi.
+  Compose değişmedi; privileged/host-network/izolasyonsuz yürütme ve subagent yok.
+- Yeni tam suite, browser, Linux/sandbox canlı kabulü kullanıcı isteğiyle
+  yapılmadı. Önceki full test hataları, sandbox OS/ağ/pip/kalıcılık/kaynak
+  kabulleri ve gerçek Discord/NVIDIA/AA/Deepgram/tünel erişimi açık kalır.

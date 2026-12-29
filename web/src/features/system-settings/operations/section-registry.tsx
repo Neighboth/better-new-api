@@ -104,6 +104,8 @@ const OPERATIONS_SECTIONS = [
             settings['relay_fallback_setting.fallback_video_models'] ?? '',
           fallback_system_prompt:
             settings['relay_fallback_setting.fallback_system_prompt'] ?? '',
+          fallback_excluded_channels:
+            settings['relay_fallback_setting.fallback_excluded_channels'] ?? '',
           first_token_timeout_seconds:
             Number(
               settings['relay_fallback_setting.first_token_timeout_seconds']
@@ -324,6 +326,12 @@ const OPERATIONS_SECTIONS = [
           videoModel: settings['discord_bot.video_model'] ?? '',
           onlyLinkedAccounts:
             settings['discord_bot.only_linked_accounts'] ?? false,
+          dmEnabled: settings['discord_bot.dm_enabled'] ?? true,
+          guildId: settings['discord_bot.guild_id'] ?? '',
+          chatRoleIds: settings['discord_bot.chat_role_ids'] ?? '',
+          imageRoleIds: settings['discord_bot.image_role_ids'] ?? '',
+          videoRoleIds: settings['discord_bot.video_role_ids'] ?? '',
+          dmRoleIds: settings['discord_bot.dm_role_ids'] ?? '',
         }}
       />
     ),

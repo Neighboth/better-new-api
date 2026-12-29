@@ -347,3 +347,89 @@ export type PerfBar = {
    */
   requests?: number
 }
+
+export type ChannelUptimeSource = {
+  uptime?: number
+  uptime_history?: (number | null)[]
+}
+
+export type ModelAvailability = {
+  rate: number | null
+  bars: PerfBar[]
+}
+
+/**
+ * Availability of a model from the measurements of its channels (providers).
+ *
+ * A model is served by many providers: its uptime is neither the uptime of one
+ * of them nor the average of their rates. A slot is green when at least one
+ * provider answered in that slot and red only when every provider with traffic
+ * failed in it. Hours where no provider served a request stay green and
+ * unknown, like a slot without requests.
+ *
+ * When the payload carries aggregated rates without an hourly history, the
+ * best provider rate is used: the model was reachable as long as one provider
+ * answered.
+ */
+export function modelAvailabilityFromChannels(
+  channels: ChannelUptimeSource[] | undefined,
+  nowMs: number = Date.now()
+): ModelAvailability {
+  const slots = fillBuckets(undefined, 3600, 24, nowMs)
+  const sources = (channels ?? []).filter(
+    (channel): channel is ChannelUptimeSource =>
+      channel !== null && typeof channel === 'object'
+  )
+  const histories = sources
+    .map((channel) => channel.uptime_history ?? [])
+    .filter((history) => history.length > 0)
+
+  if (histories.length === 0) {
+    const rates = sources
+      .map((channel) => channel.uptime)
+      .filter(
+        (rate): rate is number =>
+          typeof rate === 'number' && Number.isFinite(rate)
+      )
+    return {
+      rate: rates.length > 0 ? Math.max(...rates) : null,
+      bars: slots.map((slot) => ({
+        ts: slot.ts,
+        level: 'ok' as UptimeLevel,
+        rate: 0,
+        requests: 0,
+      })),
+    }
+  }
+
+  let measuredSlots = 0
+  let availableSlots = 0
+  const bars: PerfBar[] = slots.map((slot, slotIndex) => {
+    let measured = false
+    let anySuccess = false
+    for (const history of histories) {
+      // Every history is aligned by its own length to the same right edge of
+      // the window (the newest hour), like barsFromHistory does.
+      const historyStart = slots.length - history.length
+      const value = history[slotIndex - historyStart]
+      if (typeof value !== 'number' || !Number.isFinite(value)) continue
+      measured = true
+      if (value > 0) anySuccess = true
+    }
+    if (!measured) {
+      return { ts: slot.ts, level: 'ok', rate: 0, requests: 0 }
+    }
+    measuredSlots += 1
+    if (anySuccess) {
+      availableSlots += 1
+      return { ts: slot.ts, level: 'ok', rate: 100 }
+    }
+    return { ts: slot.ts, level: 'bad', rate: 0 }
+  })
+
+  return {
+    rate:
+      measuredSlots === 0 ? null : (availableSlots / measuredSlots) * 100,
+    bars,
+  }
+}

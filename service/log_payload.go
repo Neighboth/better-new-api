@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -39,6 +40,8 @@ type StoredLogPayload struct {
 	Parameters   map[string]interface{} `json:"parameters,omitempty"`
 	Messages     []LogPayloadMessage    `json:"messages,omitempty"`
 	Prompt       string                 `json:"prompt,omitempty"`
+	Tools        json.RawMessage        `json:"tools,omitempty"`
+	RawRequest   json.RawMessage        `json:"raw_request,omitempty"`
 	Response     string                 `json:"response,omitempty"`
 	Reasoning    string                 `json:"reasoning,omitempty"`
 	StatusCode   int                    `json:"status_code,omitempty"`
@@ -125,6 +128,30 @@ func sanitizePayloadText(s string) string {
 		return s
 	}
 	return base64DataURLRe.ReplaceAllString(s, "[base64 media omitted]")
+}
+
+// sanitizePayloadJSONValue applies sanitizePayloadText to every string inside a
+// decoded JSON value, so complete request bodies can be stored and exported
+// without leaking the gateway's private fallback prompt or inline base64 media.
+func sanitizePayloadJSONValue(v interface{}) interface{} {
+	switch val := v.(type) {
+	case string:
+		return sanitizePayloadText(val)
+	case []interface{}:
+		out := make([]interface{}, len(val))
+		for i, item := range val {
+			out[i] = sanitizePayloadJSONValue(item)
+		}
+		return out
+	case map[string]interface{}:
+		out := make(map[string]interface{}, len(val))
+		for key, item := range val {
+			out[key] = sanitizePayloadJSONValue(item)
+		}
+		return out
+	default:
+		return v
+	}
 }
 
 func sanitizeRequestIDFilename(requestID string) string {
@@ -815,6 +842,17 @@ func SaveRelayLogPayload(requestID string, modelName string, reqBody []byte, res
 			} else if inp, ok := reqObj["input"].(string); ok && strings.TrimSpace(inp) != "" && len(payload.Messages) == 0 {
 				payload.Prompt = sanitizePayloadText(inp)
 			}
+			// Keep the complete request (messages, tools, tool_choice and every
+			// other parameter the client sent) so user archive exports can show
+			// the exact request content instead of only the extracted preview.
+			if tools, ok := reqObj["tools"]; ok && tools != nil {
+				if rawTools, err := common.Marshal(sanitizePayloadJSONValue(tools)); err == nil {
+					payload.Tools = rawTools
+				}
+			}
+			if rawReq, err := common.Marshal(sanitizePayloadJSONValue(reqObj)); err == nil {
+				payload.RawRequest = rawReq
+			}
 		} else {
 			// Request body wasn't JSON (e.g. multipart audio/image upload); keep safe text preview if printable.
 			if rawText := strings.TrimSpace(string(reqBody)); rawText != "" && len(rawText) < 4096 && !bytes.Contains(reqBody, []byte{0}) {
@@ -824,7 +862,7 @@ func SaveRelayLogPayload(requestID string, modelName string, reqBody []byte, res
 	}
 
 	payload.Response, payload.Reasoning = extractResponseTextAndReasoning(respBody)
-	if payload.SystemPrompt == "" && len(payload.Messages) == 0 && payload.Prompt == "" && payload.Response == "" && payload.Reasoning == "" {
+	if payload.SystemPrompt == "" && len(payload.Messages) == 0 && payload.Prompt == "" && len(payload.Tools) == 0 && len(payload.RawRequest) == 0 && payload.Response == "" && payload.Reasoning == "" {
 		return
 	}
 
@@ -998,6 +1036,7 @@ func FormatLogPayloadAsText(p *StoredLogPayload) string {
 	var sb strings.Builder
 	sb.WriteString(fmt.Sprintf("Request ID: %s\n", p.RequestID))
 	sb.WriteString(fmt.Sprintf("Model: %s\n", p.Model))
+	sb.WriteString(fmt.Sprintf("Status Code: %d\n", p.StatusCode))
 	if p.CapturedAt > 0 {
 		sb.WriteString(fmt.Sprintf("Captured At: %s\n", time.Unix(p.CapturedAt, 0).UTC().Format(time.RFC3339)))
 	}
@@ -1021,6 +1060,16 @@ func FormatLogPayloadAsText(p *StoredLogPayload) string {
 		sb.WriteString(p.Prompt + "\n")
 	} else {
 		sb.WriteString("(none)\n")
+	}
+	if len(p.Tools) > 0 {
+		sb.WriteString("\n================ CLIENT TOOLS (RETAINED JSON) ================\n")
+		sb.Write(p.Tools)
+		sb.WriteByte('\n')
+	}
+	if len(p.RawRequest) > 0 {
+		sb.WriteString("\n================ FULL RETAINED REQUEST JSON ================\n")
+		sb.Write(p.RawRequest)
+		sb.WriteByte('\n')
 	}
 	if p.Reasoning != "" {
 		sb.WriteString("\n================ REASONING ================\n")

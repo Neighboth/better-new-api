@@ -23,11 +23,20 @@ var relayPause retryPause
 var relayCapacity = make(chan struct{}, 8)
 var relayHTTP = &http.Client{Timeout: 120 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
+// errLinkRequired is returned when the bot needs a linked site account. The
+// message is replaced by the localized link prompt before reaching users.
+var errLinkRequired = errors.New("Discord account link required")
+
 type localRelay struct {
 	ctx       context.Context
 	discordID string
 	tokenID   int
 	accountID int
+	// shared marks the "only linked accounts" switch as off: the shared bot
+	// identity runs the request so linked users are not billed.
+	shared bool
+	// linked marks a relay authenticated by the user's own hidden token.
+	linked bool
 }
 
 func (b *Bot) relayFor(discordID string, settings Settings) (*localRelay, error) {
@@ -35,37 +44,84 @@ func (b *Bot) relayFor(discordID string, settings Settings) (*localRelay, error)
 		return nil, errors.New("Discord relay unavailable")
 	}
 	client := &localRelay{ctx: b.ctx, discordID: discordID}
-	token, err := client.identity()
-	if err != nil {
-		return nil, err
+	if settings.OnlyLinkedAccounts {
+		token, err := model.DiscordLinkedRelayToken(discordID)
+		if err != nil {
+			return nil, errLinkRequired
+		}
+		client.tokenID, client.accountID = token.Id, token.UserId
+		client.linked = true
+		return client, nil
 	}
-	client.tokenID, client.accountID = token.Id, token.UserId
+	// Toggle off: account linking is not required and linked accounts must not
+	// be charged, so every request runs on the shared bot identity.
+	client.shared = true
+	if user, userErr := findUserByDiscordID(discordID); userErr == nil && user != nil {
+		client.accountID = user.Id
+	}
+	token, err := sharedRelayToken()
+	if err != nil {
+		// A shared identity could not be provisioned (no site administrator
+		// exists yet): fall back to the linked account so the bot still works.
+		linked, linkErr := model.DiscordLinkedRelayToken(discordID)
+		if linkErr != nil {
+			return nil, errLinkRequired
+		}
+		client.shared = false
+		client.linked = true
+		client.tokenID, client.accountID = linked.Id, linked.UserId
+		return client, nil
+	}
+	client.tokenID = token.Id
+	if client.accountID == 0 {
+		client.accountID = token.UserId
+	}
 	return client, nil
+}
+
+func sharedRelayToken() (*model.Token, error) {
+	key := strings.TrimPrefix(strings.TrimSpace(os.Getenv("DISCORD_RELAY_API_KEY")), "sk-")
+	if key != "" {
+		if token, err := model.DiscordSharedRelayToken(key); err == nil {
+			return token, nil
+		}
+	}
+	return model.DiscordSharedServiceRelayToken()
 }
 
 // Recheck revocation and ownership for every tool turn and task read. A
 // different token must never take over an existing task, even after relinking.
 // Linked accounts are billed directly (wallet or subscription) through an
-// automatic hidden token; no user-created API key and no administrator ENV key
-// is required.
+// automatic hidden token when only-linked mode is on; with the switch off the
+// shared bot identity is used so no Discord user is charged.
 func (l *localRelay) identity() (*model.Token, error) {
 	settings := currentSettings()
 	if l.ctx.Err() != nil || !settings.Enabled {
 		return nil, errors.New("Discord relay disabled or settings changed")
 	}
-	token, err := model.DiscordLinkedRelayToken(l.discordID)
-	if err != nil {
-		if settings.OnlyLinkedAccounts {
-			return nil, errors.New("Link your site account with /link to use AI features.")
+	var token *model.Token
+	var err error
+	if l.linked {
+		if !settings.OnlyLinkedAccounts {
+			return nil, errors.New("Discord relay settings changed")
 		}
-		// Optional legacy shared key: used only when the administrator set it
-		// up; otherwise an unlinked Discord user must link an account.
-		token, err = model.DiscordSharedRelayToken(strings.TrimPrefix(strings.TrimSpace(os.Getenv("DISCORD_RELAY_API_KEY")), "sk-"))
+		token, err = model.DiscordLinkedRelayToken(l.discordID)
 		if err != nil {
-			return nil, errors.New("Link your site account with /link to use AI features.")
+			return nil, errLinkRequired
+		}
+		if l.accountID != 0 && token.UserId != l.accountID {
+			return nil, errors.New("Discord relay key unavailable")
+		}
+	} else {
+		if settings.OnlyLinkedAccounts {
+			return nil, errors.New("Discord relay settings changed")
+		}
+		token, err = model.GetTokenById(l.tokenID)
+		if err != nil || token == nil || token.Status != common.TokenStatusEnabled {
+			return nil, errors.New("Discord relay key unavailable")
 		}
 	}
-	if token.Key == "" || strings.ContainsAny(token.Key, "- \t\r\n") || token.Id <= 0 || (token.ExpiredTime != -1 && token.ExpiredTime <= common.GetTimestamp()) || (l.tokenID != 0 && (l.tokenID != token.Id || l.accountID != token.UserId)) {
+	if token.Key == "" || strings.ContainsAny(token.Key, "- \t\r\n") || token.Id <= 0 || (token.ExpiredTime != -1 && token.ExpiredTime <= common.GetTimestamp()) || (l.tokenID != 0 && l.tokenID != token.Id) {
 		return nil, errors.New("Discord relay key unavailable")
 	}
 	return token, nil

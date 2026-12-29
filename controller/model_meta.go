@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -145,6 +146,27 @@ func GetModelMeta(c *gin.Context) {
 }
 
 // CreateModelMeta 新建模型
+func normalizePromptModelMeta(m *model.Model) error {
+	if m == nil {
+		return nil
+	}
+	m.PromptModelBackend = strings.TrimSpace(m.PromptModelBackend)
+	m.PromptModelSystemPrompt = strings.TrimSpace(m.PromptModelSystemPrompt)
+	if !m.PromptModelEnabled {
+		return nil
+	}
+	if m.PromptModelBackend == "" {
+		return errors.New("Prompt model requires a background model")
+	}
+	if m.PromptModelBackend == m.ModelName {
+		return errors.New("Prompt model background model cannot be the model itself")
+	}
+	if m.PromptModelSystemPrompt == "" {
+		return errors.New("Prompt model requires a system prompt")
+	}
+	return nil
+}
+
 func CreateModelMeta(c *gin.Context) {
 	var m model.Model
 	if err := c.ShouldBindJSON(&m); err != nil {
@@ -153,6 +175,10 @@ func CreateModelMeta(c *gin.Context) {
 	}
 	if m.ModelName == "" {
 		common.ApiErrorMsg(c, "模型名称不能为空")
+		return
+	}
+	if err := normalizePromptModelMeta(&m); err != nil {
+		common.ApiError(c, err)
 		return
 	}
 	// 名称冲突检查
@@ -168,6 +194,7 @@ func CreateModelMeta(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	model.InvalidatePromptModelCache()
 	model.RefreshPricing()
 	common.ApiSuccess(c, &m)
 }
@@ -193,6 +220,10 @@ func UpdateModelMeta(c *gin.Context) {
 			return
 		}
 	} else {
+		if err := normalizePromptModelMeta(&m); err != nil {
+			common.ApiError(c, err)
+			return
+		}
 		// 名称冲突检查
 		if dup, err := model.IsModelNameDuplicated(m.Id, m.ModelName); err != nil {
 			common.ApiError(c, err)
@@ -207,6 +238,7 @@ func UpdateModelMeta(c *gin.Context) {
 			return
 		}
 	}
+	model.InvalidatePromptModelCache()
 	model.RefreshPricing()
 	common.ApiSuccess(c, &m)
 }
@@ -223,6 +255,7 @@ func DeleteModelMeta(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	model.InvalidatePromptModelCache()
 	model.RefreshPricing()
 	common.ApiSuccess(c, nil)
 }

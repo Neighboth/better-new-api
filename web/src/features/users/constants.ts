@@ -40,6 +40,10 @@ export const USER_STATUS = {
   DELETED: -1,
 } as const
 
+export const isUserMailEligible = (user: UserType): boolean => {
+  return user.status === USER_STATUS.ENABLED && !isUserDeleted(user)
+}
+
 export const USER_STATUSES = {
   [USER_STATUS.ENABLED]: {
     labelKey: 'Enabled',

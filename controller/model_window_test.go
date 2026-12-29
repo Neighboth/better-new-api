@@ -24,7 +24,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func modelWindowRouter(t *testing.T, upstream http.HandlerFunc) *gin.Engine {
+func modelWindowRouter(t *testing.T, upstream http.HandlerFunc, before ...gin.HandlerFunc) *gin.Engine {
 	t.Helper()
 	previousDB := model.DB
 	initModelListColumnNames(t)
@@ -49,10 +49,14 @@ func modelWindowRouter(t *testing.T, upstream http.HandlerFunc) *gin.Engine {
 	require.NoError(t, model.DB.Create(&model.Ability{Group: "default", Model: "window-chat", ChannelId: 954, Enabled: true}).Error)
 	r := gin.New()
 	r.Use(middleware.BodyStorageCleanup(), func(c *gin.Context) {
+		// These quota/routing fixtures have no client network identity. Do not
+		// enqueue IP tracking against a database restored at test cleanup.
+		c.Request.RemoteAddr = ""
 		c.Set("id", 954)
 		common.SetContextKey(c, constant.ContextKeyUserGroup, "default")
 		common.SetContextKey(c, constant.ContextKeyUsingGroup, "default")
 	})
+	r.Use(before...)
 	r.POST("/pg/chat/completions", middleware.Distribute(), Playground)
 	r.POST("/v1/chat/completions", middleware.Distribute(), func(c *gin.Context) { Relay(c, types.RelayFormatOpenAI) })
 	r.GET("/api/user/rate_limit", GetUserRateLimit)

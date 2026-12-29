@@ -36,6 +36,8 @@ type ChannelSettings struct {
 	ClientHeaders map[string]string `json:"client_headers,omitempty"`
 	// Capabilities restricts which requests this channel may serve.
 	Capabilities *ChannelCapabilities `json:"capabilities,omitempty"`
+	// CombinedModels publishes one client model with ordered upstream variants.
+	CombinedModels map[string]CombinedModel `json:"combined_models,omitempty"`
 }
 
 // ChannelCapabilities describes protocol-level restrictions of a channel.

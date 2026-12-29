@@ -242,22 +242,27 @@ func composeTieredTextQuota(relayInfo *relaycommon.RelayInfo, summary textQuotaS
 // effectiveBillingUsage; PostTextConsumeQuota performs that remap once and shares
 // the result with tiered billing, affinity observation and logging.
 func calculateTextQuotaSummary(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usage *dto.Usage) textQuotaSummary {
+	billingModel := relayInfo.GetBillingModelName()
+	billingMode := relayInfo.BillingMode
+	if billingMode == "" {
+		billingMode = billing_setting.GetBillingMode(billingModel)
+	}
 	summary := textQuotaSummary{
-		ModelName:            relayInfo.OriginModelName,
-		TokenName:            ctx.GetString("token_name"),
-		UseTimeSeconds:       time.Now().Unix() - relayInfo.StartTime.Unix(),
+		ModelName:              relayInfo.OriginModelName,
+		TokenName:              ctx.GetString("token_name"),
+		UseTimeSeconds:         time.Now().Unix() - relayInfo.StartTime.Unix(),
 		BillingDurationSeconds: relayInfo.BillingDurationSeconds,
 		BillingCharacters:      relayInfo.BillingCharacters,
-		CompletionRatio:      relayInfo.PriceData.CompletionRatio,
-		CacheRatio:           relayInfo.PriceData.CacheRatio,
-		ImageRatio:           relayInfo.PriceData.ImageRatio,
-		ModelRatio:           relayInfo.PriceData.ModelRatio,
-		GroupRatio:           relayInfo.PriceData.GroupRatioInfo.GroupRatio,
-		ModelPrice:           relayInfo.PriceData.ModelPrice,
-		CacheCreationRatio:   relayInfo.PriceData.CacheCreationRatio,
-		CacheCreationRatio5m: relayInfo.PriceData.CacheCreation5mRatio,
-		CacheCreationRatio1h: relayInfo.PriceData.CacheCreation1hRatio,
-		UsageSemantic:        usageSemanticFromUsage(relayInfo, usage),
+		CompletionRatio:        relayInfo.PriceData.CompletionRatio,
+		CacheRatio:             relayInfo.PriceData.CacheRatio,
+		ImageRatio:             relayInfo.PriceData.ImageRatio,
+		ModelRatio:             relayInfo.PriceData.ModelRatio,
+		GroupRatio:             relayInfo.PriceData.GroupRatioInfo.GroupRatio,
+		ModelPrice:             relayInfo.PriceData.ModelPrice,
+		CacheCreationRatio:     relayInfo.PriceData.CacheCreationRatio,
+		CacheCreationRatio5m:   relayInfo.PriceData.CacheCreation5mRatio,
+		CacheCreationRatio1h:   relayInfo.PriceData.CacheCreation1hRatio,
+		UsageSemantic:          usageSemanticFromUsage(relayInfo, usage),
 	}
 	summary.IsClaudeUsageSemantic = summary.UsageSemantic == "anthropic"
 
@@ -301,7 +306,7 @@ func calculateTextQuotaSummary(ctx *gin.Context, relayInfo *relaycommon.RelayInf
 
 	if isOpenRouterClaudeBilling {
 		summary.PromptTokens -= summary.CacheTokens
-		isUsingCustomSettings := relayInfo.PriceData.UsePrice || hasCustomModelRatio(summary.ModelName, relayInfo.PriceData.ModelRatio)
+		isUsingCustomSettings := relayInfo.PriceData.UsePrice || hasCustomModelRatio(billingModel, relayInfo.PriceData.ModelRatio)
 		if summary.CacheCreationTokens == 0 && relayInfo.PriceData.CacheCreationRatio != 1 && usage.Cost != 0 && !isUsingCustomSettings {
 			maybeCacheCreationTokens := CalcOpenRouterCacheCreateTokens(*usage, relayInfo.PriceData)
 			if maybeCacheCreationTokens >= 0 && summary.PromptTokens >= maybeCacheCreationTokens {
@@ -367,7 +372,7 @@ func calculateTextQuotaSummary(ctx *gin.Context, relayInfo *relaycommon.RelayInf
 		}
 
 		if !dAudioTokens.IsZero() {
-			summary.AudioInputPrice = operation_setting.GetGeminiInputAudioPricePerMillionTokens(summary.ModelName)
+			summary.AudioInputPrice = operation_setting.GetGeminiInputAudioPricePerMillionTokens(billingModel)
 			if summary.AudioInputPrice > 0 {
 				baseTokens = baseTokens.Sub(dAudioTokens)
 				audioInputQuota = decimal.NewFromFloat(summary.AudioInputPrice).
@@ -386,7 +391,6 @@ func calculateTextQuotaSummary(ctx *gin.Context, relayInfo *relaycommon.RelayInf
 		promptQuota := baseTokens.Add(cachedTokensWithRatio).Add(imageTokensWithRatio).Add(cachedCreationTokensWithRatio)
 		completionQuota := dCompletionTokens.Mul(dCompletionRatio)
 
-		billingMode := billing_setting.GetBillingMode(summary.ModelName)
 		switch billingMode {
 		case billing_setting.BillingModeCharacters:
 			characters := min(max(summary.BillingCharacters, 0), 2_147_483_647)
@@ -424,7 +428,6 @@ func calculateTextQuotaSummary(ctx *gin.Context, relayInfo *relaycommon.RelayInf
 		summary.Quota = quota
 		noteQuotaClamp(relayInfo, clamp)
 	} else {
-		billingMode := billing_setting.GetBillingMode(summary.ModelName)
 		durationMultiplier := decimal.NewFromInt(1)
 		switch billingMode {
 		case billing_setting.BillingModeDurationSecond:
@@ -460,7 +463,7 @@ func calculateTextQuotaSummary(ctx *gin.Context, relayInfo *relaycommon.RelayInf
 
 func billingDurationSeconds(summary textQuotaSummary) float64 {
 	if summary.BillingDurationSeconds > 0 && !math.IsNaN(summary.BillingDurationSeconds) && !math.IsInf(summary.BillingDurationSeconds, 0) {
-		return math.Min(summary.BillingDurationSeconds, relaycommon.MaxTaskDurationSeconds)
+		return summary.BillingDurationSeconds
 	}
 	return math.Min(math.Max(0, float64(summary.UseTimeSeconds)), relaycommon.MaxTaskDurationSeconds)
 }

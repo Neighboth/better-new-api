@@ -3,18 +3,19 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { getSiteModels } from '@/features/channels/api'
+import { getSiteModels, getAllChannels } from '@/features/channels/api'
 import { api } from '@/lib/api'
 
 import { SettingsPageProvider } from '../../components/settings-page-context'
 import { RelayFallbackSection } from '../relay-fallback-section'
 
-vi.mock('@/features/channels/api', () => ({ getSiteModels: vi.fn() }))
+vi.mock('@/features/channels/api', () => ({ getSiteModels: vi.fn(), getAllChannels: vi.fn() }))
 vi.mock('@/lib/api', () => ({ api: { get: vi.fn(), put: vi.fn() } }))
 
 const clients: QueryClient[] = []
 
 function renderFallback(chatModels = '', legacyModels = '') {
+  vi.mocked(getAllChannels).mockResolvedValue({success: true, data: {items: [{id: 17, name: 'Primary provider'}]}} as Awaited<ReturnType<typeof getAllChannels>>)
   const client = new QueryClient({
     defaultOptions: {
       queries: { retry: false },
@@ -37,6 +38,7 @@ function renderFallback(chatModels = '', legacyModels = '') {
             fallback_stt_models: '',
             fallback_video_models: '',
             fallback_system_prompt: '',
+            fallback_excluded_channels: '',
             first_token_timeout_seconds: 10,
           }}
         />
@@ -64,6 +66,17 @@ afterEach(() => {
 })
 
 describe('Relay fallback model selectors', () => {
+  it('saves the excluded provider ID without changing the selected fallback models', async () => {
+    mockModels()
+    renderFallback('site-alpha')
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('combobox', { name: 'Channels excluded from relay fallback' }))
+    await user.click(await screen.findByRole('option', { name: 'Primary provider (#17)' }))
+    await user.keyboard('{Escape}')
+    await user.click(screen.getByRole('button', {name: 'Save Changes'}))
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith('/api/option/', {key: 'relay_fallback_setting.fallback_excluded_channels', value: '17'}))
+    expect(api.put).toHaveBeenCalledOnce()
+  })
   it('searches the legacy fallback by label and retains its original IDs in order on save', async () => {
     mockModels()
     renderFallback('', 'retired,site-beta')

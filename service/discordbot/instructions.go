@@ -12,10 +12,9 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/bwmarrin/discordgo"
 )
-
-const discordInstructionMarker = "discordbot-instructions-v1"
 
 type instructionQueue struct {
 	mu       sync.Mutex
@@ -117,28 +116,88 @@ func (b *Bot) refreshInstructions(s *discordgo.Session, id string, delay bool) {
 	}
 }
 
-func instructionEmbed(settings Settings, id string) *discordgo.MessageEmbed {
-	var lines []string
-	title := "Chat channel"
+// instructionDescriptorData captures the channel's guide in a
+// language-independent form so the "Change Language" button can re-render it.
+func instructionDescriptorData(settings Settings, id string) map[string]string {
+	data := map[string]string{
+		"prefix":        settings.Prefix,
+		"video_enabled": "0",
+		"video_model":   settings.VideoModel,
+	}
 	if id == settings.ChatChannelID {
-		lines = append(lines, "Send normal messages here to receive AI replies.")
+		data["chat"] = "1"
 	}
 	if id == settings.ImageChannelID {
-		title = "Image channel"
-		lines = append(lines, fmt.Sprintf("Use `%simagine <prompt>` or `/imagine` to generate an image.", settings.Prefix))
+		data["image"] = "1"
 	}
 	if id == settings.VideoChannelID {
-		title = "Video channel"
-		if id == settings.ImageChannelID {
-			title = "Image and video channel"
+		data["video"] = "1"
+		if settings.VideoEnabled && strings.TrimSpace(settings.VideoModel) != "" {
+			data["video_enabled"] = "1"
+			if model := service.FindMediaModel("video", settings.VideoModel); model != nil {
+				qualities := make([]string, 0, len(model.Qualities))
+				qualities = append(qualities, model.Qualities...)
+				durations := make([]string, 0, len(model.Durations))
+				for _, d := range model.Durations {
+					durations = append(durations, fmt.Sprintf("%d", d))
+				}
+				data["qualities"] = strings.Join(qualities, ", ")
+				data["durations"] = strings.Join(durations, ", ")
+				data["ratios"] = strings.Join(model.Ratios, ", ")
+			}
 		}
-		line := "Video generation is disabled."
-		if settings.VideoEnabled && settings.VideoModel != "" {
-			line = fmt.Sprintf("Use `%svideo <prompt>` with optional reference images. Use `%svideo-start <prompt>` with an image or `/video` with start_frame for a starting frame.", settings.Prefix, settings.Prefix)
-		}
-		lines = append(lines, line)
 	}
-	return &discordgo.MessageEmbed{Title: title, Description: strings.Join(lines, "\n") + "\n\n`" + discordInstructionMarker + "`", Color: settings.EmbedColor}
+	switch {
+	case data["chat"] == "1" && data["image"] == "1" && data["video"] == "1":
+		data["kind"] = "both"
+	case data["image"] == "1" && data["video"] == "1":
+		data["kind"] = "both"
+	case data["video"] == "1":
+		data["kind"] = "video"
+	case data["image"] == "1":
+		data["kind"] = "image"
+	default:
+		data["kind"] = "chat"
+	}
+	return data
+}
+
+func instructionEmbed(settings Settings, id string) *discordgo.MessageEmbed {
+	lang := NormalizeBotLanguage(settings.Language)
+	data := instructionDescriptorData(settings, id)
+	titleKey := "guide.chat.title"
+	switch data["kind"] {
+	case "image":
+		titleKey = "guide.image.title"
+	case "video":
+		titleKey = "guide.video.title"
+	case "both":
+		titleKey = "guide.both.title"
+	}
+	var body []string
+	if data["chat"] == "1" {
+		body = append(body, botText(lang, "guide.chat.body"))
+	}
+	if data["image"] == "1" {
+		body = append(body, botText(lang, "guide.image.body", settings.Prefix))
+	}
+	if data["video"] == "1" {
+		if data["video_enabled"] == "1" {
+			body = append(body, botText(lang, "guide.video.body", settings.Prefix))
+			if data["qualities"] != "" || data["durations"] != "" || data["ratios"] != "" {
+				body = append(body, botText(lang, "video.settings_help", data["qualities"], data["durations"], data["ratios"]))
+			}
+		} else {
+			body = append(body, botText(lang, "guide.video.disabled"))
+		}
+	}
+	// The marker is zero-width and invisible; it never appears in the visible
+	// guide text ("discordbot-instructions-v1" was removed from the UI).
+	return &discordgo.MessageEmbed{
+		Title:       botText(lang, titleKey),
+		Description: strings.Join(body, "\n") + "\n\n" + instructionMessageMarker,
+		Color:       settings.EmbedColor,
+	}
 }
 
 func isInstruction(m *discordgo.Message, botID, id string) bool {
@@ -148,11 +207,27 @@ func isInstruction(m *discordgo.Message, botID, id string) bool {
 	if _, err := strconv.ParseUint(m.ID, 10, 64); err != nil {
 		return false
 	}
-	switch m.Embeds[0].Title {
-	case "Chat channel", "Video channel", "Image channel", "Image and video channel":
-		return strings.HasSuffix(m.Embeds[0].Description, "\n\n`"+discordInstructionMarker+"`")
+	description := m.Embeds[0].Description
+	// New guides carry the invisible marker; legacy pins carry the old visible
+	// marker so they are still recognised, replaced and cleaned up.
+	return strings.HasSuffix(description, instructionMessageMarker) || strings.HasSuffix(description, "\n\n`"+legacyInstructionMarker+"`")
+}
+
+func instructionComponents(settings Settings, id string, lang string) []discordgo.MessageComponent {
+	data := instructionDescriptorData(settings, id)
+	key := registerEmbed("instructions", data)
+	return []discordgo.MessageComponent{actionRow(languageButton(key, lang))}
+}
+
+func instructionMessageComponents(embed *discordgo.MessageEmbed, settings Settings, id, lang string) []discordgo.MessageComponent {
+	data := instructionDescriptorData(settings, id)
+	// Reuse the guide's own language for the button label.
+	if lang == "" {
+		lang = NormalizeBotLanguage(settings.Language)
 	}
-	return false
+	key := registerEmbed("instructions", data)
+	_ = embed
+	return []discordgo.MessageComponent{actionRow(languageButton(key, lang))}
 }
 
 // discordgo v0.29 only exposes the deprecated /pins endpoint, which silently
@@ -230,6 +305,7 @@ func reconcileInstruction(ctx context.Context, s *discordgo.Session, id string, 
 	if latest == nil || (len(latest) == 0 && len(pins) > 0) {
 		return errors.New("incomplete channel history")
 	}
+	lang := NormalizeBotLanguage(settings.Language)
 	desired := instructionEmbed(settings, id)
 	var keep string
 	first := true
@@ -254,7 +330,11 @@ func reconcileInstruction(ctx context.Context, s *discordgo.Session, id string, 
 		stale[key] = true
 	}
 	if keep == "" {
-		sent, err := s.ChannelMessageSendComplex(id, &discordgo.MessageSend{Embeds: []*discordgo.MessageEmbed{desired}, AllowedMentions: &discordgo.MessageAllowedMentions{Parse: []discordgo.AllowedMentionType{}}}, options...)
+		sent, err := s.ChannelMessageSendComplex(id, &discordgo.MessageSend{
+			Embeds:          []*discordgo.MessageEmbed{desired},
+			Components:      instructionMessageComponents(desired, settings, id, lang),
+			AllowedMentions: &discordgo.MessageAllowedMentions{Parse: []discordgo.AllowedMentionType{}},
+		}, options...)
 		if err != nil {
 			return err
 		}
@@ -262,6 +342,15 @@ func reconcileInstruction(ctx context.Context, s *discordgo.Session, id string, 
 			return errors.New("unconfirmed instruction send")
 		}
 		keep = sent.ID
+	} else {
+		// The language button key lives in memory and changes across restarts;
+		// refresh the components on the kept guide so the button keeps working.
+		rows := instructionMessageComponents(desired, settings, id, lang)
+		_, _ = s.ChannelMessageEditComplex(&discordgo.MessageEdit{
+			ID:         keep,
+			Channel:    id,
+			Components: &rows,
+		}, options...)
 	}
 	// On an uncertain PUT, leave the prior pin intact. A subsequent lookup can
 	// adopt an unpinned send rather than posting it a second time.

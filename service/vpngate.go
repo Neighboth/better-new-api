@@ -162,6 +162,10 @@ type VPNGateManager struct {
 	fetcher  vpngateFeedFetcher
 	launcher vpngateSlotLauncher
 	prober   vpngateSlotProber
+	// unified429Prober checks the anonymous channels bound to this manager's
+	// active channels through a slot. Tests replace it for deterministic 429
+	// handling; production uses the real models probe.
+	unified429Prober func(ctx context.Context, proxyURL string) (int, time.Time)
 }
 
 func resolveVPNGateMaxLatencyMs() int64 {
@@ -186,10 +190,53 @@ func NewVPNGateManager() *VPNGateManager {
 	}
 }
 
+func (m *VPNGateManager) probeActiveChannels429(ctx context.Context, proxyURL string) (int, time.Time) {
+	if m.unified429Prober != nil {
+		return m.unified429Prober(ctx, proxyURL)
+	}
+	m.mu.Lock()
+	ids := make([]int, 0, len(m.activeChannels))
+	for id := range m.activeChannels {
+		ids = append(ids, id)
+	}
+	m.mu.Unlock()
+	return probeChannelsByIDs429(ctx, proxyURL, ids)
+}
+
 var defaultVPNGateManager = NewVPNGateManager()
+
+// decodeVPNGateOVPNConfig decodes one feed's base64 OpenVPN profile. Real
+// mirrors wrap the base64 text with whitespace/newlines and occasionally use
+// URL-safe encoding; tolerating both avoids dropping otherwise valid relays.
+func decodeVPNGateOVPNConfig(raw string) string {
+	cleaned := strings.Map(func(r rune) rune {
+		switch r {
+		case ' ', '\t', '\r', '\n':
+			return -1
+		}
+		return r
+	}, strings.TrimSpace(raw))
+	if cleaned == "" {
+		return ""
+	}
+	for _, encoding := range []*base64.Encoding{
+		base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding,
+	} {
+		decoded, err := encoding.DecodeString(cleaned)
+		if err != nil {
+			continue
+		}
+		text := strings.ReplaceAll(strings.TrimPrefix(string(decoded), "\ufeff"), "\r\n", "\n")
+		if strings.Contains(text, "remote ") {
+			return text
+		}
+	}
+	return ""
+}
 
 // ParseVPNGateCSV parses the VPNGate /api/iphone/ CSV payload into validated VPNGateServer structs.
 func ParseVPNGateCSV(raw []byte) []VPNGateServer {
+	raw = bytes.TrimPrefix(raw, []byte("\xef\xbb\xbf"))
 	scanner := bufio.NewScanner(bytes.NewReader(raw))
 	scanner.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
 	servers := make([]VPNGateServer, 0, 128)
@@ -210,19 +257,8 @@ func ParseVPNGateCSV(raw []byte) []VPNGateServer {
 		if net.ParseIP(ip) == nil || seenIP[ip] {
 			continue
 		}
-		ovpnB64 := strings.TrimSpace(cols[14])
-		if ovpnB64 == "" {
-			continue
-		}
-		ovpnBytes, err := base64.StdEncoding.DecodeString(ovpnB64)
-		if err != nil {
-			ovpnBytes, err = base64.RawStdEncoding.DecodeString(ovpnB64)
-			if err != nil {
-				continue
-			}
-		}
-		ovpnText := string(ovpnBytes)
-		if !strings.Contains(ovpnText, "remote ") {
+		ovpnText := decodeVPNGateOVPNConfig(cols[14])
+		if ovpnText == "" {
 			continue
 		}
 		score, _ := strconv.ParseInt(strings.TrimSpace(cols[2]), 10, 64)
@@ -257,6 +293,7 @@ func ParseVPNGateCSV(raw []byte) []VPNGateServer {
 
 // ParseVPNGateJSON parses JSON mirror payloads of VPNGate servers into validated VPNGateServer structs.
 func ParseVPNGateJSON(raw []byte) []VPNGateServer {
+	raw = bytes.TrimPrefix(raw, []byte("\xef\xbb\xbf"))
 	type jsonRow struct {
 		HostName       string `json:"HostName"`
 		IP             string `json:"IP"`
@@ -335,19 +372,8 @@ func ParseVPNGateJSON(raw []byte) []VPNGateServer {
 		if net.ParseIP(ip) == nil || seenIP[ip] {
 			continue
 		}
-		ovpnB64 := strings.TrimSpace(row.OVPNBase64)
-		if ovpnB64 == "" {
-			continue
-		}
-		ovpnBytes, err := base64.StdEncoding.DecodeString(ovpnB64)
-		if err != nil {
-			ovpnBytes, err = base64.RawStdEncoding.DecodeString(ovpnB64)
-			if err != nil {
-				continue
-			}
-		}
-		ovpnText := string(ovpnBytes)
-		if !strings.Contains(ovpnText, "remote ") {
+		ovpnText := decodeVPNGateOVPNConfig(row.OVPNBase64)
+		if ovpnText == "" {
 			continue
 		}
 		sessions := int(toInt64(row.NumVpnSessions))
@@ -374,16 +400,26 @@ func ParseVPNGateJSON(raw []byte) []VPNGateServer {
 	return servers
 }
 
-func fetchVPNGateServersFromAPI(ctx context.Context) ([]VPNGateServer, error) {
+// vpngateFeedURLs returns the ordered feed endpoints: an operator override
+// first, then the official HTTP/HTTPS API endpoints and both GitHub mirrors
+// (CSV and JSON). The CSV mirror was previously defined but never attempted,
+// leaving only one working fallback when vpngate.net itself was blocked.
+func vpngateFeedURLs() []string {
 	urls := make([]string, 0, 5)
 	if custom := strings.TrimSpace(os.Getenv("VPNGATE_FEED_URL")); custom != "" {
 		urls = append(urls, custom)
 	}
 	urls = append(urls,
-		vpngateFeedURL,
 		vpngateFeedHTTPSURL,
+		vpngateFeedURL,
+		vpngateFeedMirrorCSVURL,
 		vpngateFeedMirrorJSONURL,
 	)
+	return urls
+}
+
+func fetchVPNGateServersFromAPI(ctx context.Context) ([]VPNGateServer, error) {
+	urls := vpngateFeedURLs()
 
 	var errs []string
 	for _, feedURL := range urls {
@@ -395,7 +431,7 @@ func fetchVPNGateServersFromAPI(ctx context.Context) ([]VPNGateServer, error) {
 			continue
 		}
 		req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; VPNGateClient/1.0)")
-		req.Header.Set("Accept", "*/*")
+		req.Header.Set("Accept", "application/json, text/csv, */*")
 		client := &http.Client{Timeout: 12 * time.Second}
 		resp, err := client.Do(req)
 		if err != nil {
@@ -403,14 +439,14 @@ func fetchVPNGateServersFromAPI(ctx context.Context) ([]VPNGateServer, error) {
 			errs = append(errs, fmt.Sprintf("%s: %v", feedURL, err))
 			continue
 		}
-		body, readErr := io.ReadAll(io.LimitReader(resp.Body, 20<<20))
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
 		_ = resp.Body.Close()
 		cancel()
 		if readErr != nil || resp.StatusCode != http.StatusOK {
 			errs = append(errs, fmt.Sprintf("%s: HTTP %d", feedURL, resp.StatusCode))
 			continue
 		}
-		trimmed := bytes.TrimSpace(body)
+		trimmed := bytes.TrimSpace(bytes.TrimPrefix(body, []byte("\xef\xbb\xbf")))
 		lowerTrimmed := strings.ToLower(string(trimmed))
 		if strings.HasPrefix(lowerTrimmed, "<!doctype") || strings.HasPrefix(lowerTrimmed, "<html") {
 			errs = append(errs, fmt.Sprintf("%s: HTML block page", feedURL))
@@ -420,7 +456,7 @@ func fetchVPNGateServersFromAPI(ctx context.Context) ([]VPNGateServer, error) {
 		if len(trimmed) > 0 && (trimmed[0] == '[' || trimmed[0] == '{') {
 			servers = ParseVPNGateJSON(trimmed)
 		} else {
-			servers = ParseVPNGateCSV(body)
+			servers = ParseVPNGateCSV(trimmed)
 		}
 		if len(servers) > 0 {
 			return servers, nil
@@ -572,36 +608,17 @@ func launchVPNGateSlotProcess(ctx context.Context, slotIdx int, srv VPNGateServe
 }
 
 func probeVPNGateSlotLatency(ctx context.Context, proxyURL string) (int64, string, error) {
-	client, err := GetHttpClientWithProxy(proxyURL)
+	ip, latency, limited, err := probeTunnelEgressTargets(ctx, proxyURL, tunnelEgressProbeTargets)
+	if limited != nil {
+		return 0, "", fmt.Errorf("egress probe rate limited (HTTP 429, retry after %ds)", limited.Seconds)
+	}
 	if err != nil {
 		return 0, "", err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.ipify.org?format=json", nil)
-	if err != nil {
-		return 0, "", err
+	if ip == "" {
+		return 0, "", errors.New("egress probe returned an invalid address")
 	}
-	start := time.Now()
-	resp, err := client.Do(req)
-	if err != nil {
-		return 0, "", err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1024))
-		return 0, "", fmt.Errorf("probe status %d", resp.StatusCode)
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1025))
-	if err != nil {
-		return 0, "", err
-	}
-	if len(body) > 1024 {
-		return 0, "", errors.New("probe response too large")
-	}
-	egressIP, err := parseVPNGateProbeEgressIP(body)
-	if err != nil {
-		return 0, "", err
-	}
-	return time.Since(start).Milliseconds(), egressIP, nil
+	return latency, ip, nil
 }
 
 func parseVPNGateProbeEgressIP(body []byte) (string, error) {
@@ -983,6 +1000,7 @@ func (m *VPNGateManager) startSlot(slotIdx int, srv VPNGateServer) *vpngateTunne
 		slot.status = "error"
 		slot.lastError = err.Error()
 		m.lastError = err.Error()
+		cancel()
 	} else {
 		slot.server = currentSrv
 		slot.proxyURL = proxyURL
@@ -1013,6 +1031,12 @@ func (m *VPNGateManager) RunHealthWatchdog(ctx context.Context) {
 	hasMissingOrErrored := len(m.slots) < m.targetSlots
 	for _, s := range m.slots {
 		if s == nil || s.status == "error" || s.status == "degraded" {
+			hasMissingOrErrored = true
+			continue
+		}
+		if s.status == "warming" && time.Since(s.startedAt) > 50*time.Second {
+			// A stuck warming slot must be recycled instead of blocking an
+			// index forever while the rest of the pool looks healthy.
 			hasMissingOrErrored = true
 			continue
 		}
@@ -1089,7 +1113,19 @@ func (m *VPNGateManager) RunHealthWatchdog(ctx context.Context) {
 					return
 				}
 				if lat > maxLatency {
-					tryReplace(slot.index, "latency threshold exceeded")
+					replace := false
+					m.mu.Lock()
+					if m.slots[slot.index] == slot && !slot.replacing {
+						slot.lastError = fmt.Sprintf("latency %dms exceeded threshold %dms", lat, maxLatency)
+						slot.probeFailures++
+						if slot.probeFailures >= vpngateSlotFailureThreshold {
+							replace = true
+						}
+					}
+					m.mu.Unlock()
+					if replace {
+						tryReplace(slot.index, "latency threshold exceeded")
+					}
 					return
 				}
 				duplicateEgress := false
@@ -1107,11 +1143,25 @@ func (m *VPNGateManager) RunHealthWatchdog(ctx context.Context) {
 						slot.lastProbed = time.Now()
 						slot.probeFailures = 0
 						slot.reportFails = 0
+						slot.lastError = ""
 					}
 				}
 				m.mu.Unlock()
 				if duplicateEgress {
 					tryReplace(slot.index, "duplicate observed egress IP")
+					return
+				}
+				probe429Ctx, cancel429 := context.WithTimeout(ctx, 8*time.Second)
+				channelID, deadline := m.probeActiveChannels429(probe429Ctx, slot.proxyURL)
+				cancel429()
+				if channelID > 0 && !deadline.IsZero() {
+					recordProxyDeadline(slot.proxyURL, channelID, deadline)
+					m.mu.Lock()
+					if m.slots[slot.index] == slot {
+						slot.lastError = fmt.Sprintf("Anonymous channel #%d probe returned HTTP 429", channelID)
+					}
+					m.mu.Unlock()
+					tryReplace(slot.index, "upstream 429")
 				}
 			}(s)
 		}

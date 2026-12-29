@@ -85,6 +85,8 @@ export interface ProxyPoolTestResult {
   id: number
   ok: boolean
   skipped?: boolean
+  status?: string
+  rate_limited?: boolean
   retry_after?: number
   egress_ip?: string
   latency_ms?: number

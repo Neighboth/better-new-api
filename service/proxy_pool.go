@@ -16,8 +16,10 @@ import (
 	"github.com/QuantumNous/new-api/model"
 )
 
-// When the table fills, retain the longest overflow deadline for all proxies.
-// Do not evict a live cooldown to make space for a newly observed endpoint.
+// proxyCooldownTable is retained only for source compatibility with callers
+// that clean up legacy observation keys. HTTP 429 observations never block
+// later requests: rotation is per-request, so ProxyCooldownSeconds and
+// IsProxyRateLimited are always zero/false.
 type proxyCooldownTable struct {
 	sync.Mutex
 	capacity int
@@ -79,13 +81,15 @@ func recordProxyDeadline(raw string, channelID int, deadline time.Time) {
 	if raw = strings.TrimSpace(raw); raw == "" {
 		return
 	}
-	until := proxy429Cooldown.Store(raw, deadline)
-	message := "Proxy on 429 cooldown until " + until.UTC().Format(time.RFC3339)
+	// Record the observed 429 for the audit log only. It must never create
+	// cross-request blocking state: the next request still reaches upstream or
+	// rotates to another exit on its own.
+	message := "Proxy returned HTTP 429; rotating per request without cooldown"
 	safeURL := ""
 	if parsed, err := url.Parse(raw); err == nil && parsed.Scheme != "" && parsed.Host != "" {
 		safeURL = (&url.URL{Scheme: parsed.Scheme, Host: parsed.Host}).String()
 	}
-	model.RecordProxyPoolEvent(channelID, -1, 0, safeURL, "cooldown_429", message)
+	model.RecordProxyPoolEvent(channelID, -1, 0, safeURL, "switch_429", message)
 }
 
 func RecordProxyResponseLimit(raw string, channelID int, resp *http.Response) {
@@ -94,9 +98,8 @@ func RecordProxyResponseLimit(raw string, channelID int, resp *http.Response) {
 	}
 }
 
-// RecordProxyRateLimitError persists an actually observed 429 deadline for the
-// proxy. A purely local cooldown (observedDeadline zero) does not penalize the
-// proxy again.
+// RecordProxyRateLimitError logs an actually observed 429 without creating
+// cross-request blocking state.
 func RecordProxyRateLimitError(channelID int, raw string, limited *WebRateLimitError) {
 	if limited == nil || limited.observedDeadline.IsZero() {
 		return
@@ -114,29 +117,15 @@ func RecordProxyRotation(channelID int, proxyURL, kind, message string) {
 	model.RecordProxyPoolEvent(channelID, -1, 0, safeURL, kind, message)
 }
 
-func IsProxyRateLimited(raw string) bool { return ProxyCooldownSeconds(raw) > 0 }
+// IsProxyRateLimited is kept for callers that gate an in-flight retry loop.
+// Observed proxy 429s never block a later request, so it is always false.
+func IsProxyRateLimited(raw string) bool { return false }
 
-func ProxyCooldownSeconds(raw string) int64 {
-	key := strings.TrimSpace(raw)
-	if key == "" {
-		return 0
-	}
-	now := time.Now()
-	if until := proxy429Cooldown.deadline(key, now); until.After(now) {
-		return webRateLimit(until, now).Seconds
-	}
-	return 0
-}
+// ProxyCooldownSeconds always returns 0: a proxy 429 only rotates the current
+// request and never creates a cross-request cooldown.
+func ProxyCooldownSeconds(raw string) int64 { return 0 }
 
-func ProxyCooldownSnapshot(urls []string) map[string]int64 {
-	out := map[string]int64{}
-	for _, raw := range urls {
-		if seconds := ProxyCooldownSeconds(raw); seconds > 0 {
-			out[raw] = seconds
-		}
-	}
-	return out
-}
+func ProxyCooldownSnapshot(urls []string) map[string]int64 { return map[string]int64{} }
 
 func proxyPoolSettings() (bool, time.Duration, bool) {
 	common.OptionMapRWMutex.RLock()
@@ -172,7 +161,7 @@ var proxyUsage = struct {
 func proxyHealthyWithin(p model.ProxyPoolProxy, now time.Time, maxAge time.Duration) bool {
 	age := now.Sub(time.Unix(p.LastTestedAt, 0))
 	return p.Enabled && !p.AutoDisabled && strings.TrimSpace(p.URL) != "" && p.LastTestStatus == "ok" &&
-		age >= 0 && age <= maxAge && net.ParseIP(p.EgressIP) != nil && !IsProxyRateLimited(p.URL)
+		age >= 0 && age <= maxAge && net.ParseIP(p.EgressIP) != nil
 }
 
 // A successful observation expires after two assignment check periods so a
@@ -275,26 +264,16 @@ func AcquireRelayProxyExcluding(channelID, keyIndex int, anonymous bool, configu
 				var (
 					selected    model.ProxyPoolProxy
 					hasSelected bool
-					minCooldown int64
 				)
 				for _, p := range ready {
 					pURL := strings.TrimSpace(p.URL)
 					if pURL == "" || (excluded != nil && excluded[pURL]) {
 						continue
 					}
-					if delay := ProxyCooldownSeconds(pURL); delay > 0 {
-						if minCooldown == 0 || delay < minCooldown {
-							minCooldown = delay
-						}
-						continue
-					}
 					selected, hasSelected = p, true
 					break
 				}
 				if !hasSelected {
-					if minCooldown > 0 {
-						return RelayProxy{}, &WebRateLimitError{Seconds: minCooldown}
-					}
 					return RelayProxy{}, ErrProxyUnavailable
 				}
 				if !anonymous {
@@ -311,9 +290,6 @@ func AcquireRelayProxyExcluding(channelID, keyIndex int, anonymous bool, configu
 				if !anonymous {
 					return RelayProxy{}, ErrProxyAnonymousOnly
 				}
-				if delay := ProxyCooldownSeconds(p.URL); delay > 0 {
-					return RelayProxy{}, &WebRateLimitError{Seconds: delay}
-				}
 				if !proxyHealthy(p, time.Now(), interval) {
 					return RelayProxy{}, ErrProxyUnavailable
 				}
@@ -323,9 +299,6 @@ func AcquireRelayProxyExcluding(channelID, keyIndex int, anonymous bool, configu
 	}
 	if route.URL == "" {
 		return route, nil
-	}
-	if delay := ProxyCooldownSeconds(route.URL); delay > 0 {
-		return RelayProxy{}, &WebRateLimitError{Seconds: delay}
 	}
 	releaseRoute := sync.OnceFunc(func() {
 		proxyUsage.Lock()

@@ -96,3 +96,39 @@ func TestConvertImageEditRequestMultipart(t *testing.T) {
 		convertAndReplay(t, c, prompt)
 	})
 }
+
+func TestConvertImageEditRequestCombinedRequiresImageFile(t *testing.T) {
+	for _, field := range []string{"", "mask", "image", "image[]", "image[0]"} {
+		t.Run("file="+field, func(t *testing.T) {
+			var body bytes.Buffer
+			writer := multipart.NewWriter(&body)
+			require.NoError(t, writer.WriteField("model", "alias"))
+			if field != "" {
+				file, err := writer.CreateFormFile(field, "input.png")
+				require.NoError(t, err)
+				_, err = io.WriteString(file, "retained-image")
+				require.NoError(t, err)
+			}
+			require.NoError(t, writer.Close())
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/edits", &body)
+			c.Request.Header.Set("Content-Type", writer.FormDataContentType())
+			t.Cleanup(func() { common.CleanupBodyStorage(c) })
+			converted, err := (&Adaptor{}).ConvertImageRequest(c, &relaycommon.RelayInfo{
+				RelayMode: relayconstant.RelayModeImagesEdits, SelectedVariantName: "variant",
+			}, dto.ImageRequest{Model: "variant"})
+			if field == "" || field == "mask" {
+				require.Error(t, err, "combined routing must preserve missing-image rejection")
+				require.Nil(t, converted)
+				return
+			}
+			require.NoError(t, err)
+			out := httptest.NewRequest(http.MethodPost, "/v1/images/edits", converted.(*bytes.Buffer))
+			out.Header.Set("Content-Type", c.Request.Header.Get("Content-Type"))
+			require.NoError(t, out.ParseMultipartForm(1<<20))
+			t.Cleanup(func() { _ = out.MultipartForm.RemoveAll() })
+			require.Equal(t, "variant", out.PostForm.Get("model"))
+			require.Len(t, out.MultipartForm.File[field], 1)
+		})
+	}
+}

@@ -20,6 +20,7 @@ import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { useConfirmDialog } from '@/hooks/use-confirm-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -51,6 +52,7 @@ import type { ByogNodeBan } from '../../byog/types'
 
 export function ByogBannedNodesTab() {
   const { t } = useTranslation()
+  const { confirm, dialog: confirmDialog } = useConfirmDialog()
   const [bannedNodes, setBannedNodes] = useState<ByogNodeBan[]>([])
   const [loading, setLoading] = useState(true)
   const [selectedBan, setSelectedBan] = useState<ByogNodeBan | null>(null)
@@ -74,7 +76,13 @@ export function ByogBannedNodesTab() {
   }
 
   async function handleUnban(id: number) {
-    if (!window.confirm(t('byog.admin.confirm_unban'))) return
+    const confirmed = await confirm({
+      title: t('Confirm'),
+      desc: t('byog.admin.confirm_unban'),
+      confirmText: t('byog.admin.unban_node'),
+      destructive: true,
+    })
+    if (!confirmed) return
     try {
       setUnbanningId(id)
       await unbanAdminNode(id)
@@ -95,6 +103,7 @@ export function ByogBannedNodesTab() {
 
   return (
     <div className='space-y-6'>
+      {confirmDialog}
       <Card>
         <CardHeader>
           <div className='flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between'>

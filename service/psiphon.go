@@ -43,8 +43,9 @@ type PsiphonRuntimeStatus struct {
 	LastError   string              `json:"last_error"`
 	TunnelCount int                 `json:"tunnel_count"`
 	Exits       []PsiphonTunnelExit `json:"exits,omitempty"`
-	// TargetTunnels is intentionally omitted. The core's configured pool size
-	// is not evidence of live tunnels; TunnelCount is the observed notice value.
+	// TargetTunnels is the configured pool denominator shown next to the
+	// observed TunnelCount (for example 24/24). It is never evidence that a
+	// tunnel is connected; TunnelCount stays observed from core notices.
 	TargetTunnels int `json:"target_tunnels,omitempty"`
 }
 
@@ -524,12 +525,178 @@ const (
 	psiphonExitProbeTimeout  = 8 * time.Second
 )
 
+var tunnelEgressProbeTargets = []string{egressCheckURL, egressTraceURL}
+
+// newTunnelProbeClient builds a fresh client for one managed tunnel endpoint
+// (embedded vpngate://, SOCKS5 Psiphon/WARP, or an HTTP proxy). A fresh
+// transport per call guarantees a new tunnel connection so load-balanced
+// Psiphon exits stay observable.
+func newTunnelProbeClient(proxyURL string) (*http.Client, error) {
+	trimmed := strings.TrimSpace(proxyURL)
+	if trimmed == "" {
+		return nil, errors.New("empty tunnel proxy URL")
+	}
+	if strings.HasPrefix(trimmed, "vpngate://") {
+		dialFn, ok := GetEmbeddedVPNGateDialer(trimmed)
+		if !ok || dialFn == nil {
+			return nil, fmt.Errorf("embedded vpngate tunnel %s is no longer active", trimmed)
+		}
+		transport := newRelayHTTPTransport()
+		transport.Proxy = nil
+		transport.DialContext = dialFn
+		return &http.Client{Transport: transport}, nil
+	}
+	parsedProxy, err := url.Parse(trimmed)
+	if err != nil {
+		return nil, err
+	}
+	return newProxyHTTPClient(parsedProxy)
+}
+
+func parsePublicEgressIP(raw string) string {
+	ip := net.ParseIP(strings.TrimSpace(raw))
+	if ip == nil || !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsUnspecified() || ip.IsMulticast() {
+		return ""
+	}
+	return ip.String()
+}
+
+func parseEgressProbeBody(body string) string {
+	var parsed struct {
+		IP string `json:"ip"`
+	}
+	if common.Unmarshal([]byte(body), &parsed) == nil {
+		if ip := parsePublicEgressIP(parsed.IP); ip != "" {
+			return ip
+		}
+	}
+	for _, line := range strings.Split(body, "\n") {
+		key, value, ok := strings.Cut(strings.TrimSpace(line), "=")
+		if ok && key == "ip" {
+			if ip := parsePublicEgressIP(value); ip != "" {
+				return ip
+			}
+		}
+	}
+	return parsePublicEgressIP(body)
+}
+
+// probeTunnelEgressTargets probes one managed tunnel through the given oracle
+// URLs and reports the first valid public egress IP. Probes bypass provider
+// cooldown state (keepResponse) so an earlier 429 can never block a later
+// probe, and an observed HTTP 429 is returned explicitly without creating
+// cross-request blocking state.
+func probeTunnelEgressTargets(ctx context.Context, proxyURL string, targets []string) (string, int64, *WebRateLimitError, error) {
+	client, err := newTunnelProbeClient(proxyURL)
+	if err != nil {
+		return "", 0, nil, err
+	}
+	defer client.CloseIdleConnections()
+	var (
+		lastErr     error
+		lastLimited *WebRateLimitError
+		lastLatency int64
+	)
+	for i, targetURL := range targets {
+		if ctx.Err() != nil {
+			break
+		}
+		target, parseErr := url.Parse(targetURL)
+		if parseErr != nil || target == nil {
+			continue
+		}
+		attemptCtx, attemptCancel := context.WithCancel(ctx)
+		if deadline, ok := ctx.Deadline(); ok {
+			remaining := time.Until(deadline)
+			remainingTargets := len(targets) - i
+			if remaining <= 0 {
+				attemptCancel()
+				break
+			}
+			budget := remaining / time.Duration(remainingTargets)
+			if budget < time.Second {
+				budget = min(remaining, time.Second)
+			}
+			attemptCtx, attemptCancel = context.WithTimeout(ctx, budget)
+		} else {
+			attemptCtx, attemptCancel = context.WithTimeout(ctx, 8*time.Second)
+		}
+		req, reqErr := http.NewRequestWithContext(attemptCtx, http.MethodGet, targetURL, nil)
+		if reqErr != nil {
+			attemptCancel()
+			lastErr = reqErr
+			continue
+		}
+		start := time.Now()
+		resp, doErr := doProviderRequest(client, req, providerKey(target), true, false)
+		elapsed := max(1, time.Since(start).Milliseconds())
+		if doErr != nil {
+			attemptCancel()
+			var lim *WebRateLimitError
+			if errors.As(doErr, &lim) {
+				if lim.observedDeadline.IsZero() {
+					lim = &WebRateLimitError{Seconds: max(1, lim.Seconds)}
+				}
+				lastLimited, lastLatency = lim, elapsed
+				break
+			}
+			lastErr = doErr
+			continue
+		}
+		if resp.StatusCode == http.StatusTooManyRequests {
+			deadline := FetchRetryDeadline(resp.Header.Get("Retry-After"), time.Now())
+			lastLimited = &WebRateLimitError{Seconds: webRateLimit(deadline, time.Now()).Seconds, observedDeadline: deadline}
+			lastLatency = elapsed
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1024))
+			_ = resp.Body.Close()
+			attemptCancel()
+			continue
+		}
+		if resp.StatusCode != http.StatusOK {
+			lastErr = fmt.Errorf("egress probe returned HTTP %d", resp.StatusCode)
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1024))
+			_ = resp.Body.Close()
+			attemptCancel()
+			continue
+		}
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, 4097))
+		_ = resp.Body.Close()
+		attemptCancel()
+		if readErr != nil || len(body) > 4096 {
+			lastErr = errors.New("egress probe response too large")
+			continue
+		}
+		ip := parseEgressProbeBody(string(body))
+		if ip == "" {
+			lastErr = errors.New("egress probe returned an invalid address")
+			continue
+		}
+		return ip, elapsed, nil, nil
+	}
+	if lastLimited != nil {
+		return "", lastLatency, lastLimited, nil
+	}
+	if lastErr == nil {
+		lastErr = errors.New("egress probe failed")
+	}
+	return "", 0, nil, lastErr
+}
+
 // fetchPsiphonEgressProbe opens one fresh SOCKS connection through the local
 // Psiphon proxy and returns the observed exit IP and probe latency. A new
 // client per call is intentional: keep-alive reuse would stay on the same core
 // tunnel and never reveal the other exits.
 func fetchPsiphonEgressProbe(channelID int, proxyURL string, timeout time.Duration) (string, int64) {
-	return fetchTunnelEgressProbe(channelID, proxyURL, timeout, egressCheckURL)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	ip, latency, limited, err := probeTunnelEgressTargets(ctx, proxyURL, tunnelEgressProbeTargets)
+	if limited != nil && !limited.observedDeadline.IsZero() {
+		recordProxyDeadline(proxyURL, channelID, limited.observedDeadline)
+	}
+	if err != nil {
+		return "", 0
+	}
+	return ip, latency
 }
 
 // fetchTunnelEgressProbe measures the exit IP and latency of one fresh SOCKS
@@ -537,62 +704,16 @@ func fetchPsiphonEgressProbe(channelID int, proxyURL string, timeout time.Durati
 // keep-alive reuse would stay on the same core tunnel and never reveal other
 // exits.
 func fetchTunnelEgressProbe(channelID int, proxyURL string, timeout time.Duration, targetURL string) (string, int64) {
-	if IsProxyRateLimited(proxyURL) {
-		return "", 0
-	}
-	parsedProxy, err := url.Parse(proxyURL)
-	if err != nil {
-		return "", 0
-	}
-	client, err := newProxyHTTPClient(parsedProxy)
-	if err != nil {
-		return "", 0
-	}
-	defer client.CloseIdleConnections()
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
+	ip, latency, limited, err := probeTunnelEgressTargets(ctx, proxyURL, []string{targetURL})
+	if limited != nil && !limited.observedDeadline.IsZero() {
+		recordProxyDeadline(proxyURL, channelID, limited.observedDeadline)
+	}
 	if err != nil {
 		return "", 0
 	}
-	start := time.Now()
-	resp, err := DoProviderRequest(client, req)
-	if err != nil {
-		if limit, ok := err.(*WebRateLimitError); ok && !limit.observedDeadline.IsZero() {
-			recordProxyDeadline(proxyURL, channelID, limit.observedDeadline)
-		}
-		return "", 0
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return "", 0
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 2048))
-	if err != nil {
-		return "", 0
-	}
-	latency := time.Since(start).Milliseconds()
-	ip := parseEgressProbeBody(string(body))
-	if net.ParseIP(ip) != nil {
-		return ip, latency
-	}
-	return "", 0
-}
-
-func parseEgressProbeBody(body string) string {
-	var parsed struct {
-		IP string `json:"ip"`
-	}
-	if common.Unmarshal([]byte(body), &parsed) == nil && net.ParseIP(parsed.IP) != nil {
-		return parsed.IP
-	}
-	for _, line := range strings.Split(body, "\n") {
-		key, value, ok := strings.Cut(strings.TrimSpace(line), "=")
-		if ok && key == "ip" && net.ParseIP(strings.TrimSpace(value)) != nil {
-			return strings.TrimSpace(value)
-		}
-	}
-	return ""
+	return ip, latency
 }
 
 func fetchPsiphonEgressIP(channelID int, proxyURL string, timeout time.Duration) string {
@@ -726,6 +847,17 @@ func probePsiphonEgressIP(channelID int, inst *psiphonTunnelInstance, proxyURL s
 	psiphonMu.Unlock()
 	if first != "" && status == "connected" {
 		_ = model.SetChannelPsiphon(channelID, true, region, status, first, lastErr)
+		probeCtx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		channelID429, deadline := probeChannelsByIDs429(probeCtx, proxyURL, []int{channelID})
+		cancel()
+		if channelID429 > 0 && !deadline.IsZero() {
+			recordProxyDeadline(proxyURL, channelID429, deadline)
+			psiphonMu.Lock()
+			if psiphonInstances[channelID] == inst {
+				inst.lastError = fmt.Sprintf("Anonymous channel #%d probe returned HTTP 429", channelID429)
+			}
+			psiphonMu.Unlock()
+		}
 	}
 }
 
@@ -838,7 +970,7 @@ func StartPsiphonForChannel(channelID int) (PsiphonRuntimeStatus, error) {
 			Enabled:       true,
 			Status:        "error",
 			LastError:     err.Error(),
-			TargetTunnels: 0,
+			TargetTunnels: psiphonTunnelPoolSize,
 		}, err
 	}
 
@@ -998,7 +1130,8 @@ func GetPsiphonProxyURL(channelID int) (string, bool) {
 func (inst *psiphonTunnelInstance) runtimeStatusLocked() PsiphonRuntimeStatus {
 	st := PsiphonRuntimeStatus{
 		Enabled: true, Status: inst.status, Region: inst.region, LastError: inst.lastError,
-		ProxyURL: fmt.Sprintf("socks5://127.0.0.1:%d", inst.socksPort),
+		ProxyURL:      fmt.Sprintf("socks5://127.0.0.1:%d", inst.socksPort),
+		TargetTunnels: psiphonTunnelPoolSize,
 	}
 	if inst.status == "connected" && inst.tunnelCount > 0 {
 		st.TunnelCount = inst.tunnelCount
@@ -1050,9 +1183,10 @@ func GetPsiphonStatus(channelID int) PsiphonRuntimeStatus {
 			psiphonMu.Unlock()
 			PauseUnifiedTunnelForChannel(channelID)
 			return PsiphonRuntimeStatus{
-				Enabled:   true,
-				Status:    "channel_disabled",
-				LastError: "channel is disabled; tunnel traffic paused",
+				Enabled:       true,
+				Status:        "channel_disabled",
+				LastError:     "channel is disabled; tunnel traffic paused",
+				TargetTunnels: psiphonTunnelPoolSize,
 			}
 		}
 		st := inst.runtimeStatusLocked()
@@ -1070,13 +1204,14 @@ func GetPsiphonStatus(channelID int) PsiphonRuntimeStatus {
 
 	rec, err := model.GetChannelPsiphon(channelID)
 	if err != nil || rec == nil || !rec.Enabled {
-		return PsiphonRuntimeStatus{Enabled: false, Status: "stopped"}
+		return PsiphonRuntimeStatus{Enabled: false, Status: "stopped", TargetTunnels: psiphonTunnelPoolSize}
 	}
 	if isUnifiedTunnelChannelDisabled(channelID) {
 		return PsiphonRuntimeStatus{
-			Enabled:   true,
-			Status:    "channel_disabled",
-			LastError: "channel is disabled; tunnel traffic paused",
+			Enabled:       true,
+			Status:        "channel_disabled",
+			LastError:     "channel is disabled; tunnel traffic paused",
+			TargetTunnels: psiphonTunnelPoolSize,
 		}
 	}
 
@@ -1095,6 +1230,6 @@ func GetPsiphonStatus(channelID int) PsiphonRuntimeStatus {
 		Status:        rec.Status,
 		Region:        rec.Region,
 		LastError:     rec.LastError,
-		TargetTunnels: 0,
+		TargetTunnels: psiphonTunnelPoolSize,
 	}
 }

@@ -1,3 +1,4 @@
+import { useQuery } from '@tanstack/react-query'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
@@ -15,6 +16,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
+import { getAllChannels } from '@/features/channels/api'
 import { useSiteModelOptions } from '@/features/channels/hooks/use-site-model-options'
 
 import {
@@ -37,6 +39,7 @@ const fallbackSchema = z.object({
   fallback_stt_models: z.string().optional().default(''),
   fallback_video_models: z.string().optional().default(''),
   fallback_system_prompt: z.string(),
+  fallback_excluded_channels: z.string().optional().default(''),
   first_token_timeout_seconds: z.coerce.number().int().min(0).max(3600),
 })
 
@@ -52,6 +55,22 @@ export function RelayFallbackSection({
   const { t } = useTranslation()
   const updateOption = useUpdateOption()
   const { modelOptions, modelEmptyText } = useSiteModelOptions()
+  const channelsQuery = useQuery({
+    queryKey: ['relay-fallback-channels'],
+    queryFn: getAllChannels,
+  })
+  const channelOptions = (channelsQuery.data?.data?.items ?? []).map(
+    (channel) => ({
+      value: String(channel.id),
+      label: `${channel.name} (#${channel.id})`,
+    })
+  )
+  let channelEmptyText = t('No channels available')
+  if (channelsQuery.isPending) {
+    channelEmptyText = t('Loading...')
+  } else if (channelsQuery.isError) {
+    channelEmptyText = t('Failed to load channels')
+  }
 
   const form = useForm({
     resolver: zodResolver(fallbackSchema),
@@ -70,6 +89,8 @@ export function RelayFallbackSection({
       fallback_stt_models: 'relay_fallback_setting.fallback_stt_models',
       fallback_video_models: 'relay_fallback_setting.fallback_video_models',
       fallback_system_prompt: 'relay_fallback_setting.fallback_system_prompt',
+      fallback_excluded_channels:
+        'relay_fallback_setting.fallback_excluded_channels',
       first_token_timeout_seconds:
         'relay_fallback_setting.first_token_timeout_seconds',
     }
@@ -233,6 +254,33 @@ export function RelayFallbackSection({
                 </FormControl>
                 <FormDescription>
                   {t('Fallback models for video generation requests.')}
+                </FormDescription>
+              </FormItem>
+            )}
+          />
+          <FormField
+            control={form.control}
+            name='fallback_excluded_channels'
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>
+                  {t('Channels excluded from relay fallback')}
+                </FormLabel>
+                <FormControl>
+                  <MultiSelect
+                    aria-label={t('Channels excluded from relay fallback')}
+                    allowCreate
+                    emptyText={channelEmptyText}
+                    options={channelOptions}
+                    selected={parseSettingList(field.value)}
+                    onChange={(values) => field.onChange(values.join(','))}
+                    placeholder={t('Select channels...')}
+                  />
+                </FormControl>
+                <FormDescription>
+                  {t(
+                    'Selected channels are skipped only during relay fallback. A direct request to their model still uses them.'
+                  )}
                 </FormDescription>
               </FormItem>
             )}

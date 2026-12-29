@@ -19,7 +19,8 @@ func DiscordRelay(c *gin.Context) bool {
 }
 
 // DiscordRelayMayFallBack reports whether a Discord-linked request can safely
-// try another channel of the same model. A 429 or 503 capacity rejection
+// try another channel of the same model. A 429, 402 (upstream provider refused
+// the request for insufficient quota / payment) or 503 capacity rejection
 // happens before any paid submission was accepted, and the authenticated
 // billing identity stays identical across channels. Ambiguous transport
 // failures (for example a cancel after sending the payload) must never replay
@@ -28,12 +29,18 @@ func DiscordRelayMayFallBack(c *gin.Context, statusCode int) bool {
 	if !DiscordRelay(c) {
 		return false
 	}
-	return statusCode == http.StatusTooManyRequests || statusCode == http.StatusServiceUnavailable
+	return statusCode == http.StatusTooManyRequests ||
+		statusCode == http.StatusPaymentRequired ||
+		statusCode == http.StatusServiceUnavailable
 }
 
 // Record the original status before a converter or channel can remap it.
 func DoMediaRequest(c *gin.Context, client *http.Client, req *http.Request) (*http.Response, error) {
-	resp, err := service.DoProviderRequest(client, req)
+	resp, err := service.DoRelayRequest(client, req, req.URL)
+	if c != nil && resp != nil && resp.StatusCode == http.StatusTooManyRequests {
+		c.Set(ProviderRateLimited, true)
+		c.Header("Retry-After", resp.Header.Get("Retry-After"))
+	}
 	var limited *service.WebRateLimitError
 	if c != nil && errors.As(err, &limited) {
 		c.Set(ProviderRateLimited, true)

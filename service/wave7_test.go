@@ -109,12 +109,16 @@ func TestWave7VPNGateWeightedLoadBalancingAndIsolatedSlotReplacement(t *testing.
 		}
 		return 80, proxyURL, nil
 	}
-	mgr.mu.Lock()
-	for _, s := range mgr.slots {
-		s.lastProbed = time.Time{}
+	// Two consecutive failing probes are required before an isolated slot is
+	// replaced (churn guard), so run the watchdog twice.
+	for range 2 {
+		mgr.mu.Lock()
+		for _, s := range mgr.slots {
+			s.lastProbed = time.Time{}
+		}
+		mgr.mu.Unlock()
+		mgr.RunHealthWatchdog(context.Background())
 	}
-	mgr.mu.Unlock()
-	mgr.RunHealthWatchdog(context.Background())
 
 	after := mgr.Status()
 	assert.Equal(t, slot0Before, after.Slots[0].ProxyURL, "healthy slot 0 must not be touched")

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -14,31 +15,110 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
+	"unicode/utf16"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/bwmarrin/discordgo"
 )
-
-// Hold a slot through download, submission, polling and delivery. discordgo
-// dispatches handlers asynchronously; no extra queued goroutine is needed.
-var mediaSlots = make(chan struct{}, 4)
-var publicTaskID = regexp.MustCompile(`^task_[a-zA-Z0-9_-]{1,128}$`)
 
 // discordVideoUploadLimitBytes is the conservative Discord upload limit for
 // messages (non-boosted servers). Larger files are linked instead of attached.
 const discordVideoUploadLimitBytes = 8 << 20
 
+var publicTaskID = regexp.MustCompile(`^task_[a-zA-Z0-9_-]{1,128}$`)
+var mediaSlots = make(chan struct{}, 4)
+
+// botError is a localized user-facing validation error. Error() renders the
+// English text; localizedError renders the configured bot language.
+type botError struct {
+	Key  string
+	Args []any
+}
+
+func (e *botError) Error() string {
+	if e == nil {
+		return ""
+	}
+	return botText("en", e.Key, e.Args...)
+}
+
+func newBotError(key string, args ...any) error {
+	return &botError{Key: key, Args: args}
+}
+
+// localizedError returns the localized form of a known validation error and a
+// friendly generic message for everything else, so internal relay/provider
+// errors never reach Discord users.
+func localizedError(lang string, err error) string {
+	var be *botError
+	if errors.As(err, &be) {
+		return botText(lang, be.Key, be.Args...)
+	}
+	if errors.Is(err, errLinkRequired) {
+		return botText(lang, "link.required")
+	}
+	return botText(lang, "error.friendly")
+}
+
+// mediaRef is one Discord attachment used as a start/end frame or reference.
+type mediaRef struct {
+	URL    string
+	Format string // lowercase extension without dot (png, mp4, mp3, ...)
+	Kind   string // image | audio | video
+	Name   string
+}
+
+type mediaOptions struct {
+	model           string
+	quality         string
+	ratio           string
+	duration        int
+	durationSet     bool
+	durationInvalid bool
+	durationRaw     string
+	startFlag       bool
+	endFlag         bool
+}
+
 type mediaCommand struct {
-	channel, user, prompt string
-	video, start, invalid bool
-	images                []string
-	interaction           *discordgo.InteractionCreate
-	reference             *discordgo.MessageReference
+	channel, guild, user, prompt string
+	kind                         string // "video" or "image"
+	video                        bool
+	start                        bool // legacy !video-start
+	invalid                      bool
+	options                      mediaOptions
+	startRef                     *mediaRef
+	endRef                       *mediaRef
+	refs                         []mediaRef
+	interaction                  *discordgo.InteractionCreate
+	reference                    *discordgo.MessageReference
+	messageID                    string
+	lang                         string
+	// resolved options filled by validate
+	resolved resolvedMedia
+}
+
+type resolvedMedia struct {
+	model         *operation_setting.MediaModel
+	duration      int
+	durationSet   bool
+	quality       string
+	ratio         string
+	size          string
+	promptLimit   int
+	maxImages     int
+	maxAudio      int
+	maxVideo      int
+	maxTotal      int
+	maxWeighted   bool
+	resolvedValid bool
 }
 
 type mediaOutput struct {
@@ -47,6 +127,7 @@ type mediaOutput struct {
 	contentType string
 	publicURL   string
 	taskID      string
+	accountID   int
 }
 
 func (o *mediaOutput) size() int64 {
@@ -63,52 +144,456 @@ func (o *mediaOutput) discordFile() *discordgo.File {
 	return &discordgo.File{Name: o.name, ContentType: o.contentType, Reader: bytes.NewReader(o.data)}
 }
 
-func (m mediaCommand) validate(settings Settings) error {
-	switch {
-	case !settings.Enabled || m.user == "":
-		return errors.New("Discord generation unavailable.")
-	case m.video && (settings.VideoChannelID == "" || settings.VideoChannelID != m.channel):
-		return errors.New("Video commands are only enabled in the configured video channel.")
-	case !m.video && (settings.ImageChannelID == "" || settings.ImageChannelID != m.channel):
-		return errors.New("Image commands are only enabled in the configured image channel.")
-	case m.video && !settings.VideoEnabled:
-		return errors.New("Video generation is disabled by the administrator.")
-	case m.video && settings.VideoModel == "":
-		return errors.New("No Discord video model is configured.")
-	case !m.video && settings.ImageModel == "":
-		return errors.New("No Discord image model is configured.")
-	case strings.TrimSpace(m.prompt) == "":
-		return errors.New("A prompt is required.")
-	case m.start && len(m.images) == 0:
-		return errors.New("Attach an image to use as the video's starting frame.")
-	case m.invalid || len(m.images) > 10:
-		return errors.New("Attach only PNG, JPEG, GIF or WebP images (8 MiB total).")
+// generationQueue serializes generations per billing account and tracks which
+// Discord users/channels currently have an active generation.
+type generationQueue struct {
+	mu            sync.Mutex
+	locks         map[string]chan struct{}
+	userActive    map[string]int
+	channelActive map[string]int
+}
+
+func newGenerationQueue() *generationQueue {
+	return &generationQueue{
+		locks:         make(map[string]chan struct{}),
+		userActive:    make(map[string]int),
+		channelActive: make(map[string]int),
 	}
-	for _, raw := range m.images {
-		u, err := url.Parse(raw)
-		if err != nil || u.Scheme != "https" || u.User != nil || (u.Host != "cdn.discordapp.com" && u.Host != "media.discordapp.net") || !strings.HasPrefix(u.Path, "/attachments/") {
-			return errors.New("Use image attachments from Discord.")
+}
+
+var generations = newGenerationQueue()
+
+func (q *generationQueue) lockFor(key string) chan struct{} {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	ch := q.locks[key]
+	if ch == nil {
+		ch = make(chan struct{}, 1)
+		q.locks[key] = ch
+	}
+	return ch
+}
+
+// acquire blocks until no other generation runs for key. It returns whether it
+// had to wait and a release function that clears the active markers.
+func (q *generationQueue) acquire(ctx context.Context, key, discordUser, channelID string) (bool, func(), bool) {
+	ch := q.lockFor(key)
+	waited := false
+	select {
+	case ch <- struct{}{}:
+	default:
+		waited = true
+		select {
+		case ch <- struct{}{}:
+		case <-ctx.Done():
+			return false, nil, false
 		}
 	}
+	q.mu.Lock()
+	q.userActive[discordUser]++
+	q.channelActive[channelID]++
+	q.mu.Unlock()
+	var once sync.Once
+	release := func() {
+		once.Do(func() {
+			q.mu.Lock()
+			if q.userActive[discordUser] > 0 {
+				q.userActive[discordUser]--
+			}
+			if q.userActive[discordUser] == 0 {
+				delete(q.userActive, discordUser)
+			}
+			if q.channelActive[channelID] > 0 {
+				q.channelActive[channelID]--
+			}
+			if q.channelActive[channelID] == 0 {
+				delete(q.channelActive, channelID)
+			}
+			q.mu.Unlock()
+			<-ch
+		})
+	}
+	return waited, release, true
+}
+
+func (q *generationQueue) userBusy(discordUser string) bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.userActive[discordUser] > 0
+}
+
+func (q *generationQueue) channelBusy(channelID string) bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.channelActive[channelID] > 0
+}
+
+func (m mediaCommand) guildID() string {
+	if m.guild != "" {
+		return m.guild
+	}
+	if m.interaction != nil {
+		return m.interaction.GuildID
+	}
+	if m.reference != nil {
+		return m.reference.GuildID
+	}
+	return ""
+}
+
+func mediaKindForChannel(settings Settings, channelID string) string {
+	if channelID == "" {
+		return ""
+	}
+	if channelID == settings.VideoChannelID && settings.VideoEnabled && settings.VideoModel != "" {
+		return "video"
+	}
+	if channelID == settings.ImageChannelID && settings.ImageChannelID != settings.VideoChannelID {
+		return "image"
+	}
+	if channelID == settings.ImageChannelID && settings.ImageModel != "" {
+		return "image"
+	}
+	return ""
+}
+
+func (m mediaCommand) modelName(settings Settings) string {
+	if strings.TrimSpace(m.options.model) != "" {
+		return strings.TrimSpace(m.options.model)
+	}
+	if m.video {
+		return strings.TrimSpace(settings.VideoModel)
+	}
+	return strings.TrimSpace(settings.ImageModel)
+}
+
+func (m mediaCommand) language(settings Settings) string {
+	if strings.TrimSpace(m.lang) != "" {
+		return NormalizeBotLanguage(m.lang)
+	}
+	return NormalizeBotLanguage(settings.Language)
+}
+
+func modelPromptLength(prompt string) int {
+	return len(utf16.Encode([]rune(prompt)))
+}
+
+func allowedInts(values []int) string {
+	parts := make([]string, 0, len(values))
+	for _, value := range values {
+		parts = append(parts, fmt.Sprintf("%d", value))
+	}
+	return strings.Join(parts, ", ")
+}
+
+func containsIntFold(list []int, want int) bool {
+	for _, value := range list {
+		if value == want {
+			return true
+		}
+	}
+	return false
+}
+
+func containsStringFold(list []string, want string) bool {
+	want = strings.TrimSpace(strings.ToLower(want))
+	for _, value := range list {
+		if strings.ToLower(strings.TrimSpace(value)) == want {
+			return true
+		}
+	}
+	return false
+}
+
+func (m mediaCommand) refCounts() (images, audios, videos int) {
+	for _, ref := range m.refs {
+		switch ref.Kind {
+		case "audio":
+			audios++
+		case "video":
+			videos++
+		default:
+			images++
+		}
+	}
+	return
+}
+
+// resolve validates the requested options against the configured Studio media
+// model rules and records the resolved settings on the command.
+func (m *mediaCommand) resolve(settings Settings) (resolvedMedia, error) {
+	modelName := m.modelName(settings)
+	resolved := resolvedMedia{
+		model:       service.FindMediaModel(m.kind, modelName),
+		promptLimit: service.DefaultStudioPromptMaxLength,
+	}
+	images, audios, videos := m.refCounts()
+	counts := service.StudioReferenceCounts{Images: images, Audio: audios, Video: videos}
+	if resolved.model == nil {
+		// Unconfigured catalog model: only the legacy bounds apply.
+		resolved.maxImages = 10
+		resolved.maxAudio = 0
+		resolved.maxVideo = 0
+		resolved.quality = strings.TrimSpace(m.options.quality)
+		resolved.ratio = strings.TrimSpace(m.options.ratio)
+		resolved.duration = m.options.duration
+		resolved.durationSet = m.options.durationSet
+		return resolved, nil
+	}
+	qualityInput := strings.TrimSpace(m.options.quality)
+	ratioInput := strings.TrimSpace(m.options.ratio)
+	if qualityInput == "" {
+		qualityInput = resolved.model.DefaultQuality
+	}
+	if ratioInput == "" {
+		ratioInput = resolved.model.DefaultRatio
+	}
+	durationSet := m.options.duration > 0
+	if !durationSet && resolved.model.DefaultDuration > 0 {
+		durationSet = true
+	}
+	resolved.duration = m.options.duration
+	if resolved.duration <= 0 && resolved.model.DefaultDuration > 0 {
+		resolved.duration = resolved.model.DefaultDuration
+	}
+	resolved.durationSet = durationSet
+	effective := service.ResolveEffectiveStudioModel(*resolved.model, resolved.duration, durationSet, qualityInput, ratioInput, counts)
+	resolved.promptLimit = effective.MaxPromptLength
+	if resolved.promptLimit <= 0 {
+		resolved.promptLimit = service.DefaultStudioPromptMaxLength
+	}
+	resolved.maxImages = effective.MaxReferenceImages
+	resolved.maxAudio = effective.MaxAudioReferences
+	resolved.maxVideo = effective.MaxVideoReferences
+	resolved.maxTotal = effective.MaxTotalReferences
+	if m.video {
+		if len(effective.Durations) > 0 {
+			allowed := allowedInts(effective.Durations)
+			if m.options.durationInvalid {
+				return resolved, newBotError("duration.invalid", m.options.durationRaw, allowed)
+			}
+			if !durationSet || !containsIntFold(effective.Durations, resolved.duration) {
+				if m.options.durationSet {
+					return resolved, newBotError("duration.invalid", m.options.duration, allowed)
+				}
+				return resolved, newBotError("duration.required", allowed)
+			}
+		} else if m.options.durationInvalid {
+			return resolved, newBotError("duration.invalid", m.options.durationRaw, "-")
+		}
+		if len(effective.Qualities) > 0 {
+			allowed := strings.Join(effective.Qualities, ", ")
+			if strings.TrimSpace(m.options.quality) == "" && strings.TrimSpace(resolved.model.DefaultQuality) == "" {
+				return resolved, newBotError("quality.required", allowed)
+			}
+			if !containsStringFold(effective.Qualities, qualityInput) {
+				if strings.TrimSpace(m.options.quality) != "" {
+					return resolved, newBotError("quality.invalid", strings.TrimSpace(m.options.quality), allowed)
+				}
+				return resolved, newBotError("quality.required", allowed)
+			}
+		}
+		if len(effective.Ratios) > 0 {
+			allowed := strings.Join(effective.Ratios, ", ")
+			if strings.TrimSpace(m.options.ratio) == "" && strings.TrimSpace(resolved.model.DefaultRatio) == "" {
+				return resolved, newBotError("ratio.required", allowed)
+			}
+			if !containsStringFold(effective.Ratios, ratioInput) {
+				if strings.TrimSpace(m.options.ratio) != "" {
+					return resolved, newBotError("ratio.invalid", strings.TrimSpace(m.options.ratio), allowed)
+				}
+				return resolved, newBotError("ratio.required", allowed)
+			}
+		}
+	} else {
+		if len(effective.Qualities) > 0 {
+			allowed := strings.Join(effective.Qualities, ", ")
+			if strings.TrimSpace(m.options.quality) == "" && strings.TrimSpace(resolved.model.DefaultQuality) == "" {
+				return resolved, newBotError("quality.required", allowed)
+			}
+			if !containsStringFold(effective.Qualities, qualityInput) {
+				if strings.TrimSpace(m.options.quality) != "" {
+					return resolved, newBotError("quality.invalid", strings.TrimSpace(m.options.quality), allowed)
+				}
+				return resolved, newBotError("quality.required", allowed)
+			}
+		}
+	}
+	if images > effective.MaxReferenceImages || audios > effective.MaxAudioReferences || videos > effective.MaxVideoReferences || !effective.ReferenceBudgetAllows(counts) {
+		return resolved, newBotError("references.too_many", effective.MaxReferenceImages, effective.MaxAudioReferences, effective.MaxVideoReferences)
+	}
+	resolved.quality = qualityInput
+	resolved.ratio = ratioInput
+	resolved.size = strings.TrimSpace(resolved.model.DefaultSize)
+	resolved.resolvedValid = true
+	return resolved, nil
+}
+
+func (m *mediaCommand) validate(settings Settings) error {
+	lang := m.language(settings)
+	_ = lang
+	switch {
+	case !settings.Enabled || m.user == "":
+		return newBotError("error.friendly")
+	case m.video && (settings.VideoChannelID == "" || settings.VideoChannelID != m.channel):
+		return newBotError("video.channel_only")
+	case !m.video && (settings.ImageChannelID == "" || settings.ImageChannelID != m.channel):
+		return newBotError("image.channel_only")
+	case m.video && !settings.VideoEnabled:
+		return newBotError("video.disabled")
+	case m.video && strings.TrimSpace(settings.VideoModel) == "" && strings.TrimSpace(m.options.model) == "":
+		return newBotError("video.no_model")
+	case !m.video && strings.TrimSpace(settings.ImageModel) == "" && strings.TrimSpace(m.options.model) == "":
+		return newBotError("image.no_model")
+	case strings.TrimSpace(m.prompt) == "":
+		return newBotError("prompt.required")
+	case m.invalid:
+		return newBotError("attachments.invalid")
+	}
+	resolved, err := m.resolve(settings)
+	if err != nil {
+		return err
+	}
+	if modelPromptLength(m.prompt) > resolved.promptLimit {
+		return newBotError("prompt.too_long", resolved.promptLimit)
+	}
+	if resolved.model == nil {
+		images, audios, videos := m.refCounts()
+		if images > 10 || audios > 0 || videos > 0 {
+			return newBotError("attachments.invalid")
+		}
+	}
+	if m.video && m.start && m.startRef == nil && m.options.startFlag {
+		return newBotError("attachments.invalid")
+	}
+	if m.start && m.startRef == nil && len(m.refs) == 0 && m.endRef == nil {
+		return newBotError("attachments.invalid")
+	}
+	for _, ref := range append(append([]mediaRef{}, m.refs...), optionalRefs(m.startRef, m.endRef)...) {
+		u, parseErr := url.Parse(ref.URL)
+		if parseErr != nil || u.Scheme != "https" || u.User != nil || (u.Host != "cdn.discordapp.com" && u.Host != "media.discordapp.net") || !strings.HasPrefix(u.Path, "/attachments/") {
+			return newBotError("attachments.invalid")
+		}
+	}
+	m.resolved = resolved
 	return nil
 }
 
-func (b *Bot) generateMedia(s *discordgo.Session, m mediaCommand, settings Settings) {
-	err := m.validate(settings)
-	if err == nil {
-		select {
-		case mediaSlots <- struct{}{}:
-			defer func() { <-mediaSlots }()
-		default:
-			err = errors.New("Media generation is busy. Please try later.")
+func optionalRefs(refs ...*mediaRef) []mediaRef {
+	out := make([]mediaRef, 0, len(refs))
+	for _, ref := range refs {
+		if ref != nil {
+			out = append(out, *ref)
 		}
 	}
-	if err != nil {
-		if m.interaction != nil {
-			_ = respondPanel(s, m.interaction, textDisplay(err.Error()))
-		} else {
-			sendBotText(s, m.channel, err.Error())
+	return out
+}
+
+func (b *Bot) roleAllowedFor(s *discordgo.Session, guildID, userID, kind string, settings Settings) bool {
+	var allowed []string
+	switch kind {
+	case "chat":
+		allowed = settings.ChatRoleIDs
+	case "video":
+		allowed = settings.VideoRoleIDs
+	case "image":
+		allowed = settings.ImageRoleIDs
+	case "dm":
+		allowed = settings.DMRoleIDs
+	default:
+		return true
+	}
+	if len(allowed) == 0 {
+		return true
+	}
+	gid := strings.TrimSpace(guildID)
+	if gid == "" {
+		gid = strings.TrimSpace(settings.GuildID)
+	}
+	if gid == "" {
+		return false
+	}
+	var roles []string
+	if guild, err := s.State.Guild(gid); err == nil && guild != nil {
+		for _, member := range guild.Members {
+			if member != nil && member.User != nil && member.User.ID == userID {
+				roles = member.Roles
+				break
+			}
 		}
+	}
+	if roles == nil {
+		if member, err := s.GuildMember(gid, userID); err == nil && member != nil {
+			roles = member.Roles
+		}
+	}
+	return RoleAllowed(allowed, roles)
+}
+
+func (b *Bot) rejectMedia(s *discordgo.Session, m mediaCommand, settings Settings, err error) {
+	lang := m.language(settings)
+	text := localizedError(lang, err)
+	if m.interaction != nil {
+		_ = respondPanel(s, m.interaction, textDisplay(text), separator(), languageRow(registerMessageEmbed("error.friendly", nil, map[string]string{"header": text}), lang))
+		return
+	}
+	// Keep the media channel clean: the rejected triggering message is removed
+	// after the rejection panel is posted.
+	if m.messageID != "" {
+		_ = s.ChannelMessageDelete(m.channel, m.messageID)
+	}
+	_, _ = sendPanelReply(s, m.channel, m.reference, textDisplay(text), separator(), languageRow(registerMessageEmbed("error.friendly", nil, map[string]string{"header": text}), lang))
+}
+
+func (b *Bot) generateMedia(s *discordgo.Session, m mediaCommand, settings Settings) {
+	lang := m.language(settings)
+	if m.kind == "" {
+		if m.video {
+			m.kind = "video"
+		} else {
+			m.kind = "image"
+		}
+	}
+	// Role whitelist for the feature (guild channels).
+	if m.guildID() != "" && !b.roleAllowedFor(s, m.guildID(), m.user, m.kind, settings) {
+		b.rejectMedia(s, m, settings, newBotError("role.denied"))
+		return
+	}
+	if err := m.validate(settings); err != nil {
+		b.rejectMedia(s, m, settings, err)
+		return
+	}
+	// When linked accounts are required, ask for the link before queuing.
+	if settings.OnlyLinkedAccounts {
+		if _, err := model.DiscordLinkedRelayToken(m.user); err != nil {
+			b.rejectLinkRequired(s, m, settings)
+			return
+		}
+	}
+	// Serialize generations per billing account: the next request waits for the
+	// previous one instead of running concurrently.
+	accountKey := "discord:" + m.user
+	if user, err := findUserByDiscordID(m.user); err == nil && user != nil && user.Id > 0 {
+		accountKey = fmt.Sprintf("user:%d", user.Id)
+	}
+	waited, release, ok := generations.acquire(b.ctx, accountKey, m.user, m.channel)
+	if !ok {
+		return
+	}
+	defer release()
+	if waited {
+		waitText := botText(lang, "generation.waiting")
+		if m.interaction != nil {
+			_ = respondPanel(s, m.interaction, textDisplay(waitText))
+		} else {
+			_, _ = sendPanel(s, m.channel, textDisplay(waitText))
+		}
+	}
+	select {
+	case mediaSlots <- struct{}{}:
+		defer func() { <-mediaSlots }()
+	default:
+		b.rejectMedia(s, m, settings, newBotError("error.friendly"))
 		return
 	}
 	if m.video {
@@ -116,50 +601,92 @@ func (b *Bot) generateMedia(s *discordgo.Session, m mediaCommand, settings Setti
 		return
 	}
 	if m.interaction != nil {
-		err = s.InteractionRespond(m.interaction.Interaction, &discordgo.InteractionResponse{Type: discordgo.InteractionResponseDeferredChannelMessageWithSource})
+		err := s.InteractionRespond(m.interaction.Interaction, &discordgo.InteractionResponse{Type: discordgo.InteractionResponseDeferredChannelMessageWithSource})
+		if err != nil {
+			return
+		}
 	} else {
-		_, err = sendPanelReply(s, m.channel, m.reference, textDisplay("Processing your request..."))
-	}
-	if err != nil {
-		return
+		_, err := sendPanelReply(s, m.channel, m.reference, textDisplay(botText(lang, "media.processing")))
+		if err != nil {
+			return
+		}
 	}
 	output, err := b.runMedia(m, settings)
 	if b.ctx.Err() != nil {
 		return
 	}
 	var files []*discordgo.File
-	content := "Image ready."
-	if err != nil {
-		content = err.Error()
-	} else {
+	kind := "image_failed"
+	if err == nil && output != nil {
 		files = []*discordgo.File{output.discordFile()}
+		kind = "image_ready"
+	} else {
+		log.Printf("Discord image generation failed: %v", err)
 	}
+	data := map[string]string{
+		"owner": m.user,
+		"prompt": m.prompt,
+		"model":  m.modelName(settings),
+	}
+	if output != nil && output.size() > 0 {
+		data["size"] = fmt.Sprintf("%.2f MiB", float64(output.size())/(1024*1024))
+	}
+	key := registerEmbed(kind, data)
+	components := []discordgo.MessageComponent{container(renderEmbed(key, embedDescriptor{Kind: kind, Data: data}, lang)...)}
 	mentions := &discordgo.MessageAllowedMentions{Parse: []discordgo.AllowedMentionType{}}
 	if m.interaction != nil {
-		_, err = s.FollowupMessageCreate(m.interaction.Interaction, true, &discordgo.WebhookParams{Content: content, Files: files, AllowedMentions: mentions})
+		_, err = s.FollowupMessageCreate(m.interaction.Interaction, true, &discordgo.WebhookParams{
+			Components: components, Flags: discordgo.MessageFlagsIsComponentsV2, Files: files, AllowedMentions: mentions,
+		})
 	} else {
-		_, err = s.ChannelMessageSendComplex(m.channel, &discordgo.MessageSend{Content: content, Files: files, Reference: m.reference, AllowedMentions: mentions})
+		_, err = s.ChannelMessageSendComplex(m.channel, &discordgo.MessageSend{
+			Components: components, Flags: discordgo.MessageFlagsIsComponentsV2, Files: files, Reference: m.reference, AllowedMentions: mentions,
+		})
 	}
 	if err != nil && len(files) > 0 && !discordPause.deadline().After(time.Now()) {
-		sendBotText(s, m.channel, "Media generated, but Discord could not confirm the upload.")
+		sendBotText(s, m.channel, botText(lang, "error.friendly"))
+	}
+}
+
+func (b *Bot) rejectLinkRequired(s *discordgo.Session, m mediaCommand, settings Settings) {
+	lang := m.language(settings)
+	key := registerMessageEmbed("link.required", nil, nil)
+	components := renderEmbed(key, embedDescriptor{Kind: "msg", Data: map[string]string{"msg": "link.required"}}, lang)
+	if m.interaction != nil {
+		_ = respondPanel(s, m.interaction, components...)
+	} else {
+		if m.messageID != "" {
+			_ = s.ChannelMessageDelete(m.channel, m.messageID)
+		}
+		_, _ = sendPanelReply(s, m.channel, m.reference, components...)
 	}
 }
 
 // generateVideoPanel posts a public generating panel, then edits the same
-// panel on completion with the result information and creator-only buttons.
+// panel on completion. When the video fits Discord's upload limit the file is
+// attached to that same edited message together with the result embed.
 func (b *Bot) generateVideoPanel(s *discordgo.Session, m mediaCommand, settings Settings) {
-	generating := []discordgo.MessageComponent{
-		textDisplay(fmt.Sprintf("<@%s> video generation started", m.user)),
-		separator(),
-		textDisplay(fmt.Sprintf("**Prompt:** %s\n**Model:** %s\n**Status:** generating...", m.prompt, settings.VideoModel)),
+	lang := m.language(settings)
+	modelName := m.modelName(settings)
+	genData := map[string]string{
+		"owner":   m.user,
+		"prompt":  m.prompt,
+		"model":   modelName,
+		"quality": m.resolved.quality,
+		"ratio":   m.resolved.ratio,
 	}
+	if m.resolved.duration > 0 {
+		genData["duration"] = fmt.Sprintf("%d", m.resolved.duration)
+	}
+	genKey := registerEmbed("video_generating", genData)
+	generating := renderEmbed(genKey, embedDescriptor{Kind: "video_generating", Data: genData}, lang)
 	var panel *discordgo.Message
 	var err error
 	if m.interaction != nil {
 		// Acknowledge the slash command immediately; the public panel is a
 		// regular channel message so it stays editable/deletable after the
 		// interaction token expires.
-		_ = respondPanel(s, m.interaction, textDisplay("Video generation started. The result will be posted in this channel."))
+		_ = respondPanel(s, m.interaction, textDisplay(botText(lang, "video.generating_title")))
 		panel, err = sendPanelReply(s, m.channel, nil, generating...)
 	} else {
 		panel, err = sendPanelReply(s, m.channel, m.reference, generating...)
@@ -172,61 +699,17 @@ func (b *Bot) generateVideoPanel(s *discordgo.Session, m mediaCommand, settings 
 		return
 	}
 	if runErr != nil || output == nil {
-		message := "Video generation failed."
-		if runErr != nil {
-			message = runErr.Error()
-		}
-		_ = editPanelMessage(s, panel.ChannelID, panel.ID,
-			textDisplay(fmt.Sprintf("<@%s> video generation failed", m.user)),
-			separator(),
-			textDisplay(message),
-		)
+		log.Printf("Discord video generation failed: %v", runErr)
+		failData := map[string]string{"owner": m.user, "prompt": m.prompt, "model": modelName}
+		failKey := registerEmbed("video_failed", failData)
+		_ = editPanelMessage(s, panel.ChannelID, panel.ID, renderEmbed(failKey, embedDescriptor{Kind: "video_failed", Data: failData}, lang)...)
 		return
 	}
 	itemID := ""
 	if output.taskID != "" {
 		itemID = model.DiscordStudioVideoItemID(output.taskID)
 	}
-	components := b.completedVideoComponents(m, settings, output, itemID)
-	_ = editPanelMessage(s, panel.ChannelID, panel.ID, components...)
-
-	fileMessageID := ""
-	if itemID == "" {
-		return
-	}
-	if output.size() > 0 && output.size() <= discordVideoUploadLimitBytes {
-		fileMsg, sendErr := s.ChannelMessageSendComplex(panel.ChannelID, &discordgo.MessageSend{
-			Content: fmt.Sprintf("Video for <@%s>", m.user),
-			Files:   []*discordgo.File{output.discordFile()},
-			Reference: &discordgo.MessageReference{
-				MessageID: panel.ID,
-				ChannelID: panel.ChannelID,
-				GuildID:   m.guildID(),
-			},
-			AllowedMentions: &discordgo.MessageAllowedMentions{Parse: []discordgo.AllowedMentionType{}, RepliedUser: true},
-		})
-		if sendErr == nil && fileMsg != nil {
-			fileMessageID = fileMsg.ID
-		}
-	}
-	if user, userErr := findUserByDiscordID(m.user); userErr == nil && user != nil {
-		model.SetDiscordStudioVideoMessages(user.Id, itemID, panel.ChannelID, panel.ID, fileMessageID)
-	}
-}
-
-func mGuildIDOrEmpty(m *discordgo.MessageReference) string {
-	if m == nil {
-		return ""
-	}
-	return m.GuildID
-}
-
-func (m mediaCommand) guildID() string {
-	return mGuildIDOrEmpty(m.reference)
-}
-
-func (b *Bot) completedVideoComponents(m mediaCommand, settings Settings, output *mediaOutput, itemID string) []discordgo.MessageComponent {
-	linkLabel := "Open the video"
+	linkLabel := "video"
 	linkURL := ""
 	if output.publicURL != "" {
 		base := strings.TrimRight(strings.TrimSpace(system_setting.ServerAddress), "/")
@@ -240,29 +723,69 @@ func (b *Bot) completedVideoComponents(m mediaCommand, settings Settings, output
 		base := strings.TrimRight(strings.TrimSpace(system_setting.ServerAddress), "/")
 		if base != "" {
 			linkURL = base + "/studio"
-			linkLabel = "Open Studio"
+			linkLabel = "studio"
 		}
 	}
-	info := fmt.Sprintf("**Prompt:** %s\n**Model:** %s\n**Size:** %.2f MiB", m.prompt, settings.VideoModel, float64(output.size())/(1024*1024))
+	readyData := map[string]string{
+		"owner":     m.user,
+		"prompt":    m.prompt,
+		"model":     modelName,
+		"quality":   m.resolved.quality,
+		"ratio":     m.resolved.ratio,
+		"size":      fmt.Sprintf("%.2f MiB", float64(output.size())/(1024*1024)),
+		"item":      itemID,
+		"link":      linkURL,
+		"link_kind": linkLabel,
+	}
+	if m.resolved.duration > 0 {
+		readyData["duration"] = fmt.Sprintf("%d", m.resolved.duration)
+	}
 	if output.size() > discordVideoUploadLimitBytes {
-		info += "\n**Note:** The video exceeds the Discord upload limit; use the link to watch it."
+		readyData["toolarge"] = "1"
 	}
-	if linkURL != "" {
-		info += fmt.Sprintf("\n[%s](%s)", linkLabel, linkURL)
+	readyKey := registerEmbed("video_ready", readyData)
+	components := renderEmbed(readyKey, embedDescriptor{Kind: "video_ready", Data: readyData}, lang)
+
+	fileMessageID := ""
+	componentsV2 := []discordgo.MessageComponent{container(components...)}
+	editErr := error(nil)
+	if output.size() > 0 && output.size() <= discordVideoUploadLimitBytes {
+		_, editErr = s.ChannelMessageEditComplex(&discordgo.MessageEdit{
+			ID:         panel.ID,
+			Channel:    panel.ChannelID,
+			Components: &componentsV2,
+			Flags:      discordgo.MessageFlagsIsComponentsV2,
+			Files:      []*discordgo.File{output.discordFile()},
+			Attachments: &[]*discordgo.MessageAttachment{},
+		})
 	}
-	components := []discordgo.MessageComponent{
-		textDisplay(fmt.Sprintf("<@%s> video ready", m.user)),
-		separator(),
-		textDisplay(info),
+	if output.size() == 0 || output.size() > discordVideoUploadLimitBytes || editErr != nil {
+		if editErr != nil {
+			log.Printf("Discord video file edit failed, retrying without attachment: %v", editErr)
+		}
+		_ = editPanelMessage(s, panel.ChannelID, panel.ID, components...)
+		if output.size() > 0 && output.size() <= discordVideoUploadLimitBytes && editErr != nil {
+			// Last resort: deliver the file separately (the embed stays on the panel).
+			fileMsg, sendErr := s.ChannelMessageSendComplex(panel.ChannelID, &discordgo.MessageSend{
+				Content: fmt.Sprintf("Video for <@%s>", m.user),
+				Files:   []*discordgo.File{output.discordFile()},
+				Reference: &discordgo.MessageReference{
+					MessageID: panel.ID,
+					ChannelID: panel.ChannelID,
+					GuildID:   m.guildID(),
+				},
+				AllowedMentions: &discordgo.MessageAllowedMentions{Parse: []discordgo.AllowedMentionType{}, RepliedUser: true},
+			})
+			if sendErr == nil && fileMsg != nil {
+				fileMessageID = fileMsg.ID
+			}
+		}
 	}
-	if itemID != "" {
-		components = append(components, actionRow(
-			dangerButton(fmt.Sprintf("dv:del:%s:%s", m.user, itemID), "Delete"),
-			secondaryButton(fmt.Sprintf("dv:dm:%s:%s", m.user, itemID), "Send to DM"),
-		))
-		components = append(components, textDisplay(fmt.Sprintf("_Only <@%s> can use these buttons._", m.user)))
+	if output.accountID > 0 {
+		model.SetDiscordStudioVideoMessages(output.accountID, itemID, panel.ChannelID, panel.ID, fileMessageID)
+	} else if user, userErr := findUserByDiscordID(m.user); userErr == nil && user != nil {
+		model.SetDiscordStudioVideoMessages(user.Id, itemID, panel.ChannelID, panel.ID, fileMessageID)
 	}
-	return components
 }
 
 func editPanelMessage(s *discordgo.Session, channelID, messageID string, components ...discordgo.MessageComponent) error {
@@ -294,34 +817,86 @@ func (b *Bot) runMedia(m mediaCommand, settings Settings) (*mediaOutput, error) 
 	if err != nil {
 		return nil, err
 	}
+	resolved, err := m.resolve(settings)
+	if err != nil {
+		return nil, err
+	}
+	m.resolved = resolved
 	ctx, cancel := context.WithTimeout(b.ctx, 12*time.Minute)
 	defer cancel()
 	relay.ctx = ctx
-	// Keep signed CDN URLs out of provider requests and enforce the aggregate
-	// limit on bytes actually read, regardless of declared attachment size.
-	remaining := 8 << 20
-	var images []string
-	for _, raw := range m.images {
-		data, err := b.downloadImage(ctx, raw, remaining)
+
+	referenceLimit := func(ref mediaRef) int64 {
+		if resolved.model != nil {
+			if limit, limitErr := service.StudioReferenceLimitBytes(resolved.model.ReferenceFileLimits, ref.Format); limitErr == nil {
+				return limit
+			}
+		}
+		return 8 << 20
+	}
+	encode := func(ref mediaRef) (string, error) {
+		data, err := b.downloadReference(ctx, ref.URL, ref.Format, referenceLimit(ref))
+		if err != nil {
+			return "", err
+		}
+		info := service.StudioReferenceFormats[strings.ToLower(ref.Format)]
+		mime := info.MIME
+		if mime == "" {
+			mime = http.DetectContentType(data)
+		}
+		return "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data), nil
+	}
+
+	startFrame := ""
+	if m.startRef != nil {
+		startFrame, err = encode(*m.startRef)
 		if err != nil {
 			return nil, err
 		}
-		remaining -= len(data)
-		images = append(images, "data:"+http.DetectContentType(data)+";base64,"+base64.StdEncoding.EncodeToString(data))
+	}
+	endFrame := ""
+	if m.endRef != nil {
+		endFrame, err = encode(*m.endRef)
+		if err != nil {
+			return nil, err
+		}
+	}
+	var images, audios, videos []string
+	for _, ref := range m.refs {
+		encoded, err := encode(ref)
+		if err != nil {
+			return nil, err
+		}
+		switch ref.Kind {
+		case "audio":
+			audios = append(audios, encoded)
+		case "video":
+			videos = append(videos, encoded)
+		default:
+			images = append(images, encoded)
+		}
 	}
 	if err := m.validate(currentSettings()); err != nil {
 		return nil, err
 	}
 	if m.video {
-		frame := ""
-		if m.start {
-			frame, images = images[0], images[1:]
-		}
-		return relay.video(buildVideoRequest(settings.VideoModel, m.prompt, frame, images), m.prompt, settings.VideoModel)
+		combined := append(append(append([]string{}, images...), audios...), videos...)
+		counts := service.StudioReferenceCounts{Images: len(images), Audio: len(audios), Video: len(videos)}
+		payload := buildVideoPayload(m.modelName(settings), m.prompt, startFrame, endFrame, combined, counts, resolved)
+		return relay.video(payload, m.prompt, m.modelName(settings), resolved)
 	}
-	payload := map[string]any{"model": settings.ImageModel, "prompt": m.prompt, "n": 1}
+	payload := map[string]any{"model": m.modelName(settings), "prompt": m.prompt, "n": 1}
 	if len(images) > 0 {
 		payload["images"] = images
+	}
+	if resolved.quality != "" {
+		payload["quality"] = resolved.quality
+	}
+	if resolved.size != "" {
+		payload["size"] = resolved.size
+	}
+	if resolved.ratio != "" {
+		payload["ratio"] = resolved.ratio
 	}
 	var response struct {
 		Data  []dto.ImageData       `json:"data"`
@@ -382,6 +957,30 @@ func (b *Bot) downloadImage(ctx context.Context, raw string, limit int) ([]byte,
 	return data, nil
 }
 
+// downloadReference fetches one Studio reference of the given format, enforcing
+// the model's byte limit and verifying the real content matches the extension.
+func (b *Bot) downloadReference(ctx context.Context, raw, format string, limit int64) ([]byte, error) {
+	if raw == "" || limit < 1 {
+		return nil, errors.New("Missing or oversized reference.")
+	}
+	res, err := b.fetchImage(ctx, raw)
+	if err != nil {
+		return nil, errors.New("Reference download unavailable.")
+	}
+	defer res.Body.Close()
+	if res.StatusCode == 429 {
+		return nil, fmt.Errorf("Reference download rate limited (429); retry after %d s", int64(time.Until(service.FetchRetryDeadline(res.Header.Get("Retry-After"), time.Now()))/time.Second)+1)
+	}
+	if res.StatusCode != 200 || (res.ContentLength > 0 && res.ContentLength > limit) {
+		return nil, errors.New("Reference unavailable or too large.")
+	}
+	data, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
+	if err != nil || len(data) == 0 || int64(len(data)) > limit || !service.StudioReferenceContentMatches(format, data) {
+		return nil, errors.New("Invalid or oversized reference.")
+	}
+	return data, nil
+}
+
 func videoReferenceImageURLs(attachments []*discordgo.MessageAttachment) []string {
 	var urls []string
 	for _, a := range attachments {
@@ -403,6 +1002,121 @@ func videoReferenceImageURLs(attachments []*discordgo.MessageAttachment) []strin
 	return urls
 }
 
+// attachmentFormat derives the lowercase Studio format name of a Discord
+// attachment from its content type or filename extension.
+func attachmentFormat(a *discordgo.MessageAttachment) string {
+	if a == nil {
+		return ""
+	}
+	contentType, _, _ := strings.Cut(strings.ToLower(a.ContentType), ";")
+	switch contentType {
+	case "image/png":
+		return "png"
+	case "image/jpeg", "image/jpg":
+		return "jpg"
+	case "image/webp":
+		return "webp"
+	case "image/gif":
+		return "gif"
+	case "video/mp4":
+		return "mp4"
+	case "video/webm":
+		return "webm"
+	case "video/quicktime":
+		return "mov"
+	case "audio/mpeg", "audio/mp3":
+		return "mp3"
+	case "audio/wav", "audio/x-wav", "audio/wave":
+		return "wav"
+	case "audio/ogg":
+		return "ogg"
+	case "audio/mp4", "audio/x-m4a", "audio/m4a":
+		return "m4a"
+	}
+	ext := strings.TrimPrefix(strings.ToLower(path.Ext(a.Filename)), ".")
+	if _, ok := service.StudioReferenceFormats[ext]; ok {
+		return ext
+	}
+	return ""
+}
+
+// mediaRefFromAttachment validates one Discord attachment against the selected
+// model's reference rules (format allowlist and MiB limit). With no configured
+// model only images within the legacy 8 MiB bound are accepted.
+func mediaRefFromAttachment(a *discordgo.MessageAttachment, model *operation_setting.MediaModel) (mediaRef, bool) {
+	if a == nil || strings.TrimSpace(a.URL) == "" {
+		return mediaRef{}, false
+	}
+	format := attachmentFormat(a)
+	info, ok := service.StudioReferenceFormats[format]
+	if !ok {
+		return mediaRef{}, false
+	}
+	if model == nil {
+		if info.Kind != "image" || a.Size < 0 || a.Size > 8<<20 {
+			return mediaRef{}, false
+		}
+	} else {
+		if !model.ReferenceFileLimits.AllowsFormat(format) {
+			return mediaRef{}, false
+		}
+		limit, err := service.StudioReferenceLimitBytes(model.ReferenceFileLimits, format)
+		if err != nil {
+			return mediaRef{}, false
+		}
+		if a.Size < 0 || (a.Size > 0 && int64(a.Size) > limit) {
+			return mediaRef{}, false
+		}
+	}
+	return mediaRef{URL: a.URL, Format: format, Kind: info.Kind, Name: a.Filename}, true
+}
+
+// classifyAttachments turns Discord message attachments into start/end frames
+// and references. When hasStart/hasEnd are set, the first matching image
+// attachments become the frames; everything else is a reference.
+func classifyAttachments(attachments []*discordgo.MessageAttachment, model *operation_setting.MediaModel, hasStart, hasEnd bool) (startRef, endRef *mediaRef, refs []mediaRef, invalid bool) {
+	for _, attachment := range attachments {
+		if attachment == nil {
+			continue
+		}
+		ref, ok := mediaRefFromAttachment(attachment, model)
+		if !ok {
+			invalid = true
+			continue
+		}
+		if ref.Kind == "image" && hasStart && startRef == nil {
+			copied := ref
+			startRef = &copied
+			continue
+		}
+		if ref.Kind == "image" && hasEnd && endRef == nil {
+			copied := ref
+			endRef = &copied
+			continue
+		}
+		refs = append(refs, ref)
+	}
+	return startRef, endRef, refs, invalid
+}
+
+// refFromInteractionAttachment resolves one attachment option to a mediaRef.
+func refFromInteractionAttachment(data discordgo.ApplicationCommandInteractionData, optionName string, model *operation_setting.MediaModel) (mediaRef, bool, bool) {
+	option := data.GetOption(optionName)
+	if option == nil {
+		return mediaRef{}, false, false
+	}
+	id, ok := option.Value.(string)
+	if !ok || option.Type != discordgo.ApplicationCommandOptionAttachment || data.Resolved == nil {
+		return mediaRef{}, true, true
+	}
+	attachment := data.Resolved.Attachments[id]
+	ref, valid := mediaRefFromAttachment(attachment, model)
+	if !valid {
+		return mediaRef{}, true, true
+	}
+	return ref, true, false
+}
+
 func buildVideoRequest(modelName, prompt, startFrame string, references []string) map[string]any {
 	request := map[string]any{"model": modelName, "prompt": prompt}
 	if startFrame != "" {
@@ -415,7 +1129,34 @@ func buildVideoRequest(modelName, prompt, startFrame string, references []string
 	return request
 }
 
-func (l *localRelay) video(payload map[string]any, prompt, modelName string) (*mediaOutput, error) {
+// buildVideoPayload builds the /v1/videos submission body including every
+// supported Studio option when the model is configured in the catalog.
+func buildVideoPayload(modelName, prompt, startFrame, endFrame string, references []string, counts service.StudioReferenceCounts, resolved resolvedMedia) map[string]any {
+	request := buildVideoRequest(modelName, prompt, startFrame, references)
+	if endFrame != "" {
+		request["end_frame"] = endFrame
+	}
+	if resolved.durationSet && resolved.duration > 0 {
+		request["duration"] = resolved.duration
+	}
+	if resolved.quality != "" {
+		request["quality"] = resolved.quality
+	}
+	if resolved.ratio != "" {
+		request["ratio"] = resolved.ratio
+	}
+	if counts.Audio > 0 || counts.Video > 0 {
+		request["metadata"] = map[string]any{
+			"reference_images":       references,
+			"reference_image_count":  counts.Images,
+			"reference_audio_count":  counts.Audio,
+			"reference_video_count":  counts.Video,
+		}
+	}
+	return request
+}
+
+func (l *localRelay) video(payload map[string]any, prompt, modelName string, resolved resolvedMedia) (*mediaOutput, error) {
 	const videos = "/v1/videos"
 	var task dto.OpenAIVideo
 	if _, _, err := l.request(videos, payload, &task); err != nil {
@@ -470,6 +1211,7 @@ func (l *localRelay) video(payload map[string]any, prompt, modelName string) (*m
 				contentType: "video/" + ext,
 				publicURL:   publicURL,
 				taskID:      id,
+				accountID:   l.accountID,
 			}, nil
 		case "queued", "pending", "submitted", "in_progress", "processing", "running":
 		default:
@@ -479,33 +1221,54 @@ func (l *localRelay) video(payload map[string]any, prompt, modelName string) (*m
 	return nil, errors.New("Video is still processing. Check the task before resubmitting.")
 }
 
+// findStudioItemByItemID locates the stored Studio item of a Discord video
+// without requiring the Discord account to be linked to a site user.
+func findStudioItemByItemID(itemID string) (*model.StudioItem, error) {
+	if strings.TrimSpace(itemID) == "" || model.DB == nil {
+		return nil, errors.New("item unavailable")
+	}
+	var item model.StudioItem
+	if err := model.DB.Where("item_id = ?", itemID).Limit(1).Find(&item).Error; err != nil || item.ID == 0 {
+		return nil, errors.New("item unavailable")
+	}
+	return &item, nil
+}
+
 // handleVideoComponent handles the creator-only Delete and Send to DM buttons
 // attached to a completed Discord video panel.
 func (b *Bot) handleVideoComponent(s *discordgo.Session, i *discordgo.InteractionCreate, customID string) {
+	lang := NormalizeBotLanguage(currentSettings().Language)
+	respondError := func(text string) {
+		_ = s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
+			Type: discordgo.InteractionResponseChannelMessageWithSource,
+			Data: &discordgo.InteractionResponseData{Content: text, Flags: discordgo.MessageFlagsEphemeral},
+		})
+	}
 	parts := strings.SplitN(customID, ":", 4)
-	if len(parts) != 4 || i.Message == nil || i.User == nil {
+	if len(parts) != 4 || interactionUserID(i) == "" {
+		respondError(botText(lang, "error.friendly"))
 		return
 	}
 	action, creatorID, itemID := parts[1], parts[2], parts[3]
-	if i.User.ID != creatorID {
-		_ = s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
-			Type: discordgo.InteractionResponseChannelMessageWithSource,
-			Data: &discordgo.InteractionResponseData{Content: "Only the user who created this video can use this button.", Flags: discordgo.MessageFlagsEphemeral},
-		})
+	if interactionUserID(i) != creatorID {
+		respondError(botText(lang, "owner.only"))
 		return
 	}
-	user, err := findUserByDiscordID(creatorID)
-	if err != nil || user == nil {
-		_ = s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
-			Type: discordgo.InteractionResponseChannelMessageWithSource,
-			Data: &discordgo.InteractionResponseData{Content: "The linked account could not be found.", Flags: discordgo.MessageFlagsEphemeral},
-		})
-		return
+	item, itemErr := findStudioItemByItemID(itemID)
+	if itemErr != nil || item == nil {
+		if user, userErr := findUserByDiscordID(creatorID); userErr == nil && user != nil {
+			if linkedItem, linkedErr := model.GetStudioItem(user.Id, itemID); linkedErr == nil {
+				item = linkedItem
+			}
+		}
 	}
 	if action == "del" {
 		_ = s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{Type: discordgo.InteractionResponseDeferredMessageUpdate})
-		_ = s.ChannelMessageDelete(i.ChannelID, i.Message.ID)
-		if item, itemErr := model.GetStudioItem(user.Id, itemID); itemErr == nil && item != nil {
+		channelID := i.ChannelID
+		if i.Message != nil && i.Message.ID != "" {
+			_ = s.ChannelMessageDelete(channelID, i.Message.ID)
+		}
+		if item != nil {
 			var payload struct {
 				Discord struct {
 					ChannelID     string `json:"channel_id"`
@@ -514,30 +1277,33 @@ func (b *Bot) handleVideoComponent(s *discordgo.Session, i *discordgo.Interactio
 				} `json:"discord"`
 			}
 			if common.UnmarshalJsonStr(item.Payload, &payload) == nil {
-				channelID := payload.Discord.ChannelID
-				if channelID == "" {
-					channelID = i.ChannelID
+				storedChannel := payload.Discord.ChannelID
+				if storedChannel == "" {
+					storedChannel = channelID
 				}
 				if payload.Discord.FileMessageID != "" {
-					_ = s.ChannelMessageDelete(channelID, payload.Discord.FileMessageID)
+					_ = s.ChannelMessageDelete(storedChannel, payload.Discord.FileMessageID)
 				}
-				if payload.Discord.MessageID != "" && payload.Discord.MessageID != i.Message.ID {
-					_ = s.ChannelMessageDelete(channelID, payload.Discord.MessageID)
+				if payload.Discord.MessageID != "" && (i.Message == nil || payload.Discord.MessageID != i.Message.ID) {
+					_ = s.ChannelMessageDelete(storedChannel, payload.Discord.MessageID)
 				}
 			}
 		}
 		return
 	}
 	if action != "dm" {
+		respondError(botText(lang, "error.friendly"))
 		return
 	}
 	_ = s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
 		Type: discordgo.InteractionResponseDeferredChannelMessageWithSource,
 		Data: &discordgo.InteractionResponseData{Flags: discordgo.MessageFlagsEphemeral},
 	})
-	item, itemErr := model.GetStudioItem(user.Id, itemID)
-	if itemErr != nil || item == nil {
-		_, _ = s.FollowupMessageCreate(i.Interaction, true, &discordgo.WebhookParams{Content: "The generated video is no longer available.", Flags: discordgo.MessageFlagsEphemeral})
+	replyEphemeral := func(text string) {
+		_, _ = s.FollowupMessageCreate(i.Interaction, true, &discordgo.WebhookParams{Content: text, Flags: discordgo.MessageFlagsEphemeral})
+	}
+	if item == nil {
+		replyEphemeral(botText(lang, "video.no_longer"))
 		return
 	}
 	var payload struct {
@@ -549,20 +1315,24 @@ func (b *Bot) handleVideoComponent(s *discordgo.Session, i *discordgo.Interactio
 	if commonErr := common.UnmarshalJsonStr(item.Payload, &payload); commonErr != nil {
 		payload.URLs = nil
 	}
+	taskID := strings.TrimSpace(payload.TaskID)
+	if taskID == "" {
+		taskID = strings.TrimPrefix(itemID, "discord-")
+	}
 	videoURL := ""
 	if len(payload.URLs) > 0 {
 		videoURL = strings.TrimSpace(payload.URLs[0])
 	}
-	if videoURL == "" && payload.TaskID != "" {
-		videoURL = model.DiscordVideoPublicURL(user.Id, payload.TaskID)
+	if videoURL == "" && taskID != "" && item.UserId > 0 {
+		videoURL = model.DiscordVideoPublicURL(item.UserId, taskID)
 	}
 	if videoURL == "" {
-		_, _ = s.FollowupMessageCreate(i.Interaction, true, &discordgo.WebhookParams{Content: "The generated video is no longer available.", Flags: discordgo.MessageFlagsEphemeral})
+		replyEphemeral(botText(lang, "video.no_longer"))
 		return
 	}
 	dm, dmErr := s.UserChannelCreate(creatorID)
 	if dmErr != nil || dm == nil {
-		_, _ = s.FollowupMessageCreate(i.Interaction, true, &discordgo.WebhookParams{Content: "Could not open a direct message channel. Allow DMs from server members and try again.", Flags: discordgo.MessageFlagsEphemeral})
+		replyEphemeral(botText(lang, "video.dm_unavailable"))
 		return
 	}
 	base := strings.TrimRight(strings.TrimSpace(system_setting.ServerAddress), "/")
@@ -577,12 +1347,12 @@ func (b *Bot) handleVideoComponent(s *discordgo.Session, i *discordgo.Interactio
 			Files:   []*discordgo.File{{Name: name, ContentType: contentType, Reader: bytes.NewReader(data)}},
 		})
 		if sendErr == nil {
-			_, _ = s.FollowupMessageCreate(i.Interaction, true, &discordgo.WebhookParams{Content: "The video was sent to your DMs.", Flags: discordgo.MessageFlagsEphemeral})
+			replyEphemeral(botText(lang, "video.dm_sent"))
 			return
 		}
 	}
 	_, _ = s.ChannelMessageSend(dm.ID, fmt.Sprintf("Your generated video (%s): %s", payload.Prompt, absolute))
-	_, _ = s.FollowupMessageCreate(i.Interaction, true, &discordgo.WebhookParams{Content: "The video link was sent to your DMs.", Flags: discordgo.MessageFlagsEphemeral})
+	replyEphemeral(botText(lang, "video.dm_sent_link"))
 }
 
 func readDiscordVideoBytes(publicURL string, limit int64) ([]byte, string, string) {

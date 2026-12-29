@@ -5,16 +5,43 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	rootcommon "github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestAepiTaskPollRateLimitDoesNotBlockLaterPoll(t *testing.T) {
+	service.InitHttpClient()
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/v1/jobs/job_fixture", r.URL.Path)
+		assert.Equal(t, "Bearer fixture-key", r.Header.Get("Authorization"))
+		if calls.Add(1) == 1 {
+			w.Header().Set("Retry-After", "90001")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		_, _ = w.Write([]byte(`{"id":"job_fixture","status":"done"}`))
+	}))
+	t.Cleanup(server.Close)
+	adaptor := &TaskAdaptor{}
+	_, err := adaptor.FetchTask(server.URL, "fixture-key", map[string]any{"task_id": "job_fixture"}, "")
+	require.Error(t, err)
+	assert.ErrorContains(t, err, "HTTP 429")
+	response, err := adaptor.FetchTask(server.URL, "fixture-key", map[string]any{"task_id": "job_fixture"}, "")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = response.Body.Close() })
+	assert.Equal(t, http.StatusOK, response.StatusCode)
+	assert.EqualValues(t, 2, calls.Load())
+}
 
 func TestParseAspectAndResolution(t *testing.T) {
 	tests := []struct {

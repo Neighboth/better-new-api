@@ -21,6 +21,16 @@ import (
 )
 
 func ImageHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types.NewAPIError) {
+	// Adaptors may rebuild multipart bodies with another boundary. That header
+	// belongs to this attempt, never to a later passthrough of the original body.
+	originalContentType := c.Request.Header.Values("Content-Type")
+	defer func() {
+		if originalContentType == nil {
+			c.Request.Header.Del("Content-Type")
+		} else {
+			c.Request.Header["Content-Type"] = originalContentType
+		}
+	}()
 	info.InitChannelMeta(c)
 
 	imageReq, ok := info.Request.(*dto.ImageRequest)
@@ -51,7 +61,16 @@ func ImageHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 		if err != nil {
 			return types.NewErrorWithStatusCode(err, types.ErrorCodeReadRequestBodyFailed, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 		}
-		requestBody = common.NewReplayableBodyReader(storage)
+		model := ""
+		if info.SelectedVariantName != "" {
+			model = info.UpstreamModelName
+		}
+		body, closer, err := relaycommon.NewModelPassthroughBody(storage, c.Request.Header.Get("Content-Type"), model)
+		if err != nil {
+			return types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
+		}
+		defer closer.Close()
+		requestBody = body
 	} else {
 		convertedRequest, err := adaptor.ConvertImageRequest(c, info, *request)
 		if err != nil {
@@ -59,9 +78,14 @@ func ImageHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 		}
 		relaycommon.AppendRequestConversionFromRequest(info, convertedRequest)
 
-		switch convertedRequest.(type) {
+		switch convertedRequest := convertedRequest.(type) {
 		case *bytes.Buffer:
-			requestBody = convertedRequest.(io.Reader)
+			body, closer, err := relaycommon.NewOutboundJSONBody(convertedRequest.Bytes())
+			if err != nil {
+				return types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
+			}
+			defer closer.Close()
+			requestBody = body
 		default:
 			jsonData, err := common.Marshal(convertedRequest)
 			if err != nil {

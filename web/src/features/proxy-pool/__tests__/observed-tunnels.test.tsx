@@ -182,8 +182,12 @@ describe('Observed tunnel counts', () => {
     const row = await screen.findByRole('row', {
       name: /Authorized tunnel channel/,
     })
-    expect(within(row).getByText(/Psiphon 3 · VPNGate 2\/4/)).toBeVisible()
-    expect(row).not.toHaveTextContent('3/24')
+    expect(
+      within(row).getByText(
+        /Psiphon 3\/24 · VPNGate 2\/4 · WARP 0\/1 · Proxy Lists 0/
+      )
+    ).toBeVisible()
+    expect(row).not.toHaveTextContent('Psiphon 24/24')
     const user = userEvent.setup()
     await user.click(
       within(row).getByRole('button', { name: 'Channel detail' })
@@ -217,7 +221,9 @@ describe('Observed tunnel counts', () => {
     const row = await screen.findByRole('row', {
       name: /Authorized tunnel channel/,
     })
-    expect(row).toHaveTextContent('VPNGate 2/—')
+    expect(row).toHaveTextContent(
+      'Psiphon 0/24 · VPNGate 2/24 · WARP 0/1 · Proxy Lists 0'
+    )
     await userEvent
       .setup()
       .click(within(row).getByRole('button', { name: 'Channel detail' }))
@@ -235,7 +241,11 @@ describe('Observed tunnel counts', () => {
     const row = await screen.findByRole('row', {
       name: /Authorized tunnel channel/,
     })
-    expect(within(row).getByText(/Psiphon 0 · VPNGate 2\/4/)).toBeVisible()
+    expect(
+      within(row).getByText(
+        /Psiphon 0\/24 · VPNGate 2\/4 · WARP 0\/1 · Proxy Lists 0/
+      )
+    ).toBeVisible()
     expect(row).not.toHaveTextContent('Psiphon 24')
   })
 
@@ -330,7 +340,9 @@ describe('Observed tunnel counts', () => {
       .setup()
       .click(within(row).getByRole('button', { name: 'Channel detail' }))
     await waitFor(() =>
-      expect(row).toHaveTextContent('Psiphon 0 · VPNGate 24/24')
+      expect(row).toHaveTextContent(
+        'Psiphon 0/24 · VPNGate 24/24 · WARP 0/1 · Proxy Lists 0'
+      )
     )
   })
 
@@ -409,8 +421,77 @@ describe('Observed tunnel counts', () => {
     })
     await waitFor(() =>
       expect(row).toHaveTextContent(
-        'Psiphon 3 · VPNGate 2/24 · WARP 1/1 · Proxy Lists 18'
+        'Psiphon 3/24 · VPNGate 2/24 · WARP 1/1 · Proxy Lists 18'
       )
     )
+  })
+
+  it('includes WARP and Proxy Lists counts in the bind button hover info', async () => {
+    vi.mocked(api.get).mockImplementation(async (url) => {
+      if (url === '/api/proxy-pool/channels') {
+        return {
+          data: {
+            success: true,
+            data: [
+              {
+                id: 2,
+                name: 'Unbound anon channel',
+                type: 65,
+                status: 1,
+                group: 'default',
+                multi_key_size: 1,
+                assigned_keys: 0,
+                psiphon_enabled: false,
+                psiphon_tunnel_count: 0,
+                psiphon_target_tunnels: 24,
+                vpngate_active_slots: 0,
+                vpngate_target_slots: 24,
+                warp_enabled: true,
+                warp_status: 'stopped',
+                proxy_list_total: 5,
+              },
+            ],
+          },
+        }
+      }
+      if (String(url).startsWith('/api/proxy-pool/public-lists?')) {
+        return {
+          data: {
+            success: true,
+            data: {
+              items: [],
+              total: 5,
+              page: 1,
+              page_size: 20,
+              check_scope: 'egress_only',
+            },
+          },
+        }
+      }
+      return { data: { success: true, data: [] } }
+    })
+    const localClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    clients.push(localClient)
+    render(
+      <QueryClientProvider client={localClient}>
+        <ProxyPool />
+      </QueryClientProvider>
+    )
+    const row = await screen.findByRole('row', {
+      name: /Unbound anon channel/,
+    })
+    const user = userEvent.setup()
+    await user.hover(
+      within(row).getByRole('button', {
+        name: 'Enable VPNGate + Psiphon',
+      })
+    )
+    expect(
+      await screen.findByText(
+        'Psiphon 0/24 · VPNGate 0/24 · WARP 0/1 · Proxy Lists 5'
+      )
+    ).toBeVisible()
   })
 })

@@ -399,6 +399,46 @@ func fetchChannelUpstreamModelIDs(channel *model.Channel) ([]string, error) {
 	if channel.Type == constant.ChannelTypeCodex {
 		return service.FetchCodexChannelModels(channel)
 	}
+	if channel.Type == constant.ChannelTypeDeepGram {
+		key, _, apiErr := channel.GetNextEnabledKey()
+		if apiErr != nil {
+			return nil, apiErr
+		}
+		headers, err := buildFetchModelsHeaders(channel, key)
+		if err != nil {
+			return nil, err
+		}
+		endpoint := strings.TrimSuffix(strings.TrimRight(baseURL, "/"), "/v1") + "/v1/models"
+		body, err := getFetchModelsResponseBody(http.MethodGet, endpoint, channel, headers)
+		if err != nil {
+			return nil, sanitizeFetchModelsError(err, key)
+		}
+		type deepgramModel struct {
+			CanonicalName string `json:"canonical_name"`
+			Batch         *bool  `json:"batch"`
+		}
+		var result struct {
+			STT []deepgramModel `json:"stt"`
+			TTS []deepgramModel `json:"tts"`
+		}
+		if err := common.Unmarshal(body, &result); err != nil {
+			return nil, fmt.Errorf("invalid Deepgram models response")
+		}
+		var ids []string
+		for _, m := range result.STT {
+			if m.Batch == nil || *m.Batch {
+				ids = append(ids, m.CanonicalName)
+			}
+		}
+		for _, m := range result.TTS {
+			ids = append(ids, m.CanonicalName)
+		}
+		ids = normalizeModelNames(ids)
+		if len(ids) == 0 {
+			return nil, fmt.Errorf("Deepgram response contains no supported REST model IDs")
+		}
+		return ids, nil
+	}
 
 	if channel.Type == constant.ChannelTypeOpenCode {
 		reqHeaders := make(http.Header)
@@ -582,6 +622,12 @@ func fetchChannelUpstreamModelIDs(channel *model.Channel) ([]string, error) {
 		return []string{}, nil
 	}
 
+	trimmedBaseURL := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if trimmedBaseURL == "" {
+		return nil, fmt.Errorf("base URL is required to fetch upstream models for this channel type")
+	}
+	baseURL = trimmedBaseURL
+
 	var url string
 	switch channel.Type {
 	case constant.ChannelTypeAli:
@@ -595,17 +641,27 @@ func fetchChannelUpstreamModelIDs(channel *model.Channel) ([]string, error) {
 	case constant.ChannelTypeVolcEngine:
 		if plan, ok := constant.ChannelSpecialBases[baseURL]; ok && plan.OpenAIBaseURL != "" {
 			url = fmt.Sprintf("%s/v1/models", plan.OpenAIBaseURL)
+		} else if strings.HasSuffix(baseURL, "/v1") {
+			url = fmt.Sprintf("%s/models", baseURL)
 		} else {
 			url = fmt.Sprintf("%s/v1/models", baseURL)
 		}
 	case constant.ChannelTypeMoonshot:
 		if plan, ok := constant.ChannelSpecialBases[baseURL]; ok && plan.OpenAIBaseURL != "" {
 			url = fmt.Sprintf("%s/models", plan.OpenAIBaseURL)
+		} else if strings.HasSuffix(baseURL, "/v1") {
+			url = fmt.Sprintf("%s/models", baseURL)
 		} else {
 			url = fmt.Sprintf("%s/v1/models", baseURL)
 		}
 	default:
-		url = fmt.Sprintf("%s/v1/models", baseURL)
+		// Newer OpenAI-compatible providers store their default base URL with
+		// the /v1 suffix already included. Avoid duplicating it.
+		if strings.HasSuffix(baseURL, "/v1") {
+			url = fmt.Sprintf("%s/models", baseURL)
+		} else {
+			url = fmt.Sprintf("%s/v1/models", baseURL)
+		}
 	}
 
 	key, _, apiErr := channel.GetNextEnabledKey()

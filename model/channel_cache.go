@@ -1,7 +1,6 @@
 package model
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math/rand"
@@ -64,7 +63,7 @@ func InitChannelCache() {
 			if newGroup2model2channels[group] == nil {
 				newGroup2model2channels[group] = make(map[string][]int)
 			}
-			models := strings.Split(channel.Models, ",")
+			models := channel.PublishedModels()
 			for _, model := range models {
 				model = strings.TrimSpace(model)
 				if model == "" {
@@ -74,21 +73,6 @@ func InitChannelCache() {
 					newGroup2model2channels[group][model] = make([]int, 0)
 				}
 				newGroup2model2channels[group][model] = append(newGroup2model2channels[group][model], channel.Id)
-			}
-			if channel.ModelMapping != nil && *channel.ModelMapping != "" {
-				var mapping map[string]string
-				if err := json.Unmarshal([]byte(*channel.ModelMapping), &mapping); err == nil {
-					for originModel := range mapping {
-						originModel = strings.TrimSpace(originModel)
-						if originModel == "" {
-							continue
-						}
-						if _, ok := newGroup2model2channels[group][originModel]; !ok {
-							newGroup2model2channels[group][originModel] = make([]int, 0)
-						}
-						newGroup2model2channels[group][originModel] = append(newGroup2model2channels[group][originModel], channel.Id)
-					}
-				}
 			}
 		}
 	}

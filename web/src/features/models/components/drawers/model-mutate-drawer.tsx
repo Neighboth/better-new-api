@@ -72,6 +72,7 @@ import {
 } from '@/components/ui/sheet'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
+import { useSiteModelOptions } from '@/features/channels/hooks/use-site-model-options'
 import {
   useSystemOptions,
   getOptionValue,
@@ -114,6 +115,9 @@ const extendedModelFormSchema = z.object({
   pin_color: z.string().optional(),
   announcement_bar: z.string().optional(),
   artificial_analysis_id: z.string().optional(),
+  prompt_model_enabled: z.boolean().optional(),
+  prompt_model_backend: z.string().optional(),
+  prompt_model_system_prompt: z.string().optional(),
   price: z.string().optional(),
   ratio: z.string().optional(),
   cacheRatio: z.string().optional(),
@@ -465,6 +469,9 @@ export function ModelMutateDrawer({
       pin_color: 'amber',
       announcement_bar: '',
       artificial_analysis_id: '',
+      prompt_model_enabled: false,
+      prompt_model_backend: '',
+      prompt_model_system_prompt: '',
       price: '',
       ratio: '',
       cacheRatio: '',
@@ -479,6 +486,13 @@ export function ModelMutateDrawer({
   // as the model it picks. The pricing section is meaningless for it.
   const watchedModelName = form.watch('model_name')
   const isAutoModel = (watchedModelName ?? '').trim().toLowerCase() === 'auto'
+  const promptModelEnabled = Boolean(form.watch('prompt_model_enabled'))
+  const { modelOptions, modelEmptyText } = useSiteModelOptions(
+    open && promptModelEnabled
+  )
+  const promptBackendOptions = modelOptions.filter(
+    (option) => option.value !== (watchedModelName ?? '').trim()
+  )
 
   const validateNumber = (value: string) => {
     if (value === '') return true
@@ -585,6 +599,9 @@ export function ModelMutateDrawer({
         pin_color: model.pin_color || 'amber',
         announcement_bar: model.announcement_bar || '',
         artificial_analysis_id: model.artificial_analysis_id || '',
+        prompt_model_enabled: Boolean(model.prompt_model_enabled),
+        prompt_model_backend: model.prompt_model_backend || '',
+        prompt_model_system_prompt: model.prompt_model_system_prompt || '',
         ...pricing.fields,
       })
     } else if (open && !isEditing) {
@@ -627,6 +644,9 @@ export function ModelMutateDrawer({
         pin_color: 'amber',
         announcement_bar: '',
         artificial_analysis_id: '',
+        prompt_model_enabled: false,
+        prompt_model_backend: '',
+        prompt_model_system_prompt: '',
         ...pricing.fields,
       })
     }
@@ -635,6 +655,25 @@ export function ModelMutateDrawer({
 
   const onSubmit = useCallback(
     async (values: ExtendedModelFormValues): Promise<void> => {
+      const promptEnabled = Boolean(values.prompt_model_enabled)
+      const promptBackend = (values.prompt_model_backend ?? '').trim()
+      const promptText = (values.prompt_model_system_prompt ?? '').trim()
+      if (promptEnabled) {
+        if (!promptBackend) {
+          toast.error(t('A background model is required for a prompt model.'))
+          return
+        }
+        if (promptBackend === (values.model_name ?? '').trim()) {
+          toast.error(
+            t('The background model cannot be the same as this model ID.')
+          )
+          return
+        }
+        if (!promptText) {
+          toast.error(t('A system prompt is required for a prompt model.'))
+          return
+        }
+      }
       setIsSubmitting(true)
       try {
         const submitData = {
@@ -644,6 +683,9 @@ export function ModelMutateDrawer({
           tags: Array.isArray(values.tags) ? values.tags.join(',') : '',
           status: values.status ? 1 : 0,
           sync_official: values.sync_official ? 1 : 0,
+          prompt_model_enabled: promptEnabled,
+          prompt_model_backend: promptEnabled ? promptBackend : '',
+          prompt_model_system_prompt: promptEnabled ? promptText : '',
         }
 
         // Remove ratio fields from model data (they're stored in system settings)
@@ -916,6 +958,7 @@ export function ModelMutateDrawer({
       updateOption,
       localizedData,
       chargeScope,
+      t,
     ]
   )
 
@@ -956,6 +999,109 @@ export function ModelMutateDrawer({
               <h3 className='text-sm font-semibold'>
                 {t('Basic Information')}
               </h3>
+
+              {/* Prompt model */}
+              <div className='border-primary/20 bg-muted/10 space-y-3 rounded-xl border p-3'>
+                <FormField
+                  control={form.control}
+                  name='prompt_model_enabled'
+                  render={({ field }) => (
+                    <FormItem className='flex flex-row items-center justify-between gap-3 space-y-0'>
+                      <div className='space-y-1'>
+                        <FormLabel className='text-sm font-medium'>
+                          {t('Prompt model')}
+                        </FormLabel>
+                        <FormDescription>
+                          {t(
+                            'Send requests to a background model together with a system prompt. If that fails, the same model ID is tried without the prompt.'
+                          )}
+                        </FormDescription>
+                      </div>
+                      <FormControl>
+                        <Switch
+                          checked={Boolean(field.value)}
+                          onCheckedChange={field.onChange}
+                        />
+                      </FormControl>
+                    </FormItem>
+                  )}
+                />
+                {promptModelEnabled && (
+                  <div className='space-y-3 border-t pt-3'>
+                    <FormField
+                      control={form.control}
+                      name='prompt_model_backend'
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>{t('Background model')}</FormLabel>
+                          <Select
+                            items={promptBackendOptions}
+                            value={field.value || undefined}
+                            onValueChange={(value) =>
+                              field.onChange(value ?? '')
+                            }
+                          >
+                            <FormControl>
+                              <SelectTrigger className='w-full'>
+                                <SelectValue
+                                  placeholder={t('Select background model')}
+                                />
+                              </SelectTrigger>
+                            </FormControl>
+                            <SelectContent alignItemWithTrigger={false}>
+                              <SelectGroup>
+                                {promptBackendOptions.map((option) => (
+                                  <SelectItem
+                                    key={option.value}
+                                    value={option.value}
+                                  >
+                                    {option.label}
+                                  </SelectItem>
+                                ))}
+                              </SelectGroup>
+                              {promptBackendOptions.length === 0 && (
+                                <div className='text-muted-foreground px-2 py-1.5 text-xs'>
+                                  {modelEmptyText}
+                                </div>
+                              )}
+                            </SelectContent>
+                          </Select>
+                          <FormDescription>
+                            {t(
+                              'The model that actually generates the answer. Shown by display name.'
+                            )}
+                          </FormDescription>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                    <FormField
+                      control={form.control}
+                      name='prompt_model_system_prompt'
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>{t('System prompt')}</FormLabel>
+                          <FormControl>
+                            <Textarea
+                              rows={4}
+                              placeholder={t(
+                                'You are a helpful assistant that...'
+                              )}
+                              {...field}
+                            />
+                          </FormControl>
+                          <FormDescription>
+                            {t(
+                              'System prompt sent to the background model for every request to this model.'
+                            )}
+                          </FormDescription>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                  </div>
+                )}
+              </div>
 
               {/* Multi-language Selector */}
               <div className='border-primary/20 bg-muted/10 space-y-2 rounded-xl border p-3'>

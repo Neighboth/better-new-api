@@ -21,6 +21,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -61,6 +62,7 @@ export function ByogUserDashboard() {
   const [selectedNode, setSelectedNode] = useState<ByogNode | null>(null)
   const [configOpen, setConfigOpen] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
+  const [nodeToDelete, setNodeToDelete] = useState<string | null>(null)
   const [diskAllocations, setDiskAllocations] = useState<Record<string, number>>({})
 
   useEffect(() => {
@@ -181,12 +183,18 @@ export function ByogUserDashboard() {
     }
   }
 
-  const handleDeleteNode = async (nodeId: string) => {
-    if (!confirm(t('byog.confirm_delete_device'))) return
+  const handleDeleteNode = (nodeId: string) => {
+    setNodeToDelete(nodeId)
+  }
+
+  const confirmDeleteNode = async () => {
+    if (!nodeToDelete) return
+    const nodeId = nodeToDelete
     try {
       await deleteNode(nodeId)
       setNodes((prev) => prev.filter((n) => n.node_id !== nodeId && String(n.id) !== nodeId))
       toast.success(t('byog.device_deleted_success'))
+      setNodeToDelete(null)
       fetchData()
     } catch (err: any) {
       toast.error(err.message || t('byog.delete_error'))
@@ -454,6 +462,17 @@ export function ByogUserDashboard() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      <ConfirmDialog
+        open={nodeToDelete !== null}
+        onOpenChange={(next) => {
+          if (!next) setNodeToDelete(null)
+        }}
+        title={t('Delete device')}
+        desc={t('byog.confirm_delete_device')}
+        destructive
+        confirmText={t('common.delete')}
+        handleConfirm={() => void confirmDeleteNode()}
+      />
     </div>
   )
 }

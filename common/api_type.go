@@ -167,6 +167,8 @@ func ChannelType2APIType(channelType int) (int, bool) {
 		apiType = constant.APITypeOpenAI
 	case constant.ChannelTypeGLHF:
 		apiType = constant.APITypeOpenAI
+	case constant.ChannelTypeDeepGram:
+		apiType = constant.APITypeDeepGram
 	}
 	if apiType == -1 {
 		return constant.APITypeOpenAI, false

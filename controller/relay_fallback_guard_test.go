@@ -10,6 +10,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -70,4 +71,26 @@ func TestAdvanceFallbackModelCapsUnconfiguredAlphabeticalAttempts(t *testing.T) 
 	}
 	// 2 configured + at most 6 unconfigured alphabetical fallbacks = 8 total.
 	assert.Equal(t, 8, switched)
+}
+
+func TestAdvanceFallbackModelExcludesSelectedChannelsOnlyDuringFallback(t *testing.T) {
+	settings := operation_setting.GetRelayFallbackSetting()
+	previous := settings.FallbackExcludedChannels
+	settings.FallbackExcludedChannels = "42, 7, 42, invalid"
+	t.Cleanup(func() { settings.FallbackExcludedChannels = previous })
+	assert.Equal(t, []int{42, 7}, settings.FallbackExcludedChannelIDs())
+
+	c := newFallbackTestContext(context.Background())
+	info := &relaycommon.RelayInfo{OriginModelName: "orig-model", RequestedModelName: "orig-model"}
+	retryParam := &service.RetryParam{
+		Ctx: c, Retry: common.GetPointer(0), BlockedChannelIds: []int{11},
+	}
+	fb := &fallbackState{
+		models: []string{"fallback-1"}, orig: "orig-model", on: true,
+		configuredModels: map[string]bool{"fallback-1": true},
+	}
+	require.True(t, advanceFallbackModel(c, info, retryParam, fb, "upstream error"))
+	assert.Equal(t, []int{11, 42, 7}, retryParam.BlockedChannelIds)
+	assert.Equal(t, "fallback-1", info.OriginModelName)
+	assert.Equal(t, "orig-model", info.RequestedModelName, "response still reports the requested model")
 }

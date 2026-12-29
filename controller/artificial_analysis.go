@@ -37,14 +37,19 @@ func GetArtificialAnalysisModel(c *gin.Context) {
 			externalID = strings.TrimSpace(slug)
 		}
 	}
-	common.ApiSuccess(c, gin.H{
-		"external_id": externalID,
-		"slug":        externalID,
-		"name":        entry.Name,
-		"creator":     entry.Creator,
-		"updated_at":  entry.UpdatedAt,
-		"data":        payload,
-	})
+	comparison := model.BuildArtificialAnalysisComparison(entry, 12)
+	response := gin.H{
+		"external_id":   externalID,
+		"slug":          externalID,
+		"name":          entry.Name,
+		"creator":       entry.Creator,
+		"updated_at":    entry.UpdatedAt,
+		"data":          payload,
+		"comparisons":   comparison.Comparisons,
+		"rank":          comparison.Rank,
+		"ranked_models": comparison.RankedModels,
+	}
+	common.ApiSuccess(c, response)
 }
 
 // GetArtificialAnalysisStatus reports the schedule, daily budget and cache.

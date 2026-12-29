@@ -26,6 +26,8 @@ type GeneralErrorResponse struct {
 	Msg      string          `json:"msg"`
 	Err      string          `json:"err"`
 	ErrorMsg string          `json:"error_msg"`
+	ErrMsg   string          `json:"err_msg"`
+	ErrCode  string          `json:"err_code"`
 	Metadata json.RawMessage `json:"metadata,omitempty"`
 	Detail   string          `json:"detail,omitempty"`
 	Header   struct {
@@ -45,6 +47,9 @@ func (e GeneralErrorResponse) TryToOpenAIError() *types.OpenAIError {
 		if err == nil && openAIError.Message != "" {
 			return &openAIError
 		}
+	}
+	if e.ErrMsg != "" {
+		return &types.OpenAIError{Message: e.ErrMsg, Type: "upstream_error", Code: e.ErrCode}
 	}
 	return nil
 }
@@ -79,6 +84,9 @@ func (e GeneralErrorResponse) ToMessage() string {
 	}
 	if e.ErrorMsg != "" {
 		return e.ErrorMsg
+	}
+	if e.ErrMsg != "" {
+		return e.ErrMsg
 	}
 	if e.Detail != "" {
 		return e.Detail

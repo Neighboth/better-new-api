@@ -118,6 +118,13 @@ type RelayInfo struct {
 	RelayMode              int
 	OriginModelName        string
 	RequestedModelName     string
+	// SelectedVariantName is request-local routing state, never a billing identity.
+	SelectedVariantName string
+	// Pricing and funding belong to the model whose price was selected, not
+	// a backend activated later by prompt routing or model fallback.
+	BillingModelName    string
+	BillingMode         string
+	BillingModelAliases []string
 	// FallbackChain records every attempt that failed before the request was
 	// served (or failed for good), so the admin log detail can show which
 	// channels and models took part and why each one gave up.
@@ -285,6 +292,10 @@ func (info *RelayInfo) InitChannelMeta(c *gin.Context) {
 	}
 
 	info.ChannelMeta = channelMeta
+	if info.SelectedVariantName != "" {
+		info.UpstreamModelName = info.SelectedVariantName
+		info.IsModelMapped = info.SelectedVariantName != info.OriginModelName
+	}
 
 	// Channel identity feeds the converter options snapshot (e.g.
 	// OpenRouterDialect); drop the cache so a cross-channel retry rebuilds it.
@@ -379,66 +390,66 @@ func (info *RelayInfo) ToString() string {
 
 // 定义支持流式选项的通道类型
 var streamSupportedChannels = map[int]bool{
-	constant.ChannelTypeOpenAI:         true,
-	constant.ChannelTypeAnthropic:      true,
-	constant.ChannelTypeAws:            true,
-	constant.ChannelTypeGemini:         true,
-	constant.ChannelCloudflare:         true,
-	constant.ChannelTypeAzure:          true,
-	constant.ChannelTypeVolcEngine:     true,
-	constant.ChannelTypeOllama:         true,
-	constant.ChannelTypeXai:            true,
-	constant.ChannelTypeDeepSeek:       true,
-	constant.ChannelTypeBaiduV2:        true,
-	constant.ChannelTypeZhipu_v4:       true,
-	constant.ChannelTypeAli:            true,
-	constant.ChannelTypeSubmodel:       true,
-	constant.ChannelTypeCodex:          true,
-	constant.ChannelTypeMoonshot:       true,
-	constant.ChannelTypeMiniMax:        true,
-	constant.ChannelTypeSiliconFlow:    true,
-	constant.ChannelTypeAdvancedCustom: true,
-	constant.ChannelTypeSub2API:        true,
-	constant.ChannelTypeNewAPI:         true,
-	constant.ChannelTypeAntigravity:    true,
-	constant.ChannelTypeAgnes:          true,
-	constant.ChannelTypeDeepSeekWeb:    true,
-	constant.ChannelTypeTencent:        true,
-	constant.ChannelTypeClaudeSub:      true,
-	constant.ChannelTypeOrcaRouter: true,
-	constant.ChannelTypeNumes: true,
-	constant.ChannelTypeSalgRouter: true,
-	constant.ChannelTypeFreepi: true,
-	constant.ChannelTypeSandBase: true,
-	constant.ChannelTypeWowRouter: true,
-	constant.ChannelTypeTokenRouter: true,
-	constant.ChannelTypeRequesty: true,
-	constant.ChannelTypeNvidiaNIM: true,
-	constant.ChannelTypeRouteway: true,
-	constant.ChannelTypePlugsky: true,
-	constant.ChannelTypeMeganova: true,
-	constant.ChannelTypePawanKrd: true,
-	constant.ChannelTypeRoutMy: true,
-	constant.ChannelTypeExosAI: true,
-	constant.ChannelTypeLLMAPI: true,
-	constant.ChannelTypeTrustedRouter: true,
-	constant.ChannelTypeNanoGPT: true,
-	constant.ChannelTypeTogetherAI: true,
-	constant.ChannelTypeFireworksAI: true,
-	constant.ChannelTypeCerebras: true,
-	constant.ChannelTypeSambaNova: true,
-	constant.ChannelTypeHyperbolic: true,
-	constant.ChannelTypeNebius: true,
-	constant.ChannelTypeChutes: true,
-	constant.ChannelTypeVeniceAI: true,
-	constant.ChannelTypeFeatherless: true,
-	constant.ChannelTypeAIMLAPI: true,
-	constant.ChannelTypePortkey: true,
+	constant.ChannelTypeOpenAI:          true,
+	constant.ChannelTypeAnthropic:       true,
+	constant.ChannelTypeAws:             true,
+	constant.ChannelTypeGemini:          true,
+	constant.ChannelCloudflare:          true,
+	constant.ChannelTypeAzure:           true,
+	constant.ChannelTypeVolcEngine:      true,
+	constant.ChannelTypeOllama:          true,
+	constant.ChannelTypeXai:             true,
+	constant.ChannelTypeDeepSeek:        true,
+	constant.ChannelTypeBaiduV2:         true,
+	constant.ChannelTypeZhipu_v4:        true,
+	constant.ChannelTypeAli:             true,
+	constant.ChannelTypeSubmodel:        true,
+	constant.ChannelTypeCodex:           true,
+	constant.ChannelTypeMoonshot:        true,
+	constant.ChannelTypeMiniMax:         true,
+	constant.ChannelTypeSiliconFlow:     true,
+	constant.ChannelTypeAdvancedCustom:  true,
+	constant.ChannelTypeSub2API:         true,
+	constant.ChannelTypeNewAPI:          true,
+	constant.ChannelTypeAntigravity:     true,
+	constant.ChannelTypeAgnes:           true,
+	constant.ChannelTypeDeepSeekWeb:     true,
+	constant.ChannelTypeTencent:         true,
+	constant.ChannelTypeClaudeSub:       true,
+	constant.ChannelTypeOrcaRouter:      true,
+	constant.ChannelTypeNumes:           true,
+	constant.ChannelTypeSalgRouter:      true,
+	constant.ChannelTypeFreepi:          true,
+	constant.ChannelTypeSandBase:        true,
+	constant.ChannelTypeWowRouter:       true,
+	constant.ChannelTypeTokenRouter:     true,
+	constant.ChannelTypeRequesty:        true,
+	constant.ChannelTypeNvidiaNIM:       true,
+	constant.ChannelTypeRouteway:        true,
+	constant.ChannelTypePlugsky:         true,
+	constant.ChannelTypeMeganova:        true,
+	constant.ChannelTypePawanKrd:        true,
+	constant.ChannelTypeRoutMy:          true,
+	constant.ChannelTypeExosAI:          true,
+	constant.ChannelTypeLLMAPI:          true,
+	constant.ChannelTypeTrustedRouter:   true,
+	constant.ChannelTypeNanoGPT:         true,
+	constant.ChannelTypeTogetherAI:      true,
+	constant.ChannelTypeFireworksAI:     true,
+	constant.ChannelTypeCerebras:        true,
+	constant.ChannelTypeSambaNova:       true,
+	constant.ChannelTypeHyperbolic:      true,
+	constant.ChannelTypeNebius:          true,
+	constant.ChannelTypeChutes:          true,
+	constant.ChannelTypeVeniceAI:        true,
+	constant.ChannelTypeFeatherless:     true,
+	constant.ChannelTypeAIMLAPI:         true,
+	constant.ChannelTypePortkey:         true,
 	constant.ChannelTypeHeliconeGateway: true,
 	constant.ChannelTypeVercelAIGateway: true,
-	constant.ChannelTypeOpper: true,
-	constant.ChannelTypeLLM7: true,
-	constant.ChannelTypeGLHF: true,
+	constant.ChannelTypeOpper:           true,
+	constant.ChannelTypeLLM7:            true,
+	constant.ChannelTypeGLHF:            true,
 }
 
 func GenRelayInfoWs(c *gin.Context, ws *websocket.Conn) *RelayInfo {
@@ -833,6 +844,13 @@ var _ convmeta.Meta = (*RelayInfo)(nil)
 func (info *RelayInfo) GetOriginModelName() string {
 	if info == nil {
 		return ""
+	}
+	return info.OriginModelName
+}
+
+func (info *RelayInfo) GetBillingModelName() string {
+	if info.BillingModelName != "" {
+		return info.BillingModelName
 	}
 	return info.OriginModelName
 }

@@ -40,44 +40,57 @@ func ListPublicProxyObservations(page, pageSize int) (*PublicProxyObservationPag
 	result := &PublicProxyObservationPage{Items: []PublicProxyObservation{}, Page: page, PageSize: pageSize, CheckScope: "egress_only"}
 	_, interval, _ := proxyPoolSettings()
 	now := time.Now()
-	offset := (page - 1) * pageSize
-	// Fetch a little extra so rows that entered a 429 cooldown after their last
-	// check are skipped without shortening the page.
-	batch, total, err := model.PublicProxyHealthPage(now.Add(-interval).Unix(), pageSize*2+10, offset)
-	if err != nil {
-		return nil, err
-	}
-	result.Total = int(total)
-	for _, p := range batch {
-		if len(result.Items) >= pageSize {
+	offsetTarget := (page - 1) * pageSize
+	// Rows are filtered in the service (invalid egress/URL; 429 state no longer
+	// hides rows) so the SQL offset cannot be used directly. Walk bounded pages
+	// to compute the exact valid total and the requested window.
+	const chunkSize = 512
+	sqlOffset := 0
+	validCount := 0
+	for {
+		batch, _, err := model.PublicProxyHealthPage(now.Add(-interval).Unix(), chunkSize, sqlOffset)
+		if err != nil {
+			return nil, err
+		}
+		if len(batch) == 0 {
 			break
 		}
-		if !proxyHealthyWithin(p, now, interval) {
-			continue
+		for _, p := range batch {
+			if !proxyHealthyWithin(p, now, interval) {
+				continue
+			}
+			u, err := common.ParseProxyURLStrict(p.URL)
+			if err != nil || u == nil {
+				continue
+			}
+			if validCount >= offsetTarget && len(result.Items) < pageSize {
+				row := PublicProxyObservation{
+					ID: p.Id, SourceName: p.SourceName, Protocol: p.ProxyProtocol,
+					Host: u.Hostname(), Port: u.Port(), EgressIP: p.EgressIP,
+					LatencyMs: p.LatencyMs, LastTestedAt: p.LastTestedAt,
+				}
+				if row.Port == "" && u.Scheme == "http" {
+					row.Port = "80"
+				}
+				if row.Port == "" && u.Scheme == "https" {
+					row.Port = "443"
+				}
+				proxyUsage.Lock()
+				sample := proxyUsage.transfers[p.URL]
+				proxyUsage.Unlock()
+				if age := now.Sub(sample.observed); age >= 0 && age <= interval && sample.bytesPerSecond > 0 && sample.observed.Unix() >= p.LastTestedAt {
+					mbps := sample.bytesPerSecond * 8 / 1_000_000
+					row.ThroughputMbps, row.SpeedMeasuredAt = &mbps, sample.observed.Unix()
+				}
+				result.Items = append(result.Items, row)
+			}
+			validCount++
 		}
-		u, err := common.ParseProxyURLStrict(p.URL)
-		if err != nil || u == nil {
-			continue
+		sqlOffset += len(batch)
+		if len(batch) < chunkSize {
+			break
 		}
-		row := PublicProxyObservation{
-			ID: p.Id, SourceName: p.SourceName, Protocol: p.ProxyProtocol,
-			Host: u.Hostname(), Port: u.Port(), EgressIP: p.EgressIP,
-			LatencyMs: p.LatencyMs, LastTestedAt: p.LastTestedAt,
-		}
-		if row.Port == "" && u.Scheme == "http" {
-			row.Port = "80"
-		}
-		if row.Port == "" && u.Scheme == "https" {
-			row.Port = "443"
-		}
-		proxyUsage.Lock()
-		sample := proxyUsage.transfers[p.URL]
-		proxyUsage.Unlock()
-		if age := now.Sub(sample.observed); age >= 0 && age <= interval && sample.bytesPerSecond > 0 && sample.observed.Unix() >= p.LastTestedAt {
-			mbps := sample.bytesPerSecond * 8 / 1_000_000
-			row.ThroughputMbps, row.SpeedMeasuredAt = &mbps, sample.observed.Unix()
-		}
-		result.Items = append(result.Items, row)
 	}
+	result.Total = validCount
 	return result, nil
 }

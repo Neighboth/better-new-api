@@ -26,7 +26,11 @@ func relayWindows(c *gin.Context, info *relaycommon.RelayInfo) []setting.ModelWi
 	if common.GetContextKeyBool(c, constant.ContextKeyFreeInternalRequest) {
 		return nil
 	}
-	return setting.ModelWindowsFor(info.UserGroup, service.ParseModelTags(info.OriginModelName).Base)
+	rules := setting.ModelWindowsFor(info.UserGroup, service.ParseModelTags(info.OriginModelName).Base)
+	if info.SelectedVariantName != "" && info.SelectedVariantName != info.OriginModelName {
+		rules = append(rules, setting.ModelWindowsFor(info.UserGroup, info.SelectedVariantName)...)
+	}
+	return rules
 }
 
 // Keep the requested model's rules on fallback, but charge a shared selector

@@ -1325,8 +1325,22 @@ func ListSuspiciousIPClusters(search string, page int, pageSize int) ([]Suspicio
 	return all[start:end], total, nil
 }
 
+// Cluster keys are stored in a varchar(255) unique column on every supported
+// database, so larger account sets must be represented by a bounded digest.
+const maxSuspiciousClusterKeyLen = 255
+
+func boundClusterKey(key string) string {
+	if len(key) <= maxSuspiciousClusterKeyLen {
+		return key
+	}
+	sum := sha256.Sum256([]byte(key))
+	return "h:" + hex.EncodeToString(sum[:])
+}
+
 // ClusterSignature builds a stable key from the account set, independent of
-// which IP happens to be primary on a given day.
+// which IP happens to be primary on a given day. Small clusters keep the
+// readable legacy key; large clusters use a SHA-256 digest so the key always
+// fits the 255-character column.
 func ClusterSignature(accounts []SuspiciousIPClusterAccount) string {
 	ids := make([]int, 0, len(accounts))
 	for _, account := range accounts {
@@ -1336,10 +1350,15 @@ func ClusterSignature(accounts []SuspiciousIPClusterAccount) string {
 	}
 	sort.Ints(ids)
 	parts := make([]string, 0, len(ids))
+	lastId := 0
 	for _, id := range ids {
+		if len(parts) > 0 && id == lastId {
+			continue
+		}
+		lastId = id
 		parts = append(parts, strconv.Itoa(id))
 	}
-	return "u:" + strings.Join(parts, ",")
+	return boundClusterKey("u:" + strings.Join(parts, ","))
 }
 
 func applyClusterActionVisibility(clusters []SuspiciousIPCluster) []SuspiciousIPCluster {
@@ -1352,7 +1371,11 @@ func applyClusterActionVisibility(clusters []SuspiciousIPCluster) []SuspiciousIP
 	}
 	byKey := make(map[string]SuspiciousClusterAction, len(actions))
 	for _, action := range actions {
-		byKey[action.ClusterKey] = action
+		normalized := boundClusterKey(action.ClusterKey)
+		if prev, ok := byKey[normalized]; ok && prev.Id > action.Id {
+			continue
+		}
+		byKey[normalized] = action
 	}
 	visible := make([]SuspiciousIPCluster, 0, len(clusters))
 	for _, cluster := range clusters {
@@ -1363,11 +1386,27 @@ func applyClusterActionVisibility(clusters []SuspiciousIPCluster) []SuspiciousIP
 		key := ClusterSignature(keyAccounts)
 		cluster.ClusterID = key
 		if action, ok := byKey[key]; ok {
-			cluster.RenewedViolationCount = action.ViolationCount
-			// No activity since the operator handled/ignored this group:
-			// keep it out of the list. Fresh activity brings it back with a
-			// "renewed violation" counter.
-			if cluster.LastSeenAt <= action.LastActionAt {
+			// A quick action intentionally suspends every other account and
+			// warns the remaining non-suspended one. Its continued normal
+			// activity is already reviewed, so it must not bring the same
+			// cluster back as a renewed violation. Fresh activity from a
+			// restricted account, or a newly linked account (which changes the
+			// signature/key), is genuinely new evidence and reappears.
+			if action.Action == "quick_action" {
+				renewedEvidence := false
+				for _, account := range keyAccounts {
+					restricted := account.Status == common.UserStatusBanned || account.Status == common.UserStatusSuspended
+					if restricted && account.LastSeenAt > action.LastActionAt {
+						renewedEvidence = true
+						break
+					}
+				}
+				if !renewedEvidence {
+					continue
+				}
+			} else if cluster.LastSeenAt <= action.LastActionAt {
+				// Ignored clusters stay hidden until the same accounts produce
+				// fresh activity.
 				continue
 			}
 			cluster.RenewedViolationCount = action.ViolationCount
@@ -1379,7 +1418,7 @@ func applyClusterActionVisibility(clusters []SuspiciousIPCluster) []SuspiciousIP
 
 // RecordSuspiciousClusterAction stores or refreshes the decision for a cluster.
 func RecordSuspiciousClusterAction(clusterKey, action, reason string, lastSeenAt int64) error {
-	clusterKey = strings.TrimSpace(clusterKey)
+	clusterKey = boundClusterKey(strings.TrimSpace(clusterKey))
 	action = strings.TrimSpace(action)
 	if clusterKey == "" || action == "" {
 		return errors.New("invalid cluster action")

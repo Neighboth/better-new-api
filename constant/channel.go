@@ -101,6 +101,7 @@ const (
 	ChannelTypeOpper              = 101
 	ChannelTypeLLM7               = 102
 	ChannelTypeGLHF               = 103
+	ChannelTypeDeepGram           = 104
 	ChannelTypeDummy          // this one is only for count, do not add any channel after this
 )
 
@@ -209,6 +210,7 @@ var ChannelBaseURLs = []string{
 	"https://api.opper.ai/v1", // 101 Opper
 	"https://api.llm7.io/v1", // 102 LLM7.io
 	"https://glhf.chat/api/openai/v1", // 103 GLHF.chat
+	"https://api.deepgram.com/v1", // 104 DeepGram
 }
 
 var ChannelTypeNames = map[int]string{
@@ -312,6 +314,7 @@ var ChannelTypeNames = map[int]string{
 	ChannelTypeOpper: "Opper",
 	ChannelTypeLLM7: "LLM7.io",
 	ChannelTypeGLHF: "GLHF.chat",
+	ChannelTypeDeepGram: "DeepGram",
 }
 
 func GetChannelTypeName(channelType int) string {

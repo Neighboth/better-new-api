@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand"
+	"slices"
 	"strings"
 	"sync"
 
@@ -201,6 +202,12 @@ func (channel *Channel) GetKeys() []string {
 }
 
 func (channel *Channel) GetNextEnabledKey() (string, int, *types.NewAPIError) {
+	return channel.GetNextEnabledKeyExcluding(nil)
+}
+
+// GetNextEnabledKeyExcluding keeps request-local retries distinct without
+// changing the channel's configured random or polling policy across requests.
+func (channel *Channel) GetNextEnabledKeyExcluding(excluded []int) (string, int, *types.NewAPIError) {
 	// If not in multi-key mode, return the original key string directly.
 	if !channel.ChannelInfo.IsMultiKey {
 		return channel.Key, 0, nil
@@ -232,7 +239,7 @@ func (channel *Channel) GetNextEnabledKey() (string, int, *types.NewAPIError) {
 	// Collect indexes of enabled keys
 	enabledIdx := make([]int, 0, len(keys))
 	for i := range keys {
-		if getStatus(i) == common.ChannelStatusEnabled {
+		if getStatus(i) == common.ChannelStatusEnabled && !slices.Contains(excluded, i) {
 			enabledIdx = append(enabledIdx, i)
 		}
 	}
@@ -272,7 +279,7 @@ func (channel *Channel) GetNextEnabledKey() (string, int, *types.NewAPIError) {
 		}
 		for i := 0; i < len(keys); i++ {
 			idx := (start + i) % len(keys)
-			if getStatus(idx) == common.ChannelStatusEnabled {
+			if getStatus(idx) == common.ChannelStatusEnabled && !slices.Contains(excluded, idx) {
 				// update polling index for next call (point to the next position)
 				channel.ChannelInfo.MultiKeyPollingIndex = (idx + 1) % len(keys)
 				return keys[idx], idx, nil
@@ -592,6 +599,12 @@ func (channel *Channel) Update() error {
 	var err error
 	err = DB.Model(channel).Updates(channel).Error
 	if err != nil {
+		return err
+	}
+	// ChannelInfo values like "single-key mode" are all-zero structs after a
+	// multi-key -> single-key switch, and GORM's struct Updates skips zero
+	// fields. Persist ChannelInfo explicitly so mode switches are durable.
+	if err = DB.Model(&Channel{}).Where("id = ?", channel.Id).Update("channel_info", channel.ChannelInfo).Error; err != nil {
 		return err
 	}
 	DB.Model(channel).First(channel, "id = ?", channel.Id)
@@ -1064,6 +1077,25 @@ func (channel *Channel) ValidateSettings() error {
 	}
 	if err := channelParams.ValidateCapabilities(); err != nil {
 		return err
+	}
+	if err := channelParams.ValidateCombinedModels(); err != nil {
+		return err
+	}
+	if len(channelParams.CombinedModels) > 0 && channel.ModelMapping != nil && *channel.ModelMapping != "" {
+		var mapping map[string]string
+		if err := common.UnmarshalJsonStr(*channel.ModelMapping, &mapping); err != nil {
+			return fmt.Errorf("invalid model mapping: %w", err)
+		}
+		for alias := range channelParams.CombinedModels {
+			if _, conflict := mapping[alias]; conflict {
+				return fmt.Errorf("combined_models alias %q also exists in model mapping", alias)
+			}
+		}
+		for _, target := range mapping {
+			if _, nested := channelParams.CombinedModels[target]; nested {
+				return fmt.Errorf("model mapping may not target combined_models alias %q", target)
+			}
+		}
 	}
 	if err := channelParams.ValidateClientProfile(); err != nil {
 		return err

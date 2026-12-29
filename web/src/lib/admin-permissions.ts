@@ -27,6 +27,7 @@ export const ADMIN_PERMISSION_RESOURCES = {
   CHANNEL: 'channel',
   MODEL: 'model',
   USER: 'user',
+  LOG: 'log',
   BLOG: 'blog',
   REDEMPTION: 'redemption',
   SUBSCRIPTION: 'subscription',

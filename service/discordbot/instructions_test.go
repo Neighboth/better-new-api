@@ -88,10 +88,13 @@ func TestDiscordInstructionMovesOnceAndSurvivesReconnect(t *testing.T) {
 			if !assert.NoError(t, common.DecodeJson(r.Body, &data)) || !assert.Len(t, data.Embeds, 1) {
 				return 400, `{}`
 			}
-			assert.Contains(t, data.Embeds[0].Description, "!imagine")
-			assert.Contains(t, data.Embeds[0].Description, "!video-start")
+			assert.Contains(t, data.Embeds[0].Description, "!video")
+			assert.Contains(t, data.Embeds[0].Description, "--duration")
+			assert.NotContains(t, data.Embeds[0].Description, "discordbot-instructions-v1")
 			embeds, _ := common.Marshal(data.Embeds)
 			sent = fmt.Sprintf(`{"id":"12","channel_id":"12","author":{"id":"7","bot":true},"embeds":%s}`, embeds)
+			return 200, sent
+		case "PATCH messages/12":
 			return 200, sent
 		case "PUT messages/pins/12":
 			latest = `[{"id":"13","type":6,"channel_id":"12"},` + sent + `]`
@@ -110,7 +113,7 @@ func TestDiscordInstructionMovesOnceAndSurvivesReconnect(t *testing.T) {
 	restarted.Session.State = b.Session.State
 	restarted.Session.Client = b.Session.Client
 	restarted.ensurePinnedInstructionEmbeds(restarted.Session, currentSettings())
-	assert.Equal(t, []string{"POST messages", "PUT messages/pins/12", "DELETE messages/10"}, writes)
+	assert.Equal(t, []string{"POST messages", "PUT messages/pins/12", "DELETE messages/10", "PATCH messages/12"}, writes)
 }
 
 func TestDiscordInstructionPinFailureAdoptsPendingSend(t *testing.T) {
@@ -132,6 +135,8 @@ func TestDiscordInstructionPinFailureAdoptsPendingSend(t *testing.T) {
 			sent := `{"id":"14","channel_id":"12","author":{"id":"7","bot":true},` + string(data[1:])
 			pending = sent + ","
 			return 200, sent
+		case "PATCH messages/14":
+			return 200, pending[:len(pending)-1]
 		case "PUT messages/pins/14":
 			if len(writes) == 2 {
 				return 403, `{}`
@@ -146,7 +151,7 @@ func TestDiscordInstructionPinFailureAdoptsPendingSend(t *testing.T) {
 	require.Error(t, reconcileInstruction(t.Context(), b.Session, "12", currentSettings()))
 	require.Equal(t, []string{"POST messages", "PUT messages/pins/14"}, writes)
 	require.NoError(t, reconcileInstruction(t.Context(), b.Session, "12", currentSettings()))
-	assert.Equal(t, []string{"POST messages", "PUT messages/pins/14", "PUT messages/pins/14", "DELETE messages/10"}, writes)
+	assert.Equal(t, []string{"POST messages", "PUT messages/pins/14", "PATCH messages/14", "PUT messages/pins/14", "DELETE messages/10"}, writes)
 }
 
 func TestDiscordInstructionMissingReadPermissionCannotPost(t *testing.T) {

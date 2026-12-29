@@ -44,6 +44,14 @@ func runBlogProxy(method, rawURL string, body string, headers map[string]string)
 	return recorder
 }
 
+func runBlogProxyWithQuery(path, method string, query url.Values, body string) *httptest.ResponseRecorder {
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(method, path+"?"+query.Encode(), strings.NewReader(body))
+	BlogProxy(ctx)
+	return recorder
+}
+
 func TestBlogProxyAnswersCorsPreflight(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	ctx, _ := gin.CreateTestContext(recorder)
@@ -52,6 +60,29 @@ func TestBlogProxyAnswersCorsPreflight(t *testing.T) {
 	assert.Equal(t, http.StatusNoContent, recorder.Code)
 	assert.Equal(t, "*", recorder.Header().Get("Access-Control-Allow-Origin"))
 	assert.Contains(t, recorder.Header().Get("Access-Control-Allow-Methods"), "POST")
+}
+
+func TestBlogProxyPreflightEchoesRequestedHeaders(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(http.MethodOptions, "/api/blog/proxy", nil)
+	ctx.Request.Header.Set("Access-Control-Request-Method", "POST")
+	ctx.Request.Header.Set("Access-Control-Request-Headers", "Authorization, X-API-Key, Content-Type")
+	BlogProxyOptions(ctx)
+	require.Equal(t, http.StatusNoContent, recorder.Code)
+	assert.Equal(t, "*", recorder.Header().Get("Access-Control-Allow-Origin"))
+	assert.Equal(t, "Authorization, X-API-Key, Content-Type", recorder.Header().Get("Access-Control-Allow-Headers"))
+	assert.Contains(t, recorder.Header().Get("Access-Control-Allow-Methods"), "POST")
+	assert.Contains(t, recorder.Header().Get("Vary"), "Access-Control-Request-Headers")
+
+	invalid := httptest.NewRecorder()
+	invalidCtx, _ := gin.CreateTestContext(invalid)
+	invalidCtx.Request = httptest.NewRequest(http.MethodOptions, "/api/blog/proxy", nil)
+	invalidCtx.Request.Header.Set("Access-Control-Request-Headers", "Authorization, bad header")
+	BlogProxyOptions(invalidCtx)
+	require.Equal(t, http.StatusNoContent, invalid.Code)
+	assert.Contains(t, invalid.Header().Get("Access-Control-Allow-Headers"), "Authorization")
+	assert.NotContains(t, invalid.Header().Get("Access-Control-Allow-Headers"), "bad header")
 }
 
 func TestBlogProxyRejectsPrivateTargetsAndUnsafeRequests(t *testing.T) {
@@ -204,12 +235,49 @@ func TestBlogProxyRenderRemovesInheritedFrameHeadersAndRoutesRequests(t *testing
 	engine.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/blog/proxy?render=1&url="+url.QueryEscape(upstream.URL+"/embed"), nil))
 	require.Equal(t, http.StatusOK, recorder.Code)
 	assert.Empty(t, recorder.Header().Get("X-Frame-Options"))
-	assert.Contains(t, recorder.Header().Get("Content-Security-Policy"), "frame-ancestors *")
-	assert.Contains(t, recorder.Header().Get("Content-Security-Policy"), "connect-src http://example.com")
+	csp := recorder.Header().Get("Content-Security-Policy")
+	assert.Contains(t, csp, "sandbox allow-scripts allow-forms")
+	assert.Contains(t, csp, "connect-src http://example.com")
+	// The rendered page is embedded inside the blog page's sandboxed srcdoc
+	// iframe (opaque about:srcdoc ancestor). frame-ancestors cannot match that
+	// ancestor, so the directive must not be present or the browser blocks it.
+	assert.NotContains(t, csp, "frame-ancestors")
 	assert.Equal(t, "public, max-age=60", recorder.Header().Get("Cache-Control"))
 	assert.Contains(t, seenUserAgent, "Chrome/")
 	assert.Contains(t, recorder.Body.String(), `<base href="`+upstream.URL+`/embed">`)
 	assert.Contains(t, recorder.Body.String(), "XMLHttpRequest.prototype.open")
+	assert.Contains(t, recorder.Body.String(), "credentials='omit'")
+}
+
+func TestBlogProxyRenderUsesFinalRedirectURLForBaseAndBootstrap(t *testing.T) {
+	setting := system_setting.GetFetchSetting()
+	previous := *setting
+	t.Cleanup(func() { *setting = previous })
+	setting.EnableSSRFProtection = false
+	service.InitHttpClient()
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/start" {
+			http.Redirect(w, r, "/final", http.StatusFound)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte("<!doctype html><html><head><title>Final</title></head><body>ok</body></html>"))
+	}))
+	defer upstream.Close()
+
+	recorder := runBlogProxyWithQuery("/api/blog/proxy", http.MethodGet, url.Values{
+		"url":    {upstream.URL + "/start"},
+		"render": {"1"},
+	}, "")
+	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+	assert.Empty(t, recorder.Header().Get("X-Frame-Options"))
+	csp := recorder.Header().Get("Content-Security-Policy")
+	assert.NotContains(t, csp, "frame-ancestors")
+	assert.Contains(t, csp, "base-uri "+upstream.URL)
+	finalURL := upstream.URL + "/final"
+	assert.Contains(t, recorder.Body.String(), `<base href="`+finalURL+`">`)
+	assert.Contains(t, recorder.Body.String(), `var ALLOWED="`+upstream.URL+`"`)
 }
 
 func TestBlogProxyCapsResponseSizeAndMarksTruncation(t *testing.T) {

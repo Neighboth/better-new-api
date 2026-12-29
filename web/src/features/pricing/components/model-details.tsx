@@ -51,7 +51,6 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import {
   getChannelTypeIcon,
-  getChannelTypeLabel,
 } from '@/features/channels/lib/channel-utils'
 import { getPerfMetrics } from '@/features/performance-metrics/api'
 import {
@@ -667,7 +666,6 @@ export function ModelProvidersTable(props: {
                 getLobeIcon(`${iconName}.Color`, 18) ||
                 getLobeIcon(iconName, 18) ||
                 getLobeIcon(ch.name, 18)
-              const typeName = t(getChannelTypeLabel(ch.type))
               return (
                 <tr
                   key={`${ch.id}:${ch.group}`}
@@ -681,9 +679,6 @@ export function ModelProvidersTable(props: {
                     </div>
                     <span className='text-foreground max-w-[140px] truncate font-semibold sm:max-w-none'>
                       {ch.name}
-                    </span>
-                    <span className='bg-muted text-muted-foreground rounded px-1.5 py-0.5 font-mono text-[10px]'>
-                      {typeName}
                     </span>
                   </td>
                   <td className='text-foreground p-2.5 font-semibold'>

@@ -17,26 +17,42 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
-	"github.com/glebarez/sqlite"
 	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"gorm.io/gorm"
 )
 
 func TestMain(m *testing.M) {
 	if RunPlaygroundSandboxWorker() {
 		os.Exit(0)
 	}
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	// Use normal initialization so dialect-specific quoted columns are ready
+	// even when a filtered run skips all other database fixtures.
+	oldDSN, hadDSN := os.LookupEnv("SQL_DSN")
+	oldPath, oldMaster := common.SQLitePath, common.IsMasterNode
+	if err := os.Setenv("SQL_DSN", "local"); err != nil {
+		panic(err)
+	}
+	common.SQLitePath, common.IsMasterNode = ":memory:", false
+	err := model.InitDB()
+	common.SQLitePath, common.IsMasterNode = oldPath, oldMaster
+	if hadDSN {
+		_ = os.Setenv("SQL_DSN", oldDSN)
+	} else {
+		_ = os.Unsetenv("SQL_DSN")
+	}
 	if err != nil {
 		panic("failed to open test db: " + err.Error())
 	}
+	db := model.DB
 	sqlDB, err := db.DB()
 	if err != nil {
 		panic("failed to get sql.DB: " + err.Error())
 	}
 	sqlDB.SetMaxOpenConns(1)
+	// This connection owns the in-memory schema for the entire package run.
+	// Production connection expiry would replace it with an empty database.
+	sqlDB.SetConnMaxLifetime(0)
 
 	model.DB = db
 	model.LOG_DB = db

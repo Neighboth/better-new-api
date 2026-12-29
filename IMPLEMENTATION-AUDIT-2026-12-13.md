@@ -1769,3 +1769,80 @@ Ayrıntılı madde-madde rapor: [docs/REQUEST-STATUS-2026-12-24.md](docs/REQUEST
 - **Doğrulama (bu tur):** `go test ./... -count=1 -timeout 600s` => **61 ok, 56 test yok, 0 FAIL, exit 0**. `go build ./...`, `relaykit` `GOWORK=off go build ./...`, `GOOS=linux CGO_ENABLED=0 go build ./...` ve `go test -c ./service` PASS. `bunx tsgo -b --pretty false` PASS. Değişen 58 TS/TSX'te oxlint 0 error, oxfmt --check PASS. Hedefli Vitest **16 dosya / 92 test PASS**. Tam Vitest: **163 dosya / 745 test PASS, exit 0** (748,92 sn, `--maxWorkers=2 --testTimeout=30000`); `bun run build` PASS (exit 0).
 - **Engeller:** R02 `NOT_SUPPORTED`; R05/R43 production mount/disk kanıtı; R16 Linux renderer; R45 gerçek Linux izolasyon; R48 production hang; R29-R32 canlı 24 farklı çıkış IP'si, Tor/WARP/WireGuard entegrasyonu; MySQL/PostgreSQL migration ve gerçek sağlayıcı agent-UA matrisi. Ölçülmemiş 24 IP veya güvenlik garantisi iddia edilmedi.
 - **Commit/push:** Kod, testler ve bu rapor tek `main` commit'inde toplandı ve `origin/main`'e push edildi; uzak `refs/heads/main` SHA'sı push sonrasında `git ls-remote origin refs/heads/main` ile doğrulandı ve final raporda kaydedildi.
+
+## 2026-12-29 — Round 5 devamı: prompt modelleri ve Deepgram kabulü
+
+- Round 5 tabanı `490c2f9`; bu turdaki değişiklikler henüz commit/push edilmedi.
+  Compose, privileged, host-network ve izolasyonsuz yürütme değişmedi; subagent kullanılmadı.
+- Prompt modelleri backend + yönetici promptunu önce, özgün görünür modeli promptsuz
+  sonra, genel relay fallback'i en son dener. Protokole uygun tek raw gövdeden yeni
+  typed request türetilir; istemcinin talimatları, cache kontrolleri ve tool tanımları
+  korunur. Prompt hazırlığı token/karakter tahmini ve rezervasyondan önce; backend
+  etkinleştirmesi ilk muhasebeden sonradır. Görünür modelin fiyatı, billing mode'u,
+  fonlama/kupon alias'ları sabit kalır. Sunan model provider/tool/log kimliği olarak kalır.
+- Gerçek Distribute→Relay→loopback regresyonları backend erişimini, geri dönüşte
+  prompt kaldırılmasını, BYOG/deployment/affinity ve hosted fine-tune çakışmalarını,
+  ücretli giriş/çıkış/istek/karakter fiyatlarını doğrular. API anahtarı harcama
+  sınırı cüzdanla ödemede de zorunludur; boş token/istek havuzu dolu cüzdanı engellemez.
+- Deepgram synchronous `/v1/listen` ve `/v1/speak`, Token auth, raw audio/JSON
+  dönüşümü, seçenekler, zenginleştirme, subtitle ve response bütünlüğü uygulanır.
+  Bozuk/yarım upstream yanıtı istemciye yazılmaz ve billable kullanım döndürmez.
+  Beş özgün 250 ms sessizlik fixture'ı WAV/MP3/FLAC/Opus/AAC testlerinde kullanılır;
+  çalışma anında FFmpeg gerekmez. WAV/FLAC/Opus/AAC yapısal sınamaları tam decoder
+  değildir. Ses süresi video görevlerinin 3600 saniye tavanına kırpılmaz; taşmalar
+  checked quota dönüşümüyle audit edilir. Ayrıntılar: [Deepgram](docs/deepgram-channel.md).
+- Expanded kabul komutu: `go test ./common ./service ./relay/helper ./relay/common
+  ./relay/channel/deepgram ./controller -run 'TestAudio|TestDeepgram|TestSpeech|TestPrompt|TestPaidPrompt|TestModelWindow|Test.*Fallback|TestLateTieredBilling|TestBilling.*Wallet|TestVideo.*Wallet' -count=1 -timeout 180s`
+  PASS (`round5-audio-prompt-acceptance-fixed.log`, controller 1.196 s).
+- Filtreli service koşumunun iki fixture kusuru ayrıca giderildi: referral testinin
+  soft-delete'i UNIQUE boş `aff_code` bırakıyordu; normal `model.InitDB()` yerine
+  doğrudan DB açılması quoted kolonları hazırlamıyordu. Minimal iki-test koşumu
+  önce FAIL oldu. Üretim billing mantığı bu fixture onarımı için değiştirilmedi.
+  Son filtresiz `go test ./service -count=1 -timeout 180s` PASS (14.087 s), root
+  `go build ./...` ve bağımsız `relaykit` `GOWORK=off go build ./...` PASS.
+- Bu kanıtlar Windows/SQLite ve loopback/mock sınırındadır. Canlı Deepgram,
+  Discord, NVIDIA entitlement, AA credential ve tünel/production kabulü değildir.
+  Birleşik varyantlar, tam son test/build/browser, temizlik ve teslim henüz
+  açıktır; bütün Round 5 tamamlandı denmiyor.
+
+### Round 5 — tek kullanıcı arşivi ve kalan test kapıları
+
+- Arşiv ZIP/TAR/TAR.GZ, iki izin + kesin üst rol, release öncesi fail-closed
+  audit, 46 sahipli veri kümesi ve İngilizce ayrı usage/payload TXT dosyalarıyla
+  yerelde doğrulandı. Saklanan request/tools/response korunur; tarihsel 256 KiB
+  response cap, redaction, sır/ikili dosya/başka hesap verisi hariç tutma ve
+  snapshot olmama manifestte açık. RAR/7Z desteklenmez. Tamlık ve limitlerin
+  ayrıntısı [güncel rapor §18.2](docs/REQUEST-STATUS-2026-12-24.md#182-tek-kullanıcı-arşivi--verified_local-saklama-sınırlarıyla).
+- Tek hazırlama+indirme slotu, 20 dakika, 2 GiB input ve geçici+output disk,
+  16 MiB/payload, 100.000 entry; limitte partial export yok. Sahiplik, bounded
+  SQL, ayrı LOG_DB ve symlink confinement testleri; Linux sekiz top-level arşiv
+  testi + alt senaryolar SKIP olmadan PASS. Router son arşiv koşusu 5.884 s PASS.
+- UI 3 dosya/25 test PASS; sandbox Chromium production-component/CSS ve
+  sentetik local HTTP ile 15 check/14 screenshot/zero page error PASS.
+  8 dil, dar/kısa/dark layout, üç format, klavye/odak, hata/retry ve lifecycle
+  iptalleri sınandı. Canlı hesap veya production entegrasyon kanıtı değildir.
+- Aepi task poll ve media upload'da kalan relay cooldown çağrıları düzeltildi;
+  Aepi 429→ikinci explicit poll testi .172 s PASS. System-fetch cooldown sürer.
+  Service in-memory DB lifetime şema kaybı minimal FAIL→PASS ile test-only
+  onarıldı, filtresiz service 30.366 s PASS. Son karma controller koşusu async
+  risk goroutine/fixture cleanup panic'iyle FAIL; tam backend henüz yeşil değil.
+
+### 29 Aralık — son kullanıcı kapsam değişikliği ve teslim kaydı
+
+- Kullanıcı uzun test/screenshot turunu kaldırdı; kalan işlerin ardından derleme,
+  kısa Go kontrolü, push ve ayrıntılı rapor istedi. Yeni full/browser/Linux/sandbox
+  kabulü yapılmadı; önceki başarısız full sonuçları PASS'a dönüştürülmedi.
+- Birleşik model backend+UI tamamlandı; sıralı varyant/anahtar/context, publication,
+  fiyat/erişim kimliği, JSON/multipart immutable/replayable protokol ve gerekli
+  image validasyonu düzeltildi. Ordinary pinned upstream retry politikası korunur.
+- Nil ChannelMeta hata metriği panic'i FAIL→PASS ile düzeltildi. Son kısa karma
+  Go 10 pakette PASS; ayrı Discord bot .610 s PASS; ek model/perf .100/.073 s PASS.
+  Root ve bağımsız relaykit build PASS, frontend typecheck+production build PASS;
+  sekiz dil sync 0 missing/extras/untranslated. Yeni UI kısa koşumları 12+28 test.
+- Lint baseline HEAD59/mevcut54 eski hata; genel lint yeşil değil. Yeni bulgular
+  düzeltildi; ilgisiz hook/FastRefresh refactor'ı yapılmadı. Geçici üç harness/test
+  dosyası temizlendi ve arşiv fixture server kapatıldı. Compose/privileged/hostnetwork
+  ve izolasyon kısıtları korundu; subagent yok.
+- Sandbox kapsamı, tüm Deepgram ürün ailesi ve canlı dış entegrasyonlar tamam
+  sayılmaz. Ayrıntılı 29 maddelik Türkçe rapor:
+  [ROUND5-DELIVERY-2026-12-29.md](docs/ROUND5-DELIVERY-2026-12-29.md).

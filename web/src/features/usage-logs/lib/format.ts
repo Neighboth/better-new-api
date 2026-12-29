@@ -391,6 +391,8 @@ export function formatDuration(
 const AUDIT_TEMPLATES: Record<string, string> = {
   login: 'Logged in successfully via {{method}}',
   // User management
+  'user.archive_download':
+    'Released {{format}} data archive for user {{id}} for download ({{bytes}} bytes)',
   'user.create': 'Created user {{username}} (role {{role}})',
   'user.update': 'Updated user {{username}} (ID: {{id}})',
   'user.delete': 'Deleted user {{username}} (ID: {{id}})',

@@ -55,7 +55,9 @@ func calculateAudioQuota(info QuotaInfo) (int, *common.QuotaClamp) {
 	billingMode := billing_setting.GetBillingMode(info.ModelName)
 	durationSeconds := float64(info.UseTimeSeconds)
 	if info.BillingDurationSeconds > 0 && !math.IsNaN(info.BillingDurationSeconds) && !math.IsInf(info.BillingDurationSeconds, 0) {
-		durationSeconds = math.Min(info.BillingDurationSeconds, relaycommon.MaxTaskDurationSeconds)
+		// Audio duration is media time, not the maximum video-task duration.
+		// The final quota conversion saturates and audits unrepresentable costs.
+		durationSeconds = info.BillingDurationSeconds
 	}
 	if info.UsePrice {
 		modelPrice := decimal.NewFromFloat(info.ModelPrice)
@@ -407,6 +409,7 @@ func PostAudioConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, u
 		},
 		ModelName:              relayInfo.OriginModelName,
 		UsePrice:               usePrice,
+		ModelPrice:             modelPrice,
 		ModelRatio:             modelRatio,
 		GroupRatio:             groupRatio,
 		UseTimeSeconds:         useTimeSeconds,

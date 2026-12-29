@@ -26,9 +26,9 @@ import type { UptimeBucket } from '@/features/performance-metrics/types'
 import { cn } from '@/lib/utils'
 
 import {
-  barsFromHistory,
   bucketLevel,
   fillBuckets,
+  modelAvailabilityFromChannels,
   NO_REQUEST_RATE,
   uptimePercent,
   type PerfBar,
@@ -147,19 +147,19 @@ export function useModelPerfData(
       tps = formatCompactThroughput(perf.avg_tps)
     }
 
-    // The uptime of the model comes from the requests that the gateway served.
-    // The status of a channel is a property of the channel and it never proves
-    // that the requests of this model succeeded, therefore it is not used here.
+    // The uptime of the model is its availability: the model answered when at
+    // least one of its providers answered. The status of one channel is a
+    // property of that channel and never proves that the model itself was
+    // reachable or unreachable, therefore the fallback unions every provider of
+    // the model instead of borrowing the rate of one of them.
     //
     // When the summary of the metrics is not loaded yet, the pricing payload of
-    // the installation carries the same measurement for the model: the number
-    // of the card is the number of the detail page and never a value that no
-    // request has proven.
+    // the installation carries the hourly measurements of the providers: the
+    // card unions them into the availability of the model and never shows a
+    // value that no request has proven.
     const measuredRate = uptimePercent(perf?.uptime_buckets)
-    const channelUptime = findChannelUptime(channels)
-    // The channel carries the rate of the model even when every request of the
-    // window failed, a measured zero is a measurement and it stays a zero.
-    const rate = measuredRate ?? channelUptime?.uptime ?? null
+    const channelAvailability = modelAvailabilityFromChannels(channels)
+    const rate = measuredRate ?? channelAvailability.rate
 
     const validTtfts = (channels ?? [])
       .map((c) => c.ttft)
@@ -187,24 +187,9 @@ export function useModelPerfData(
       statusRate: rate,
       latencyText: lat,
       tpsText: tps,
-      bars: perf
-        ? buildPerfBars(perf)
-        : channelUptime?.uptime_history?.length
-          ? barsFromHistory(channelUptime.uptime_history)
-          : buildPerfBars(undefined),
+      bars: perf ? buildPerfBars(perf) : channelAvailability.bars,
     }
   }, [perf, channels])
-}
-
-/** The channel that carries the measured uptime of the model, if any. */
-function findChannelUptime(
-  channels: PricingChannel[] | undefined
-): PricingChannel | undefined {
-  if (!channels || channels.length === 0) return undefined
-  return channels.find(
-    (channel) =>
-      typeof channel.uptime === 'number' && Number.isFinite(channel.uptime)
-  )
 }
 
 function statusClass(rate: number | null): string {

@@ -41,6 +41,10 @@ func (p *retryPause) record(header string, seconds float64) {
 			until = other
 		}
 	}
+	// A malformed or hostile Retry-After must never freeze the bot for days.
+	if maxUntil := now.Add(time.Hour); until.After(maxUntil) {
+		until = maxUntil
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if until.After(p.until) {

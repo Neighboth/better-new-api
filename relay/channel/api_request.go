@@ -574,11 +574,6 @@ func enforceChannelRequestInterval(channelId int, intervalSec int) {
 const ProxyUnavailable = "relay_proxy_unavailable"
 
 func proxyRejection(c *gin.Context, err error) *http.Response {
-	var limited *service.WebRateLimitError
-	if errors.As(err, &limited) {
-		c.Set(ProviderRateLimited, true)
-		return service.RateLimitResponse(c, limited.Seconds, limited.Reason)
-	}
 	c.Set(ProxyUnavailable, err.Error())
 	body, _ := common2.Marshal(map[string]any{"error": map[string]string{"code": "proxy_unavailable", "message": err.Error()}})
 	return &http.Response{StatusCode: http.StatusServiceUnavailable, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(bytes.NewReader(body))}
@@ -611,21 +606,7 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 	providerURL := req.URL
 	isAnonChannel := info.ChannelType == rootconstant.ChannelTypeOpenCode || info.ChannelType == rootconstant.ChannelTypeKiloCodeAnon || info.ChannelType == rootconstant.ChannelTypeOHVCloudAnon
 	isChannelTest := c.GetBool("channel_test_request")
-	if !isChannelTest {
-		if limit := service.ProviderCooldown(providerURL); limit != nil {
-			c.Set(ProviderRateLimited, true)
-			if isAnonChannel {
-				c.Set(service.AnonymousRateLimitContextKey, true)
-			}
-			return service.RateLimitResponse(c, limit.Seconds, limit.Reason), nil
-		}
-		if isAnonChannel {
-			if resp := service.AnonymousChannelCooldownResponse(c, info.ChannelId); resp != nil {
-				c.Set(ProviderRateLimited, true)
-				return resp, nil
-			}
-		}
-	}
+	_ = isChannelTest
 	if info != nil && info.ChannelSetting.RequestIntervalSeconds > 0 {
 		enforceChannelRequestInterval(info.ChannelId, info.ChannelSetting.RequestIntervalSeconds)
 	}
@@ -738,16 +719,6 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 		}
 		rawProxyURL := attemptRoute.URL
 		cooldownProxyURL = rawProxyURL
-		if seconds := service.ProxyCooldownSeconds(rawProxyURL); seconds > 0 {
-			release()
-			release = nil
-			if poolRotation && attempt+1 < maxAttempts && rawProxyURL != "" {
-				excludedTunnels[rawProxyURL] = true
-				continue
-			}
-			c.Set(ProviderRateLimited, true)
-			return service.RateLimitResponse(c, seconds), nil
-		}
 		if attemptRoute.Worker {
 			if req != nil && req.URL != nil {
 				originalURL := req.URL.String()
@@ -849,15 +820,9 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 				continue
 			}
 			c.Set(ProviderRateLimited, true)
-			resp = service.RateLimitResponse(c, limited.Seconds, limited.Reason)
-			if isAnonChannel {
-				service.RecordAnonymousChannelRateLimit(c, info.ChannelId, cooldownProxyURL, resp)
-			} else if cooldownProxyURL != "" {
-				service.RecordProxyResponseLimit(cooldownProxyURL, info.ChannelId, resp)
-			}
 			release()
 			release = nil
-			return resp, nil
+			break
 		}
 		if transportErr == nil && resp != nil && resp.StatusCode == http.StatusTooManyRequests &&
 			poolRotation && attempt+1 < maxAttempts && cooldownProxyURL != "" {
@@ -937,13 +902,12 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 	if resp.StatusCode == http.StatusTooManyRequests {
 		c.Set(ProviderRateLimited, true)
 		if isAnonChannel {
-			service.RecordProviderRateLimit(providerURL, resp.Header.Get("Retry-After"))
 			service.RecordAnonymousChannelRateLimit(c, info.ChannelId, cooldownProxyURL, resp)
 		} else {
 			service.RecordProxyResponseLimit(cooldownProxyURL, info.ChannelId, resp)
 		}
-		if limit := service.ProviderCooldown(providerURL); limit != nil {
-			c.Header("Retry-After", fmt.Sprint(limit.Seconds))
+		if retryAfter := resp.Header.Get("Retry-After"); retryAfter != "" {
+			c.Header("Retry-After", retryAfter)
 		}
 	}
 	if common2.DebugEnabled {

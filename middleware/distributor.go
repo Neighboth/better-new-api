@@ -154,9 +154,18 @@ func Distribute() func(c *gin.Context) {
 					}
 				}
 
+				// A prompt model is virtual: bootstrap from its backend even when no
+				// channel advertises the visible ID. Keep the original request intact;
+				// Relay owns prompt injection and the unprompted restoration phase.
+				selectionModel := modelRequest.Model
+				promptConfig, isPromptModel := model.GetPromptModelConfig(modelRequest.Model)
+				if isPromptModel && strings.TrimSpace(promptConfig.SystemPrompt) != "" {
+					selectionModel = promptConfig.Backend
+				}
+
 				// Route to the user's own actively hosted fine-tuned model if matched.
 				// Strictly isolated to owning userId; other users never match.
-				if service.TryHandleUserFineTunedRelay(c, c.GetInt("id"), modelRequest.Model) {
+				if !isPromptModel && service.TryHandleUserFineTunedRelay(c, c.GetInt("id"), modelRequest.Model) {
 					c.Abort()
 					return
 				}
@@ -164,7 +173,7 @@ func Distribute() func(c *gin.Context) {
 				// A continuation request deliberately bypasses channel affinity:
 				// the pinned channel just failed mid-stream and the client is
 				// asking another channel to finish the answer.
-				if !isStreamContinuationRequest(c) {
+				if !isPromptModel && !isStreamContinuationRequest(c) {
 					if preferredChannelID, found := service.GetPreferredChannelByAffinity(c, modelRequest.Model, usingGroup); found {
 						affinityUsable := false
 						preferred, err := model.CacheGetChannel(preferredChannelID)
@@ -197,12 +206,12 @@ func Distribute() func(c *gin.Context) {
 				}
 
 				// Check if BYOG DePIN network can serve this request directly
-				if byog.TryHandleByogRelay(c, modelRequest.Model) {
+				if !isPromptModel && byog.TryHandleByogRelay(c, modelRequest.Model) {
 					c.Abort()
 					return
 				}
 
-				if service.ShouldPreferDeployments() && service.TryHandleDeploymentRelay(c, modelRequest.Model, usingGroup) {
+				if !isPromptModel && service.ShouldPreferDeployments() && service.TryHandleDeploymentRelay(c, modelRequest.Model, usingGroup) {
 					c.Abort()
 					return
 				}
@@ -218,14 +227,20 @@ func Distribute() func(c *gin.Context) {
 					}
 					channel, selectGroup, err = service.CacheGetRandomSatisfiedChannel(&service.RetryParam{
 						Ctx:               c,
-						ModelName:         modelRequest.Model,
+						ModelName:         selectionModel,
 						TokenGroup:        usingGroup,
 						RequestPath:       c.Request.URL.Path,
 						Retry:             common.GetPointer(0),
 						BlockedChannelIds: blockedChannels,
 					})
+					if isPromptModel && (err != nil || channel == nil) {
+						channel, selectGroup, err = service.CacheGetRandomSatisfiedChannel(&service.RetryParam{
+							Ctx: c, ModelName: modelRequest.Model, TokenGroup: usingGroup,
+							RequestPath: c.Request.URL.Path, Retry: common.GetPointer(0), BlockedChannelIds: blockedChannels,
+						})
+					}
 					if err != nil {
-						if service.TryHandleDeploymentRelay(c, modelRequest.Model, usingGroup) {
+						if !isPromptModel && service.TryHandleDeploymentRelay(c, modelRequest.Model, usingGroup) {
 							c.Abort()
 							return
 						}
@@ -243,7 +258,7 @@ func Distribute() func(c *gin.Context) {
 						return
 					}
 					if channel == nil {
-						if service.TryHandleDeploymentRelay(c, modelRequest.Model, usingGroup) {
+						if !isPromptModel && service.TryHandleDeploymentRelay(c, modelRequest.Model, usingGroup) {
 							c.Abort()
 							return
 						}
@@ -597,6 +612,12 @@ func getTaskOriginModelName(c *gin.Context) string {
 }
 
 func SetupContextForSelectedChannel(c *gin.Context, channel *model.Channel, modelName string) *types.NewAPIError {
+	return SetupContextForSelectedChannelWithKeyExclusions(c, channel, modelName, nil)
+}
+
+// SetupContextForSelectedChannelWithKeyExclusions avoids keys already attempted
+// for the current combined-model variant, while retaining normal key selection.
+func SetupContextForSelectedChannelWithKeyExclusions(c *gin.Context, channel *model.Channel, modelName string, excluded []int) *types.NewAPIError {
 	c.Set("original_model", modelName) // for retry
 	if channel == nil {
 		return types.NewError(errors.New("channel is nil"), types.ErrorCodeGetChannelFailed, types.ErrOptionWithSkipRetry())
@@ -621,7 +642,7 @@ func SetupContextForSelectedChannel(c *gin.Context, channel *model.Channel, mode
 	common.SetContextKey(c, constant.ContextKeyChannelModelMapping, channel.GetModelMapping())
 	common.SetContextKey(c, constant.ContextKeyChannelStatusCodeMapping, channel.GetStatusCodeMapping())
 
-	key, index, newAPIError := channel.GetNextEnabledKey()
+	key, index, newAPIError := channel.GetNextEnabledKeyExcluding(excluded)
 	if newAPIError != nil {
 		return newAPIError
 	}

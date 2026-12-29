@@ -27,7 +27,7 @@ import {
   MODEL_FETCHABLE_TYPES,
   OPENAI_FIELD_PASSTHROUGH_TYPES,
 } from '../constants'
-import type { Channel } from '../types'
+import type { Channel, CombinedModelRow } from '../types'
 import {
   CHANNEL_TYPE_ADVANCED_CUSTOM,
   advancedCustomConfigUsesRelativeUpstreamPath,
@@ -36,6 +36,12 @@ import {
   stringifyAdvancedCustomConfig,
   validateAdvancedCustomConfig,
 } from './advanced-custom'
+import {
+  COMBINED_MODEL_ERROR,
+  combinedModelRowsSchema,
+  combinedModelsFromSetting,
+  validCombinedModels,
+} from './combined-models'
 import { formatModelsArray } from './model-mapping-validation'
 
 // ============================================================================
@@ -263,6 +269,8 @@ export const channelFormSchema = z
     multi_key_type: z.enum(['random', 'polling']).optional(),
     batch_add_set_key_prefix_2_name: z.boolean().optional(),
     key_mode: z.enum(['append', 'replace']).optional(), // For editing multi-key channels
+    edit_key_mode: z.enum(['single', 'multi']).optional(),
+    keep_key_index: z.number().int().min(0).optional(),
     // Channel extra settings (stored in setting JSON, not sent directly)
     force_format: z.boolean().optional(),
     thinking_to_content: z.boolean().optional(),
@@ -276,6 +284,7 @@ export const channelFormSchema = z
     pass_through_body_enabled: z.boolean().optional(),
     system_prompt: z.string().optional(),
     system_prompt_override: z.boolean().optional(),
+    combined_models: combinedModelRowsSchema.optional(),
     // Channel capability restrictions (stored in setting JSON)
     capabilities_endpoint_mode: z
       .enum(['both', 'chat_only', 'responses_only'])
@@ -316,6 +325,9 @@ export const channelFormSchema = z
     upstream_model_update_ignored_models: z.string().optional(),
   })
   .superRefine((data, ctx) => {
+    if (!validCombinedModels(data.combined_models ?? [], data.model_mapping)) {
+      addRequiredIssue(ctx, 'combined_models', COMBINED_MODEL_ERROR)
+    }
     if (
       [3, 8, 36, 45, CHANNEL_TYPE_NEW_API].includes(data.type) &&
       !data.base_url?.trim()
@@ -460,6 +472,8 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   multi_key_type: 'random',
   batch_add_set_key_prefix_2_name: false,
   key_mode: 'append',
+  edit_key_mode: 'single',
+  keep_key_index: undefined,
   // Channel extra settings
   force_format: false,
   thinking_to_content: false,
@@ -470,6 +484,7 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   pass_through_body_enabled: false,
   system_prompt: '',
   system_prompt_override: false,
+  combined_models: [] as CombinedModelRow[],
   capabilities_endpoint_mode: 'both' as 'both' | 'chat_only' | 'responses_only',
   capabilities_stream_only: false,
   capabilities_agent_only: false,
@@ -518,6 +533,7 @@ export function transformChannelToFormDefaults(
     pass_through_body_enabled: false,
     system_prompt: '',
     system_prompt_override: false,
+    combined_models: [] as CombinedModelRow[],
     capabilities_endpoint_mode: 'both' as
       | 'both'
       | 'chat_only'
@@ -603,6 +619,7 @@ export function transformChannelToFormDefaults(
         pass_through_body_enabled: parsed.pass_through_body_enabled || false,
         system_prompt: parsed.system_prompt || '',
         system_prompt_override: parsed.system_prompt_override || false,
+        combined_models: combinedModelsFromSetting(parsed.combined_models),
         capabilities_endpoint_mode: endpointMode,
         capabilities_stream_only:
           channel.type === 57 || parsedCapabilities.stream_only === true,
@@ -699,6 +716,8 @@ export function transformChannelToFormDefaults(
     multi_key_type: channel.channel_info.multi_key_mode || 'random',
     batch_add_set_key_prefix_2_name: false,
     key_mode: 'append', // Default to append mode for editing multi-key channels
+    edit_key_mode: channel.channel_info.is_multi_key ? 'multi' : 'single',
+    keep_key_index: undefined,
     // Channel extra settings
     ...extraSettings,
     // Type-specific settings
@@ -732,6 +751,21 @@ export function buildSettingJSON(formData: ChannelFormValues): string {
     pass_through_body_enabled: formData.pass_through_body_enabled || false,
     system_prompt: formData.system_prompt || '',
     system_prompt_override: formData.system_prompt_override || false,
+  }
+
+  if (formData.combined_models?.length) {
+    settingObj.combined_models = Object.fromEntries(
+      formData.combined_models.map((row) => [
+        row.alias,
+        {
+          show_variants: row.show_variants || false,
+          variants: row.variants.map((variant) => ({
+            model: variant.model,
+            max_context_tokens: variant.max_context_tokens ?? 0,
+          })),
+        },
+      ])
+    )
   }
 
   if (

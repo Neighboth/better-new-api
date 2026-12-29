@@ -364,13 +364,13 @@ func TestDiscordMediaRateLimitDoesNotReplayOrChangeIdentity(t *testing.T) {
 				w.WriteHeader(429)
 				_, _ = io.WriteString(w, `{"error":{"message":"private fixture"}}`)
 			})
-			for range 2 {
+			for attempt := range 2 {
 				res := call(tc.path, tc.body)
 				assert.Equal(t, 429, res.Code, res.Body.String())
 				assert.Equal(t, "90001", res.Header().Get("Retry-After"))
 				assert.NotContains(t, res.Body.String(), "private fixture")
+				assert.EqualValues(t, attempt+1, hits.Load(), "one upstream attempt per explicit client request; no replay or cross-request cooldown")
 			}
-			assert.EqualValues(t, 1, hits.Load())
 			var rows int64
 			require.NoError(t, model.DB.Model(&model.Task{}).Count(&rows).Error)
 			assert.Zero(t, rows)

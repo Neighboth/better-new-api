@@ -79,7 +79,7 @@ func TestProxyHealthScheduledInventoryOnlyChecksDueRowsAndRunsManualInParallel(t
 	assert.Equal(t, "192.0.2.33", saved.EgressIP)
 }
 
-func TestAcquireRelayProxyAnonymousRotatesAssignmentsPastCooldownAndExclusions(t *testing.T) {
+func TestAcquireRelayProxyAnonymousRotatesAssignmentsByExclusionsWithoutCooldown(t *testing.T) {
 	db := healthTestDB(t)
 	common.OptionMapRWMutex.Lock()
 	previous := common.OptionMap
@@ -108,19 +108,17 @@ func TestAcquireRelayProxyAnonymousRotatesAssignmentsPastCooldownAndExclusions(t
 	assert.Equal(t, rows[1].URL, second.URL)
 	second.Release()
 
-	t.Cleanup(func() { proxy429Cooldown.Delete(rows[0].URL) })
-	proxy429Cooldown.Store(rows[0].URL, time.Now().Add(time.Minute))
-	rotated, err := AcquireRelayProxy(777, -1, true, "")
+	recordProxyDeadline(rows[0].URL, 777, time.Now().Add(time.Hour))
+	assert.Zero(t, ProxyCooldownSeconds(rows[0].URL))
+	assert.False(t, IsProxyRateLimited(rows[0].URL))
+	retried, err := AcquireRelayProxy(777, -1, true, "")
 	require.NoError(t, err)
-	assert.Equal(t, rows[1].URL, rotated.URL)
-	rotated.Release()
+	assert.Equal(t, rows[0].URL, retried.URL, "an observed 429 must never block a later request")
+	retried.Release()
 }
 
-func TestProxyHealthDueQueueContinuesPastCooledDownFirstBatch(t *testing.T) {
+func TestProxyHealthDueQueueChecksRowsWithoutCooldownSkipping(t *testing.T) {
 	db := healthTestDB(t)
-	previousLimits := providerLimits
-	providerLimits = &webRequestLimits{hosts: make(map[string]*webHostState)}
-	t.Cleanup(func() { providerLimits = previousLimits })
 	common.OptionMapRWMutex.Lock()
 	previous := common.OptionMap
 	common.OptionMap = map[string]string{"ProxyPoolEnabled": "true"}
@@ -137,15 +135,14 @@ func TestProxyHealthDueQueueContinuesPastCooledDownFirstBatch(t *testing.T) {
 	}))
 	defer worker.Close()
 	for port := 1; port <= 64; port++ {
-		raw := "http://192.0.2.1:" + strconv.Itoa(port)
-		proxy429Cooldown.Store(raw, time.Now().Add(time.Hour))
-		t.Cleanup(func() { proxy429Cooldown.Delete(raw) })
+		raw := "invalid-proxy-" + strconv.Itoa(port)
+		recordProxyDeadline(raw, 0, time.Now().Add(time.Hour))
 		require.NoError(t, db.Create(&model.ProxyPoolProxy{URL: raw, Enabled: true}).Error)
 	}
 	row := model.ProxyPoolProxy{URL: worker.URL, ProxyType: "cloudflare_worker", Enabled: true}
 	require.NoError(t, db.Create(&row).Error)
 	require.NoError(t, checkDueProxies(t.Context(), time.Now()))
-	assert.EqualValues(t, 1, calls.Load(), "cooldown entries must not starve the next page")
+	assert.EqualValues(t, 1, calls.Load(), "observed 429s must not starve later rows in the due queue")
 	saved, err := model.GetProxyPoolProxy(row.Id)
 	require.NoError(t, err)
 	assert.Equal(t, "ok", saved.LastTestStatus)
@@ -179,17 +176,25 @@ func TestProxyHealthAssignmentPrefersMeasuredTransferAtEqualLoadAndLatency(t *te
 	})
 }
 
-func TestProxyHealthFullCooldownTablePreservesDeadlinesAndBlocksNewRoutes(t *testing.T) {
+func TestProxyCooldownObservationNeverBlocksLaterRequests(t *testing.T) {
 	now := time.Now()
 	limits := proxyCooldownTable{capacity: 1}
 	limits.Store("first", now.Add(3*time.Hour))
 	limits.Store("second", now.Add(time.Hour))
-	limits.Store("first", now.Add(time.Minute))
 	assert.Equal(t, now.Add(3*time.Hour), limits.deadline("first", now))
 	assert.Equal(t, now.Add(time.Hour), limits.deadline("second", now))
-	assert.Equal(t, now.Add(time.Hour), limits.deadline("new", now))
 	assert.True(t, limits.deadline("second", now.Add(2*time.Hour)).IsZero())
 	assert.Equal(t, now.Add(3*time.Hour), limits.deadline("first", now.Add(2*time.Hour)))
+
+	raw := "http://192.0.2.70:8080"
+	proxy429Cooldown.Store(raw, now.Add(time.Hour))
+	assert.Zero(t, ProxyCooldownSeconds(raw), "cooldown table entries must not block routes")
+	assert.False(t, IsProxyRateLimited(raw))
+	assert.Empty(t, ProxyCooldownSnapshot([]string{raw}))
+	healthy := model.ProxyPoolProxy{
+		Enabled: true, URL: raw, LastTestStatus: "ok", LastTestedAt: now.Unix(), EgressIP: "203.0.113.70",
+	}
+	assert.True(t, proxyHealthyWithin(healthy, now, time.Hour), "a recorded 429 must not exclude a healthy proxy")
 }
 
 func healthTestDB(t *testing.T) *gorm.DB {
@@ -209,44 +214,88 @@ func healthTestDB(t *testing.T) *gorm.DB {
 func TestProxyCooldownEventOnlyStoresOrigin(t *testing.T) {
 	healthTestDB(t)
 	const raw = "https://user:fixture@proxy.invalid:8443/private/path?key=fixture#fragment"
-	t.Cleanup(func() { proxy429Cooldown.Delete(raw) })
-	RecordProxyResponseLimit(raw, 56, &http.Response{StatusCode: http.StatusTooManyRequests})
+	RecordProxyResponseLimit(raw, 56, &http.Response{StatusCode: http.StatusTooManyRequests, Header: http.Header{"Retry-After": {"900"}}})
 	events, err := model.ListProxyPoolEvents(56, 2)
 	require.NoError(t, err)
 	require.Len(t, events, 1)
 	assert.Equal(t, "https://proxy.invalid:8443", events[0].ProxyURL)
 	assert.NotContains(t, events[0].Message, "fixture")
+	assert.Zero(t, ProxyCooldownSeconds(raw))
+	assert.False(t, IsProxyRateLimited(raw))
 }
 
-func TestProxyHealthProviderCooldownStopsChecksAcrossWorkers(t *testing.T) {
+func TestProxyHealth429RecordsRateLimitedStateWithoutBlockingLaterChecks(t *testing.T) {
 	db := healthTestDB(t)
-	prior := providerLimits
-	providerLimits = &webRequestLimits{hosts: make(map[string]*webHostState)}
-	t.Cleanup(func() { providerLimits = prior })
 	var calls atomic.Int32
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
 		w.Header().Set("Retry-After", "90001")
 		w.WriteHeader(http.StatusTooManyRequests)
 	})
-	for i := range 2 {
+	rows := make([]model.ProxyPoolProxy, 0, 2)
+	for range 2 {
 		worker := httptest.NewServer(handler)
 		t.Cleanup(worker.Close)
-		t.Cleanup(func() { proxy429Cooldown.Delete(worker.URL) })
 		p := model.ProxyPoolProxy{URL: worker.URL, ProxyType: "cloudflare_worker", Enabled: true, LastTestStatus: "ok", EgressIP: "192.0.2.4", LastTestedAt: 151}
 		require.NoError(t, db.Create(&p).Error)
+		rows = append(rows, p)
 		var limited *WebRateLimitError
 		checkErr := CheckProxyHealth(t.Context(), &p, true)
-		require.ErrorAs(t, checkErr, &limited, "worker 429 should remain observable; handler calls=%d, worker=%s", calls.Load(), worker.URL)
+		require.ErrorAs(t, checkErr, &limited, "worker 429 must stay observable; calls=%d", calls.Load())
 		assert.Positive(t, limited.Seconds)
-		assert.Equal(t, i == 0, IsProxyRateLimited(worker.URL))
+		assert.Zero(t, ProxyCooldownSeconds(p.URL))
+		assert.False(t, IsProxyRateLimited(p.URL))
 		saved, err := model.GetProxyPoolProxy(p.Id)
 		require.NoError(t, err)
-		assert.Equal(t, "ok", saved.LastTestStatus)
-		assert.Equal(t, "192.0.2.4", saved.EgressIP)
-		assert.EqualValues(t, 151, saved.LastTestedAt)
+		assert.Equal(t, "rate_limited", saved.LastTestStatus)
+		assert.Contains(t, saved.LastTestError, "429")
+		assert.Equal(t, "192.0.2.4", saved.EgressIP, "a 429 keeps the previously observed egress")
+		assert.NotEqualValues(t, 151, saved.LastTestedAt)
 	}
-	assert.EqualValues(t, 1, calls.Load())
+	assert.EqualValues(t, 4, calls.Load(), "each proxy probes both egress targets without cross-request cooldown")
+	// A later manual check must still reach the proxy immediately.
+	before := calls.Load()
+	var limited *WebRateLimitError
+	require.ErrorAs(t, CheckProxyHealth(t.Context(), &rows[0], false), &limited)
+	assert.Greater(t, calls.Load(), before, "a previous 429 must never skip a later test")
+	saved, err := model.GetProxyPoolProxy(rows[0].Id)
+	require.NoError(t, err)
+	assert.Equal(t, "rate_limited", saved.LastTestStatus)
+}
+
+func TestProxyHealth429OnAssignedAnonymousChannelRecordsRateLimitedState(t *testing.T) {
+	db := healthTestDB(t)
+	var calls atomic.Int32
+	worker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if strings.Contains(r.Header.Get("X-Target-URL"), "models") {
+			w.Header().Set("Retry-After", "120")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		_, _ = w.Write([]byte(`{"ip":"192.0.2.33"}`))
+	}))
+	defer worker.Close()
+	p := model.ProxyPoolProxy{URL: worker.URL, ProxyType: "cloudflare_worker", Enabled: true}
+	require.NoError(t, db.Create(&p).Error)
+	ch := model.Channel{Id: 501, Type: constant.ChannelTypeOpenCode, Name: "anon", Status: common.ChannelStatusEnabled}
+	require.NoError(t, db.Create(&ch).Error)
+	require.NoError(t, model.ReplaceProxyPoolAssignments(ch.Id, map[int]int{0: p.Id}))
+
+	var limited *WebRateLimitError
+	require.ErrorAs(t, CheckProxyHealth(t.Context(), &p, false), &limited)
+	assert.Positive(t, limited.Seconds)
+	saved, err := model.GetProxyPoolProxy(p.Id)
+	require.NoError(t, err)
+	assert.Equal(t, "rate_limited", saved.LastTestStatus)
+	assert.Equal(t, "192.0.2.33", saved.EgressIP, "egress stays observable when the anonymous target answers 429")
+	assert.Contains(t, saved.LastTestError, "Anonymous channel #501")
+	assert.Contains(t, saved.LastTestError, "429")
+	assert.Zero(t, ProxyCooldownSeconds(p.URL))
+	assert.False(t, IsProxyRateLimited(p.URL))
+	before := calls.Load()
+	require.ErrorAs(t, CheckProxyHealth(t.Context(), &p, false), &limited)
+	assert.Greater(t, calls.Load(), before, "the next check must still probe the anonymous target")
 }
 
 func TestBatchProviderCooldownStopsBeforeLocalFallback(t *testing.T) {

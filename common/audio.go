@@ -27,7 +27,7 @@ func GetAudioDuration(ctx context.Context, f io.ReadSeeker, ext string) (duratio
 	case ".wav":
 		duration, err = getWAVDuration(f)
 	case ".flac":
-		duration, err = getFLACDuration(f)
+		duration, err = getFLACDuration(ctx, f)
 	case ".m4a", ".mp4":
 		duration, err = getM4ADuration(f)
 	case ".ogg", ".oga", ".opus":
@@ -72,7 +72,9 @@ func getMP3Duration(r io.Reader) (float64, error) {
 // getWAVDuration 解析 WAV 文件头以获取时长。
 func getWAVDuration(r io.ReadSeeker) (float64, error) {
 	// 1. 强制复位指针
-	r.Seek(0, io.SeekStart)
+	if _, err := r.Seek(0, io.SeekStart); err != nil {
+		return 0, err
+	}
 
 	dec := wav.NewDecoder(r)
 
@@ -88,30 +90,25 @@ func getWAVDuration(r io.ReadSeeker) (float64, error) {
 
 	pcmSize := int64(dec.PCMSize)
 
-	// 如果读出来的 Size 是 0，尝试用文件大小反推
-	if pcmSize == 0 {
-		// 获取文件总大小
-		currentPos, _ := r.Seek(0, io.SeekCurrent) // 当前通常在 data chunk header 之后
-		endPos, _ := r.Seek(0, io.SeekEnd)
-		fileSize := endPos
-
-		// 恢复位置（虽然如果不继续读也没关系）
-		r.Seek(currentPos, io.SeekStart)
-
-		// 数据区大小 ≈ 文件总大小 - 当前指针位置(即Header大小)
-		// 注意：FwdToPCM 成功后，CurrentPos 应该刚好指向 Data 区数据的开始
-		// 或者是 Data Chunk ID + Size 之后。
-		// WAV Header 一般 44 字节。
-		if fileSize > 44 {
-			// 如果 FwdToPCM 成功，Reader 应该位于 data 块的数据起始处
-			// 所以剩余的所有字节理论上都是音频数据
-			pcmSize = fileSize - currentPos
-
-			// 简单的兜底：如果算出来还是负数或0，强制按文件大小-44计算
-			if pcmSize <= 0 {
-				pcmSize = fileSize - 44
-			}
-		}
+	currentPos, err := r.Seek(0, io.SeekCurrent)
+	if err != nil {
+		return 0, err
+	}
+	endPos, err := r.Seek(0, io.SeekEnd)
+	if err != nil {
+		return 0, err
+	}
+	if _, err := r.Seek(currentPos, io.SeekStart); err != nil {
+		return 0, err
+	}
+	available := endPos - currentPos
+	// Streaming WAV writers may leave the size unknown. Ordinary declared
+	// sizes must fit the bytes actually received, rather than billing a header.
+	if pcmSize == 0 || uint64(pcmSize) == uint64(^uint32(0)) {
+		pcmSize = available
+	}
+	if pcmSize < 0 || pcmSize > available {
+		return 0, errors.New("truncated wav data chunk")
 	}
 
 	numChans := int64(dec.NumChans)
@@ -123,7 +120,7 @@ func getWAVDuration(r io.ReadSeeker) (float64, error) {
 	}
 
 	bytesPerFrame := numChans * (bitDepth / 8)
-	if bytesPerFrame == 0 {
+	if bytesPerFrame == 0 || pcmSize%bytesPerFrame != 0 {
 		return 0, errors.New("invalid byte depth calculation")
 	}
 
@@ -133,17 +130,35 @@ func getWAVDuration(r io.ReadSeeker) (float64, error) {
 	return durationSeconds, nil
 }
 
-// getFLACDuration 解析 FLAC 文件的 STREAMINFO 块。
-func getFLACDuration(r io.Reader) (float64, error) {
-	stream, err := flac.Parse(r)
+// getFLACDuration validates frames rather than trusting STREAMINFO alone.
+func getFLACDuration(ctx context.Context, r io.Reader) (float64, error) {
+	stream, err := flac.New(r)
 	if err != nil {
 		return 0, errors.Wrap(err, "failed to parse flac stream")
 	}
 	defer stream.Close()
 
-	// 时长 = 总采样数 / 采样率
-	duration := float64(stream.Info.NSamples) / float64(stream.Info.SampleRate)
-	return duration, nil
+	if stream.Info.SampleRate == 0 {
+		return 0, errors.New("invalid flac sample rate")
+	}
+	var samples uint64
+	for {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		frame, err := stream.ParseNext()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return 0, errors.Wrap(err, "failed to decode flac frame")
+		}
+		samples += uint64(frame.BlockSize)
+	}
+	if stream.Info.NSamples != 0 && stream.Info.NSamples != samples {
+		return 0, errors.New("flac sample count does not match STREAMINFO")
+	}
+	return float64(samples) / float64(stream.Info.SampleRate), nil
 }
 
 // getM4ADuration 解析 M4A/MP4 文件的 'mvhd' box。
@@ -194,63 +209,61 @@ func getOGGDuration(r io.ReadSeeker) (float64, error) {
 
 // getOpusDuration 解析 Opus 文件（在 OGG 容器中）以获取时长。
 func getOpusDuration(r io.ReadSeeker) (float64, error) {
-	// Opus 通常封装在 OGG 容器中
-	// 我们需要解析 OGG 页面来获取时长信息
 	if _, err := r.Seek(0, io.SeekStart); err != nil {
 		return 0, errors.Wrap(err, "failed to seek opus file")
 	}
 
-	// 读取 OGG 页面头部
-	var totalGranulePos int64
-	buf := make([]byte, 27) // OGG 页面头部最小大小
-
+	var granulePos, preSkip uint64
+	var serial uint32
+	var pages int
+	var ended bool
+	var header [27]byte
 	for {
-		n, err := r.Read(buf)
+		_, err := io.ReadFull(r, header[:])
 		if err == io.EOF {
 			break
 		}
 		if err != nil {
 			return 0, errors.Wrap(err, "failed to read opus/ogg page")
 		}
-		if n < 27 {
-			break
+		if string(header[:4]) != "OggS" || header[4] != 0 || ended {
+			return 0, errors.New("invalid opus/ogg page")
 		}
-
-		// 检查 OGG 页面标识 "OggS"
-		if string(buf[0:4]) != "OggS" {
-			// 跳过一些字节继续寻找
-			if _, err := r.Seek(-26, io.SeekCurrent); err != nil {
-				break
-			}
-			continue
+		pageSerial := binary.LittleEndian.Uint32(header[14:18])
+		if pages == 0 {
+			serial = pageSerial
+		} else if pageSerial != serial {
+			return 0, errors.New("unsupported multiplexed or chained opus stream")
 		}
-
-		// 读取 granule position (字节 6-13, 小端序)
-		granulePos := int64(binary.LittleEndian.Uint64(buf[6:14]))
-		if granulePos > totalGranulePos {
-			totalGranulePos = granulePos
-		}
-
-		// 读取段表大小
-		numSegments := int(buf[26])
-		segmentTable := make([]byte, numSegments)
+		segmentTable := make([]byte, int(header[26]))
 		if _, err := io.ReadFull(r, segmentTable); err != nil {
-			break
+			return 0, errors.Wrap(err, "truncated opus/ogg segment table")
 		}
-
-		// 计算页面数据大小并跳过
 		var pageSize int
 		for _, segSize := range segmentTable {
 			pageSize += int(segSize)
 		}
-		if _, err := r.Seek(int64(pageSize), io.SeekCurrent); err != nil {
-			break
+		payload := make([]byte, pageSize) // At most 255 * 255 bytes per page.
+		if _, err := io.ReadFull(r, payload); err != nil {
+			return 0, errors.Wrap(err, "truncated opus/ogg page payload")
 		}
+		if pages == 0 {
+			if len(payload) < 19 || string(payload[:8]) != "OpusHead" || header[5]&2 == 0 {
+				return 0, errors.New("missing opus identification header")
+			}
+			preSkip = uint64(binary.LittleEndian.Uint16(payload[10:12]))
+		}
+		position := binary.LittleEndian.Uint64(header[6:14])
+		if position != ^uint64(0) {
+			granulePos = position
+		}
+		ended = header[5]&4 != 0
+		pages++
 	}
-
-	// Opus 的采样率固定为 48000 Hz
-	duration := float64(totalGranulePos) / 48000.0
-	return duration, nil
+	if !ended || granulePos < preSkip {
+		return 0, errors.New("incomplete opus stream")
+	}
+	return float64(granulePos-preSkip) / 48000, nil
 }
 
 // getAIFFDuration 解析 AIFF 文件头以获取时长。
@@ -314,34 +327,36 @@ func getAACDuration(r io.ReadSeeker) (float64, error) {
 		return 0, errors.Wrap(err, "failed to seek aac file")
 	}
 
-	// 读取整个文件内容
-	data, err := io.ReadAll(r)
-	if err != nil {
-		return 0, errors.Wrap(err, "failed to read aac file")
-	}
-
-	var totalFrames int64
-	var sampleRate int
-
-	// 使用 gomedia 的 SplitAACFrame 函数来分割 AAC 帧
-	codec.SplitAACFrame(data, func(aac []byte) {
-		// 解析 ADTS 头部以获取采样率信息
-		if len(aac) >= 7 {
-			// 使用 ConvertADTSToASC 来获取音频配置信息
-			asc, err := codec.ConvertADTSToASC(aac)
-			if err == nil && sampleRate == 0 {
-				sampleRate = codec.AACSampleIdxToSample(int(asc.Sample_freq_index))
-			}
-			totalFrames++
+	var duration float64
+	var header [7]byte
+	for {
+		_, err := io.ReadFull(r, header[:])
+		if err == io.EOF {
+			break
 		}
-	})
-
-	if sampleRate == 0 || totalFrames == 0 {
+		if err != nil {
+			return 0, errors.Wrap(err, "truncated aac header")
+		}
+		sampleIndex := int(header[2] >> 2 & 15)
+		if header[0] != 0xff || header[1]&0xf6 != 0xf0 || sampleIndex > 12 {
+			return 0, errors.New("invalid aac ADTS header")
+		}
+		frameSize := int(header[3]&3)<<11 | int(header[4])<<3 | int(header[5]>>5)
+		headerSize := 7
+		if header[1]&1 == 0 {
+			headerSize = 9 // Includes the optional CRC.
+		}
+		if frameSize <= headerSize {
+			return 0, errors.New("invalid aac frame size")
+		}
+		if _, err := io.CopyN(io.Discard, r, int64(frameSize-len(header))); err != nil {
+			return 0, errors.Wrap(err, "truncated aac frame")
+		}
+		samples := 1024 * (int(header[6]&3) + 1)
+		duration += float64(samples) / float64(codec.AACSampleIdxToSample(sampleIndex))
+	}
+	if duration == 0 {
 		return 0, errors.New("no valid aac frames found")
 	}
-
-	// 每个 AAC ADTS 帧包含 1024 个采样
-	totalSamples := totalFrames * 1024
-	duration := float64(totalSamples) / float64(sampleRate)
 	return duration, nil
 }

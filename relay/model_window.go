@@ -10,19 +10,28 @@ import (
 	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
+	"github.com/tidwall/sjson"
 )
 
 // Apply the reservation after conversion and channel overrides, including raw
 // passthrough. Keep the original replay body intact for subsequent attempts.
 func textRequestBody(info *relaycommon.RelayInfo, data []byte, original common.BodyStorage) (common.ReplayableBody, io.Closer, error) {
 	if original != nil {
-		if info.WindowOutputBudget == 0 {
+		if info.WindowOutputBudget == 0 && info.SelectedVariantName == "" {
 			return common.NewReplayableBodyReader(original), io.NopCloser(nil), nil
 		}
 		var err error
 		data, err = original.Bytes()
 		if err != nil {
 			return nil, nil, err
+		}
+		if info.SelectedVariantName != "" && info.RelayFormat != types.RelayFormatGemini {
+			// Preserve provider extensions in passthrough while replacing only the
+			// routing model. The immutable replay body is reused by later variants.
+			data, err = sjson.SetBytes(data, "model", info.UpstreamModelName)
+			if err != nil {
+				return nil, nil, err
+			}
 		}
 	}
 	if info.WindowOutputBudget > 0 {

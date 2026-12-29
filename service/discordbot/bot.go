@@ -2,9 +2,11 @@ package discordbot
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -27,6 +29,8 @@ type Bot struct {
 	stop         context.CancelFunc
 	ctx          context.Context
 	instructions instructionQueue
+	reconnectMu  sync.Mutex
+	reconnecting bool
 
 	historyMu   sync.RWMutex
 	UserHistory map[string][]MessageHistory // "userID@channelID" -> messages
@@ -106,7 +110,7 @@ func ReconcileSettings() {
 		StopBot()
 		return
 	}
-	if previous != next {
+	if !reflect.DeepEqual(previous, next) || GlobalBot == nil {
 		scheduleRestartLocked()
 	}
 }
@@ -165,7 +169,63 @@ func NewBot() (*Bot, error) {
 }
 
 func (b *Bot) Start() error {
-	return b.Session.Open()
+	if err := b.Session.Open(); err != nil {
+		return err
+	}
+	go b.connectionWatchdog()
+	return nil
+}
+
+// connectionWatchdog keeps the gateway alive: "the bot sometimes goes
+// offline" happened when the websocket silently died while the process kept
+// running. Two consecutive missed heartbeats trigger a clean reconnect.
+func (b *Bot) connectionWatchdog() {
+	ticker := time.NewTicker(45 * time.Second)
+	defer ticker.Stop()
+	missed := 0
+	for {
+		select {
+		case <-b.ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		if b.ctx.Err() != nil || !currentSettings().Enabled || b.Session == nil {
+			return
+		}
+		if b.Session.DataReady {
+			missed = 0
+			continue
+		}
+		missed++
+		if missed < 2 {
+			continue
+		}
+		missed = 0
+		b.reconnectSession()
+	}
+}
+
+func (b *Bot) reconnectSession() {
+	b.reconnectMu.Lock()
+	if b.reconnecting {
+		b.reconnectMu.Unlock()
+		return
+	}
+	b.reconnecting = true
+	b.reconnectMu.Unlock()
+	defer func() {
+		b.reconnectMu.Lock()
+		b.reconnecting = false
+		b.reconnectMu.Unlock()
+	}()
+	if b.ctx.Err() != nil || !currentSettings().Enabled {
+		return
+	}
+	log.Printf("Discord bot gateway heartbeat missed; reconnecting")
+	_ = b.Session.Close()
+	if err := b.Session.Open(); err != nil {
+		log.Printf("Discord bot reconnect failed: %v", err)
+	}
 }
 
 func (b *Bot) Stop() {
@@ -179,6 +239,11 @@ func (b *Bot) Stop() {
 }
 
 func (b *Bot) ready(s *discordgo.Session, event *discordgo.Ready) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			log.Printf("Discord ready handler panicked: %v", recovered)
+		}
+	}()
 	if !currentSettings().Enabled {
 		return
 	}
@@ -226,11 +291,13 @@ func (b *Bot) registerSlashCommands(s *discordgo.Session) {
 					Required:    true,
 				},
 				{Type: discordgo.ApplicationCommandOptionAttachment, Name: "reference", Description: "İsteğe bağlı referans görüntüsü"},
+				{Type: discordgo.ApplicationCommandOptionString, Name: "quality", Description: "Kalite (örn. standard, hd)"},
+				{Type: discordgo.ApplicationCommandOptionString, Name: "ratio", Description: "En-boy oranı (örn. 1:1, 16:9)"},
 			},
 		},
 		{
 			Name:        "video",
-			Description: "Yapay zeka ile video üretir; isteğe bağlı başlangıç karesi ekler",
+			Description: "Yapay zeka ile video üretir; başlangıç/bitiş karesi ve referans ekler",
 			Options: []*discordgo.ApplicationCommandOption{
 				{
 					Type:        discordgo.ApplicationCommandOptionString,
@@ -244,7 +311,18 @@ func (b *Bot) registerSlashCommands(s *discordgo.Session) {
 					Description: "İsteğe bağlı başlangıç karesi",
 					Required:    false,
 				},
+				{
+					Type:        discordgo.ApplicationCommandOptionAttachment,
+					Name:        "end_frame",
+					Description: "İsteğe bağlı bitiş karesi",
+					Required:    false,
+				},
 				{Type: discordgo.ApplicationCommandOptionAttachment, Name: "reference", Description: "İsteğe bağlı referans görüntüsü"},
+				{Type: discordgo.ApplicationCommandOptionAttachment, Name: "reference_video", Description: "İsteğe bağlı referans videosu"},
+				{Type: discordgo.ApplicationCommandOptionAttachment, Name: "reference_audio", Description: "İsteğe bağlı referans sesi"},
+				{Type: discordgo.ApplicationCommandOptionString, Name: "quality", Description: "Kalite (örn. standard, high)"},
+				{Type: discordgo.ApplicationCommandOptionInteger, Name: "duration", Description: "Süre (saniye)"},
+				{Type: discordgo.ApplicationCommandOptionString, Name: "ratio", Description: "En-boy oranı (örn. 16:9, 9:16)"},
 			},
 		},
 		{
@@ -276,7 +354,62 @@ func sessionUserID(s *discordgo.Session) string {
 	return s.State.User.ID
 }
 
+func mentionsBot(content, botID string) bool {
+	if botID == "" {
+		return false
+	}
+	return strings.Contains(content, "<@"+botID+">") || strings.Contains(content, "<@!"+botID+">")
+}
+
+func stripBotMention(content, botID string) string {
+	if botID == "" {
+		return strings.TrimSpace(content)
+	}
+	content = strings.ReplaceAll(content, "<@!"+botID+">", " ")
+	content = strings.ReplaceAll(content, "<@"+botID+">", " ")
+	return strings.TrimSpace(content)
+}
+
+var mediaChannelCommands = map[string]bool{
+	"help": true, "yardim": true, "yardım": true, "reset": true,
+	"models": true, "modeller": true, "imagine": true, "resim": true,
+	"video": true, "video-start": true, "video-start-frame": true, "video-baslat": true,
+	"owner": true, "panel": true, "admin": true, "yonetim": true, "yönetim": true,
+}
+
+func (b *Bot) handleDirectMedia(s *discordgo.Session, m *discordgo.MessageCreate, settings Settings, kind string) {
+	lang := NormalizeBotLanguage(settings.Language)
+	// A user with an active generation gets every new message in the media
+	// channel removed while the previous request finishes.
+	if generations.userBusy(m.Author.ID) {
+		_ = s.ChannelMessageDelete(m.ChannelID, m.ID)
+		return
+	}
+	prompt, opts := parseMediaFlags(strings.Fields(strings.TrimSpace(m.Content)))
+	modelName := settings.ImageModel
+	if kind == "video" {
+		modelName = settings.VideoModel
+	}
+	if opts.model != "" {
+		modelName = opts.model
+	}
+	model := service.FindMediaModel(kind, modelName)
+	startRef, endRef, refs, invalid := classifyAttachments(m.Attachments, model, kind == "video" && opts.startFlag, kind == "video" && opts.endFlag)
+	input := mediaCommand{
+		channel: m.ChannelID, guild: m.GuildID, user: m.Author.ID, prompt: prompt,
+		kind: kind, video: kind == "video", options: opts,
+		startRef: startRef, endRef: endRef, refs: refs, invalid: invalid,
+		reference: m.Reference(), messageID: m.ID, lang: lang,
+	}
+	b.generateMedia(s, input, settings)
+}
+
 func (b *Bot) messageCreate(s *discordgo.Session, m *discordgo.MessageCreate) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			log.Printf("Discord message handler panicked: %v", recovered)
+		}
+	}()
 	if m == nil || m.Message == nil {
 		return
 	}
@@ -307,9 +440,10 @@ func (b *Bot) messageCreate(s *discordgo.Session, m *discordgo.MessageCreate) {
 		return
 	}
 	content := strings.TrimSpace(m.Content)
-	if content == "" {
+	if content == "" && len(m.Attachments) == 0 {
 		return
 	}
+	lang := NormalizeBotLanguage(settings.Language)
 
 	// A pending owner-panel challenge consumes the next DM before anything else,
 	// so the typed password is never treated as a command or auto-reply prompt.
@@ -317,8 +451,32 @@ func (b *Bot) messageCreate(s *discordgo.Session, m *discordgo.MessageCreate) {
 		return
 	}
 
+	// Direct messages respect the DM switch and DM role whitelist.
+	if m.GuildID == "" {
+		if !settings.DMEnabled {
+			return
+		}
+		if !b.roleAllowedFor(s, "", m.Author.ID, "dm", settings) {
+			_, _ = sendPanelReply(s, m.ChannelID, m.Reference(), textDisplay(botText(lang, "dm.denied")))
+			return
+		}
+	}
+
 	if settings.Prefix != "" && strings.HasPrefix(content, settings.Prefix) {
+		if kind := mediaKindForChannel(settings, m.ChannelID); kind != "" {
+			args := strings.Fields(strings.TrimPrefix(content, settings.Prefix))
+			if len(args) == 0 || !mediaChannelCommands[strings.ToLower(args[0])] {
+				_ = s.ChannelMessageDelete(m.ChannelID, m.ID)
+				return
+			}
+		}
 		b.handleCommand(s, m, settings)
+		return
+	}
+
+	// Video and image channels: any direct message is a generation prompt.
+	if kind := mediaKindForChannel(settings, m.ChannelID); kind != "" {
+		b.handleDirectMedia(s, m, settings, kind)
 		return
 	}
 
@@ -326,18 +484,36 @@ func (b *Bot) messageCreate(s *discordgo.Session, m *discordgo.MessageCreate) {
 	if chatChannelID == "" {
 		chatChannelID = settings.AutoReplyChannelID
 	}
-	if chatChannelID != "" && m.ChannelID == chatChannelID {
-		b.handleAutoReply(s, m, settings)
+	mentioned := mentionsBot(content, botID)
+	if (chatChannelID != "" && m.ChannelID == chatChannelID) || mentioned || m.GuildID == "" {
+		if m.GuildID != "" && !b.roleAllowedFor(s, m.GuildID, m.Author.ID, "chat", settings) {
+			_, _ = sendPanelReply(s, m.ChannelID, m.Reference(), textDisplay(botText(lang, "role.denied")))
+			return
+		}
+		b.handleAutoReply(s, m, settings, botID)
 	}
 }
 
-func (b *Bot) handleAutoReply(s *discordgo.Session, m *discordgo.MessageCreate, settings Settings) {
+func (b *Bot) handleAutoReply(s *discordgo.Session, m *discordgo.MessageCreate, settings Settings, botID string) {
+	lang := NormalizeBotLanguage(settings.Language)
+	content := stripBotMention(m.Content, botID)
+	if content == "" {
+		return
+	}
 	relay, err := b.relayFor(m.Author.ID, settings)
 	if err != nil {
-		sendBotText(s, m.ChannelID, err.Error())
+		if errors.Is(err, errLinkRequired) {
+			key := registerMessageEmbed("link.required", nil, nil)
+			_, _ = sendPanelReply(s, m.ChannelID, m.Reference(), renderEmbed(key, embedDescriptor{Kind: "msg", Data: map[string]string{"msg": "link.required"}}, lang)...)
+			return
+		}
+		log.Printf("Discord auto-reply relay unavailable: %v", err)
+		key := registerMessageEmbed("error.friendly", nil, nil)
+		_, _ = sendPanelReply(s, m.ChannelID, m.Reference(), renderEmbed(key, embedDescriptor{Kind: "msg", Data: map[string]string{"msg": "error.friendly"}}, lang)...)
 		return
 	}
 	b.historyMu.Lock()
+	// Memory is isolated per user and per channel: "userID@channelID".
 	userKey := m.Author.ID + "@" + m.ChannelID
 	cutoff := time.Now().Add(-30 * 24 * time.Hour)
 
@@ -347,9 +523,10 @@ func (b *Bot) handleAutoReply(s *discordgo.Session, m *discordgo.MessageCreate, 
 			history = append(history, entry)
 		}
 	}
-	history = append(history, MessageHistory{Role: "user", Content: m.Content, Timestamp: time.Now(), AuthorID: m.Author.ID})
+	history = append(history, MessageHistory{Role: "user", Content: content, Timestamp: time.Now(), AuthorID: m.Author.ID})
 	b.UserHistory[userKey] = history
 	history = append([]MessageHistory(nil), history...)
+	turns := historyTurns(history)
 	b.historyMu.Unlock()
 
 	systemPrompt := settings.AISystemPrompt
@@ -374,9 +551,8 @@ func (b *Bot) handleAutoReply(s *discordgo.Session, m *discordgo.MessageCreate, 
 	}
 	if err != nil {
 		log.Printf("Discord auto-reply failed: %v", err)
-		_, _ = sendPanelReply(s, m.ChannelID, ref,
-			textDisplay(" **Yanıt üretilemedi**\n"+err.Error()),
-		)
+		key := registerMessageEmbed("error.friendly", nil, nil)
+		_, _ = sendPanelReply(s, m.ChannelID, ref, renderEmbed(key, embedDescriptor{Kind: "msg", Data: map[string]string{"msg": "error.friendly"}}, lang)...)
 		return
 	}
 
@@ -389,11 +565,15 @@ func (b *Bot) handleAutoReply(s *discordgo.Session, m *discordgo.MessageCreate, 
 	})
 	b.historyMu.Unlock()
 
-	if _, err := sendPanelReply(s, m.ChannelID, ref,
-		textDisplay(reply),
-		separator(),
-		textDisplay(fmt.Sprintf("_%s  %s_", settings.BotName, modelName)),
-	); err != nil {
+	data := map[string]string{
+		"reply": reply,
+		"bot":   settings.BotName,
+		"model": modelName,
+		"turn":  fmt.Sprintf("%d", turns),
+		"owner": m.Author.ID,
+	}
+	key := registerEmbed("chat", data)
+	if _, err := sendPanelReply(s, m.ChannelID, ref, renderEmbed(key, embedDescriptor{Kind: "chat", Data: data}, lang)...); err != nil {
 		log.Printf("Discord auto-reply could not be delivered: %v", err)
 	}
 }

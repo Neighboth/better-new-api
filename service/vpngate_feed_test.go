@@ -3,8 +3,14 @@ package service
 import (
 	"context"
 	"encoding/base64"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os/exec"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -57,4 +63,89 @@ func TestVPNGateJSONParserReadsMirrorWrapperShape(t *testing.T) {
 	assert.Equal(t, 163, parsed[0].NumVpnSessions)
 	assert.Equal(t, 11, parsed[0].Ping)
 	assert.Contains(t, parsed[0].OVPNConfig, "remote 219.100.37.224 443")
+}
+
+func TestVPNGateFeedURLsIncludeOfficialAndBothGitHubMirrors(t *testing.T) {
+	t.Setenv("VPNGATE_FEED_URL", "https://mirror.fixture/vpngate.csv")
+	urls := vpngateFeedURLs()
+	require.NotEmpty(t, urls)
+	assert.Equal(t, "https://mirror.fixture/vpngate.csv", urls[0])
+	assert.Contains(t, urls, vpngateFeedHTTPSURL)
+	assert.Contains(t, urls, vpngateFeedURL)
+	assert.Contains(t, urls, vpngateFeedMirrorCSVURL, "the GitHub CSV mirror must be attempted when vpngate.net fails")
+	assert.Contains(t, urls, vpngateFeedMirrorJSONURL)
+}
+
+func TestVPNGateParsersTolerateBOMAndWrappedBase64(t *testing.T) {
+	ovpn := "client\nproto tcp\nremote 203.0.113.10 443\n<ca>\nCERT\n</ca>\n"
+	encoded := base64.StdEncoding.EncodeToString([]byte(ovpn))
+	var wrapped strings.Builder
+	for i := 0; i < len(encoded); i += 16 {
+		end := min(i+16, len(encoded))
+		wrapped.WriteString(encoded[i:end])
+		wrapped.WriteString("\r\n")
+	}
+	csvPayload := "\xef\xbb\xbf" + strings.Join([]string{
+		"*vpn_servers",
+		"#HostName,IP,Score,Ping,Speed,CountryLong,CountryShort,NumVpnSessions,Uptime,TotalUsers,TotalTraffic,LogType,Operator,Message,OpenVPN_ConfigData_Base64",
+		"vpn1,203.0.113.10,500000,25,100000000,Japan,JP,2,100,200,300,2,Operator,," + encoded,
+	}, "\r\n")
+	parsedCSV := ParseVPNGateCSV([]byte(csvPayload))
+	require.Len(t, parsedCSV, 1)
+	assert.Equal(t, "203.0.113.10", parsedCSV[0].IP)
+	assert.Contains(t, parsedCSV[0].OVPNConfig, "remote 203.0.113.10 443")
+
+	jsonWrapped := strings.ReplaceAll(strings.TrimRight(wrapped.String(), "\r\n"), "\r\n", `\n`)
+	jsonPayload := `[{"HostName":"vpn1","IP":"203.0.113.10","Score":500000,"Ping":25,"Speed":100000000,"CountryLong":"Japan","CountryShort":"JP","NumVpnSessions":2,"OpenVPN_ConfigData_Base64":"` + jsonWrapped + `"}]`
+	parsedJSON := ParseVPNGateJSON([]byte("\xef\xbb\xbf" + jsonPayload))
+	require.Len(t, parsedJSON, 1)
+	assert.Equal(t, "203.0.113.10", parsedJSON[0].IP)
+	assert.Contains(t, parsedJSON[0].OVPNConfig, "remote 203.0.113.10 443")
+}
+
+func TestVPNGateProbeDetects429AndFallsBackToTrace(t *testing.T) {
+	previousTargets := tunnelEgressProbeTargets
+	tunnelEgressProbeTargets = []string{"http://vpngate-oracle-1.invalid/", "http://vpngate-oracle-2.invalid/"}
+	t.Cleanup(func() { tunnelEgressProbeTargets = previousTargets })
+	var first, second atomic.Int32
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Host {
+		case "vpngate-oracle-1.invalid":
+			first.Add(1)
+			w.Header().Set("Retry-After", "90")
+			w.WriteHeader(http.StatusTooManyRequests)
+		case "vpngate-oracle-2.invalid":
+			second.Add(1)
+			_, _ = io.WriteString(w, "ip=198.51.100.55\n")
+		default:
+			w.WriteHeader(http.StatusBadGateway)
+		}
+	}))
+	defer proxy.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	latency, ip, err := probeVPNGateSlotLatency(ctx, proxy.URL)
+	require.NoError(t, err)
+	assert.Equal(t, "198.51.100.55", ip)
+	assert.Positive(t, latency)
+	assert.EqualValues(t, 1, first.Load())
+	assert.EqualValues(t, 1, second.Load())
+}
+
+func TestVPNGateProbeReportsRateLimitWhenEveryOracleReturns429(t *testing.T) {
+	previousTargets := tunnelEgressProbeTargets
+	tunnelEgressProbeTargets = []string{"http://vpngate-oracle-1.invalid/"}
+	t.Cleanup(func() { tunnelEgressProbeTargets = previousTargets })
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "90")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer proxy.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	_, ip, err := probeVPNGateSlotLatency(ctx, proxy.URL)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "429")
+	assert.Empty(t, ip)
+	assert.Zero(t, ProxyCooldownSeconds(proxy.URL))
 }

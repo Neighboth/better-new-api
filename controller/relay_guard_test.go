@@ -74,6 +74,13 @@ func TestTerminalRelayRequestErrorsStopChannelAndModelFallback(t *testing.T) {
 		Code:    "insufficient_user_quota",
 	}, http.StatusPaymentRequired)
 	require.False(t, isTerminalRelayRequestError(upstream402), "a provider's own 402 quota code must fall back to other channels")
+	upstream402Gateway := types.NewErrorWithStatusCode(errors.New("payment required"), types.ErrorCodeInsufficientUserQuota, http.StatusPaymentRequired)
+	require.False(t, isTerminalRelayRequestError(upstream402Gateway), "an upstream 402 must never terminate the fallback chain")
+	task402 := &taskdto.TaskError{StatusCode: http.StatusPaymentRequired, Message: "payment required", Error: errors.New("payment required")}
+	assert.True(t, shouldRetryTaskRelay(nilContextForRetry(), 1, task402, 1), "task 402 must retry another channel/model")
+	discord402 := nilContextForRetry()
+	discord402.Set("token_name", "discord-bot:12345")
+	assert.True(t, channelapi.DiscordRelayMayFallBack(discord402, http.StatusPaymentRequired), "Discord relay must fall back on upstream 402")
 	channelCanceled := types.NewError(errors.New("context canceled"), types.ErrorCodeDoRequestFailed)
 	require.False(t, isTerminalRelayRequestError(channelCanceled), "a cancelled upstream attempt may fall back")
 	assert.True(t, shouldRetryOtherChannel(nilContextForRetry(), channelCanceled))
@@ -174,4 +181,19 @@ func TestClassifyRelayAttemptFailureDoesNotReportModerationBlockOnTransportCance
 	assert.False(t, isTerminalRelayRequestError(public))
 	assert.True(t, shouldRetryOtherChannel(c, public))
 	assert.Equal(t, public.Error(), chain.Error())
+}
+
+func TestNvidiaFunctionAccessErrorFallsBackWithActionableHint(t *testing.T) {
+	rawMessage := "Function '8c5526a6-7ce6-4d65-b5d6-62c72144cf15': Not found for account 'pWB6d_PZHdvFHuzju9pje_XUNW0Iz90jUFNsgtv9w6g'"
+	raw := types.NewErrorWithStatusCode(errors.New(rawMessage), types.ErrorCodeBadResponse, http.StatusNotFound)
+	assert.False(t, isTerminalRelayRequestError(raw), "provider entitlement failure must not stop model/channel fallback")
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	public, chain := classifyRelayAttemptFailure(c, raw, nil)
+	require.NotNil(t, public)
+	require.NotNil(t, chain)
+	assert.Contains(t, chain.Error(), rawMessage, "fallback chain keeps the real provider error")
+	assert.Contains(t, public.Error(), "does not have access to this model")
+	assert.NotContains(t, public.Error(), "pWB6d_")
+	assert.Contains(t, withUpstreamModelEntitlementHint(rawMessage), "Public API Endpoints")
+	assert.Equal(t, "unchanged", withUpstreamModelEntitlementHint("unchanged"))
 }

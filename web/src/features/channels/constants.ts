@@ -63,6 +63,7 @@ export const CHANNEL_TYPE_HELICONE_GATEWAY = 99
 export const CHANNEL_TYPE_VERCEL_A_I_GATEWAY = 100
 export const CHANNEL_TYPE_OPPER = 101
 export const CHANNEL_TYPE_L_L_M7 = 102
+export const CHANNEL_TYPE_DEEPGRAM = 104
 export const CHANNEL_TYPE_G_L_H_F = 103
 
 export const CHANNEL_TYPES = {
@@ -166,13 +167,14 @@ export const CHANNEL_TYPES = {
   101: 'Opper',
   102: 'LLM7.io',
   103: 'GLHF.chat',
+  104: 'DeepGram',
 } as const
 
 const CHANNEL_TYPE_DISPLAY_ORDER: number[] = [
   1, 14, 33, 24, 61, 62, 63, 43, 57, 3, 41, 48, 60, 58, 42, 34, 20, 4, 40, 27, 25, 17, 26, 15,
   46, 23, 18, 45, 31, 35, 49, 19, 47, 37, 38, 39, 11, 8, 59, 22, 21, 44, 2,
   5, 36, 50, 51, 52, 53, 54, 55, 56, 64, 65, 66, 67, 68, 69,
-  70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103,
+  70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104,
 ]
 
 export const CHANNEL_TYPE_OPTIONS: { value: number; label: string }[] = (() => {

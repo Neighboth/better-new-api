@@ -21,6 +21,7 @@ import (
 	"github.com/QuantumNous/new-api/relay/channel/coze"
 	"github.com/QuantumNous/new-api/relay/channel/deepseek"
 	"github.com/QuantumNous/new-api/relay/channel/deepseekweb"
+	"github.com/QuantumNous/new-api/relay/channel/deepgram"
 	"github.com/QuantumNous/new-api/relay/channel/dify"
 	"github.com/QuantumNous/new-api/relay/channel/gemini"
 	"github.com/QuantumNous/new-api/relay/channel/jimeng"
@@ -154,6 +155,8 @@ func GetAdaptor(apiType int) channel.Adaptor {
 		return &ohvcloud.Adaptor{}
 	case constant.APITypeClaudeSub:
 		return &claudesub.Adaptor{}
+	case constant.APITypeDeepGram:
+		return &deepgram.Adaptor{}
 	}
 	return nil
 }

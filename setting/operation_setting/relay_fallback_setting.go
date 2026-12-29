@@ -1,6 +1,7 @@
 package operation_setting
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/QuantumNous/new-api/setting/config"
@@ -26,6 +27,10 @@ type RelayFallbackSetting struct {
 	// FirstTokenTimeoutSeconds bounds how long a streaming response may stay
 	// silent before its attempt is stopped. 0 disables the first-token timer.
 	FirstTokenTimeoutSeconds int `json:"first_token_timeout_seconds"`
+	// FallbackExcludedChannels lists channel IDs (comma-separated) that must be
+	// skipped whenever relay fallback selects a channel. A direct request to
+	// the model on one of these channels still uses it normally.
+	FallbackExcludedChannels string `json:"fallback_excluded_channels"`
 }
 
 // 默认配置
@@ -39,6 +44,7 @@ var relayFallbackSetting = RelayFallbackSetting{
 	FallbackVideoModels:      "",
 	FallbackSystemPrompt:     "",
 	FirstTokenTimeoutSeconds: 10,
+	FallbackExcludedChannels: "",
 }
 
 func init() {
@@ -102,4 +108,23 @@ func (s *RelayFallbackSetting) FallbackVideoModelList() []string {
 		return nil
 	}
 	return parseModelList(s.FallbackVideoModels)
+}
+
+// FallbackExcludedChannelIDs returns the channel IDs excluded from relay
+// fallback model selection.
+func (s *RelayFallbackSetting) FallbackExcludedChannelIDs() []int {
+	if s == nil {
+		return nil
+	}
+	ids := make([]int, 0)
+	seen := make(map[int]bool)
+	for _, raw := range parseModelList(s.FallbackExcludedChannels) {
+		id, err := strconv.Atoi(raw)
+		if err != nil || id <= 0 || seen[id] {
+			continue
+		}
+		seen[id] = true
+		ids = append(ids, id)
+	}
+	return ids
 }

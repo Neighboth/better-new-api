@@ -12,10 +12,26 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestFetchDeepgramModelsUsesTokenAndCanonicalNames(t *testing.T) {
+	service.InitHttpClient()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/v1/models", r.URL.Path)
+		assert.Equal(t, "Token fixture", r.Header.Get("Authorization"))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"stt":[{"name":"nova-3","canonical_name":"nova-3","batch":true},{"name":"stream-only","canonical_name":"flux-general-en","batch":false}],"tts":[{"name":"thalia","canonical_name":"aura-2-thalia-en"}]}`))
+	}))
+	defer server.Close()
+	base := server.URL + "/v1"
+	ids, err := fetchChannelUpstreamModelIDs(&model.Channel{Type:constant.ChannelTypeDeepGram, Key:"fixture", BaseURL:&base})
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"nova-3", "aura-2-thalia-en"}, ids)
+}
 
 func newAdvancedCustomModelListChannel(baseURL string, key string, upstreamPath string, auth *dto.AdvancedCustomRouteAuth) *model.Channel {
 	config := &dto.AdvancedCustomConfig{

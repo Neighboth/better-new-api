@@ -24,6 +24,8 @@ import (
 // 实现 relaycommon.BillingSettler 接口。
 type BillingSession struct {
 	relayInfo             *relaycommon.RelayInfo
+	billingModelName      string
+	balanceModelAliases   []string
 	funding               FundingSource
 	preConsumedQuota      int // 实际预扣额度（信任用户可能为 0）
 	modelBalanceAvailable int64
@@ -54,7 +56,7 @@ func (s *BillingSession) Settle(actualQuota int) error {
 	}
 	delta := actualQuota - s.preConsumedQuota
 	if s.hasModelBalanceLimit && (s.funding.Source() == BillingSourceWallet || s.funding.Source() == BillingSourceTokens) && int64(actualQuota) > s.modelBalanceAvailable {
-		return fmt.Errorf("model %s is restricted to the available redemption balance", s.relayInfo.OriginModelName)
+		return fmt.Errorf("model %s is restricted to the available redemption balance", s.billingModelName)
 	}
 	// 1) 调整资金来源（仅在尚未提交时执行，防止重复调用）
 	if delta != 0 && !s.fundingSettled {
@@ -83,11 +85,11 @@ func (s *BillingSession) Settle(actualQuota int) error {
 	}
 	// 4) 扣减受限兑换包额度（Requirement 24）
 	if s.funding.Source() == BillingSourceWallet && actualQuota > 0 {
-		_, _ = model.DeductUserBalancePackage(s.relayInfo.UserId, s.relayInfo.OriginModelName, 0, int64(actualQuota), s.relayInfo.GetUpstreamModelName(), s.relayInfo.RequestedModelName)
+		_, _ = model.DeductUserBalancePackage(s.relayInfo.UserId, s.billingModelName, 0, int64(actualQuota), s.balanceModelAliases...)
 	} else if s.funding.Source() == BillingSourceTokens && actualQuota > 0 {
-		_, _ = model.DeductUserBalancePackage(s.relayInfo.UserId, s.relayInfo.OriginModelName, 2, int64(actualQuota), s.relayInfo.GetUpstreamModelName(), s.relayInfo.RequestedModelName)
+		_, _ = model.DeductUserBalancePackage(s.relayInfo.UserId, s.billingModelName, 2, int64(actualQuota), s.balanceModelAliases...)
 	} else if s.funding.Source() == BillingSourceRequests {
-		_, _ = model.DeductUserBalancePackage(s.relayInfo.UserId, s.relayInfo.OriginModelName, 1, 1, s.relayInfo.GetUpstreamModelName(), s.relayInfo.RequestedModelName)
+		_, _ = model.DeductUserBalancePackage(s.relayInfo.UserId, s.billingModelName, 1, 1, s.balanceModelAliases...)
 	}
 	s.settled = true
 	return tokenErr
@@ -208,7 +210,7 @@ func (s *BillingSession) Reserve(targetQuota int) error {
 	}
 	if s.hasModelBalanceLimit && int64(targetQuota) > s.modelBalanceAvailable {
 		return types.NewErrorWithStatusCode(
-			fmt.Errorf("model %s is restricted to the available redemption balance", s.relayInfo.OriginModelName),
+			fmt.Errorf("model %s is restricted to the available redemption balance", s.billingModelName),
 			types.ErrorCodeInsufficientUserQuota, http.StatusForbidden,
 			types.ErrOptionWithSkipRetry(), types.ErrOptionWithNoRecordErrorLog())
 	}
@@ -516,32 +518,42 @@ func NewBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preCons
 	if relayInfo == nil {
 		return nil, types.NewError(fmt.Errorf("relayInfo is nil"), types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
 	}
+	billingModel := relayInfo.GetBillingModelName()
+	aliases := relayInfo.BillingModelAliases
+	if aliases == nil {
+		aliases = []string{relayInfo.GetUpstreamModelName(), relayInfo.RequestedModelName}
+	}
+	aliases = append([]string(nil), aliases...)
 	if c != nil && c.GetBool("internal_free_relay") {
 		relayInfo.IsPlayground = true
 		return &BillingSession{
-			relayInfo:      relayInfo,
-			funding:        FreeInternalFunding{},
-			trusted:        true,
-			fundingSettled: true,
-			settled:        true,
+			relayInfo:           relayInfo,
+			billingModelName:    billingModel,
+			balanceModelAliases: aliases,
+			funding:             FreeInternalFunding{},
+			trusted:             true,
+			fundingSettled:      true,
+			settled:             true,
 		}, nil
 	}
 
 	tryRequests := func() (*BillingSession, *types.NewAPIError) {
-		if !model.IsBillingRequestsEnabled() || !model.IsModelAllowedInPool("requests", relayInfo.OriginModelName) {
-			return nil, types.NewErrorWithStatusCode(fmt.Errorf("requests billing disabled or model %s not allowed", relayInfo.OriginModelName), types.ErrorCodeInsufficientUserQuota, http.StatusForbidden)
+		if !model.IsBillingRequestsEnabled() || !model.IsModelAllowedInPool("requests", billingModel) {
+			return nil, types.NewErrorWithStatusCode(fmt.Errorf("requests billing disabled or model %s not allowed", billingModel), types.ErrorCodeInsufficientUserQuota, http.StatusForbidden)
 		}
 		reqBalance, err := model.GetUserRequests(relayInfo.UserId)
 		if err != nil || reqBalance <= 0 {
 			return nil, types.NewErrorWithStatusCode(fmt.Errorf("insufficient requests"), types.ErrorCodeInsufficientUserQuota, http.StatusForbidden)
 		}
-		available, restricted, err := model.UserBalancePackageAvailable(relayInfo.UserId, relayInfo.OriginModelName, 1, int64(reqBalance), relayInfo.GetUpstreamModelName(), relayInfo.RequestedModelName)
+		available, restricted, err := model.UserBalancePackageAvailable(relayInfo.UserId, billingModel, 1, int64(reqBalance), aliases...)
 		if err != nil || available < 1 {
-			return nil, types.NewErrorWithStatusCode(fmt.Errorf("model %s is not allowed by the available request balance", relayInfo.OriginModelName), types.ErrorCodeInsufficientUserQuota, http.StatusForbidden)
+			return nil, types.NewErrorWithStatusCode(fmt.Errorf("model %s is not allowed by the available request balance", billingModel), types.ErrorCodeInsufficientUserQuota, http.StatusForbidden)
 		}
 		session := &BillingSession{
 			relayInfo:             relayInfo,
 			funding:               &RequestsFunding{userId: relayInfo.UserId},
+			billingModelName:      billingModel,
+			balanceModelAliases:   aliases,
 			modelBalanceAvailable: available,
 			hasModelBalanceLimit:  restricted,
 		}
@@ -552,20 +564,22 @@ func NewBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preCons
 	}
 
 	tryTokens := func() (*BillingSession, *types.NewAPIError) {
-		if !model.IsBillingTokensEnabled() || !model.IsModelAllowedInPool("tokens", relayInfo.OriginModelName) {
-			return nil, types.NewErrorWithStatusCode(fmt.Errorf("tokens billing disabled or model %s not allowed", relayInfo.OriginModelName), types.ErrorCodeInsufficientUserQuota, http.StatusForbidden)
+		if !model.IsBillingTokensEnabled() || !model.IsModelAllowedInPool("tokens", billingModel) {
+			return nil, types.NewErrorWithStatusCode(fmt.Errorf("tokens billing disabled or model %s not allowed", billingModel), types.ErrorCodeInsufficientUserQuota, http.StatusForbidden)
 		}
 		tokensBalance, err := model.GetUserTokens(relayInfo.UserId)
 		if err != nil || tokensBalance <= 0 {
 			return nil, types.NewErrorWithStatusCode(fmt.Errorf("insufficient tokens"), types.ErrorCodeInsufficientUserQuota, http.StatusForbidden)
 		}
-		available, restricted, err := model.UserBalancePackageAvailable(relayInfo.UserId, relayInfo.OriginModelName, 2, tokensBalance, relayInfo.GetUpstreamModelName(), relayInfo.RequestedModelName)
+		available, restricted, err := model.UserBalancePackageAvailable(relayInfo.UserId, billingModel, 2, tokensBalance, aliases...)
 		if err != nil || available <= 0 {
-			return nil, types.NewErrorWithStatusCode(fmt.Errorf("model %s is not allowed by the available token balance", relayInfo.OriginModelName), types.ErrorCodeInsufficientUserQuota, http.StatusForbidden)
+			return nil, types.NewErrorWithStatusCode(fmt.Errorf("model %s is not allowed by the available token balance", billingModel), types.ErrorCodeInsufficientUserQuota, http.StatusForbidden)
 		}
 		session := &BillingSession{
 			relayInfo:             relayInfo,
 			funding:               &TokensFunding{userId: relayInfo.UserId},
+			billingModelName:      billingModel,
+			balanceModelAliases:   aliases,
 			modelBalanceAvailable: available,
 			hasModelBalanceLimit:  restricted,
 		}
@@ -576,8 +590,8 @@ func NewBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preCons
 	}
 
 	trySubscription := func() (*BillingSession, *types.NewAPIError) {
-		if !model.IsBillingSubscriptionEnabled() || !model.IsModelAllowedInPool("subscription", relayInfo.OriginModelName) {
-			return nil, types.NewErrorWithStatusCode(fmt.Errorf("subscription billing disabled or model %s not allowed", relayInfo.OriginModelName), types.ErrorCodeInsufficientUserQuota, http.StatusForbidden)
+		if !model.IsBillingSubscriptionEnabled() || !model.IsModelAllowedInPool("subscription", billingModel) {
+			return nil, types.NewErrorWithStatusCode(fmt.Errorf("subscription billing disabled or model %s not allowed", billingModel), types.ErrorCodeInsufficientUserQuota, http.StatusForbidden)
 		}
 		hasSub, subCheckErr := model.HasActiveUserSubscription(relayInfo.UserId)
 		if subCheckErr != nil || !hasSub {
@@ -588,11 +602,13 @@ func NewBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preCons
 			subConsume = 1
 		}
 		session := &BillingSession{
-			relayInfo: relayInfo,
+			relayInfo:           relayInfo,
+			billingModelName:    billingModel,
+			balanceModelAliases: aliases,
 			funding: &SubscriptionFunding{
 				requestId: relayInfo.RequestId,
 				userId:    relayInfo.UserId,
-				modelName: relayInfo.OriginModelName,
+				modelName: billingModel,
 				amount:    subConsume,
 			},
 		}
@@ -603,8 +619,8 @@ func NewBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preCons
 	}
 
 	tryWallet := func() (*BillingSession, *types.NewAPIError) {
-		if !model.IsBillingWalletEnabled() || !model.IsModelAllowedInPool("wallet", relayInfo.OriginModelName) {
-			return nil, types.NewErrorWithStatusCode(fmt.Errorf("wallet billing disabled or model %s not allowed", relayInfo.OriginModelName), types.ErrorCodeInsufficientUserQuota, http.StatusForbidden)
+		if !model.IsBillingWalletEnabled() || !model.IsModelAllowedInPool("wallet", billingModel) {
+			return nil, types.NewErrorWithStatusCode(fmt.Errorf("wallet billing disabled or model %s not allowed", billingModel), types.ErrorCodeInsufficientUserQuota, http.StatusForbidden)
 		}
 		// A stale cache may reflect funds already converted into codes. Once a
 		// durable request hold exists the SQL user row is the spending authority.
@@ -630,18 +646,20 @@ func NewBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preCons
 				types.ErrorCodeInsufficientUserQuota, http.StatusForbidden,
 				types.ErrOptionWithSkipRetry(), types.ErrOptionWithNoRecordErrorLog())
 		}
-		available, restricted, err := model.UserBalancePackageAvailable(relayInfo.UserId, relayInfo.OriginModelName, 0, effectiveWalletQuota, relayInfo.GetUpstreamModelName(), relayInfo.RequestedModelName)
+		available, restricted, err := model.UserBalancePackageAvailable(relayInfo.UserId, billingModel, 0, effectiveWalletQuota, aliases...)
 		if err != nil {
 			return nil, types.NewError(err, types.ErrorCodeQueryDataError, types.ErrOptionWithSkipRetry())
 		}
 		if int64(preConsumedQuota) > available {
-			return nil, types.NewErrorWithStatusCode(fmt.Errorf("model %s is not allowed by the available balance", relayInfo.OriginModelName), types.ErrorCodeInsufficientUserQuota, http.StatusForbidden, types.ErrOptionWithSkipRetry(), types.ErrOptionWithNoRecordErrorLog())
+			return nil, types.NewErrorWithStatusCode(fmt.Errorf("model %s is not allowed by the available balance", billingModel), types.ErrorCodeInsufficientUserQuota, http.StatusForbidden, types.ErrOptionWithSkipRetry(), types.ErrOptionWithNoRecordErrorLog())
 		}
 		relayInfo.UserQuota = userQuota
 
 		session := &BillingSession{
 			relayInfo:             relayInfo,
 			funding:               &WalletFunding{userId: relayInfo.UserId, holdID: c.GetString(common.WalletTransferHoldContextKey), markUncertain: func() { c.Set(common.WalletTransferHoldRetainContextKey, true) }},
+			billingModelName:      billingModel,
+			balanceModelAliases:   aliases,
 			modelBalanceAvailable: available,
 			hasModelBalanceLimit:  restricted,
 		}
@@ -677,10 +695,10 @@ func NewBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preCons
 	// example the USD wallet) can pay for any model regardless of how that
 	// model is priced or which pool the preference happens to list first.
 	poolEnabled := map[string]bool{
-		BillingSourceRequests:     model.IsBillingRequestsEnabled() && model.IsModelAllowedInPool("requests", relayInfo.OriginModelName),
-		BillingSourceTokens:       model.IsBillingTokensEnabled() && model.IsModelAllowedInPool("tokens", relayInfo.OriginModelName),
-		BillingSourceSubscription: model.IsBillingSubscriptionEnabled() && model.IsModelAllowedInPool("subscription", relayInfo.OriginModelName),
-		BillingSourceWallet:       model.IsBillingWalletEnabled() && model.IsModelAllowedInPool("wallet", relayInfo.OriginModelName),
+		BillingSourceRequests:     model.IsBillingRequestsEnabled() && model.IsModelAllowedInPool("requests", billingModel),
+		BillingSourceTokens:       model.IsBillingTokensEnabled() && model.IsModelAllowedInPool("tokens", billingModel),
+		BillingSourceSubscription: model.IsBillingSubscriptionEnabled() && model.IsModelAllowedInPool("subscription", billingModel),
+		BillingSourceWallet:       model.IsBillingWalletEnabled() && model.IsModelAllowedInPool("wallet", billingModel),
 	}
 	activePriority := make([]string, 0, len(priority)+4)
 	attempted := make(map[string]bool, 4)
@@ -720,8 +738,10 @@ func NewBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preCons
 
 	if preConsumedQuota <= 0 {
 		return &BillingSession{
-			relayInfo: relayInfo,
-			funding:   &WalletFunding{userId: relayInfo.UserId},
+			relayInfo:           relayInfo,
+			billingModelName:    billingModel,
+			balanceModelAliases: aliases,
+			funding:             &WalletFunding{userId: relayInfo.UserId},
 		}, nil
 	}
 

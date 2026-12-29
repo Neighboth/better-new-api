@@ -164,6 +164,73 @@ it('accepts the server token on an interactive-html fence', () => {
   expect(source).toContain('<button>Send</button>')
 })
 
+it('accepts a bare server attribute on an interactive-html tag', () => {
+  render(
+    <BlogMarkdown
+      content={
+        '<interactive-html url="https://api.example.org" server>\n<button>Send</button>\n</interactive-html>'
+      }
+    />
+  )
+  const source =
+    screen.getByTitle('Interactive example').getAttribute('srcdoc') ?? ''
+  expect(source).toContain(`connect-src ${window.location.origin};`)
+  expect(source).toContain('/api/blog/proxy?url=')
+})
+
+it('accepts a quoted mode attribute token on an interactive-html fence', () => {
+  render(
+    <BlogMarkdown
+      content={
+        '```interactive-html https://api.example.org mode="server"\n<button>Send</button>\n```'
+      }
+    />
+  )
+  const source =
+    screen.getByTitle('Interactive example').getAttribute('srcdoc') ?? ''
+  expect(source).toContain(`connect-src ${window.location.origin};`)
+  expect(source).toContain('/api/blog/proxy?url=')
+})
+
+it('proxies URL objects and omits credentials from rewritten server-mode fetches', async () => {
+  render(
+    <BlogMarkdown
+      content={
+        '<interactive-html url="https://api.example.org" mode="server">\n<button>Send</button>\n</interactive-html>'
+      }
+    />
+  )
+  const source =
+    screen.getByTitle('Interactive example').getAttribute('srcdoc') ?? ''
+  const script = source.match(/<script>([\s\S]*?)<\/script>/)?.[1]
+  expect(script).toBeTruthy()
+  const calls: Array<{ url: string; init: RequestInit | undefined }> = []
+  const originalFetch = window.fetch
+  window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+    calls.push({ url: String(input), init })
+    return Promise.resolve({} as Response)
+  }) as typeof window.fetch
+  try {
+    new Function(script ?? '')()
+    await window.fetch(new URL('https://api.example.org/v1/echo'), {
+      credentials: 'include',
+    })
+    await window.fetch('/relative')
+  } finally {
+    window.fetch = originalFetch
+  }
+  const prefix = `${window.location.origin}/api/blog/proxy?url=`
+  expect(calls).toHaveLength(2)
+  expect(calls[0].url).toBe(
+    prefix + encodeURIComponent('https://api.example.org/v1/echo')
+  )
+  expect(calls[0].init?.credentials).toBe('omit')
+  expect(calls[1].url).toBe(
+    prefix + encodeURIComponent('https://api.example.org/relative')
+  )
+  expect(calls[1].init?.credentials).toBe('omit')
+})
+
 it('accepts the server token on a direct interactive-html heredoc', () => {
   render(
     <BlogMarkdown

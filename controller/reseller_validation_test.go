@@ -1,18 +1,20 @@
 package controller
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 )
 
 func TestResellerRejectsOverflowAndInvalidBalanceTypes(t *testing.T) {
 	for _, body := range []string{
-		`{"quota":2147483647,"count":100,"type":0}`,
+		fmt.Sprintf(`{"quota":%d,"count":100,"type":0}`, common.MaxWalletQuota/100+1),
 		`{"quota":1,"count":1,"type":1}`,
 		`{"quota":1,"count":1,"type":2}`,
 		`{"quota":1,"count":1,"type":3}`,

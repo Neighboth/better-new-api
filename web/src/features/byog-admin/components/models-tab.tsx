@@ -31,6 +31,7 @@ import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { useConfirmDialog } from '@/hooks/use-confirm-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -71,6 +72,7 @@ import type { ByogModel, ByogModelLora } from '../../byog/types'
 
 export function ByogModelsTab() {
   const { t } = useTranslation()
+  const { confirm, dialog: confirmDialog } = useConfirmDialog()
   const [models, setModels] = useState<ByogModel[]>([])
   const [loras, setLoras] = useState<ByogModelLora[]>([])
   const [loading, setLoading] = useState(true)
@@ -269,7 +271,13 @@ export function ByogModelsTab() {
   }
 
   async function handleDeleteModel(id: number) {
-    if (!window.confirm(t('byog.admin.confirm_delete_model'))) return
+    const confirmed = await confirm({
+      title: t('Confirm'),
+      desc: t('byog.admin.confirm_delete_model'),
+      confirmText: t('Delete'),
+      destructive: true,
+    })
+    if (!confirmed) return
     try {
       await deleteAdminModel(id)
       toast.success(t('byog.admin.model_deleted_success'))
@@ -312,7 +320,13 @@ export function ByogModelsTab() {
   }
 
   async function handleDeleteLora(id: number) {
-    if (!window.confirm(t('byog.admin.confirm_delete_lora'))) return
+    const confirmed = await confirm({
+      title: t('Confirm'),
+      desc: t('byog.admin.confirm_delete_lora'),
+      confirmText: t('Delete'),
+      destructive: true,
+    })
+    if (!confirmed) return
     try {
       await deleteAdminLora(id)
       toast.success(t('byog.admin.lora_deleted_success'))
@@ -324,6 +338,7 @@ export function ByogModelsTab() {
 
   return (
     <div className='space-y-6'>
+      {confirmDialog}
       <Card>
         <CardHeader>
           <div className='flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between'>

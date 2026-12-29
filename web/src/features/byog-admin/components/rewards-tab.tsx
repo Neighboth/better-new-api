@@ -21,6 +21,7 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { Upload, X } from 'lucide-react'
 
+import { useConfirmDialog } from '@/hooks/use-confirm-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -72,6 +73,7 @@ import type { ByogRewardClaim, ByogRewardItem } from '../../byog/types'
 
 export function ByogRewardsTab() {
   const { t } = useTranslation()
+  const { confirm, dialog: confirmDialog } = useConfirmDialog()
   const [subTab, setSubTab] = useState<'claims' | 'catalog'>('claims')
   const [rewards, setRewards] = useState<ByogRewardItem[]>([])
   const [claims, setClaims] = useState<ByogRewardClaim[]>([])
@@ -178,7 +180,13 @@ export function ByogRewardsTab() {
   }
 
   async function handleDeleteItem(id: number) {
-    if (!window.confirm(t('byog.admin.confirm_delete_reward'))) return
+    const confirmed = await confirm({
+      title: t('Confirm'),
+      desc: t('byog.admin.confirm_delete_reward'),
+      confirmText: t('Delete'),
+      destructive: true,
+    })
+    if (!confirmed) return
     try {
       await deleteAdminReward(id)
       toast.success(t('byog.admin.reward_deleted_success'))
@@ -202,7 +210,13 @@ export function ByogRewardsTab() {
   }
 
   async function handleRejectClaim(id: number) {
-    if (!window.confirm(t('byog.admin.confirm_reject_claim'))) return
+    const confirmed = await confirm({
+      title: t('Confirm'),
+      desc: t('byog.admin.confirm_reject_claim'),
+      confirmText: t('Confirm'),
+      destructive: true,
+    })
+    if (!confirmed) return
     try {
       setActioningId(id)
       await rejectAdminClaim(id)
@@ -255,6 +269,7 @@ export function ByogRewardsTab() {
 
   return (
     <div className='space-y-6'>
+      {confirmDialog}
       <Tabs value={subTab} onValueChange={(val: any) => setSubTab(val)}>
         <div className='flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between'>
           <TabsList>

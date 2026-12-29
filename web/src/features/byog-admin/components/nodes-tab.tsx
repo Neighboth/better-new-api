@@ -21,6 +21,7 @@ import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { useConfirmDialog } from '@/hooks/use-confirm-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -60,6 +61,7 @@ import { NetworkGlobe } from './network-globe'
 
 export function ByogNodesTab() {
   const { t } = useTranslation()
+  const { confirm, dialog: confirmDialog } = useConfirmDialog()
   const [nodes, setNodes] = useState<ByogNode[]>([])
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
@@ -90,16 +92,13 @@ export function ByogNodesTab() {
   }
 
   async function handleDeleteNode(nodeId: string) {
-    if (
-      !confirm(
-        t(
-          'byog.confirm_delete_device',
-          'Bu cihazı ağdan ve veritabanından kalıcı olarak silmek istediğinizden emin misiniz?'
-        )
-      )
-    ) {
-      return
-    }
+    const confirmed = await confirm({
+      title: t('Confirm'),
+      desc: t('byog.confirm_delete_device'),
+      confirmText: t('Delete'),
+      destructive: true,
+    })
+    if (!confirmed) return
     try {
       await deleteAdminNode(nodeId)
       setNodes((prev) =>
@@ -260,6 +259,7 @@ export function ByogNodesTab() {
 
   return (
     <div className='space-y-6'>
+      {confirmDialog}
       {/* Interactive World Map */}
       <NetworkGlobe nodes={nodes} />
 

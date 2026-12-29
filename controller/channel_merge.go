@@ -127,6 +127,8 @@ func mergeHumanField(field string) string {
 		"status":               "Durum",
 		"multi_key_mode":       "Çok anahtarlı mod",
 		"key_mode":             "Anahtar modu",
+		"is_multi_key":         "Çok anahtarlı mod",
+		"keep_key_index":       "Korunacak anahtar",
 	}
 	if label, ok := labels[field]; ok {
 		return label

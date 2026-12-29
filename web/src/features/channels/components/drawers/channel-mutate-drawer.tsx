@@ -143,6 +143,7 @@ import {
   getChannelClientProfiles,
   getChannelKey,
   getGroups,
+  getMultiKeyStatus,
   getPrefillGroups,
   refreshCodexCredential,
   startChannelOAuth,
@@ -182,13 +183,15 @@ import {
   findMissingModelsInMapping,
   validateModelMappingJson,
   hasAdvancedSettingsErrors,
+  validateKeyModeSwitch,
 } from '../../lib'
 import {
   collectInvalidStatusCodeEntries,
   collectNewDisallowedStatusCodeRedirects,
 } from '../../lib/status-code-risk-guard'
-import type { Channel } from '../../types'
+import type { Channel, KeyStatus } from '../../types'
 import { useChannels } from '../channels-provider'
+import { CombinedModelEditor } from '../combined-model-editor'
 import { AdvancedCustomEditorDialog } from '../dialogs/advanced-custom-editor-dialog'
 import { FetchModelsDialog } from '../dialogs/fetch-models-dialog'
 import {
@@ -289,6 +292,8 @@ const SENSITIVE_FORM_FIELDS = [
   'openai_organization',
   'other',
   'key_mode',
+  'edit_key_mode',
+  'keep_key_index',
   'param_override',
   'header_override',
   'settings',
@@ -321,6 +326,7 @@ const SENSITIVE_FORM_FIELDS = [
   'capabilities_stream_only',
   'capabilities_agent_only',
   'capabilities_max_context_tokens',
+  'combined_models',
   'client_profiles',
   'client_user_agent',
   'client_headers',
@@ -648,6 +654,9 @@ export function ChannelMutateDrawer({
   )
   const canRevealChannelKey = currentUser?.role === ROLE.SUPER_ADMIN
   const [fetchModelsDialogOpen, setFetchModelsDialogOpen] = useState(false)
+  const [multiKeyPreviews, setMultiKeyPreviews] = useState<KeyStatus[]>([])
+  const [multiKeyPreviewsLoading, setMultiKeyPreviewsLoading] = useState(false)
+  const [multiKeyPreviewsFailed, setMultiKeyPreviewsFailed] = useState(false)
   const [channelKey, setChannelKey] = useState<string | null>(null)
   const [isChannelKeyLoading, setIsChannelKeyLoading] = useState(false)
   const [isCodexCredentialRefreshing, setIsCodexCredentialRefreshing] =
@@ -854,8 +863,10 @@ export function ChannelMutateDrawer({
 
   // Watch form values for conditional rendering
   const multiKeyMode = form.watch('multi_key_mode')
-  const isMultiKey =
-    isMultiKeyChannel || (!isEditing && multiKeyMode === 'multi_to_single')
+  const editKeyMode = form.watch('edit_key_mode') ?? 'single'
+  const isMultiKey = isEditing
+    ? editKeyMode === 'multi'
+    : multiKeyMode === 'multi_to_single'
   const multiKeyType = form.watch('multi_key_type')
   const keyMode = form.watch('key_mode')
   const currentGroups = form.watch('group')
@@ -1015,6 +1026,8 @@ export function ChannelMutateDrawer({
   // Helper computed values
   const isBatchMode =
     multiKeyMode === 'batch' || multiKeyMode === 'multi_to_single'
+  const isEditingMultiKeyTarget = isEditing && editKeyMode === 'multi'
+  const isMultiKeyInput = isBatchMode || isEditingMultiKeyTarget
   const isChannelDetailLoading = isEditing && isChannelLoading
   const supportsMultiKeyAddMode =
     currentType !== 57 && !(currentType === 41 && vertexKeyType === 'api_key')
@@ -1140,7 +1153,10 @@ export function ChannelMutateDrawer({
       formErrors.azure_responses_version
     )
   const modelsHaveErrors = Boolean(
-    formErrors.models || formErrors.group || formErrors.model_mapping
+    formErrors.models ||
+    formErrors.group ||
+    formErrors.model_mapping ||
+    formErrors.combined_models
   )
   const advancedHaveErrors =
     hasAdvancedSettingsErrors(formErrors) || Boolean(formErrors.advanced_custom)
@@ -1467,6 +1483,54 @@ export function ChannelMutateDrawer({
     }
   }, [isEditing, channelData, form])
 
+  // Load key previews when an existing multi-key channel is about to be
+  // converted back to single-key mode, so the admin can pick which key stays.
+  useEffect(() => {
+    if (
+      !open ||
+      !isEditing ||
+      !channelId ||
+      !isMultiKeyChannel ||
+      editKeyMode !== 'single'
+    ) {
+      setMultiKeyPreviewsLoading(false)
+      setMultiKeyPreviewsFailed(false)
+      return
+    }
+    let cancelled = false
+    setMultiKeyPreviewsLoading(true)
+    setMultiKeyPreviewsFailed(false)
+    getMultiKeyStatus(channelId, 1, 500)
+      .then((response) => {
+        if (cancelled) return null
+        if (
+          response.success &&
+          'data' in response &&
+          response.data &&
+          Array.isArray(response.data.keys)
+        ) {
+          setMultiKeyPreviews(response.data.keys)
+        } else {
+          setMultiKeyPreviews([])
+          setMultiKeyPreviewsFailed(true)
+        }
+        return null
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setMultiKeyPreviewsLoading(false)
+        }
+      })
+      .catch(() => {
+        if (cancelled) return
+        setMultiKeyPreviews([])
+        setMultiKeyPreviewsFailed(true)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [open, isEditing, channelId, isMultiKeyChannel, editKeyMode])
+
   // Handle type change - set default values for specific types
   useEffect(() => {
     if (isEditing) return // Don't auto-set defaults when editing
@@ -1629,11 +1693,6 @@ export function ChannelMutateDrawer({
   // Handle fetching models from upstream
   const handleFetchModels = useCallback(async () => {
     const type = form.getValues('type')
-
-    if (!MODEL_FETCHABLE_TYPES.has(type)) {
-      toast.error(t('This channel type does not support fetching models'))
-      return
-    }
 
     if (!isEditing && !canEditSensitive) {
       toast.error(t("You don't have necessary permission"))
@@ -1851,6 +1910,26 @@ export function ChannelMutateDrawer({
         }
       }
 
+      if (isEditing) {
+        const keyModeError = validateKeyModeSwitch({
+          originalIsMultiKey: Boolean(isMultiKeyChannel),
+          targetMode:
+            data.edit_key_mode ?? (isMultiKeyChannel ? 'multi' : 'single'),
+          hasNewKey: Boolean(data.key?.trim()),
+          keyText: data.key,
+          keepKeyIndex: data.keep_key_index,
+        })
+        if (keyModeError) {
+          const message = t(keyModeError.errorKey)
+          form.setError(keyModeError.errorField, {
+            type: 'manual',
+            message,
+          })
+          toast.error(message)
+          return
+        }
+      }
+
       if (sensitiveLocked) {
         const dirtyFields = form.formState.dirtyFields as Partial<
           Record<keyof ChannelFormValues, unknown>
@@ -1942,6 +2021,7 @@ export function ChannelMutateDrawer({
     },
     [
       isEditing,
+      isMultiKeyChannel,
       sensitiveLocked,
       form,
       confirmMissingModelMappings,
@@ -1950,6 +2030,17 @@ export function ChannelMutateDrawer({
       t,
     ]
   )
+
+  let keepKeyDescription = t(
+    'Only the selected key is kept when switching to single-key mode.'
+  )
+  if (multiKeyPreviewsLoading) {
+    keepKeyDescription = t('Loading...')
+  } else if (multiKeyPreviewsFailed) {
+    keepKeyDescription = t(
+      'Could not load key previews; enter a single key instead.'
+    )
+  }
 
   const handleAdvancedSettingsOpenChange = useCallback((nextOpen: boolean) => {
     if (!nextOpen) {
@@ -3251,6 +3342,11 @@ export function ChannelMutateDrawer({
                                             'Enter one key per line for batch creation'
                                           )
                                         }
+                                        if (isMultiKeyInput && !isBatchMode) {
+                                          keyPlaceholder = t(
+                                            'Enter one key per line for multi-key mode'
+                                          )
+                                        }
 
                                         let keyDescription: ReactNode =
                                           currentType === 67
@@ -3920,6 +4016,188 @@ export function ChannelMutateDrawer({
                                   />
                                 )}
 
+                                {isEditing && canEditSensitive && (
+                                  <div className='space-y-3 rounded-lg border p-3'>
+                                    <FormField
+                                      control={form.control}
+                                      name='edit_key_mode'
+                                      render={({ field }) => (
+                                        <FormItem>
+                                          <FormLabel>{t('Key Mode')}</FormLabel>
+                                          <Select
+                                            items={[
+                                              {
+                                                value: 'single',
+                                                label: t('Single key'),
+                                              },
+                                              {
+                                                value: 'multi',
+                                                label: t('Multi key'),
+                                              },
+                                            ]}
+                                            onValueChange={(value) => {
+                                              field.onChange(value ?? 'single')
+                                              form.setValue(
+                                                'keep_key_index',
+                                                undefined
+                                              )
+                                            }}
+                                            value={field.value ?? 'single'}
+                                          >
+                                            <FormControl>
+                                              <SelectTrigger className='w-full'>
+                                                <SelectValue />
+                                              </SelectTrigger>
+                                            </FormControl>
+                                            <SelectContent
+                                              alignItemWithTrigger={false}
+                                            >
+                                              <SelectGroup>
+                                                <SelectItem value='single'>
+                                                  {t('Single key')}
+                                                </SelectItem>
+                                                <SelectItem value='multi'>
+                                                  {t('Multi key')}
+                                                </SelectItem>
+                                              </SelectGroup>
+                                            </SelectContent>
+                                          </Select>
+                                          <FormDescription>
+                                            {t(
+                                              'Convert this channel between single-key and multi-key mode.'
+                                            )}
+                                          </FormDescription>
+                                          <FormMessage />
+                                        </FormItem>
+                                      )}
+                                    />
+                                    {editKeyMode === 'multi' && (
+                                      <FormField
+                                        control={form.control}
+                                        name='multi_key_type'
+                                        render={({ field }) => (
+                                          <FormItem>
+                                            <FormLabel>
+                                              {t('Multi-Key Strategy')}
+                                            </FormLabel>
+                                            <Select
+                                              items={[
+                                                {
+                                                  value: 'random',
+                                                  label: t('Random'),
+                                                },
+                                                {
+                                                  value: 'polling',
+                                                  label: t('Polling'),
+                                                },
+                                              ]}
+                                              onValueChange={field.onChange}
+                                              value={field.value ?? 'random'}
+                                            >
+                                              <FormControl>
+                                                <SelectTrigger className='w-full'>
+                                                  <SelectValue />
+                                                </SelectTrigger>
+                                              </FormControl>
+                                              <SelectContent
+                                                alignItemWithTrigger={false}
+                                              >
+                                                <SelectGroup>
+                                                  <SelectItem value='random'>
+                                                    {t('Random')}
+                                                  </SelectItem>
+                                                  <SelectItem value='polling'>
+                                                    {t('Polling')}
+                                                  </SelectItem>
+                                                </SelectGroup>
+                                              </SelectContent>
+                                            </Select>
+                                            <FormMessage />
+                                          </FormItem>
+                                        )}
+                                      />
+                                    )}
+                                    {editKeyMode === 'single' &&
+                                      isMultiKeyChannel && (
+                                        <FormField
+                                          control={form.control}
+                                          name='keep_key_index'
+                                          render={({ field }) => (
+                                            <FormItem>
+                                              <FormLabel>
+                                                {t('Keep key')}
+                                              </FormLabel>
+                                              <Select
+                                                items={multiKeyPreviews.map(
+                                                  (k) => ({
+                                                    value: String(k.index),
+                                                    label:
+                                                      k.key_preview ||
+                                                      t('Key #{{index}}', {
+                                                        index: k.index + 1,
+                                                      }),
+                                                  })
+                                                )}
+                                                onValueChange={(value) =>
+                                                  field.onChange(
+                                                    value === null ||
+                                                      value === undefined
+                                                      ? undefined
+                                                      : Number(value)
+                                                  )
+                                                }
+                                                value={
+                                                  field.value === undefined
+                                                    ? undefined
+                                                    : String(field.value)
+                                                }
+                                              >
+                                                <FormControl>
+                                                  <SelectTrigger className='w-full'>
+                                                    <SelectValue
+                                                      placeholder={t(
+                                                        'Select a key to keep'
+                                                      )}
+                                                    />
+                                                  </SelectTrigger>
+                                                </FormControl>
+                                                <SelectContent
+                                                  alignItemWithTrigger={false}
+                                                >
+                                                  <SelectGroup>
+                                                    {multiKeyPreviews.map(
+                                                      (k) => (
+                                                        <SelectItem
+                                                          key={k.index}
+                                                          value={String(
+                                                            k.index
+                                                          )}
+                                                        >
+                                                          {k.key_preview ||
+                                                            t(
+                                                              'Key #{{index}}',
+                                                              {
+                                                                index:
+                                                                  k.index + 1,
+                                                              }
+                                                            )}
+                                                        </SelectItem>
+                                                      )
+                                                    )}
+                                                  </SelectGroup>
+                                                </SelectContent>
+                                              </Select>
+                                              <FormDescription>
+                                                {keepKeyDescription}
+                                              </FormDescription>
+                                              <FormMessage />
+                                            </FormItem>
+                                          )}
+                                        />
+                                      )}
+                                  </div>
+                                )}
+
                                 {!isEditing &&
                                   multiKeyMode === 'multi_to_single' && (
                                     <FormField
@@ -4106,29 +4384,23 @@ export function ChannelMutateDrawer({
                                   />
                                   {t('Fill All Models')}
                                 </Button>
-                                {MODEL_FETCHABLE_TYPES.has(currentType) && (
-                                  <>
-                                    <Button
-                                      type='button'
-                                      variant='outline'
-                                      size='sm'
-                                      onClick={handleFetchModels}
-                                      disabled={!isEditing && !canEditSensitive}
-                                    >
-                                      <Sparkles
-                                        className='mr-2 h-4 w-4'
-                                        aria-hidden='true'
-                                      />
-                                      {t('Fetch from Upstream')}
-                                    </Button>
-                                    {!isEditing && !canEditSensitive && (
-                                      <span className='text-muted-foreground basis-full text-xs'>
-                                        {t(
-                                          'No permission to perform this action'
-                                        )}
-                                      </span>
-                                    )}
-                                  </>
+                                <Button
+                                  type='button'
+                                  variant='outline'
+                                  size='sm'
+                                  onClick={handleFetchModels}
+                                  disabled={!isEditing && !canEditSensitive}
+                                >
+                                  <Sparkles
+                                    className='mr-2 h-4 w-4'
+                                    aria-hidden='true'
+                                  />
+                                  {t('Fetch from Upstream')}
+                                </Button>
+                                {!isEditing && !canEditSensitive && (
+                                  <span className='text-muted-foreground basis-full text-xs'>
+                                    {t('No permission to perform this action')}
+                                  </span>
                                 )}
                                 <Button
                                   type='button'
@@ -4178,6 +4450,27 @@ export function ChannelMutateDrawer({
                                 </div>
                               )}
                             </div>
+                          </div>
+
+                          <div className='border-border/60 rounded-lg border p-4'>
+                            <FormField
+                              control={form.control}
+                              name='combined_models'
+                              render={({ field, fieldState }) => (
+                                <FormItem>
+                                  <CombinedModelEditor
+                                    value={field.value ?? []}
+                                    onChange={field.onChange}
+                                    disabled={isSubmitting || !canEditSensitive}
+                                    invalid={!!fieldState.error}
+                                    modelOptions={modelOptions.map(
+                                      (option) => option.value
+                                    )}
+                                  />
+                                  <FormMessage />
+                                </FormItem>
+                              )}
+                            />
                           </div>
 
                           <div className='border-border/60 rounded-lg border p-4'>

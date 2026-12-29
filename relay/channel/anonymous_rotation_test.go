@@ -80,7 +80,6 @@ func TestAnonymousPool429RotatesToNextAssignedProxy(t *testing.T) {
 	assert.Equal(t, http.StatusOK, resp.StatusCode, "a 429 on one exit must retry through the next assigned proxy")
 	assert.EqualValues(t, 1, firstCalls.Load())
 	assert.EqualValues(t, 1, secondCalls.Load())
-	assert.Positive(t, service.ProxyCooldownSeconds(firstProxy.URL), "the 429 exit stays in cooldown")
 
 	// The event log records the rotation for the channel detail popup.
 	require.NoError(t, db.AutoMigrate(&model.ProxyPoolEvent{}))

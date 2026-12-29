@@ -39,7 +39,6 @@ import {
   Waypoints,
   ListChecks,
   X,
-  Timer,
 } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -204,12 +203,12 @@ export function ProxyPool() {
   const [isBatchRenaming, setIsBatchRenaming] = useState(false)
   const [isBatchDeleting, setIsBatchDeleting] = useState(false)
 
-  const showSkippedCheck = (seconds?: number) => {
-    toast.error(
-      seconds
-        ? t('On cooldown · {{seconds}}s left', { seconds })
-        : t('Proxy could not be tested')
-    )
+  const showSkippedCheck = (seconds?: number, message?: string) => {
+    if (seconds && seconds > 0 && !message) {
+      toast.error(t('Proxy could not be tested'))
+      return
+    }
+    toast.error(message?.trim() || t('Proxy could not be tested'))
   }
 
   const handleBatchTest = async () => {
@@ -220,8 +219,14 @@ export function ProxyPool() {
     try {
       for (const id of selectedProxyIds) {
         const res = await testProxy(id)
-        if (!res.success || !res.data || res.data.skipped) {
-          showSkippedCheck(res.data?.retry_after)
+        if (!res.success || !res.data) {
+          toast.error(
+            res.message || t('Proxy could not be tested')
+          )
+          return
+        }
+        if (res.data.skipped) {
+          showSkippedCheck(res.data.retry_after, res.data.error)
           return
         }
         if (res.data.ok) okCount++
@@ -664,7 +669,7 @@ export function ProxyPool() {
         toast.error(
           res.message === 'proxy_not_ready'
             ? t(
-                'A recent successful check and free capacity are required. Check the proxy and wait for any cooldown to end.'
+                'A recent successful check and free capacity are required. Test the proxy or wait for the automatic health check.'
               )
             : t('Proxies could not be assigned')
         )
@@ -720,7 +725,7 @@ export function ProxyPool() {
         toast.error(
           res.message === 'proxy_not_ready'
             ? t(
-                'A recent successful check and free capacity are required. Check the proxy and wait for any cooldown to end.'
+                'A recent successful check and free capacity are required. Test the proxy or wait for the automatic health check.'
               )
             : t('Proxies could not be assigned')
         )
@@ -833,7 +838,7 @@ export function ProxyPool() {
         toast.error(
           res.message === 'proxy_not_ready'
             ? t(
-                'A recent successful check and free capacity are required. Check the proxy and wait for any cooldown to end.'
+                'A recent successful check and free capacity are required. Test the proxy or wait for the automatic health check.'
               )
             : t('Rebalance failed')
         )
@@ -871,10 +876,14 @@ export function ProxyPool() {
         return
       }
       if (data.skipped) {
-        showSkippedCheck(data.retry_after)
+        showSkippedCheck(data.retry_after, data.error)
         return
       }
-      if (data.ok) {
+      if (data.rate_limited || data.status === 'rate_limited') {
+        toast.error(
+          data.error?.trim() || t('Rate limited (429)')
+        )
+      } else if (data.ok) {
         toast.success(
           t('Proxy reachable - egress IP {{ip}} ({{latency}} ms)', {
             ip: data.egress_ip ?? '?',
@@ -933,7 +942,7 @@ export function ProxyPool() {
                   <CardTitle>{t('Proxies')}</CardTitle>
                   <CardDescription className='mt-1.5'>
                     {t(
-                      'A recent successful check and free capacity are required. Check the proxy and wait for any cooldown to end.'
+                      'A recent successful check and free capacity are required. Test the proxy or wait for the automatic health check.'
                     )}
                   </CardDescription>
                 </div>
@@ -1161,10 +1170,30 @@ export function ProxyPool() {
                                       </span>
                                     )
                                   }
+                                  if (
+                                    proxy.last_test_status === 'rate_limited'
+                                  ) {
+                                    return (
+                                      <span
+                                        className='text-xs text-amber-600 dark:text-amber-400'
+                                        title={
+                                          proxy.last_test_error ||
+                                          t('Rate limited (429)')
+                                        }
+                                      >
+                                        {t('Rate limited (429)')} ·{' '}
+                                        {formatTimestampRelative(
+                                          proxy.last_tested_at
+                                        )}
+                                      </span>
+                                    )
+                                  }
                                   return (
                                     <span
                                       className='text-destructive text-xs'
-                                      title={t('Test failed')}
+                                      title={
+                                        proxy.last_test_error || t('Test failed')
+                                      }
                                     >
                                       {t('Fail')} ·{' '}
                                       {formatTimestampRelative(
@@ -1454,10 +1483,21 @@ export function ProxyPool() {
                             liveDetail?.vpngate?.active_slots ??
                             channel.vpngate_active_slots ??
                             0
-                          const vgTarget =
+                          const vgTargetRaw =
                             liveDetail?.vpngate?.target_slots ??
-                            channel.vpngate_target_slots ??
-                            '—'
+                            channel.vpngate_target_slots
+                          const vgTarget =
+                            typeof vgTargetRaw === 'number' && vgTargetRaw > 0
+                              ? vgTargetRaw
+                              : 24
+                          const psiphonTargetRaw =
+                            liveDetail?.psiphon?.target_tunnels ??
+                            channel.psiphon_target_tunnels
+                          const psiphonTarget =
+                            typeof psiphonTargetRaw === 'number' &&
+                            psiphonTargetRaw > 0
+                              ? psiphonTargetRaw
+                              : 24
                           const psiphonStatus =
                             liveDetail?.psiphon?.status ??
                             channel.psiphon_status
@@ -1479,6 +1519,21 @@ export function ProxyPool() {
                               liveDetail.psiphon?.tunnel_count
                             )
                           }
+                          const warpActive =
+                            (liveDetail?.warp?.status ??
+                              channel.warp_status) === 'connected'
+                              ? 1
+                              : 0
+                          const proxyListTotal =
+                            publicListsQuery.data?.total ??
+                            channel.proxy_list_total ??
+                            0
+                          const assignedSummary = [
+                            `Psiphon ${psCount}/${psiphonTarget}`,
+                            `VPNGate ${vgActive}/${vgTarget}`,
+                            `WARP ${warpActive}/1`,
+                            `${t('Proxy Lists')} ${proxyListTotal}`,
+                          ].join(' · ')
                           let isComplete =
                             channel.assigned_keys === channel.multi_key_size
                           if (channelDisabled) {
@@ -1522,26 +1577,6 @@ export function ProxyPool() {
                               psBadgeClass =
                                 'border-destructive/40 text-destructive'
                             }
-                            const warpActive =
-                              (liveDetail?.warp?.status ??
-                                channel.warp_status) === 'connected'
-                                ? 1
-                                : 0
-                            const proxyListTotal =
-                              publicListsQuery.data?.total ??
-                              channel.proxy_list_total ??
-                              0
-                            const assignedSummary = [
-                              `Psiphon ${psCount}`,
-                              `VPNGate ${vgActive}/${vgTarget}`,
-                              ...(channel.warp_enabled ||
-                              liveDetail?.warp?.enabled
-                                ? [`WARP ${warpActive}/1`]
-                                : []),
-                              ...(proxyListTotal > 0
-                                ? [`${t('Proxy Lists')} ${proxyListTotal}`]
-                                : []),
-                            ].join(' · ')
                             statusNode = (
                               <Badge
                                 variant='outline'
@@ -1647,10 +1682,15 @@ export function ProxyPool() {
                                               </Button>
                                             }
                                           />
-                                          <TooltipContent>
-                                            {t(
-                                              'Enable VPNGate + Psiphon (Multi-Tunnel Pool + Failover)'
-                                            )}
+                                          <TooltipContent className='max-w-xs'>
+                                            <div>
+                                              {t(
+                                                'Enable VPNGate + Psiphon (Multi-Tunnel Pool + Failover)'
+                                              )}
+                                            </div>
+                                            <div className='mt-1 text-[11px] opacity-80'>
+                                              {assignedSummary}
+                                            </div>
                                           </TooltipContent>
                                         </Tooltip>
                                       )}
@@ -3064,17 +3104,10 @@ export function ProxyPool() {
                               <TableHead>{t('Egress')}</TableHead>
                               <TableHead>{t('Latency')}</TableHead>
                               <TableHead>{t('Last test')}</TableHead>
-                              <TableHead className='text-right'>
-                                {t('Cooldown')}
-                              </TableHead>
                             </TableRow>
                           </TableHeader>
                           <TableBody>
                             {channelDetailData.assignments.map((assignment) => {
-                              const cooldownSeconds =
-                                channelDetailData.cooldowns[
-                                  assignment.proxy_url
-                                ] ?? 0
                               return (
                                 <TableRow
                                   key={`${assignment.key_index}:${assignment.proxy_id}`}
@@ -3126,17 +3159,27 @@ export function ProxyPool() {
                                       ) {
                                         testBadgeVariant = 'destructive'
                                       }
+                                      const statusLabel =
+                                        assignment.last_test_status ===
+                                        'rate_limited'
+                                          ? t('Rate limited (429)')
+                                          : assignment.last_test_status ||
+                                            t('Not tested')
                                       return (
                                         <Badge
                                           variant={testBadgeVariant}
-                                          className='text-[10px]'
+                                          className={cn(
+                                            'text-[10px]',
+                                            assignment.last_test_status ===
+                                              'rate_limited' &&
+                                              'border-amber-500/50 text-amber-600 dark:text-amber-400'
+                                          )}
                                           title={
                                             assignment.last_test_error ||
                                             undefined
                                           }
                                         >
-                                          {assignment.last_test_status ||
-                                            t('Not tested')}
+                                          {statusLabel}
                                         </Badge>
                                       )
                                     })()}
@@ -3146,23 +3189,6 @@ export function ProxyPool() {
                                           assignment.last_tested_at
                                         )}
                                       </div>
-                                    )}
-                                  </TableCell>
-                                  <TableCell className='text-right'>
-                                    {cooldownSeconds > 0 ? (
-                                      <Badge
-                                        variant='outline'
-                                        className='inline-flex items-center gap-1 border-amber-500/50 text-[10px] text-amber-600 dark:text-amber-400'
-                                      >
-                                        <Timer className='size-3' />
-                                        {t('On cooldown · {{seconds}}s left', {
-                                          seconds: cooldownSeconds,
-                                        })}
-                                      </Badge>
-                                    ) : (
-                                      <span className='text-muted-foreground text-[10px]'>
-                                        -
-                                      </span>
                                     )}
                                   </TableCell>
                                 </TableRow>
@@ -3639,6 +3665,7 @@ function eventKindBadgeVariant(
     case 'psiphon_error':
       return 'destructive'
     case 'test_fail':
+    case 'test_rate_limited':
     case 'auto_disabled':
       return 'destructive'
     case 'assign':
@@ -3677,6 +3704,8 @@ function eventKindLabel(kind: string, t: (key: string) => string): string {
       return t('429 switch')
     case 'test_fail':
       return t('Test failed')
+    case 'test_rate_limited':
+      return t('Rate limited (429)')
     case 'test_ok':
       return t('Test ok')
     case 'auto_disabled':

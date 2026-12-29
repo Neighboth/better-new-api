@@ -63,7 +63,8 @@ func DiscordLinkedRelayToken(discordID string) (*Token, error) {
 
 // Shared use requires an operator-provisioned, quota-limited service key.
 func DiscordSharedRelayToken(key string) (*Token, error) {
-	if strings.TrimSpace(key) == "" {
+	key = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(key), "sk-"))
+	if key == "" {
 		return nil, errDiscordRelayIdentity
 	}
 	var token Token
@@ -76,6 +77,74 @@ func DiscordSharedRelayToken(key string) (*Token, error) {
 		return nil, errDiscordRelayIdentity
 	}
 	return &token, nil
+}
+
+// DiscordSharedServiceRelayToken resolves the shared identity used when the
+// "only linked accounts" switch is off, so linked users are not charged for
+// bot generations. It first reuses an operator-provisioned "discord-bot" key
+// and otherwise provisions one hidden unlimited token ("discord-bot:shared",
+// hidden from user token lists) owned by a site administrator. That shared
+// identity funds unlinked users out of the box.
+func DiscordSharedServiceRelayToken() (*Token, error) {
+	var candidates []Token
+	result := DB.Where("name = ? AND status = ?", "discord-bot", common.TokenStatusEnabled).Limit(1).Find(&candidates)
+	if result.Error == nil && len(candidates) == 1 {
+		if token, err := DiscordSharedRelayToken(candidates[0].Key); err == nil {
+			return token, nil
+		}
+	}
+	if token := findHiddenSharedToken(); token != nil {
+		return token, nil
+	}
+	var owner User
+	if err := DB.Where("role = ? AND status = ?", common.RoleRootUser, common.UserStatusEnabled).Order("id asc").First(&owner).Error; err != nil {
+		if err := DB.Where("role >= ? AND status = ?", common.RoleAdminUser, common.UserStatusEnabled).Order("role desc").Order("id asc").First(&owner).Error; err != nil || owner.Id <= 0 {
+			return nil, errDiscordRelayIdentity
+		}
+	}
+	key, err := common.GenerateKey()
+	if err != nil || key == "" {
+		return nil, errDiscordRelayIdentity
+	}
+	group := strings.TrimSpace(owner.Group)
+	if group == "" {
+		group = "default"
+	}
+	now := common.GetTimestamp()
+	token := Token{
+		UserId:         owner.Id,
+		Key:            key,
+		Status:         common.TokenStatusEnabled,
+		Name:           "discord-bot:shared",
+		CreatedTime:    now,
+		AccessedTime:   now,
+		ExpiredTime:    -1,
+		UnlimitedQuota: true,
+		Group:          group,
+	}
+	if err := DB.Create(&token).Error; err != nil {
+		if existing := findHiddenSharedToken(); existing != nil {
+			return existing, nil
+		}
+		return nil, errDiscordRelayIdentity
+	}
+	return &token, nil
+}
+
+func findHiddenSharedToken() *Token {
+	var tokens []Token
+	if err := DB.Where("name = ? AND status = ?", "discord-bot:shared", common.TokenStatusEnabled).Limit(1).Find(&tokens).Error; err != nil || len(tokens) != 1 {
+		return nil
+	}
+	token := tokens[0]
+	if token.Key == "" || strings.ContainsAny(token.Key, "- \t\r\n") || token.UserId <= 0 {
+		return nil
+	}
+	var owner User
+	if err := DB.Select("id", "status").First(&owner, token.UserId).Error; err != nil || owner.Status != common.UserStatusEnabled {
+		return nil
+	}
+	return &token
 }
 
 // BindDiscordByLinkCode binds a Discord identity to the authenticated site

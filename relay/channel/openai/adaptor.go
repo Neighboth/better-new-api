@@ -556,6 +556,23 @@ func (a *Adaptor) ConvertImageRequest(c *gin.Context, info *relaycommon.RelayInf
 				}
 			}
 
+			if info.SelectedVariantName != "" {
+				storage, err := common.GetBodyStorage(c)
+				if err != nil {
+					return nil, err
+				}
+				reader, err := storage.NewReader()
+				if err != nil {
+					return nil, err
+				}
+				defer reader.Close()
+				data, err := relaycommon.RewriteMultipartModel(reader, c.Request.Header.Get("Content-Type"), request.Model)
+				if err != nil {
+					return nil, err
+				}
+				return bytes.NewBuffer(data), nil
+			}
+
 			// Process all image files
 			for i, fileHeader := range imageFiles {
 				file, err := fileHeader.Open()

@@ -10,7 +10,6 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -251,11 +250,6 @@ func SubmitBatchJob(job *model.BatchJob, ch *model.Channel, inputData []byte, li
 		return errors.New("no available channel for batch model")
 	}
 	baseURL := ResolveBatchChannelBaseURL(ch)
-	if target, err := url.Parse(baseURL); err == nil {
-		if limit := ProviderCooldown(target); limit != nil {
-			return limit
-		}
-	}
 	if delay := ProxyCooldownSeconds(ch.GetSetting().Proxy); delay > 0 {
 		return &WebRateLimitError{Seconds: delay}
 	}

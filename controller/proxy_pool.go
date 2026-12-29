@@ -288,10 +288,32 @@ func TestProxyPoolProxy(c *gin.Context) {
 	}
 	if err := service.CheckProxyHealth(c.Request.Context(), proxy, false); err != nil {
 		var limited *service.WebRateLimitError
-		result := gin.H{"id": id, "ok": false, "skipped": true}
 		if errors.As(err, &limited) {
-			c.Header("Retry-After", strconv.FormatInt(limited.Seconds, 10))
-			result["retry_after"] = limited.Seconds
+			// The 429 observation was already persisted as LastTestStatus
+			// "rate_limited"; return the real result instead of a generic skip.
+			result := gin.H{
+				"id":           id,
+				"ok":           false,
+				"status":       proxy.LastTestStatus,
+				"rate_limited": true,
+				"error":        proxy.LastTestError,
+				"egress_ip":    proxy.EgressIP,
+				"latency_ms":   proxy.LatencyMs,
+				"retry_after":  limited.Seconds,
+			}
+			if limited.Seconds > 0 {
+				c.Header("Retry-After", strconv.FormatInt(limited.Seconds, 10))
+			}
+			common.ApiSuccess(c, result)
+			return
+		}
+		skipped := errors.Is(err, service.ErrProxyBusy) || errors.Is(err, service.ErrWebRequestCapacity)
+		result := gin.H{
+			"id":      id,
+			"ok":      false,
+			"skipped": skipped,
+			"status":  proxy.LastTestStatus,
+			"error":   err.Error(),
 		}
 		common.ApiSuccess(c, result)
 		return
@@ -299,6 +321,8 @@ func TestProxyPoolProxy(c *gin.Context) {
 	common.ApiSuccess(c, gin.H{
 		"id":           id,
 		"ok":           proxy.LastTestStatus == "ok",
+		"status":       proxy.LastTestStatus,
+		"rate_limited": proxy.LastTestStatus == "rate_limited",
 		"error":        proxy.LastTestError,
 		"egress_ip":    proxy.EgressIP,
 		"latency_ms":   proxy.LatencyMs,
@@ -310,8 +334,8 @@ func TestProxyPoolProxy(c *gin.Context) {
 }
 
 // maxAnonymousPoolAssignments caps how many healthy proxies one anonymous
-// channel binds. The selection rotates over them and skips 429 cooldowns, so
-// every bound proxy is used before any healthy one repeats.
+// channel binds. The selection rotates over them and excludes only exits that
+// failed on the current request; there is no cross-request cooldown.
 const maxAnonymousPoolAssignments = 128
 
 func isPsiphonSupportedChannel(channelType int) bool {
@@ -375,13 +399,13 @@ func ListProxyPoolChannels(c *gin.Context) {
 			item.PsiphonError = ps.LastError
 			item.PsiphonTunnelCount = ps.TunnelCount
 			item.PsiphonTargetTunnels = ps.TargetTunnels
+			item.VPNGateTargetSlots = vgPool.TargetSlots
 			warp := service.GetWarpStatus(channel.Id)
 			item.WarpEnabled = warp.Enabled
 			item.WarpStatus = warp.Status
 			item.WarpEgressIP = warp.EgressIP
 			if ps.Enabled && channel.Status == common.ChannelStatusEnabled {
 				item.VPNGateActiveSlots = vgPool.ActiveSlots
-				item.VPNGateTargetSlots = vgPool.TargetSlots
 				item.VPNGateTotalCandidates = vgPool.TotalCandidates
 			}
 		}
@@ -629,8 +653,8 @@ func AutoAssignProxyPool(c *gin.Context) {
 }
 
 // GetProxyChannelDetail returns the proxy-pool view of one channel: its
-// current assignments joined with the proxies' health state, live 429 cooldown
-// remaining seconds, and the audit event log for the channel plus global pool
+// current assignments joined with the proxies' health state, empty legacy
+// cooldown map, and the audit event log for the channel plus global pool
 // events.
 func GetProxyChannelDetail(c *gin.Context) {
 	id, err := strconv.Atoi(c.Param("id"))

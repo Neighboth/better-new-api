@@ -82,6 +82,9 @@ func modelAccessFixture(t *testing.T) *gin.Engine {
 	require.NoError(t, model.DB.Create(&model.User{Id: 84, Username: "access-test", Status: common.UserStatusEnabled, Group: "default"}).Error)
 	r := gin.New()
 	r.Use(middleware.BodyStorageCleanup(), func(c *gin.Context) {
+		// Access checks do not exercise client-IP telemetry. httptest's default
+		// address would otherwise start unrelated work past fixture cleanup.
+		c.Request.RemoteAddr = ""
 		c.Set("id", 84)
 		common.SetContextKey(c, constant.ContextKeyUserGroup, "default")
 		common.SetContextKey(c, constant.ContextKeyUsingGroup, "default")

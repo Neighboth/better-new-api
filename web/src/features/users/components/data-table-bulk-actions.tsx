@@ -16,14 +16,15 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { type Table } from '@tanstack/react-table'
+import type { Table } from '@tanstack/react-table'
 import { Mail } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { DataTableBulkActions as BulkActionsToolbar } from '@/components/data-table'
 import { Button } from '@/components/ui/button'
 
-import { type User } from '../types'
+import { isUserMailEligible } from '../constants'
+import type { User } from '../types'
 import { useUsers } from './users-provider'
 
 interface DataTableBulkActionsProps {
@@ -38,7 +39,8 @@ export function DataTableBulkActions({ table }: DataTableBulkActionsProps) {
     // The dialog opens with the users of the selection of the table.
     const ids = table
       .getFilteredSelectedRowModel()
-      .rows.map((row) => row.original.id)
+      .rows.filter((row) => isUserMailEligible(row.original))
+      .map((row) => row.original.id)
     setMailUserIds(ids)
     setMailOpen(true)
   }

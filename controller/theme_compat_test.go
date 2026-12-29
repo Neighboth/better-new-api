@@ -23,8 +23,16 @@ func TestUpdateOptionRejectsRetiredFrontendTheme(t *testing.T) {
 
 	UpdateOption(context)
 
+	var payload struct {
+		Success bool   `json:"success"`
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	}
+	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &payload))
 	assert.Equal(t, http.StatusOK, response.Code)
-	assert.JSONEq(t, `{"success":false,"message":"Classic 前端已移除，主题只能设置为 default"}`, response.Body.String())
+	assert.False(t, payload.Success)
+	assert.Equal(t, "settings.theme_classic_removed", payload.Code)
+	assert.NotContains(t, payload.Message, "Classic 前端已移除")
 }
 
 func TestGetStatusAdvertisesDefaultDashboard(t *testing.T) {

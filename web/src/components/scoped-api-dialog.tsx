@@ -23,6 +23,7 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -99,6 +100,7 @@ export function ScopedApiDialog({
   const queryClient = useQueryClient()
   const [keyName, setKeyName] = useState('')
   const [newRawKey, setNewRawKey] = useState('')
+  const [keyToDelete, setKeyToDelete] = useState<ScopedApiKeyRecord | null>(null)
 
   const isBlog = scope === 'blog'
   const manageEndpoint = isBlog
@@ -319,13 +321,14 @@ curl -X DELETE "${apiBase}?path=docs/changelog.md" -H "Authorization: Bearer ${s
       ]
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (!next) setNewRawKey('')
-        onOpenChange(next)
-      }}
-    >
+    <>
+      <Dialog
+        open={open}
+        onOpenChange={(next) => {
+          if (!next) setNewRawKey('')
+          onOpenChange(next)
+        }}
+      >
       <DialogContent className='flex max-h-[85vh] w-[calc(100vw-2rem)] flex-col overflow-hidden p-0 sm:max-w-3xl'>
         <DialogHeader className='shrink-0 border-b px-6 pt-5 pb-4'>
           <DialogTitle>
@@ -467,13 +470,7 @@ curl -X DELETE "${apiBase}?path=docs/changelog.md" -H "Authorization: Bearer ${s
                         className='text-destructive hover:text-destructive shrink-0'
                         disabled={deleteKeyMutation.isPending}
                         title={t('Delete')}
-                        onClick={() => {
-                          if (
-                            window.confirm(t('Revoke and delete this API key?'))
-                          ) {
-                            deleteKeyMutation.mutate(item.id)
-                          }
-                        }}
+                        onClick={() => setKeyToDelete(item)}
                       >
                         <Trash2 className='h-4 w-4' />
                       </Button>
@@ -614,6 +611,24 @@ curl -X DELETE "${apiBase}?path=docs/changelog.md" -H "Authorization: Bearer ${s
           </div>
         </Tabs>
       </DialogContent>
-    </Dialog>
+      </Dialog>
+      <ConfirmDialog
+        open={keyToDelete !== null}
+        onOpenChange={(next) => {
+          if (!next) setKeyToDelete(null)
+        }}
+        title={t('Revoke API key')}
+        desc={t('Revoke and delete this API key?')}
+        destructive
+        confirmText={t('Delete')}
+        isLoading={deleteKeyMutation.isPending}
+        handleConfirm={() => {
+          if (!keyToDelete) return
+          deleteKeyMutation.mutate(keyToDelete.id, {
+            onSettled: () => setKeyToDelete(null),
+          })
+        }}
+      />
+    </>
   )
 }

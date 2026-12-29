@@ -28,6 +28,27 @@ import { updateSystemOption, updateSystemOptionsBulk } from '../api'
 import type { SystemOptionsResponse, UpdateOptionRequest } from '../types'
 
 // Configuration keys that require status refresh
+const VALIDATION_CODE_MESSAGES: Record<string, string> = {
+  'oauth.github_config_required':
+    'Cannot enable GitHub OAuth. Enter the GitHub Client ID and Client Secret first.',
+  'oauth.oidc_config_required':
+    'Cannot enable OIDC login. Enter the OIDC Client ID and Client Secret first.',
+  'oauth.linuxdo_config_required':
+    'Cannot enable LinuxDO OAuth. Enter the LinuxDO Client ID and Client Secret first.',
+  'oauth.wechat_config_required':
+    'Cannot enable WeChat login. Enter the WeChat login configuration first.',
+  'oauth.telegram_config_required':
+    'Cannot enable Telegram OAuth. Enter the Telegram Bot Token first.',
+  'settings.email_domain_restriction_required':
+    'Cannot enable email domain restriction. Enter the allowed email domains first.',
+  'settings.turnstile_config_required':
+    'Cannot enable Turnstile verification. Enter the Turnstile configuration first.',
+  'settings.theme_classic_removed':
+    'The Classic frontend has been removed; the theme can only be set to default.',
+  'settings.payment_compliance_field_forbidden':
+    'Compliance confirmation fields cannot be modified through the general settings endpoint.',
+}
+
 const STATUS_RELATED_KEYS = new Set([
   'SystemName',
   'Footer',
@@ -170,7 +191,14 @@ export function useUpdateOption() {
 
         toast.success(i18next.t('Setting updated successfully'))
       } else {
-        toast.error(data.message || i18next.t('Failed to update setting'))
+        const translatedKey = data.code
+          ? VALIDATION_CODE_MESSAGES[data.code]
+          : undefined
+        toast.error(
+          (translatedKey && i18next.t(translatedKey)) ||
+            data.message ||
+            i18next.t('Failed to update setting')
+        )
       }
     },
     onError: (error: Error) => {

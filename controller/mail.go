@@ -201,7 +201,11 @@ func SendMailCampaign(c *gin.Context) {
 	}
 
 	ids := normalizeIds(req.UserIds)
-	if !req.AllUsers {
+	if req.AllUsers {
+		// The audience of the whole installation never narrows to the ids a
+		// client may have sent along with the flag.
+		ids = nil
+	} else {
 		if len(ids) == 0 {
 			common.ApiErrorMsg(c, "Select at least one user.")
 			return
@@ -216,8 +220,9 @@ func SendMailCampaign(c *gin.Context) {
 	userIds := ""
 	if req.AllUsers {
 		audience = "all"
+	} else {
+		userIds = mail.FormatUserIds(ids)
 	}
-	userIds = mail.FormatUserIds(ids)
 
 	total := 0
 	if req.AllUsers {

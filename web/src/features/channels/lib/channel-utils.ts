@@ -161,6 +161,7 @@ export function getChannelTypeIcon(type: number): string {
     101: 'Opper', // Opper
     102: 'LLM7', // LLM7.io
     103: 'GLHF', // GLHF.chat
+    104: 'Deepgram', // DeepGram
   }
 
   return TYPE_TO_ICON[type] || 'OpenAI'

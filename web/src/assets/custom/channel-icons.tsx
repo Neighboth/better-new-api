@@ -3,6 +3,7 @@ Copyright (C) 2023-2026 QuantumNous
 This program is free software licensed under the GNU Affero General Public License.
 */
 import type { ComponentType } from 'react'
+import { IconDeepgram } from './deepgram'
 
 export const CHANNEL_BRAND_ICONS: Record<
   string,
@@ -42,6 +43,7 @@ export const CHANNEL_BRAND_ICONS: Record<
   Opper: IconOpper,
   LLM7: IconLLM7,
   GLHF: IconGLHF,
+  Deepgram: IconDeepgram,
 }
 
 function IconOrcaRouter({ size = 20 }: { size?: number }) {

@@ -76,6 +76,9 @@ func HandleGroupRatio(ctx *gin.Context, relayInfo *relaycommon.RelayInfo) hostty
 }
 
 func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens int, meta *types.TokenCountMeta) (hosttypes.PriceData, error) {
+	info.BillingModelName = info.OriginModelName
+	info.BillingMode = billing_setting.GetBillingMode(info.BillingModelName)
+	info.BillingModelAliases = []string{info.GetUpstreamModelName(), info.RequestedModelName}
 	if common.GetContextKeyBool(c, constant.ContextKeyFreeInternalRequest) {
 		groupRatioInfo := HandleGroupRatio(c, info)
 		priceData := hosttypes.PriceData{
@@ -87,19 +90,19 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 		return priceData, nil
 	}
 	modelPrice, usePrice := ratio_setting.GetModelPrice(info.OriginModelName, false)
-	if meta != nil && meta.CombineText != "" {
+	if meta != nil {
 		info.BillingCharacters = utf8.RuneCountInString(meta.CombineText)
 	}
 	if info.RelayMode == relayconstant.RelayModeAudioTranscription || info.RelayMode == relayconstant.RelayModeAudioTranslation {
 		if duration, err := audioRequestDuration(c); err == nil && duration > 0 {
-			info.BillingDurationSeconds = math.Min(duration, relaycommon.MaxTaskDurationSeconds)
+			info.BillingDurationSeconds = duration
 		}
 	}
 
 	groupRatioInfo := HandleGroupRatio(c, info)
 
 	// Check if this model uses tiered_expr billing
-	if billing_setting.GetBillingMode(info.OriginModelName) == billing_setting.BillingModeTieredExpr {
+	if info.BillingMode == billing_setting.BillingModeTieredExpr {
 		return modelPriceHelperTiered(c, info, promptTokens, meta, groupRatioInfo)
 	}
 
@@ -116,7 +119,7 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 	var freeModel bool
 	if !usePrice {
 		preConsumedTokens := common.Max(promptTokens, common.PreConsumedQuota)
-		billingMode := billing_setting.GetBillingMode(info.OriginModelName)
+		billingMode := info.BillingMode
 		if billingMode == billing_setting.BillingModeInputOnly {
 			preConsumedTokens = promptTokens
 		}
@@ -180,7 +183,7 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 			priceData.AddOtherRatio(name, ratio)
 		}
 		unitMultiplier := 1.0
-		switch billing_setting.GetBillingMode(info.OriginModelName) {
+		switch info.BillingMode {
 		case billing_setting.BillingModeDurationSecond:
 			unitMultiplier = math.Max(1, info.BillingDurationSeconds)
 		case billing_setting.BillingModeDurationMinute:
@@ -209,9 +212,8 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 	return priceData, nil
 }
 
-// audioRequestDuration reads all uploaded transcription files and returns a
-// bounded aggregate duration. File metadata is untrusted and the shared audio
-// duration cap also protects billing from absurd headers.
+// audioRequestDuration reads uploaded media time, independent of video limits.
+// Price estimation rejects costs outside the supported quota range before relay.
 func audioRequestDuration(c *gin.Context) (float64, error) {
 	form, err := common.ParseMultipartFormReusable(c)
 	if err != nil {
@@ -231,8 +233,8 @@ func audioRequestDuration(c *gin.Context) (float64, error) {
 		if duration > 0 && !math.IsNaN(duration) && !math.IsInf(duration, 0) {
 			total += duration
 		}
-		if total >= relaycommon.MaxTaskDurationSeconds {
-			return relaycommon.MaxTaskDurationSeconds, nil
+		if math.IsInf(total, 1) {
+			return math.MaxFloat64, nil
 		}
 	}
 	return total, nil

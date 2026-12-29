@@ -132,6 +132,24 @@ const BRAND_AND_LITERAL_KEYS = new Set([
   'PayPal',
   'Shopify',
   'shpat_xxx',
+  // Official benchmark names stay verbatim in every locale.
+  'Artificial Analysis',
+  'MMLU-Pro',
+  'GPQA Diamond',
+  "Humanity's Last Exam",
+  'IFBench',
+  'AA-Omniscience',
+  'LiveCodeBench',
+  'SciCode',
+  'Terminal-Bench Hard',
+  'AIME 2025',
+  'MATH-500',
+  'τ²-Bench',
+  'MMMU-Pro',
+  'MathVista',
+  'DocVQA',
+  'ChartQA',
+  'Video-MME',
 ])
 
 function isPlainObject(v) {

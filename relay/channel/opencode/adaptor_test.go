@@ -18,7 +18,7 @@ import (
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 )
 
-func TestOpenCodeCooldownIsSharedAcrossChannels(t *testing.T) {
+func TestOpenCodeRateLimitDoesNotBlockLaterChannelRequests(t *testing.T) {
 	service.InitHttpClient()
 	var calls atomic.Int32
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -39,8 +39,9 @@ func TestOpenCodeCooldownIsSharedAcrossChannels(t *testing.T) {
 		assert.NoError(t, resp.Body.Close())
 		assert.Equal(t, "90001", ctx.Writer.Header().Get("Retry-After"))
 		assert.True(t, ctx.GetBool(channel.ProviderRateLimited))
+		assert.EqualValues(t, 1+(id-idBase)/65536, calls.Load(), "each explicit request reaches upstream exactly once")
 	}
-	assert.EqualValues(t, 1, calls.Load())
+	assert.EqualValues(t, 2, calls.Load())
 }
 
 func TestGetRequestURLNormalizesLegacyPaths(t *testing.T) {

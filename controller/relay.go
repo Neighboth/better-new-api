@@ -7,9 +7,11 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -28,6 +30,7 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
+	"github.com/QuantumNous/new-api/setting/billing_setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 
 	"github.com/bytedance/gopkg/util/gopool"
@@ -112,7 +115,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 
 	if uid := c.GetInt("id"); uid > 0 {
 		uname := c.GetString("username")
-		clientIP := c.ClientIP()
+		clientIP := common.RealClientIP(c)
 		ua := c.Request.UserAgent()
 		tokenID := c.GetInt("token_id")
 		go model.RecordUserIPAndDetect(uid, uname, clientIP, ua, "api")
@@ -139,14 +142,14 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	defer func() {
 		if newAPIError != nil {
 			if uid := c.GetInt("id"); uid > 0 {
-				go model.ObserveRelayClientErrorBurst(uid, c.GetString("username"), c.ClientIP(), newAPIError.StatusCode)
+				go model.ObserveRelayClientErrorBurst(uid, c.GetString("username"), common.RealClientIP(c), newAPIError.StatusCode)
 			}
 			if uid := c.GetInt("id"); uid > 0 && (newAPIError.StatusCode == http.StatusTooManyRequests || newAPIError.StatusCode == http.StatusPaymentRequired || strings.Contains(strings.ToLower(newAPIError.Error()), "quota") || strings.Contains(strings.ToLower(newAPIError.Error()), "rate limit")) {
 				reason := "rate_limit"
 				if strings.Contains(strings.ToLower(newAPIError.Error()), "quota") || newAPIError.StatusCode == http.StatusPaymentRequired {
 					reason = "quota_exhausted"
 				}
-				model.MarkUserRateLimitOrQuotaHit(uid, c.GetString("username"), c.ClientIP(), reason)
+				model.MarkUserRateLimitOrQuotaHit(uid, c.GetString("username"), common.RealClientIP(c), reason)
 			}
 			logger.LogError(c, fmt.Sprintf("relay error: %s", common.LocalLogPreview(newAPIError.Error())))
 			newAPIError.SetMessage(common.MessageWithRequestId(newAPIError.Error(), requestId))
@@ -220,7 +223,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 					capturedReqBody = rawBytes
 					if uid := c.GetInt("id"); uid > 0 && !payloadLoggingDisabled {
 						uname := c.GetString("username")
-						clientIP := c.ClientIP()
+						clientIP := common.RealClientIP(c)
 						go model.ObserveRelayConversationForAbuse(uid, uname, clientIP, capturedReqBody)
 					}
 				}
@@ -278,6 +281,12 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	c.Set("client_requested_model", relayInfo.RequestedModelName)
 
 	fbState := newFallbackState(relayInfo)
+	promptRT, promptErr := preparePromptModel(c, relayInfo)
+	if promptErr != nil {
+		newAPIError = types.NewErrorWithStatusCode(promptErr, types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+		return
+	}
+	request = relayInfo.Request
 
 	needSensitiveCheck := setting.ShouldCheckPromptSensitive()
 	needCountToken := constant.CountToken
@@ -304,9 +313,11 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	if setting.IsModerationExempt(relayInfo.UserId, relayInfo.UserGroup, relayInfo.RequestedModelName) {
 		needModeration = false
 	}
-	// Avoid building huge CombineText (strings.Join) when token counting, sensitive check and moderation are all disabled.
+	// Character pricing needs the full text even when monetary token
+	// estimation is disabled. Other requests can keep the lightweight path.
+	needBillingText := billing_setting.GetBillingMode(relayInfo.OriginModelName) == billing_setting.BillingModeCharacters
 	var meta *types.TokenCountMeta
-	if needSensitiveCheck || needCountToken || needModeration || needWindowInput {
+	if needSensitiveCheck || needCountToken || needModeration || needWindowInput || needBillingText {
 		meta = request.GetTokenCountMeta()
 	} else {
 		meta = fastTokenCountMetaForPricing(request)
@@ -353,6 +364,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	relayInfo.SetEstimatePromptTokens(tokens)
 	windowSuccess := false
 	windowModel := relayInfo.OriginModelName
+	windowVariant := ""
 	var hold *model.ModelWindowHold
 	defer func() { finishRelayWindows(c, hold, windowSuccess && newAPIError == nil) }()
 	if len(windowRules) > 0 {
@@ -434,6 +446,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		return
 	}
 	requiredContextTokens := channelRequiredContextTokens(tokens, meta)
+	contextInputEstimated := needCountToken
 	retryParam := &service.RetryParam{
 		Ctx:                   c,
 		TokenGroup:            relayInfo.TokenGroup,
@@ -443,10 +456,18 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		BlockedChannelIds:     blockedChannels,
 		RequiredContextTokens: requiredContextTokens,
 	}
+	if promptErr := promptRT.activate(c, relayInfo, retryParam); promptErr != nil {
+		newAPIError = types.NewError(promptErr, types.ErrorCodeInvalidRequest)
+		return
+	}
 	relayInfo.RetryIndex = 0
 	relayInfo.LastError = nil
 	contextExceededChannelID := 0
 	contextExceededLimit := 0
+	estimatedModel := relayInfo.OriginModelName
+	estimatedRequest := request
+	windowRequest := request
+	combinedRT := &combinedModelRuntime{}
 
 	for {
 		finishAttempt()
@@ -458,13 +479,64 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		}
 		c.Request = c.Request.WithContext(attemptCtx)
 		if ctxErr := requestCtx.Err(); ctxErr != nil {
-			newAPIError = types.NewErrorWithStatusCode(ctxErr, types.ErrorCodeReadRequestBodyFailed, 499, types.ErrOptionWithSkipRetry())
+			// The client (or a reverse proxy in front of it) closed the
+			// connection. Report that accurately instead of blaming request
+			// body parsing or leaking an upstream transport cancellation.
+			newAPIError = types.NewErrorWithStatusCode(
+				errors.New("client request canceled"),
+				types.ErrorCodeDoRequestFailed,
+				499,
+				types.ErrOptionWithSkipRetry(),
+			)
 			break
 		}
 		relayInfo.RetryIndex = retryParam.GetRetry()
-		channel, channelErr := getChannel(c, relayInfo, retryParam)
+		if estimatedModel != relayInfo.OriginModelName || estimatedRequest != relayInfo.Request {
+			request = relayInfo.Request
+			meta = request.GetTokenCountMeta()
+			relayInfo.BillingCharacters = utf8.RuneCountInString(meta.CombineText)
+			tokens, err = service.EstimateRequestToken(c, meta, relayInfo)
+			if err != nil {
+				newAPIError = types.NewError(err, types.ErrorCodeCountTokenFailed)
+				return
+			}
+			relayInfo.SetEstimatePromptTokens(tokens)
+			requiredContextTokens = channelRequiredContextTokens(tokens, meta)
+			contextInputEstimated = needCountToken
+			retryParam.RequiredContextTokens = requiredContextTokens
+			estimatedModel, estimatedRequest = relayInfo.OriginModelName, request
+			contextExceededChannelID, contextExceededLimit = 0, 0
+		}
+		relayInfo.SelectedVariantName = ""
+		var channel *model.Channel
+		var channelErr *types.NewAPIError
+		if combinedRT.pending != nil && combinedRT.pendingModel == relayInfo.OriginModelName {
+			channel = combinedRT.pending
+			combinedRT.pending = nil
+			fresh, cacheErr := model.CacheGetChannel(channel.Id)
+			if cacheErr != nil || fresh == nil || fresh.Status != common.ChannelStatusEnabled || !model.ChannelSupportsSelection(fresh, retryParam.SelectionOptions()) {
+				retryParam.IgnoredChannelIds = append(retryParam.IgnoredChannelIds, channel.Id)
+				continue
+			}
+			channel = fresh
+			var excluded []int
+			if combinedRT.current != nil {
+				excluded = combinedRT.current.attemptedKeys
+			}
+			channelErr = middleware.SetupContextForSelectedChannelWithKeyExclusions(c, channel, relayInfo.OriginModelName, excluded)
+			if channelErr != nil {
+				retryParam.IgnoredChannelIds = append(retryParam.IgnoredChannelIds, channel.Id)
+				continue
+			}
+		} else {
+			combinedRT.pending = nil
+			channel, channelErr = getChannel(c, relayInfo, retryParam)
+		}
 		if channelErr != nil {
 			if contextExceededChannelID > 0 {
+				if promptRT.restoreWithInfo(c, relayInfo, retryParam) {
+					continue
+				}
 				newAPIError = types.NewErrorWithStatusCode(
 					fmt.Errorf("request requires %d context tokens and exceeds the maximum context length of channel #%d (%d tokens)", requiredContextTokens, contextExceededChannelID, contextExceededLimit),
 					types.ErrorCodeInvalidRequest,
@@ -483,6 +555,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 				retryParam.SetRetry(0)
 				continue
 			}
+			if promptRT.restoreWithInfo(c, relayInfo, retryParam) {
+				continue
+			}
 			if !advanceFallbackModel(c, relayInfo, retryParam, fbState, channelErr.Error()) {
 				newAPIError = channelErr
 				if relayInfo.LastError != nil {
@@ -499,18 +574,40 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			retryParam.SetRetry(0)
 			continue
 		}
-		if limit := channelContextLimit(channel); limit > 0 && requiredContextTokens > limit {
-			contextExceededChannelID = channel.Id
-			contextExceededLimit = limit
+		limit := combinedModelContextLimit(channel, relayInfo.OriginModelName)
+		if limit > 0 || channel.HasVariantContextLimits(relayInfo.OriginModelName) {
+			// Context eligibility is a routing constraint, independent of the
+			// administrator's monetary token-pre-estimation setting. Count only
+			// when a limited channel is considered, using the current request.
+			if !contextInputEstimated {
+				meta = request.GetTokenCountMeta()
+				input, countErr := service.EstimateModelWindowInput(c, meta, relayInfo)
+				if countErr != nil {
+					newAPIError = types.NewError(countErr, types.ErrorCodeCountTokenFailed)
+					return
+				}
+				requiredContextTokens = channelRequiredContextTokens(input, meta)
+				retryParam.RequiredContextTokens = requiredContextTokens
+				contextInputEstimated = true
+			}
+			if limit > 0 && requiredContextTokens > limit {
+				contextExceededChannelID = channel.Id
+				contextExceededLimit = limit
+				retryParam.IgnoredChannelIds = append(retryParam.IgnoredChannelIds, channel.Id)
+				retryParam.SetRetry(0)
+				continue
+			}
+		}
+		if !combinedRT.selectVariant(c, relayInfo, channel, requiredContextTokens) {
 			retryParam.IgnoredChannelIds = append(retryParam.IgnoredChannelIds, channel.Id)
 			retryParam.SetRetry(0)
 			continue
 		}
-		if windowModel != relayInfo.OriginModelName {
+		if windowModel != relayInfo.OriginModelName || windowRequest != request || windowVariant != relayInfo.SelectedVariantName {
 			rules := fallbackWindows(c, relayInfo, windowRules)
 			input := tokens
 			if slices.ContainsFunc(rules, func(r setting.ModelWindowRule) bool { return r.Input > 0 || r.Total > 0 }) {
-				input, err = service.EstimateModelWindowInput(c, request.GetTokenCountMeta(), relayInfo)
+				input, err = service.EstimateModelWindowInput(c, meta, relayInfo)
 				if err != nil {
 					newAPIError = types.NewError(err, types.ErrorCodeCountTokenFailed)
 					return
@@ -518,10 +615,21 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			}
 			next, limitErr := reserveRelayWindows(c, relayInfo, rules, hold, input)
 			if limitErr != nil {
+				if relayInfo.SelectedVariantName != "" && limitErr.GetErrorCode() == "model_window_exceeded" {
+					relayInfo.LastError = limitErr
+					if combinedRT.advance(relayInfo, channel) {
+						continue
+					}
+					retryParam.IgnoredChannelIds = append(retryParam.IgnoredChannelIds, channel.Id)
+					retryParam.SetRetry(0)
+					continue
+				}
 				newAPIError = limitErr
 				return
 			}
 			hold, windowModel = next, relayInfo.OriginModelName
+			windowVariant = relayInfo.SelectedVariantName
+			windowRequest = request
 		}
 		addUsedChannel(c, channel.Id)
 		if billingErr := service.PrepareTieredBillingForSelectedGroup(c, relayInfo); billingErr != nil {
@@ -550,7 +658,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			// to run. Streaming responses are released immediately; if moderation
 			// later flags the prompt, already-sent bytes cannot be recalled, so the
 			// gate cancels upstream and suppresses all remaining output.
-			moderationCtx, cancelModeration := context.WithCancel(c.Request.Context())
+			moderationCtx, cancelModeration := context.WithCancel(context.WithoutCancel(c.Request.Context()))
 			c.Request = c.Request.WithContext(moderationCtx)
 			moderation = newModerationGate(c.Writer, moderationCtx, cancelModeration, relayInfo.IsStream)
 			headers := c.Writer.Header().Clone()
@@ -589,6 +697,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		}
 		// Context flags describe the attempt that is about to run; never let a
 		// previous channel's rate limit or proxy failure leak into this one.
+		c.Header("Retry-After", "")
 		c.Set(channelapi.ProviderRateLimited, false)
 		c.Set(channelapi.ProxyUnavailable, "")
 		switch relayFormat {
@@ -617,8 +726,12 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		newAPIError = service.NormalizeViolationFeeError(newAPIError)
 		relayInfo.LastError = newAPIError
 
+		servedModel := relayInfo.OriginModelName
+		if relayInfo.SelectedVariantName != "" {
+			servedModel = relayInfo.SelectedVariantName
+		}
 		relayInfo.AddFallbackAttempt(relaycommon.FallbackAttempt{
-			Model:       relayInfo.OriginModelName,
+			Model:       servedModel,
 			ChannelId:   channel.Id,
 			ChannelName: channel.Name,
 			ChannelType: channel.Type,
@@ -648,7 +761,8 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 				service.DisableChannel(chErr, newAPIError.ErrorWithStatusCode())
 			})
 		}
-		if !chErr.IsMultiKey || keyExhausted {
+		_, pinnedChannel := c.Get("specific_channel_id")
+		if !pinnedChannel && relayInfo.SelectedVariantName == "" && (!chErr.IsMultiKey || keyExhausted) {
 			// non-multi-key channels, or a multi-key channel whose pool is
 			// exhausted: exclude from further selection for this request.
 			retryParam.IgnoredChannelIds = append(retryParam.IgnoredChannelIds, channel.Id)
@@ -669,6 +783,17 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		// in the same way; stop instead of burning the fallback chain.
 		if isTerminalRelayRequestError(newAPIError) {
 			break
+		}
+		if relayInfo.SelectedVariantName != "" {
+			if combinedRT.retryKey(c, relayInfo, channel) || combinedRT.advance(relayInfo, channel) {
+				delete(retryParam.AttemptedKeys, channel.Id)
+				retryParam.SetRetry(0)
+				continue
+			}
+			retryParam.IgnoredChannelIds = append(retryParam.IgnoredChannelIds, channel.Id)
+			if _, specific := c.Get("specific_channel_id"); specific {
+				break
+			}
 		}
 		// If the client asked for one specific channel and it is not a model
 		// fallback, follow the channel's own retry policy only.
@@ -761,6 +886,12 @@ func shouldRetryOtherChannel(c *gin.Context, apiErr *types.NewAPIError) bool {
 // channel or fallback model cannot change the outcome.
 func isTerminalRelayRequestError(apiErr *types.NewAPIError) bool {
 	if apiErr == nil {
+		return false
+	}
+	// An upstream provider's 402 (payment required / insufficient quota)
+	// belongs to that provider account/channel; another channel or fallback
+	// model may still serve the request. Never let it terminate the chain.
+	if apiErr.StatusCode == http.StatusPaymentRequired {
 		return false
 	}
 	// A failure with the same code from an upstream API belongs to that channel
@@ -895,7 +1026,10 @@ func effectiveChannelLatency(ch *model.Channel) int {
 }
 
 func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service.RetryParam) (*model.Channel, *types.NewAPIError) {
-	if info.ChannelMeta == nil {
+	if _, pinned := c.Get("specific_channel_id"); pinned && (slices.Contains(retryParam.IgnoredChannelIds, c.GetInt("channel_id")) || retryParam.IsChannelBlocked(c.GetInt("channel_id"))) {
+		return nil, types.NewError(errors.New("requested channel is not eligible for this request"), types.ErrorCodeGetChannelFailed, types.ErrOptionWithSkipRetry())
+	}
+	if info.ChannelMeta == nil && !c.GetBool("prompt_model_routing") {
 		_, pinnedChannel := c.Get("specific_channel_id")
 		if len(retryParam.IgnoredChannelIds) == 0 || pinnedChannel {
 			autoBan := c.GetBool("auto_ban")
@@ -913,6 +1047,9 @@ func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service
 				}
 			}
 			opts := retryParam.SelectionOptions()
+			// The bootstrap channel is checked below after lazy input counting,
+			// so an all-limited request gets the accurate context error.
+			opts.RequiredContextTokens = 0
 			if model.ChannelSupportsSelection(contextChannel, opts) {
 				return contextChannel, nil
 			}
@@ -1020,6 +1157,23 @@ func moderationBlockedError(gate *moderationGate) *types.NewAPIError {
 	)
 }
 
+// nvidiaFunctionAccessRe matches the upstream NVIDIA NIM 404 returned when the
+// API key's organization has no "Public API Endpoints" entitlement for the
+// requested model. The UUID is a provider-internal function ID, not a client
+// tool name, so rewriting request tools cannot fix it.
+var nvidiaFunctionAccessRe = regexp.MustCompile(`(?i)function\s+'[0-9a-f-]{36}'\s*:\s*not found for account`)
+
+func isUpstreamModelEntitlementError(raw *types.NewAPIError) bool {
+	return raw != nil && raw.StatusCode == http.StatusNotFound && nvidiaFunctionAccessRe.MatchString(raw.Error())
+}
+
+func withUpstreamModelEntitlementHint(message string) string {
+	if !nvidiaFunctionAccessRe.MatchString(message) {
+		return message
+	}
+	return message + " (NVIDIA NIM: enable Public API Endpoints / model access for the NVIDIA account that owns this API key, or use another channel.)"
+}
+
 // classifyRelayAttemptFailure separates the error returned to the caller from
 // the admin-only detail recorded in the fallback chain:
 //   - a rate-limited channel or proxy keeps its full upstream error in the
@@ -1037,6 +1191,17 @@ func classifyRelayAttemptFailure(c *gin.Context, raw *types.NewAPIError, moderat
 	public, chain = raw, raw
 	if c.GetBool(channelapi.ProviderRateLimited) || public.StatusCode == http.StatusTooManyRequests {
 		public = providerRateLimitedError()
+	}
+	if isUpstreamModelEntitlementError(public) {
+		// Channel/model-specific entitlement problem: show an actionable
+		// message while keeping the exact upstream error in the fallback chain
+		// and allowing the next channel or model to serve the request.
+		public = types.NewErrorWithStatusCode(
+			errors.New("The upstream provider account does not have access to this model; try another channel or enable model access on the provider side."),
+			types.ErrorCodeBadResponseStatusCode,
+			http.StatusNotFound,
+			types.ErrOptionWithSkipRetry(),
+		)
 	}
 	if moderation != nil && moderation.blocked() {
 		public = moderationBlockedError(moderation)

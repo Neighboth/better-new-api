@@ -154,7 +154,6 @@ export function MailDialog({
       setAllUsers(false)
       void getMailRecipientsByIds(initialUserIds).then((result) => {
         const items = result.data?.items ?? []
-        if (items.length === 0) return
         setSelected(items)
       })
       return
@@ -542,7 +541,7 @@ export function MailDialog({
                     {audience.disabled > 0 ? (
                       <div>
                         {t(
-                          '{{count}} disabled or banned accounts are skipped.',
+                          '{{count}} disabled, suspended, or banned accounts are skipped.',
                           {
                             count: audience.disabled,
                           }

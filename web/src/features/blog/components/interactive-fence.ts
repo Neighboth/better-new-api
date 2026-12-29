@@ -19,7 +19,9 @@ export function parseInteractiveRequestMode(
 ): InteractiveRequestMode | undefined {
   let mode: InteractiveRequestMode | undefined
   for (const token of tokens) {
-    const lower = token.trim().toLowerCase()
+    // Accept both fence tokens (server, mode=server) and HTML-style
+    // attribute tokens pasted into a fence (mode="server").
+    const lower = token.trim().toLowerCase().replaceAll(/["']/g, '')
     if (!lower) continue
     if (
       lower === 'client' ||

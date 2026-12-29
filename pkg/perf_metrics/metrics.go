@@ -54,10 +54,16 @@ func RecordRelaySample(info *relaycommon.RelayInfo, success bool, outputTokens i
 	if generationMs <= 0 {
 		generationMs = latencyMs
 	}
+	// Eligibility/quota rejection can finish routing without selecting a
+	// channel. Keep model-level failure metrics without inventing a provider.
+	channelID := 0
+	if info.ChannelMeta != nil {
+		channelID = info.ChannelId
+	}
 	Record(Sample{
 		Model:        modelName,
 		Group:        info.UsingGroup,
-		ChannelId:    info.ChannelId,
+		ChannelId:    channelID,
 		LatencyMs:    latencyMs,
 		TtftMs:       ttftMs,
 		HasTtft:      hasTtft,
@@ -202,7 +208,6 @@ func QuerySummaryAll(hours int, groups []string) (SummaryAllResult, error) {
 			continue
 		}
 		avgLatency := total.totalLatencyMs / total.requestCount
-		successRate := float64(total.successCount) / float64(total.requestCount) * 100
 		avgTps := 0.0
 		if total.generationMs > 0 {
 			avgTps = float64(total.outputTokens) / (float64(total.generationMs) / 1000.0)
@@ -210,10 +215,10 @@ func QuerySummaryAll(hours int, groups []string) (SummaryAllResult, error) {
 		models = append(models, ModelSummary{
 			ModelName:          name,
 			AvgLatencyMs:       avgLatency,
-			SuccessRate:        math.Round(successRate*100) / 100,
+			SuccessRate:        availabilityRate(modelBuckets[name]),
 			AvgTps:             math.Round(avgTps*100) / 100,
 			RecentSuccessRates: recentSuccessRates(modelBuckets[name], 24),
-			UptimeBuckets:      alignedUptimeBuckets(modelBuckets[name], startTs, endTs, hourSeconds),
+			UptimeBuckets:      alignedModelUptimeBuckets(modelBuckets[name], startTs, endTs, hourSeconds),
 			RequestCount:       total.requestCount,
 		})
 	}
@@ -273,7 +278,7 @@ func recentSuccessRates(buckets map[int64]counters, limit int) []float64 {
 	}
 	rates := make([]float64, 0, len(timestamps))
 	for _, ts := range timestamps {
-		rates = append(rates, math.Round(successRate(buckets[ts])*100)/100)
+		rates = append(rates, uptime.AvailabilityPercent(buckets[ts].requestCount, buckets[ts].successCount))
 	}
 	return rates
 }
@@ -290,13 +295,28 @@ const maxUptimeBuckets = 24 * 31
 const hourSeconds int64 = 3600
 
 // alignedUptimeBuckets returns every slot of the monitoring window with the
-// success rate of the model, a slot without requests included.
+// success rate of the channel, a slot without requests included.
 //
 // The slots are aligned to the bucket of the setting and they end with the slot
 // that is running now, therefore the last slot of the answer is always the
-// current state of the model. The failures of a model appear at the time they
-// happened, the panel does not have to guess where an incident belongs.
+// current state of the channel. The failures of a channel appear at the time
+// they happened, the panel does not have to guess where an incident belongs.
 func alignedUptimeBuckets(buckets map[int64]counters, startTs int64, endTs int64, slotWidth int64) []UptimeBucket {
+	return alignedBuckets(buckets, startTs, endTs, slotWidth, false)
+}
+
+// alignedModelUptimeBuckets returns the availability timeline of a model, a
+// slot without requests included.
+//
+// A model is served by one or more channels. A slot in which at least one
+// request succeeded is available, even if other requests of the same slot
+// failed on every channel; only a slot where every request failed has an
+// outage of the model itself.
+func alignedModelUptimeBuckets(buckets map[int64]counters, startTs int64, endTs int64, slotWidth int64) []UptimeBucket {
+	return alignedBuckets(buckets, startTs, endTs, slotWidth, true)
+}
+
+func alignedBuckets(buckets map[int64]counters, startTs int64, endTs int64, slotWidth int64, availability bool) []UptimeBucket {
 	width := slotWidth
 	if width <= 0 {
 		// The timeline of the panel is a timeline of hours: the summary is drawn
@@ -341,6 +361,16 @@ func alignedUptimeBuckets(buckets map[int64]counters, startTs int64, endTs int64
 	result := make([]UptimeBucket, 0, len(starts))
 	for _, ts := range starts {
 		value := merged[ts]
+		if availability {
+			result = append(result, UptimeBucket{
+				Ts:             ts,
+				DurationSecond: width,
+				SuccessRate:    uptime.AvailabilityPercent(value.requestCount, value.successCount),
+				RequestCount:   value.requestCount,
+				FailedCount:    unavailableRequests(value),
+			})
+			continue
+		}
 		failures := value.requestCount - value.successCount
 		if failures < 0 {
 			// A bucket cannot hold more successes than requests, the guard keeps
@@ -356,6 +386,36 @@ func alignedUptimeBuckets(buckets map[int64]counters, startTs int64, endTs int64
 		})
 	}
 	return result
+}
+
+// availabilityRate returns the share of the requests of the window that fall
+// in a slot where at least one channel answered, rounded to two decimals.
+func availabilityRate(buckets map[int64]counters) float64 {
+	var requests int64
+	var available int64
+	for _, value := range buckets {
+		if value.requestCount <= 0 {
+			continue
+		}
+		requests += value.requestCount
+		if value.successCount > 0 {
+			available += value.requestCount
+		}
+	}
+	if requests <= 0 {
+		return 0
+	}
+	return math.Round(float64(available)/float64(requests)*10000) / 100
+}
+
+// unavailableRequests counts the requests of a slot that have no answer at all
+// when the slot is read as model availability: one success makes the slot
+// available and leaves no request of the slot as an outage of the model.
+func unavailableRequests(value counters) int64 {
+	if value.requestCount <= 0 || value.successCount > 0 {
+		return 0
+	}
+	return value.requestCount
 }
 
 func allowedGroupSet(groups []string) map[string]struct{} {
@@ -439,7 +499,7 @@ func buildQueryResult(modelName string, merged map[bucketKey]counters) QueryResu
 			Group:        group,
 			AvgTtftMs:    avg(total.ttftSumMs, total.ttftCount),
 			AvgLatencyMs: avg(total.totalLatencyMs, total.requestCount),
-			SuccessRate:  successRate(total),
+			SuccessRate:  availabilityRate(buckets),
 			AvgTps:       avgTps(total),
 			Series:       series,
 		})
@@ -457,10 +517,10 @@ func bucketPoint(ts int64, value counters) BucketPoint {
 		Ts:           ts,
 		AvgTtftMs:    avg(value.ttftSumMs, value.ttftCount),
 		AvgLatencyMs: avg(value.totalLatencyMs, value.requestCount),
-		SuccessRate:  successRate(value),
+		SuccessRate:  uptime.AvailabilityPercent(value.requestCount, value.successCount),
 		AvgTps:       avgTps(value),
 		RequestCount: value.requestCount,
-		FailedCount:  value.requestCount - value.successCount,
+		FailedCount:  unavailableRequests(value),
 	}
 }
 
@@ -469,13 +529,6 @@ func avg(sum int64, count int64) int64 {
 		return 0
 	}
 	return sum / count
-}
-
-func successRate(value counters) float64 {
-	if value.requestCount <= 0 {
-		return 0
-	}
-	return float64(value.successCount) / float64(value.requestCount) * 100
 }
 
 func avgTps(value counters) float64 {

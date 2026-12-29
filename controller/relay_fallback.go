@@ -152,22 +152,6 @@ func switchRelayModel(c *gin.Context, info *relaycommon.RelayInfo, newModel stri
 	if newModel == "" {
 		return errors.New("fallback model is empty")
 	}
-	info.OriginModelName = newModel
-	common.SetContextKey(c, constant.ContextKeyOriginalModel, newModel)
-	c.Set("original_model", newModel)
-
-	switch req := info.Request.(type) {
-	case *dto.GeneralOpenAIRequest:
-		req.Model = newModel
-	case *dto.OpenAIResponsesRequest:
-		req.Model = newModel
-	case *dto.ClaudeRequest:
-		req.Model = newModel
-	case *dto.ImageRequest:
-		req.Model = newModel
-	case *dto.AudioRequest:
-		req.Model = newModel
-	}
 	storage, err := common.GetBodyStorage(c)
 	if err != nil {
 		return err
@@ -177,8 +161,14 @@ func switchRelayModel(c *gin.Context, info *relaycommon.RelayInfo, newModel stri
 		return err
 	}
 	var raw map[string]interface{}
-	if err := common.Unmarshal(data, &raw); err == nil {
-		raw["model"] = newModel
+	if err := common.Unmarshal(data, &raw); err != nil {
+		if strings.HasPrefix(c.GetHeader("Content-Type"), "application/json") {
+			return fmt.Errorf("fallback: decode request body: %w", err)
+		}
+	} else if raw != nil {
+		if _, nativeGemini := info.Request.(*dto.GeminiChatRequest); !nativeGemini {
+			raw["model"] = newModel
+		}
 		updated, err := common.Marshal(raw)
 		if err != nil {
 			return err
@@ -190,6 +180,14 @@ func switchRelayModel(c *gin.Context, info *relaycommon.RelayInfo, newModel stri
 		_ = storage.Close()
 		c.Set(common.KeyBodyStorage, newStorage)
 		c.Request.Body = io.NopCloser(newStorage)
+	}
+	// Publish routing state only after every fallible body operation succeeds.
+	info.OriginModelName = newModel
+	info.SelectedVariantName = ""
+	common.SetContextKey(c, constant.ContextKeyOriginalModel, newModel)
+	c.Set("original_model", newModel)
+	if info.Request != nil {
+		info.Request.SetModelName(newModel)
 	}
 	return nil
 }
@@ -526,6 +524,25 @@ func advanceFallbackModel(c *gin.Context, relayInfo *relaycommon.RelayInfo, retr
 		retryParam.ModelName = cand
 		retryParam.SetRetry(0)
 		retryParam.IgnoredChannelIds = nil // Clear ignored channels for the new model
+		// Exclude configured channels only from relay fallback selection.
+		// The primary (user requested) model selection already happened with
+		// the original BlockedChannelIds, so those channels work normally
+		// when directly requested.
+		excluded := operation_setting.GetRelayFallbackSetting().FallbackExcludedChannelIDs()
+		if len(excluded) > 0 {
+			merged := append([]int{}, retryParam.BlockedChannelIds...)
+			seen := make(map[int]bool, len(merged))
+			for _, id := range merged {
+				seen[id] = true
+			}
+			for _, id := range excluded {
+				if !seen[id] {
+					merged = append(merged, id)
+					seen[id] = true
+				}
+			}
+			retryParam.BlockedChannelIds = merged
+		}
 		// The per-channel key counter belongs to the previous model: the new
 		// model may serve the same channel, and a stale counter would make
 		// the relay treat its key pool as exhausted and skip the channel

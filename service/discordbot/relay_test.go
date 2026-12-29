@@ -39,7 +39,9 @@ func discordRelayFixture(t *testing.T, handler http.HandlerFunc) (*Bot, *discord
 	b := instructionBot(t, 0, func(r *http.Request) (int, string) {
 		data, err := io.ReadAll(r.Body)
 		assert.NoError(t, err)
-		responses = append(responses, string(data))
+		if len(strings.TrimSpace(string(data))) > 0 {
+			responses = append(responses, string(data))
+		}
 		return 200, `{"id":"21","channel_id":"12"}`
 	})
 	m := &discordgo.MessageCreate{Message: &discordgo.Message{ID: "20", Author: &discordgo.User{ID: "8"}, Content: "!imagine blue", ChannelID: "12", GuildID: "23"}}
@@ -196,15 +198,16 @@ func TestDiscordMediaDispatchUsesAttachmentBytesAndDeliversFiles(t *testing.T) {
 				assert.Contains(t, last, "\x89PNG\r\n\x1a\na")
 				return
 			}
-			// Video: generating panel + edited result panel (+ file message when
-			// it fits Discord's limit); slash commands add one ack response.
-			want := 3
+			// Video: generating panel, then the same panel is edited with the
+			// result embed and the attached file (slash commands add one ack).
+			want := 2
 			if tc.slash {
-				want = 4
+				want = 3
 			}
 			require.Len(t, *replies, want)
-			assert.Contains(t, (*replies)[want-2], "Delete")
 			last := (*replies)[want-1]
+			assert.Contains(t, last, "Delete")
+			assert.Contains(t, last, "Change Language")
 			assert.NotContains(t, last, "signature=")
 			assert.Contains(t, last, "video.mp4")
 			assert.Contains(t, last, videoBytes)

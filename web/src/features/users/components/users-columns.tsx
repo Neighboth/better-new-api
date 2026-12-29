@@ -48,19 +48,28 @@ export function useUsersColumns(): ColumnDef<User>[] {
   return [
     {
       id: 'select',
-      header: ({ table }) => (
-        <Checkbox
-          checked={table.getIsAllPageRowsSelected()}
-          indeterminate={table.getIsSomePageRowsSelected()}
-          onCheckedChange={(value) => table.toggleAllPageRowsSelected(!!value)}
-          aria-label='Select all'
-          className='translate-y-[2px]'
-        />
-      ),
+      header: ({ table }) => {
+        const hasSelectableRows = table
+          .getRowModel()
+          .rows.some((row) => row.getCanSelect())
+        return (
+          <Checkbox
+            checked={table.getIsAllPageRowsSelected()}
+            indeterminate={table.getIsSomePageRowsSelected()}
+            onCheckedChange={(value) =>
+              table.toggleAllPageRowsSelected(!!value)
+            }
+            disabled={!hasSelectableRows}
+            aria-label='Select all'
+            className='translate-y-[2px]'
+          />
+        )
+      },
       cell: ({ row }) => (
         <Checkbox
           checked={row.getIsSelected()}
           onCheckedChange={(value) => row.toggleSelected(!!value)}
+          disabled={!row.getCanSelect()}
           aria-label='Select row'
           className='translate-y-[2px]'
         />

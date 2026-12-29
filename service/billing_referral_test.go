@@ -27,7 +27,7 @@ func TestBillingSession_TryWalletWithReferralOnly(t *testing.T) {
 	}
 	require.NoError(t, model.DB.Create(user).Error)
 	t.Cleanup(func() {
-		model.DB.Where("id = ?", user.Id).Delete(&model.User{})
+		require.NoError(t, model.DB.Unscoped().Where("id = ?", user.Id).Delete(&model.User{}).Error)
 	})
 
 	gin.SetMode(gin.TestMode)

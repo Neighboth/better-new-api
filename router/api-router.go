@@ -20,6 +20,7 @@ func SetApiRouter(router *gin.Engine) {
 			"/api/media/cache",
 			"/api/media/probe",
 		}),
+		gzip.WithExcludedPathsRegexs([]string{`^/api/user/[^/]+/archive$`}),
 		gzip.WithExcludedExtensions([]string{
 			".mp4", ".webm", ".mov", ".mkv", ".avi", ".ts", ".m4v", ".mp3", ".wav", ".ogg",
 		}),
@@ -106,7 +107,7 @@ func SetApiRouter(router *gin.Engine) {
 		// OAuth routes - specific routes must come before :provider wildcard
 		apiRouter.POST("/oauth/state", middleware.CriticalRateLimit(), middleware.DisableCache(), middleware.TryUserAuth(), anonymousRequestBodyLimit, controller.GenerateOAuthCode)
 		apiRouter.POST("/oauth/email/bind", middleware.UserAuth(), middleware.CriticalRateLimit(), controller.EmailBind)
-apiRouter.POST("/oauth/discord/bind-code", middleware.UserAuth(), middleware.CriticalRateLimit(), middleware.DisableCache(), controller.BindDiscordLinkCode)
+		apiRouter.POST("/oauth/discord/bind-code", middleware.UserAuth(), middleware.CriticalRateLimit(), middleware.DisableCache(), controller.BindDiscordLinkCode)
 		// Non-standard OAuth (WeChat, Telegram) - keep original routes
 		apiRouter.GET("/oauth/wechat", middleware.CriticalRateLimit(), middleware.DisableCache(), controller.WeChatAuth)
 		apiRouter.POST("/oauth/wechat/bind", middleware.UserAuth(), middleware.CriticalRateLimit(), controller.WeChatBind)
@@ -274,6 +275,7 @@ apiRouter.POST("/oauth/discord/bind-code", middleware.UserAuth(), middleware.Cri
 				adminRoute.GET("/:id/blocklist", middleware.RequirePermission(authz.UserRead), controller.GetUserBlocklist)
 				adminRoute.PUT("/:id/blocklist", middleware.RequirePermission(authz.UserWrite), controller.UpdateUserBlocklist)
 				adminRoute.GET("/:id/detail", middleware.RequirePermission(authz.UserRead), controller.GetUserDetail)
+				adminRoute.GET("/:id/archive", middleware.DisableCache(), middleware.RequirePermission(authz.UserRead), middleware.RequirePermission(authz.LogRead), controller.DownloadUserArchive)
 				adminRoute.GET("/:id/logs", middleware.RequirePermission(authz.UserRead), controller.GetUserDetailLogs)
 				adminRoute.GET("/:id/tokens", middleware.RequirePermission(authz.UserRead), controller.GetUserDetailTokens)
 				adminRoute.PUT("/:id/tokens/:token_id", middleware.RequirePermission(authz.UserWrite), controller.UpdateUserDetailToken)
@@ -401,6 +403,9 @@ apiRouter.POST("/oauth/discord/bind-code", middleware.UserAuth(), middleware.Cri
 			// dimensions, which live in the setting package.
 			optionRoute.GET("/auto_model_meta", middleware.AdminAuth(), controller.GetAutoModelMeta)
 			optionRoute.GET("/auto_model_stats", middleware.AdminAuth(), controller.GetAutoModelStats)
+			optionRoute.GET("/discord-bot/guilds", middleware.RequirePermission(authz.SystemSettingRead), controller.GetDiscordBotGuilds)
+			optionRoute.GET("/discord-bot/channels", middleware.RequirePermission(authz.SystemSettingRead), controller.GetDiscordBotChannels)
+			optionRoute.GET("/discord-bot/roles", middleware.RequirePermission(authz.SystemSettingRead), controller.GetDiscordBotRoles)
 		}
 
 		// Managed Files (admin only, verify is also public)

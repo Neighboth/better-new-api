@@ -1,6 +1,12 @@
 package controller
 
 import (
+	"context"
+	"errors"
+	"io"
+	"mime"
+	"net/http"
+	"os"
 	"strconv"
 	"strings"
 
@@ -8,10 +14,90 @@ import (
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/service/authz"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
+
+// DownloadUserArchive releases only completed private archives. Unlike ordinary
+// account management, even root may not export an equal-role account.
+func DownloadUserArchive(c *gin.Context) {
+	c.Header("Cache-Control", "private, no-store, max-age=0")
+	c.Header("Pragma", "no-cache")
+	c.Header("X-Content-Type-Options", "nosniff")
+	id, err := strconv.Atoi(c.Param("id"))
+	formats, ok := c.Request.URL.Query()["format"]
+	if err != nil || id <= 0 || !ok || len(formats) != 1 || (formats[0] != "zip" && formats[0] != "tar" && formats[0] != "tar.gz") {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "code": "USER_ARCHIVE_INVALID", "message": common.TranslateMessage(c, i18n.MsgInvalidParams)})
+		return
+	}
+	user, err := model.GetUserProfileForAdmin(id)
+	if err != nil {
+		status, key := http.StatusInternalServerError, i18n.MsgDatabaseError
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			status, key = http.StatusNotFound, i18n.MsgNotFound
+		}
+		c.JSON(status, gin.H{"success": false, "code": "USER_ARCHIVE_UNAVAILABLE", "message": common.TranslateMessage(c, key)})
+		return
+	}
+	if c.GetInt("role") <= user.Role || !authz.Can(c.GetInt("id"), c.GetInt("role"), authz.UserRead) || !authz.Can(c.GetInt("id"), c.GetInt("role"), authz.LogRead) {
+		c.JSON(http.StatusForbidden, gin.H{"success": false, "code": "USER_ARCHIVE_FORBIDDEN", "message": common.TranslateMessage(c, i18n.MsgAuthInsufficientPrivilege)})
+		return
+	}
+	archive, err := service.BuildUserArchive(c.Request.Context(), id, formats[0])
+	if err != nil {
+		status, code, key := http.StatusInternalServerError, "USER_ARCHIVE_FAILED", i18n.MsgGenerateFailed
+		switch {
+		case errors.Is(err, service.ErrUserArchiveBusy):
+			status, code, key = http.StatusTooManyRequests, "USER_ARCHIVE_BUSY", i18n.MsgRetryLater
+		case errors.Is(err, service.ErrUserArchiveLimit):
+			status, code = http.StatusRequestEntityTooLarge, "USER_ARCHIVE_LIMIT"
+		case errors.Is(err, context.DeadlineExceeded):
+			status, code = http.StatusGatewayTimeout, "USER_ARCHIVE_TIMEOUT"
+		case errors.Is(err, context.Canceled):
+			status, code = http.StatusRequestTimeout, "USER_ARCHIVE_CANCELED"
+		}
+		// Storage/SQL errors may contain credentials or private paths.
+		c.JSON(status, gin.H{"success": false, "code": code, "message": common.TranslateMessage(c, key)})
+		return
+	}
+	defer func() {
+		if archive.Close() != nil {
+			common.SysError("user archive private-file cleanup failed")
+		}
+	}()
+	file, err := os.Open(archive.Path)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "code": "USER_ARCHIVE_FAILED", "message": common.TranslateMessage(c, i18n.MsgGenerateFailed)})
+		return
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "code": "USER_ARCHIVE_FAILED", "message": common.TranslateMessage(c, i18n.MsgGenerateFailed)})
+		return
+	}
+	if c.Request.Context().Err() != nil {
+		return
+	}
+	// Audit release before writing bytes: a disconnected client may still have
+	// received sensitive data. This event does not claim delivery completed.
+	params := map[string]interface{}{"id": id, "target_user_id": id, "format": formats[0], "bytes": info.Size()}
+	if err := model.RecordOperationAuditLog(c.GetInt("id"), auditContentEN("user.archive_download", params), common.RealClientIP(c), "user.archive_download", params, auditOperatorInfo(c), nil); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "code": "USER_ARCHIVE_FAILED", "message": common.TranslateMessage(c, i18n.MsgGenerateFailed)})
+		return
+	}
+	markAuditLogged(c)
+	c.Header("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": archive.Filename}))
+	c.Header("Content-Type", archive.ContentType)
+	c.Header("Content-Length", strconv.FormatInt(info.Size(), 10))
+	c.Status(http.StatusOK)
+	if _, err := io.CopyN(c.Writer, file, info.Size()); err != nil {
+		common.SysError("user archive download interrupted")
+	}
+}
 
 // GetUserDetail aggregates everything an administrator may need to know about
 // one account in a single request: the profile (without secrets), the recent

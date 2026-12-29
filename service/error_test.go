@@ -122,6 +122,15 @@ func TestRelayErrorHandlerKeepsOpenAIErrorMessage(t *testing.T) {
 	require.Equal(t, message, newAPIError.Error())
 }
 
+func TestRelayErrorHandlerKeepsDeepgramLegacyError(t *testing.T) {
+	resp := &http.Response{StatusCode: http.StatusTooManyRequests, Body: io.NopCloser(strings.NewReader(`{"err_code":"TOO_MANY_REQUESTS","err_msg":"Please wait before retrying.","request_id":"fixture"}`))}
+	apiErr := RelayErrorHandler(context.Background(), resp, false)
+	require.NotNil(t, apiErr)
+	require.Equal(t, http.StatusTooManyRequests, apiErr.StatusCode)
+	require.Equal(t, "Please wait before retrying.", apiErr.Error())
+	require.Equal(t, "TOO_MANY_REQUESTS", apiErr.ToOpenAIError().Code)
+}
+
 func TestRelayErrorHandlerKeepsInvalidJSONBodyInDebugLog(t *testing.T) {
 	withDebugEnabled(t, true)
 

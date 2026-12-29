@@ -10,11 +10,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/QuantumNous/new-api/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func TestVPNGateReadinessRequiresTrafficProbeAndRespectsCooldown(t *testing.T) {
+func TestVPNGateReadinessRequiresTrafficProbeAndIgnoresProxyCooldown(t *testing.T) {
 	m := NewVPNGateManager()
 	m.slots = map[int]*vpngateTunnelSlot{
 		0: {index: 0, status: "connected", proxyURL: "vpngate://unprobed", latencyMs: 1},
@@ -24,11 +25,58 @@ func TestVPNGateReadinessRequiresTrafficProbeAndRespectsCooldown(t *testing.T) {
 	proxy429Cooldown.Store("vpngate://cooled", time.Now().Add(time.Minute))
 	t.Cleanup(func() { proxy429Cooldown.Delete("vpngate://cooled") })
 	st := m.Status()
-	assert.Equal(t, 1, st.ActiveSlots)
+	assert.Equal(t, 2, st.ActiveSlots, "an observed 429 must not hide a probed slot from the active count")
+	assert.Equal(t, int64(0), st.Slots[0].CooldownSec)
 	sel, ok := m.AcquireTunnel(nil)
 	require.True(t, ok)
-	assert.Equal(t, "vpngate://ready", sel.ProxyURL)
+	assert.Equal(t, "vpngate://cooled", sel.ProxyURL)
 	sel.Release()
+}
+
+func TestVPNGateWatchdogProbesAssignedAnonymousChannelsAndReplacesOn429(t *testing.T) {
+	healthTestDB(t)
+	m := NewVPNGateManager()
+	m.targetSlots = 1
+	m.servers = []VPNGateServer{
+		{IP: "203.0.113.2", HostName: "old", NumVpnSessions: 1, Ping: 10},
+		{IP: "203.0.113.3", HostName: "fresh", NumVpnSessions: 1, Ping: 20},
+	}
+	m.slots = map[int]*vpngateTunnelSlot{
+		0: {
+			index: 0, status: "connected", proxyURL: "vpngate://slot-0",
+			egressIP: "198.51.100.10", latencyMs: 20, lastProbed: time.Now().Add(-2 * time.Minute),
+			server: m.servers[0],
+		},
+	}
+	m.prober = func(_ context.Context, proxyURL string) (int64, string, error) {
+		if proxyURL == "vpngate://slot-0" {
+			return 20, "198.51.100.10", nil
+		}
+		return 25, "198.51.100.11", nil
+	}
+	var launches []string
+	m.launcher = func(_ context.Context, _ int, srv VPNGateServer) (string, int, *exec.Cmd, error) {
+		launches = append(launches, srv.IP)
+		return "vpngate://new-" + srv.IP, 0, nil, nil
+	}
+	var anonProbes atomic.Int32
+	m.unified429Prober = func(_ context.Context, proxyURL string) (int, time.Time) {
+		anonProbes.Add(1)
+		if proxyURL == "vpngate://slot-0" {
+			return 77, time.Now().Add(time.Minute)
+		}
+		return 0, time.Time{}
+	}
+
+	m.RunHealthWatchdog(context.Background())
+
+	assert.EqualValues(t, 1, anonProbes.Load())
+	require.Equal(t, []string{"203.0.113.3"}, launches, "a slot whose anonymous target returns 429 must rotate to another relay")
+	assert.Equal(t, 1, m.Status().ActiveSlots)
+	events, err := model.ListProxyPoolEvents(77, 5)
+	require.NoError(t, err)
+	require.NotEmpty(t, events)
+	assert.Equal(t, "switch_429", events[0].Kind)
 }
 
 func TestPsiphonStatusOnlyReportsLiveObservations(t *testing.T) {

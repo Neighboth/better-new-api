@@ -108,17 +108,6 @@ func providerKey(target *url.URL) string {
 	return host
 }
 
-// Check before route selection as well as at the actual transport boundary.
-func ProviderCooldown(target *url.URL) *WebRateLimitError {
-	providerLimits.Lock()
-	defer providerLimits.Unlock()
-	now := time.Now()
-	if state := providerLimits.hosts[providerKey(target)]; state != nil && state.deadline.After(now) {
-		return webRateLimitWithReason(state.deadline, now, state.lastError)
-	}
-	return nil
-}
-
 // Reserve a record before dialing, including on redirects, so concurrent 429s
 // cannot fill the table and cause an active cooldown to be discarded.
 func (t webLimitTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -226,71 +215,30 @@ func FetchWebpageText(req *http.Request) (*http.Response, error) {
 	return webpageLimits.get(GetSSRFProtectedHTTPClient(), req)
 }
 
-// Share the cooldown across provider operations, independent of the selected
-// account, key, model, proxy or route. Keep it separate from public web fetches.
+// Shared by non-relay system fetches (proxy health, currency rates, proxy
+// source downloads, Psiphon runtime). The relay path deliberately bypasses
+// this table: an upstream 429 is returned for the current request only, so it
+// can never block a later request or a channel/model fallback attempt.
 var providerLimits = &webRequestLimits{hosts: make(map[string]*webHostState)}
 
-// DoRelayRequest keys the cooldown by the original destination, even when a
+// DoRelayRequest keys the transport by the original destination, even when a
 // worker handles transport. Preserve upstream bodies and streaming timeouts.
+// Relay requests never consult or write cross-request provider cooldown state.
 func DoRelayRequest(client *http.Client, req *http.Request, target *url.URL) (*http.Response, error) {
 	return doProviderRequest(client, req, providerKey(target), true, false)
 }
 
 // DoRelayRequestTest is the diagnostic variant used by the admin channel test.
-// It returns the upstream response (including a 429 with its original body)
-// without consulting or writing the provider-wide cooldown, so a test never
-// reports a generic local cooldown instead of the provider's real error.
+// It returns the upstream response (including a 429 with its original body).
 func DoRelayRequestTest(client *http.Client, req *http.Request, target *url.URL) (*http.Response, error) {
 	return doProviderRequest(client, req, providerKey(target), true, true)
 }
 
 // DoRelayRequestAnonymous is DoRelayRequest for an anonymous channel that
 // rotates exits on 429. It reports a 429 response (or a proxy CONNECT 429
-// error) without writing a provider-wide cooldown; the caller records that
-// cooldown only when no other exit could serve the request.
+// error) without writing any provider-wide state.
 func DoRelayRequestAnonymous(client *http.Client, req *http.Request, target *url.URL) (*http.Response, error) {
 	return doProviderRequest(client, req, providerKey(target), true, true)
-}
-
-// RecordProviderRateLimit writes the provider-wide cooldown after an anonymous
-// request exhausted its exits or an ordinary request received a final 429.
-func RecordProviderRateLimit(target *url.URL, retryAfter string) {
-	recordProviderRateLimit(target, retryAfter, "")
-}
-
-func RecordProviderRateLimitWithReason(target *url.URL, retryAfter, reason string) {
-	recordProviderRateLimit(target, retryAfter, reason)
-}
-
-func recordProviderRateLimit(target *url.URL, retryAfter, limitReason string) {
-	if target == nil {
-		return
-	}
-	host := providerKey(target)
-	now := time.Now()
-	providerLimits.Lock()
-	defer providerLimits.Unlock()
-	state := providerLimits.hosts[host]
-	if state == nil {
-		if len(providerLimits.hosts) >= 1024 {
-			for key, entry := range providerLimits.hosts {
-				if entry.active == 0 && !entry.deadline.After(now) {
-					delete(providerLimits.hosts, key)
-				}
-			}
-		}
-		if len(providerLimits.hosts) >= 1024 {
-			return
-		}
-		state = &webHostState{}
-		providerLimits.hosts[host] = state
-	}
-	if reason := strings.TrimSpace(limitReason); reason != "" {
-		state.lastError = reason
-	}
-	if deadline := FetchRetryDeadline(retryAfter, now); deadline.After(state.deadline) {
-		state.deadline = deadline
-	}
 }
 
 func DoProviderRequest(client *http.Client, req *http.Request) (*http.Response, error) {
@@ -303,15 +251,28 @@ func doProviderRequest(client *http.Client, req *http.Request, host string, keep
 	if base == nil {
 		base = http.DefaultTransport
 	}
-	guarded.Transport = webLimitTransport{base: base, limits: providerLimits, provider: host, keepResponse: keepResponse, anonymous: anonymous}
+	if keepResponse {
+		// Relay requests never consult or write cross-request provider cooldown
+		// state. The real upstream response (including 429) is preserved.
+		guarded.Transport = base
+	} else {
+		guarded.Transport = webLimitTransport{base: base, limits: providerLimits, provider: host, keepResponse: false, anonymous: anonymous}
+	}
 	guarded.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	if !keepResponse && (guarded.Timeout == 0 || guarded.Timeout > 120*time.Second) {
 		guarded.Timeout = 120 * time.Second
 	}
 	res, err := guarded.Do(req)
-	var limited *WebRateLimitError
-	if errors.As(err, &limited) {
-		return nil, limited
+	if err != nil {
+		var connect *proxyConnectLimit
+		if errors.As(err, &connect) {
+			now := time.Now()
+			deadline := FetchRetryDeadline(connect.retryAfter, now)
+			limit := webRateLimitWithReason(deadline, now, "proxy CONNECT returned HTTP 429")
+			limit.observedDeadline = deadline
+			return nil, limit
+		}
+		return res, err
 	}
 	return res, err
 }

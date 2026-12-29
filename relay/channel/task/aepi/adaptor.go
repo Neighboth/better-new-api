@@ -299,7 +299,9 @@ func (a *TaskAdaptor) FetchTask(baseUrl, key string, body map[string]any, proxy 
 
 	url := fmt.Sprintf("%s/v1/jobs/%s", strings.TrimRight(baseUrl, "/"), taskID)
 
-	req, err := http.NewRequest(http.MethodGet, url, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -313,7 +315,7 @@ func (a *TaskAdaptor) FetchTask(baseUrl, key string, body map[string]any, proxy 
 	if err != nil {
 		return nil, fmt.Errorf("new proxy http client failed: %w", err)
 	}
-	resp, err := service.DoProviderRequest(client, req)
+	resp, err := service.DoRelayRequest(client, req, req.URL)
 	if err != nil {
 		return nil, err
 	}

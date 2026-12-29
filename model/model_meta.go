@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 
@@ -52,6 +53,13 @@ type Model struct {
 	AnnouncementBar      string         `json:"announcement_bar,omitempty" gorm:"type:text"`
 	ArtificialAnalysisID string         `json:"artificial_analysis_id,omitempty" gorm:"type:varchar(191);default:''"`
 
+	// Prompt model: requests for this model are first sent to PromptModelBackend
+	// together with PromptModelSystemPrompt. If that attempt fails, the relay
+	// falls back to serving the original model name without the prompt.
+	PromptModelEnabled      bool   `json:"prompt_model_enabled" gorm:"default:false"`
+	PromptModelBackend      string `json:"prompt_model_backend,omitempty" gorm:"type:varchar(128);default:''"`
+	PromptModelSystemPrompt string `json:"prompt_model_system_prompt,omitempty" gorm:"type:text"`
+
 	MatchedModels []string `json:"matched_models,omitempty" gorm:"-"`
 	MatchedCount  int      `json:"matched_count,omitempty" gorm:"-"`
 }
@@ -69,11 +77,15 @@ func (mi *Model) Insert() error {
 	if err := DB.Create(mi).Error; err != nil {
 		return err
 	}
+	InvalidatePromptModelCache()
 
 	// 使用保存的原始值进行更新，确保零值能正确保存
 	return DB.Model(&Model{}).Where("id = ?", mi.Id).Updates(map[string]interface{}{
 		"status":        originalStatus,
 		"sync_official": originalSyncOfficial,
+		"prompt_model_enabled":      mi.PromptModelEnabled,
+		"prompt_model_backend":      mi.PromptModelBackend,
+		"prompt_model_system_prompt": mi.PromptModelSystemPrompt,
 	}).Error
 }
 
@@ -89,14 +101,16 @@ func IsModelNameDuplicated(id int, name string) (bool, error) {
 func (mi *Model) Update() error {
 	mi.UpdatedTime = common.GetTimestamp()
 	modelDisplayNameCache.Delete(mi.ModelName)
+	InvalidatePromptModelCache()
 	// 使用 Select 强制更新所有字段，包括零值
 	return DB.Model(&Model{}).Where("id = ?", mi.Id).
-		Select("model_name", "display_name", "tagline", "property_boxes", "description", "localizations", "icon", "tags", "vendor_id", "endpoints", "status", "sync_official", "name_rule", "serverless_priority", "is_pinned", "pin_order", "pin_color", "announcement_bar", "artificial_analysis_id", "updated_time").
+		Select("model_name", "display_name", "tagline", "property_boxes", "description", "localizations", "icon", "tags", "vendor_id", "endpoints", "status", "sync_official", "name_rule", "serverless_priority", "is_pinned", "pin_order", "pin_color", "announcement_bar", "artificial_analysis_id", "prompt_model_enabled", "prompt_model_backend", "prompt_model_system_prompt", "updated_time").
 		Updates(mi).Error
 }
 
 func (mi *Model) Delete() error {
 	modelDisplayNameCache.Delete(mi.ModelName)
+	InvalidatePromptModelCache()
 	return DB.Delete(mi).Error
 }
 
@@ -440,4 +454,84 @@ func GetModelDisplayName(modelName string) string {
 	}
 	modelDisplayNameCache.Store(modelName, displayName)
 	return displayName
+}
+
+// PromptModelConfig describes a model entry that proxies requests to another
+// model with an administrator-defined system prompt.
+type PromptModelConfig struct {
+	ModelName    string
+	Backend      string
+	SystemPrompt string
+}
+
+type promptModelIndexState struct {
+	mu       sync.RWMutex
+	loaded   bool
+	loadedAt time.Time
+	entries  map[string]PromptModelConfig
+}
+
+var promptModelIndex = &promptModelIndexState{entries: map[string]PromptModelConfig{}}
+
+const promptModelCacheTTL = 15 * time.Second
+
+// InvalidatePromptModelCache forces the next lookup to reload from the DB.
+func InvalidatePromptModelCache() {
+	promptModelIndex.mu.Lock()
+	promptModelIndex.loaded = false
+	promptModelIndex.loadedAt = time.Time{}
+	promptModelIndex.mu.Unlock()
+}
+
+func (idx *promptModelIndexState) ensureLoaded() {
+	idx.mu.RLock()
+	fresh := idx.loaded && time.Since(idx.loadedAt) < promptModelCacheTTL
+	idx.mu.RUnlock()
+	if fresh || DB == nil {
+		return
+	}
+	rows := make([]Model, 0)
+	_ = DB.Where("prompt_model_enabled = ? AND status = ?", true, 1).Find(&rows).Error
+	entries := make(map[string]PromptModelConfig, len(rows))
+	for _, row := range rows {
+		backend := strings.TrimSpace(row.PromptModelBackend)
+		if backend == "" || backend == row.ModelName {
+			continue
+		}
+		entries[row.ModelName] = PromptModelConfig{
+			ModelName:    row.ModelName,
+			Backend:      backend,
+			SystemPrompt: strings.TrimSpace(row.PromptModelSystemPrompt),
+		}
+	}
+	idx.mu.Lock()
+	idx.entries = entries
+	idx.loaded = true
+	idx.loadedAt = time.Now()
+	idx.mu.Unlock()
+}
+
+// GetPromptModelConfig returns the prompt-model configuration for a requested
+// model name, if the model is an enabled prompt model.
+func GetPromptModelConfig(modelName string) (PromptModelConfig, bool) {
+	if strings.TrimSpace(modelName) == "" {
+		return PromptModelConfig{}, false
+	}
+	promptModelIndex.ensureLoaded()
+	promptModelIndex.mu.RLock()
+	defer promptModelIndex.mu.RUnlock()
+	cfg, ok := promptModelIndex.entries[modelName]
+	return cfg, ok
+}
+
+// SetPromptModelEntriesForTest installs an in-memory index without touching DB.
+func SetPromptModelEntriesForTest(entries map[string]PromptModelConfig) {
+	promptModelIndex.mu.Lock()
+	promptModelIndex.entries = make(map[string]PromptModelConfig, len(entries))
+	for key, value := range entries {
+		promptModelIndex.entries[key] = value
+	}
+	promptModelIndex.loaded = true
+	promptModelIndex.loadedAt = time.Now()
+	promptModelIndex.mu.Unlock()
 }

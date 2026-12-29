@@ -358,3 +358,17 @@ const (
 	MsgCustomOAuthBindingNotFound   = "custom_oauth.binding_not_found"
 	MsgCustomOAuthProviderIdInvalid = "custom_oauth.provider_id_field_invalid"
 )
+
+// System setting validation messages (returned as machine-readable codes so
+// every interface language can render them).
+const (
+	CodeOAuthGitHubConfigRequired    = "oauth.github_config_required"
+	CodeOAuthOIDCConfigRequired      = "oauth.oidc_config_required"
+	CodeOAuthLinuxDOConfigRequired   = "oauth.linuxdo_config_required"
+	CodeEmailDomainRequired          = "settings.email_domain_restriction_required"
+	CodeOAuthWeChatConfigRequired    = "oauth.wechat_config_required"
+	CodeTurnstileConfigRequired      = "settings.turnstile_config_required"
+	CodeOAuthTelegramConfigRequired  = "oauth.telegram_config_required"
+	CodeThemeClassicRemoved          = "settings.theme_classic_removed"
+	CodeComplianceFieldNotModifiable = "settings.payment_compliance_field_forbidden"
+)

@@ -35,6 +35,48 @@ type Settings struct {
 	VideoEnabled       bool
 	VideoModel         string
 	OnlyLinkedAccounts bool
+
+	// GuildID scopes Discord channel/role lookups and DM role verification.
+	GuildID string
+	// Feature role whitelists. Empty means every member may use the feature.
+	ChatRoleIDs  []string
+	ImageRoleIDs []string
+	VideoRoleIDs []string
+	DMRoleIDs    []string
+	DMEnabled    bool
+}
+
+func parseRoleIDList(raw string) []string {
+	fields := strings.FieldsFunc(raw, func(r rune) bool {
+		return r == ',' || r == ';' || r == ' ' || r == '\n' || r == '\t'
+	})
+	seen := make(map[string]bool, len(fields))
+	out := make([]string, 0, len(fields))
+	for _, field := range fields {
+		field = strings.TrimSpace(field)
+		if field == "" || seen[field] {
+			continue
+		}
+		seen[field] = true
+		out = append(out, field)
+	}
+	return out
+}
+
+// RoleAllowed reports whether a member holding memberRoles may use a feature
+// guarded by allowed. An empty whitelist allows everyone.
+func RoleAllowed(allowed, memberRoles []string) bool {
+	if len(allowed) == 0 {
+		return true
+	}
+	for _, role := range memberRoles {
+		for _, want := range allowed {
+			if strings.TrimSpace(role) != "" && strings.TrimSpace(role) == strings.TrimSpace(want) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // defaultSettings is the baseline used when an option key was never saved.
@@ -53,6 +95,7 @@ var defaultSettings = Settings{
 	AutoReplyModel:     "gpt-4o-mini",
 	VideoEnabled:       false,
 	OnlyLinkedAccounts: false,
+	DMEnabled:          true,
 }
 
 var (
@@ -163,6 +206,24 @@ func SyncSettingsFromOptions() Settings {
 	}
 	if val, ok := getOptionValue("discord_bot.only_linked_accounts"); ok {
 		settings.OnlyLinkedAccounts = val == "true"
+	}
+	if val, ok := getOptionValue("discord_bot.dm_enabled"); ok {
+		settings.DMEnabled = val != "false"
+	}
+	if val, ok := getOptionValue("discord_bot.guild_id"); ok {
+		settings.GuildID = val
+	}
+	if val, ok := getOptionValue("discord_bot.chat_role_ids"); ok {
+		settings.ChatRoleIDs = parseRoleIDList(val)
+	}
+	if val, ok := getOptionValue("discord_bot.image_role_ids"); ok {
+		settings.ImageRoleIDs = parseRoleIDList(val)
+	}
+	if val, ok := getOptionValue("discord_bot.video_role_ids"); ok {
+		settings.VideoRoleIDs = parseRoleIDList(val)
+	}
+	if val, ok := getOptionValue("discord_bot.dm_role_ids"); ok {
+		settings.DMRoleIDs = parseRoleIDList(val)
 	}
 	if val, ok := getOptionValue("discord_bot.embed_color"); ok && val != "" {
 		hexStr := strings.TrimPrefix(val, "#")

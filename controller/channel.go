@@ -198,6 +198,8 @@ func GetAllChannels(c *gin.Context) {
 func buildFetchModelsHeaders(channel *model.Channel, key string) (http.Header, error) {
 	var headers http.Header
 	switch channel.Type {
+	case constant.ChannelTypeDeepGram:
+		headers = http.Header{"Authorization": {"Token " + strings.TrimSpace(key)}, "Accept": {"application/json"}}
 	case constant.ChannelTypeAnthropic:
 		headers = GetClaudeAuthHeader(key)
 	case constant.ChannelTypeAepi:
@@ -1028,6 +1030,12 @@ type PatchChannel struct {
 	model.Channel
 	MultiKeyMode *string `json:"multi_key_mode"`
 	KeyMode      *string `json:"key_mode"` // 多key模式下密钥覆盖或者追加
+	// IsMultiKey switches a channel between single-key and multi-key mode.
+	// When switching multi-key -> single-key, KeepKeyIndex selects which key
+	// from the existing pool is kept. A non-empty key in the same request
+	// takes precedence over KeepKeyIndex.
+	IsMultiKey   *bool `json:"is_multi_key"`
+	KeepKeyIndex *int  `json:"keep_key_index"`
 }
 
 type ChannelStatusRequest struct {
@@ -1037,6 +1045,114 @@ type ChannelStatusRequest struct {
 type ChannelStatusBatchRequest struct {
 	Ids    []int `json:"ids"`
 	Status int   `json:"status"`
+}
+
+// parseChannelKeysForKeyMode splits a stored or submitted key value into the
+// individual keys used by multi-key mode. It accepts newline-separated keys,
+// a JSON array (legacy Vertex AI format), and keeps a pretty-printed JSON
+// credential object (single-line or multi-line) as one key.
+func parseChannelKeysForKeyMode(keyStr string) []string {
+	trimmed := strings.TrimSpace(keyStr)
+	if trimmed == "" {
+		return nil
+	}
+	if strings.HasPrefix(trimmed, "[") {
+		var arr []json.RawMessage
+		if err := common.Unmarshal([]byte(trimmed), &arr); err == nil {
+			keys := make([]string, 0, len(arr))
+			for _, item := range arr {
+				value := strings.TrimSpace(string(item))
+				var strValue string
+				if err := common.Unmarshal(item, &strValue); err == nil {
+					value = strings.TrimSpace(strValue)
+				}
+				if value != "" {
+					keys = append(keys, value)
+				}
+			}
+			if len(keys) > 0 {
+				return keys
+			}
+		}
+	}
+	if strings.HasPrefix(trimmed, "{") && strings.Contains(trimmed, "\n") {
+		return []string{trimmed}
+	}
+	parts := strings.Split(trimmed, "\n")
+	keys := make([]string, 0, len(parts))
+	for _, part := range parts {
+		part = strings.TrimSpace(part)
+		if part != "" {
+			keys = append(keys, part)
+		}
+	}
+	return keys
+}
+
+// applyChannelKeyModeTransition converts channel key storage between
+// single-key and multi-key mode while preserving the selected key data.
+func applyChannelKeyModeTransition(channel *model.Channel, origin *model.Channel, targetIsMultiKey bool, keepKeyIndex *int) error {
+	submittedKey := strings.TrimSpace(channel.Key)
+
+	if targetIsMultiKey {
+		keyStr := submittedKey
+		if keyStr == "" {
+			keyStr = origin.Key
+		}
+		keys := parseChannelKeysForKeyMode(keyStr)
+		if len(keys) == 0 {
+			return fmt.Errorf("at least one API key is required for multi-key mode")
+		}
+		channel.Key = strings.Join(keys, "\n")
+		channel.ChannelInfo.IsMultiKey = true
+		channel.ChannelInfo.MultiKeySize = len(keys)
+		channel.ChannelInfo.MultiKeyStatusList = nil
+		channel.ChannelInfo.MultiKeyDisabledReason = nil
+		channel.ChannelInfo.MultiKeyDisabledTime = nil
+		channel.ChannelInfo.MultiKeyPollingIndex = 0
+		if channel.ChannelInfo.MultiKeyMode == "" {
+			channel.ChannelInfo.MultiKeyMode = constant.MultiKeyModeRandom
+		}
+		return nil
+	}
+
+	var singleKey string
+	if submittedKey != "" {
+		keys := parseChannelKeysForKeyMode(submittedKey)
+		if len(keys) != 1 {
+			return fmt.Errorf("single-key mode requires exactly one key; select which key to keep")
+		}
+		singleKey = keys[0]
+	} else {
+		keys := origin.GetKeys()
+		if len(keys) == 0 {
+			return fmt.Errorf("channel has no keys available")
+		}
+		index := 0
+		if keepKeyIndex == nil {
+			if len(keys) > 1 {
+				return fmt.Errorf("select which key to keep before switching to single-key mode")
+			}
+		} else {
+			index = *keepKeyIndex
+		}
+		if index < 0 || index >= len(keys) {
+			return fmt.Errorf("keep_key_index %d is out of range", index)
+		}
+		singleKey = strings.TrimSpace(keys[index])
+	}
+	if singleKey == "" {
+		return fmt.Errorf("selected key is empty")
+	}
+
+	channel.Key = singleKey
+	channel.ChannelInfo.IsMultiKey = false
+	channel.ChannelInfo.MultiKeySize = 0
+	channel.ChannelInfo.MultiKeyStatusList = nil
+	channel.ChannelInfo.MultiKeyDisabledReason = nil
+	channel.ChannelInfo.MultiKeyDisabledTime = nil
+	channel.ChannelInfo.MultiKeyPollingIndex = 0
+	return nil
 }
 
 func UpdateChannel(c *gin.Context) {
@@ -1097,11 +1213,35 @@ func UpdateChannel(c *gin.Context) {
 
 	// If the request explicitly specifies a new MultiKeyMode, apply it on top of the original info.
 	if channel.MultiKeyMode != nil && *channel.MultiKeyMode != "" {
-		channel.ChannelInfo.MultiKeyMode = constant.MultiKeyMode(*channel.MultiKeyMode)
+		mode := constant.MultiKeyMode(*channel.MultiKeyMode)
+		if mode != constant.MultiKeyModeRandom && mode != constant.MultiKeyModePolling {
+			c.JSON(http.StatusOK, gin.H{
+				"success": false,
+				"message": fmt.Sprintf("invalid multi_key_mode: %s", *channel.MultiKeyMode),
+			})
+			return
+		}
+		channel.ChannelInfo.MultiKeyMode = mode
+	}
+
+	// Switch between single-key and multi-key mode when requested.
+	originIsMultiKey := originChannel.ChannelInfo.IsMultiKey
+	targetIsMultiKey := originIsMultiKey
+	if channel.IsMultiKey != nil {
+		targetIsMultiKey = *channel.IsMultiKey
+	}
+	if targetIsMultiKey != originIsMultiKey {
+		if err := applyChannelKeyModeTransition(&channel.Channel, originChannel, targetIsMultiKey, channel.KeepKeyIndex); err != nil {
+			c.JSON(http.StatusOK, gin.H{
+				"success": false,
+				"message": err.Error(),
+			})
+			return
+		}
 	}
 
 	// 处理多key模式下的密钥追加/覆盖逻辑
-	if channel.KeyMode != nil && channel.ChannelInfo.IsMultiKey {
+	if channel.KeyMode != nil && originIsMultiKey && channel.ChannelInfo.IsMultiKey {
 		switch *channel.KeyMode {
 		case "append":
 			// 追加模式：将新密钥添加到现有密钥列表

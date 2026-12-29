@@ -3,6 +3,7 @@ package authz
 const (
 	ResourceModel         = "model"
 	ResourceUser          = "user"
+	ResourceLog           = "log"
 	ResourceBlog          = "blog"
 	ResourceRedemption    = "redemption"
 	ResourceSubscription  = "subscription"
@@ -21,6 +22,7 @@ var (
 	UserRead   = Permission{Resource: ResourceUser, Action: ActionRead}
 	UserWrite  = Permission{Resource: ResourceUser, Action: ActionWrite}
 	UserDelete = Permission{Resource: ResourceUser, Action: ActionDelete}
+	LogRead    = Permission{Resource: ResourceLog, Action: ActionRead}
 
 	BlogRead  = Permission{Resource: ResourceBlog, Action: ActionRead}
 	BlogWrite = Permission{Resource: ResourceBlog, Action: ActionWrite}
@@ -45,6 +47,16 @@ var (
 )
 
 func init() {
+	RegisterResource(ResourceDefinition{
+		Resource: ResourceLog,
+		LabelKey: "Usage Logs",
+		Actions: []ActionDefinition{{
+			Action:         ActionRead,
+			LabelKey:       "Read retained user logs",
+			DescriptionKey: "Download retained usage logs and request payloads in user archives.",
+			DefaultRoles:   []string{BuiltInRoleAdmin},
+		}},
+	})
 	RegisterResource(ResourceDefinition{
 		Resource: ResourceModel,
 		LabelKey: "Model Management",
@@ -219,4 +231,3 @@ func init() {
 		}},
 	})
 }
-

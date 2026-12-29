@@ -49,7 +49,11 @@ function renderPool() {
   vi.mocked(api.post).mockResolvedValue({
     data: {
       success: true,
-      data: { ok: false, skipped: true, retry_after: 90001 },
+      data: {
+        ok: false,
+        skipped: true,
+        error: 'proxy test capacity is busy',
+      },
     },
   })
   render(
@@ -60,12 +64,12 @@ function renderPool() {
   return userEvent.setup()
 }
 
-it('stops the batch on a cooldown, explains the wait and preserves the selected rows', async () => {
+it('stops the batch on a skipped check, surfaces the backend reason and preserves the selected rows', async () => {
   const user = renderPool()
   await user.click(await screen.findByRole('checkbox', { name: 'Select all' }))
   await user.click(screen.getByRole('button', { name: 'Batch Test' }))
   await waitFor(() =>
-    expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('90001'))
+    expect(toast.error).toHaveBeenCalledWith('proxy test capacity is busy')
   )
   expect(api.post).toHaveBeenCalledTimes(1)
   expect(api.delete).not.toHaveBeenCalled()
@@ -97,15 +101,55 @@ it('surfaces the backend failure reason instead of a generic test failure', asyn
   )
 })
 
-it('reports the retry delay instead of marking an individual proxy unreachable', async () => {
+it('shows rate-limited test results as a rate limit instead of a generic failure', async () => {
   const user = renderPool()
+  vi.mocked(api.post).mockResolvedValue({
+    data: {
+      success: true,
+      data: {
+        id: 1,
+        ok: false,
+        status: 'rate_limited',
+        rate_limited: true,
+        error: 'Proxy returned HTTP 429 (retry after 90001s)',
+      },
+    },
+  })
   await user.click(
     (await screen.findAllByRole('button', { name: 'Test proxy' }))[0]
   )
   await waitFor(() =>
-    expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('90001'))
+    expect(toast.error).toHaveBeenCalledWith(
+      'Proxy returned HTTP 429 (retry after 90001s)'
+    )
   )
+  expect(toast.error).not.toHaveBeenCalledWith('Proxy could not be tested')
   expect(api.delete).not.toHaveBeenCalled()
+})
+
+it('shows manual proxy test latency and egress IP on success', async () => {
+  const user = renderPool()
+  vi.mocked(api.post).mockResolvedValue({
+    data: {
+      success: true,
+      data: {
+        id: 1,
+        ok: true,
+        status: 'ok',
+        egress_ip: '192.0.2.7',
+        latency_ms: 42,
+      },
+    },
+  })
+  await user.click(
+    (await screen.findAllByRole('button', { name: 'Test proxy' }))[0]
+  )
+  await waitFor(() =>
+    expect(toast.success).toHaveBeenCalledWith(
+      expect.stringContaining('192.0.2.7')
+    )
+  )
+  expect(toast.success).toHaveBeenCalledWith(expect.stringContaining('42'))
 })
 
 it('shows no inferred type when an inventory proxy has no protocol metadata', async () => {

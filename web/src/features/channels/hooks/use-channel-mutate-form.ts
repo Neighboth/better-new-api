@@ -30,9 +30,11 @@ import { useAuthStore } from '@/stores/auth-store'
 import { createChannel, updateChannel } from '../api'
 import { ERROR_MESSAGES, SUCCESS_MESSAGES } from '../constants'
 import {
+  buildKeyModeUpdateFields,
   transformFormDataToCreatePayload,
   transformFormDataToUpdatePayload,
   type ChannelFormValues,
+  type EditableKeyMode,
 } from '../lib'
 import type { Channel } from '../types'
 
@@ -105,16 +107,23 @@ export function useChannelMutateForm(props: UseChannelMutateFormParams) {
             delete payload[field]
           }
         }
-        const payloadWithKeyMode =
-          canEditSensitive &&
-          props.isMultiKeyChannel &&
-          data.key?.trim() &&
-          data.key_mode
-            ? {
-                ...payload,
-                key_mode: data.key_mode,
-              }
-            : payload
+        let payloadWithKeyMode = payload
+        if (canEditSensitive) {
+          const targetMode: EditableKeyMode =
+            data.edit_key_mode ??
+            (props.isMultiKeyChannel ? 'multi' : 'single')
+          payloadWithKeyMode = {
+            ...payload,
+            ...buildKeyModeUpdateFields({
+              originalIsMultiKey: props.isMultiKeyChannel,
+              targetMode,
+              multiKeyType: data.multi_key_type,
+              keyMode: data.key_mode,
+              hasNewKey: Boolean(data.key?.trim()),
+              keepKeyIndex: data.keep_key_index,
+            }),
+          }
+        }
 
         const response = await updateChannel(
           props.currentRow.id,

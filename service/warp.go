@@ -44,19 +44,41 @@ var (
 
 const (
 	warpStartupProbeTimeout = 30 * time.Second
-	warpEgressProbeTimeout  = 8 * time.Second
+	warpReadyTimeout        = 45 * time.Second
+	warpRetryDelay          = 5 * time.Second
+	warpStartupAttempts     = 3
+	warpEgressProbeTimeout  = 10 * time.Second
 	warpRotateTimeout       = 25 * time.Second
 	warpTraceURL            = "https://www.cloudflare.com/cdn-cgi/trace"
 )
 
-// probeWarpEgressIP tries more than one egress oracle: ipify is sometimes
-// blocked or slow from WARP exits even when the tunnel itself works, so a
-// Cloudflare trace check acts as a fallback before reporting an error.
+var warpEndpoints = []string{
+	"162.159.192.1:2408",
+	"162.159.192.1:500",
+	"162.159.192.1:1701",
+	"162.159.192.1:4500",
+	"162.159.193.1:2408",
+	"engage.cloudflareclient.com:2408",
+}
+
+// warpEgressProbeTargets is a test seam for the WARP egress oracle list.
+var warpEgressProbeTargets = tunnelEgressProbeTargets
+
+// probeWarpEgressIP probes the WARP SOCKS endpoint with multiple egress
+// oracles (ipify JSON, then Cloudflare trace) through the shared tunnel probe
+// infrastructure. Probes bypass cross-request provider cooldown state and
+// never create a proxy cooldown, so a previous 429 cannot permanently fail
+// every later startup attempt.
 func probeWarpEgressIP(channelID int, proxyURL string) string {
-	if ip := fetchPsiphonEgressIP(channelID, proxyURL, warpEgressProbeTimeout); ip != "" {
-		return ip
+	ctx, cancel := context.WithTimeout(context.Background(), warpEgressProbeTimeout)
+	defer cancel()
+	ip, _, limited, err := probeTunnelEgressTargets(ctx, proxyURL, warpEgressProbeTargets)
+	if limited != nil && !limited.observedDeadline.IsZero() {
+		recordProxyDeadline(proxyURL, channelID, limited.observedDeadline)
 	}
-	ip, _ := fetchTunnelEgressProbe(channelID, proxyURL, warpEgressProbeTimeout, warpTraceURL)
+	if err != nil {
+		return ""
+	}
 	return ip
 }
 
@@ -97,9 +119,14 @@ func warmWarpForChannel(channelID int) {
 		return
 	}
 	warpMu.Lock()
-	if _, exists := warpInstances[channelID]; exists {
-		warpMu.Unlock()
-		return
+	if current, exists := warpInstances[channelID]; exists {
+		// A finished error instance may be retried; a live starting/connected
+		// or rotating instance must not be duplicated.
+		if current != nil && current.status != "error" {
+			warpMu.Unlock()
+			return
+		}
+		delete(warpInstances, channelID)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	inst := &warpTunnelInstance{
@@ -125,59 +152,109 @@ func setWarpState(inst *warpTunnelInstance, fn func(*warpTunnelInstance)) bool {
 
 func runWarpInstance(ctx context.Context, inst *warpTunnelInstance) {
 	dataDir := warpChannelDataDir(inst.channelID)
-	// Try the public WARP ingress ports instead of one fixed endpoint. Some
-	// networks block UDP 2408 (wireguard handshake timed out) while 500, 1701
-	// or 4500 pass; the SDK walks the list until one establishes a tunnel.
-	client, err := warp.NewClient(warp.Config{
-		DataDir: dataDir,
-		Endpoints: []string{
-			"162.159.192.1:2408",
-			"162.159.192.1:500",
-			"162.159.192.1:1701",
-			"162.159.192.1:4500",
-			"162.159.193.1:2408",
-			"engage.cloudflareclient.com:2408",
-		},
-	})
-	if err != nil {
+	var lastErr error
+	for attempt := 0; attempt < warpStartupAttempts; attempt++ {
+		if ctx.Err() != nil {
+			return
+		}
+		if attempt > 0 {
+			setWarpState(inst, func(w *warpTunnelInstance) {
+				w.status = "starting"
+				w.client = nil
+				w.proxyURL = ""
+			})
+			select {
+			case <-time.After(warpRetryDelay):
+			case <-ctx.Done():
+				return
+			}
+		}
+		lastErr = runWarpSession(ctx, inst, dataDir)
+		if ctx.Err() != nil {
+			return
+		}
+		if lastErr == nil {
+			lastErr = errors.New("WARP tunnel stopped unexpectedly")
+		}
 		setWarpState(inst, func(w *warpTunnelInstance) {
 			w.status = "error"
-			w.lastError = "WARP client could not start: " + err.Error()
+			w.lastError = lastErr.Error()
+			w.client = nil
+			w.proxyURL = ""
 		})
-		return
+	}
+}
+
+// runWarpSession brings up one WARP client, waits for the SDK OnReady signal
+// before probing the fresh SOCKS endpoint, and then verifies egress. Waiting
+// for OnReady removes the startup race where probes hit the SOCKS listener
+// before the tunnel handshake completed and wasted the entire startup budget.
+func runWarpSession(ctx context.Context, inst *warpTunnelInstance, dataDir string) error {
+	readyCh := make(chan struct{})
+	var readyOnce sync.Once
+	signalReady := func() { readyOnce.Do(func() { close(readyCh) }) }
+	client, err := warp.NewClient(warp.Config{
+		DataDir:   dataDir,
+		Endpoints: append([]string(nil), warpEndpoints...),
+		OnReady:   signalReady,
+	})
+	if err != nil {
+		return errors.New("WARP client could not start: " + err.Error())
 	}
 	proxyURL := "socks5://" + client.SOCKSAddr().String()
 	warpMu.Lock()
 	if warpInstances[inst.channelID] != inst {
 		warpMu.Unlock()
 		_ = client.Stop()
-		return
+		return errors.New("WARP tunnel was stopped during bring-up")
 	}
 	inst.client = client
 	inst.proxyURL = proxyURL
 	warpMu.Unlock()
+	stopClient := func() {
+		_ = client.Stop()
+		setWarpState(inst, func(w *warpTunnelInstance) {
+			if w.client == client {
+				w.client = nil
+				w.proxyURL = ""
+			}
+		})
+	}
 
 	startDone := make(chan error, 1)
 	go func() { startDone <- client.Start(ctx) }()
+
+	readyTimer := time.NewTimer(warpReadyTimeout)
+	defer readyTimer.Stop()
+	select {
+	case <-readyCh:
+	case startErr := <-startDone:
+		stopClient()
+		if startErr == nil {
+			startErr = errors.New("WARP tunnel stopped unexpectedly")
+		}
+		return errors.New("WARP tunnel failed: " + startErr.Error())
+	case <-readyTimer.C:
+		stopClient()
+		return errors.New("WARP tunnel bring-up timed out")
+	case <-ctx.Done():
+		stopClient()
+		return ctx.Err()
+	}
 
 	deadline := time.Now().Add(warpStartupProbeTimeout)
 	egress := ""
 	for time.Now().Before(deadline) {
 		select {
 		case startErr := <-startDone:
-			if ctx.Err() == nil {
-				setWarpState(inst, func(w *warpTunnelInstance) {
-					w.status = "error"
-					if startErr != nil {
-						w.lastError = "WARP tunnel failed: " + startErr.Error()
-					} else {
-						w.lastError = "WARP tunnel stopped unexpectedly"
-					}
-				})
+			stopClient()
+			if startErr == nil {
+				startErr = errors.New("WARP tunnel stopped unexpectedly")
 			}
-			return
+			return errors.New("WARP tunnel failed: " + startErr.Error())
 		case <-ctx.Done():
-			return
+			stopClient()
+			return ctx.Err()
 		default:
 		}
 		if ip := probeWarpEgressIP(inst.channelID, proxyURL); ip != "" {
@@ -187,35 +264,38 @@ func runWarpInstance(ctx context.Context, inst *warpTunnelInstance) {
 		select {
 		case <-time.After(750 * time.Millisecond):
 		case <-ctx.Done():
-			return
+			stopClient()
+			return ctx.Err()
 		}
 	}
 	if egress == "" {
-		setWarpState(inst, func(w *warpTunnelInstance) {
-			w.status = "error"
-			w.lastError = "WARP tunnel did not pass the egress probe"
-		})
-		return
+		stopClient()
+		return errors.New("WARP tunnel did not pass the egress probe")
 	}
+	lastErr := ""
+	probeCtx, probeCancel := context.WithTimeout(ctx, 8*time.Second)
+	if channelID, egressDeadline := probeUnifiedChannels429(probeCtx, proxyURL); channelID > 0 && !egressDeadline.IsZero() {
+		recordProxyDeadline(proxyURL, channelID, egressDeadline)
+		lastErr = "Anonymous channel #" + strconv.Itoa(channelID) + " probe returned HTTP 429"
+	}
+	probeCancel()
 	setWarpState(inst, func(w *warpTunnelInstance) {
 		w.status = "connected"
 		w.egressIP = egress
-		w.lastError = ""
+		w.lastError = lastErr
 	})
 
 	// Start blocks until the context ends or the tunnel dies. Keep the status
 	// honest if it exits while the channel still expects WARP.
 	startErr := <-startDone
-	if ctx.Err() == nil {
-		setWarpState(inst, func(w *warpTunnelInstance) {
-			w.status = "error"
-			if startErr != nil {
-				w.lastError = "WARP tunnel failed: " + startErr.Error()
-			} else {
-				w.lastError = "WARP tunnel stopped unexpectedly"
-			}
-		})
+	stopClient()
+	if ctx.Err() != nil {
+		return nil
 	}
+	if startErr == nil {
+		startErr = errors.New("WARP tunnel stopped unexpectedly")
+	}
+	return errors.New("WARP tunnel failed: " + startErr.Error())
 }
 
 // GetWarpStatus returns the live WARP status for one channel.

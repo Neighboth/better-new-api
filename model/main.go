@@ -404,7 +404,7 @@ func migrateNewColumns() {
 		_ = DB.Exec("ALTER TABLE playground_chats MODIFY COLUMN messages_json LONGTEXT, MODIFY COLUMN artifact_files_json LONGTEXT, MODIFY COLUMN artifact_env_json LONGTEXT").Error
 	}
 	if DB.Migrator().HasTable(&Model{}) {
-		for _, col := range []string{"display_name", "tagline", "property_boxes", "deleted_at", "name_rule", "serverless_priority", "endpoints", "sync_official", "status", "vendor_id"} {
+		for _, col := range []string{"display_name", "tagline", "property_boxes", "deleted_at", "name_rule", "serverless_priority", "endpoints", "sync_official", "status", "vendor_id", "prompt_model_enabled", "prompt_model_backend", "prompt_model_system_prompt"} {
 			if !DB.Migrator().HasColumn(&Model{}, col) {
 				_ = DB.Migrator().AddColumn(&Model{}, col)
 			}

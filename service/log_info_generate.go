@@ -3,7 +3,6 @@ package service
 import (
 	"encoding/base64"
 	"fmt"
-	"net"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -59,15 +58,13 @@ func AttachRequestOrigin(ctx *gin.Context, other map[string]interface{}) {
 		return
 	}
 	if ctx.Request != nil {
-		host := strings.TrimSpace(ctx.Request.Host)
-		if hostname, _, err := net.SplitHostPort(host); err == nil {
-			host = hostname
+		// request_domain is the website that issued the request (Origin or
+		// Referer), never the gateway's own hostname. Server-side clients and
+		// same-site pages (for example the Playground) have no requesting site.
+		if domain := common.ClientSiteDomain(ctx); domain != "" {
+			other["request_domain"] = domain
 		}
-		host = strings.Trim(host, "[]")
-		if host != "" {
-			other["request_domain"] = host
-		}
-		if ip := strings.TrimSpace(ctx.ClientIP()); ip != "" {
+		if ip := strings.TrimSpace(common.RealClientIP(ctx)); ip != "" {
 			other["request_ip"] = ip
 		}
 		if ctx.Request.URL != nil {
@@ -160,11 +157,16 @@ func GenerateTextOtherInfo(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, m
 	// Requested vs served model. The client always sees the requested model in
 	// the response, so the log has to keep both names: without it an operator
 	// cannot tell which model really answered.
-	if relayInfo.RequestedModelName != "" && relayInfo.RequestedModelName != relayInfo.OriginModelName {
+	servedModel := relayInfo.OriginModelName
+	if relayInfo.SelectedVariantName != "" {
+		servedModel = relayInfo.SelectedVariantName
+		adminInfo["combined_model"] = relayInfo.OriginModelName
+	}
+	if relayInfo.RequestedModelName != "" && relayInfo.RequestedModelName != servedModel {
 		other["requested_model"] = relayInfo.RequestedModelName
-		other["served_model"] = relayInfo.OriginModelName
+		other["served_model"] = servedModel
 		adminInfo["requested_model"] = relayInfo.RequestedModelName
-		adminInfo["served_model"] = relayInfo.OriginModelName
+		adminInfo["served_model"] = servedModel
 	}
 	if len(relayInfo.FallbackChain) > 0 {
 		// Admin only: the hops carry channel names and upstream error text.
@@ -221,6 +223,12 @@ func appendStreamStatus(relayInfo *relaycommon.RelayInfo, other map[string]inter
 func appendBillingInfo(relayInfo *relaycommon.RelayInfo, other map[string]interface{}) {
 	if relayInfo == nil || other == nil {
 		return
+	}
+	if relayInfo.BillingModelName != "" {
+		other["billing_model"] = relayInfo.BillingModelName
+	}
+	if relayInfo.BillingMode != "" {
+		other["billing_mode"] = relayInfo.BillingMode
 	}
 	// billing_source: "wallet" or "subscription"
 	if relayInfo.BillingSource != "" {

@@ -209,12 +209,16 @@ function parseInteractiveTagAttributes(
   const target =
     attributes.get('url') ?? attributes.get('src') ?? attributes.get('endpoint')
   let requestMode: InteractiveRequestMode | undefined
-  for (const key of ['client', 'mode', 'request', 'fetch']) {
+  for (const key of ['client', 'mode', 'request', 'fetch', 'server']) {
     const value = attributes.get(key)
     if (value === undefined) continue
-    if (key === 'client') {
-      requestMode =
-        value.toLowerCase() === 'false' || value === '0' ? 'server' : 'client'
+    if (key === 'client' || key === 'server') {
+      const enabled = value.toLowerCase() !== 'false' && value !== '0'
+      if (!enabled) {
+        if (key === 'client') requestMode = 'server'
+        continue
+      }
+      requestMode = key === 'server' ? 'server' : 'client'
       continue
     }
     const normalized = value.trim().toLowerCase()

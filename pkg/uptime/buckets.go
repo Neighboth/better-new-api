@@ -82,6 +82,23 @@ func Percent(requests int64, failures int64) float64 {
 	return math.Round((float64(requests-failures)/float64(requests))*10000) / 100
 }
 
+// AvailabilityPercent returns the availability of a slot or a window as a
+// percentage.
+//
+// A model can be reached through several channels (providers). As long as one
+// of them answered in the slot, the model itself was available: the failures
+// of the other channels are outages of those channels, not of the model. The
+// slot is therefore a hundred percent when at least one request of the slot
+// succeeded, and zero percent only when every request of the slot failed. A
+// slot without requests has no availability, the value is zero and the caller
+// shows the slot as unknown.
+func AvailabilityPercent(requests int64, successes int64) float64 {
+	if requests <= 0 || successes <= 0 {
+		return 0
+	}
+	return 100
+}
+
 // Merge adds the counters of a slot to the counters of another slot.
 //
 // The counters of the groups of a model are merged for the timeline of the

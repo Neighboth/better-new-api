@@ -55,6 +55,7 @@ export type UpdateOptionsBulkRequest = {
 export type UpdateOptionResponse = {
   success: boolean
   message: string
+  code?: string
 }
 
 export type ConfirmPaymentComplianceResponse = {
@@ -810,6 +811,7 @@ export type OperationsSettings = {
   'relay_fallback_setting.fallback_stt_models'?: string
   'relay_fallback_setting.fallback_video_models'?: string
   'relay_fallback_setting.fallback_system_prompt': string
+  'relay_fallback_setting.fallback_excluded_channels'?: string
   'relay_fallback_setting.first_token_timeout_seconds'?: number
   'user_blocklist_setting.enabled': boolean
   'user_blocklist_setting.allow_channels': boolean
@@ -871,6 +873,12 @@ export type OperationsSettings = {
   'discord_bot.video_enabled'?: boolean
   'discord_bot.video_model'?: string
   'discord_bot.only_linked_accounts'?: boolean
+  'discord_bot.dm_enabled'?: boolean
+  'discord_bot.guild_id'?: string
+  'discord_bot.chat_role_ids'?: string
+  'discord_bot.image_role_ids'?: string
+  'discord_bot.video_role_ids'?: string
+  'discord_bot.dm_role_ids'?: string
   // Playground & studio: media models, tool toggles and web search surfaces.
   'playground_setting.web_search_playground_enabled'?: boolean
   'playground_setting.web_search_discord_enabled'?: boolean

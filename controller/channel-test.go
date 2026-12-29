@@ -90,7 +90,7 @@ func resolveChannelTestUserID(c *gin.Context) (int, error) {
 func testChannel(ctx context.Context, channel *model.Channel, testUserID int, testModel string, endpointType string, isStream bool) testResult {
 	res := testChannelInternal(ctx, channel, testUserID, testModel, endpointType, isStream, "")
 	if res.localErr != nil {
-		errStr := res.localErr.Error()
+		errStr := withUpstreamModelEntitlementHint(res.localErr.Error())
 		fallbackVoice := ""
 		if strings.Contains(errStr, "Supported:") {
 			idx := strings.Index(errStr, "Supported:")
@@ -2073,7 +2073,7 @@ func TestChannel(c *gin.Context) {
 	if result.localErr != nil {
 		resp := gin.H{
 			"success": false,
-			"message": result.localErr.Error(),
+			"message": withUpstreamModelEntitlementHint(result.localErr.Error()),
 			"time":    0.0,
 		}
 		if result.newAPIError != nil {
@@ -2437,7 +2437,7 @@ func TestAllKeysOfChannel(c *gin.Context) {
 
 			if res.localErr != nil {
 				outcomes[idx].Status = "error"
-				outcomes[idx].Error = res.localErr.Error()
+				outcomes[idx].Error = withUpstreamModelEntitlementHint(res.localErr.Error())
 				outcomes[idx].LatencyMs = latency
 			} else {
 				outcomes[idx].Status = "success"

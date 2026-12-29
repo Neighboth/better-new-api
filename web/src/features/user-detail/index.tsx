@@ -103,6 +103,7 @@ import {
   type UserDetailWarning,
 } from './api'
 import { UserApiKeysCard } from './components/user-api-keys-card'
+import { UserArchiveDownload } from './components/user-archive-download'
 import { UserUsageLogsCard } from './components/user-usage-logs-card'
 
 function DetailRow(props: {
@@ -537,6 +538,12 @@ export function UserDetail() {
 
             {canModerate && (
               <div className='flex shrink-0 flex-wrap items-center gap-2'>
+                <UserArchiveDownload
+                  key={userId}
+                  userId={userId}
+                  targetRole={user.role}
+                  username={user.display_name || user.username}
+                />
                 <Button
                   size='sm'
                   variant='outline'

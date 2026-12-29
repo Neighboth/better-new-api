@@ -144,8 +144,9 @@ func notDeletedUserQuery(db *gorm.DB) *gorm.DB {
 
 // mailRecipientQuery selects the users that can receive a message.
 //
-// A user without an address cannot receive a message, a disabled user is not
-// written to.
+// A user without an address cannot receive a message. Only an enabled,
+// non-deleted account receives the mail: disabled, suspended and banned
+// accounts are left out of every recipient list; deleted accounts too.
 func mailRecipientQuery() *gorm.DB {
 	q := DB.Unscoped().Model(&User{}).
 		Select("id, username, display_name, email, setting, status").
@@ -216,8 +217,8 @@ type MailAudience struct {
 	OptedOut int64 `json:"opted_out"`
 	// NoEmail is the number of the enabled users without an address.
 	NoEmail int64 `json:"no_email"`
-	// Disabled is the number of the users that are not enabled (a banned or a
-	// disabled account does not receive the mail of the installation).
+	// Disabled is the number of the users that are not enabled: disabled,
+	// suspended and banned accounts do not receive the mail of the installation.
 	Disabled int64 `json:"disabled"`
 }
 
