@@ -47,6 +47,7 @@ type PricingChannel struct {
 
 type Pricing struct {
 	ID                         int                     `json:"id,omitempty"`
+	VideoSecondPrices          map[string]float64      `json:"video_second_prices,omitempty"`
 	ModelName                  string                  `json:"model_name"`
 	DisplayName                string                  `json:"display_name,omitempty"`
 	Tagline                    string                  `json:"tagline,omitempty"`
@@ -315,6 +316,16 @@ func updatePricing() {
 		})
 	}
 
+	aliases := promptModelBackends()
+	realAbilities := enableAbilities
+	for name, backend := range aliases {
+		for _, a := range realAbilities {
+			if a.Model == backend {
+				a.Model = name
+				enableAbilities = append(enableAbilities, a)
+			}
+		}
+	}
 	modelGroupsMap := make(map[string]*types.Set[string])
 
 	for _, ability := range enableAbilities {
@@ -440,7 +451,7 @@ func updatePricing() {
 	}
 	var chRows []channelAbilityRow
 	_ = DB.Table("abilities").
-		Select("abilities.model as model, channels.id as channel_id, channels.name as channel_name, channels.type as channel_type, channels.response_time as response_time, channels.model_ratio_override as model_ratio_override, channels."+commonGroupCol+" as "+commonGroupCol+", channels.status as status").
+		Select("abilities.model as model, channels.id as channel_id, channels.name as channel_name, channels.type as channel_type, channels.response_time as response_time, channels.model_ratio_override as model_ratio_override, abilities."+commonGroupCol+" as "+commonGroupCol+", channels.status as status").
 		Joins("JOIN channels ON abilities.channel_id = channels.id").
 		Where("abilities.enabled = ? AND channels.status = ?", true, 1).
 		Scan(&chRows).Error
@@ -526,10 +537,15 @@ func updatePricing() {
 			pricing.ArtificialAnalysisDisabled = meta.ArtificialAnalysisDisabled
 			pricing.InputModalities = meta.InputModalities
 			pricing.OutputModalities = meta.OutputModalities
+			pricing.VideoSecondPrices = meta.VideoSecondPrices
 			pricing.OfficialStatusProvider = meta.OfficialStatusProvider
 			pricing.OfficialStatusComponent = meta.OfficialStatusComponent
 		}
-		if chs, ok := modelChannelsMap[model]; ok {
+		source := model
+		if backend := aliases[model]; backend != "" && len(modelChannelsMap[backend]) > 0 {
+			source = backend
+		}
+		if chs, ok := modelChannelsMap[source]; ok {
 			pricing.Channels = chs
 		} else {
 			// Apply vendor assignment to the actual pricing output if it was added to metaMap later
@@ -542,35 +558,36 @@ func updatePricing() {
 		if meta, ok := metaMap[model]; ok && pricing.VendorID == 0 {
 			pricing.VendorID = meta.VendorID
 		}
-		modelPrice, findPrice := ratio_setting.GetModelPrice(model, false)
+		billingName := PromptModelBillingName(model)
+		modelPrice, findPrice := ratio_setting.GetModelPrice(billingName, false)
 		if findPrice {
 			pricing.ModelPrice = modelPrice
 			pricing.QuotaType = 1
 		} else {
-			modelRatio, _, _ := ratio_setting.GetModelRatio(model)
+			modelRatio, _, _ := ratio_setting.GetModelRatio(billingName)
 			pricing.ModelRatio = modelRatio
-			pricing.CompletionRatio = ratio_setting.GetCompletionRatio(model)
+			pricing.CompletionRatio = ratio_setting.GetCompletionRatio(billingName)
 			pricing.QuotaType = 0
 		}
-		if cacheRatio, ok := ratio_setting.GetCacheRatio(model); ok {
+		if cacheRatio, ok := ratio_setting.GetCacheRatio(billingName); ok {
 			pricing.CacheRatio = &cacheRatio
 		}
-		if createCacheRatio, ok := ratio_setting.GetCreateCacheRatio(model); ok {
+		if createCacheRatio, ok := ratio_setting.GetCreateCacheRatio(billingName); ok {
 			pricing.CreateCacheRatio = &createCacheRatio
 		}
-		if imageRatio, ok := ratio_setting.GetImageRatio(model); ok {
+		if imageRatio, ok := ratio_setting.GetImageRatio(billingName); ok {
 			pricing.ImageRatio = &imageRatio
 		}
-		if ratio_setting.ContainsAudioRatio(model) {
-			audioRatio := ratio_setting.GetAudioRatio(model)
+		if ratio_setting.ContainsAudioRatio(billingName) {
+			audioRatio := ratio_setting.GetAudioRatio(billingName)
 			pricing.AudioRatio = &audioRatio
 		}
-		if ratio_setting.ContainsAudioCompletionRatio(model) {
-			audioCompletionRatio := ratio_setting.GetAudioCompletionRatio(model)
+		if ratio_setting.ContainsAudioCompletionRatio(billingName) {
+			audioCompletionRatio := ratio_setting.GetAudioCompletionRatio(billingName)
 			pricing.AudioCompletionRatio = &audioCompletionRatio
 		}
-		if billingMode := billing_setting.GetBillingMode(model); billingMode == "tiered_expr" {
-			if expr, ok := billing_setting.GetBillingExpr(model); ok && strings.TrimSpace(expr) != "" {
+		if billingMode := billing_setting.GetBillingMode(billingName); billingMode == "tiered_expr" {
+			if expr, ok := billing_setting.GetBillingExpr(billingName); ok && strings.TrimSpace(expr) != "" {
 				pricing.BillingMode = billingMode
 				pricing.BillingExpr = expr
 			}

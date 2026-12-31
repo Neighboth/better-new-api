@@ -1,5 +1,10 @@
 # R6-24 / R6-26 — ödeme ve model bağışı entegrasyon teslimi
 
+> **Round 7 düzeltmesi:** Bu dosyadaki CryptoNow kimliği bulunamadı/kapalı
+> bilgileri tarihsel durumdur. Doğru `cryptnow.io` v2 sözleşmesi araştırılıp
+> invoice ve imzalı response/webhook uygulandı. Güncel kapsam, sandbox matrisi
+> ve canlı merchant sınırı için [Round 7 raporuna](ROUND7-REPAIRS.md) bakın.
+
 > **31 Aralık 2026 merkezi entegrasyon notu:** Ortak router, normal/hızlı
 > migration ve sekiz locale/static-key birleştirmesi ana çalışma ağacında
 > tamamlandı. Aşağıdaki ajan teslimine ait “ekleyin”, “ana oturumda kaldı” ve

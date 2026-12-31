@@ -75,7 +75,7 @@ func (w *mediaWizard) steps(settings Settings) []wizardStep {
 		first.values = append(first.values, model.Model)
 		label := strings.TrimSpace(model.DisplayName)
 		if label == "" {
-			label = model.Model
+			label = modelDisplayName(model.Model)
 		}
 		first.labels = append(first.labels, label)
 	}

@@ -214,7 +214,10 @@ func (d *protectedFetchDialer) DialContext(ctx context.Context, network, addr st
 
 	var lastDialErr error
 	for _, ip := range candidateIPs {
-		conn, err := d.dialContext(ctx, network, net.JoinHostPort(ip.String(), portText))
+		// Leave room for a second resolved address when one address family has no route.
+		attemptCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		conn, err := d.dialContext(attemptCtx, network, net.JoinHostPort(ip.String(), portText))
+		cancel()
 		if err == nil {
 			return conn, nil
 		}

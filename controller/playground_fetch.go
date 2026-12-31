@@ -447,7 +447,7 @@ func PlaygroundFetchWebpage(c *gin.Context) {
 		// Bot protection and upstream hiccups often answer 403/429/5xx to a
 		// plain HTTP client; the browser renderer can still read the page.
 		_ = resp.Body.Close()
-		if resp.StatusCode == http.StatusForbidden && tryRenderFallback() {
+		if (resp.StatusCode == http.StatusForbidden || resp.StatusCode >= 500) && tryRenderFallback() {
 			return
 		}
 		c.JSON(http.StatusBadGateway, gin.H{"success": false, "message": fmt.Sprintf("the page answered %d", resp.StatusCode)})

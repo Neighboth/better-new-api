@@ -98,6 +98,7 @@ func SetApiRouter(router *gin.Engine) {
 			blogAdminRoute := blogRoute.Group("/manage")
 			blogAdminRoute.Use(middleware.AdminAuth())
 			{
+				blogAdminRoute.POST("/preview-grant", anonymousRequestBodyLimit, middleware.RequirePermission(authz.BlogWrite), middleware.BlogProxyRateLimit(), controller.BlogProxyPreviewGrant)
 				blogAdminRoute.GET("/settings", middleware.RequirePermission(authz.BlogRead), controller.GetBlogSettings)
 				blogAdminRoute.PUT("/settings", middleware.RequirePermission(authz.BlogWrite), controller.UpdateBlogSettings)
 				blogAdminRoute.GET("/posts", middleware.RequirePermission(authz.BlogRead), controller.GetAllBlogPosts)

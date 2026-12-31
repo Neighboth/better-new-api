@@ -179,6 +179,12 @@ func hourOfDayExpr(column string, tzOffsetSec int64) string {
 
 // applyLogsRange adds the range and the user filters to a query of the logs.
 func (f SiteStatsFilter) applyLogsRange(tx *gorm.DB) *gorm.DB {
+	// MySQL may choose a model/group index merely to avoid a GROUP BY sort,
+	// turning a 30-day range into a random full-history scan (70s in production).
+	// The time indexes already exist on all supported MySQL installations.
+	if common.UsingLogDatabase(common.DatabaseTypeMySQL) && (f.StartTs > 0 || f.EndTs > 0) && len(f.UserIds) == 0 && f.ChannelId == 0 {
+		tx = tx.Table("logs USE INDEX (idx_created_at_type, idx_type_created_at)")
+	}
 	if f.StartTs > 0 {
 		tx = tx.Where("created_at >= ?", f.StartTs)
 	}
@@ -458,8 +464,8 @@ func CountSiteStatsRegistrations(f SiteStatsFilter) (int64, error) {
 func GetSiteStatsTopUsers(f SiteStatsFilter, sort string, order string, limit int) ([]SiteStatsTopUser, error) {
 	var rows []SiteStatsTopUser
 	tx := LOG_DB.Table("logs").
-		Select("user_id, MAX(username) AS username, COUNT(*) AS requests, " +
-			"COALESCE(SUM(prompt_tokens + completion_tokens), 0) AS tokens, " +
+		Select("user_id, MAX(username) AS username, COUNT(*) AS requests, "+
+			"COALESCE(SUM(prompt_tokens + completion_tokens), 0) AS tokens, "+
 			"COALESCE(SUM(quota), 0) AS quota").
 		Where("type = ?", LogTypeConsume)
 	tx = f.applyLogsRequest(tx)
@@ -474,8 +480,8 @@ func GetSiteStatsTopUsers(f SiteStatsFilter, sort string, order string, limit in
 func GetSiteStatsTopModels(f SiteStatsFilter, sort string, order string, limit int) ([]SiteStatsTopModel, error) {
 	var rows []SiteStatsTopModel
 	tx := LOG_DB.Table("logs").
-		Select("model_name, COUNT(*) AS requests, " +
-			"COALESCE(SUM(prompt_tokens + completion_tokens), 0) AS tokens, " +
+		Select("model_name, COUNT(*) AS requests, "+
+			"COALESCE(SUM(prompt_tokens + completion_tokens), 0) AS tokens, "+
 			"COALESCE(SUM(quota), 0) AS quota").
 		Where("type = ?", LogTypeConsume).
 		Where("model_name <> ''")
@@ -491,8 +497,8 @@ func GetSiteStatsTopModels(f SiteStatsFilter, sort string, order string, limit i
 func GetSiteStatsTopChannels(f SiteStatsFilter, sort string, order string, limit int) ([]SiteStatsTopChannel, error) {
 	var rows []SiteStatsTopChannel
 	tx := LOG_DB.Table("logs").
-		Select("channel_id, COUNT(*) AS requests, " +
-			"COALESCE(SUM(prompt_tokens + completion_tokens), 0) AS tokens, " +
+		Select("channel_id, COUNT(*) AS requests, "+
+			"COALESCE(SUM(prompt_tokens + completion_tokens), 0) AS tokens, "+
 			"COALESCE(SUM(quota), 0) AS quota").
 		Where("type = ?", LogTypeConsume)
 	tx = f.applyLogsRequest(tx)
@@ -508,8 +514,8 @@ func GetSiteStatsTopChannels(f SiteStatsFilter, sort string, order string, limit
 func GetSiteStatsTopTokens(f SiteStatsFilter, sort string, order string, limit int) ([]SiteStatsTopToken, error) {
 	var rows []SiteStatsTopToken
 	tx := LOG_DB.Table("logs").
-		Select("token_name, COUNT(*) AS requests, " +
-			"COALESCE(SUM(prompt_tokens + completion_tokens), 0) AS tokens, " +
+		Select("token_name, COUNT(*) AS requests, "+
+			"COALESCE(SUM(prompt_tokens + completion_tokens), 0) AS tokens, "+
 			"COALESCE(SUM(quota), 0) AS quota").
 		Where("type = ?", LogTypeConsume).
 		Where("token_name <> ''")
@@ -532,7 +538,7 @@ type SiteStatsTopClient struct {
 
 func GetSiteStatsTopClients(f SiteStatsFilter, sort string, order string, limit int) ([]SiteStatsTopClient, error) {
 	var rows []SiteStatsTopClient
-	tx := LOG_DB.Table("logs").Select("COALESCE(client_name, '') AS client_name, COUNT(*) AS requests, " +
+	tx := LOG_DB.Table("logs").Select("COALESCE(client_name, '') AS client_name, COUNT(*) AS requests, "+
 		"COALESCE(SUM(prompt_tokens + completion_tokens), 0) AS tokens, COALESCE(SUM(quota), 0) AS quota").
 		Where("type = ?", LogTypeConsume)
 	tx = f.applyLogsRequest(tx)
@@ -545,8 +551,8 @@ func GetSiteStatsTopGroups(f SiteStatsFilter, sort string, order string, limit i
 	var rows []SiteStatsTopGroup
 	groupCol := safeLogGroupCol()
 	tx := LOG_DB.Table("logs").
-		Select(groupCol+" AS group_name, COUNT(*) AS requests, " +
-			"COALESCE(SUM(prompt_tokens + completion_tokens), 0) AS tokens, " +
+		Select(groupCol+" AS group_name, COUNT(*) AS requests, "+
+			"COALESCE(SUM(prompt_tokens + completion_tokens), 0) AS tokens, "+
 			"COALESCE(SUM(quota), 0) AS quota").
 		Where("type = ?", LogTypeConsume).
 		Where(groupCol + " <> ''")
@@ -564,7 +570,7 @@ func GetSiteStatsTopGroups(f SiteStatsFilter, sort string, order string, limit i
 func GetSiteStatsTopIps(f SiteStatsFilter, limit int) ([]SiteStatsTopIp, error) {
 	var rows []SiteStatsTopIp
 	tx := LOG_DB.Table("logs").
-		Select("ip, COUNT(*) AS requests, " +
+		Select("ip, COUNT(*) AS requests, "+
 			"COALESCE(SUM(prompt_tokens + completion_tokens), 0) AS tokens").
 		Where("type = ?", LogTypeConsume).
 		Where("ip <> ''")

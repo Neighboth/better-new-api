@@ -472,6 +472,12 @@ func computeSiteStatisticsPayload(
 	order string,
 	limit int,
 ) (gin.H, error) {
+	select {
+	case siteStatsComputeSlots <- struct{}{}:
+		defer func() { <-siteStatsComputeSlots }()
+	default:
+		return nil, fmt.Errorf("statistics are busy; retry shortly")
+	}
 	var (
 		seriesRows       []model.SiteStatsBucket
 		seriesPairs      []model.SiteStatsDayUser
@@ -502,8 +508,7 @@ func computeSiteStatisticsPayload(
 		errorDiv = 86400
 	}
 
-	// Execute SQL GROUP BY aggregations directly inside the database with bounded
-	// concurrency (8 workers) so Go never streams millions of raw log rows into RAM.
+	// Small primary-database lookups run concurrently with one bounded log scan.
 	sem := make(chan struct{}, 8)
 	var wg sync.WaitGroup
 	run := func(fn func()) {
@@ -525,44 +530,20 @@ func computeSiteStatisticsPayload(
 	run(func() { globalCounters, _ = model.GetSiteStatsGlobalCounters() })
 	run(func() { byogOnlineCount, _ = model.CountSiteStatsByogOnlineNodes(time.Now().Unix() - 180) })
 
-	// Log DB SQL GROUP BY aggregations (hybrid hourly rollup + live current-hour delta)
+	// Stream the selected range once. Per-dimension GROUP BY queries multiplied
+	// random disk reads and overloaded MySQL on ordinary dashboard visits.
 	run(func() {
-		if granularity == "hour" || granularity == "day" {
-			if hybrid, ok, hErr := model.GetSiteStatsSeriesHybrid(filter, bucketSize); ok && hErr == nil {
-				seriesRows = hybrid
-				return
-			}
-			seriesRows, seriesErr = model.GetSiteStatsSeries(filter, bucketSize)
-		} else {
-			seriesPairs, seriesErr = model.GetSiteStatsDayUserPairs(filter)
-		}
-	})
-	run(func() {
-		if hybrid, ok, hErr := model.GetSiteStatsErrorsHybrid(filter, errorDiv); ok && hErr == nil {
-			errorRows = hybrid
+		result, err := model.AggregateSiteStatsSinglePass(filter, granularity, bucketSize, errorDiv, sortKey, order, limit)
+		if err != nil {
+			seriesErr = err
 			return
 		}
-		errorRows, _ = model.GetSiteStatsErrorSeries(filter, errorDiv)
+		seriesRows, seriesPairs, errorRows = result.Series, result.DayUserPairs, result.ErrorRows
+		hourRows, dayRows, logTypes = result.HourRows, result.DayRows, result.LogTypes
+		topUsers, topModels, topChannels = result.TopUsers, result.TopModels, result.TopChannels
+		topClients, topTokens, topGroups, topIps = result.TopClients, result.TopTokens, result.TopGroups, result.TopIps
+		summaryRow = &result.Summary
 	})
-	run(func() {
-		if hybrid, ok, hErr := model.GetSiteStatsHourOfDayHybrid(filter); ok && hErr == nil {
-			hourRows = hybrid
-			return
-		}
-		hourRows, _ = model.GetSiteStatsHourOfDay(filter)
-	})
-	if granularity != "day" {
-		run(func() { dayRows, _ = model.GetSiteStatsDayCounts(filter) })
-	}
-	run(func() { topUsers, _ = model.GetSiteStatsTopUsers(filter, sortKey, order, limit) })
-	run(func() { topModels, _ = model.GetSiteStatsTopModels(filter, sortKey, order, limit) })
-	run(func() { topChannels, _ = model.GetSiteStatsTopChannels(filter, sortKey, order, limit) })
-	run(func() { topClients, _ = model.GetSiteStatsTopClients(filter, sortKey, order, limit) })
-	run(func() { topTokens, _ = model.GetSiteStatsTopTokens(filter, sortKey, order, limit) })
-	run(func() { topGroups, _ = model.GetSiteStatsTopGroups(filter, sortKey, order, limit) })
-	run(func() { topIps, _ = model.GetSiteStatsTopIps(filter, limit) })
-	run(func() { logTypes, _ = model.GetSiteStatsLogTypeCounts(filter) })
-	run(func() { summaryRow, _ = model.GetSiteStatsSummary(filter) })
 
 	wg.Wait()
 
@@ -909,3 +890,5 @@ func GetActiveOnlineUsers(c *gin.Context) {
 		"page_size":    pageSize,
 	})
 }
+
+var siteStatsComputeSlots = make(chan struct{}, 2)

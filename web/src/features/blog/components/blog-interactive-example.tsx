@@ -13,6 +13,7 @@ type ExampleProps = {
   mode: InteractiveMode
   postId?: number
   locale?: string
+  previewSource?: string
 }
 
 function exampleDocument(
@@ -65,6 +66,7 @@ function PublishedServerExample(
       props.locale,
       props.origin,
       props.html,
+      props.previewSource,
     ],
     queryFn: ({ signal }) =>
       requestBlogReaderGrant(
@@ -73,6 +75,7 @@ function PublishedServerExample(
           locale: props.locale ?? '',
           html: props.html,
           origin: props.origin,
+          source: props.previewSource,
         },
         signal
       ),
@@ -141,14 +144,17 @@ export function BlogInteractiveExample(props: ExampleProps) {
     )
   }
   if (props.mode.kind === 'online' && props.mode.requestMode === 'server') {
-    if (!props.postId || props.postId <= 0) {
+    if (
+      (!props.postId || props.postId <= 0) &&
+      props.previewSource === undefined
+    ) {
       return <p>{t('Server examples are available on the published post.')}</p>
     }
     return (
       <section className='my-4' aria-label={t('Interactive example')}>
         <PublishedServerExample
           {...props}
-          postId={props.postId}
+          postId={props.postId ?? 0}
           origin={props.mode.url.origin}
         />
       </section>

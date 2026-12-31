@@ -57,6 +57,7 @@ export function paymentProviderLabel(providerID: string): string {
 }
 
 export interface PaymentProvider {
+  checkout_url?: string
   id: PaymentProviderID
   name: string
   environment: 'production' | 'sandbox'

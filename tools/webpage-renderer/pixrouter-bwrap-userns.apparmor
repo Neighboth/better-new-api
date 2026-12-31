@@ -1,0 +1,8 @@
+abi <abi/4.0>,
+include <tunables/global>
+
+# Opt-in launcher profile for Ubuntu restricted unprivileged user namespaces.
+# PLAYGROUND_SANDBOX_APPARMOR_PROFILE explicitly enters this profile.
+profile pixrouter-bwrap /usr/bin/bwrap flags=(unconfined) {
+  userns,
+}

@@ -85,7 +85,6 @@ import {
 } from '../lib/model-telemetry'
 import { formatFixedPrice, formatGroupPrice } from '../lib/price'
 import { deduplicatePricingChannels } from '../lib/pricing-channels'
-import { NO_REQUEST_RATE } from '../lib/uptime'
 import type {
   ModelCapability,
   PriceType,
@@ -101,6 +100,7 @@ import { ModelDetailsArtificialAnalysis } from './model-details-artificial-analy
 import { ModelDetailsPerformance } from './model-details-performance'
 import { ModelQuotas } from './model-quotas'
 import { ModelTryButton } from './model-try-button'
+import { VideoResolutionPrices } from './video-resolution-prices'
 
 // ----------------------------------------------------------------------------
 // Local UI helpers
@@ -213,7 +213,7 @@ function OverviewSummaryGrid(props: {
 }) {
   const { t } = useTranslation()
   const total = props.telemetry?.total
-  const successRate = total?.availability ?? NO_REQUEST_RATE
+  const successRate = total?.availability ?? 100
 
   return (
     <div className='bg-muted/20 grid overflow-hidden rounded-lg border sm:grid-cols-3 sm:divide-x'>
@@ -286,10 +286,13 @@ function ModalityLabels(props: { items: string[] }) {
         return (
           <span
             key={item}
+            title={t(MODALITY_LABEL_KEYS[item] ?? item)}
             className='inline-flex items-center gap-1 font-medium'
           >
             <Icon className='text-muted-foreground size-3.5' aria-hidden />
-            {t(MODALITY_LABEL_KEYS[item] ?? item)}
+            <span className='sr-only'>
+              {t(MODALITY_LABEL_KEYS[item] ?? item)}
+            </span>
           </span>
         )
       })}
@@ -580,10 +583,10 @@ function ModelHeader(props: {
               aria-label={t('Copy model name')}
             />
           </div>
-          <div className='flex shrink-0 items-center gap-2'>
-            {props.headerActions}
-            <ModelTryButton model={props.model} />
-          </div>
+        </div>
+        <div className='ml-auto flex max-w-[52%] shrink-0 flex-wrap items-center justify-end gap-2'>
+          <ModelTryButton model={props.model} />
+          {props.headerActions}
         </div>
       </div>
       <div className='mt-1 flex flex-wrap items-center gap-1.5 text-xs'>
@@ -695,6 +698,7 @@ export function ModelProvidersTable(props: {
                 (provider) =>
                   provider.channel_id === ch.id && provider.group === ch.group
               )
+              const rate = measured?.availability ?? ch.uptime
               const iconName = getChannelTypeIcon(ch.type)
               const icon =
                 getLobeIcon(`${iconName}.Color`, 18) ||
@@ -728,29 +732,27 @@ export function ModelProvidersTable(props: {
                   </td>
                   <td className='text-muted-foreground p-2.5'>
                     {formatLatency(
-                      percentileValue(measured, 'ttft_ms', percentile)
+                      percentileValue(measured, 'ttft_ms', percentile) ??
+                        ((ch.ttft ?? 0) > 0 ? (ch.ttft ?? 0) * 1000 : undefined)
                     )}
                   </td>
                   <td className='text-foreground p-2.5 font-medium whitespace-nowrap tabular-nums'>
                     {formatThroughput(
-                      percentileValue(measured, 'throughput_tps', percentile)
+                      percentileValue(measured, 'throughput_tps', percentile) ??
+                        ((ch.tps ?? 0) > 0 ? ch.tps : undefined)
                     )}
                   </td>
                   <td className='p-2.5'>
-                    {measured?.availability != null ? (
-                      <span
-                        className={getSuccessRateTextClass(
-                          measured.availability
-                        )}
-                      >
-                        {formatUptimePct(measured.availability)}
+                    {rate != null ? (
+                      <span className={getSuccessRateTextClass(rate)}>
+                        {formatUptimePct(rate)}
                       </span>
                     ) : (
                       <span
-                        className='text-muted-foreground'
+                        className={getSuccessRateTextClass(100)}
                         title={t('No measured requests for this provider')}
                       >
-                        -
+                        100%
                       </span>
                     )}
                   </td>
@@ -1128,6 +1130,29 @@ function GroupPricingSection(props: {
     )
   }
 
+  if (
+    props.model.video_second_prices &&
+    Object.keys(props.model.video_second_prices).length
+  ) {
+    return (
+      <section>
+        <SectionTitle>{t('Pricing by Group')}</SectionTitle>
+        <AutoGroupChain model={props.model} autoGroups={props.autoGroups} />
+        <div className='grid gap-3 sm:grid-cols-2'>
+          {availableGroups.map((group) => (
+            <div key={group} className='rounded-lg border p-3'>
+              <GroupBadge group={group} size='sm' />
+              <VideoResolutionPrices
+                prices={props.model.video_second_prices}
+                groupRatio={props.groupRatio[group] ?? 1}
+              />
+            </div>
+          ))}
+        </div>
+      </section>
+    )
+  }
+
   const thClass =
     'text-muted-foreground py-2 text-[10px] font-medium tracking-wider uppercase'
 
@@ -1468,14 +1493,19 @@ export function ModelDetailsContent(props: ModelDetailsContentProps) {
 
           <section className='bg-card/60 space-y-5 rounded-xl border p-4 shadow-sm'>
             <SectionTitle>{t('Pricing')}</SectionTitle>
-            <PriceSection
-              model={props.model}
-              priceRate={props.priceRate}
-              usdExchangeRate={props.usdExchangeRate}
-              tokenUnit={props.tokenUnit}
-              showRechargePrice={showRechargePrice}
-              alwaysCacheHit={props.alwaysCacheHit}
-            />
+            {props.model.video_second_prices &&
+            Object.keys(props.model.video_second_prices).length ? (
+              <VideoResolutionPrices prices={props.model.video_second_prices} />
+            ) : (
+              <PriceSection
+                model={props.model}
+                priceRate={props.priceRate}
+                usdExchangeRate={props.usdExchangeRate}
+                tokenUnit={props.tokenUnit}
+                showRechargePrice={showRechargePrice}
+                alwaysCacheHit={props.alwaysCacheHit}
+              />
+            )}
             {isDynamic && (
               <DynamicPricingBreakdown billingExpr={props.model.billing_expr} />
             )}

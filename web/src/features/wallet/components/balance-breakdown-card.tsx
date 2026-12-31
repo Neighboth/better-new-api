@@ -8,14 +8,17 @@ License, or (at your option) any later version.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useQuery } from '@tanstack/react-query'
+import { Layers, Gift, Wallet as WalletIcon } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+
 import { Badge } from '@/components/ui/badge'
 import { TitledCard } from '@/components/ui/titled-card'
+import { getPricing } from '@/features/pricing/api'
 import { formatQuota } from '@/lib/format'
-import { Layers, Gift, Wallet as WalletIcon } from 'lucide-react'
 
-import type { UserWalletData } from '../types'
 import type { UserBalancePackage } from '../api'
+import type { UserWalletData } from '../types'
 
 interface WalletBreakdownCardProps {
   user: UserWalletData | null
@@ -29,8 +32,23 @@ interface WalletBreakdownCardProps {
  * "Add Funds" card: icon badge on the left, title + description to the
  * right.
  */
-export function WalletBreakdownCard({ user, packages }: WalletBreakdownCardProps) {
+export function WalletBreakdownCard({
+  user,
+  packages,
+}: WalletBreakdownCardProps) {
   const { t } = useTranslation()
+  const pricing = useQuery({
+    queryKey: ['wallet', 'model-display-names'],
+    queryFn: getPricing,
+    enabled: !!packages?.some((pkg) => pkg.models?.trim()),
+    staleTime: 60000,
+  })
+  const names = new Map(
+    (pricing.data?.data ?? []).map((model) => [
+      model.model_name,
+      model.display_name || model.model_name,
+    ])
+  )
 
   const quota = user?.quota ?? 0
   const referralQuota = user?.referral_quota ?? 0
@@ -49,10 +67,12 @@ export function WalletBreakdownCard({ user, packages }: WalletBreakdownCardProps
         <div className='flex items-start gap-2'>
           <WalletIcon className='text-muted-foreground mt-0.5 h-4 w-4 shrink-0' />
           <div className='min-w-0'>
-            <dt className='text-muted-foreground text-[11px] font-medium uppercase tracking-wider'>
+            <dt className='text-muted-foreground text-[11px] font-medium tracking-wider uppercase'>
               {t('Topped-up balance')}
             </dt>
-            <dd className='font-mono text-base font-bold'>{formatQuota(quota)}</dd>
+            <dd className='font-mono text-base font-bold'>
+              {formatQuota(quota)}
+            </dd>
             <p className='text-muted-foreground text-[11px]'>
               {t('usable for all models')}
             </p>
@@ -61,11 +81,13 @@ export function WalletBreakdownCard({ user, packages }: WalletBreakdownCardProps
         <div className='flex items-start gap-2'>
           <Gift className='text-muted-foreground mt-0.5 h-4 w-4 shrink-0' />
           <div className='min-w-0'>
-            <dt className='text-muted-foreground text-[11px] font-medium uppercase tracking-wider'>
+            <dt className='text-muted-foreground text-[11px] font-medium tracking-wider uppercase'>
               {t('Invitation rewards')}
             </dt>
             <dd className='font-mono text-base font-bold'>
-              {formatQuota(referralDisplay > 0 ? referralDisplay : referralQuota)}
+              {formatQuota(
+                referralDisplay > 0 ? referralDisplay : referralQuota
+              )}
             </dd>
             <p className='text-muted-foreground text-[11px]'>
               {t('Spent before topped-up balance.')}
@@ -77,7 +99,7 @@ export function WalletBreakdownCard({ user, packages }: WalletBreakdownCardProps
             Σ
           </div>
           <div className='min-w-0'>
-            <dt className='text-muted-foreground text-[11px] font-medium uppercase tracking-wider'>
+            <dt className='text-muted-foreground text-[11px] font-medium tracking-wider uppercase'>
               {t('Total available')}
             </dt>
             <dd className='font-mono text-base font-bold'>
@@ -89,7 +111,7 @@ export function WalletBreakdownCard({ user, packages }: WalletBreakdownCardProps
 
       <div className='mt-3 border-t pt-3'>
         <div className='flex items-center justify-between gap-2'>
-          <div className='text-muted-foreground text-[11px] font-medium uppercase tracking-wider'>
+          <div className='text-muted-foreground text-[11px] font-medium tracking-wider uppercase'>
             {t('Redemption packages')}
           </div>
           {packages && packages.length > 0 ? (
@@ -103,13 +125,17 @@ export function WalletBreakdownCard({ user, packages }: WalletBreakdownCardProps
             {packages.map((pkg) => (
               <li
                 key={pkg.id}
-                className='rounded-md border bg-muted/20 px-3 py-2'
+                className='bg-muted/20 rounded-md border px-3 py-2'
               >
                 <div className='flex items-center justify-between gap-2'>
                   <span className='truncate font-medium'>{pkg.name}</span>
                   <Badge
-                    variant={pkg.model_filter_mode === 'whitelist' ? 'default' : 'secondary'}
-                    className='text-[10px] uppercase font-mono'
+                    variant={
+                      pkg.model_filter_mode === 'whitelist'
+                        ? 'default'
+                        : 'secondary'
+                    }
+                    className='font-mono text-[10px] uppercase'
                   >
                     {pkg.model_filter_mode}
                   </Badge>
@@ -125,9 +151,12 @@ export function WalletBreakdownCard({ user, packages }: WalletBreakdownCardProps
                       : pkg.initial_amount.toLocaleString()}
                   </span>
                 </div>
-                <div className='mt-1 text-muted-foreground line-clamp-2'>
+                <div className='text-muted-foreground mt-1 line-clamp-2'>
                   <span className='font-semibold'>{t('Models')}:</span>{' '}
-                  {pkg.models}
+                  {pkg.models
+                    .split(',')
+                    .map((id) => names.get(id.trim()) || id.trim())
+                    .join(', ')}
                 </div>
               </li>
             ))}

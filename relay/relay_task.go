@@ -114,6 +114,8 @@ func ResolveOriginTask(c *gin.Context, info *relaycommon.RelayInfo) *dto.TaskErr
 	// 提取 remix 参数（时长、分辨率 → OtherRatios）
 	if info.Action == constant.TaskActionRemix {
 		if originTask.PrivateData.BillingContext != nil {
+			c.Set("origin_video_resolution", originTask.PrivateData.BillingContext.VideoResolution)
+			c.Set("origin_video_seconds", originTask.PrivateData.BillingContext.VideoSeconds)
 			// 新的 remix 逻辑：直接从原始任务的 BillingContext 中提取 OtherRatios（如果存在）
 			for s, f := range originTask.PrivateData.BillingContext.OtherRatios {
 				info.PriceData.AddOtherRatio(s, f)
@@ -263,6 +265,9 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 		// Keep the provider's status so the Aepi queue can distinguish a
 		// retryable upstream storm (5xx) from a real client error.
 		taskErr.UpstreamStatusCode = status
+		if status == http.StatusUnauthorized || status == http.StatusForbidden {
+			taskErr.Message = fmt.Sprintf("upstream authentication rejected (HTTP %d); verify the selected provider credential and account access", status)
+		}
 		return nil, taskErr
 	}
 
@@ -292,7 +297,7 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 
 	// 11. 提交后计费调整：让适配器根据上游实际返回调整 OtherRatios
 	finalQuota := info.PriceData.Quota
-	if adjustedRatios := adaptor.AdjustBillingOnSubmit(info, taskData); len(adjustedRatios) > 0 {
+	if adjustedRatios := adaptor.AdjustBillingOnSubmit(info, taskData); len(adjustedRatios) > 0 && !c.GetBool("video_resolution_pricing") {
 		if adjustedQuota, ok := recalcQuotaFromRatios(info, adjustedRatios); ok {
 			// 基于调整后的 ratios 重新计算 quota
 			finalQuota = adjustedQuota

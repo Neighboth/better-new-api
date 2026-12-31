@@ -4421,7 +4421,7 @@
     "footer.columns.related.links.oneApi": "One API",
     "footer.columns.related.title": "相關項目",
     "footer.defaultCopyright": "版權所有。",
-    "footer.new\u0061pi.projectAttributionSuffix": "版權所有，由項目貢獻者設計與開發。",
+    "footer.newapi.projectAttributionSuffix": "版權所有，由項目貢獻者設計與開發。",
     "For channels added after May 10, 2025, no need to remove \".\" from model names during deployment": "對於 2025 年 5 月 10 日之後新增的渠道，在部署時無需從模型名稱中移除 \".\"",
     "For private deployments, format: https://fastgpt.run/api/openapi": "對於私有部署，格式為：https://fastgpt.run/api/openapi",
     "For security, existing access tokens cannot be displayed. Regenerate only when you need a new token.": "基於安全考量，現有存取令牌無法再次顯示。僅在需要新令牌時重新生成。",
@@ -10733,6 +10733,17 @@
     "Crypto donation notice submitted. It will be recorded after review and never adds wallet balance.": "加密貨幣捐贈通知已提交。它將在審核後記錄，且不會增加錢包餘額。",
     "Payment amount": "付款金額",
     "Payment amount (merchant currency)": "付款金額（商家幣別）",
-    "Keep your receipt. The merchant must verify the amount and model reference manually.": "請保留收據。商家需要人工核對金額和模型編號。"
+    "Keep your receipt. The merchant must verify the amount and model reference manually.": "請保留收據。商家需要人工核對金額和模型編號。",
+    "Activity": "活動",
+    "Request headers": "請求標頭",
+    "Artificial intelligence": "人工智慧",
+    "A recent successful check and free capacity are required. Test the proxy or wait for the automatic health check.": "需要近期成功的檢查和可用容量。請測試代理或等待自動健康檢查。",
+    "Project public key": "專案公鑰",
+    "Project private key": "專案私鑰",
+    "Video prices by resolution (USD/s)": "依解析度的影片價格（美元/秒）",
+    "Optional. When configured, only priced resolutions can be used. These prices replace automatic resolution multipliers.": "選填。設定後僅支援已定價的解析度；這些價格取代自動解析度倍率。",
+    "CryptoNow uses cryptnow.io API v2 project keys. Configure the v2 webhook URL and wallets in the merchant dashboard. No sandbox is documented.": "CryptoNow 使用 cryptnow.io API v2 專案金鑰。請在商戶後台設定 v2 webhook 和錢包。未提供沙盒文件。",
+    "Final attempt": "最後一次嘗試",
+    "The client disconnected. Further channel retries were stopped; this cancellation does not reduce model uptime.": "用戶端已中斷連線，已停止後續管道重試；此取消不降低模型可用率。"
   }
 }

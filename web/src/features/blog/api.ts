@@ -86,11 +86,19 @@ export type BlogReaderGrant = {
 }
 
 export async function requestBlogReaderGrant(
-  block: { post_id: number; locale: string; html: string; origin: string },
+  block: {
+    post_id: number
+    locale: string
+    html: string
+    origin: string
+    source?: string
+  },
   signal: AbortSignal
 ): Promise<BlogReaderGrant> {
   const response = await api.post<ApiResult<BlogReaderGrant>>(
-    '/api/blog/proxy?grant=1',
+    block.source === undefined
+      ? '/api/blog/proxy?grant=1'
+      : '/api/blog/manage/preview-grant',
     block,
     { signal, headers: { 'X-Blog-Reader': '1' }, skipErrorHandler: true }
   )

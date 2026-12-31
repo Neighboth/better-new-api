@@ -48,8 +48,29 @@ export function ModelDonationBanner(props: ModelDonationBannerProps) {
           className='shrink-0 sm:ml-auto'
           disabled={!available || (!signedIn && !props.onRequireLogin)}
           onClick={() => {
-            if (signedIn) setOpen(true)
-            else props.onRequireLogin?.()
+            if (!signedIn) {
+              props.onRequireLogin?.()
+              return
+            }
+            const active = info.providers.filter(
+              (provider) => provider.available
+            )
+            const only = active.length === 1 ? active[0] : null
+            if (
+              only?.checkout_url &&
+              (only.id === 'direct_link' || only.id.startsWith('direct:'))
+            ) {
+              const target = new URL(only.checkout_url)
+              if (
+                target.protocol === 'https:' &&
+                !target.username &&
+                !target.password
+              ) {
+                window.open(target.href, '_blank', 'noopener,noreferrer')
+              }
+              return
+            }
+            setOpen(true)
           }}
         >
           {t('Donate')}

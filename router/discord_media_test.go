@@ -123,7 +123,7 @@ func discordMediaRoutes(t *testing.T, handler http.HandlerFunc) func(string, str
 	t.Cleanup(func() { model.DB, model.LOG_DB, common.MemoryCacheEnabled = oldDB, oldLog, oldCache })
 	setupRelayRouterTestDB(t)
 	common.MemoryCacheEnabled = false
-	require.NoError(t, model.DB.AutoMigrate(&model.Channel{}, &model.UserIPActivity{}, &model.Log{}, &model.Task{}, &model.VideoAsset{}, &model.WalletTransferHold{}, &model.WalletHoldEvent{}, &model.UserModelAlias{}, &model.ByogSetting{}, &model.ByogModel{}, &model.NotebookDeployment{}))
+	require.NoError(t, model.DB.AutoMigrate(&model.Model{}, &model.Channel{}, &model.UserIPActivity{}, &model.Log{}, &model.Task{}, &model.VideoAsset{}, &model.WalletTransferHold{}, &model.WalletHoldEvent{}, &model.UserModelAlias{}, &model.ByogSetting{}, &model.ByogModel{}, &model.NotebookDeployment{}))
 	prices, err := common.Marshal(ratio_setting.GetModelPriceCopy())
 	require.NoError(t, err)
 	require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{"seedance-2.0-fast":0,"flux-2":0}`))

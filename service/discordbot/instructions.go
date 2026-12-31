@@ -198,7 +198,7 @@ func instructionEmbed(settings Settings, id string) *discordgo.MessageEmbed {
 	// guide text ("discordbot-instructions-v1" was removed from the UI).
 	return &discordgo.MessageEmbed{
 		Title:       botText(lang, titleKey),
-		Description: strings.Join(body, "\n") + "\n\n" + instructionMessageMarker,
+		Description: strings.TrimRight(strings.Join(body, "\n"), "\n ") + instructionMessageMarker,
 		Color:       settings.EmbedColor,
 	}
 }

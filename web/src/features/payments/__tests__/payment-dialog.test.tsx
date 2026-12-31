@@ -27,6 +27,39 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+test('direct donation link opens the configured checkout without creating a payment order', async () => {
+  const client = paymentTestClient()
+  const post = vi.spyOn(api, 'post')
+  const open = vi.spyOn(window, 'open').mockReturnValue(null)
+  render(
+    <PaymentTestProvider client={client}>
+      <VerifiedPaymentDialog
+        open
+        onOpenChange={vi.fn()}
+        providers={[
+          {
+            ...provider,
+            id: 'direct_link',
+            name: 'Direct support',
+            checkout_url: 'https://merchant.example/support',
+          },
+        ]}
+        purpose='model_donation'
+        modelId={42}
+      />
+    </PaymentTestProvider>
+  )
+  await userEvent.click(screen.getByRole('button', { name: 'Direct support' }))
+  expect(open).toHaveBeenCalledWith(
+    'https://merchant.example/support',
+    '_blank',
+    'noopener,noreferrer'
+  )
+  expect(post).not.toHaveBeenCalled()
+  expect(localStorage.length).toBe(0)
+  client.clear()
+})
+
 test('selecting providers applies exact minimums and cancel never creates an order', async () => {
   const client = paymentTestClient()
   const post = vi.spyOn(api, 'post')

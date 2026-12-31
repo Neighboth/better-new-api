@@ -36,6 +36,7 @@ func TestGetSiteStatsSeriesCarriesTokenSplitsAndByog(t *testing.T) {
 			Type: LogTypeConsume, ModelName: "gpt-4o", TokenName: "alice-key",
 			ChannelId: 5, Group: "default", Ip: "10.0.0.1",
 			Quota: 700, PromptTokens: 100, CompletionTokens: 40, UseTime: 1200,
+			Other: `{"byog":true}`, // A provider channel is never a BYOG request.
 		},
 		{
 			UserId: users[1].Id, Username: "bob", CreatedAt: now - 1800,
@@ -242,4 +243,33 @@ func TestAggregateSiteStatsSinglePassMatchesSQLResults(t *testing.T) {
 	assert.Len(t, sp.TopClients, 2)
 	assert.Len(t, sp.TopTokens, 2)
 	assert.Len(t, sp.TopIps, 2)
+
+	additional := []Log{
+		{UserId: users[1].Id, CreatedAt: now - 60, Type: LogTypeConsume, ModelName: "byog-qwen", ChannelId: 0, Other: `{"byog":false}`},
+		{UserId: users[1].Id, CreatedAt: now - 48*3600, Type: LogTypeConsume, ChannelId: 0, Other: `{"byog":true}`},
+		{UserId: users[1].Id, CreatedAt: now - 60, Type: LogTypeError, ChannelId: 0, Other: `{"byog":true}`},
+	}
+	require.NoError(t, DB.Create(&additional).Error)
+	for _, tc := range []struct {
+		name   string
+		filter SiteStatsFilter
+	}{
+		{name: "all", filter: f},
+		{name: "provider channel", filter: SiteStatsFilter{StartTs: f.StartTs, EndTs: f.EndTs, ChannelId: 7}},
+		{name: "model", filter: SiteStatsFilter{StartTs: f.StartTs, EndTs: f.EndTs, ModelName: "qwen"}},
+		{name: "group", filter: SiteStatsFilter{StartTs: f.StartTs, EndTs: f.EndTs, Group: "default"}},
+		{name: "user", filter: SiteStatsFilter{StartTs: f.StartTs, EndTs: f.EndTs, UserIds: []int{users[1].Id}}},
+		{name: "excluded user", filter: SiteStatsFilter{StartTs: f.StartTs, EndTs: f.EndTs, ExcludeUserIds: []int{users[1].Id}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			actual, err := AggregateSiteStatsSinglePass(tc.filter, "day", 86400, 86400, "requests", "desc", 10)
+			require.NoError(t, err)
+			expectedSummary, err := GetSiteStatsSummary(tc.filter)
+			require.NoError(t, err)
+			assert.Equal(t, *expectedSummary, actual.Summary)
+			expectedSeries, err := GetSiteStatsSeries(tc.filter, 86400)
+			require.NoError(t, err)
+			assert.ElementsMatch(t, expectedSeries, actual.Series)
+		})
+	}
 }

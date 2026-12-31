@@ -29,7 +29,6 @@ import {
   bucketLevel,
   fillBuckets,
   modelAvailabilityFromChannels,
-  NO_REQUEST_RATE,
   uptimePercent,
   type PerfBar,
   type UptimeLevel,
@@ -139,21 +138,29 @@ function useModelPerfData(
     const channelAvailability = modelAvailabilityFromChannels(channels)
     const rate = measuredRate ?? channelAvailability.rate
 
+    const bars = perf ? buildPerfBars(perf) : channelAvailability.bars
+    const neverUsed =
+      rate == null &&
+      bars.every((bar) => bar.level === 'unknown' || bar.requests === 0)
     return {
       statusRate: rate,
       latencyText: lat,
       tpsText: tps,
-      bars: perf ? buildPerfBars(perf) : channelAvailability.bars,
+      bars: neverUsed
+        ? bars.map((bar) => ({ ...bar, level: 'ok' as UptimeLevel, rate: 100 }))
+        : bars,
     }
   }, [perf, channels])
 }
 
 function statusClass(rate: number | null): string {
-  return getSuccessRateTextClass(rate ?? NO_REQUEST_RATE)
+  return getSuccessRateTextClass(rate ?? 100)
 }
 
 function statusText(rate: number | null): string {
-  return rate === null || !Number.isFinite(rate) ? '-' : `${rate.toFixed(2)}%`
+  return rate === null || !Number.isFinite(rate)
+    ? '100%'
+    : `${rate.toFixed(2)}%`
 }
 
 /**

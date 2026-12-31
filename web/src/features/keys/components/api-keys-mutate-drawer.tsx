@@ -62,6 +62,7 @@ import {
 } from '@/components/ui/sheet'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
+import { getPricing } from '@/features/pricing/api'
 import { useStatus } from '@/hooks/use-status'
 import { getUserModels, getUserGroups } from '@/lib/api'
 import { getCurrencyDisplay, getCurrencyLabel } from '@/lib/currency'
@@ -120,6 +121,18 @@ export function ApiKeysMutateDrawer({
     staleTime: 0,
   })
 
+  const { data: pricingData } = useQuery({
+    queryKey: ['keys', 'model-display-names'],
+    queryFn: getPricing,
+    enabled: open,
+    staleTime: 60000,
+  })
+  const modelLabels = new Map(
+    pricingData?.data.map((model) => [
+      model.model_name,
+      model.display_name || model.model_name,
+    ])
+  )
   // Fetch groups
   const {
     data: groupsData,
@@ -699,7 +712,7 @@ export function ApiKeysMutateDrawer({
                           <FormControl>
                             <MultiSelect
                               options={models.map((m) => ({
-                                label: m,
+                                label: modelLabels.get(m) || m,
                                 value: m,
                               }))}
                               selected={field.value}

@@ -383,3 +383,9 @@ func (route RelayProxy) LeaseBody(body io.ReadCloser, success bool, release func
 	}
 	return b
 }
+
+// HealthyProxyPoolCandidates filters before loading the inventory into memory.
+func HealthyProxyPoolCandidates() ([]model.ProxyPoolProxy, error) {
+	_, interval, _ := proxyPoolSettings()
+	return model.ListHealthyProxyPoolCandidates(time.Now().Add(-2 * interval).Unix())
+}

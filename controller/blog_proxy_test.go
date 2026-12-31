@@ -21,6 +21,40 @@ import (
 const blogFixtureHTML = `<p>Example</p>`
 const blogFixtureOrigin = "https://upstream.example"
 
+func TestBlogProxyDraftPreviewGrantRemainsReaderAndOriginBound(t *testing.T) {
+	f := newBlogProxyFixture(t, func(*http.Request) (*http.Response, error) {
+		return blogFixtureResponse(200, "application/json", `{"id":1}`), nil
+	})
+	f.post.Published = false
+	payload, err := common.Marshal(gin.H{"post_id": 0, "source": f.post.Content, "html": blogFixtureHTML, "origin": blogFixtureOrigin})
+	require.NoError(t, err)
+	issue := func(handler gin.HandlerFunc) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodPost, "/api/blog/manage/preview-grant", strings.NewReader(string(payload)))
+		c.Request.RemoteAddr = "192.0.2.44:1234"
+		c.Request.Header.Set("User-Agent", "BlogFixtureBrowser")
+		c.Request.Header.Set("Origin", "http://example.com")
+		c.Request.Header.Set("X-Blog-Reader", "1")
+		c.Request.Header.Set("Content-Type", "application/json")
+		handler(c)
+		return w
+	}
+	assert.Equal(t, http.StatusBadRequest, issue(BlogProxyGrant).Code, "public route cannot accept a supplied draft")
+	response := issue(BlogProxyPreviewGrant)
+	require.Equal(t, 200, response.Code, response.Body.String())
+	var body struct {
+		Data struct {
+			Token string `json:"token"`
+		} `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &body))
+	f.token = body.Data.Token
+	assert.Equal(t, 200, f.proxy(http.MethodGet, "/posts/1", "", false, nil).Code)
+	assert.Equal(t, 403, f.proxy(http.MethodGet, "/posts/1", "", false, map[string]string{"User-Agent": "Another reader"}).Code)
+	assert.Equal(t, 403, f.call(http.MethodGet, url.Values{"cap": {f.token}, "url": {"https://another.example/"}}, "", nil).Code)
+}
+
 type blogFixtureTransport func(*http.Request) (*http.Response, error)
 
 func (f blogFixtureTransport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }

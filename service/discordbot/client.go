@@ -193,7 +193,11 @@ func (l *localRelay) request(path string, payload any, output any) ([]byte, stri
 		return nil, "", fmt.Errorf("relay rate limited (429); retry after %d s", int64(time.Until(relayPause.deadline())/time.Second)+1)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, "", fmt.Errorf("relay returned HTTP %d", resp.StatusCode)
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		if strings.Contains(string(body), "upstream authentication rejected") {
+			return nil, "", newBotError("error.provider_auth")
+		}
+		return nil, "", newBotError("error.relay_status", resp.StatusCode)
 	}
 	limit := int64(localRelayMaxBody)
 	if output == nil {

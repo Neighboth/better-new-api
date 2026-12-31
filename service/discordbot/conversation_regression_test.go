@@ -92,3 +92,36 @@ func TestChatHandlerDeliversMatchingButtonsAndTrimmedUnicodePanels(t *testing.T)
 	assert.LessOrEqual(t, modelPromptLength(embed.Description), 4096)
 	assert.False(t, strings.HasSuffix(field("Label", "value\n\n "), "\n\n "))
 }
+
+func TestChatChannelImplicitHistoryIsOwnedAndMentionOnlyDoesNotRelay(t *testing.T) {
+	var bodies [][]chatMessage
+	b, m, replies := discordRelayFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Messages []chatMessage `json:"messages"`
+		}
+		require.NoError(t, common.DecodeJson(r.Body, &body))
+		bodies = append(bodies, body.Messages[1:])
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"answer"}}]}`)
+	})
+	settings := chatSettings()
+	settings.Language = "tr"
+	setCurrentSettings(settings)
+	m.Content = "<@7>"
+	b.messageCreate(b.Session, m)
+	require.Empty(t, bodies)
+	require.Len(t, *replies, 1)
+	assert.Contains(t, (*replies)[0], botText("tr", "chat.greeting"))
+	m.Content = "first"
+	b.messageCreate(b.Session, m)
+	m.ID, m.Content = "22", "follow"
+	b.messageCreate(b.Session, m)
+	require.Len(t, bodies, 2)
+	assert.Equal(t, []chatMessage{{Role: "user", Content: "first"}, {Role: "assistant", Content: "answer"}, {Role: "user", Content: "follow"}}, bodies[1])
+	m.Author.ID, m.Content = "9", "another user"
+	b.messageCreate(b.Session, m)
+	require.Len(t, bodies, 3)
+	assert.Equal(t, []chatMessage{{Role: "user", Content: "another user"}}, bodies[2])
+	m.ChannelID, m.Content = "other", "outside"
+	b.messageCreate(b.Session, m)
+	require.Len(t, bodies, 3)
+}

@@ -255,7 +255,11 @@ func ListModels(c *gin.Context, modelType int) {
 				continue
 			}
 		}
-		if !acceptUnsetRatioModel && !helper.HasModelBillingConfig(modelName) {
+		billingModel := modelName
+		if cfg, ok := model.GetPromptModelConfig(modelName); ok && strings.TrimSpace(cfg.SystemPrompt) != "" {
+			billingModel = cfg.Backend
+		}
+		if !acceptUnsetRatioModel && !helper.HasModelBillingConfig(billingModel) {
 			continue
 		}
 		userModelNames = append(userModelNames, modelName)

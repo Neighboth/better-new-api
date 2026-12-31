@@ -790,6 +790,13 @@ export function TicketDetailView({
 
           {messages.map((msg, idx) => {
             const isStaff = msg.is_admin
+            let authorLabel = msg.user_name || t('User')
+            if (isStaff) {
+              authorLabel = t('Support Team')
+            }
+            if (msg.is_admin && msg.user_id === 0) {
+              authorLabel = t('Artificial intelligence')
+            }
             const postNumber = idx + 1
             if (msg.is_system) {
               return (
@@ -848,13 +855,13 @@ export function TicketDetailView({
                     </Avatar>
                     <div className='flex min-w-0 flex-col items-center gap-1'>
                       <span className='text-foreground max-w-[150px] truncate text-sm font-bold'>
-                        {isStaff
-                          ? t('Support Team')
-                          : msg.user_name || t('User')}
+                        {authorLabel}
                       </span>
                       {isStaff ? (
                         <span className='inline-flex items-center gap-1 rounded-none border border-slate-300 bg-slate-100 px-2 py-0.5 text-[10px] font-bold tracking-wider text-slate-800 uppercase dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'>
-                          {t('Staff Member')}
+                          {msg.is_admin && msg.user_id === 0
+                            ? t('Artificial intelligence')
+                            : t('Staff Member')}
                         </span>
                       ) : (
                         <span className='bg-muted text-muted-foreground border-border inline-flex items-center rounded-none border px-2 py-0.5 text-[10px] font-medium'>

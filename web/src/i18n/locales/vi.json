@@ -4421,7 +4421,7 @@
     "footer.columns.related.links.oneApi": "One API",
     "footer.columns.related.title": "Các Dự Án Liên Quan",
     "footer.defaultCopyright": "Bản quyền được bảo lưu.",
-    "footer.new\u0061pi.projectAttributionSuffix": "Bản quyền được bảo lưu. Được thiết kế và phát triển bởi các cộng tác viên dự án.",
+    "footer.newapi.projectAttributionSuffix": "Bản quyền được bảo lưu. Được thiết kế và phát triển bởi các cộng tác viên dự án.",
     "For channels added after May 10, 2025, no need to remove \".\" from model names during deployment": "Đối với các kênh được thêm sau ngày 10 tháng 5 năm 2025, không cần loại bỏ \".\" khỏi tên mô hình trong quá trình triển khai",
     "For private deployments, format: https://fastgpt.run/api/openapi": "Đối với các triển khai riêng tư, định dạng: https://fastgpt.run/api/openapi",
     "For security, existing access tokens cannot be displayed. Regenerate only when you need a new token.": "Vì lý do bảo mật, không thể hiển thị lại token truy cập hiện có. Chỉ tạo lại khi bạn cần token mới.",
@@ -10733,6 +10733,17 @@
     "Crypto donation notice submitted. It will be recorded after review and never adds wallet balance.": "Đã gửi thông báo quyên góp bằng tiền mã hóa. Nó sẽ được ghi nhận sau khi xem xét và không cộng vào số dư ví.",
     "Payment amount": "Số tiền thanh toán",
     "Payment amount (merchant currency)": "Số tiền thanh toán (theo đơn vị tiền tệ của bên bán)",
-    "Keep your receipt. The merchant must verify the amount and model reference manually.": "Hãy giữ biên lai. Bên bán phải xác minh thủ công số tiền và mã tham chiếu mô hình."
+    "Keep your receipt. The merchant must verify the amount and model reference manually.": "Hãy giữ biên lai. Bên bán phải xác minh thủ công số tiền và mã tham chiếu mô hình.",
+    "Activity": "Hoạt động",
+    "Request headers": "Tiêu đề yêu cầu",
+    "Artificial intelligence": "Trí tuệ nhân tạo",
+    "A recent successful check and free capacity are required. Test the proxy or wait for the automatic health check.": "Cần kiểm tra thành công gần đây và còn dung lượng. Hãy kiểm tra proxy hoặc chờ kiểm tra tự động.",
+    "Project public key": "Khóa công khai dự án",
+    "Project private key": "Khóa riêng dự án",
+    "Video prices by resolution (USD/s)": "Giá video theo độ phân giải (USD/giây)",
+    "Optional. When configured, only priced resolutions can be used. These prices replace automatic resolution multipliers.": "Không bắt buộc. Khi cấu hình, chỉ dùng được độ phân giải đã định giá. Các giá này thay thế hệ số độ phân giải tự động.",
+    "CryptoNow uses cryptnow.io API v2 project keys. Configure the v2 webhook URL and wallets in the merchant dashboard. No sandbox is documented.": "CryptoNow dùng khóa dự án API v2 của cryptnow.io. Cấu hình webhook v2 và ví trong bảng điều khiển người bán. Không có tài liệu sandbox.",
+    "Final attempt": "Lần thử cuối",
+    "The client disconnected. Further channel retries were stopped; this cancellation does not reduce model uptime.": "Máy khách đã ngắt kết nối. Đã dừng thử lại các kênh khác; việc hủy này không làm giảm thời gian hoạt động của mô hình."
   }
 }

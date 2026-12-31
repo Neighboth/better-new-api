@@ -220,8 +220,12 @@ func PlaygroundImages(c *gin.Context) {
 // session of the dashboard user. The task is polled afterwards through
 // /api/task/self, which already belongs to the user.
 func PlaygroundVideo(c *gin.Context) {
-	identity, sessionAuthenticated := middleware.GetSessionAuthIdentity(c)
-	if !sessionAuthenticated || identity.UserID != c.GetInt("id") || c.GetBool("use_access_token") {
+	identity, authenticated := middleware.GetAuthIdentity(c)
+	// Dashboard middleware validates both live sessions and personal access tokens.
+	if !authenticated {
+		identity, authenticated = middleware.GetSessionAuthIdentity(c)
+	}
+	if !authenticated || identity.UserID <= 0 || identity.UserID != c.GetInt("id") {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "Authentication required", "error_code": "unauthorized"})
 		return
 	}

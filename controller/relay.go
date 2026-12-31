@@ -817,6 +817,10 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	}
 	if newAPIError != nil {
 		recordRelayErrorLog(c, relayInfo, newAPIError)
+		// A downstream disconnect is an audit event, not an outage of the last provider.
+		if newAPIError.StatusCode == 499 && requestCtx.Err() != nil {
+			return
+		}
 		failureSample := perfmetrics.NewRelayFailureSample(relayInfo, time.Now())
 		gopool.Go(func() {
 			perfmetrics.Record(failureSample)
@@ -1684,6 +1688,8 @@ func RelayTask(c *gin.Context) {
 			task.PrivateData.ReferralDisplay = bs.ReferralConsumedDisplay()
 		}
 		task.PrivateData.BillingContext = &model.TaskBillingContext{
+			VideoResolution: c.GetString("video_resolution"),
+			VideoSeconds:    c.GetInt("video_seconds"),
 			ModelPrice:      relayInfo.PriceData.ModelPrice,
 			GroupRatio:      relayInfo.PriceData.GroupRatioInfo.GroupRatio,
 			ModelRatio:      relayInfo.PriceData.ModelRatio,

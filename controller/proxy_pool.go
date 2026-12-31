@@ -47,7 +47,7 @@ func ListProxyPoolProxies(c *gin.Context) {
 		return
 	}
 
-	proxies, err := model.ListProxyPoolProxies()
+	proxies, err := service.HealthyProxyPoolCandidates()
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -615,7 +615,7 @@ func AutoAssignProxyPool(c *gin.Context) {
 		common.ApiErrorMsg(c, "channel is not a multi-key or pool channel")
 		return
 	}
-	proxies, err := model.ListProxyPoolProxies()
+	proxies, err := service.HealthyProxyPoolCandidates()
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -1119,14 +1119,12 @@ func DeployCloudflareWorkerProxy(c *gin.Context) {
 
 func GetProxyPoolUsageStats(c *gin.Context) {
 	overallHistory := model.GetProxyPoolDailyUsageHistory(0, 30)
-	proxies, _ := model.ListProxyPoolProxies()
-	if proxies == nil {
-		proxies = []model.ProxyPoolProxy{}
+	summary, err := model.GetProxyPoolSummary()
+	if err != nil {
+		common.ApiError(c, err)
+		return
 	}
-	common.ApiSuccess(c, gin.H{
-		"daily_history": overallHistory,
-		"proxies":       proxies,
-	})
+	common.ApiSuccess(c, gin.H{"daily_history": overallHistory, "summary": summary, "proxies": []model.ProxyPoolProxy{}})
 }
 
 func ClearProxyPoolAssignments(c *gin.Context) {

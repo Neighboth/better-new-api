@@ -1,14 +1,19 @@
 package model
 
 import (
+	"context"
 	"database/sql"
+	"errors"
 	"sort"
 	"strings"
+	"time"
+
+	"github.com/QuantumNous/new-api/common"
 )
 
 // SiteStatsSinglePassResult holds every log-derived metric computed from a
-// single sequential scan of the logs table (eliminating 11 redundant full-table
-// scans and SQL temp-table GROUP BY sorts on SQLite, MySQL, and PostgreSQL).
+// single scan of lightweight log columns and a narrow BYOG lookup (eliminating
+// redundant full-table scans and SQL temp-table GROUP BY sorts).
 type SiteStatsSinglePassResult struct {
 	Series       []SiteStatsBucket
 	DayUserPairs []SiteStatsDayUser
@@ -59,14 +64,48 @@ func AggregateSiteStatsSinglePass(
 	order string,
 	limit int,
 ) (*SiteStatsSinglePassResult, error) {
-	tx := LOG_DB.Table("logs").
-		Select("created_at, type, user_id, COALESCE(username, ''), COALESCE(model_name, ''), "+
-			"channel_id, COALESCE(token_name, ''), COALESCE(client_name, ''), "+
-			"COALESCE("+logGroupCol+", ''), COALESCE(ip, ''), "+
-			"prompt_tokens, completion_tokens, quota, use_time, "+
-			"CASE WHEN channel_id = 0 AND other LIKE ? THEN 1 ELSE 0 END",
-			byogLogLikePattern)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	// Keep the large `other` payload out of the main scan. MySQL fetches its
+	// off-page values even inside a CASE whose channel predicate is false,
+	// making an otherwise six-second production scan exceed 45 seconds.
+	byogIDs := make(map[int]struct{})
+	if f.ChannelId == 0 {
+		byogTx := f.applyLogsRequest(LOG_DB.WithContext(ctx).Table("logs")).
+			Table("logs"). // Let the narrow channel predicate choose its own index.
+			Select("id").Where("type = ? AND channel_id = 0 AND other LIKE ?", LogTypeConsume, byogLogLikePattern)
+		byogRows, err := byogTx.Rows()
+		if err != nil {
+			return nil, err
+		}
+		defer byogRows.Close()
+		for byogRows.Next() {
+			if len(byogIDs) >= 250000 {
+				return nil, errors.New("statistics range is too large; select a shorter range or a user filter")
+			}
+			var id int
+			if err := byogRows.Scan(&id); err != nil {
+				return nil, err
+			}
+			byogIDs[id] = struct{}{}
+		}
+		if err := byogRows.Err(); err != nil {
+			return nil, err
+		}
+		byogRows.Close()
+	}
+
+	tx := LOG_DB.WithContext(ctx).Table("logs").
+		Select("id, created_at, type, user_id, COALESCE(username, ''), COALESCE(model_name, ''), " +
+			"channel_id, COALESCE(token_name, ''), COALESCE(client_name, ''), " +
+			"COALESCE(" + safeLogGroupCol() + ", ''), COALESCE(ip, ''), " +
+			"prompt_tokens, completion_tokens, quota, use_time")
 	tx = f.applyLogsRange(tx)
+	if common.UsingLogDatabase(common.DatabaseTypeMySQL) && (f.StartTs > 0 || f.EndTs > 0) && len(f.UserIds) == 0 {
+		// USE INDEX still allows the optimizer to scan the entire clustered
+		// history; this streaming range must actually use the time index.
+		tx = tx.Table("logs FORCE INDEX (idx_created_at_type)")
+	}
 
 	rows, err := tx.Rows()
 	if err != nil {
@@ -124,6 +163,7 @@ func AggregateSiteStatsSinglePass(
 	ipMap := make(map[string]*rankAgg, 64)
 
 	var (
+		logID           int
 		summary         SiteStatsSummary
 		totalUseTimeSum int64
 	)
@@ -143,14 +183,18 @@ func AggregateSiteStatsSinglePass(
 		completionTokens int64
 		quota            int64
 		useTime          int64
-		isByog           int
 	)
 
+	bucketUserCount := 0
 	for rows.Next() {
+		// Bound high-cardinality maps instead of risking an API process OOM.
+		if len(byogIDs)+bucketUserCount+len(dayUserMap)+len(userMap)+len(modelMap)+len(channelMap)+len(tokenMap)+len(clientMap)+len(groupMap)+len(ipMap) > 250000 {
+			return nil, errors.New("statistics range is too large; select a shorter range or a user filter")
+		}
 		if scanErr := rows.Scan(
-			&createdAt, &logType, &userID, &username, &modelName,
+			&logID, &createdAt, &logType, &userID, &username, &modelName,
 			&channelID, &tokenName, &clientName, &groupName, &ip,
-			&promptTokens, &completionTokens, &quota, &useTime, &isByog,
+			&promptTokens, &completionTokens, &quota, &useTime,
 		); scanErr != nil {
 			return nil, scanErr
 		}
@@ -181,7 +225,7 @@ func AggregateSiteStatsSinglePass(
 
 		tokens := promptTokens + completionTokens
 		byogInc := int64(0)
-		if isByog != 0 {
+		if _, isByog := byogIDs[logID]; isByog {
 			byogInc = 1
 		}
 
@@ -208,6 +252,9 @@ func AggregateSiteStatsSinglePass(
 			agg.completionTokens += completionTokens
 			agg.quota += quota
 			agg.byogRequests += byogInc
+			if _, exists := agg.users[userID]; !exists {
+				bucketUserCount++
+			}
 			agg.users[userID] = struct{}{}
 		} else {
 			dayBucket := alignLocalBucket(createdAt, f.TzOffsetSec, 86400)

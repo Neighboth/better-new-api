@@ -1,0 +1,28 @@
+[Unit]
+Description=Pixrouter isolated webpage renderer broker
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=simple
+User=root
+Group=root
+UMask=0077
+RuntimeDirectory=pixrouter-renderer
+RuntimeDirectoryMode=0750
+EnvironmentFile=/etc/pixrouter-renderer.env
+ExecStartPre=/usr/bin/rm -f /run/pixrouter-renderer/render.sock
+ExecStart=/usr/bin/python3 /opt/pixrouter-renderer/broker.py
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=15
+KillMode=control-group
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/run/pixrouter-renderer
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target

@@ -4421,7 +4421,7 @@
     "footer.columns.related.links.oneApi": "1つのAPI",
     "footer.columns.related.title": "関連プロジェクト",
     "footer.defaultCopyright": "すべての権利を留保します。",
-    "footer.new\u0061pi.projectAttributionSuffix": "すべての権利を留保します。プロジェクトコントリビューターにより設計・開発されています。",
+    "footer.newapi.projectAttributionSuffix": "すべての権利を留保します。プロジェクトコントリビューターにより設計・開発されています。",
     "For channels added after May 10, 2025, no need to remove \".\" from model names during deployment": "2025 年 5 月 10 日以降に追加されたチャネルの場合、デプロイ時にモデル名から「.」を削除する必要はありません",
     "For private deployments, format: https://fastgpt.run/api/openapi": "プライベートデプロイメントの場合、形式: https://fastgpt.run/api/openapi",
     "For security, existing access tokens cannot be displayed. Regenerate only when you need a new token.": "セキュリティ上、既存のアクセストークンは再表示できません。新しいトークンが必要な場合のみ再生成してください。",
@@ -10733,6 +10733,17 @@
     "Crypto donation notice submitted. It will be recorded after review and never adds wallet balance.": "暗号通貨寄付の通知を送信しました。審査後に記録され、ウォレット残高は増えません。",
     "Payment amount": "支払額",
     "Payment amount (merchant currency)": "支払額（加盟店の通貨）",
-    "Keep your receipt. The merchant must verify the amount and model reference manually.": "領収書を保管してください。販売者が金額とモデルの参照番号を手動で確認する必要があります。"
+    "Keep your receipt. The merchant must verify the amount and model reference manually.": "領収書を保管してください。販売者が金額とモデルの参照番号を手動で確認する必要があります。",
+    "Activity": "アクティビティ",
+    "Request headers": "リクエストヘッダー",
+    "Artificial intelligence": "人工知能",
+    "A recent successful check and free capacity are required. Test the proxy or wait for the automatic health check.": "直近のチェック成功と空き容量が必要です。プロキシをテストするか、自動ヘルスチェックをお待ちください。",
+    "Project public key": "プロジェクト公開鍵",
+    "Project private key": "プロジェクト秘密鍵",
+    "Video prices by resolution (USD/s)": "解像度別の動画料金（USD/秒）",
+    "Optional. When configured, only priced resolutions can be used. These prices replace automatic resolution multipliers.": "任意。設定すると料金のある解像度のみ使用できます。自動の解像度倍率は適用されません。",
+    "CryptoNow uses cryptnow.io API v2 project keys. Configure the v2 webhook URL and wallets in the merchant dashboard. No sandbox is documented.": "CryptoNow は cryptnow.io API v2 のプロジェクトキーを使用します。加盟店画面で v2 webhook とウォレットを設定してください。サンドボックスは文書化されていません。",
+    "Final attempt": "最後の試行",
+    "The client disconnected. Further channel retries were stopped; this cancellation does not reduce model uptime.": "クライアントが切断したため、他チャネルでの再試行を停止しました。このキャンセルはモデル稼働率に影響しません。"
   }
 }

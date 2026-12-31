@@ -1302,7 +1302,7 @@ export function PaymentSettingsSection({
           />
           <Tabs defaultValue='general' className='min-w-0'>
             <div className='overflow-x-auto pb-1'>
-              <TabsList className='grid min-w-[85rem] grid-cols-13'>
+              <TabsList className='grid min-w-[110rem] grid-cols-17'>
                 <TabsTrigger value='general'>{t('General')}</TabsTrigger>
                 <TabsTrigger value='epay'>{t('EPay')}</TabsTrigger>
                 <TabsTrigger value='stripe'>{t('Stripe')}</TabsTrigger>
@@ -1318,6 +1318,20 @@ export function PaymentSettingsSection({
                 <TabsTrigger value='waffo'>{t('Waffo')}</TabsTrigger>
                 <TabsTrigger value='direct'>{t('Direct Link')}</TabsTrigger>
                 <TabsTrigger value='crypto'>{t('Crypto')}</TabsTrigger>
+                {(
+                  ['paygate', 'cryptonow', 'nowpayments', 'epayvista'] as const
+                ).map((provider) => (
+                  <TabsTrigger key={provider} value={provider}>
+                    {
+                      {
+                        paygate: 'PayGate.to',
+                        cryptonow: 'CryptoNow',
+                        nowpayments: 'NOWPayments',
+                        epayvista: 'ePayVista',
+                      }[provider]
+                    }
+                  </TabsTrigger>
+                ))}
               </TabsList>
             </div>
 
@@ -3142,10 +3156,19 @@ export function PaymentSettingsSection({
                 <AdminCryptoDepositsTable />
               </div>
             </TabsContent>
+            {(
+              ['paygate', 'cryptonow', 'nowpayments', 'epayvista'] as const
+            ).map((provider) => (
+              <TabsContent key={provider} value={provider}>
+                <VerifiedPaymentSettings
+                  provider={provider}
+                  disabled={!complianceConfirmed}
+                />
+              </TabsContent>
+            ))}
           </Tabs>
         </SettingsForm>
       </Form>
-      <VerifiedPaymentSettings disabled={!complianceConfirmed} />
     </SettingsSection>
   )
 }

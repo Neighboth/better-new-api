@@ -53,6 +53,46 @@ func NormalizeBotLanguage(code string) string {
 // botCatalog holds every user-facing bot string for the eight site languages.
 // Values use {1}, {2} placeholders filled by botText.
 var botCatalog = map[string]map[string]string{
+	"error.relay_status": {
+		"en":    "The gateway rejected this request (HTTP %d). No media was generated. Ask the administrator to check the selected channel's error log.",
+		"tr":    "Ağ geçidi bu isteği reddetti (HTTP %d). Medya oluşturulmadı. Yöneticiden seçilen kanalın hata günlüğünü kontrol etmesini isteyin.",
+		"zh":    "网关拒绝了此请求（HTTP %d），未生成媒体。请管理员检查所选渠道的错误日志。",
+		"zh-TW": "閘道拒絕此請求（HTTP %d），未產生媒體。請管理員檢查所選管道的錯誤日誌。",
+		"fr":    "La passerelle a refusé cette demande (HTTP %d). Aucun média généré. Demandez à l’administrateur de vérifier le journal du canal choisi.",
+		"ru":    "Шлюз отклонил запрос (HTTP %d). Медиа не создано. Попросите администратора проверить журнал выбранного канала.",
+		"ja":    "ゲートウェイがリクエストを拒否しました（HTTP %d）。メディアは生成されていません。管理者に選択チャネルのエラーログ確認を依頼してください。",
+		"vi":    "Cổng từ chối yêu cầu (HTTP %d). Chưa tạo nội dung. Hãy nhờ quản trị viên kiểm tra nhật ký lỗi của kênh đã chọn.",
+	},
+	"error.provider_auth": {
+		"en":    "The provider rejected its configured credential. Ask the administrator to check the channel API key and account permissions.",
+		"tr":    "Sağlayıcı, kanalda kayıtlı kimlik bilgisini reddetti. Yöneticiden kanalın API anahtarını ve hesap yetkilerini kontrol etmesini isteyin.",
+		"zh":    "提供商拒绝了配置的凭据。请管理员检查渠道 API 密钥和账户权限。",
+		"zh-TW": "供應商拒絕了設定的憑證。請管理員檢查管道 API 金鑰及帳號權限。",
+		"fr":    "Le fournisseur a refusé les identifiants configurés. Demandez à l’administrateur de vérifier la clé API et les droits du compte.",
+		"ru":    "Провайдер отклонил настроенные учётные данные. Попросите администратора проверить API-ключ канала и права аккаунта.",
+		"ja":    "プロバイダーが設定済みの認証情報を拒否しました。管理者に API キーとアカウント権限の確認を依頼してください。",
+		"vi":    "Nhà cung cấp từ chối thông tin xác thực đã cấu hình. Hãy nhờ quản trị viên kiểm tra khóa API và quyền tài khoản.",
+	},
+	"error.video_pending": {
+		"en":    "Video processing has not finished. Check its task in Studio before submitting another request.",
+		"tr":    "Video işleme henüz tamamlanmadı. Yeniden istek göndermeden önce Studio'daki görevini kontrol edin.",
+		"zh":    "视频处理尚未完成。再次提交前，请先在 Studio 中查看任务。",
+		"zh-TW": "影片處理尚未完成。再次提交前，請先在 Studio 查看任務。",
+		"fr":    "Le traitement vidéo n’est pas terminé. Consultez la tâche dans Studio avant de renvoyer une demande.",
+		"ru":    "Обработка видео ещё не завершена. Проверьте задачу в Studio перед повторной отправкой.",
+		"ja":    "動画処理はまだ完了していません。再送信する前に Studio でタスクを確認してください。",
+		"vi":    "Video chưa xử lý xong. Kiểm tra tác vụ trong Studio trước khi gửi yêu cầu khác.",
+	},
+	"error.video_failed": {
+		"en":    "The provider marked the video task as failed. Check the task error in Studio; no playable video was returned.",
+		"tr":    "Sağlayıcı video görevini başarısız olarak işaretledi. Studio'daki görev hatasını kontrol edin; oynatılabilir video dönmedi.",
+		"zh":    "提供商将视频任务标记为失败。请在 Studio 查看任务错误；未返回可播放视频。",
+		"zh-TW": "供應商將影片任務標記為失敗。請在 Studio 查看任務錯誤；未回傳可播放影片。",
+		"fr":    "Le fournisseur a signalé l’échec de la tâche vidéo. Consultez l’erreur dans Studio ; aucune vidéo lisible reçue.",
+		"ru":    "Провайдер отметил задачу видео как неудачную. Проверьте ошибку в Studio; воспроизводимое видео не получено.",
+		"ja":    "プロバイダーが動画タスクを失敗としました。Studio でエラーを確認してください。再生可能な動画は返されませんでした。",
+		"vi":    "Nhà cung cấp báo tác vụ video thất bại. Kiểm tra lỗi trong Studio; chưa nhận được video có thể phát.",
+	},
 	"generation.busy": {
 		"en": "Your request is already being processed. This message and warning will be removed shortly.",
 		"tr": "İsteğin zaten işleniyor. Bu mesaj ve uyarı birazdan silinecek.",
@@ -69,6 +109,7 @@ var botCatalog = map[string]map[string]string{
 		"en": "Reset Memory", "tr": "Hafızayı Sıfırla", "zh": "重置记忆", "zh-TW": "重設記憶",
 		"fr": "Réinitialiser la mémoire", "ru": "Сбросить память", "ja": "記憶をリセット", "vi": "Xóa bộ nhớ",
 	},
+	"chat.greeting": {"en": "How can I help you?", "tr": "Size nasıl yardımcı olabilirim?", "fr": "Comment puis-je vous aider ?", "ru": "Чем я могу помочь?", "zh": "有什么可以帮您？", "zh-TW": "有什麼可以幫您？", "ja": "どのようにお手伝いできますか？", "vi": "Tôi có thể giúp gì cho bạn?"},
 	"btn.change_language": {
 		"en": "Change Language", "tr": "Dili Değiştir", "zh": "更改语言", "zh-TW": "變更語言",
 		"fr": "Changer la langue", "ru": "Изменить язык", "ja": "言語を変更", "vi": "Đổi ngôn ngữ",

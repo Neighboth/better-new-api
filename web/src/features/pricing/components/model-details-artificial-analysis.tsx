@@ -79,7 +79,11 @@ function HighlightCard(props: {
   const locale = toIntlLocale(i18n.language)
   const official = ['price', 'speed', 'latency'].includes(props.item.kind)
   return (
-    <div className='bg-background/60 rounded-lg border p-2.5'>
+    <div
+      role='group'
+      aria-label={t(props.item.labelKey)}
+      className='min-w-0 py-3'
+    >
       <div className='text-muted-foreground text-[11px] wrap-anywhere'>
         {t(props.item.labelKey)}
         {official ? ` (${t('Official API')})` : ''}
@@ -314,7 +318,7 @@ export function ModelDetailsArtificialAnalysis(props: {
               <h4 className='text-muted-foreground text-xs font-semibold tracking-wide uppercase'>
                 {t('Index scores')}
               </h4>
-              <div className='grid grid-cols-2 gap-2 sm:grid-cols-4'>
+              <div className='grid grid-cols-2 gap-x-6 rounded-lg border px-4 sm:grid-cols-4'>
                 {report.scoreHighlights.map((item) => (
                   <HighlightCard
                     key={item.key}
@@ -335,7 +339,7 @@ export function ModelDetailsArtificialAnalysis(props: {
               <h4 className='text-muted-foreground text-xs font-semibold tracking-wide uppercase'>
                 {t('Price & speed')}
               </h4>
-              <div className='grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4'>
+              <div className='grid grid-cols-1 gap-x-6 rounded-lg border px-4 sm:grid-cols-2 xl:grid-cols-4'>
                 {report.efficiencyHighlights.map((item) => {
                   let siteValue: string | undefined
                   if (item.labelKey === 'Input price (per 1M tokens)') {

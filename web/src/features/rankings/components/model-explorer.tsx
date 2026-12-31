@@ -30,6 +30,7 @@ export function ModelExplorer(props: { rows: ModelRanking[] }) {
     ? ranked.filter(
         (row) =>
           row.model_name.toLowerCase().includes(query) ||
+          row.display_name?.toLowerCase().includes(query) ||
           row.vendor.toLowerCase().includes(query)
       )
     : ranked

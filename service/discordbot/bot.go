@@ -481,6 +481,10 @@ func (b *Bot) messageCreate(s *discordgo.Session, m *discordgo.MessageCreate) {
 		return
 	}
 
+	if mentionsBot(content, botID) && stripBotMention(content, botID) == "" && len(m.Attachments) == 0 {
+		_, _ = sendPanelReply(s, m.ChannelID, m.Reference(), textDisplay(botText(lang, "chat.greeting")))
+		return
+	}
 	// Video and image channels: any direct message is a generation prompt.
 	if kind := mediaKindForChannel(settings, m.ChannelID); kind != "" {
 		b.handleDirectMedia(s, m, settings, kind)
@@ -520,14 +524,22 @@ func (b *Bot) handleAutoReply(s *discordgo.Session, m *discordgo.MessageCreate, 
 		_, _ = sendPanelReply(s, m.ChannelID, m.Reference(), renderEmbed(key, embedDescriptor{Kind: "msg", Data: map[string]string{"msg": "error.friendly"}}, lang)...)
 		return
 	}
-	// A mention (even on a reply) always starts afresh. Only a successfully
-	// delivered bot answer belonging to this user/channel can open a branch.
+	// Explicit replies select their branch. Implicit history is scoped to
+	// this author in the configured AI chat channel only.
 	var history []MessageHistory
 	if branch, ok := b.replyBranch(m.Message, botID); ok && !mentionsBot(m.Content, botID) {
 		history = append(history, branch.History...)
 	}
 	b.historyMu.RLock()
-	epoch := b.historyEpoch[m.Author.ID+"@"+m.ChannelID]
+	userKey := m.Author.ID + "@" + m.ChannelID
+	epoch := b.historyEpoch[userKey]
+	chatChannel := settings.ChatChannelID
+	if chatChannel == "" {
+		chatChannel = settings.AutoReplyChannelID
+	}
+	if chatChannel != "" && m.ChannelID == chatChannel && m.GuildID != "" && m.MessageReference == nil && !mentionsBot(m.Content, botID) && len(history) == 0 {
+		history = append(history, b.UserHistory[userKey]...)
+	}
 	b.historyMu.RUnlock()
 	history = append(history, MessageHistory{Role: "user", Content: content, Timestamp: time.Now(), AuthorID: m.Author.ID})
 	turns := historyTurns(history)

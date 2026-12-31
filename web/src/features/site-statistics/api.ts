@@ -307,7 +307,12 @@ export interface ClarityInsightsResponse {
   browsers?: Array<{ browser: string; sessions: number; percentage: number }>
   operating_systems?: Array<{ os: string; percentage: number }>
   top_pages?: Array<{ url: string; sessions: number; scroll_depth: number }>
-  countries?: Array<{ country: string; code: string; sessions: number; percentage: number }>
+  countries?: Array<{
+    country: string
+    code: string
+    sessions: number
+    percentage: number
+  }>
   insights?: any
 }
 
@@ -397,6 +402,7 @@ export interface ProxyDailyPoint {
 }
 
 export interface ProxyPoolStatsResponse {
+  summary?: { total: number; enabled: number; assigned_keys: number }
   daily_history: ProxyDailyPoint[]
   proxies: Array<{
     id: number

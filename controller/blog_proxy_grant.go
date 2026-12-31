@@ -29,6 +29,7 @@ type blogProxyGrant struct {
 	Methods  []string
 	Expires  time.Time
 	Requests int
+	Preview  bool
 }
 
 // Grants are deliberately bounded, short-lived and process-local. A restart or
@@ -157,7 +158,13 @@ func blogProxyReader(c *gin.Context) [32]byte {
 // JavaScript. The custom header + exact same-origin check prevent browser CSRF.
 // Anonymous readers are supported; this does not claim to distinguish a human
 // anonymous reader from a bot reading the same published block.
-func BlogProxyGrant(c *gin.Context) {
+func BlogProxyGrant(c *gin.Context) { issueBlogProxyGrant(c, false) }
+
+// BlogProxyPreviewGrant is mounted behind AdminAuth + BlogWrite. A preview grant
+// remains reader/target/method bound and expires without publishing draft content.
+func BlogProxyPreviewGrant(c *gin.Context) { issueBlogProxyGrant(c, true) }
+
+func issueBlogProxyGrant(c *gin.Context, preview bool) {
 	c.Header("Cache-Control", "no-store")
 	c.Writer.Header().Del("Access-Control-Allow-Origin")
 	if c.Request.Method != http.MethodPost || c.GetHeader("Origin") != blogProxySiteOrigin(c) || c.GetHeader("X-Blog-Reader") != "1" ||
@@ -170,19 +177,23 @@ func BlogProxyGrant(c *gin.Context) {
 		Locale string `json:"locale"`
 		HTML   string `json:"html"`
 		Origin string `json:"origin"`
+		Source string `json:"source"`
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, blogProxyMaxBodyBytes+4096)
-	if !strings.HasPrefix(c.GetHeader("Content-Type"), "application/json") || common.DecodeJson(c.Request.Body, &req) != nil || req.PostID <= 0 {
+	if !strings.HasPrefix(c.GetHeader("Content-Type"), "application/json") || common.DecodeJson(c.Request.Body, &req) != nil || (!preview && req.PostID <= 0) {
 		writeBlogProxyError(c, http.StatusBadRequest, "invalid blog block")
 		return
 	}
-	post, err := blogProxyLoadPost(req.PostID)
-	if err != nil || post == nil || !post.Published || !blogEnabled() {
-		writeBlogProxyError(c, http.StatusForbidden, "a published blog block is required")
-		return
-	}
 	locale := model.NormalizeBlogLocale(req.Locale)
-	source := post.ResolveBlogContent(locale).Content
+	source := req.Source
+	if !preview {
+		post, err := blogProxyLoadPost(req.PostID)
+		if err != nil || post == nil || !post.Published || !blogEnabled() {
+			writeBlogProxyError(c, http.StatusForbidden, "a published blog block is required")
+			return
+		}
+		source = post.ResolveBlogContent(locale).Content
+	}
 	for _, block := range blogPublishedServerBlocks(source) {
 		if block.HTML != req.HTML || block.Origin != req.Origin || block.Origin == blogProxySiteOrigin(c) {
 			continue
@@ -194,7 +205,7 @@ func BlogProxyGrant(c *gin.Context) {
 		}
 		token := base64.RawURLEncoding.EncodeToString(random[:])
 		now := time.Now()
-		grant := &blogProxyGrant{PostID: post.Id, Locale: locale, Source: sha256.Sum256([]byte(source)), Block: sha256.Sum256([]byte(block.HTML)), Reader: blogProxyReader(c), Origin: block.Origin, Methods: block.Methods, Expires: now.Add(blogProxyGrantTTL)}
+		grant := &blogProxyGrant{PostID: req.PostID, Preview: preview, Locale: locale, Source: sha256.Sum256([]byte(source)), Block: sha256.Sum256([]byte(block.HTML)), Reader: blogProxyReader(c), Origin: block.Origin, Methods: block.Methods, Expires: now.Add(blogProxyGrantTTL)}
 		blogProxyGrants.Lock()
 		for key, old := range blogProxyGrants.items {
 			if !old.Expires.After(now) {
@@ -237,10 +248,12 @@ func authorizeBlogProxy(c *gin.Context, method string, consume bool) (*blogProxy
 		writeBlogProxyError(c, http.StatusForbidden, "the target is outside this blog block")
 		return nil, false
 	}
-	post, err := blogProxyLoadPost(grant.PostID)
-	if err != nil || post == nil || !post.Published || !blogEnabled() || sha256.Sum256([]byte(post.ResolveBlogContent(grant.Locale).Content)) != grant.Source {
-		writeBlogProxyError(c, http.StatusForbidden, "the published blog block changed")
-		return nil, false
+	if !grant.Preview {
+		post, err := blogProxyLoadPost(grant.PostID)
+		if err != nil || post == nil || !post.Published || !blogEnabled() || sha256.Sum256([]byte(post.ResolveBlogContent(grant.Locale).Content)) != grant.Source {
+			writeBlogProxyError(c, http.StatusForbidden, "the published blog block changed")
+			return nil, false
+		}
 	}
 	c.Header("Access-Control-Allow-Origin", "null")
 	c.Header("Vary", "Origin")

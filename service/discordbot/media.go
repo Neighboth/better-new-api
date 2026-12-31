@@ -14,6 +14,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -665,16 +666,24 @@ func (b *Bot) generateMedia(s *discordgo.Session, m mediaCommand, settings Setti
 		b.generateVideoPanel(s, m, settings)
 		return
 	}
+	var progress *discordgo.Message
 	if m.interaction != nil {
 		err := s.InteractionRespond(m.interaction.Interaction, &discordgo.InteractionResponse{Type: discordgo.InteractionResponseDeferredChannelMessageWithSource})
 		if err != nil {
 			return
 		}
 	} else {
-		_, err := sendPanelReply(s, m.channel, m.reference, textDisplay(botText(lang, "media.processing")))
+		var err error
+		progress, err = sendPanelReply(s, m.channel, m.reference, textDisplay(botText(lang, "media.processing")))
 		if err != nil {
 			return
 		}
+	}
+	if progress != nil {
+		defer func() { _ = s.ChannelMessageDelete(m.channel, progress.ID) }()
+	}
+	if m.interaction != nil {
+		defer func() { _ = s.InteractionResponseDelete(m.interaction.Interaction) }()
 	}
 	output, err := b.runMedia(m, settings)
 	if b.ctx.Err() != nil {
@@ -692,6 +701,7 @@ func (b *Bot) generateMedia(s *discordgo.Session, m mediaCommand, settings Setti
 		"owner":  m.user,
 		"prompt": m.prompt,
 		"model":  m.modelName(settings),
+		"error":  mediaFailureKey(err),
 	}
 	if m.media.SiteUserID == 0 {
 		data["anonymous"] = "1"
@@ -758,6 +768,7 @@ func (b *Bot) generateVideoPanel(s *discordgo.Session, m mediaCommand, settings 
 		// regular channel message so it stays editable/deletable after the
 		// interaction token expires.
 		_ = respondPanel(s, m.interaction, textDisplay(botText(lang, "video.generating_title")))
+		defer func() { _ = s.InteractionResponseDelete(m.interaction.Interaction) }()
 		panel, err = sendPanelReply(s, m.channel, nil, generating...)
 	} else {
 		panel, err = sendPanelReply(s, m.channel, m.reference, generating...)
@@ -775,7 +786,7 @@ func (b *Bot) generateVideoPanel(s *discordgo.Session, m mediaCommand, settings 
 	}
 	if runErr != nil || output == nil {
 		log.Printf("Discord video generation failed: %v", runErr)
-		failData := map[string]string{"owner": m.user, "prompt": m.prompt, "model": modelName}
+		failData := map[string]string{"owner": m.user, "prompt": m.prompt, "model": modelName, "error": mediaFailureKey(runErr)}
 		failKey := registerEmbed("video_failed", failData)
 		_ = editPanelMessage(s, panel.ChannelID, panel.ID, renderEmbed(failKey, embedDescriptor{Kind: "video_failed", Data: failData}, lang)...)
 		return
@@ -1263,7 +1274,7 @@ func (l *localRelay) video(payload map[string]any, prompt, modelName string, res
 		if poll > 0 {
 			select {
 			case <-l.ctx.Done():
-				return nil, errors.New("Video processing timed out.")
+				return nil, newBotError("error.video_pending")
 			case <-time.After(5 * time.Second):
 			}
 		}
@@ -1301,10 +1312,10 @@ func (l *localRelay) video(payload map[string]any, prompt, modelName string, res
 			}, nil
 		case "queued", "pending", "submitted", "in_progress", "processing", "running":
 		default:
-			return nil, errors.New("Video generation failed.")
+			return nil, newBotError("error.video_failed")
 		}
 	}
-	return nil, errors.New("Video is still processing. Check the task before resubmitting.")
+	return nil, newBotError("error.video_pending")
 }
 
 // handleVideoComponent handles the creator-only Delete and Send to DM buttons
@@ -1417,4 +1428,29 @@ func readDiscordVideoBytes(publicURL string, limit int64) ([]byte, string, strin
 		contentType = "video/webm"
 	}
 	return data, "video" + ext, contentType
+}
+
+func mediaFailureText(lang string, data map[string]string) string {
+	if suffix, ok := strings.CutPrefix(data["error"], "error.relay_status:"); ok {
+		if status, err := strconv.Atoi(suffix); err == nil && status >= 100 && status <= 599 {
+			return botText(lang, "error.relay_status", status)
+		}
+	}
+	if key := data["error"]; key != "" && botCatalog[key] != nil {
+		return botText(lang, key)
+	}
+	return botText(lang, "error.friendly")
+}
+
+func mediaFailureKey(err error) string {
+	var known *botError
+	if errors.As(err, &known) {
+		if known.Key == "error.relay_status" && len(known.Args) == 1 {
+			return fmt.Sprintf("error.relay_status:%v", known.Args[0])
+		}
+		if botCatalog[known.Key] != nil && len(known.Args) == 0 {
+			return known.Key
+		}
+	}
+	return "error.friendly"
 }

@@ -20,6 +20,9 @@ func HandleVerifiedPaymentWebhook(provider, environment string, request *http.Re
 	if environment != "production" && environment != "sandbox" {
 		return ErrPaymentInvalid
 	}
+	if provider == setting.GatewayCryptoNow {
+		return handleCryptoNowWebhook(environment, request)
+	}
 	if provider == setting.GatewayPayGate {
 		return handlePayGateWebhook(environment, request)
 	}

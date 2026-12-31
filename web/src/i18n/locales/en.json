@@ -4421,7 +4421,7 @@
     "footer.columns.related.links.oneApi": "One API",
     "footer.columns.related.title": "Related Projects",
     "footer.defaultCopyright": "All rights reserved.",
-    "footer.new\u0061pi.projectAttributionSuffix": "All rights reserved. Designed and developed by the project contributors.",
+    "footer.newapi.projectAttributionSuffix": "All rights reserved. Designed and developed by the project contributors.",
     "For channels added after May 10, 2025, no need to remove \".\" from model names during deployment": "For channels added after May 10, 2025, no need to remove \".\" from model names during deployment",
     "For private deployments, format: https://fastgpt.run/api/openapi": "For private deployments, format: https://fastgpt.run/api/openapi",
     "For security, existing access tokens cannot be displayed. Regenerate only when you need a new token.": "For security, existing access tokens cannot be displayed. Regenerate only when you need a new token.",
@@ -10733,6 +10733,17 @@
     "Crypto donation notice submitted. It will be recorded after review and never adds wallet balance.": "Crypto donation notice submitted. It will be recorded after review and never adds wallet balance.",
     "Payment amount": "Payment amount",
     "Payment amount (merchant currency)": "Payment amount (merchant currency)",
-    "Keep your receipt. The merchant must verify the amount and model reference manually.": "Keep your receipt. The merchant must verify the amount and model reference manually."
+    "Keep your receipt. The merchant must verify the amount and model reference manually.": "Keep your receipt. The merchant must verify the amount and model reference manually.",
+    "Activity": "Activity",
+    "Request headers": "Request headers",
+    "Artificial intelligence": "Artificial intelligence",
+    "A recent successful check and free capacity are required. Test the proxy or wait for the automatic health check.": "A recent successful check and free capacity are required. Test the proxy or wait for the automatic health check.",
+    "Project public key": "Project public key",
+    "Project private key": "Project private key",
+    "Video prices by resolution (USD/s)": "Video prices by resolution (USD/s)",
+    "Optional. When configured, only priced resolutions can be used. These prices replace automatic resolution multipliers.": "Optional. When configured, only priced resolutions can be used. These prices replace automatic resolution multipliers.",
+    "CryptoNow uses cryptnow.io API v2 project keys. Configure the v2 webhook URL and wallets in the merchant dashboard. No sandbox is documented.": "CryptoNow uses cryptnow.io API v2 project keys. Configure the v2 webhook URL and wallets in the merchant dashboard. No sandbox is documented.",
+    "Final attempt": "Final attempt",
+    "The client disconnected. Further channel retries were stopped; this cancellation does not reduce model uptime.": "The client disconnected. Further channel retries were stopped; this cancellation does not reduce model uptime."
   }
 }

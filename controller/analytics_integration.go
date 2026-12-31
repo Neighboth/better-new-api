@@ -361,13 +361,20 @@ func GetProxyPoolStatistics(c *gin.Context) {
 	proxyPoolStatsCacheMu.RUnlock()
 
 	overallHistory := model.GetProxyPoolDailyUsageHistory(0, 30)
-	proxies, _ := model.ListProxyPoolProxies()
-	if proxies == nil {
-		proxies = []model.ProxyPoolProxy{}
+	summary, err := model.GetProxyPoolSummary()
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	page, err := model.ListProxyPoolProxiesPaged(1, 20, "", "")
+	if err != nil {
+		common.ApiError(c, err)
+		return
 	}
 	result := gin.H{
 		"daily_history": overallHistory,
-		"proxies":       proxies,
+		"proxies":       page.Items,
+		"summary":       summary,
 	}
 	proxyPoolStatsCacheMu.Lock()
 	proxyPoolStatsCacheData = result

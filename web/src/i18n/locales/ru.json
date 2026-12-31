@@ -4421,7 +4421,7 @@
     "footer.columns.related.links.oneApi": "Один API",
     "footer.columns.related.title": "Связанные проекты",
     "footer.defaultCopyright": "Все права защищены.",
-    "footer.new\u0061pi.projectAttributionSuffix": "Все права защищены. Разработано участниками проекта.",
+    "footer.newapi.projectAttributionSuffix": "Все права защищены. Разработано участниками проекта.",
     "For channels added after May 10, 2025, no need to remove \".\" from model names during deployment": "Для каналов, добавленных после 10 мая 2025 г., не нужно удалять \".\" из имён моделей при развёртывании",
     "For private deployments, format: https://fastgpt.run/api/openapi": "Для частных развертываний, формат: https://fastgpt.run/api/openapi",
     "For security, existing access tokens cannot be displayed. Regenerate only when you need a new token.": "В целях безопасности существующие токены доступа нельзя просмотреть повторно. Создавайте новый токен только при необходимости.",
@@ -10733,6 +10733,17 @@
     "Crypto donation notice submitted. It will be recorded after review and never adds wallet balance.": "Уведомление о криптопожертвовании отправлено. Оно будет записано после проверки и не пополнит баланс кошелька.",
     "Payment amount": "Сумма платежа",
     "Payment amount (merchant currency)": "Сумма платежа (в валюте продавца)",
-    "Keep your receipt. The merchant must verify the amount and model reference manually.": "Сохраните чек. Продавец должен вручную проверить сумму и идентификатор модели."
+    "Keep your receipt. The merchant must verify the amount and model reference manually.": "Сохраните чек. Продавец должен вручную проверить сумму и идентификатор модели.",
+    "Activity": "Активность",
+    "Request headers": "Заголовки запроса",
+    "Artificial intelligence": "Искусственный интеллект",
+    "A recent successful check and free capacity are required. Test the proxy or wait for the automatic health check.": "Нужны недавняя успешная проверка и свободные ресурсы. Проверьте прокси или дождитесь автоматической проверки.",
+    "Project public key": "Открытый ключ проекта",
+    "Project private key": "Закрытый ключ проекта",
+    "Video prices by resolution (USD/s)": "Цены видео по разрешению (USD/с)",
+    "Optional. When configured, only priced resolutions can be used. These prices replace automatic resolution multipliers.": "Необязательно. После настройки доступны только разрешения с ценой. Эти цены заменяют автоматические множители разрешения.",
+    "CryptoNow uses cryptnow.io API v2 project keys. Configure the v2 webhook URL and wallets in the merchant dashboard. No sandbox is documented.": "CryptoNow использует ключи проекта API v2 cryptnow.io. Настройте webhook v2 и кошельки в кабинете продавца. Песочница не документирована.",
+    "Final attempt": "Последняя попытка",
+    "The client disconnected. Further channel retries were stopped; this cancellation does not reduce model uptime.": "Клиент отключился. Попытки на других каналах остановлены; отмена не снижает доступность модели."
   }
 }

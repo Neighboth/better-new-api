@@ -75,7 +75,9 @@ function GatewayProfileFields(props: {
     secret?: boolean
   }[] = [
     { key: 'callback_origin', label: t('Merchant callback origin') },
-    { key: 'pay_currency', label: t('Payment currency code') },
+    ...(props.provider === 'cryptonow'
+      ? []
+      : [{ key: 'pay_currency' as const, label: t('Payment currency code') }]),
   ]
   if (props.provider === 'paygate') {
     fields.push(
@@ -86,8 +88,22 @@ function GatewayProfileFields(props: {
     )
   } else {
     fields.push(
-      { key: 'api_key', label: t('API key'), secret: true },
-      { key: 'callback_secret', label: t('Webhook secret'), secret: true }
+      {
+        key: 'api_key',
+        label:
+          props.provider === 'cryptonow'
+            ? t('Project public key')
+            : t('API key'),
+        secret: true,
+      },
+      {
+        key: 'callback_secret',
+        label:
+          props.provider === 'cryptonow'
+            ? t('Project private key')
+            : t('Webhook secret'),
+        secret: true,
+      }
     )
   }
   if (props.provider === 'nowpayments') {
@@ -187,25 +203,9 @@ function GatewayConfigForm(props: {
   const supportsSandbox =
     props.config.provider === 'nowpayments' ||
     props.config.provider === 'epayvista'
-  if (props.config.provider === 'cryptonow') {
-    return (
-      <div role='note' className='rounded-lg border p-4'>
-        <h4 className='font-medium'>CryptoNow</h4>
-        <p className='text-muted-foreground text-sm'>
-          {t(
-            'CryptoNow is disabled: an official merchant API and authenticated callback contract could not be verified.'
-          )}
-        </p>
-      </div>
-    )
-  }
 
   return (
-    <form
-      className='space-y-4 rounded-lg border p-4'
-      onSubmit={form.handleSubmit((value) => mutation.mutate(value))}
-      data-no-autosubmit='true'
-    >
+    <div className='space-y-4 rounded-lg border p-4' data-no-autosubmit='true'>
       <h4 className='font-medium'>
         {paymentProviderNames[props.config.provider]}
       </h4>
@@ -225,7 +225,9 @@ function GatewayConfigForm(props: {
         ) : (
           <p className='text-muted-foreground text-sm'>
             {t(
-              'PayGate does not document a sandbox. Only a provisioned dedicated API and your own checkout domain are supported.'
+              props.config.provider === 'cryptonow'
+                ? 'CryptoNow uses cryptnow.io API v2 project keys. Configure the v2 webhook URL and wallets in the merchant dashboard. No sandbox is documented.'
+                : 'PayGate does not document a sandbox. Only a provisioned dedicated API and your own checkout domain are supported.'
             )}
           </p>
         )}
@@ -287,6 +289,9 @@ function GatewayConfigForm(props: {
             )}
           </p>
         )}
+        {props.config.provider === 'cryptonow' && (
+          <p className='text-muted-foreground text-xs break-all'>{`${form.watch('production.callback_origin').replace(/\/$/, '')}/api/payments/webhook/cryptonow/production`}</p>
+        )}
         <p className='text-muted-foreground text-xs'>
           {t(
             'Use separate production and sandbox credentials. Provider minimums are checked again when an order is created.'
@@ -307,15 +312,22 @@ function GatewayConfigForm(props: {
         {mutation.isSuccess && (
           <p role='status'>{t('Payment settings saved')}</p>
         )}
-        <Button type='submit' disabled={mutation.isPending || props.disabled}>
+        <Button
+          type='button'
+          onClick={form.handleSubmit((value) => mutation.mutate(value))}
+          disabled={mutation.isPending || props.disabled}
+        >
           {t('Save provider settings')}
         </Button>
       </fieldset>
-    </form>
+    </div>
   )
 }
 
-export function VerifiedPaymentSettings(props: { disabled?: boolean }) {
+export function VerifiedPaymentSettings(props: {
+  disabled?: boolean
+  provider?: PaymentGatewayConfig['provider']
+}) {
   const { t } = useTranslation()
   const query = useQuery({
     queryKey: ['payments', 'config'],
@@ -323,7 +335,7 @@ export function VerifiedPaymentSettings(props: { disabled?: boolean }) {
     retry: false,
   })
   return (
-    <section className='mt-8 space-y-4'>
+    <section className='space-y-4'>
       <h3 className='text-lg font-medium'>
         {t('Additional payment providers')}
       </h3>
@@ -343,13 +355,17 @@ export function VerifiedPaymentSettings(props: { disabled?: boolean }) {
           </Button>
         </div>
       )}
-      {query.data?.map((config) => (
-        <GatewayConfigForm
-          key={config.provider}
-          config={config}
-          disabled={props.disabled}
-        />
-      ))}
+      {query.data
+        ?.filter(
+          (config) => !props.provider || config.provider === props.provider
+        )
+        .map((config) => (
+          <GatewayConfigForm
+            key={config.provider}
+            config={config}
+            disabled={props.disabled}
+          />
+        ))}
     </section>
   )
 }

@@ -217,7 +217,7 @@ func runWarpSession(ctx context.Context, inst *warpTunnelInstance, dataDir strin
 	signalReady := func() { readyOnce.Do(func() { close(readyCh) }) }
 	client, err := newWarpRuntimeClient(warp.Config{
 		DataDir:   dataDir,
-		Endpoints: append([]string(nil), warpEndpoints...),
+		Endpoints: configuredWarpEndpoints(),
 		OnReady:   signalReady,
 	})
 	if err != nil {
@@ -439,4 +439,21 @@ func HandleUnifiedRateLimit(channelID int, failedProxy string) bool {
 	}
 	_, _ = RotatePsiphonForChannel(channelID, failedProxy)
 	return false
+}
+
+// Operators may provide endpoints reachable from their network. An empty
+// setting retains the built-in list. WARP still requires a verified handshake.
+func configuredWarpEndpoints() []string {
+	value := strings.TrimSpace(os.Getenv("WARP_ENDPOINTS"))
+	if value == "" {
+		return append([]string(nil), warpEndpoints...)
+	}
+	endpoints := []string{}
+	for _, entry := range strings.Split(value, ",") {
+		entry = strings.TrimSpace(entry)
+		if entry != "" {
+			endpoints = append(endpoints, entry)
+		}
+	}
+	return endpoints
 }

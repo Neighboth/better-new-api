@@ -1,15 +1,15 @@
 # 13 Aralık 2026 — kullanıcı isteği, yeniden denetim ve devam kaydı
 
-**Son durum — 31 Aralık 2026, Round 6:** Güncel kapsam ve madde durumları
-[36 maddelik kabul kaydında](docs/ROUND6-ACCEPTANCE-2026-12-30.md), ayrıntılı
-uygulama ve test sonuçları [teslim raporunda](docs/ROUND6-DELIVERY-2026-12-31.md),
-dağıtım koşulları [deployment notlarında](docs/ROUND6-DEPLOYMENT-NOTES.md).
-Aşağıdaki Dilim 51 özeti ve 30 Aralık ara kayıtları tarihsel durumdur. Eski
-tek frontend hatası, çalışan ajanlar, eksik OpenRouter araştırması, task fiyatı,
-merkezi router/migration/çeviri ve WSL runtime engeli güncel sonuç yerine
-kullanılmaz. Son kullanıcı isteğiyle yeni SS turu yapılmadı. Tam sandbox host
-gizliliği, production Studio 401 nedeni, CryptoNow sözleşmesi ve canlı medya/
-sağlayıcı kabul sınırları açıkça korunur. Round 6 kapanış kaydı dosyanın sonundadır.
+**Son durum — Round 7, 1 Ocak 2027:** Kullanıcının sonraki 33 maddelik onarım
+talebi ve güncel sonuçlar [Round 7 raporunda](docs/ROUND7-REPAIRS.md) tutulur.
+Çalışma ana ajan tarafından yapıldı; yeni subagent veya kapsamlı SS/tam suite
+başlatılmadı. Üretim CasaOS/Docker ortamı doğrudan incelendi, renderer ve
+cgroup/AppArmor sandbox yolu kuruldu. WARP UDP dönüş trafiği, Aepi 401,
+Sub2API resmi istemci şartı ve tam host kapasitesi gizliliği açık sınırlardır.
+Aşağıdaki Round 6 ve daha eski kayıtlar tarihseldir; özellikle CryptoNow doğru
+cryptnow.io v2 sözleşmesiyle bu turda güncellendi. Round 6 kabul ve test geçmişi
+[kabul kaydında](docs/ROUND6-ACCEPTANCE-2026-12-30.md) ve
+[teslim raporunda](docs/ROUND6-DELIVERY-2026-12-31.md) korunur.
 
 **Güncel kapsam notu (Dilim 51):** 20 Aralık'taki genişletilmiş proxy/tünel isteği nedeniyle R29–R32 yeniden `IN_PROGRESS`. Hourly uncapped public-list ingestion, automatic pinned Psiphon runtime provisioning, and the SMTP timeout-fixture repair are implemented and pass local Go/build checks. Psiphon clientlib Go-kütüphanesi gömme araştırması 21 Aralık'ta tamamlandı ve **uygulanmadı**: process-global notice writer/datastore per-channel yaşam döngüsüyle çakışıyor, kurulu Go 1.27.0'da runtime panic var, GPL-3.0 kararı çözülmedi; üretim alt süreç olarak kalıyor. Bilinmeyen proxy türleri artık ayrı `proxy_protocol` metadatasından gelir ve tür hücresi boş gösterilir (URL scheme'den türetilmez). The full frontend suite remains 1 test short of green. Tor/WARP/WireGuard transports, channel-target admission, and live evidence of 24 distinct exits remain incomplete. `VERIFIED_LOCAL` applies only to the stated environment and behavior. GitHub push is not production deployment.
 
@@ -2012,3 +2012,46 @@ ve [teslim raporunda](docs/ROUND6-DELIVERY-2026-12-31.md); işletim önkoşullar
 - R6-36 VERIFIED_DELIVERY; R6-35 yeni tam frontend PASS kanıtı bulunmadığından
   PARTIAL. Kullanıcı yeni ayrıntılı test/SS turunu kaldırdı. Yukarıdaki
   production/altyapı/sözleşme eksikleri Git teslimiyle kapatılmaz.
+
+
+## Round 7 kapanış — 33 onarım, üretim düzeltmesi ve teslim (1 Ocak 2027)
+
+Bu bölüm önceki Round 6 kayıtlarını geçersizleştirmez; sonraki 33 maddelik kullanıcı geri bildirimine aittir. Kullanıcı normal subagent işini ve kapsamlı SS/tam-suite turunu kaldırdı. Çalışma ana ajan tarafından yapıldı. Ayrıntılı madde tablosu, mapping örneği, ödeme kaynakları ve gerçek sınırlar [Round 7 raporunda](docs/ROUND7-REPAIRS.md).
+
+- Blog public-origin ve admin draft-preview grant onarıldı; SSRF/reader/revision/method sınırları korundu. Framing yasakları kaldırılmadı.
+- Studio dashboard auth, agent/stream/tools ilk kanal seçimi ve Responses-only uyumluluğu onarıldı. Gerçek Aepi anahtarı doğrudan 401; Sub2API resmi istemci şartıyla 403 verdi. Bu dış retler çözüldü sayılmaz.
+- Proxy pool 831k+ envanter için SQL summary, bounded seçim/listeleme ve indeksler kullanıyor. Gerçek WARP testlerinde yalnız giden UDP görüldü; bağlantı kurulamadı.
+- İstek header allowlist, son attempt, downstream499 metrik ayrımı, prompt alias katalog/group/provider/fiyat mirası, video çözünürlük USD/s tarifesi ve remix mirası eklendi.
+- Model/AA/modality/status selector/bağış switch düzeni, görünen model adları, AI destek etiketi ve 11 yeni metin × 8 dil tamamlandı. Sıfır gözlemli model özeti kullanıcı tercihiyle %100 yeşil; ölçülmüş tarihçe boşlukları null.
+- Discord yalnız-mention selamlama, AI kanalında kullanıcı+kanal geçmişi, display name, embed boş satırı ve terminal medya temizliği düzeltildi; canlı Discord üretim kabulü yapılmadı.
+- Dört sağlayıcı üst sekmelere taşındı; doğru cryptnow.io v2 imzalı invoice/response/webhook sözleşmesi uygulandı. Direct Link doğrulanmış HTTPS hedefini doğrudan açıyor. Gerçek merchant ödemesi yapılmadı.
+- .env.example ve renderer host/service/AppArmor örnekleri genişletildi. docker-compose.yml değişmedi.
+
+### Üretimde gözlenen sonuç
+
+Public https://pixrouter.com/api/status HTTP200/success=true/version r7-31c5425f6021. Son container c1760aca51a5, pixrouter-api:r7-31c5425f6021, restart0. Binary SHA256: 31c5425f60212facb42d2640898c13100b9af5ee6bac679091cf0e4e7aec9e8d. Orijinal container/image ve 796330163-byte SQL gzip root-only /opt/pixrouter-r7/backups/20261231T212317Z altında korunuyor.
+
+| Gerçek API / kontrol | Gözlenen sonuç |
+| --- | --- |
+| Statistics 30d refresh | 7.166s; HTTP200/success=true, 213977 consume, 31 bucket |
+| Statistics aynı görünüm cache | 0.004s; HTTP200/success=true |
+| Sandbox Python | 0.523s; bwrap exit0, guestUID0; host /data ve Docker socket görünmüyor |
+| Web reader render | 6.541s; rendered=true, 2540byte |
+| Proxy listesi önceki R7 image | 0.021s; HTTP200/success=true |
+| Süreç / servis / log | API UID/GID10001, CapEff0; renderer active; son150 satırda panic/statistics deadline yok |
+
+Statistics gerçek kök nedeninde büyük logs.other payload alanının CASE içinde okunması 45s+ sürdü. Ana tarama hafif sütunlara, BYOG dar sorguya ayrıldı; MySQL zaman indeksi zorlandı. 20s DB context, 250k key bütçesi, iki compute slotu ve cache/singleflight korumaları tutuldu. Son SQLite controller testi boş grup sütunu quoting hatasını da yakalayıp güvenli helper ile düzeltti.
+
+Sandbox private-container cgroup bootstrap ve dar host AppArmor profiliyle gerçek üretim Docker kurulumunda çalıştı. Container host-network/privileged ayarları önceden vardı ve korundu; container seviyesinde unprivileged kurulum denmez. Ortak kernel sysinfo üzerinden host toplam kapasitesini açığa çıkarabilir; tam host gizliliği/microVM gereksinimi (#33) TAMAMLANMADI. Renderer APIye Docker socket vermeyen özel Unix socket ve izole pinned browser worker kullanır.
+
+Geçici doğrulama PAT yalnız NULL alana CAS ile atandı ve finally içinde kaldırıldı. Son gözlem: NULL=true ve private marker yok. Mevcut parola/session, WARP identity ve kanal anahtarları değiştirilmedi. CasaOS yeniden oluşturma işleminde yeni socket/env/mount ayarlarının korunması gereği Round7 raporunda kaydedildi.
+
+### Odaklı doğrulama ve Git teslimi
+
+- Go son odaklı altı paket PASS: middleware0.212s/controller7.964s/relay-helper1.149s/model0.673s/service0.850s/Discord0.741s.
+- İstatistik son model1.858s/controller3.402s PASS; BYOG ve tarih/kanal/model/grup/user/excluded-user filtreleri SQL summary/series ile eşleşti. Prompt alias mirası ve video remix/ücret regresyonları ayrıca PASS.
+- Frontend beş dosyada toplam38 test PASS: ilk birleşik koşumdaki AA beklentisi düzeltildikten sonra AA14 ayrıca PASS, diğer dört dosyada24 PASS. İlk hatalı log tek başına 38PASS kanıtı sayılmaz.
+- Son typecheck ve build:check PASS; 34 değişen TS/TSX format PASS, oxlint0error/32warning. Tüm repo lint veya yeni tam-suite PASS iddiası yok.
+- Son Linux/amd64 CGO0 Go1.26.1 binary build PASS ve remote SHA256 eşit. Değişen63Go dosyası gofmt temiz. 113 değişen/yeni metinde strictUTF8/BEL/NUL/replacement/private-key-block taraması temiz.
+- Yeni kapsamlı SS veya tam-suite başlatılmadı. Gerçek merchant/Discord/ücretli medya kabulü ve tüm-provider garantisi yok.
+- Bu kapanış kaynak, test ve host dağıtım notlarıyla birlikte main üzerinde commit/push teslimine dahildir; gerçek son ref ve temiz çalışma ağacı sonucu kullanıcı yanıtında verilir.

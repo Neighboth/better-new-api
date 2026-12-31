@@ -53,7 +53,7 @@ func IsLegacyDonationProvider(provider string) bool {
 }
 
 func IsAllowedDonationProviderID(provider string) bool {
-	return slices.Contains([]string{setting.GatewayPayGate, setting.GatewayNOWPayments, setting.GatewayEPayVista}, provider) ||
+	return slices.Contains([]string{setting.GatewayPayGate, setting.GatewayNOWPayments, setting.GatewayEPayVista, setting.GatewayCryptoNow}, provider) ||
 		IsLegacyDonationProvider(provider)
 }
 

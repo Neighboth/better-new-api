@@ -146,6 +146,7 @@ export interface LogOtherData {
     requested_model?: string
     served_model?: string
     // Admin-only: every attempt of the fallback chain before the answer.
+    request_headers?: Record<string, string>
     fallback_chain?: Array<{
       model?: string
       requested_model?: string

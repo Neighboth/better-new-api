@@ -63,7 +63,7 @@ type webpageRenderMessage struct {
 }
 
 func WebpageRendererConfigured() bool {
-	return strings.TrimSpace(os.Getenv("WEBPAGE_RENDERER_IMAGE")) != ""
+	return strings.TrimSpace(os.Getenv("WEBPAGE_RENDERER_IMAGE")) != "" || strings.TrimSpace(os.Getenv("WEBPAGE_RENDERER_SOCKET")) != ""
 }
 
 // Rendering never inherits permissive private-network settings or proxy/TLS
@@ -288,6 +288,40 @@ func RenderWebpage(ctx context.Context, target string) (*RenderedWebpage, error)
 }
 
 func renderWebpageWorker(ctx context.Context, target, name string, client *http.Client) (*RenderedWebpage, error) {
+	if socket := strings.TrimSpace(os.Getenv("WEBPAGE_RENDERER_SOCKET")); socket != "" {
+		if err := validateWebpageRenderURL(target); err != nil {
+			return nil, err
+		}
+		select {
+		case webpageRenderSlots <- struct{}{}:
+		default:
+			return nil, ErrWebpageRendererBusy
+		}
+		defer func() { <-webpageRenderSlots }()
+		ctx, cancel := context.WithTimeout(ctx, webpageRenderTimeout)
+		defer cancel()
+		conn, err := (&net.Dialer{}).DialContext(ctx, "unix", socket)
+		if err != nil {
+			return nil, ErrWebpageRendererUnavailable
+		}
+		defer conn.Close()
+		_ = conn.SetDeadline(time.Now().Add(webpageRenderTimeout))
+		done := make(chan struct{})
+		defer close(done)
+		go func() {
+			select {
+			case <-ctx.Done():
+				_ = conn.Close()
+			case <-done:
+			}
+		}()
+		initial, _ := common.Marshal(webpageRenderMessage{Type: "start", URL: target})
+		if _, err := conn.Write(append(initial, '\n')); err != nil {
+			return nil, ErrWebpageRendererUnavailable
+		}
+		broker := webpageResourceBroker{client: client}
+		return broker.serve(ctx, conn, conn)
+	}
 	image := strings.TrimSpace(os.Getenv("WEBPAGE_RENDERER_IMAGE"))
 	if image == "" {
 		return nil, ErrWebpageRendererUnavailable

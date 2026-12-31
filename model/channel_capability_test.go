@@ -1,6 +1,7 @@
 package model
 
 import (
+	"net/http"
 	"testing"
 
 	"github.com/QuantumNous/new-api/constant"
@@ -247,4 +248,12 @@ func TestIsAgentClientUserAgent(t *testing.T) {
 	assert.False(t, IsAgentClientUserAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64)"))
 	assert.False(t, IsAgentClientUserAgent("OpenAI/NodeJS/4.0"))
 	assert.False(t, IsAgentClientUserAgent("   "))
+}
+
+func TestSDKAgentHeadersEnableAgentOnlyRouting(t *testing.T) {
+	request := &http.Request{Header: http.Header{}}
+	request.Header.Set("User-Agent", "OpenAI/NodeJS/6")
+	assert.False(t, IsAgentRequest(request))
+	request.Header.Set("X-Title", "Kilo Code")
+	assert.True(t, IsAgentRequest(request))
 }

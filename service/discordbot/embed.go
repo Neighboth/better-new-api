@@ -213,7 +213,7 @@ func renderEmbed(key string, desc embedDescriptor, lang string) []discordgo.Mess
 			field(botText(lang, "label.prompt"), data["prompt"]),
 			field(botText(lang, "label.model"), modelDisplayName(data["model"])),
 			"",
-			botText(lang, "error.friendly"),
+			mediaFailureText(lang, data),
 		}
 		return []discordgo.MessageComponent{
 			textDisplay(strings.Join(lines, "\n")),
@@ -238,7 +238,7 @@ func renderEmbed(key string, desc embedDescriptor, lang string) []discordgo.Mess
 			lines = append(lines, field(botText(lang, "label.size"), size))
 		}
 		if desc.Kind == "image_failed" {
-			lines = append(lines, botText(lang, "error.friendly"))
+			lines = append(lines, mediaFailureText(lang, data))
 		} else {
 			lines = append(lines, field(botText(lang, "label.status"), botText(lang, statusKey)))
 		}

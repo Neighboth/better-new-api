@@ -4421,7 +4421,7 @@
     "footer.columns.related.links.oneApi": "One API",
     "footer.columns.related.title": "İlgili projeler",
     "footer.defaultCopyright": "Tüm hakları saklıdır.",
-    "footer.new\u0061pi.projectAttributionSuffix": "Tüm hakları saklıdır. Proje katkıda bulunanları tarafından tasarlanmış ve geliştirilmiştir.",
+    "footer.newapi.projectAttributionSuffix": "Tüm hakları saklıdır. Proje katkıda bulunanları tarafından tasarlanmış ve geliştirilmiştir.",
     "For channels added after May 10, 2025, no need to remove \".\" from model names during deployment": "10 Mayıs 2025'ten sonra eklenen kanallar için, dağıtım sırasında model adlarındaki \".\" işaretlerini kaldırmaya gerek yoktur",
     "For private deployments, format: https://fastgpt.run/api/openapi": "Özel dağıtımlar için format: https://fastgpt.run/api/openapi",
     "For security, existing access tokens cannot be displayed. Regenerate only when you need a new token.": "Güvenlik nedeniyle, mevcut erişim anahtarları tekrar görüntülenemez. Yalnızca yeni bir anahtara ihtiyacınız olduğunda yeniden oluşturun.",
@@ -10733,6 +10733,17 @@
     "Crypto donation notice submitted. It will be recorded after review and never adds wallet balance.": "Kripto bağış bildirimi gönderildi. İncelemeden sonra kaydedilecek ve cüzdan bakiyesi eklemeyecek.",
     "Payment amount": "Ödeme tutarı",
     "Payment amount (merchant currency)": "Ödeme tutarı (iş yerinin para biriminde)",
-    "Keep your receipt. The merchant must verify the amount and model reference manually.": "Makbuzunuzu saklayın. Satıcının tutarı ve model referansını elle doğrulaması gerekir."
+    "Keep your receipt. The merchant must verify the amount and model reference manually.": "Makbuzunuzu saklayın. Satıcının tutarı ve model referansını elle doğrulaması gerekir.",
+    "Activity": "Etkinlik",
+    "Request headers": "İstek başlıkları",
+    "Artificial intelligence": "Yapay zeka",
+    "A recent successful check and free capacity are required. Test the proxy or wait for the automatic health check.": "Güncel bir başarılı kontrol ve boş kapasite gerekir. Proxy’yi test edin veya otomatik sağlık kontrolünü bekleyin.",
+    "Project public key": "Proje public key",
+    "Project private key": "Proje private key",
+    "Video prices by resolution (USD/s)": "Çözünürlüğe göre video fiyatları (USD/sn)",
+    "Optional. When configured, only priced resolutions can be used. These prices replace automatic resolution multipliers.": "İsteğe bağlıdır. Ayarlandığında yalnız fiyatı girilmiş çözünürlükler kullanılabilir. Bu fiyatlar otomatik çözünürlük çarpanlarının yerine geçer.",
+    "CryptoNow uses cryptnow.io API v2 project keys. Configure the v2 webhook URL and wallets in the merchant dashboard. No sandbox is documented.": "CryptoNow, cryptnow.io API v2 proje anahtarlarını kullanır. V2 webhook adresini ve cüzdanları sağlayıcı panelinden ayarlayın. Belgelenmiş sandbox desteği yoktur.",
+    "Final attempt": "Son deneme",
+    "The client disconnected. Further channel retries were stopped; this cancellation does not reduce model uptime.": "İstemci bağlantıyı kesti. Diğer kanal denemeleri durduruldu; bu iptal modelin uptime oranını düşürmez."
   }
 }

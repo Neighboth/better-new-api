@@ -182,7 +182,7 @@ func TestStudioVideoAsyncSessionSurvivesDisconnectAndKeepsTaskPrivate(t *testing
 	}
 }
 
-func TestStudioVideoRejectsPATAndExpiredSessionBeforeProvider(t *testing.T) {
+func TestStudioVideoRejectsMissingAndExpiredSessionBeforeProvider(t *testing.T) {
 	var calls atomic.Int32
 	engine, session := setupStudioVideoAuth(t, func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
@@ -191,7 +191,7 @@ func TestStudioVideoRejectsPATAndExpiredSessionBeforeProvider(t *testing.T) {
 	pat := "studio-personal-access-fixture"
 	require.NoError(t, model.UpdateUserAccessToken(945, pat))
 	require.NoError(t, model.DB.Model(&model.UserSession{}).Where("sid = ?", session.Session.SID).Update("expires_at", time.Now().Add(-time.Minute).Unix()).Error)
-	for _, token := range []string{"", pat, session.AccessToken} {
+	for _, token := range []string{"", session.AccessToken} {
 		request := httptest.NewRequest(http.MethodPost, "/pg/videos/generations", bytes.NewBufferString(`{"model":"seedance-2.0-fast","prompt":"blue"}`))
 		request.Header.Set("Content-Type", "application/json")
 		if token != "" {
@@ -223,5 +223,25 @@ func TestStudioVideoDistinguishesProviderUnauthorizedFromGatewayAuth(t *testing.
 
 	assert.EqualValues(t, 1, calls.Load(), "an authenticated dashboard request must reach the provider")
 	assert.NotContains(t, response.Body.String(), `"error_code":"unauthorized"`)
-	assert.Contains(t, response.Body.String(), "upstream provider key rejected")
+	assert.Equal(t, http.StatusBadGateway, response.Code)
+	assert.Contains(t, response.Body.String(), "upstream authentication rejected (HTTP 401)")
+}
+
+func TestStudioVideoDashboardPATReachesProvider(t *testing.T) {
+	var calls atomic.Int32
+	engine, _ := setupStudioVideoAuth(t, func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = w.Write([]byte("{\"id\":\"pat-job\",\"status\":\"queued\"}"))
+	})
+	pat := "studio-personal-access-fixture"
+	require.NoError(t, model.UpdateUserAccessToken(945, pat))
+	request := httptest.NewRequest(http.MethodPost, "/pg/videos/generations", bytes.NewBufferString("{\"model\":\"seedance-2.0-fast\",\"prompt\":\"blue\"}"))
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Authorization", "Bearer "+pat)
+	response := httptest.NewRecorder()
+	engine.ServeHTTP(response, request)
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	assert.EqualValues(t, 1, calls.Load())
 }

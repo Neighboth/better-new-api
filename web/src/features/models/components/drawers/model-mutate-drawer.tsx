@@ -133,6 +133,9 @@ const extendedModelFormSchema = z.object({
   ),
   official_status_provider: z.string().optional(),
   official_status_component: z.string().optional(),
+  video_second_prices: z
+    .record(z.string(), z.number().finite().min(0).max(1000))
+    .optional(),
   prompt_model_enabled: z.boolean().optional(),
   prompt_model_backend: z.string().optional(),
   prompt_model_system_prompt: z.string().optional(),
@@ -523,6 +526,7 @@ export function ModelMutateDrawer({
       output_modalities: [],
       official_status_provider: '',
       official_status_component: '',
+      video_second_prices: {},
       prompt_model_enabled: false,
       prompt_model_backend: '',
       prompt_model_system_prompt: '',
@@ -695,6 +699,7 @@ export function ModelMutateDrawer({
         output_modalities: model.output_modalities || [],
         official_status_provider: model.official_status_provider || '',
         official_status_component: model.official_status_component || '',
+        video_second_prices: model.video_second_prices ?? {},
         prompt_model_enabled: Boolean(model.prompt_model_enabled),
         prompt_model_backend: model.prompt_model_backend || '',
         prompt_model_system_prompt: model.prompt_model_system_prompt || '',
@@ -745,6 +750,7 @@ export function ModelMutateDrawer({
         output_modalities: [],
         official_status_provider: '',
         official_status_component: '',
+        video_second_prices: {},
         prompt_model_enabled: false,
         prompt_model_backend: '',
         prompt_model_system_prompt: '',
@@ -804,6 +810,10 @@ export function ModelMutateDrawer({
           tags: Array.isArray(values.tags) ? values.tags.join(',') : '',
           status: values.status ? 1 : 0,
           sync_official: values.sync_official ? 1 : 0,
+          video_second_prices:
+            pricingMode === 'duration_second'
+              ? (values.video_second_prices ?? {})
+              : {},
           prompt_model_enabled: promptEnabled,
           prompt_model_backend: promptEnabled ? promptBackend : '',
           prompt_model_system_prompt: promptEnabled ? promptText : '',
@@ -1999,6 +2009,60 @@ export function ModelMutateDrawer({
                   </FormItem>
                 )}
 
+                {pricingMode === 'duration_second' && (
+                  <section className='space-y-3 rounded-lg border p-3'>
+                    <h4 className='text-sm font-medium'>
+                      {t('Video prices by resolution (USD/s)')}
+                    </h4>
+                    <p className='text-muted-foreground text-xs'>
+                      {t(
+                        'Optional. When configured, only priced resolutions can be used. These prices replace automatic resolution multipliers.'
+                      )}
+                    </p>
+                    <div className='grid grid-cols-2 gap-3 sm:grid-cols-3'>
+                      {['480p', '720p', '1080p', '1440p', '2160p'].map(
+                        (resolution) => (
+                          <div className='space-y-1' key={resolution}>
+                            <Label htmlFor={`video-price-${resolution}`}>
+                              {resolution === '2160p'
+                                ? '4K / 2160p'
+                                : resolution}
+                            </Label>
+                            <Input
+                              id={`video-price-${resolution}`}
+                              type='number'
+                              min='0'
+                              max='1000'
+                              step='0.000001'
+                              value={
+                                form.watch('video_second_prices')?.[
+                                  resolution
+                                ] ?? ''
+                              }
+                              onChange={(event) => {
+                                const prices = {
+                                  ...form.getValues('video_second_prices'),
+                                }
+                                if (event.target.value === '') {
+                                  delete prices[resolution]
+                                } else {
+                                  prices[resolution] = Number(
+                                    event.target.value
+                                  )
+                                }
+                                form.setValue('video_second_prices', prices, {
+                                  shouldDirty: true,
+                                  shouldValidate: true,
+                                })
+                              }}
+                            />
+                          </div>
+                        )
+                      )}
+                    </div>
+                  </section>
+                )}
+
                 {pricingMode === 'characters' && (
                   <FormItem>
                     <FormLabel>
@@ -2475,7 +2539,7 @@ export function ModelMutateDrawer({
                 )}
               />
 
-              <div className='mt-4 border-t pt-2'>
+              <div className='mt-4'>
                 <FormField
                   control={form.control}
                   name='is_pinned'

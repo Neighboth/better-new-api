@@ -3,6 +3,13 @@ import { useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import {
   getOfficialStatusComponents,
   getOfficialStatusProviders,
 } from '@/features/pricing/lib/model-status'
@@ -42,18 +49,27 @@ export function ModelStatusFields(props: {
     <div className='grid gap-3 rounded-lg border p-3 sm:grid-cols-2'>
       <label className='space-y-1.5 text-xs font-medium'>
         <span>{t('Official status provider')}</span>
-        <select
-          className='border-input bg-background flex h-9 w-full rounded-md border px-3 text-sm font-normal'
-          value={props.provider}
-          onChange={(event) => props.onProviderChange(event.target.value)}
+        <Select
+          value={props.provider || '__none'}
+          onValueChange={(value) =>
+            props.onProviderChange(value === '__none' ? '' : (value ?? ''))
+          }
         >
-          <option value=''>{t('No official status')}</option>
-          {providersQuery.data?.map((provider) => (
-            <option key={provider.id} value={provider.id}>
-              {provider.name}
-            </option>
-          ))}
-        </select>
+          <SelectTrigger
+            className='w-full'
+            aria-label={t('Official status provider')}
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value='__none'>{t('No official status')}</SelectItem>
+            {providersQuery.data?.map((provider) => (
+              <SelectItem key={provider.id} value={provider.id}>
+                {provider.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
         <span className='text-muted-foreground block font-normal'>
           {t(
             'Only built-in status providers are allowed; arbitrary status URLs are not fetched.'
@@ -63,23 +79,32 @@ export function ModelStatusFields(props: {
 
       <label className='space-y-1.5 text-xs font-medium'>
         <span>{t('Published component')}</span>
-        <select
-          className='border-input bg-background flex h-9 w-full rounded-md border px-3 text-sm font-normal disabled:opacity-60'
-          value={props.component}
+        <Select
+          value={props.component || '__none'}
           disabled={!props.provider || componentsQuery.isLoading}
-          onChange={(event) => props.onComponentChange(event.target.value)}
+          onValueChange={(value) =>
+            props.onComponentChange(value === '__none' ? '' : (value ?? ''))
+          }
         >
-          <option value=''>
-            {componentsQuery.isLoading
-              ? t('Loading components...')
-              : t('Select a component')}
-          </option>
-          {componentsQuery.data?.map((component) => (
-            <option key={component.id} value={component.id}>
-              {component.name}
-            </option>
-          ))}
-        </select>
+          <SelectTrigger
+            className='w-full'
+            aria-label={t('Published component')}
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value='__none'>
+              {componentsQuery.isLoading
+                ? t('Loading components...')
+                : t('Select a component')}
+            </SelectItem>
+            {componentsQuery.data?.map((component) => (
+              <SelectItem key={component.id} value={component.id}>
+                {component.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
         {componentsQuery.isError && (
           <span className='text-destructive block font-normal'>
             {t('Published components could not be loaded.')}

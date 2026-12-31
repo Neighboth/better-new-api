@@ -114,7 +114,8 @@ export function ModelsSection(props: ModelsSectionProps) {
           content: [
             {
               key: (datum: Record<string, unknown>) =>
-                String(datum?.model ?? ''),
+                props.history.models.find((row) => row.name === datum?.model)
+                  ?.display_name || String(datum?.model ?? ''),
               value: (datum: Record<string, unknown>) =>
                 formatTokens(Number(datum?.tokens) || 0),
             },
@@ -161,7 +162,7 @@ export function ModelsSection(props: ModelsSectionProps) {
       },
       animationAppear: { duration: 500 },
     }
-  }, [chartGridColor, chartTextColor, orderedPoints, t])
+  }, [chartGridColor, chartTextColor, orderedPoints, props.history.models, t])
 
   return (
     <section className='bg-card overflow-hidden rounded-lg border'>

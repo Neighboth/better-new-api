@@ -20,7 +20,44 @@ sets `requires_javascript: true`, and includes a notice in the markdown. Default
 reads of those pages instead propagate renderer unavailable/busy/timeout,
 upstream HTTP, empty DOM or access-challenge errors. Metadata is not rendered DOM.
 
-## Deployment
+## Private Unix socket deployment (preferred)
+
+Run `broker.py` as a host service. The API container needs neither Docker CLI
+nor the Docker socket. Copy `broker.py`, `seccomp.json` and the supplied systemd
+unit to a root-owned `/opt/pixrouter-renderer` installation. Build the image,
+record an approved `@sha256:` digest, and fill in `broker.env.example` as
+`/etc/pixrouter-renderer.env` (root-owned, mode 0600). Install
+`pixrouter-renderer.service` in `/etc/systemd/system`, then run:
+
+```sh
+systemctl daemon-reload
+systemctl enable --now pixrouter-renderer.service
+```
+
+`WEBPAGE_RENDERER_CLIENT_UID` must match the API's runtime UID and GID, normally
+10001. The broker creates a root-owned 0750 directory with that group and a 0600
+socket owned by that UID. Mount `/run/pixrouter-renderer` read-only into the API
+at the same path, and configure:
+
+```sh
+WEBPAGE_RENDERER_SOCKET=/run/pixrouter-renderer/render.sock
+```
+
+Mount the directory, rather than the socket inode, so a broker restart can
+replace the socket. Do not expose this service over TCP or share the directory
+with unrelated workloads. Peer credentials restrict callers to the configured
+UID. The host launcher accepts only a start URL followed by the bounded resource
+protocol; the image, security profile and Docker arguments are fixed by the
+operator. At most two workers run, with a 30-second launcher deadline and bounded
+traffic/buffers. The API continues to enforce SSRF and resource-response limits.
+
+The supplied `pixrouter-bwrap-userns.apparmor` profile is for the separate code
+sandbox on Ubuntu restricted-userns hosts. Install/load it on the host and set
+`PLAYGROUND_SANDBOX_APPARMOR_PROFILE=pixrouter-bwrap` in the API. This does not
+replace the browser seccomp profile, delegate cgroups, or disable global AppArmor
+policy. See `.env.example` for the private-container cgroup bootstrap contract.
+
+## Direct Docker deployment (legacy)
 
 Requires a dedicated Linux Docker host with cgroup memory/CPU/PID enforcement,
 unprivileged user namespaces and Chromium sandbox support. Build and inspect the
@@ -44,8 +81,7 @@ with a reduced syscall set, explicit clone3 fallback and x86-64/ARM64 targets.
 It retains namespace syscalls needed by Chromium; it does not use
 `seccomp=unconfined`, root, `--no-sandbox`, host networking or host mounts.
 If the kernel/profile cannot run the sandbox, fix deployment rather than weakening
-isolation. This environment has no running Linux Docker daemon, so actual kernel,
-cgroup, profile and browser behavior still require deployment verification.
+isolation. Desktop tests alone do not establish kernel or cgroup behavior.
 
 ## Bounds and network policy
 
@@ -105,3 +141,10 @@ This opt-in test starts the actual worker, serves a controlled script and fetch
 through an in-memory broker transport, inspects Docker's configured limits and
 checks removal after success and cancellation. A skip is not a pass. It does not
 prove kernel enforcement under pressure, real DNS/egress or deadline cleanup.
+
+Round 7 also exercised the private socket on the production Linux host: a client
+running as UID/GID 10001 supplied a controlled JavaScript page through the real
+broker and isolated browser; hydrated text was returned in 3.39 seconds, and no
+`webpage-render-*` container remained afterwards. This verifies that deployment
+path. It does not establish that arbitrary public sites permit automated reads,
+or replace OOM/load/real-egress testing.

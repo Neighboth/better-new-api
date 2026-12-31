@@ -34,6 +34,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/gin-gonic/gin"
 )
 
@@ -149,6 +150,10 @@ var blogProxyHTTPClient = service.NewPublicWebpageHTTPClient
 var blogProxySafeOriginRe = regexp.MustCompile(`^[a-zA-Z0-9.-]+(:[0-9]{1,5})?$`)
 
 func blogProxySiteOrigin(c *gin.Context) string {
+	// Prefer the configured public origin when the reverse proxy uses an internal Host.
+	if u, err := url.Parse(system_setting.ServerAddress); err == nil && u.Scheme == "https" && u.Host != "" && u.User == nil && u.RawQuery == "" && u.Fragment == "" && (u.Path == "" || u.Path == "/") {
+		return "https://" + u.Host
+	}
 	host := strings.TrimSpace(c.Request.Host)
 	if !blogProxySafeOriginRe.MatchString(host) {
 		return ""

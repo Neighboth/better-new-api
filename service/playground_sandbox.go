@@ -181,7 +181,7 @@ func detectBwrapBinary() string {
 		{sandboxBaselineNamespaceArgs(), false},
 	} {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		cmd := exec.CommandContext(ctx, bin, append(append([]string{}, candidate.namespace...), probe...)...)
+		cmd := sandboxBwrapCommand(ctx, bin, append(append([]string{}, candidate.namespace...), probe...)...)
 		var probeStderr bytes.Buffer
 		cmd.Stderr = &probeStderr
 		runErr := cmd.Run()
@@ -850,7 +850,7 @@ func wrapWithBwrapIfAvailable(ctx context.Context, workspaceDir string, innerCmd
 			"--",
 		}
 		bwrapArgs = append(bwrapArgs, innerCmd...)
-		cmd := exec.CommandContext(ctx, bwrapBin, bwrapArgs...)
+		cmd := sandboxBwrapCommand(ctx, bwrapBin, bwrapArgs...)
 		// Rewrite HOME/WORKSPACE/PYTHONPATH to /workspace inside the namespace
 		nsEnv := make([]string, 0, len(envList))
 		for _, kv := range envList {
@@ -2339,4 +2339,25 @@ func runVirtualShell(ctx context.Context, script, workspaceDir string, maxStorag
 		}
 	}
 	return stdoutBuf.String(), stderrBuf.String(), 0
+}
+
+// sandboxBwrapCommand explicitly enters an operator-installed AppArmor userns
+// profile on Ubuntu hosts whose implicit executable attachment does not cross
+// the container mount namespace. Invalid/missing profiles fail closed.
+func sandboxBwrapCommand(ctx context.Context, binary string, args ...string) *exec.Cmd {
+	profile := strings.TrimSpace(os.Getenv("PLAYGROUND_SANDBOX_APPARMOR_PROFILE"))
+	if profile == "" {
+		return exec.CommandContext(ctx, binary, args...)
+	}
+	valid := len(profile) <= 128
+	for _, ch := range profile {
+		if !((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' || ch == '.') {
+			valid = false
+		}
+	}
+	if runtime.GOOS != "linux" || !valid {
+		return exec.CommandContext(ctx, "/invalid-sandbox-apparmor-profile")
+	}
+	command := []string{"-c", `printf 'exec %s' "$1" > /proc/self/attr/exec || exit 125; shift; exec "$@"`, "sandbox-apparmor", profile, binary}
+	return exec.CommandContext(ctx, "/bin/sh", append(command, args...)...)
 }

@@ -3,6 +3,7 @@ import { useId } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
+import { Switch } from '@/components/ui/switch'
 
 import { getPaymentProviders } from '../api'
 import {
@@ -42,12 +43,11 @@ export function ModelDonationSettings(props: ModelDonationSettingsProps) {
         className='flex items-center gap-2 font-medium'
         htmlFor={`${id}-enabled`}
       >
-        <input
+        <Switch
           id={`${id}-enabled`}
-          type='checkbox'
           checked={props.value.enabled}
-          onChange={(event) =>
-            props.onChange({ ...props.value, enabled: event.target.checked })
+          onCheckedChange={(checked) =>
+            props.onChange({ ...props.value, enabled: checked })
           }
         />
         {t('Request donations')}
@@ -84,14 +84,13 @@ export function ModelDonationSettings(props: ModelDonationSettingsProps) {
                 key={providerID}
                 className='flex items-center gap-2 text-sm'
               >
-                <input
-                  type='checkbox'
+                <Switch
                   checked={checked}
                   disabled={!available && !checked}
-                  onChange={(event) =>
+                  onCheckedChange={(selected) =>
                     props.onChange({
                       ...props.value,
-                      providers: event.target.checked
+                      providers: selected
                         ? [...props.value.providers, providerID]
                         : props.value.providers.filter(
                             (value) => value !== providerID

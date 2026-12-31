@@ -81,6 +81,7 @@ export type PricingModel = {
   key?: string
   group_ratio?: Record<string, number>
   /** Billing mode (e.g. "tiered_expr") used to flag dynamic pricing */
+  video_second_prices?: Record<string, number>
   billing_mode?: string
   /** Raw expression describing dynamic / tiered billing */
   billing_expr?: string

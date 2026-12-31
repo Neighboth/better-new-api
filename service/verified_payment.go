@@ -69,6 +69,14 @@ func paymentAPI(ctx context.Context, config setting.PaymentGatewaySettings, meth
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("User-Agent", "new-api-payments/1.0")
+	if config.Provider == setting.GatewayCryptoNow {
+		signature, signErr := cryptoNowSignature(body, profile.CallbackSecret)
+		if signErr != nil {
+			return signErr
+		}
+		request.Header.Set("X-Public-Key", profile.APIKey)
+		request.Header.Set("X-Signature", signature)
+	}
 	if config.Provider == setting.GatewayNOWPayments {
 		request.Header.Set("x-api-key", profile.APIKey)
 	}
@@ -86,6 +94,21 @@ func paymentAPI(ctx context.Context, config setting.PaymentGatewaySettings, meth
 	data, err := io.ReadAll(io.LimitReader(response.Body, (512<<10)+1))
 	if err != nil || len(data) > 512<<10 || response.StatusCode < 200 || response.StatusCode > 299 {
 		return ErrPaymentUnavailable
+	}
+	if config.Provider == setting.GatewayCryptoNow {
+		var envelope struct {
+			Success   bool            `json:"success"`
+			Data      json.RawMessage `json:"data"`
+			Signature string          `json:"signature"`
+		}
+		if common.Unmarshal(data, &envelope) != nil || !envelope.Success {
+			return ErrPaymentUnavailable
+		}
+		signed, marshalErr := common.Marshal(map[string]any{"success": envelope.Success, "data": envelope.Data})
+		if marshalErr != nil || verifyCryptoNowSignature(signed, profile.CallbackSecret, envelope.Signature) != nil {
+			return ErrPaymentSignature
+		}
+		data = envelope.Data
 	}
 	if err := common.Unmarshal(data, output); err != nil {
 		return ErrPaymentUnavailable
@@ -122,6 +145,7 @@ type PaymentProviderInfo struct {
 	MinimumUSD  string `json:"minimum_usd"`
 	MaximumUSD  string `json:"maximum_usd"`
 	Available   bool   `json:"available"`
+	CheckoutURL string `json:"checkout_url,omitempty"`
 }
 
 // PaymentMinimumUSD applies site and method floors to both the catalog and
@@ -141,7 +165,7 @@ func PaymentMinimumUSD(slug string, configured decimal.Decimal) decimal.Decimal 
 
 func PaymentProviderQuote(ctx context.Context, config setting.PaymentGatewaySettings) (PaymentProviderInfo, error) {
 	info := PaymentProviderInfo{ID: config.Provider, Name: setting.PaymentGatewayNames[config.Provider], Environment: config.Environment(), Currency: "USD", PayCurrency: config.Profile().PayCurrency, Network: config.Profile().Network, MinimumUSD: config.MinimumUSD, MaximumUSD: config.MaximumUSD}
-	if !operation_setting.IsPaymentComplianceConfirmed() || !config.Enabled || config.Provider == setting.GatewayCryptoNow || config.Validate() != nil {
+	if !operation_setting.IsPaymentComplianceConfirmed() || !config.Enabled || config.Validate() != nil {
 		return info, ErrPaymentUnavailable
 	}
 	floor, err := setting.ParsePaymentUSD(config.MinimumUSD)
@@ -223,6 +247,8 @@ func PaymentProviderQuote(ctx context.Context, config setting.PaymentGatewaySett
 			return info, ErrPaymentUnavailable
 		}
 		floor = decimal.Max(floor, minimum)
+	case setting.GatewayCryptoNow:
+		floor = decimal.Max(floor, decimal.New(1, -1))
 	default:
 		return info, ErrPaymentUnavailable
 	}
@@ -238,7 +264,7 @@ func PaymentProviderQuote(ctx context.Context, config setting.PaymentGatewaySett
 
 func ListPaymentProviders(ctx context.Context) ([]PaymentProviderInfo, error) {
 	result := []PaymentProviderInfo{}
-	for _, provider := range []string{setting.GatewayPayGate, setting.GatewayNOWPayments, setting.GatewayEPayVista} {
+	for _, provider := range []string{setting.GatewayPayGate, setting.GatewayNOWPayments, setting.GatewayEPayVista, setting.GatewayCryptoNow} {
 		config, err := model.GetPaymentGatewaySettings(provider)
 		if err != nil {
 			return nil, ErrPaymentUnavailable
@@ -372,6 +398,8 @@ func PaymentCallbackURL(config setting.PaymentGatewaySettings) string {
 func createProviderPayment(ctx context.Context, config setting.PaymentGatewaySettings, order *model.PaymentOrder, email string) error {
 	p := config.Profile()
 	switch config.Provider {
+	case setting.GatewayCryptoNow:
+		return createCryptoNowInvoice(ctx, config, order)
 	case setting.GatewayPayGate:
 		callback := PaymentCallbackURL(config) + "?order_id=" + order.ID
 		params := url.Values{"address": {p.PayoutAddress}, "callback": {callback}}

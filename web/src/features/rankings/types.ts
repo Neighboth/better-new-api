@@ -42,6 +42,7 @@ export type ModelRanking = {
   rank: number
   /** Previous rank in the same period; undefined means "new". */
   previous_rank?: number
+  display_name?: string
   model_name: string
   vendor: string
   vendor_icon?: string
@@ -74,6 +75,7 @@ export type VendorRanking = {
 }
 
 export type RankingMover = {
+  display_name?: string
   model_name: string
   vendor: string
   vendor_icon?: string
@@ -92,7 +94,7 @@ export type ModelHistoryPoint = {
   ts: string
   /** Pre-formatted x-axis label (e.g. "May 5", "12:00"). */
   label: string
-  /** Model display name shown in tooltip / legend. */
+  /** Canonical model ID; display names are resolved from series metadata. */
   model: string
   vendor: string
   /** Token count routed through the model in this bucket. */
@@ -103,7 +105,12 @@ export type ModelHistorySeries = {
   /** Flat points ready for VChart, ordered oldest → newest. */
   points: ModelHistoryPoint[]
   /** Models that appear in the series, sorted by total tokens desc. */
-  models: Array<{ name: string; vendor: string; total: number }>
+  models: Array<{
+    name: string
+    display_name?: string
+    vendor: string
+    total: number
+  }>
   /** Bucket count (used for sizing axis ticks). */
   buckets: number
 }

@@ -456,6 +456,7 @@ export interface BlogMarkdownProps {
   className?: string
   postId?: number
   locale?: string
+  preview?: boolean
 }
 
 /**
@@ -469,6 +470,7 @@ export function BlogMarkdown({
   className,
   postId,
   locale,
+  preview,
 }: BlogMarkdownProps) {
   const blocks = useMemo(
     () => parseBlogMarkdownBlocks(content || ''),
@@ -490,6 +492,7 @@ export function BlogMarkdown({
               html={block.content}
               postId={postId}
               locale={locale}
+              previewSource={preview ? content : undefined}
             />
           )
         }

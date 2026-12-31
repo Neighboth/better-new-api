@@ -1,7 +1,9 @@
 package model
 
 import (
+	"github.com/gin-gonic/gin"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -26,4 +28,20 @@ func TestRequestClientName(t *testing.T) {
 		h.Set("X-Title", tc.title)
 		assert.Equal(t, tc.want, requestClientName(h))
 	}
+}
+
+func TestRequestMetadataNeverStoresCredentialsOrMutatesInput(t *testing.T) {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest("POST", "/v1/responses?secret=hidden", nil)
+	c.Request.Header.Set("Authorization", "Bearer secret")
+	c.Request.Header.Set("Cookie", "session=secret")
+	c.Request.Header.Set("X-Api-Key", "secret")
+	c.Request.Header.Set("User-Agent", "OpenAI/NodeJS")
+	c.Request.Header.Set("X-Title", "Kilo Code")
+	admin := map[string]any{"existing": true}
+	original := map[string]any{"admin_info": admin}
+	result := withRequestMetadata(c, original)
+	headers := result["admin_info"].(map[string]any)["request_headers"].(map[string]string)
+	assert.Equal(t, map[string]string{"User-Agent": "OpenAI/NodeJS", "X-Title": "Kilo Code"}, headers)
+	assert.NotContains(t, admin, "request_headers")
 }

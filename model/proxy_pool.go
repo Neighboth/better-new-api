@@ -17,19 +17,19 @@ import (
 // individual keys of a multi-key channel. The relay resolves the proxy per
 // request through service.AcquireRelayProxy.
 type ProxyPoolProxy struct {
-	Id             int    `json:"id" gorm:"primaryKey;autoIncrement"`
+	Id             int    `json:"id" gorm:"primaryKey;autoIncrement;index:idx_proxy_pool_source_id,priority:2"`
 	Name           string `json:"name" gorm:"type:varchar(191);not null;default:''"`
 	URL            string `json:"url" gorm:"type:text;not null"`
 	ProxyType      string `json:"proxy_type" gorm:"type:varchar(32);default:'standard'"`
 	ProxyProtocol  string `json:"proxy_protocol" gorm:"type:varchar(16);not null;default:''"`
-	SourceName     string `json:"source_name,omitempty" gorm:"type:varchar(191);not null;default:''"`
+	SourceName     string `json:"source_name,omitempty" gorm:"type:varchar(191);not null;default:'';index:idx_proxy_pool_source_id,priority:1"`
 	SourceSeenAt   int64  `json:"source_seen_at,omitempty" gorm:"not null;default:0"`
 	SourceSweep    string `json:"-" gorm:"type:varchar(64);not null;default:''"`
-	Enabled        bool   `json:"enabled" gorm:"not null"`
-	AutoDisabled   bool   `json:"auto_disabled" gorm:"not null;default:false"`
-	LastTestStatus string `json:"last_test_status" gorm:"type:varchar(32);default:''"`
+	Enabled        bool   `json:"enabled" gorm:"not null;index:idx_proxy_pool_health,priority:1"`
+	AutoDisabled   bool   `json:"auto_disabled" gorm:"not null;default:false;index:idx_proxy_pool_health,priority:2"`
+	LastTestStatus string `json:"last_test_status" gorm:"type:varchar(32);default:'';index:idx_proxy_pool_health,priority:3"`
 	LastTestError  string `json:"last_test_error" gorm:"type:text"`
-	LastTestedAt   int64  `json:"last_tested_at" gorm:"not null;default:0"`
+	LastTestedAt   int64  `json:"last_tested_at" gorm:"not null;default:0;index:idx_proxy_pool_health,priority:4"`
 	LatencyMs      int64  `json:"latency_ms" gorm:"default:0"`
 	EgressIP       string `json:"egress_ip" gorm:"type:varchar(64);default:''"`
 	CountryCode    string `json:"country_code" gorm:"type:varchar(8);default:''"`
@@ -376,7 +376,8 @@ func ListProxyPoolProxies() ([]ProxyPoolProxy, error) {
 		return []ProxyPoolProxy{}, nil
 	}
 	var proxies []ProxyPoolProxy
-	err := DB.Order("id ASC").Find(&proxies).Error
+	// Legacy non-paged callers expose only bounded operator inventory.
+	err := DB.Where("source_name = ?", "").Order("id ASC").Limit(1000).Find(&proxies).Error
 	if err != nil {
 		return nil, err
 	}

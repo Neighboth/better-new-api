@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/setting/billing_setting"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 
 	"gorm.io/gorm"
 )
@@ -43,21 +45,22 @@ type Model struct {
 	UpdatedTime   int64          `json:"updated_time" gorm:"bigint"`
 	DeletedAt     gorm.DeletedAt `json:"-" gorm:"index;uniqueIndex:uk_model_name_delete_at,priority:2"`
 
-	BoundChannels              []BoundChannel `json:"bound_channels,omitempty" gorm:"-"`
-	EnableGroups               []string       `json:"enable_groups,omitempty" gorm:"-"`
-	QuotaTypes                 []int          `json:"quota_types,omitempty" gorm:"-"`
-	NameRule                   int            `json:"name_rule" gorm:"default:0"`
-	ServerlessPriority         int            `json:"serverless_priority" gorm:"default:0"` // 0: Channels first, 1: Serverless first
-	IsPinned                   bool           `json:"is_pinned" gorm:"default:false"`
-	PinOrder                   int            `json:"pin_order" gorm:"default:0"`
-	PinColor                   string         `json:"pin_color,omitempty" gorm:"type:varchar(64);default:''"`
-	AnnouncementBar            string         `json:"announcement_bar,omitempty" gorm:"type:text"`
-	ArtificialAnalysisID       string         `json:"artificial_analysis_id,omitempty" gorm:"type:varchar(191);default:''"`
-	ArtificialAnalysisDisabled bool           `json:"artificial_analysis_disabled"`
-	InputModalities            []string       `json:"input_modalities" gorm:"type:text;serializer:json"`
-	OutputModalities           []string       `json:"output_modalities" gorm:"type:text;serializer:json"`
-	OfficialStatusProvider     string         `json:"official_status_provider" gorm:"type:varchar(32)"`
-	OfficialStatusComponent    string         `json:"official_status_component" gorm:"type:varchar(128)"`
+	BoundChannels              []BoundChannel     `json:"bound_channels,omitempty" gorm:"-"`
+	EnableGroups               []string           `json:"enable_groups,omitempty" gorm:"-"`
+	QuotaTypes                 []int              `json:"quota_types,omitempty" gorm:"-"`
+	NameRule                   int                `json:"name_rule" gorm:"default:0"`
+	ServerlessPriority         int                `json:"serverless_priority" gorm:"default:0"` // 0: Channels first, 1: Serverless first
+	IsPinned                   bool               `json:"is_pinned" gorm:"default:false"`
+	PinOrder                   int                `json:"pin_order" gorm:"default:0"`
+	PinColor                   string             `json:"pin_color,omitempty" gorm:"type:varchar(64);default:''"`
+	AnnouncementBar            string             `json:"announcement_bar,omitempty" gorm:"type:text"`
+	ArtificialAnalysisID       string             `json:"artificial_analysis_id,omitempty" gorm:"type:varchar(191);default:''"`
+	ArtificialAnalysisDisabled bool               `json:"artificial_analysis_disabled"`
+	VideoSecondPrices          map[string]float64 `json:"video_second_prices,omitempty" gorm:"type:text;serializer:json"`
+	InputModalities            []string           `json:"input_modalities" gorm:"type:text;serializer:json"`
+	OutputModalities           []string           `json:"output_modalities" gorm:"type:text;serializer:json"`
+	OfficialStatusProvider     string             `json:"official_status_provider" gorm:"type:varchar(32)"`
+	OfficialStatusComponent    string             `json:"official_status_component" gorm:"type:varchar(128)"`
 
 	// Prompt model: requests for this model are first sent to PromptModelBackend
 	// together with PromptModelSystemPrompt. If that attempt fails, the relay
@@ -73,6 +76,9 @@ type Model struct {
 // NormalizePresentation validates the explicit, administrator-declared media
 // capabilities. An empty list means unknown, never inferred support.
 func (mi *Model) NormalizePresentation() error {
+	if err := validateVideoSecondPrices(mi.VideoSecondPrices); err != nil {
+		return err
+	}
 	for _, values := range []*[]string{&mi.InputModalities, &mi.OutputModalities} {
 		if len(*values) > 10 {
 			return errors.New("Too many model modalities")
@@ -112,7 +118,8 @@ func (mi *Model) Insert() error {
 	if err := DB.Create(mi).Error; err != nil {
 		return err
 	}
-	InvalidatePromptModelCache()
+	defer InvalidatePromptModelCache()
+	defer InvalidatePricingCache()
 
 	// 使用保存的原始值进行更新，确保零值能正确保存
 	return DB.Model(&Model{}).Where("id = ?", mi.Id).Updates(map[string]interface{}{
@@ -139,16 +146,18 @@ func (mi *Model) Update() error {
 	}
 	mi.UpdatedTime = common.GetTimestamp()
 	modelDisplayNameCache.Delete(mi.ModelName)
-	InvalidatePromptModelCache()
+	defer InvalidatePromptModelCache()
+	defer InvalidatePricingCache()
 	// 使用 Select 强制更新所有字段，包括零值
 	return DB.Model(&Model{}).Where("id = ?", mi.Id).
-		Select("model_name", "display_name", "tagline", "property_boxes", "description", "localizations", "icon", "tags", "vendor_id", "endpoints", "status", "sync_official", "name_rule", "serverless_priority", "is_pinned", "pin_order", "pin_color", "announcement_bar", "artificial_analysis_id", "artificial_analysis_disabled", "input_modalities", "output_modalities", "official_status_provider", "official_status_component", "prompt_model_enabled", "prompt_model_backend", "prompt_model_system_prompt", "updated_time").
+		Select("model_name", "display_name", "tagline", "property_boxes", "description", "localizations", "icon", "tags", "vendor_id", "endpoints", "status", "sync_official", "name_rule", "serverless_priority", "is_pinned", "pin_order", "pin_color", "announcement_bar", "artificial_analysis_id", "artificial_analysis_disabled", "input_modalities", "output_modalities", "official_status_provider", "official_status_component", "video_second_prices", "prompt_model_enabled", "prompt_model_backend", "prompt_model_system_prompt", "updated_time").
 		Updates(mi).Error
 }
 
 func (mi *Model) Delete() error {
 	modelDisplayNameCache.Delete(mi.ModelName)
-	InvalidatePromptModelCache()
+	defer InvalidatePromptModelCache()
+	defer InvalidatePricingCache()
 	return DB.Delete(mi).Error
 }
 
@@ -219,6 +228,12 @@ func GetBoundChannelsByModelsMap(modelNames []string) (map[string][]BoundChannel
 	if len(modelNames) == 0 || DB == nil {
 		return result, nil
 	}
+	aliases := promptModelBackends()
+	for _, name := range append([]string(nil), modelNames...) {
+		if backend := aliases[name]; backend != "" {
+			modelNames = append(modelNames, backend)
+		}
+	}
 	type row struct {
 		Model string
 		Name  string
@@ -236,6 +251,11 @@ func GetBoundChannelsByModelsMap(modelNames []string) (map[string][]BoundChannel
 	}
 	for _, r := range rows {
 		result[r.Model] = append(result[r.Model], BoundChannel{Name: r.Name, Type: r.Type})
+	}
+	for _, name := range modelNames {
+		if backend := aliases[name]; backend != "" && len(result[backend]) > 0 {
+			result[name] = result[backend]
+		}
 	}
 	return result, nil
 }
@@ -596,4 +616,50 @@ func SetPromptModelEntriesForTest(entries map[string]PromptModelConfig) {
 	promptModelIndex.loaded = true
 	promptModelIndex.loadedAt = time.Now()
 	promptModelIndex.mu.Unlock()
+}
+
+// Project virtual models only onto groups where the real backend is available.
+// This is a catalog view. It never adds a router ability or discloses the prompt.
+func promptModelBackends() map[string]string {
+	promptModelIndex.ensureLoaded()
+	promptModelIndex.mu.RLock()
+	defer promptModelIndex.mu.RUnlock()
+	aliases := map[string]string{}
+	for name, cfg := range promptModelIndex.entries {
+		if strings.TrimSpace(cfg.SystemPrompt) != "" {
+			aliases[name] = cfg.Backend
+		}
+	}
+	return aliases
+}
+func includePromptModels(names []string) []string {
+	enabled := map[string]bool{}
+	for _, name := range names {
+		enabled[name] = true
+	}
+	for name, backend := range promptModelBackends() {
+		if enabled[backend] && !enabled[name] {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// PromptModelBillingName preserves an explicit visible-model tariff. A prompt
+// alias with no tariff inherits its enabled backend's complete price schedule.
+func PromptModelBillingName(name string) string {
+	cfg, ok := GetPromptModelConfig(name)
+	if !ok || cfg.Backend == "" || cfg.SystemPrompt == "" {
+		return name
+	}
+	if _, ok := ratio_setting.GetModelPrice(name, false); ok {
+		return name
+	}
+	if _, ok, _ := ratio_setting.GetModelRatio(name); ok {
+		return name
+	}
+	if billing_setting.GetBillingMode(name) != billing_setting.BillingModeRatio {
+		return name
+	}
+	return cfg.Backend
 }

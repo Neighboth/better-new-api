@@ -1,4 +1,4 @@
-﻿/*
+/*
 Copyright (C) 2023-2026 QuantumNous
 
 This program is free software: you can redistribute it and/or modify
@@ -16,12 +16,25 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import dayjs from 'dayjs'
-import { AlertCircle, KeyRound, Languages, Loader2, MessageSquare, Pencil, Plus, RefreshCw, Sparkles, Trash2 } from 'lucide-react'
+import {
+  AlertCircle,
+  KeyRound,
+  Languages,
+  Loader2,
+  MessageSquare,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Sparkles,
+  Trash2,
+} from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
+import { SSE } from 'sse.js'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Dialog } from '@/components/dialog'
@@ -31,7 +44,6 @@ import {
   type ReasoningSliderLevel,
 } from '@/components/reasoning-effort-slider'
 import { ScopedApiDialog } from '@/components/scoped-api-dialog'
-import { BlogMarkdown } from '@/features/blog/components/blog-markdown'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -46,22 +58,31 @@ import {
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
-import { INTERFACE_LANGUAGE_OPTIONS } from '@/i18n/languages'
-import { api } from '@/lib/api'
-
 import {
   fetchBlogPost,
   deleteBlogComment,
   type BlogComment,
 } from '@/features/blog/api'
-import { sendChatCompletion, getPlaygroundRuntimeConfig, searchWeb, fetchWebpage } from '@/features/playground/api'
-
-import { createStreamRequestController } from '@/features/playground/hooks/use-stream-request'
-import { getFreshAuthHeaders } from '@/lib/api'
+import { BlogMarkdown } from '@/features/blog/components/blog-markdown'
+import {
+  sendChatCompletion,
+  getPlaygroundRuntimeConfig,
+  searchWeb,
+  fetchWebpage,
+} from '@/features/playground/api'
 import { API_ENDPOINTS } from '@/features/playground/constants'
-import { SSE } from 'sse.js'
-import type { StreamEventSource } from '@/features/playground/hooks/use-stream-request'
+import {
+  createStreamRequestController,
+  type StreamEventSource,
+} from '@/features/playground/hooks/use-stream-request'
+import { INTERFACE_LANGUAGE_OPTIONS } from '@/i18n/languages'
+import { api, getFreshAuthHeaders } from '@/lib/api'
 
+import {
+  applyUserCasingGuarantees,
+  buildBlogAiSystemPrompt,
+  parseBlogAiResponse,
+} from '../lib/blog-ai'
 import {
   BLOG_LOCALE_CODES,
   blogLocalizationsFromPayload,
@@ -70,11 +91,6 @@ import {
   type BlogLocalizedMap,
   type BlogPostForm,
 } from '../lib/blog-post-form'
-import {
-  applyUserCasingGuarantees,
-  buildBlogAiSystemPrompt,
-  parseBlogAiResponse,
-} from '../lib/blog-ai'
 
 export type BlogPostItem = {
   id: number
@@ -111,7 +127,9 @@ export function BlogManager() {
   const researchLogRef = useRef<HTMLDivElement | null>(null)
   const [activeLanguage, setActiveLanguage] = useState('en')
   const [commentsPostId, setCommentsPostId] = useState<number | null>(null)
-  const [deletePostTarget, setDeletePostTarget] = useState<BlogPostItem | null>(null)
+  const [deletePostTarget, setDeletePostTarget] = useState<BlogPostItem | null>(
+    null
+  )
   const [isBlogApiOpen, setIsBlogApiOpen] = useState(false)
   const [isAiOpen, setIsAiOpen] = useState(false)
   const [isAiGenerated, setIsAiGenerated] = useState(false)
@@ -128,7 +146,9 @@ export function BlogManager() {
   const [aiReasoningEffort, setAiReasoningEffort] =
     useState<ReasoningSliderLevel>('off')
   const [webResearch, setWebResearch] = useState(false)
-  const [researchLogs, setResearchLogs] = useState<Array<{ id: string; kind: 'search' | 'fetch'; detail: string; ts: number }>>([])
+  const [researchLogs, setResearchLogs] = useState<
+    Array<{ id: string; kind: 'search' | 'fetch'; detail: string; ts: number }>
+  >([])
 
   // Blog on/off toggle lives on the blog admin API so regular admins (not
   // only the root user) can manage the blog.
@@ -243,11 +263,21 @@ export function BlogManager() {
     setEditingPost(post)
     setIsAiGenerated(false)
     const localizations = blogLocalizationsFromPayload(post.localizations)
-    if (!localizations.titles.en && post.title) localizations.titles.en = post.title
-    if (!localizations.summaries.en && post.summary) localizations.summaries.en = post.summary
-    if (!localizations.contents.en && post.content) localizations.contents.en = post.content
-    if (!localizations.tags_list.en && post.tags) localizations.tags_list.en = post.tags
-    if (!localizations.seo_descriptions.en && post.seo_description) localizations.seo_descriptions.en = post.seo_description
+    if (!localizations.titles.en && post.title) {
+      localizations.titles.en = post.title
+    }
+    if (!localizations.summaries.en && post.summary) {
+      localizations.summaries.en = post.summary
+    }
+    if (!localizations.contents.en && post.content) {
+      localizations.contents.en = post.content
+    }
+    if (!localizations.tags_list.en && post.tags) {
+      localizations.tags_list.en = post.tags
+    }
+    if (!localizations.seo_descriptions.en && post.seo_description) {
+      localizations.seo_descriptions.en = post.seo_description
+    }
 
     setPostForm({
       title: post.title,
@@ -311,7 +341,7 @@ export function BlogManager() {
   )
 
   /** Run the AI generator: full generate for a brand-new post, refined edit
-  * when a draft already exists. */
+   * when a draft already exists. */
   const runAiStreamWithController = async (
     payload: any,
     onStart: () => void,
@@ -394,7 +424,15 @@ export function BlogManager() {
 
   const pushResearchLog = (kind: 'search' | 'fetch', detail: string) => {
     setResearchLogs((prev) =>
-      [...prev, { id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, kind, detail, ts: Date.now() }].slice(-120)
+      [
+        ...prev,
+        {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          kind,
+          detail,
+          ts: Date.now(),
+        },
+      ].slice(-120)
     )
   }
 
@@ -407,13 +445,17 @@ export function BlogManager() {
         .trim()
       const parsed = JSON.parse(cleaned) as unknown
       if (Array.isArray(parsed)) {
-        return parsed.map((entry) => String(entry ?? '').trim()).filter((entry) => entry.length > 2)
+        return parsed
+          .map((entry) => String(entry ?? '').trim())
+          .filter((entry) => entry.length > 2)
       }
       if (parsed && typeof parsed === 'object') {
         for (const key of ['queries', 'search_queries', 'items', 'results']) {
           const value = (parsed as Record<string, unknown>)[key]
           if (Array.isArray(value)) {
-            return value.map((entry) => String(entry ?? '').trim()).filter((entry) => entry.length > 2)
+            return value
+              .map((entry) => String(entry ?? '').trim())
+              .filter((entry) => entry.length > 2)
           }
         }
       }
@@ -423,7 +465,10 @@ export function BlogManager() {
     }
   }
 
-  const runResearchPhase = async (prompt: string, model: string): Promise<string> => {
+  const runResearchPhase = async (
+    prompt: string,
+    model: string
+  ): Promise<string> => {
     setResearchLogs([])
     setAiGenerating(true)
     const trimmed = prompt.trim()
@@ -440,7 +485,8 @@ export function BlogManager() {
           messages: [
             {
               role: 'system',
-              content: 'You output only valid JSON. No commentary. No markdown. No code fences.',
+              content:
+                'You output only valid JSON. No commentary. No markdown. No code fences.',
             },
             {
               role: 'user',
@@ -458,7 +504,9 @@ export function BlogManager() {
       const raw = res?.choices?.[0]?.message?.content?.trim() ?? ''
       queries = parseQueryBounds(raw)
     } catch (error) {
-      if (import.meta.env.DEV) console.warn('research query generation failed', error)
+      if (import.meta.env.DEV) {
+        console.warn('research query generation failed', error)
+      }
     }
     if (queries.length === 0) {
       // Last-resort fallback: just search the raw topic, once.
@@ -467,7 +515,8 @@ export function BlogManager() {
     queries = queries.slice(0, 3)
 
     // Phase 2 - search queries and gather candidate URLs.
-    const candidates: Array<{ title: string; url: string; content: string }> = []
+    const candidates: Array<{ title: string; url: string; content: string }> =
+      []
     const seen = new Set<string>()
     for (const query of queries) {
       pushResearchLog('search', query)
@@ -497,8 +546,9 @@ export function BlogManager() {
     const fetchWithTimeout = async (hit: { title: string; url: string }) => {
       pushResearchLog('fetch', hit.url)
       const fetchPromise = fetchWebpage(hit.url)
-      const timeoutPromise = new Promise<{ markdown?: string; title?: string }>((_, reject) =>
-        setTimeout(() => reject(new Error('Fetch timeout')), 6000)
+      const timeoutPromise = new Promise<{ markdown?: string; title?: string }>(
+        (_, reject) =>
+          setTimeout(() => reject(new Error('Fetch timeout')), 6000)
       )
       return Promise.race([fetchPromise, timeoutPromise])
     }
@@ -508,7 +558,11 @@ export function BlogManager() {
         const page = await fetchWithTimeout(hit)
         const md = String(page.markdown ?? '')
         if (md.trim()) {
-          return { title: page.title || hit.title || hit.url, url: hit.url, markdown: md.slice(0, 6000) }
+          return {
+            title: page.title || hit.title || hit.url,
+            url: hit.url,
+            markdown: md.slice(0, 6000),
+          }
         }
         return null
       })
@@ -532,7 +586,11 @@ export function BlogManager() {
     return digest.slice(0, 30000)
   }
 
-  const doAiSequenceStep = async (step: number, currentPrompt: string, kind: 'generate' | 'refine') => {
+  const doAiSequenceStep = async (
+    step: number,
+    currentPrompt: string,
+    kind: 'generate' | 'refine'
+  ) => {
     const model = aiModel || aiModels?.[0] || ''
     setAiGenerationError(false)
     setAiErrorMessage('')
@@ -560,7 +618,11 @@ export function BlogManager() {
       seo_descriptions: { ...postFormRef.current.seo_descriptions },
     }
 
-    const doStream = async (systemMsg: string, userMsg: string, onUpdateObj: (parsed: any) => void): Promise<void> => {
+    const doStream = async (
+      systemMsg: string,
+      userMsg: string,
+      onUpdateObj: (parsed: any) => void
+    ): Promise<void> => {
       const attempt = async (silent: boolean): Promise<void> =>
         new Promise<void>((resolve, reject) => {
           const payload = {
@@ -603,14 +665,20 @@ export function BlogManager() {
         } catch (error) {
           lastError = error
           if (attemptNumber < 3) {
-            await new Promise((resolve) => setTimeout(resolve, 1200 * attemptNumber))
+            await new Promise((resolve) =>
+              setTimeout(resolve, 1200 * attemptNumber)
+            )
           }
         }
       }
       throw lastError
     }
 
-    const withRetry = async (fn: (attempt: number, silent: boolean) => Promise<void>, attempts = 3, delayBase = 1200): Promise<void> => {
+    const withRetry = async (
+      fn: (attempt: number, silent: boolean) => Promise<void>,
+      attempts = 3,
+      delayBase = 1200
+    ): Promise<void> => {
       let lastError: unknown = new Error('Generation failed.')
       for (let attempt = 1; attempt <= attempts; attempt++) {
         try {
@@ -619,7 +687,9 @@ export function BlogManager() {
         } catch (error) {
           lastError = error
           if (attempt < attempts) {
-            await new Promise((resolve) => setTimeout(resolve, delayBase * attempt))
+            await new Promise((resolve) =>
+              setTimeout(resolve, delayBase * attempt)
+            )
           }
         }
       }
@@ -628,11 +698,15 @@ export function BlogManager() {
 
     let curStep = step
     try {
-      if (curStep <= 1) { // titles
+      if (curStep <= 1) {
+        // titles
         const sys = buildBlogAiSystemPrompt('titles')
-        let req = (currentPrompt.includes("\n") ? currentPrompt : `Write a blog post about: ${currentPrompt}`) + researchNote
+        let req =
+          (currentPrompt.includes('\n')
+            ? currentPrompt
+            : `Write a blog post about: ${currentPrompt}`) + researchNote
         if (kind === 'refine') {
-           req = `Current Draft:\n${JSON.stringify(draftToAiJson(currentDraft))}\n\nInstructions:\n${currentPrompt}` + researchNote
+          req = `Current Draft:\n${JSON.stringify(draftToAiJson(currentDraft))}\n\nInstructions:\n${currentPrompt}${researchNote}`
         }
         await doStream(sys, req, (parsed) => {
           currentDraft = {
@@ -647,12 +721,13 @@ export function BlogManager() {
         setAiGenerationStep(2)
       }
 
-      if (curStep <= 2) { // summaries
+      if (curStep <= 2) {
+        // summaries
         const sys = buildBlogAiSystemPrompt('summaries')
-        let req = `English Title: ${currentDraft.titles.en || currentDraft.title}\n\nUser Prompt: ${currentPrompt}` + researchNote
+        let req = `English Title: ${currentDraft.titles.en || currentDraft.title}\n\nUser Prompt: ${currentPrompt}${researchNote}`
 
         if (kind === 'refine') {
-           req = `Current Draft:\n${JSON.stringify(draftToAiJson(currentDraft))}\n\nInstructions:\n${currentPrompt}` + researchNote
+          req = `Current Draft:\n${JSON.stringify(draftToAiJson(currentDraft))}\n\nInstructions:\n${currentPrompt}${researchNote}`
         }
         await doStream(sys, req, (parsed) => {
           currentDraft = {
@@ -667,12 +742,13 @@ export function BlogManager() {
         setAiGenerationStep(3)
       }
 
-      if (curStep <= 3) { // tags
+      if (curStep <= 3) {
+        // tags
         const sys = buildBlogAiSystemPrompt('tags')
-        let req = `English Title: ${currentDraft.titles.en || currentDraft.title}\nEnglish Summary: ${currentDraft.summaries.en || currentDraft.summary}\n\nUser Prompt: ${currentPrompt}` + researchNote
+        let req = `English Title: ${currentDraft.titles.en || currentDraft.title}\nEnglish Summary: ${currentDraft.summaries.en || currentDraft.summary}\n\nUser Prompt: ${currentPrompt}${researchNote}`
 
         if (kind === 'refine') {
-           req = `Current Draft:\n${JSON.stringify(draftToAiJson(currentDraft))}\n\nInstructions:\n${currentPrompt}` + researchNote
+          req = `Current Draft:\n${JSON.stringify(draftToAiJson(currentDraft))}\n\nInstructions:\n${currentPrompt}${researchNote}`
         }
         await doStream(sys, req, (parsed) => {
           currentDraft = {
@@ -687,18 +763,23 @@ export function BlogManager() {
         setAiGenerationStep(4)
       }
 
-      if (curStep <= 4) { // seo
+      if (curStep <= 4) {
+        // seo
         const sys = buildBlogAiSystemPrompt('seo')
-        let req = `English Title: ${currentDraft.titles.en || currentDraft.title}\nEnglish Summary: ${currentDraft.summaries.en || currentDraft.summary}\nEnglish Tags: ${currentDraft.tags_list.en || currentDraft.tags}\n\nUser Prompt: ${currentPrompt}` + researchNote
+        let req = `English Title: ${currentDraft.titles.en || currentDraft.title}\nEnglish Summary: ${currentDraft.summaries.en || currentDraft.summary}\nEnglish Tags: ${currentDraft.tags_list.en || currentDraft.tags}\n\nUser Prompt: ${currentPrompt}${researchNote}`
 
         if (kind === 'refine') {
-           req = `Current Draft:\n${JSON.stringify(draftToAiJson(currentDraft))}\n\nInstructions:\n${currentPrompt}` + researchNote
+          req = `Current Draft:\n${JSON.stringify(draftToAiJson(currentDraft))}\n\nInstructions:\n${currentPrompt}${researchNote}`
         }
         await doStream(sys, req, (parsed) => {
           currentDraft = {
             ...currentDraft,
-            seo_descriptions: { ...currentDraft.seo_descriptions, ...parsed.seo_descriptions },
-            seo_description: parsed.seo_descriptions?.en || currentDraft.seo_description,
+            seo_descriptions: {
+              ...currentDraft.seo_descriptions,
+              ...parsed.seo_descriptions,
+            },
+            seo_description:
+              parsed.seo_descriptions?.en || currentDraft.seo_description,
           }
           postFormRef.current = currentDraft
           setPostForm({ ...currentDraft })
@@ -707,12 +788,13 @@ export function BlogManager() {
         setAiGenerationStep(5)
       }
 
-      if (curStep <= 5) { // content_en
+      if (curStep <= 5) {
+        // content_en
         const sys = buildBlogAiSystemPrompt('content_en')
-        let req = `Title: ${currentDraft.titles.en || currentDraft.title}\nSummary: ${currentDraft.summaries.en || currentDraft.summary}\nTags: ${currentDraft.tags_list.en || currentDraft.tags}\nSEO Description: ${currentDraft.seo_descriptions.en || currentDraft.seo_description}\n\nUser Prompt: ${currentPrompt}` + researchNote
+        let req = `Title: ${currentDraft.titles.en || currentDraft.title}\nSummary: ${currentDraft.summaries.en || currentDraft.summary}\nTags: ${currentDraft.tags_list.en || currentDraft.tags}\nSEO Description: ${currentDraft.seo_descriptions.en || currentDraft.seo_description}\n\nUser Prompt: ${currentPrompt}${researchNote}`
 
         if (kind === 'refine') {
-           req = `Current Draft:\n${JSON.stringify(draftToAiJson(currentDraft))}\n\nInstructions:\n${currentPrompt}` + researchNote
+          req = `Current Draft:\n${JSON.stringify(draftToAiJson(currentDraft))}\n\nInstructions:\n${currentPrompt}${researchNote}`
         }
         await withRetry(async (_attempt, silent) => {
           await new Promise<void>((resolve, reject) => {
@@ -732,8 +814,10 @@ export function BlogManager() {
               (content) => {
                 setAiGenerating(false)
                 let text = (content || '').trim()
-                text = text.replace(/<think>[\s\S]*?<\/think>/g, '').trim()
-                const fenceMatch = text.match(/^```(?:markdown)?\s*([\s\S]*?)```$/)
+                text = text.replaceAll(/<think>[\s\S]*?<\/think>/g, '').trim()
+                const fenceMatch = text.match(
+                  /^```(?:markdown)?\s*([\s\S]*?)```$/
+                )
                 if (fenceMatch) text = fenceMatch[1].trim()
 
                 if (!text) {
@@ -741,7 +825,11 @@ export function BlogManager() {
                   return
                 }
 
-                const guaranteedText = applyUserCasingGuarantees(text, currentPrompt, 'en')
+                const guaranteedText = applyUserCasingGuarantees(
+                  text,
+                  currentPrompt,
+                  'en'
+                )
 
                 currentDraft = {
                   ...currentDraft,
@@ -764,9 +852,10 @@ export function BlogManager() {
         setAiGenerationStep(6)
       }
 
-      if (curStep >= 6) { // content_translate loop
+      if (curStep >= 6) {
+        // content_translate loop
         const targetLangs = BLOG_LOCALE_CODES.filter((code) => code !== 'en')
-        let currentLangIdx = curStep > 6 ? curStep - 6 : 0
+        const currentLangIdx = curStep > 6 ? curStep - 6 : 0
         const enContent = currentDraft.contents.en || currentDraft.content
 
         if (enContent) {
@@ -779,52 +868,77 @@ export function BlogManager() {
             try {
               await withRetry(async (_attempt, silent) => {
                 await new Promise<void>((resolve, reject) => {
-                const payload = {
-                  model,
-                  messages: [
-                    { role: 'system', content: sys },
-                    { role: 'user', content: req },
-                  ],
-                  stream: true,
-                  temperature: 0.3,
-                  ...blogReasoningPayload,
-                }
-                runAiStreamWithController(
-                  payload,
-                  () => setAiGenerating(true),
-                  (content) => {
-                    setAiGenerating(false)
-                    let text = (content || '').trim()
-                    text = text.replace(/<think>[\s\S]*?<\/think>/g, '').trim()
-                    const fenceMatch = text.match(/^```(?:markdown)?\s*([\s\S]*?)```$/)
-                    if (fenceMatch) text = fenceMatch[1].trim()
+                  const payload = {
+                    model,
+                    messages: [
+                      { role: 'system', content: sys },
+                      { role: 'user', content: req },
+                    ],
+                    stream: true,
+                    temperature: 0.3,
+                    ...blogReasoningPayload,
+                  }
+                  runAiStreamWithController(
+                    payload,
+                    () => setAiGenerating(true),
+                    (content) => {
+                      setAiGenerating(false)
+                      let text = (content || '').trim()
+                      text = text
+                        .replaceAll(/<think>[\s\S]*?<\/think>/g, '')
+                        .trim()
+                      const fenceMatch = text.match(
+                        /^```(?:markdown)?\s*([\s\S]*?)```$/
+                      )
+                      if (fenceMatch) text = fenceMatch[1].trim()
 
-                    if (!text) {
-                      reject(new Error(`AI returned an empty response for ${langCode}.`))
-                      return
-                    }
+                      if (!text) {
+                        reject(
+                          new Error(
+                            `AI returned an empty response for ${langCode}.`
+                          )
+                        )
+                        return
+                      }
 
-                    const guaranteedText = applyUserCasingGuarantees(text, currentPrompt, langCode)
+                      const guaranteedText = applyUserCasingGuarantees(
+                        text,
+                        currentPrompt,
+                        langCode
+                      )
 
-                    currentDraft = {
-                      ...currentDraft,
-                      contents: { ...currentDraft.contents, [langCode]: guaranteedText },
-                    }
-                    postFormRef.current = currentDraft
-                    setPostForm({ ...currentDraft })
-                    resolve()
-                  },
-                  (errStr) => {
-                    setAiGenerating(false)
-                    reject(new Error(errStr || `Generation failed for ${langCode}`))
-                  },
-                  silent
-                )
+                      currentDraft = {
+                        ...currentDraft,
+                        contents: {
+                          ...currentDraft.contents,
+                          [langCode]: guaranteedText,
+                        },
+                      }
+                      postFormRef.current = currentDraft
+                      setPostForm({ ...currentDraft })
+                      resolve()
+                    },
+                    (errStr) => {
+                      setAiGenerating(false)
+                      reject(
+                        new Error(errStr || `Generation failed for ${langCode}`)
+                      )
+                    },
+                    silent
+                  )
                 })
               })
             } catch (err: any) {
-              console.warn(`Translation for ${langCode} failed, continuing with generated content:`, err)
-              toast.warning(t('Translation for {{lang}} could not be completed, continuing...', { lang: langCode }))
+              console.warn(
+                `Translation for ${langCode} failed, continuing with generated content:`,
+                err
+              )
+              toast.warning(
+                t(
+                  'Translation for {{lang}} could not be completed, continuing...',
+                  { lang: langCode }
+                )
+              )
               if (!currentDraft.contents?.[langCode] && enContent) {
                 currentDraft = {
                   ...currentDraft,
@@ -843,7 +957,11 @@ export function BlogManager() {
       }
 
       // Finished
-      toast.success(kind === 'generate' ? t('Draft generated. Review or edit it below.') : t('Draft updated. Review or edit it below.'))
+      toast.success(
+        kind === 'generate'
+          ? t('Draft generated. Review or edit it below.')
+          : t('Draft updated. Review or edit it below.')
+      )
       setAiGenerationStep(0)
       setAiGenerationError(false)
       setAiErrorMessage('')
@@ -855,7 +973,8 @@ export function BlogManager() {
       setIsEditorOpen(true)
     } catch (e: any) {
       // 3 attempts already ran silently before this point; surface the failure once.
-      const message = (e && e.message) ? String(e.message) : t('Generation failed.')
+      const message =
+        e && e.message ? String(e.message) : t('Generation failed.')
       setAiGenerationError(true)
       setAiErrorMessage(message)
       toast.error(message)
@@ -873,9 +992,11 @@ export function BlogManager() {
     setIsRefining(true)
     try {
       const currentDraft = postFormRef.current
-      const currentEnContent = currentDraft.contents.en || currentDraft.content || ''
+      const currentEnContent =
+        currentDraft.contents.en || currentDraft.content || ''
       const currentEnTitle = currentDraft.titles.en || currentDraft.title || ''
-      const currentEnDesc = currentDraft.summaries.en || currentDraft.summary || ''
+      const currentEnDesc =
+        currentDraft.summaries.en || currentDraft.summary || ''
       const currentEnTags = currentDraft.tags_list.en || currentDraft.tags || ''
 
       const sys = `You are an expert multilingual blog post writer and editor. Modify the existing blog post draft based on the user's instructions.
@@ -926,24 +1047,40 @@ Return ONLY a valid JSON object matching this structure:
         }
 
         if (parsed.title) {
-          const t = applyUserCasingGuarantees(parsed.title, promptInstruction, 'en')
+          const t = applyUserCasingGuarantees(
+            parsed.title,
+            promptInstruction,
+            'en'
+          )
           updatedPost.title = t
           updatedPost.titles.en = t
         }
         if (refinedEnContent) {
-          const c = applyUserCasingGuarantees(refinedEnContent, promptInstruction, 'en')
+          const c = applyUserCasingGuarantees(
+            refinedEnContent,
+            promptInstruction,
+            'en'
+          )
           updatedPost.content = c
           updatedPost.contents.en = c
         }
         if (parsed.description) {
-          const d = applyUserCasingGuarantees(parsed.description, promptInstruction, 'en')
+          const d = applyUserCasingGuarantees(
+            parsed.description,
+            promptInstruction,
+            'en'
+          )
           updatedPost.summary = d
           updatedPost.summaries.en = d
           updatedPost.seo_description = d
           updatedPost.seo_descriptions.en = d
         }
         if (parsed.tags) {
-          const tg = applyUserCasingGuarantees(parsed.tags, promptInstruction, 'en')
+          const tg = applyUserCasingGuarantees(
+            parsed.tags,
+            promptInstruction,
+            'en'
+          )
           updatedPost.tags = tg
           updatedPost.tags_list.en = tg
         }
@@ -953,13 +1090,29 @@ Return ONLY a valid JSON object matching this structure:
             if (code === 'en') continue
             const tData = parsed.translations[code]
             if (tData) {
-              if (tData.title) updatedPost.titles[code] = applyUserCasingGuarantees(tData.title, promptInstruction, code)
+              if (tData.title) {
+                updatedPost.titles[code] = applyUserCasingGuarantees(
+                  tData.title,
+                  promptInstruction,
+                  code
+                )
+              }
               if (tData.description) {
-                const desc = applyUserCasingGuarantees(tData.description, promptInstruction, code)
+                const desc = applyUserCasingGuarantees(
+                  tData.description,
+                  promptInstruction,
+                  code
+                )
                 updatedPost.summaries[code] = desc
                 updatedPost.seo_descriptions[code] = desc
               }
-              if (tData.tags) updatedPost.tags_list[code] = applyUserCasingGuarantees(tData.tags, promptInstruction, code)
+              if (tData.tags) {
+                updatedPost.tags_list[code] = applyUserCasingGuarantees(
+                  tData.tags,
+                  promptInstruction,
+                  code
+                )
+              }
             }
           }
         }
@@ -988,21 +1141,35 @@ CRITICAL RULES:
                 },
               ],
             })
-            let translated = transRes.choices?.[0]?.message?.content?.trim() || ''
-            translated = translated.replace(/<think>[\s\S]*?<\/think>/g, '').trim()
-            const fenceMatch = translated.match(/^```(?:markdown)?\s*([\s\S]*?)```$/)
+            let translated =
+              transRes.choices?.[0]?.message?.content?.trim() || ''
+            translated = translated
+              .replaceAll(/<think>[\s\S]*?<\/think>/g, '')
+              .trim()
+            const fenceMatch = translated.match(
+              /^```(?:markdown)?\s*([\s\S]*?)```$/
+            )
             if (fenceMatch) translated = fenceMatch[1].trim()
             if (translated) {
-              updatedPost.contents[code] = applyUserCasingGuarantees(translated, promptInstruction, code)
+              updatedPost.contents[code] = applyUserCasingGuarantees(
+                translated,
+                promptInstruction,
+                code
+              )
             }
           } catch (err) {
-            console.error(`Failed to refine/translate content for ${code}:`, err)
+            console.error(
+              `Failed to refine/translate content for ${code}:`,
+              err
+            )
           }
         }
 
         postFormRef.current = updatedPost
         setPostForm({ ...updatedPost })
-        toast.success(t('Draft updated successfully and applied to all languages'))
+        toast.success(
+          t('Draft updated successfully and applied to all languages')
+        )
         setAiRefinePrompt('')
       }
     } catch (err: any) {
@@ -1031,7 +1198,8 @@ CRITICAL RULES:
   }
 
   const retryAiGeneration = async () => {
-    const kind = aiPrompt.trim() && !aiRefinePrompt.trim() ? 'generate' : 'refine'
+    const kind =
+      aiPrompt.trim() && !aiRefinePrompt.trim() ? 'generate' : 'refine'
     const prompt =
       (kind === 'generate' ? aiPrompt.trim() : aiRefinePrompt.trim()) ||
       postFormRef.current.title ||
@@ -1040,7 +1208,11 @@ CRITICAL RULES:
     // content was already written (e.g. a later translation step failed),
     // jump straight there instead of starting from titles again.
     let step = aiGenerationStep || 1
-    const enContent = (postFormRef.current.contents.en || postFormRef.current.content || '').trim()
+    const enContent = (
+      postFormRef.current.contents.en ||
+      postFormRef.current.content ||
+      ''
+    ).trim()
     if (step <= 4 && enContent) {
       step = 5
     }
@@ -1082,18 +1254,31 @@ CRITICAL RULES:
 
     // Determine source language
     let srcLang = activeLanguage
-    const getVal = (code: string, key: 'titles' | 'summaries' | 'contents' | 'tags_list' | 'seo_descriptions') =>
-      (postForm[key][code] ?? '').trim()
+    const getVal = (
+      code: string,
+      key:
+        | 'titles'
+        | 'summaries'
+        | 'contents'
+        | 'tags_list'
+        | 'seo_descriptions'
+    ) => (postForm[key][code] ?? '').trim()
 
     if (!getVal(srcLang, 'titles') && !getVal(srcLang, 'contents')) {
       // Find any language with content
-      const found = BLOG_LOCALE_CODES.find((code) => getVal(code, 'titles') || getVal(code, 'contents'))
+      const found = BLOG_LOCALE_CODES.find(
+        (code) => getVal(code, 'titles') || getVal(code, 'contents')
+      )
       if (found) {
         srcLang = found
       } else if (postForm.title || postForm.content) {
         srcLang = 'en'
       } else {
-        toast.error(t('Please enter Title and Content in at least one language before translating.'))
+        toast.error(
+          t(
+            'Please enter Title and Content in at least one language before translating.'
+          )
+        )
         return
       }
     }
@@ -1102,10 +1287,15 @@ CRITICAL RULES:
     const srcSummary = getVal(srcLang, 'summaries') || postForm.summary
     const srcContent = getVal(srcLang, 'contents') || postForm.content
     const srcTags = getVal(srcLang, 'tags_list') || postForm.tags
-    const srcSeo = getVal(srcLang, 'seo_descriptions') || postForm.seo_description
+    const srcSeo =
+      getVal(srcLang, 'seo_descriptions') || postForm.seo_description
 
     if (!srcTitle || !srcContent) {
-      toast.error(t('Please enter Title and Content in at least one language before translating.'))
+      toast.error(
+        t(
+          'Please enter Title and Content in at least one language before translating.'
+        )
+      )
       return
     }
 
@@ -1125,28 +1315,45 @@ CRITICAL RULES:
         '1. ONLY translate the fields present in the source object.',
         '2. Return ONLY a single valid JSON object matching this structure:',
         JSON.stringify({
-          titles: targetLangs.reduce((acc, code) => ({ ...acc, [code]: '...' }), {}),
-          summaries: srcSummary ? targetLangs.reduce((acc, code) => ({ ...acc, [code]: '...' }), {}) : undefined,
-          tags_list: srcTags ? targetLangs.reduce((acc, code) => ({ ...acc, [code]: '...' }), {}) : undefined,
-          seo_descriptions: srcSeo ? targetLangs.reduce((acc, code) => ({ ...acc, [code]: '...' }), {}) : undefined,
+          titles: targetLangs.reduce(
+            (acc, code) => ({ ...acc, [code]: '...' }),
+            {}
+          ),
+          summaries: srcSummary
+            ? targetLangs.reduce((acc, code) => ({ ...acc, [code]: '...' }), {})
+            : undefined,
+          tags_list: srcTags
+            ? targetLangs.reduce((acc, code) => ({ ...acc, [code]: '...' }), {})
+            : undefined,
+          seo_descriptions: srcSeo
+            ? targetLangs.reduce((acc, code) => ({ ...acc, [code]: '...' }), {})
+            : undefined,
         }),
       ].join('\n\n')
 
       let metaContent = ''
       try {
-        const res = await sendChatCompletion({
-          model,
-          messages: [
-            { role: 'system', content: metadataPrompt },
-            { role: 'user', content: JSON.stringify(sourceMetadata) },
-          ],
-          stream: false,
-          temperature: 0.7,
-          response_format: { type: 'json_object' }
-        }, undefined, 900000)
+        const res = await sendChatCompletion(
+          {
+            model,
+            messages: [
+              { role: 'system', content: metadataPrompt },
+              { role: 'user', content: JSON.stringify(sourceMetadata) },
+            ],
+            stream: false,
+            temperature: 0.7,
+            response_format: { type: 'json_object' },
+          },
+          undefined,
+          900000
+        )
         metaContent = res.choices?.[0]?.message?.content || ''
       } catch (err: any) {
-        toast.error(err.response?.data?.error?.message || err.message || t('Metadata translation failed.'))
+        toast.error(
+          err.response?.data?.error?.message ||
+            err.message ||
+            t('Metadata translation failed.')
+        )
       }
 
       let parsedMeta: any = {}
@@ -1174,18 +1381,24 @@ CRITICAL RULES:
             `Maintain all headings, lists, links, code snippets, and markdown formatting.`,
           ].join('\n')
 
-          const contentRes = await sendChatCompletion({
-            model,
-            messages: [
-              { role: 'system', content: contentPrompt },
-              { role: 'user', content: srcContent },
-            ],
-            stream: false,
-            temperature: 0.7,
-          }, undefined, 900000)
+          const contentRes = await sendChatCompletion(
+            {
+              model,
+              messages: [
+                { role: 'system', content: contentPrompt },
+                { role: 'user', content: srcContent },
+              ],
+              stream: false,
+              temperature: 0.7,
+            },
+            undefined,
+            900000
+          )
 
           let rawContent = contentRes.choices?.[0]?.message?.content || ''
-          rawContent = rawContent.replace(/<think>[\s\S]*?<\/think>/g, '').trim()
+          rawContent = rawContent
+            .replaceAll(/<think>[\s\S]*?<\/think>/g, '')
+            .trim()
           const fence = rawContent.match(/^```(?:markdown)?\s*([\s\S]*?)```$/)
           if (fence) rawContent = fence[1].trim()
 
@@ -1205,28 +1418,52 @@ CRITICAL RULES:
 
         if (parsedMeta.titles && typeof parsedMeta.titles === 'object') {
           for (const code of targetLangs) {
-            if (typeof parsedMeta.titles[code] === 'string' && parsedMeta.titles[code].trim()) {
+            if (
+              typeof parsedMeta.titles[code] === 'string' &&
+              parsedMeta.titles[code].trim()
+            ) {
               nextTitles[code] = parsedMeta.titles[code].trim()
             }
           }
         }
-        if (srcSummary && parsedMeta.summaries && typeof parsedMeta.summaries === 'object') {
+        if (
+          srcSummary &&
+          parsedMeta.summaries &&
+          typeof parsedMeta.summaries === 'object'
+        ) {
           for (const code of targetLangs) {
-            if (typeof parsedMeta.summaries[code] === 'string' && parsedMeta.summaries[code].trim()) {
+            if (
+              typeof parsedMeta.summaries[code] === 'string' &&
+              parsedMeta.summaries[code].trim()
+            ) {
               nextSummaries[code] = parsedMeta.summaries[code].trim()
             }
           }
         }
-        if (srcTags && parsedMeta.tags_list && typeof parsedMeta.tags_list === 'object') {
+        if (
+          srcTags &&
+          parsedMeta.tags_list &&
+          typeof parsedMeta.tags_list === 'object'
+        ) {
           for (const code of targetLangs) {
-            if (typeof parsedMeta.tags_list[code] === 'string' && parsedMeta.tags_list[code].trim()) {
+            if (
+              typeof parsedMeta.tags_list[code] === 'string' &&
+              parsedMeta.tags_list[code].trim()
+            ) {
               nextTags[code] = parsedMeta.tags_list[code].trim()
             }
           }
         }
-        if (srcSeo && parsedMeta.seo_descriptions && typeof parsedMeta.seo_descriptions === 'object') {
+        if (
+          srcSeo &&
+          parsedMeta.seo_descriptions &&
+          typeof parsedMeta.seo_descriptions === 'object'
+        ) {
           for (const code of targetLangs) {
-            if (typeof parsedMeta.seo_descriptions[code] === 'string' && parsedMeta.seo_descriptions[code].trim()) {
+            if (
+              typeof parsedMeta.seo_descriptions[code] === 'string' &&
+              parsedMeta.seo_descriptions[code].trim()
+            ) {
               nextSeo[code] = parsedMeta.seo_descriptions[code].trim()
             }
           }
@@ -1242,7 +1479,11 @@ CRITICAL RULES:
         }
       })
 
-      toast.success(t('Translation completed! You can review or edit each language tab before saving.'))
+      toast.success(
+        t(
+          'Translation completed! You can review or edit each language tab before saving.'
+        )
+      )
     } catch {
       toast.error(t('Translation failed'))
     } finally {
@@ -1252,7 +1493,7 @@ CRITICAL RULES:
 
   return (
     <div className='space-y-4 py-2'>
-      <div className='flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3'>
+      <div className='flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between'>
         <div className='flex items-center gap-3'>
           <Switch
             checked={blogEnabled === true}
@@ -1267,22 +1508,38 @@ CRITICAL RULES:
             </p>
           </div>
         </div>
-        <div className='flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto'>
+        <div className='flex w-full flex-col items-stretch gap-2 sm:w-auto sm:flex-row sm:items-center'>
           <Button
             type='button'
             size='sm'
             variant='outline'
-            className='w-full sm:w-auto justify-center'
+            className='w-full justify-center sm:w-auto'
             onClick={() => setIsBlogApiOpen(true)}
           >
             <KeyRound className='me-1 h-4 w-4' />
             {t('Blog API')}
           </Button>
-          <Button type='button' size='sm' variant='outline' className='w-full sm:w-auto justify-center' onClick={() => { setEditingPost(null); setPostForm(emptyBlogPostForm()); setActiveLanguage('en'); setIsAiOpen(true); }}>
+          <Button
+            type='button'
+            size='sm'
+            variant='outline'
+            className='w-full justify-center sm:w-auto'
+            onClick={() => {
+              setEditingPost(null)
+              setPostForm(emptyBlogPostForm())
+              setActiveLanguage('en')
+              setIsAiOpen(true)
+            }}
+          >
             <Sparkles className='me-1 h-4 w-4' />
             {t('Generate with AI')}
           </Button>
-          <Button type='button' size='sm' className='w-full sm:w-auto justify-center' onClick={openNewPost}>
+          <Button
+            type='button'
+            size='sm'
+            className='w-full justify-center sm:w-auto'
+            onClick={openNewPost}
+          >
             <Plus className='me-1 h-4 w-4' />
             {t('New post')}
           </Button>
@@ -1402,7 +1659,7 @@ CRITICAL RULES:
               <Button
                 type='button'
                 variant='outline'
-                className='flex-1 sm:flex-none text-destructive hover:text-destructive'
+                className='text-destructive hover:text-destructive flex-1 sm:flex-none'
                 onClick={retryAiGeneration}
                 disabled={aiGenerating}
                 style={{ display: aiGenerationError ? 'block' : 'none' }}
@@ -1418,7 +1675,9 @@ CRITICAL RULES:
                 type='button'
                 className='flex-1 sm:flex-none'
                 disabled={
-                  savePost.isPending || aiGenerating || isRefining ||
+                  savePost.isPending ||
+                  aiGenerating ||
+                  isRefining ||
                   !hasAnyTitleAndContent(postForm)
                 }
                 onClick={() => savePost.mutate()}
@@ -1450,20 +1709,22 @@ CRITICAL RULES:
                 setPostForm({ ...postForm, published: checked })
               }
             />
-            <span className='text-muted-foreground text-sm'>{t('Draft posts are hidden from the public site.')}</span>
+            <span className='text-muted-foreground text-sm'>
+              {t('Draft posts are hidden from the public site.')}
+            </span>
           </div>
         </div>
 
         {isRefining && (
-          <div className='flex items-center gap-2 rounded-md bg-muted/60 p-3 text-sm text-muted-foreground'>
-            <Loader2 className='h-4 w-4 animate-spin text-primary' />
+          <div className='bg-muted/60 text-muted-foreground flex items-center gap-2 rounded-md p-3 text-sm'>
+            <Loader2 className='text-primary h-4 w-4 animate-spin' />
             <span>{t('Refining draft with AI, please wait...')}</span>
           </div>
         )}
 
         {aiGenerating && (
-          <div className='flex items-center gap-2 rounded-md bg-muted/60 p-3 text-sm text-muted-foreground'>
-            <Loader2 className='h-4 w-4 animate-spin text-primary' />
+          <div className='bg-muted/60 text-muted-foreground flex items-center gap-2 rounded-md p-3 text-sm'>
+            <Loader2 className='text-primary h-4 w-4 animate-spin' />
             <span>
               {t('Generating {{step}}, please wait...', {
                 step: getStepDescription(aiGenerationStep || 1),
@@ -1473,25 +1734,31 @@ CRITICAL RULES:
         )}
 
         {aiGenerationError && (
-          <div className='rounded-lg border border-destructive/40 bg-destructive/10 p-4 space-y-3'>
+          <div className='border-destructive/40 bg-destructive/10 space-y-3 rounded-lg border p-4'>
             <div className='flex items-start gap-3'>
-              <AlertCircle className='h-5 w-5 text-destructive shrink-0 mt-0.5' />
-              <div className='space-y-1 flex-1'>
-                <p className='text-sm font-semibold text-destructive'>
+              <AlertCircle className='text-destructive mt-0.5 h-5 w-5 shrink-0' />
+              <div className='flex-1 space-y-1'>
+                <p className='text-destructive text-sm font-semibold'>
                   {t('AI Generation interrupted at {{step}}', {
                     step: getStepDescription(aiGenerationStep || 1),
                   })}
                 </p>
-                <p className='text-xs text-muted-foreground'>
-                  {aiErrorMessage || t('The AI request failed. You can switch to another model below and resume without losing previously generated content.')}
+                <p className='text-muted-foreground text-xs'>
+                  {aiErrorMessage ||
+                    t(
+                      'The AI request failed. You can switch to another model below and resume without losing previously generated content.'
+                    )}
                 </p>
               </div>
             </div>
 
-            <div className='flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-1'>
+            <div className='flex flex-col items-stretch gap-2 pt-1 sm:flex-row sm:items-center'>
               <div className='flex-1'>
-                <Select value={aiModel} onValueChange={(val) => setAiModel(val ?? '')}>
-                  <SelectTrigger className='h-9 text-xs bg-background'>
+                <Select
+                  value={aiModel}
+                  onValueChange={(val) => setAiModel(val ?? '')}
+                >
+                  <SelectTrigger className='bg-background h-9 text-xs'>
                     <SelectValue placeholder={t('Select fallback model')}>
                       {aiModel ? getBlogModelLabel(aiModel) : undefined}
                     </SelectValue>
@@ -1518,7 +1785,11 @@ CRITICAL RULES:
                 ) : (
                   <RefreshCw className='h-3.5 w-3.5' />
                 )}
-                <span>{t('Resume from {{step}}', { step: getStepDescription(aiGenerationStep || 1) })}</span>
+                <span>
+                  {t('Resume from {{step}}', {
+                    step: getStepDescription(aiGenerationStep || 1),
+                  })}
+                </span>
               </Button>
             </div>
           </div>
@@ -1527,14 +1798,22 @@ CRITICAL RULES:
         <Tabs value={activeLanguage} onValueChange={setActiveLanguage}>
           <TabsList className='flex w-full flex-wrap gap-1'>
             {INTERFACE_LANGUAGE_OPTIONS.map((lang) => (
-              <TabsTrigger key={lang.code} value={lang.code} className='text-xs'>
+              <TabsTrigger
+                key={lang.code}
+                value={lang.code}
+                className='text-xs'
+              >
                 {lang.flag} {lang.code}
               </TabsTrigger>
             ))}
           </TabsList>
 
           {INTERFACE_LANGUAGE_OPTIONS.map((lang) => (
-            <TabsContent key={lang.code} value={lang.code} className='mt-4 space-y-4'>
+            <TabsContent
+              key={lang.code}
+              value={lang.code}
+              className='mt-4 space-y-4'
+            >
               <PostLanguageFields
                 langCode={lang.code}
                 readOnly={aiGenerating || isRefining}
@@ -1588,13 +1867,21 @@ CRITICAL RULES:
       >
         <div className='grid gap-2'>
           <Label>{t('Model')}</Label>
-          <Select value={aiModel} onValueChange={(value) => setAiModel(value ?? '')}>
+          <Select
+            value={aiModel}
+            onValueChange={(value) => setAiModel(value ?? '')}
+          >
             <SelectTrigger className='w-full'>
               <SelectValue placeholder={t('Select a model')}>
                 {aiModel ? getBlogModelLabel(aiModel) : undefined}
               </SelectValue>
             </SelectTrigger>
-            <SelectContent alignItemWithTrigger={false} align='start' side='bottom' sideOffset={4}>
+            <SelectContent
+              alignItemWithTrigger={false}
+              align='start'
+              side='bottom'
+              sideOffset={4}
+            >
               {(aiModels ?? []).map((model) => (
                 <SelectItem key={model} value={model}>
                   {getBlogModelLabel(model)}
@@ -1615,11 +1902,15 @@ CRITICAL RULES:
           <Textarea
             rows={6}
             value={aiPrompt}
-            placeholder={t('Describe the blog post you want, including topic, audience, tone, and any specific points to cover.')}
+            placeholder={t(
+              'Describe the blog post you want, including topic, audience, tone, and any specific points to cover.'
+            )}
             onChange={(event) => setAiPrompt(event.target.value)}
           />
           <p className='text-muted-foreground text-xs'>
-            {t('The AI writes title, summary, tags, SEO description,and full content for every supported language.')}
+            {t(
+              'The AI writes title, summary, tags, SEO description,and full content for every supported language.'
+            )}
           </p>
         </div>
         {webResearchEnabled && (
@@ -1628,7 +1919,9 @@ CRITICAL RULES:
               <div className='min-w-0'>
                 <Label>{t('Web research')}</Label>
                 <p className='text-muted-foreground text-xs'>
-                  {t('The model searches the web and reads pages before writing, so the post carries fresh facts. Watch the live log below.')}
+                  {t(
+                    'The model searches the web and reads pages before writing, so the post carries fresh facts. Watch the live log below.'
+                  )}
                 </p>
               </div>
               <Switch
@@ -1640,23 +1933,35 @@ CRITICAL RULES:
             {webResearch && researchLogs.length > 0 && (
               <div
                 ref={researchLogRef}
-                className='max-h-40 overflow-y-auto rounded-md border bg-background/80 p-2 text-[11px] font-mono leading-5'
+                className='bg-background/80 max-h-40 overflow-y-auto rounded-md border p-2 font-mono text-[11px] leading-5'
               >
                 {researchLogs.map((log) => (
-                  <div key={log.id} className='flex items-center gap-2 whitespace-nowrap'>
+                  <div
+                    key={log.id}
+                    className='flex items-center gap-2 whitespace-nowrap'
+                  >
                     <span className='text-muted-foreground shrink-0'>
-                      {new Date(log.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                      {new Date(log.ts).toLocaleTimeString([], {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                        second: '2-digit',
+                      })}
                     </span>
                     {log.kind === 'search' ? (
-                      <span className='text-sky-500 shrink-0'>search</span>
+                      <span className='shrink-0 text-sky-500'>search</span>
                     ) : (
-                      <span className='text-emerald-500 shrink-0'>fetch</span>
+                      <span className='shrink-0 text-emerald-500'>fetch</span>
                     )}
-                    <span className='truncate text-foreground/80' title={log.detail}>{log.detail}</span>
+                    <span
+                      className='text-foreground/80 truncate'
+                      title={log.detail}
+                    >
+                      {log.detail}
+                    </span>
                   </div>
                 ))}
                 {aiGenerating && (
-                  <div className='flex items-center gap-2 text-muted-foreground'>
+                  <div className='text-muted-foreground flex items-center gap-2'>
                     <Loader2 className='h-3 w-3 animate-spin' />
                     {t('Researching the web…')}
                   </div>
@@ -1699,7 +2004,9 @@ CRITICAL RULES:
           <Textarea
             rows={4}
             value={aiRefinePrompt}
-            placeholder={t('Describe your requested changes to the draft (e.g., make the introduction more technical, expand the conclusion)...')}
+            placeholder={t(
+              'Describe your requested changes to the draft (e.g., make the introduction more technical, expand the conclusion)...'
+            )}
             onChange={(e) => setAiRefinePrompt(e.target.value)}
           />
         </div>
@@ -1762,77 +2069,81 @@ function CommentsDialog(props: { postId: number | null; onClose: () => void }) {
     onError: () => toast.error(t('Failed to delete comment')),
   })
 
-  const comments: BlogComment[] = data?.success ? (data.data.comments ?? []) : []
+  const comments: BlogComment[] = data?.success
+    ? (data.data.comments ?? [])
+    : []
 
   return (
     <>
-    <Dialog
-      open={props.postId !== null}
-      onOpenChange={(open) => {
-        if (!open) props.onClose()
-      }}
-      title={t('Comments')}
-      contentClassName='max-w-xl'
-      headerClassName='text-left'
-      contentHeight='auto'
-      bodyClassName='space-y-3'
-    >
-      {isLoading && (
-        <p className='text-muted-foreground text-sm'>{t('Loading...')}</p>
-      )}
-      {!isLoading && comments.length === 0 && (
-        <p className='text-muted-foreground text-sm'>
-          {t('No comments yet. Be the first!')}
-        </p>
-      )}
-      {comments.map((comment) => (
-        <div
-          key={comment.id}
-          className='flex items-start justify-between gap-3 rounded-md border p-2'
-        >
-          <div className='min-w-0 flex-1'>
-            <p className='text-xs font-medium'>
-              {comment.username}
-              {comment.parent_id ? ` · ${t('Reply')} #${comment.parent_id}` : ''}
-              <span className='text-muted-foreground font-normal'>
-                {' '}
-                · {dayjs(comment.created_at).format('YYYY-MM-DD HH:mm')}
-              </span>
-            </p>
-            <p className='mt-1 text-sm break-words whitespace-pre-wrap'>
-              {comment.content}
-            </p>
-          </div>
-          <Button
-            type='button'
-            variant='ghost'
-            size='icon'
-            disabled={deleteComment.isPending}
-            onClick={() => setDeleteTarget(comment)}
-            aria-label={t('Delete comment')}
+      <Dialog
+        open={props.postId !== null}
+        onOpenChange={(open) => {
+          if (!open) props.onClose()
+        }}
+        title={t('Comments')}
+        contentClassName='max-w-xl'
+        headerClassName='text-left'
+        contentHeight='auto'
+        bodyClassName='space-y-3'
+      >
+        {isLoading && (
+          <p className='text-muted-foreground text-sm'>{t('Loading...')}</p>
+        )}
+        {!isLoading && comments.length === 0 && (
+          <p className='text-muted-foreground text-sm'>
+            {t('No comments yet. Be the first!')}
+          </p>
+        )}
+        {comments.map((comment) => (
+          <div
+            key={comment.id}
+            className='flex items-start justify-between gap-3 rounded-md border p-2'
           >
-            <Trash2 className='h-4 w-4' />
-          </Button>
-        </div>
-      ))}
-    </Dialog>
-    <ConfirmDialog
-      open={deleteTarget !== null}
-      onOpenChange={(next) => {
-        if (!next) setDeleteTarget(null)
-      }}
-      title={t('Delete comment')}
-      desc={t('Delete comment')}
-      destructive
-      isLoading={deleteComment.isPending}
-      confirmText={t('Delete')}
-      handleConfirm={() => {
-        if (deleteTarget) {
-          deleteComment.mutate(deleteTarget.id)
-          setDeleteTarget(null)
-        }
-      }}
-    />
+            <div className='min-w-0 flex-1'>
+              <p className='text-xs font-medium'>
+                {comment.username}
+                {comment.parent_id
+                  ? ` · ${t('Reply')} #${comment.parent_id}`
+                  : ''}
+                <span className='text-muted-foreground font-normal'>
+                  {' '}
+                  · {dayjs(comment.created_at).format('YYYY-MM-DD HH:mm')}
+                </span>
+              </p>
+              <p className='mt-1 text-sm break-words whitespace-pre-wrap'>
+                {comment.content}
+              </p>
+            </div>
+            <Button
+              type='button'
+              variant='ghost'
+              size='icon'
+              disabled={deleteComment.isPending}
+              onClick={() => setDeleteTarget(comment)}
+              aria-label={t('Delete comment')}
+            >
+              <Trash2 className='h-4 w-4' />
+            </Button>
+          </div>
+        ))}
+      </Dialog>
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        onOpenChange={(next) => {
+          if (!next) setDeleteTarget(null)
+        }}
+        title={t('Delete comment')}
+        desc={t('Delete comment')}
+        destructive
+        isLoading={deleteComment.isPending}
+        confirmText={t('Delete')}
+        handleConfirm={() => {
+          if (deleteTarget) {
+            deleteComment.mutate(deleteTarget.id)
+            setDeleteTarget(null)
+          }
+        }}
+      />
     </>
   )
 }
@@ -1848,7 +2159,10 @@ function PostLanguageFields(props: {
   const { t } = useTranslation()
   const [isPreview, setIsPreview] = useState(false)
 
-  const setLocalized = (key: 'titles' | 'summaries' | 'contents' | 'tags_list' | 'seo_descriptions', value: string) => {
+  const setLocalized = (
+    key: 'titles' | 'summaries' | 'contents' | 'tags_list' | 'seo_descriptions',
+    value: string
+  ) => {
     props.onChange({
       [key]: {
         ...props.form[key],
@@ -1858,7 +2172,8 @@ function PostLanguageFields(props: {
   }
 
   const langFlag =
-    INTERFACE_LANGUAGE_OPTIONS.find((lang) => lang.code === props.langCode)?.flag ?? ''
+    INTERFACE_LANGUAGE_OPTIONS.find((lang) => lang.code === props.langCode)
+      ?.flag ?? ''
 
   return (
     <div className='space-y-4'>
@@ -1896,20 +2211,31 @@ function PostLanguageFields(props: {
         <Textarea
           rows={2}
           value={props.form.seo_descriptions[props.langCode] ?? ''}
-          onChange={(event) => setLocalized('seo_descriptions', event.target.value)}
+          onChange={(event) =>
+            setLocalized('seo_descriptions', event.target.value)
+          }
           readOnly={props.readOnly}
         />
       </div>
       <div className='grid gap-2'>
         <div className='flex items-center justify-between'>
           <Label>{t('Content (Markdown)')}</Label>
-          <Button type='button' variant='ghost' size='sm' onClick={() => setIsPreview(!isPreview)}>
+          <Button
+            type='button'
+            variant='ghost'
+            size='sm'
+            onClick={() => setIsPreview(!isPreview)}
+          >
             {isPreview ? t('Edit') : t('Preview')}
           </Button>
         </div>
         {isPreview ? (
-          <div className='min-h-[200px] max-h-[500px] overflow-y-auto rounded-md border p-4 bg-muted/20'>
-            <BlogMarkdown content={props.form.contents[props.langCode] ?? ''} />
+          <div className='bg-muted/20 max-h-[500px] min-h-[200px] overflow-y-auto rounded-md border p-4'>
+            <BlogMarkdown
+              content={props.form.contents[props.langCode] ?? ''}
+              locale={props.langCode}
+              preview
+            />
           </div>
         ) : (
           <Textarea
@@ -1923,20 +2249,30 @@ function PostLanguageFields(props: {
       </div>
       <p className='text-muted-foreground text-xs'>
         {props.langCode === 'en'
-          ? t('The English version also acts as the fallback shown to readers when no localized version exists.') : t('Filled content is shown to readers who browse the site in this language.')}
+          ? t(
+              'The English version also acts as the fallback shown to readers when no localized version exists.'
+            )
+          : t(
+              'Filled content is shown to readers who browse the site in this language.'
+            )}
       </p>
     </div>
   )
 }
 
 /** Serialize the form into the admin API payload, keeping the English values
-  * mirrored into the legacy scalar fields so older consumers still work. */
+ * mirrored into the legacy scalar fields so older consumers still work. */
 function buildSavePayload(form: BlogPostForm) {
-  const getFirstNonEmpty = (key: 'titles' | 'summaries' | 'contents' | 'tags_list' | 'seo_descriptions', scalar: string) => {
+  const getFirstNonEmpty = (
+    key: 'titles' | 'summaries' | 'contents' | 'tags_list' | 'seo_descriptions',
+    scalar: string
+  ) => {
     if (form[key].en && form[key].en.trim()) return form[key].en.trim()
     if (scalar && scalar.trim()) return scalar.trim()
     for (const code of BLOG_LOCALE_CODES) {
-      if (form[key][code] && form[key][code].trim()) return form[key][code].trim()
+      if (form[key][code] && form[key][code].trim()) {
+        return form[key][code].trim()
+      }
     }
     return ''
   }
@@ -1945,15 +2281,24 @@ function buildSavePayload(form: BlogPostForm) {
   const summary = getFirstNonEmpty('summaries', form.summary)
   const content = getFirstNonEmpty('contents', form.content)
   const tags = getFirstNonEmpty('tags_list', form.tags)
-  const seo_description = getFirstNonEmpty('seo_descriptions', form.seo_description)
+  const seo_description = getFirstNonEmpty(
+    'seo_descriptions',
+    form.seo_description
+  )
   const titleMap: BlogLocalizedMap = {}
   const summaryMap: BlogLocalizedMap = {}
   const contentMap: BlogLocalizedMap = {}
   const tagsMap: BlogLocalizedMap = {}
   const seoMap: BlogLocalizedMap = {}
   for (const code of BLOG_LOCALE_CODES) {
-    const v = (field: 'titles' | 'summaries' | 'contents' | 'tags_list' | 'seo_descriptions') =>
-      (form[field][code] ?? '').trim()
+    const v = (
+      field:
+        | 'titles'
+        | 'summaries'
+        | 'contents'
+        | 'tags_list'
+        | 'seo_descriptions'
+    ) => (form[field][code] ?? '').trim()
     if (v('titles')) titleMap[code] = v('titles')
     if (v('summaries')) summaryMap[code] = v('summaries')
     if (v('contents')) contentMap[code] = v('contents')
@@ -1996,7 +2341,8 @@ function draftToAiJson(form: BlogPostForm) {
     summaryMap[code] = form.summaries[code] ?? (code === 'en' ? summary : '')
     contentMap[code] = form.contents[code] ?? (code === 'en' ? content : '')
     tagsMap[code] = form.tags_list[code] ?? (code === 'en' ? tags : '')
-    seoMap[code] = form.seo_descriptions[code] ?? (code === 'en' ? seo_description : '')
+    seoMap[code] =
+      form.seo_descriptions[code] ?? (code === 'en' ? seo_description : '')
   }
 
   return {

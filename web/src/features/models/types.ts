@@ -56,6 +56,7 @@ export interface Model {
   announcement_bar?: string
   artificial_analysis_id?: string
   artificial_analysis_disabled?: boolean
+  video_second_prices?: Record<string, number>
   input_modalities?: Array<'text' | 'image' | 'audio' | 'video' | 'file'>
   output_modalities?: Array<'text' | 'image' | 'audio' | 'video' | 'file'>
   official_status_provider?: string

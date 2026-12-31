@@ -117,7 +117,7 @@ function MoverRow(props: { row: RankingMover; intent: 'up' | 'down' }) {
           modelName={props.row.model_name}
           className='text-foreground block truncate font-mono text-xs font-medium'
         >
-          {props.row.model_name}
+          {props.row.display_name || props.row.model_name}
         </ModelLink>
         <p className='text-muted-foreground/80 truncate text-[11px]'>
           #{props.row.current_rank} ·{' '}

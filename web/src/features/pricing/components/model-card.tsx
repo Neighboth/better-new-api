@@ -35,11 +35,12 @@ import { getPinColorStyle } from '@/lib/pin-color'
 import { cn } from '@/lib/utils'
 
 import { DEFAULT_TOKEN_UNIT } from '../constants'
-import { isTokenBasedModel } from '../lib/model-helpers'
+import { isTokenBasedModel, getDisplayGroupRatio } from '../lib/model-helpers'
 import { formatPrice, formatRequestPrice } from '../lib/price'
 import type { PricingModel, TokenUnit } from '../types'
 import { ModelBillingModeBadge } from './model-billing-mode-badge'
 import { ModelCardTelemetry, type ModelPerfBadgeData } from './model-perf-badge'
+import { VideoResolutionPrices } from './video-resolution-prices'
 
 export interface ModelCardProps {
   model: PricingModel
@@ -506,7 +507,15 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
         )}
 
         {/* Pricing Grid: Matching Image 2 (Dedicated Input, Output, Cache Read columns) */}
-        {pricingContent}
+        {props.model.video_second_prices &&
+        Object.keys(props.model.video_second_prices).length ? (
+          <VideoResolutionPrices
+            prices={props.model.video_second_prices}
+            groupRatio={getDisplayGroupRatio(props.model, props.selectedGroup)}
+          />
+        ) : (
+          pricingContent
+        )}
 
         {/* Groups & Endpoints row (Matching Image 2) */}
         <div className='text-muted-foreground mt-3 flex items-center justify-between gap-2 font-mono text-xs'>

@@ -4421,7 +4421,7 @@
     "footer.columns.related.links.oneApi": "One API",
     "footer.columns.related.title": "Projets liés",
     "footer.defaultCopyright": "Tous droits réservés.",
-    "footer.new\u0061pi.projectAttributionSuffix": "Tous droits réservés. Conçu et développé par les contributeurs du projet.",
+    "footer.newapi.projectAttributionSuffix": "Tous droits réservés. Conçu et développé par les contributeurs du projet.",
     "For channels added after May 10, 2025, no need to remove \".\" from model names during deployment": "Pour les canaux ajoutés après le 10 mai 2025, pas besoin de supprimer \".\" des noms de modèles lors du déploiement",
     "For private deployments, format: https://fastgpt.run/api/openapi": "Pour les déploiements privés, format : https://fastgpt.run/api/openapi",
     "For security, existing access tokens cannot be displayed. Regenerate only when you need a new token.": "Pour des raisons de sécurité, les jetons d'accès existants ne peuvent pas être réaffichés. Ne les régénérez que si vous en avez besoin d'un nouveau.",
@@ -10733,6 +10733,17 @@
     "Crypto donation notice submitted. It will be recorded after review and never adds wallet balance.": "Avis de don en crypto envoyé. Il sera enregistré après examen et n’ajoutera jamais de solde au portefeuille.",
     "Payment amount": "Montant du paiement",
     "Payment amount (merchant currency)": "Montant du paiement (devise du marchand)",
-    "Keep your receipt. The merchant must verify the amount and model reference manually.": "Conservez votre reçu. Le marchand doit vérifier manuellement le montant et la référence du modèle."
+    "Keep your receipt. The merchant must verify the amount and model reference manually.": "Conservez votre reçu. Le marchand doit vérifier manuellement le montant et la référence du modèle.",
+    "Activity": "Activité",
+    "Request headers": "En-têtes de requête",
+    "Artificial intelligence": "Intelligence artificielle",
+    "A recent successful check and free capacity are required. Test the proxy or wait for the automatic health check.": "Un contrôle récent réussi et de la capacité libre sont requis. Testez le proxy ou attendez le contrôle automatique.",
+    "Project public key": "Clé publique du projet",
+    "Project private key": "Clé privée du projet",
+    "Video prices by resolution (USD/s)": "Prix vidéo par résolution (USD/s)",
+    "Optional. When configured, only priced resolutions can be used. These prices replace automatic resolution multipliers.": "Facultatif. Seules les résolutions tarifées seront disponibles. Ces prix remplacent les coefficients automatiques de résolution.",
+    "CryptoNow uses cryptnow.io API v2 project keys. Configure the v2 webhook URL and wallets in the merchant dashboard. No sandbox is documented.": "CryptoNow utilise les clés de projet API v2 de cryptnow.io. Configurez le webhook v2 et les portefeuilles dans le tableau marchand. Aucun sandbox documenté.",
+    "Final attempt": "Dernière tentative",
+    "The client disconnected. Further channel retries were stopped; this cancellation does not reduce model uptime.": "Le client s’est déconnecté. Les nouvelles tentatives ont été arrêtées ; cette annulation ne réduit pas la disponibilité du modèle."
   }
 }

@@ -63,6 +63,44 @@ func TestPricingChannelMultiplierIncludesCacheWithValidatedFallbacks(t *testing.
 	}
 }
 
+func TestPromptModelCatalogInheritsBackendGroupProviderAndPrice(t *testing.T) {
+	resetPricingEndpointTestTables(t)
+	oldPrices, oldRatios := ratio_setting.ModelPrice2JSONString(), ratio_setting.ModelRatio2JSONString()
+	t.Cleanup(func() {
+		require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(oldPrices))
+		require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(oldRatios))
+		InvalidatePromptModelCache()
+	})
+	require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{}`))
+	require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"r7-backend":2}`))
+	insertPricingEndpointChannel(t, 1912, constant.ChannelTypeOpenAI, dto.ChannelOtherSettings{})
+	insertPricingEndpointAbility(t, 1912, "r7-backend")
+	alias := &Model{ModelName: "r7-prompt-alias", Status: 1, PromptModelEnabled: true,
+		PromptModelBackend: "r7-backend", PromptModelSystemPrompt: "Be concise."}
+	require.NoError(t, alias.Insert())
+	assert.Contains(t, GetGroupEnabledModels("default"), alias.ModelName)
+	assert.NotContains(t, GetGroupEnabledModels("unavailable-group"), alias.ModelName)
+	providers, err := GetBoundChannelsByModelsMap([]string{alias.ModelName})
+	require.NoError(t, err)
+	require.Len(t, providers[alias.ModelName], 1)
+	assert.Equal(t, "channel-1912", providers[alias.ModelName][0].Name)
+	InitChannelCache()
+	rows := GetPricing()
+	var found *Pricing
+	for i := range rows {
+		if rows[i].ModelName == alias.ModelName {
+			found = &rows[i]
+		}
+	}
+	require.NotNil(t, found)
+	require.Len(t, found.Channels, 1)
+	assert.Contains(t, found.EnableGroup, "default")
+	assert.Equal(t, float64(2), found.ModelRatio)
+	assert.Equal(t, "r7-backend", PromptModelBillingName(alias.ModelName))
+	require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"r7-backend":2,"r7-prompt-alias":3}`))
+	assert.Equal(t, alias.ModelName, PromptModelBillingName(alias.ModelName), "an explicit alias tariff stays authoritative")
+}
+
 func resetPricingEndpointTestTables(t *testing.T) {
 	t.Helper()
 	originalMemoryCacheEnabled := common.MemoryCacheEnabled

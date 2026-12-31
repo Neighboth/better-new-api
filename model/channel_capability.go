@@ -1,11 +1,13 @@
 package model
 
 import (
+	"net/http"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/setting/model_setting"
 )
 
 // ChannelSelectionOptions carries request properties that participate in
@@ -16,6 +18,7 @@ type ChannelSelectionOptions struct {
 	IsAgentClient         bool
 	StreamRequest         bool
 	RequiredContextTokens int
+	AllowChatToResponses  bool
 }
 
 // normalizeSelectionRequestPath strips query/fragment and a trailing slash so
@@ -70,7 +73,7 @@ var agentClientUserAgentTokens = []string{
 	"codex",
 	"claude-code",
 	"claude code",
-	"claude_cli",
+	"claude_cli", "claude-cli", "kilo/", "roo code", "kilo code", "openclaw",
 	"opencode",
 	"open-code",
 	"opencode_ai",
@@ -174,7 +177,9 @@ func ChannelSupportsSelection(channel *Channel, opts ChannelSelectionOptions) bo
 				return false
 			}
 		case dto.ChannelEndpointModeResponsesOnly:
-			if !IsResponsesRequestPath(opts.RequestPath) {
+			apiType, _ := common.ChannelType2APIType(channel.Type)
+			canConvert := opts.AllowChatToResponses && apiType == constant.APITypeOpenAI && !channel.GetSetting().PassThroughBodyEnabled && !model_setting.GetGlobalSettings().PassThroughRequestEnabled
+			if !IsResponsesRequestPath(opts.RequestPath) && !(canConvert && IsChatCompletionsRequestPath(opts.RequestPath)) {
 				return false
 			}
 		}
@@ -201,4 +206,18 @@ func ChannelSupportsSelection(channel *Channel, opts ChannelSelectionOptions) bo
 		return false
 	}
 	return true
+}
+
+// IsAgentRequest is a routing hint, not authentication. SDK-based agents
+// can identify the product through a title or originator instead of the SDK UA.
+func IsAgentRequest(r *http.Request) bool {
+	if r == nil {
+		return false
+	}
+	for _, name := range []string{"User-Agent", "X-Title", "X-Client-Name", "Originator", "X-App-Name"} {
+		if IsAgentClientUserAgent(r.Header.Get(name)) {
+			return true
+		}
+	}
+	return false
 }

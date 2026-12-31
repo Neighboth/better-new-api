@@ -68,6 +68,9 @@ func PrepareRuntimeDataOwnership() error {
 		}
 	}
 
+	if err := prepareContainerSandboxCgroup(uid, gid); err != nil {
+		common.SysError("sandbox: private container cgroup delegation unavailable: " + err.Error())
+	}
 	if err := syscall.Setgroups([]int{}); err != nil {
 		return fmt.Errorf("drop supplementary groups: %w", err)
 	}

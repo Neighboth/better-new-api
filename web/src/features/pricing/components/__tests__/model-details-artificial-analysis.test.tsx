@@ -139,10 +139,9 @@ test('model panel renders KPI highlights, charts, comparison logos and category 
   expect(link).toHaveAttribute('target', '_blank')
   expect(link).toHaveAttribute('rel', 'noreferrer noopener')
 
-  const intelligenceLabel = screen
-    .getAllByText('Intelligence Index')
-    .find((node) => node.closest('.bg-background\\/60') !== null)
-  expect(intelligenceLabel?.parentElement).toHaveTextContent('70')
+  expect(
+    screen.getByRole('group', { name: 'Intelligence Index' })
+  ).toHaveTextContent('70')
   expect(screen.getByText(/Rank #/)).toBeVisible()
   expect(screen.getByText('$1.25')).toBeVisible()
 

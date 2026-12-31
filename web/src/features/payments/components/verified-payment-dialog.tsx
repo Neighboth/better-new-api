@@ -298,6 +298,26 @@ function ScopedPaymentDialog(
                     aria-pressed={provider.id === providerID}
                     disabled={!provider.available}
                     onClick={() => {
+                      if (
+                        props.purpose === 'model_donation' &&
+                        (provider.id === 'direct_link' ||
+                          provider.id.startsWith('direct:')) &&
+                        provider.checkout_url
+                      ) {
+                        const target = new URL(provider.checkout_url)
+                        if (
+                          target.protocol === 'https:' &&
+                          !target.username &&
+                          !target.password
+                        ) {
+                          window.open(
+                            target.href,
+                            '_blank',
+                            'noopener,noreferrer'
+                          )
+                        }
+                        return
+                      }
                       form.setValue('provider', provider.id)
                       form.setValue('amount', provider.minimum_usd)
                       mutation.reset()

@@ -113,8 +113,8 @@ func (s PaymentGatewaySettings) Validate() error {
 	if _, ok := PaymentGatewayNames[s.Provider]; !ok {
 		return errors.New("unknown payment provider")
 	}
-	if s.Provider == GatewayCryptoNow && (s.Enabled || s.Sandbox) {
-		return errors.New("CryptoNow merchant protocol is unverified")
+	if s.Provider == GatewayCryptoNow && s.Sandbox {
+		return errors.New("CryptoNow sandbox is not documented")
 	}
 	if s.Provider == GatewayPayGate && s.Sandbox {
 		return errors.New("PayGate sandbox is not documented")
@@ -134,7 +134,7 @@ func (s PaymentGatewaySettings) Validate() error {
 	if err := ValidatePaymentOrigin(p.CallbackOrigin); err != nil {
 		return err
 	}
-	if !paymentCodePattern.MatchString(p.PayCurrency) {
+	if s.Provider != GatewayCryptoNow && !paymentCodePattern.MatchString(p.PayCurrency) {
 		return errors.New("payment currency is required")
 	}
 	switch s.Provider {
@@ -148,6 +148,16 @@ func (s PaymentGatewaySettings) Validate() error {
 		}
 		if p.PayCurrency != "polygon_usdc" {
 			return errors.New("PayGate settlement currency must be polygon_usdc")
+		}
+	case GatewayCryptoNow:
+		if strings.TrimSpace(p.APIKey) == "" || len(p.CallbackSecret) < 16 {
+			return errors.New("CryptoNow project public and private keys required")
+		}
+		if p.APIOrigin != "" || p.CheckoutOrigin != "" {
+			return errors.New("provider API URLs are fixed per environment")
+		}
+		if (p.PayCurrency == "") != (p.Network == "") || (p.PayCurrency != "" && (!paymentCodePattern.MatchString(p.PayCurrency) || !paymentCodePattern.MatchString(p.Network))) {
+			return errors.New("CryptoNow optional token and network must be configured together")
 		}
 	case GatewayNOWPayments, GatewayEPayVista:
 		if strings.TrimSpace(p.APIKey) == "" || len(p.CallbackSecret) < 16 {
@@ -182,6 +192,11 @@ func PaymentGatewayBase(provider, environment string, p PaymentGatewayProfile) s
 			return "https://pay.epayvista.com/sandbox"
 		}
 		return "https://pay.epayvista.com"
+	case GatewayCryptoNow:
+		if environment != "production" {
+			return ""
+		}
+		return "https://cryptnow.io/api/v2"
 	case GatewayPayGate:
 		return strings.TrimRight(p.APIOrigin, "/")
 	}

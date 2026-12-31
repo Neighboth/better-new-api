@@ -89,7 +89,7 @@ function ModelList(props: ModelLeaderboardProps) {
                 modelName={row.model_name}
                 className='text-foreground block font-mono text-sm font-medium wrap-anywhere'
               >
-                {row.model_name}
+                {row.display_name || row.model_name}
               </ModelLink>
               <p className='text-muted-foreground text-xs wrap-anywhere'>
                 <VendorLink vendor={row.vendor}>{row.vendor}</VendorLink>

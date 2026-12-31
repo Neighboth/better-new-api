@@ -31,7 +31,11 @@ import {
 import { formatCompactNumber, formatNumber } from '@/lib/format'
 
 import { getProxyPoolStats } from '../api'
-import { SITE_STATS_KPI_GRID_CLASS, SiteStatCard, SiteStatCardSkeletons } from './stat-card'
+import {
+  SITE_STATS_KPI_GRID_CLASS,
+  SiteStatCard,
+  SiteStatCardSkeletons,
+} from './stat-card'
 
 export function ProxyPoolStatsCard({
   section = 'all',
@@ -91,12 +95,12 @@ export function ProxyPoolStatsCard({
       <SiteStatCard
         icon={<Server className='size-4 text-emerald-500' />}
         label={t('Active Proxies')}
-        value={`${formatNumber(activeProxies.length)} / ${formatNumber(proxies.length)}`}
+        value={`${formatNumber(data.summary?.enabled ?? activeProxies.length)} / ${formatNumber(data.summary?.total ?? proxies.length)}`}
       />
       <SiteStatCard
         icon={<KeyRound className='size-4 text-indigo-500' />}
         label={t('Assigned Keys')}
-        value={formatNumber(totalAssignedKeys)}
+        value={formatNumber(data.summary?.assigned_keys ?? totalAssignedKeys)}
       />
       <SiteStatCard
         icon={<Network className='size-4 text-cyan-500' />}
@@ -124,10 +128,7 @@ export function ProxyPoolStatsCard({
           <div className='h-64'>
             <ResponsiveContainer width='100%' height='100%'>
               <AreaChart data={dailyHistory}>
-                <CartesianGrid
-                  strokeDasharray='3 3'
-                  className='stroke-muted'
-                />
+                <CartesianGrid strokeDasharray='3 3' className='stroke-muted' />
                 <XAxis
                   dataKey='date'
                   tickLine={false}

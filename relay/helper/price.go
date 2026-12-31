@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -76,7 +77,7 @@ func HandleGroupRatio(ctx *gin.Context, relayInfo *relaycommon.RelayInfo) hostty
 }
 
 func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens int, meta *types.TokenCountMeta) (hosttypes.PriceData, error) {
-	info.BillingModelName = info.OriginModelName
+	info.BillingModelName = model.PromptModelBillingName(info.OriginModelName)
 	info.BillingMode = billing_setting.GetBillingMode(info.BillingModelName)
 	info.BillingModelAliases = []string{info.GetUpstreamModelName(), info.RequestedModelName}
 	if common.GetContextKeyBool(c, constant.ContextKeyFreeInternalRequest) {
@@ -89,7 +90,7 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 		info.PriceData = priceData
 		return priceData, nil
 	}
-	modelPrice, usePrice := ratio_setting.GetModelPrice(info.OriginModelName, false)
+	modelPrice, usePrice := ratio_setting.GetModelPrice(info.GetBillingModelName(), false)
 	if meta != nil {
 		info.BillingCharacters = utf8.RuneCountInString(meta.CombineText)
 	}
@@ -127,7 +128,7 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 			preConsumedTokens += meta.MaxTokens
 		}
 		var success bool
-		modelRatio, success, _ = ratio_setting.GetModelRatio(info.OriginModelName)
+		modelRatio, success, _ = ratio_setting.GetModelRatio(info.GetBillingModelName())
 		if !success {
 			acceptUnsetRatio := info.UserSetting.AcceptUnsetRatioModel || model.IsAdmin(info.UserId) || operation_setting.SelfUseModeEnabled
 			if !acceptUnsetRatio {
@@ -135,15 +136,15 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 				success = true
 			}
 		}
-		completionRatio = ratio_setting.GetCompletionRatio(info.OriginModelName)
-		cacheRatio, _ = ratio_setting.GetCacheRatio(info.OriginModelName)
-		cacheCreationRatio, _ = ratio_setting.GetCreateCacheRatio(info.OriginModelName)
+		completionRatio = ratio_setting.GetCompletionRatio(info.GetBillingModelName())
+		cacheRatio, _ = ratio_setting.GetCacheRatio(info.GetBillingModelName())
+		cacheCreationRatio, _ = ratio_setting.GetCreateCacheRatio(info.GetBillingModelName())
 		cacheCreationRatio5m = cacheCreationRatio
 		// 固定1h和5min缓存写入价格的比例
 		cacheCreationRatio1h = cacheCreationRatio * claudeCacheCreation1hMultiplier
-		imageRatio, _ = ratio_setting.GetImageRatio(info.OriginModelName)
-		audioRatio = ratio_setting.GetAudioRatio(info.OriginModelName)
-		audioCompletionRatio = ratio_setting.GetAudioCompletionRatio(info.OriginModelName)
+		imageRatio, _ = ratio_setting.GetImageRatio(info.GetBillingModelName())
+		audioRatio = ratio_setting.GetAudioRatio(info.GetBillingModelName())
+		audioCompletionRatio = ratio_setting.GetAudioCompletionRatio(info.GetBillingModelName())
 		ratio := modelRatio * groupRatioInfo.GroupRatio
 		quota, err := common.QuotaFromFloatStrict(float64(preConsumedTokens) * ratio)
 		if err != nil {
@@ -255,6 +256,45 @@ func ModelPriceHelperPerCall(c *gin.Context, info *relaycommon.RelayInfo) (hostt
 	modelPrice, success := ratio_setting.GetModelPrice(info.OriginModelName, true)
 	usePrice := success
 	var modelRatio float64
+	if prices, err := model.GetVideoSecondPrices(info.OriginModelName); err != nil {
+		return hosttypes.PriceData{}, err
+	} else if len(prices) > 0 {
+		req, ok := c.Get("task_request")
+		task, typed := req.(relaycommon.TaskSubmitReq)
+		if !ok || !typed {
+			return hosttypes.PriceData{}, fmt.Errorf("video request details required for resolution pricing")
+		}
+		if info.TaskRelayInfo != nil && info.Action == constant.TaskActionRemix && task.Size == "" {
+			task.Size = c.GetString("origin_video_resolution")
+		}
+		resolution := model.NormalizeVideoResolution(task.Size)
+		price, found := prices[resolution]
+		if !found {
+			return hosttypes.PriceData{}, fmt.Errorf("video resolution %q has no configured per-second price", task.Size)
+		}
+		seconds := task.Duration
+		if seconds == 0 && task.Seconds != "" {
+			seconds, _ = strconv.Atoi(task.Seconds)
+		}
+		if seconds == 0 && info.TaskRelayInfo != nil && info.Action == constant.TaskActionRemix {
+			seconds = c.GetInt("origin_video_seconds")
+		}
+		if seconds < 1 || seconds > relaycommon.MaxTaskDurationSeconds {
+			return hosttypes.PriceData{}, fmt.Errorf("valid video duration required for resolution pricing")
+		}
+		modelPrice, success, usePrice = price, true, true
+		preserved := map[string]float64{}
+		for key, value := range info.PriceData.OtherRatios() {
+			if key == "channel_discount" || key == "n" {
+				preserved[key] = value
+			}
+		}
+		info.PriceData.ReplaceOtherRatios(preserved)
+		info.PriceData.AddOtherRatio("seconds", float64(seconds))
+		c.Set("video_resolution_pricing", true)
+		c.Set("video_resolution", resolution)
+		c.Set("video_seconds", seconds)
+	}
 
 	if !success {
 		defaultPrice, ok := ratio_setting.GetDefaultModelPriceMap()[info.OriginModelName]
@@ -335,7 +375,7 @@ func HasModelBillingConfig(modelName string) bool {
 }
 
 func modelPriceHelperTiered(c *gin.Context, info *relaycommon.RelayInfo, promptTokens int, meta *types.TokenCountMeta, groupRatioInfo hosttypes.GroupRatioInfo) (hosttypes.PriceData, error) {
-	exprStr, ok := billing_setting.GetBillingExpr(info.OriginModelName)
+	exprStr, ok := billing_setting.GetBillingExpr(info.GetBillingModelName())
 	if !ok {
 		return hosttypes.PriceData{}, fmt.Errorf("model %s is configured as tiered_expr but has no billing expression", info.OriginModelName)
 	}

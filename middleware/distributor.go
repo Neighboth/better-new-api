@@ -304,7 +304,8 @@ func channelSupportsRequestPath(c *gin.Context, channel *model.Channel, requestP
 	}
 	if c != nil {
 		if c.Request != nil {
-			opts.IsAgentClient = model.IsAgentClientUserAgent(c.Request.UserAgent())
+			opts.IsAgentClient = model.IsAgentRequest(c.Request) || c.GetBool("playground_agent_request")
+			opts.AllowChatToResponses = c.GetBool("playground_agent_request")
 		}
 		if isStream, ok := c.Get(string(constant.ContextKeyIsStream)); ok {
 			if streamVal, ok := isStream.(bool); ok {
@@ -350,7 +351,13 @@ func getModelFromJSONBody(c *gin.Context) (*ModelRequest, error) {
 		return nil, errors.New("invalid JSON request body")
 	}
 
-	values := gjson.GetManyBytes(requestBody, "model", "group")
+	values := gjson.GetManyBytes(requestBody, "model", "group", "stream", "tools")
+	if c.Request.URL.Path == "/pg/chat/completions" && values[3].IsArray() && len(values[3].Array()) > 0 {
+		c.Set("playground_agent_request", true)
+	}
+	if values[2].Type == gjson.True {
+		common.SetContextKey(c, constant.ContextKeyIsStream, true)
+	}
 	model, err := getJSONStringValue(values[0], "model")
 	if err != nil {
 		return nil, err

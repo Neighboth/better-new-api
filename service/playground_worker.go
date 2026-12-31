@@ -10,7 +10,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime/debug"
 	"strconv"
@@ -785,7 +784,7 @@ func runSandboxWorker(ctx context.Context, req SandboxExecRequest, workspace str
 		"--chdir", "/workspace", "--clearenv",
 		"--setenv", "HOME", "/workspace", "--setenv", "PATH", "/usr/local/bin:/usr/bin:/bin",
 		"--setenv", "PLAYGROUND_ISOLATED_WORKER", "1", "--remount-ro", "/", "--", "/sandbox-worker", sandboxWorkerFlag)
-	cmd := exec.CommandContext(ctx, bwrap, args...)
+	cmd := sandboxBwrapCommand(ctx, bwrap, args...)
 	cmd.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin"}
 	group.configure(cmd)
 	cmd.Stdin = bytes.NewReader(payload)

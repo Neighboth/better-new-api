@@ -33,6 +33,7 @@ type RankedModel struct {
 	Rank         int     `json:"rank"`
 	PreviousRank *int    `json:"previous_rank,omitempty"`
 	ModelName    string  `json:"model_name"`
+	DisplayName  string  `json:"display_name,omitempty"`
 	Vendor       string  `json:"vendor"`
 	VendorIcon   string  `json:"vendor_icon,omitempty"`
 	Category     string  `json:"category"`
@@ -57,6 +58,7 @@ type RankedVendor struct {
 
 type RankingMover struct {
 	ModelName   string  `json:"model_name"`
+	DisplayName string  `json:"display_name,omitempty"`
 	Vendor      string  `json:"vendor"`
 	VendorIcon  string  `json:"vendor_icon,omitempty"`
 	RankDelta   int     `json:"rank_delta"`
@@ -73,9 +75,10 @@ type ModelHistoryPoint struct {
 }
 
 type ModelHistoryModel struct {
-	Name   string `json:"name"`
-	Vendor string `json:"vendor"`
-	Total  int64  `json:"total"`
+	DisplayName string `json:"display_name,omitempty"`
+	Name        string `json:"name"`
+	Vendor      string `json:"vendor"`
+	Total       int64  `json:"total"`
 }
 
 type ModelHistorySeries struct {
@@ -284,6 +287,7 @@ func buildRankedModels(totals []model.RankingQuotaTotal, totalTokens int64, prev
 			Rank:         idx + 1,
 			PreviousRank: previousRank,
 			ModelName:    item.ModelName,
+			DisplayName:  model.GetModelDisplayName(item.ModelName),
 			Vendor:       modelMeta.vendor,
 			VendorIcon:   modelMeta.vendorIcon,
 			Category:     "all",
@@ -375,7 +379,7 @@ func buildModelHistory(buckets []model.RankingQuotaBucket, totals []model.Rankin
 		if idx < rankingHistoryLimit {
 			topModels[item.ModelName] = struct{}{}
 			modelMeta := modelMeta(item.ModelName, meta)
-			models = append(models, ModelHistoryModel{Name: item.ModelName, Vendor: modelMeta.vendor, Total: item.TotalTokens})
+			models = append(models, ModelHistoryModel{Name: item.ModelName, DisplayName: model.GetModelDisplayName(item.ModelName), Vendor: modelMeta.vendor, Total: item.TotalTokens})
 			continue
 		}
 		otherTotal += item.TotalTokens
@@ -494,6 +498,7 @@ func buildRankingMovers(models []RankedModel) ([]RankingMover, []RankingMover) {
 		}
 		row := RankingMover{
 			ModelName:   item.ModelName,
+			DisplayName: model.GetModelDisplayName(item.ModelName),
 			Vendor:      item.Vendor,
 			VendorIcon:  item.VendorIcon,
 			RankDelta:   delta,

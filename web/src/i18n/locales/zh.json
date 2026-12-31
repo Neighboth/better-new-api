@@ -4421,7 +4421,7 @@
     "footer.columns.related.links.oneApi": "One API",
     "footer.columns.related.title": "相关项目",
     "footer.defaultCopyright": "版权所有。",
-    "footer.new\u0061pi.projectAttributionSuffix": "版权所有，由项目贡献者设计与开发。",
+    "footer.newapi.projectAttributionSuffix": "版权所有，由项目贡献者设计与开发。",
     "For channels added after May 10, 2025, no need to remove \".\" from model names during deployment": "对于 2025 年 5 月 10 日之后添加的渠道，在部署时无需从模型名称中移除 \".\"",
     "For private deployments, format: https://fastgpt.run/api/openapi": "对于私有部署，格式为：https://fastgpt.run/api/openapi",
     "For security, existing access tokens cannot be displayed. Regenerate only when you need a new token.": "出于安全考虑，现有访问令牌无法再次显示。仅在需要新令牌时重新生成。",
@@ -10733,6 +10733,17 @@
     "Crypto donation notice submitted. It will be recorded after review and never adds wallet balance.": "加密货币捐赠通知已提交。它将在审核后记录，且不会增加钱包余额。",
     "Payment amount": "支付金额",
     "Payment amount (merchant currency)": "支付金额（商户币种）",
-    "Keep your receipt. The merchant must verify the amount and model reference manually.": "请保留收据。商家需要人工核实金额和模型编号。"
+    "Keep your receipt. The merchant must verify the amount and model reference manually.": "请保留收据。商家需要人工核实金额和模型编号。",
+    "Activity": "活动",
+    "Request headers": "请求标头",
+    "Artificial intelligence": "人工智能",
+    "A recent successful check and free capacity are required. Test the proxy or wait for the automatic health check.": "需要近期成功的检查和可用容量。请测试代理或等待自动健康检查。",
+    "Project public key": "项目公钥",
+    "Project private key": "项目私钥",
+    "Video prices by resolution (USD/s)": "按分辨率的视频价格（美元/秒）",
+    "Optional. When configured, only priced resolutions can be used. These prices replace automatic resolution multipliers.": "可选。配置后，仅支持已定价的分辨率；这些价格取代自动分辨率倍数。",
+    "CryptoNow uses cryptnow.io API v2 project keys. Configure the v2 webhook URL and wallets in the merchant dashboard. No sandbox is documented.": "CryptoNow 使用 cryptnow.io API v2 项目密钥。请在商户后台配置 v2 webhook 和钱包。未提供沙盒文档。",
+    "Final attempt": "最终尝试",
+    "The client disconnected. Further channel retries were stopped; this cancellation does not reduce model uptime.": "客户端已断开连接，已停止后续渠道重试；此取消不降低模型可用率。"
   }
 }

@@ -30,7 +30,7 @@ func paidChannelPricingRouter(t *testing.T, upstream http.HandlerFunc, before ..
 		common.SetContextKey(c, constant.ContextKeyUserSetting, dto.UserSetting{BillingPriority: []string{"wallet"}})
 	}}, before...)
 	router := modelWindowRouter(t, upstream, middleware...)
-	require.NoError(t, model.DB.AutoMigrate(&model.UserBalancePackage{}, &model.Token{}, &model.UserSubscription{}))
+	require.NoError(t, model.DB.AutoMigrate(&model.Model{}, &model.UserBalancePackage{}, &model.Token{}, &model.UserSubscription{}))
 	oldBatch, oldCount, oldUnit, oldRetries := common.BatchUpdateEnabled, constant.CountToken, common.QuotaPerUnit, common.RetryTimes
 	common.BatchUpdateEnabled, constant.CountToken, common.QuotaPerUnit, common.RetryTimes = false, false, 1_000_000, 0
 	billing := config.GlobalConfig.Get("billing_setting").(*billing_setting.BillingSetting)

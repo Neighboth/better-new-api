@@ -803,6 +803,26 @@ export function DetailsDialog(props: DetailsDialogProps) {
           </DetailSection>
         )}
 
+        {props.isAdmin && other?.admin_info?.request_headers && (
+          <DetailSection
+            icon={<Route className='size-3.5' aria-hidden='true' />}
+            label={t('Request headers')}
+          >
+            <dl className='grid min-w-0 gap-2 text-xs'>
+              {Object.entries(other.admin_info.request_headers).map(
+                ([name, value]) => (
+                  <div
+                    key={name}
+                    className='grid min-w-0 gap-1 sm:grid-cols-[9rem_1fr]'
+                  >
+                    <dt className='text-muted-foreground'>{name}</dt>
+                    <dd className='font-mono break-all'>{value}</dd>
+                  </div>
+                )
+              )}
+            </dl>
+          </DetailSection>
+        )}
         {/* Quota saturation marker (admin only) */}
         {props.isAdmin && other?.admin_info?.quota_saturation && (
           <DetailSection
@@ -1205,6 +1225,17 @@ export function DetailsDialog(props: DetailsDialogProps) {
                 <p className='text-muted-foreground text-[11px]'>
                   {t('Fallback chain (every failed attempt)')}
                 </p>
+                <p className='text-muted-foreground text-xs'>
+                  {t('Final attempt')}: #{props.log.channel ?? '-'} ·{' '}
+                  {props.log.model_name}
+                </p>
+                {Number(other?.status_code) === 499 && (
+                  <p className='text-muted-foreground text-xs'>
+                    {t(
+                      'The client disconnected. Further channel retries were stopped; this cancellation does not reduce model uptime.'
+                    )}
+                  </p>
+                )}
                 <ol className='space-y-1'>
                   {fallbackChain
                     .map((hop, index) => ({
