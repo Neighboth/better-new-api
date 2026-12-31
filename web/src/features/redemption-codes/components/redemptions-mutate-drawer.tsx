@@ -52,6 +52,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from '@/components/ui/sheet'
+import { getEnabledModels } from '@/features/channels/api'
 import { getCurrencyDisplay, getCurrencyLabel } from '@/lib/currency'
 import {
   formatQuota,
@@ -60,12 +61,12 @@ import {
 } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { addTimeToDate } from '@/lib/time'
-import { getEnabledModels } from '@/features/channels/api'
 
 import { createRedemption, updateRedemption, getRedemption } from '../api'
 import { SUCCESS_MESSAGES } from '../constants'
 import {
   getRedemptionFormSchema,
+  type RedemptionFormInput,
   type RedemptionFormValues,
   REDEMPTION_FORM_DEFAULT_VALUES,
   transformFormDataToPayload,
@@ -107,8 +108,8 @@ export function RedemptionsMutateDrawer({
     null
   )
 
-  const form = useForm<RedemptionFormValues>({
-    resolver: zodResolver(getRedemptionFormSchema(t)) as any,
+  const form = useForm<RedemptionFormInput, unknown, RedemptionFormValues>({
+    resolver: zodResolver(getRedemptionFormSchema(t)),
     defaultValues: REDEMPTION_FORM_DEFAULT_VALUES,
   })
 
@@ -234,20 +235,20 @@ export function RedemptionsMutateDrawer({
   const tokensOnly = currencyMeta.kind === 'tokens'
   const quotaStep = getEditableQuotaStep()
   const currentType = form.watch('type') ?? 0
-  const quotaLabel =
-    currentType === 1
-      ? t('API Requests Count')
-      : currentType === 2
-      ? t('Model Tokens Count')
-      : t('Quota ({{currency}})', { currency: currencyLabel })
-  const quotaPlaceholder =
-    currentType === 1
-      ? t('e.g. 500')
-      : currentType === 2
-      ? t('e.g. 100000')
-      : tokensOnly
-      ? t('Enter quota in tokens')
-      : t('Enter quota in {{currency}}', { currency: currencyLabel })
+  let quotaLabel = t('Quota ({{currency}})', { currency: currencyLabel })
+  let quotaPlaceholder = tokensOnly
+    ? t('Enter quota in tokens')
+    : t('Enter quota in {{currency}}', { currency: currencyLabel })
+  let typeDescription = t('Credits standard monetary quota balance.')
+  if (currentType === 1) {
+    quotaLabel = t('API Requests Count')
+    quotaPlaceholder = t('e.g. 500')
+    typeDescription = t('Credits fixed number of API requests.')
+  } else if (currentType === 2) {
+    quotaLabel = t('Model Tokens Count')
+    quotaPlaceholder = t('e.g. 100000')
+    typeDescription = t('Credits fixed number of model tokens.')
+  }
   let submitButtonLabel = t('Save changes')
   if (isLoadingRedemption) {
     submitButtonLabel = t('Loading...')
@@ -325,13 +326,7 @@ export function RedemptionsMutateDrawer({
                           {t('Tokens')}
                         </Button>
                       </div>
-                      <FormDescription>
-                        {field.value === 1
-                          ? t('Credits fixed number of API requests.')
-                          : field.value === 2
-                          ? t('Credits fixed number of model tokens.')
-                          : t('Credits standard monetary quota balance.')}
-                      </FormDescription>
+                      <FormDescription>{typeDescription}</FormDescription>
                       <FormMessage />
                     </FormItem>
                   )}
@@ -379,6 +374,34 @@ export function RedemptionsMutateDrawer({
                           : t('Enter the quota amount in {{currency}}', {
                               currency: currencyLabel,
                             })}
+                      </FormDescription>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+
+                <FormField
+                  control={form.control}
+                  name='max_uses'
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{t('Distinct-account limit')}</FormLabel>
+                      <FormControl>
+                        <Input
+                          {...field}
+                          type='number'
+                          min={0}
+                          max={2147483647}
+                          step={1}
+                          onChange={(event) =>
+                            field.onChange(Number(event.target.value))
+                          }
+                        />
+                      </FormControl>
+                      <FormDescription>
+                        {t(
+                          'Default 1 account. Set 0 for unlimited accounts. Each account can redeem only once.'
+                        )}
                       </FormDescription>
                       <FormMessage />
                     </FormItem>
@@ -453,7 +476,9 @@ export function RedemptionsMutateDrawer({
                           <Button
                             type='button'
                             size='sm'
-                            variant={field.value === 'none' ? 'default' : 'outline'}
+                            variant={
+                              field.value === 'none' ? 'default' : 'outline'
+                            }
                             onClick={() => {
                               field.onChange('none')
                               form.setValue('models', [])
@@ -464,14 +489,20 @@ export function RedemptionsMutateDrawer({
                           <Button
                             type='button'
                             size='sm'
-                            variant={field.value === 'whitelist' ? 'default' : 'outline'}
+                            variant={
+                              field.value === 'whitelist'
+                                ? 'default'
+                                : 'outline'
+                            }
                             onClick={() => field.onChange('whitelist')}
                           >
                             {t('Selected models only')}
                           </Button>
                         </div>
                         <FormDescription>
-                          {t('When restricted, this code balance can only pay for the selected models.')}
+                          {t(
+                            'When restricted, this code balance can only pay for the selected models.'
+                          )}
                         </FormDescription>
                         {field.value === 'whitelist' && (
                           <FormField
@@ -481,31 +512,49 @@ export function RedemptionsMutateDrawer({
                               <FormItem>
                                 <Input
                                   value={modelSearch}
-                                  onChange={(event) => setModelSearch(event.target.value)}
+                                  onChange={(event) =>
+                                    setModelSearch(event.target.value)
+                                  }
                                   placeholder={t('Search models')}
                                   aria-label={t('Search models')}
                                 />
                                 <div className='max-h-48 space-y-1 overflow-y-auto rounded-md border p-2'>
                                   {filteredModelOptions.length > 0 ? (
                                     filteredModelOptions.map((model) => {
-                                      const selected = modelsField.value.includes(model)
+                                      const selected = (
+                                        modelsField.value ?? []
+                                      ).includes(model)
                                       return (
-                                        <label key={model} className='flex cursor-pointer items-center gap-2 rounded px-1 py-1.5 text-sm hover:bg-muted'>
+                                        <label
+                                          key={model}
+                                          className='hover:bg-muted flex cursor-pointer items-center gap-2 rounded px-1 py-1.5 text-sm'
+                                        >
                                           <Checkbox
                                             checked={selected}
                                             onCheckedChange={(checked) => {
                                               const nextModels = checked
-                                                ? [...modelsField.value, model]
-                                                : modelsField.value.filter((selectedModel) => selectedModel !== model)
+                                                ? [
+                                                    ...(modelsField.value ??
+                                                      []),
+                                                    model,
+                                                  ]
+                                                : (
+                                                    modelsField.value ?? []
+                                                  ).filter(
+                                                    (selectedModel) =>
+                                                      selectedModel !== model
+                                                  )
                                               modelsField.onChange(nextModels)
                                             }}
                                           />
-                                          <span className='break-all'>{model}</span>
+                                          <span className='break-all'>
+                                            {model}
+                                          </span>
                                         </label>
                                       )
                                     })
                                   ) : (
-                                    <p className='px-1 py-2 text-sm text-muted-foreground'>
+                                    <p className='text-muted-foreground px-1 py-2 text-sm'>
                                       {modelOptions.length === 0
                                         ? t('No enabled models are available.')
                                         : t('No models match your search.')}
@@ -513,10 +562,16 @@ export function RedemptionsMutateDrawer({
                                   )}
                                 </div>
                                 <FormDescription>
-                                  {t('{{count}} models selected', { count: modelsField.value.length })}
+                                  {t('{{count}} models selected', {
+                                    count: (modelsField.value ?? []).length,
+                                  })}
                                 </FormDescription>
-                                {modelsField.value.length === 0 && (
-                                  <FormMessage>{t('Select at least one model for a restricted code.')}</FormMessage>
+                                {(modelsField.value ?? []).length === 0 && (
+                                  <FormMessage>
+                                    {t(
+                                      'Select at least one model for a restricted code.'
+                                    )}
+                                  </FormMessage>
                                 )}
                               </FormItem>
                             )}

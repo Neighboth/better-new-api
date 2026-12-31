@@ -109,6 +109,11 @@ func (t *Task) ClaimVideoStorage(job VideoStorageJob, until int64) (bool, error)
 	if t.ID <= 0 || t.UserId <= 0 || t.TaskID == "" || len(job.Source) == 0 || until <= now || t.Status == TaskStatusSuccess || t.Status == TaskStatusFailure {
 		return false, gorm.ErrInvalidData
 	}
+	if active, err := DiscordMediaStorageActive(t.PrivateData.DiscordMediaID); err != nil {
+		return false, err
+	} else if !active {
+		return false, nil
+	}
 	if t.VideoStorageDue > now {
 		return false, nil
 	}
@@ -146,6 +151,11 @@ func (t *Task) FinishVideoStorage(lease int64, asset *VideoAsset, limit int64) (
 		}
 	} else if t.PrivateData.ResultURL != "" || t.Status != TaskStatusFailure && !(t.Status == TaskStatusInProgress && t.VideoStorageDue > 0 && t.VideoStorageDue != lease) {
 		return false, gorm.ErrInvalidData
+	}
+	if active, err := DiscordMediaStorageActive(t.PrivateData.DiscordMediaID); err != nil {
+		return false, err
+	} else if !active {
+		return false, nil
 	}
 	finished := *t
 	if finished.Status != TaskStatusInProgress {

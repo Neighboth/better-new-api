@@ -30,6 +30,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { VerifiedWalletPayments } from '@/features/payments/components/verified-wallet-payments'
 import { useStatus } from '@/hooks/use-status'
 import { useSystemConfig } from '@/hooks/use-system-config'
 import { getSelf } from '@/lib/api'
@@ -456,6 +457,7 @@ export function Wallet(props: WalletProps) {
                         topupInfo?.enable_waffo_pancake_topup
                       }
                     />
+                    <VerifiedWalletPayments onSuccess={fetchUser} />
                   </div>
                 )}
 

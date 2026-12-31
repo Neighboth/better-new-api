@@ -68,10 +68,18 @@ function parseIdList(value?: string) {
 
 async function fetchDiscordOptions(path: string, guildId: string) {
   if (!guildId.trim()) return [] as DiscordOption[]
-  const res = await api.get<{ success: boolean; data?: DiscordOption[] }>(path, {
+  const res = await api.get<{
+    success: boolean
+    data?: DiscordOption[]
+    code?: string
+  }>(path, {
     params: { guild_id: guildId.trim() },
   })
-  if (!res.data?.success || !Array.isArray(res.data.data)) return []
+  if (!res.data?.success || !Array.isArray(res.data.data)) {
+    throw Object.assign(new Error('Discord resources unavailable'), {
+      code: res.data?.code,
+    })
+  }
   return res.data.data
 }
 
@@ -80,44 +88,54 @@ function DiscordChannelField(props: {
   description: string
   value: string
   options: DiscordOption[]
+  disabled: boolean
+  status: string
   onChange: (value: string) => void
 }) {
   const { t } = useTranslation()
   return (
     <FormItem>
       <FormLabel>{props.label}</FormLabel>
-      <div className='space-y-2'>
-        {props.options.length > 0 && (
-          <Select
-            value={props.value}
-            onValueChange={(value) => props.onChange(value ?? '')}
-          >
-            <SelectTrigger aria-label={props.label}>
-              <SelectValue placeholder={t('Select a channel')} />
-            </SelectTrigger>
-            <SelectContent>
-              {props.value === '' && (
-                <SelectItem value=''>{t('Not set')}</SelectItem>
-              )}
-              {props.options.map((option) => (
-                <SelectItem key={option.id} value={option.id}>
-                  {option.name} ({option.id})
-                </SelectItem>
-              ))}
-              {props.value !== '' &&
-                !props.options.some((option) => option.id === props.value) && (
-                  <SelectItem value={props.value}>{props.value}</SelectItem>
-                )}
-            </SelectContent>
-          </Select>
+      <Select
+        value={props.value}
+        disabled={props.disabled}
+        onValueChange={(value) => props.onChange(value ?? '')}
+      >
+        <SelectTrigger aria-label={props.label} className='w-full'>
+          <SelectValue placeholder={t('Select a channel')}>
+            {props.value
+              ? (props.options.find((option) => option.id === props.value)
+                  ?.name ?? t('Selected channel is unavailable'))
+              : t('Not set')}
+          </SelectValue>
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value=''>{t('Not set')}</SelectItem>
+          {props.options.map((option) => (
+            <SelectItem key={option.id} value={option.id}>
+              {option.name}
+            </SelectItem>
+          ))}
+          {props.value !== '' &&
+            !props.options.some((option) => option.id === props.value) && (
+              <SelectItem value={props.value} disabled>
+                {t('Selected channel is unavailable')}
+              </SelectItem>
+            )}
+        </SelectContent>
+      </Select>
+      {props.status && (
+        <p role='status' className='text-muted-foreground text-sm'>
+          {props.status}
+        </p>
+      )}
+      {!props.disabled &&
+        props.value &&
+        !props.options.some((option) => option.id === props.value) && (
+          <p role='alert' className='text-destructive text-sm'>
+            {t('Selected channel is unavailable')}
+          </p>
         )}
-        <Input
-          aria-label={props.label}
-          placeholder='123456789012345678'
-          value={props.value}
-          onChange={(event) => props.onChange(event.target.value)}
-        />
-      </div>
       <FormDescription>{props.description}</FormDescription>
       <FormMessage />
     </FormItem>
@@ -129,6 +147,8 @@ function DiscordRoleMultiField(props: {
   description: string
   value: string
   options: { value: string; label: string }[]
+  disabled: boolean
+  status: string
   onChange: (value: string) => void
 }) {
   const { t } = useTranslation()
@@ -136,23 +156,37 @@ function DiscordRoleMultiField(props: {
   return (
     <FormItem>
       <FormLabel>{props.label}</FormLabel>
-      <div className='space-y-2'>
-        {props.options.length > 0 && (
-          <MultiSelect
-            aria-label={props.label}
-            options={props.options}
-            emptyText={t('No matching items')}
-            selected={selected}
-            onChange={(ids) => props.onChange(ids.join(','))}
-          />
+      <MultiSelect
+        aria-label={props.label}
+        disabled={props.disabled}
+        options={[
+          ...props.options,
+          ...selected
+            .filter(
+              (id) => !props.options.some((option) => option.value === id)
+            )
+            .map((id) => ({
+              value: id,
+              label: t('Selected role is unavailable'),
+            })),
+        ]}
+        emptyText={t('No matching items')}
+        selected={selected}
+        onChange={(ids) => props.onChange(ids.join(','))}
+      />
+      {props.status && (
+        <p role='status' className='text-muted-foreground text-sm'>
+          {props.status}
+        </p>
+      )}
+      {!props.disabled &&
+        selected.some(
+          (id) => !props.options.some((option) => option.value === id)
+        ) && (
+          <p role='alert' className='text-destructive text-sm'>
+            {t('Selected role is unavailable')}
+          </p>
         )}
-        <Input
-          aria-label={props.label}
-          placeholder={t('Role IDs separated by commas')}
-          value={props.value}
-          onChange={(event) => props.onChange(event.target.value)}
-        />
-      </div>
       <FormDescription>{props.description}</FormDescription>
       <FormMessage />
     </FormItem>
@@ -278,7 +312,8 @@ export function DiscordBotSettingsSection({
   const { isDirty, isSubmitting } = form.formState
   const botEnabled = oauthEnabled && form.watch('enabled')
   const { modelOptions, modelEmptyText } = useSiteModelOptions(botEnabled)
-  const guildId = form.watch('guildId') ?? ''
+  const guildId = (form.watch('guildId') ?? '').trim()
+  const guildReady = guildId.length > 0
   const channelsQuery = useQuery({
     queryKey: ['discord-bot', 'channels', guildId],
     queryFn: () =>
@@ -289,7 +324,8 @@ export function DiscordBotSettingsSection({
   })
   const rolesQuery = useQuery({
     queryKey: ['discord-bot', 'roles', guildId],
-    queryFn: () => fetchDiscordOptions('/api/option/discord-bot/roles', guildId),
+    queryFn: () =>
+      fetchDiscordOptions('/api/option/discord-bot/roles', guildId),
     enabled: botEnabled && guildId.trim().length > 0,
     staleTime: 60_000,
     retry: false,
@@ -297,8 +333,46 @@ export function DiscordBotSettingsSection({
   const channelOptions = channelsQuery.data ?? []
   const roleOptions = (rolesQuery.data ?? []).map((role) => ({
     value: role.id,
-    label: role.name ? `${role.name} (${role.id})` : role.id,
+    label: role.name,
   }))
+  function resourceStatus(
+    query: typeof channelsQuery,
+    kind: 'channels' | 'roles'
+  ) {
+    if (!guildReady) {
+      return t('Set a Discord server before using server features')
+    }
+    if (query.isFetching) return t('Loading Discord resources...')
+    if (query.isError) {
+      const error = query.error as {
+        code?: string
+        response?: { status?: number }
+      }
+      if (
+        error.code === 'DISCORD_PERMISSION_DENIED' ||
+        error.response?.status === 403
+      ) {
+        return t('The bot cannot access this server or lacks permission')
+      }
+      return t(
+        'Discord resources could not be loaded. Check the server and bot permissions, then retry.'
+      )
+    }
+    if (!query.data?.length) {
+      return kind === 'channels'
+        ? t('No accessible channels in this server')
+        : t('No accessible roles in this server')
+    }
+    return ''
+  }
+  const channelState = {
+    disabled: !guildReady || channelsQuery.isFetching || channelsQuery.isError,
+    status: resourceStatus(channelsQuery, 'channels'),
+  }
+  const roleState = {
+    disabled: !guildReady || rolesQuery.isFetching || rolesQuery.isError,
+    status: resourceStatus(rolesQuery, 'roles'),
+  }
 
   async function onSubmit(values: Values) {
     try {
@@ -501,7 +575,15 @@ export function DiscordBotSettingsSection({
                       >
                         <FormControl>
                           <SelectTrigger>
-                            <SelectValue />
+                            <SelectValue>
+                              {
+                                SITE_LANGUAGES.find(
+                                  (language) =>
+                                    language.value ===
+                                    normalizeLanguage(field.value)
+                                )?.label
+                              }
+                            </SelectValue>
                           </SelectTrigger>
                         </FormControl>
                         <SelectContent>
@@ -555,6 +637,24 @@ export function DiscordBotSettingsSection({
                           placeholder='123456789012345678'
                           {...field}
                           value={field.value ?? ''}
+                          onChange={(event) => {
+                            field.onChange(event)
+                            for (const name of [
+                              'autoReplyChannelId',
+                              'chatChannelId',
+                              'imageChannelId',
+                              'videoChannelId',
+                              'chatRoleIds',
+                              'imageRoleIds',
+                              'videoRoleIds',
+                              'dmRoleIds',
+                            ] as const) {
+                              form.setValue(name, '', { shouldDirty: true })
+                            }
+                            form.setValue('videoEnabled', false, {
+                              shouldDirty: true,
+                            })
+                          }}
                         />
                       </FormControl>
                       <FormDescription>
@@ -562,6 +662,18 @@ export function DiscordBotSettingsSection({
                           'Server used to load channel and role dropdowns and to verify DM role permissions'
                         )}
                       </FormDescription>
+                      {(channelsQuery.isError || rolesQuery.isError) && (
+                        <button
+                          type='button'
+                          className='text-sm underline'
+                          onClick={() => {
+                            void channelsQuery.refetch()
+                            void rolesQuery.refetch()
+                          }}
+                        >
+                          {t('Retry')}
+                        </button>
+                      )}
                       <FormMessage />
                     </FormItem>
                   )}
@@ -578,6 +690,7 @@ export function DiscordBotSettingsSection({
                       )}
                       value={field.value ?? ''}
                       options={channelOptions}
+                      {...channelState}
                       onChange={field.onChange}
                     />
                   )}
@@ -592,6 +705,7 @@ export function DiscordBotSettingsSection({
                       <FormControl>
                         <MultiSelect
                           aria-label={t('Auto-Reply Model')}
+                          disabled={!guildReady}
                           options={modelOptions}
                           emptyText={modelEmptyText}
                           selected={field.value ? [field.value] : []}
@@ -617,6 +731,7 @@ export function DiscordBotSettingsSection({
                       )}
                       value={field.value ?? ''}
                       options={channelOptions}
+                      {...channelState}
                       onChange={field.onChange}
                     />
                   )}
@@ -633,6 +748,7 @@ export function DiscordBotSettingsSection({
                       )}
                       value={field.value ?? ''}
                       options={channelOptions}
+                      {...channelState}
                       onChange={field.onChange}
                     />
                   )}
@@ -649,6 +765,7 @@ export function DiscordBotSettingsSection({
                       )}
                       value={field.value ?? ''}
                       options={channelOptions}
+                      {...channelState}
                       onChange={field.onChange}
                     />
                   )}
@@ -663,6 +780,7 @@ export function DiscordBotSettingsSection({
                       <FormControl>
                         <MultiSelect
                           aria-label={t('Image Model')}
+                          disabled={!guildReady}
                           options={modelOptions}
                           emptyText={modelEmptyText}
                           selected={field.value ? [field.value] : []}
@@ -688,6 +806,7 @@ export function DiscordBotSettingsSection({
                       <FormControl>
                         <MultiSelect
                           aria-label={t('Discord Video Model')}
+                          disabled={!guildReady}
                           options={modelOptions}
                           emptyText={modelEmptyText}
                           selected={field.value ? [field.value] : []}
@@ -721,7 +840,8 @@ export function DiscordBotSettingsSection({
                     </SettingsSwitchContent>
                     <FormControl>
                       <Switch
-                        checked={field.value}
+                        disabled={!guildReady}
+                        checked={guildReady && field.value}
                         onCheckedChange={field.onChange}
                       />
                     </FormControl>
@@ -953,7 +1073,9 @@ export function DiscordBotSettingsSection({
                 render={({ field }) => (
                   <SettingsSwitchItem>
                     <SettingsSwitchContent>
-                      <FormLabel>{t('Allow using the bot in Direct Messages')}</FormLabel>
+                      <FormLabel>
+                        {t('Allow using the bot in Direct Messages')}
+                      </FormLabel>
                       <FormDescription>
                         {t(
                           'Let users chat with the bot in DMs. Use the DM role whitelist below to restrict it to specific roles.'
@@ -971,10 +1093,10 @@ export function DiscordBotSettingsSection({
                 )}
               />
 
-              <div className='bg-muted/20 space-y-4 rounded-lg p-4'>
-                <div className='text-sm font-semibold'>
+              <div className='space-y-4'>
+                <h3 className='text-base font-semibold'>
                   {t('Role Permissions')}
-                </div>
+                </h3>
                 <div className='grid gap-4 sm:grid-cols-2'>
                   <FormField
                     control={form.control}
@@ -987,6 +1109,7 @@ export function DiscordBotSettingsSection({
                         )}
                         value={field.value ?? ''}
                         options={roleOptions}
+                        {...roleState}
                         onChange={field.onChange}
                       />
                     )}
@@ -1002,6 +1125,7 @@ export function DiscordBotSettingsSection({
                         )}
                         value={field.value ?? ''}
                         options={roleOptions}
+                        {...roleState}
                         onChange={field.onChange}
                       />
                     )}
@@ -1017,6 +1141,7 @@ export function DiscordBotSettingsSection({
                         )}
                         value={field.value ?? ''}
                         options={roleOptions}
+                        {...roleState}
                         onChange={field.onChange}
                       />
                     )}
@@ -1032,6 +1157,7 @@ export function DiscordBotSettingsSection({
                         )}
                         value={field.value ?? ''}
                         options={roleOptions}
+                        {...roleState}
                         onChange={field.onChange}
                       />
                     )}

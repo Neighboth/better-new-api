@@ -643,14 +643,7 @@ func (m *VPNGateManager) Start(channelID int) {
 		m.activeChannels[channelID] = true
 	}
 	if m.running {
-		needsImmediateRefresh := len(m.servers) == 0
 		m.mu.Unlock()
-		if needsImmediateRefresh {
-			go func() {
-				_ = m.RefreshServerList(context.Background())
-				m.EnsureWarmSlots()
-			}()
-		}
 		return
 	}
 	m.running = true

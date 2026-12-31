@@ -48,6 +48,12 @@ export type ModelRanking = {
   category: RankingCategoryId
   /** Total tokens routed through this model in the period. */
   total_tokens: number
+  /** Number of aggregated request records represented by quota_data.count. */
+  requests: number
+  /** Billed quota units aggregated for the period. */
+  total_quota: number
+  /** Average tokens per recorded request; zero when request count is absent. */
+  avg_tokens: number
   /** Share of all tokens served (0..1). */
   share: number
   /** Period-over-period change in token volume (%). */

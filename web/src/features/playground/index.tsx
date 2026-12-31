@@ -41,7 +41,7 @@ import {
   type PlaygroundToolsEnabled,
 } from './types'
 
-export function Playground() {
+export function Playground(props: { initialModel?: string }) {
   const { t } = useTranslation()
   const {
     config,
@@ -205,6 +205,7 @@ export function Playground() {
   const isBusy = isGenerating
 
   const { isLoadingModels } = usePlaygroundOptions({
+    initialModel: props.initialModel,
     currentGroup: config.group,
     currentModel: config.model,
     setGroups,

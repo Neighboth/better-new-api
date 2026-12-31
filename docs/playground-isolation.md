@@ -28,19 +28,37 @@ security boundary for those syscalls.
   creation. All capabilities are dropped; ordinary guest files are writable
   in a disposable copy of the selected chat. There is no package-manager
   access to a writable OS image. Only regular workspace files are exported.
-- The worker sees read-only runtime directories, certificates, its executable,
-  a private `/proc`, minimal `/dev`, temporary storage, and job-specific broker
-  endpoints. Treat `/usr` as public runtime data. Never place site data there.
-  The worker receives the supplied code and artifact variables, plus limits;
-  keep private values out of artifact variables.
-- No external interface is attached to the guest. Public HTTP(S) uses the host
-  broker, which checks resolved destinations and connects to a checked address.
-  CONNECT carries opaque bytes; the broker cannot inspect HTTP status inside
-  TLS. Do not retry rate-limited services through alternate identities or IPs.
-  Site services with public addresses require additional egress policy.
-- This is a shared kernel. Process limits and workspace copy checks do not cap
-  the sum of all descendants' memory, CPU or temporary disk usage. A namespace
-  test cannot certify isolation from a production deployment.
+- The worker does not bind the API host's live `/usr`, `/bin`, `/lib` or `/etc`.
+  Its read-only root is the separately prepared `/opt/playground-runtime`
+  image tree (or `PLAYGROUND_SANDBOX_RUNTIME_ROOT`), plus the API executable
+  bind-mounted at `/sandbox-worker`, a private `/proc`, minimal `/dev`, a
+  bounded tmpfs `/workspace`, read-only seed/broker mounts, and job-specific
+  broker endpoints. A missing or group/world-writable runtime root fails closed.
+  Treat runtime files as public package data. Never place site data there.
+- The worker receives the supplied code and artifact variables, plus limits;
+  keep private values out of artifact variables. The API starts the worker
+  before database/cache/secrets initialization, so the worker process does not
+  inherit application secrets.
+- No external network interface is attached to the guest. Public HTTP(S) uses
+  the host broker, which checks every resolved destination and connects to the
+  validated public address. CONNECT carries opaque bytes; the broker cannot
+  inspect HTTP status inside TLS. Do not retry rate-limited services through
+  alternate identities or IPs. Site services with public addresses require
+  additional `PLAYGROUND_SANDBOX_DENY_HOSTS` policy.
+- A delegated cgroup-v2 subtree is mandatory. The worker is placed in the group
+  before its first instruction with `CLONE_INTO_CGROUP`; `memory.max`,
+  `memory.swap.max=0`, `memory.oom.group=1`, `pids.max=128` and `cpu.max` apply
+  to the whole descendant group. Cancellation and timeout write
+  `cgroup.kill=1`, then wait for `cgroup.events populated 0`; the in-namespace
+  PID cleanup also waits for non-zombie descendants before snapshot export.
+- `/workspace` is a size-bounded tmpfs. Persistent chat state is updated only
+  from a validated snapshot. The host workspace is never the guest's writable
+  mount. Package caches such as `.pylibs` and `node_modules` live inside that
+  chat workspace and are included in the bounded snapshot.
+- This remains a shared kernel. Namespaces, cgroups and directory handles do
+  not provide microVM-equivalent host/sibling secrecy. A local namespace test
+  cannot certify a production multi-tenant deployment; the delegated cgroup,
+  runtime image, egress and cleanup must be verified on the target host.
 
 ## Stronger deployment design (not implemented)
 
@@ -67,14 +85,36 @@ References: [bubblewrap security model](https://github.com/containers/bubblewrap
 
 ## Local verification
 
-Run as a non-root Linux user with Python 3 and compatible bubblewrap:
+Run as a non-root Linux user with compatible bubblewrap, a prepared dedicated
+runtime root, and a cgroup-v2 subtree delegated to that UID/GID with `cpu`,
+`memory` and `pids` controllers:
 
 ```sh
-PLAYGROUND_SANDBOX_INTEGRATION=1 go test ./service -run '^TestIsolatedWorker$' -count=1 -v -timeout=60s
+export PLAYGROUND_SANDBOX_INTEGRATION=1
+export PLAYGROUND_SANDBOX_CGROUP_ROOT=/sys/fs/cgroup/playground-10001
+export PLAYGROUND_SANDBOX_RUNTIME_ROOT=/opt/playground-runtime
+
+go test ./service -count=1 -v -timeout=300s \
+  -run '^(TestIsolatedWorker|TestLinuxSandbox|TestSandboxExecutesBasicCodeInsideIsolation)$'
+
 REQUIRE_SANDBOX_WORKER=1 go test ./router -run '^TestPlaygroundExecuteRoute$' -count=1 -v -timeout=40s
+```
+
+The package/persistence acceptance additionally needs approved outbound package
+and DNS access:
+
+```sh
+export PLAYGROUND_SANDBOX_PACKAGE_INTEGRATION=1
+go test ./service -count=1 -v -timeout=300s \
+  -run '^TestLinuxSandboxChatWorkspacePackagesAndIsolationPersist$'
 ```
 
 The optional `TestSandboxPublicHTTPFetchUsesCheckedBroker` and
 `TestSandboxPythonPublicHTTPSUsesCheckedProxy` exercise `https://example.com`
 and require working public DNS and trusted TLS. Check for skips. Run only with
 approved outbound access.
+
+Without a delegated cgroup subtree or dedicated runtime root, the Linux
+acceptance tests skip and the product worker fails closed. A skipped test or a
+successful Linux cross-compile is not evidence that cgroup limits, package
+installation, persistence or descendant cleanup ran.

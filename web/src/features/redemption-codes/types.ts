@@ -36,6 +36,8 @@ export const redemptionSchema = z.object({
   model_filter_mode: z.string().optional(),
   models: z.string().optional(),
   used_user_id: z.number(),
+  max_uses: z.number().nullable().optional(),
+  used_count: z.number().optional(),
   used_username: z.string().optional(),
   is_reseller: z.boolean().optional(),
 })
@@ -84,6 +86,7 @@ export interface RedemptionFormData {
   model_filter_mode?: 'none' | 'whitelist'
   models?: string
   count?: number // Only for create
+  max_uses?: number
   status?: number // Only for status update
 }
 

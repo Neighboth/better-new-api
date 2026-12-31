@@ -17,8 +17,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { DownloadIcon, FileArchiveIcon, FileTextIcon } from 'lucide-react'
-import { useMemo, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 
 import {
   CodeBlock,
@@ -41,6 +42,7 @@ import {
 } from '@/components/ai-elements/sources'
 import { cn } from '@/lib/utils'
 
+import { downloadPlaygroundFile } from '../../api'
 import { getToolLabelKey, MESSAGE_STATUS } from '../../constants'
 import {
   buildMessageRenderItems,
@@ -129,6 +131,7 @@ export function PlaygroundMessageContent({
   versionContent,
 }: PlaygroundMessageContentProps) {
   const { t } = useTranslation()
+  const [pendingFile, setPendingFile] = useState<string | null>(null)
   const { hasSources, showLoader, showMessageContent, sources } =
     getMessageContentState(message, versionContent)
   const isError = isErrorMessage(message)
@@ -266,11 +269,25 @@ export function PlaygroundMessageContent({
                   const isZip = dl.filename.toLowerCase().endsWith('.zip')
                   const sizeLabel = formatFileSize(dl.size_bytes, 2)
                   return (
-                    <a
+                    <button
                       key={`${keyPrefix}-${dl.file_uuid}`}
-                      href={dl.download_url}
-                      download={dl.filename}
-                      className='bg-card hover:bg-muted/60 group my-1.5 inline-flex max-w-sm min-w-[220px] items-center gap-3 rounded-xl border px-3.5 py-2.5 shadow-xs transition-colors'
+                      type='button'
+                      disabled={pendingFile !== null}
+                      aria-busy={pendingFile === dl.file_uuid}
+                      onClick={async () => {
+                        setPendingFile(dl.file_uuid)
+                        try {
+                          await downloadPlaygroundFile(
+                            dl.file_uuid,
+                            dl.filename
+                          )
+                        } catch {
+                          toast.error(t('Download failed'))
+                        } finally {
+                          setPendingFile(null)
+                        }
+                      }}
+                      className='bg-card hover:bg-muted/60 group my-1.5 inline-flex max-w-sm min-w-[220px] items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left shadow-xs transition-colors disabled:opacity-60'
                     >
                       <div className='bg-primary/10 text-primary flex size-9 shrink-0 items-center justify-center rounded-lg'>
                         {isZip ? (
@@ -290,7 +307,7 @@ export function PlaygroundMessageContent({
                       <span className='bg-muted text-foreground group-hover:bg-primary group-hover:text-primary-foreground inline-flex size-7 shrink-0 items-center justify-center rounded-md transition-colors'>
                         <DownloadIcon className='size-3.5' />
                       </span>
-                    </a>
+                    </button>
                   )
                 }
 

@@ -43,7 +43,7 @@ const (
 	blogProxyRenderMaxBytes   = 2 << 20
 	blogProxyTimeout          = 25 * time.Second
 	blogProxyRenderTimeout    = 30 * time.Second
-	blogProxyBrowserUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+	blogProxyBrowserUserAgent = "NewAPI-BlogDocumentProxy/1.0"
 	blogProxyMaxHeaderCount   = 32
 	blogProxyMaxHeaderName    = 64
 	blogProxyMaxHeaderValue   = 2048
@@ -139,14 +139,12 @@ func injectBlogProxyBase(payload []byte, target string) []byte {
 	return append(out, payload...)
 }
 
-// The rendered document lives in an opaque-origin credentialless frame nested
-// inside the blog page's sandboxed srcdoc frame. X-Frame-Options: SAMEORIGIN and
-// CSP frame-ancestors would reject that embed, and frame-ancestors cannot allow
-// it at all: "*" matches only network schemes, not the opaque about:srcdoc
-// ancestor, so the directive is omitted instead. The response is still
-// sandboxed with an opaque origin, has no site cookies, a fixed base-uri and a
-// bounded connect/frame policy, and the render path removes X-Frame-Options.
-const blogProxyRenderCSP = "sandbox allow-scripts allow-forms; default-src 'none'; script-src 'unsafe-inline' https:; style-src 'unsafe-inline' https:; img-src data: blob: https:; media-src data: blob: https:; font-src data: https:; connect-src %s https:; frame-src %s https:; worker-src blob: https:; object-src 'none'; form-action https:; base-uri %s"
+// Our own document is opaque-origin sandboxed. This policy is only used after
+// the upstream's embedding policy has been checked; it must never override an
+// upstream XFO/frame-ancestors refusal. Ordinary assets remain target-only.
+const blogProxyRenderCSP = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' %s; style-src 'unsafe-inline' %s; img-src data: blob: %s; media-src data: blob: %s; font-src data: %s; connect-src %s; frame-src %s; worker-src 'none'; object-src 'none'; form-action 'none'; base-uri %s"
+
+var blogProxyHTTPClient = service.NewPublicWebpageHTTPClient
 
 var blogProxySafeOriginRe = regexp.MustCompile(`^[a-zA-Z0-9.-]+(:[0-9]{1,5})?$`)
 
@@ -163,14 +161,14 @@ func blogProxySiteOrigin(c *gin.Context) string {
 }
 
 // injectBlogProxyBootstrap rewrites same-origin fetches, XHR and nested frames
-// inside a rendered document to this site's proxy so server-mode examples do
-// not depend on the remote site's CORS or frame-ancestors policy.
-func injectBlogProxyBootstrap(payload []byte, siteOrigin, targetOrigin string) []byte {
+// inside an embeddable document to this site's scoped proxy. Framing policy is
+// checked separately and is never bypassed by this bootstrap.
+func injectBlogProxyBootstrap(payload []byte, siteOrigin, targetOrigin, token string) []byte {
 	if siteOrigin == "" || targetOrigin == "" {
 		return payload
 	}
 	script := []byte(`<script>` +
-		`(function(){var ALLOWED=` + strconv.Quote(targetOrigin) + `;var PROXY=` + strconv.Quote(siteOrigin+"/api/blog/proxy?url=") + `;` +
+		`(function(){var ALLOWED=` + strconv.Quote(targetOrigin) + `;var PROXY=` + strconv.Quote(siteOrigin+"/api/blog/proxy?cap="+url.QueryEscape(token)+"&url=") + `;` +
 		`var resolve=function(href){try{return new URL(href,ALLOWED+'/');}catch(e){return null;}};` +
 		`var proxied=function(u){var r=resolve(String(u));return r&&r.origin===ALLOWED?PROXY+encodeURIComponent(r.href):u;};` +
 		`var proxyTarget=function(u){var r=resolve(String(u));return r&&r.origin===ALLOWED?PROXY+encodeURIComponent(r.href):null;};` +
@@ -210,7 +208,7 @@ func validateBlogProxyTarget(raw string) (string, error) {
 	if parsed.User != nil {
 		return "", errors.New("URL credentials are not allowed")
 	}
-	if err := service.ValidateSSRFProtectedFetchURL(target); err != nil {
+	if err := service.ValidatePublicWebpageURL(target); err != nil {
 		return "", errors.New("url is not allowed: " + err.Error())
 	}
 	return target, nil
@@ -228,7 +226,7 @@ func blogProxyRequestHeaders(in http.Header) (http.Header, error) {
 		if _, forbidden := blogProxyForbiddenHeaders[lower]; forbidden {
 			continue
 		}
-		if strings.HasPrefix(lower, "proxy-") || strings.HasPrefix(lower, "x-forwarded-") {
+		if strings.HasPrefix(lower, "proxy-") || strings.HasPrefix(lower, "x-forwarded-") || strings.HasPrefix(lower, "sec-") || strings.HasPrefix(lower, "x-blog-") || lower == "new-api-user" {
 			continue
 		}
 		if name == "" || len(name) > blogProxyMaxHeaderName {
@@ -290,16 +288,23 @@ func blogProxyHeaderList(raw string) (string, bool) {
 // preflight; this covers direct browser clients and sandboxed frames whose
 // opaque origin makes their proxy calls cross-origin.
 func BlogProxyOptions(c *gin.Context) {
-	c.Header("Access-Control-Allow-Origin", "*")
-	c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS")
+	c.Writer.Header().Del("Access-Control-Allow-Origin")
+	grant, ok := authorizeBlogProxy(c, c.GetHeader("Access-Control-Request-Method"), false)
+	if !ok {
+		return
+	}
+	c.Header("Access-Control-Allow-Methods", strings.Join(grant.Methods, ", "))
 	allowedHeaders := "Authorization, Content-Type, Accept, X-API-Key"
 	if requested := c.GetHeader("Access-Control-Request-Headers"); strings.TrimSpace(requested) != "" {
 		if sanitized, ok := blogProxyHeaderList(requested); ok {
 			allowedHeaders = sanitized
+		} else {
+			writeBlogProxyError(c, http.StatusBadRequest, "invalid preflight headers")
+			return
 		}
 	}
 	c.Header("Access-Control-Allow-Headers", allowedHeaders)
-	c.Header("Access-Control-Max-Age", "600")
+	c.Header("Access-Control-Max-Age", "60")
 	c.Header("Vary", "Access-Control-Request-Headers, Access-Control-Request-Method")
 	c.Header("Cache-Control", "no-store")
 	c.AbortWithStatus(http.StatusNoContent)
@@ -309,22 +314,27 @@ func BlogProxyOptions(c *gin.Context) {
 // example whose block is marked with the server option. Interactive HTML
 // blocks marked client (the default) talk to the target directly from the
 // reader's browser, where third-party CORS and framing rules apply. Going
-// through this endpoint removes those rules for the single origin configured
-// on the block while keeping SSRF checks, method, header, body and response
-// bounds so the public route cannot become an open proxy for private networks
-// or unbounded payloads. The upstream response is streamed back with its own
-// status code and Content-Type.
+// through this endpoint requires a short-lived published-block/reader grant.
+// CORS is not authentication. Upstream framing policy is never bypassed.
 func BlogProxy(c *gin.Context) {
-	c.Header("Access-Control-Allow-Origin", "*")
+	if c.Query("grant") == "1" {
+		BlogProxyGrant(c)
+		return
+	}
+	c.Writer.Header().Del("Access-Control-Allow-Origin")
 	c.Header("Access-Control-Expose-Headers", "Content-Type, Retry-After, X-Blog-Proxy-Truncated")
 	c.Header("Cache-Control", "no-store")
+	method := strings.ToUpper(strings.TrimSpace(c.Request.Method))
+	grant, ok := authorizeBlogProxy(c, method, true)
+	if !ok {
+		return
+	}
 
 	target, err := validateBlogProxyTarget(c.Query("url"))
 	if err != nil {
 		writeBlogProxyError(c, http.StatusBadRequest, err.Error())
 		return
 	}
-	method := strings.ToUpper(strings.TrimSpace(c.Request.Method))
 	if _, ok := blogProxyAllowedMethods[method]; !ok {
 		writeBlogProxyError(c, http.StatusBadRequest, "method is not allowed")
 		return
@@ -352,6 +362,10 @@ func BlogProxy(c *gin.Context) {
 	}
 
 	render := c.Query("render") == "1"
+	if render && method != http.MethodGet {
+		writeBlogProxyError(c, http.StatusMethodNotAllowed, "blog documents require GET")
+		return
+	}
 	timeout := blogProxyTimeout
 	maxBytes := blogProxyMaxResponseBytes
 	if render {
@@ -380,15 +394,16 @@ func BlogProxy(c *gin.Context) {
 	if upstream.Header.Get("Accept-Language") == "" {
 		upstream.Header.Set("Accept-Language", "en-US,en;q=0.9")
 	}
-	// Many embedded sites (including Google) serve bot-blocked or stripped
-	// documents to non-browser user agents. Rendered frames need a browser UA.
 	if render {
 		upstream.Header.Set("User-Agent", blogProxyBrowserUserAgent)
 	} else {
 		upstream.Header.Set("User-Agent", "NewAPI-BlogProxy/1.0")
 	}
 
-	client := service.GetSSRFProtectedHTTPClient()
+	client := blogProxyHTTPClient()
+	defer client.CloseIdleConnections()
+	client.Timeout = timeout
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	resp, err := client.Do(upstream)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
@@ -399,9 +414,23 @@ func BlogProxy(c *gin.Context) {
 		return
 	}
 	defer resp.Body.Close()
+	// Do not follow (or expose a browser-followable) cross-origin redirects.
+	// This prevents a valid block from laundering credentials or capabilities.
+	if resp.StatusCode >= 300 && resp.StatusCode <= 399 && resp.StatusCode != http.StatusNotModified {
+		writeBlogProxyError(c, http.StatusBadGateway, "blog target redirects are not followed; use the final published target URL")
+		return
+	}
+	if render && (resp.Header.Get("X-Frame-Options") != "" || blogProxyFrameAncestors(resp.Header.Get("Content-Security-Policy"))) {
+		c.Header("X-Blog-Proxy-Error", "upstream_embed_policy")
+		// The error document itself is inert and may display in our opaque frame.
+		c.Header("Content-Security-Policy", "sandbox; default-src 'none'")
+		c.Writer.Header().Del("X-Frame-Options")
+		c.Data(http.StatusForbidden, "text/plain; charset=utf-8", []byte("This target does not permit embedding. Open the original site instead; server mode does not bypass its framing policy."))
+		return
+	}
 
 	payload, readErr := io.ReadAll(io.LimitReader(resp.Body, int64(maxBytes)+1))
-	if readErr != nil && len(payload) == 0 {
+	if readErr != nil {
 		writeBlogProxyError(c, http.StatusBadGateway, "could not read the response")
 		return
 	}
@@ -414,9 +443,6 @@ func BlogProxy(c *gin.Context) {
 		c.Header("Retry-After", retryAfter)
 	}
 	c.Header("X-Content-Type-Options", "nosniff")
-	if method == http.MethodGet && resp.StatusCode >= 200 && resp.StatusCode < 300 && !truncated {
-		c.Header("Cache-Control", "public, max-age=60")
-	}
 	upstreamType := resp.Header.Get("Content-Type")
 	if method == http.MethodHead || resp.StatusCode == http.StatusNoContent || resp.StatusCode == http.StatusNotModified {
 		c.Status(resp.StatusCode)
@@ -427,28 +453,32 @@ func BlogProxy(c *gin.Context) {
 	// touching this site. The base tag keeps relative resources resolving to
 	// the original page, and the bootstrap routes same-origin calls back here.
 	if render && blogProxyIsHTML(upstreamType) {
-		// Use the post-redirect URL (for example google.com -> www.google.com)
-		// so relative resources and rewritten calls target the page that was
-		// actually rendered.
 		renderTarget := target
-		if resp.Request != nil && resp.Request.URL != nil {
-			final := resp.Request.URL
-			if (final.Scheme == "http" || final.Scheme == "https") && final.Host != "" && final.User == nil {
-				renderTarget = final.String()
-			}
-		}
 		parsed, err := url.Parse(renderTarget)
 		if err == nil {
 			origin := parsed.Scheme + "://" + parsed.Host
 			site := blogProxySiteOrigin(c)
-			c.Header("Content-Security-Policy", fmt.Sprintf(blogProxyRenderCSP, site, site, origin))
+			proxyPath := site + "/api/blog/proxy"
+			c.Header("Content-Security-Policy", fmt.Sprintf(blogProxyRenderCSP, origin, origin, origin, origin, origin, proxyPath, proxyPath, origin))
 			c.Header("Referrer-Policy", "no-referrer")
 			c.Writer.Header().Del("X-Frame-Options")
 			document := injectBlogProxyBase(payload, renderTarget)
-			document = injectBlogProxyBootstrap(document, site, origin)
+			document = injectBlogProxyBootstrap(document, site, grant.Origin, c.Query("cap"))
 			c.Data(resp.StatusCode, "text/html; charset=utf-8", document)
 			return
 		}
 	}
 	c.Data(resp.StatusCode, blogProxyPassiveContentType(upstreamType), payload)
+}
+
+func blogProxyFrameAncestors(policy string) bool {
+	for _, directive := range strings.Split(strings.ToLower(policy), ";") {
+		fields := strings.Fields(directive)
+		if len(fields) > 0 && fields[0] == "frame-ancestors" {
+			// An opaque srcdoc ancestor cannot match a network source list, even
+			// '*'. Fail visibly instead of silently weakening the remote policy.
+			return true
+		}
+	}
+	return false
 }

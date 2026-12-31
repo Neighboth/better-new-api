@@ -104,7 +104,7 @@ func TestProbeWarpEgressIPFlowUsesFallbackOracleAndParsesTrace(t *testing.T) {
 		}
 	}))
 	defer proxy.Close()
-	assert.Equal(t, "203.0.113.61", probeWarpEgressIP(99, proxy.URL))
+	assert.Equal(t, "203.0.113.61", probeWarpEgressIP(t.Context(), 99, proxy.URL))
 	assert.Zero(t, ProxyCooldownSeconds(proxy.URL))
 }
 
@@ -118,7 +118,7 @@ func TestProbeWarpEgressIPReportsEmptyWhenAllOraclesRateLimit(t *testing.T) {
 		w.WriteHeader(http.StatusTooManyRequests)
 	}))
 	defer proxy.Close()
-	assert.Equal(t, "", probeWarpEgressIP(99, proxy.URL))
+	assert.Equal(t, "", probeWarpEgressIP(t.Context(), 99, proxy.URL))
 	assert.Zero(t, ProxyCooldownSeconds(proxy.URL))
 	assert.False(t, IsProxyRateLimited(proxy.URL), strings.TrimSpace(proxy.URL))
 }

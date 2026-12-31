@@ -28,10 +28,12 @@ var relayHTTP = &http.Client{Timeout: 120 * time.Second, CheckRedirect: func(*ht
 var errLinkRequired = errors.New("Discord account link required")
 
 type localRelay struct {
-	ctx       context.Context
-	discordID string
-	tokenID   int
-	accountID int
+	ctx           context.Context
+	discordID     string
+	tokenID       int
+	accountID     int
+	billingUserID int
+	mediaClaim    string
 	// shared marks the "only linked accounts" switch as off: the shared bot
 	// identity runs the request so linked users are not billed.
 	shared bool
@@ -49,7 +51,7 @@ func (b *Bot) relayFor(discordID string, settings Settings) (*localRelay, error)
 		if err != nil {
 			return nil, errLinkRequired
 		}
-		client.tokenID, client.accountID = token.Id, token.UserId
+		client.tokenID, client.accountID, client.billingUserID = token.Id, token.UserId, token.UserId
 		client.linked = true
 		return client, nil
 	}
@@ -69,13 +71,11 @@ func (b *Bot) relayFor(discordID string, settings Settings) (*localRelay, error)
 		}
 		client.shared = false
 		client.linked = true
-		client.tokenID, client.accountID = linked.Id, linked.UserId
+		client.tokenID, client.accountID, client.billingUserID = linked.Id, linked.UserId, linked.UserId
 		return client, nil
 	}
 	client.tokenID = token.Id
-	if client.accountID == 0 {
-		client.accountID = token.UserId
-	}
+	client.billingUserID = token.UserId
 	return client, nil
 }
 
@@ -169,6 +169,9 @@ func (l *localRelay) request(path string, payload any, output any) ([]byte, stri
 		req.Header.Set("Content-Type", "application/json")
 	}
 	req.Header.Set("Authorization", "Bearer sk-"+token.Key)
+	if method == http.MethodPost && (path == "/v1/images/generations" || path == "/v1/videos") && l.mediaClaim != "" {
+		req.Header.Set(model.DiscordMediaRelayHeader, l.mediaClaim)
+	}
 	resp, err := relayHTTP.Do(req)
 	if err != nil {
 		return nil, "", errors.New("local relay unavailable")

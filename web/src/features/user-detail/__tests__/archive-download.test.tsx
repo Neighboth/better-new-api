@@ -143,16 +143,21 @@ it('requires explicit confirmation, offers only supported formats and saves the 
   })
   expect(within(dialog).getByText(/Sensitive account data/)).toBeVisible()
   expect(within(dialog).getByText(/RAR and 7Z/)).toBeVisible()
+  const format = within(dialog).getByRole('combobox', {
+    name: 'Archive format',
+  })
+  await user.click(format)
+  const menu = await screen.findByRole('listbox')
   expect(
-    within(dialog)
+    within(menu)
       .getAllByRole('option')
       .map((option) => option.textContent)
   ).toEqual(['ZIP', 'TAR', 'TAR.GZ'])
+  expect(dialog).not.toContainElement(menu)
   expect(network).not.toHaveBeenCalled()
-  await user.selectOptions(
-    within(dialog).getByRole('combobox', { name: 'Archive format' }),
-    'tar.gz'
-  )
+  await user.click(within(menu).getByRole('option', { name: 'TAR.GZ' }))
+  await waitFor(() => expect(format).toHaveFocus())
+  expect(format).toHaveTextContent('TAR.GZ')
   await user.click(
     within(dialog).getByRole('button', { name: 'Download archive' })
   )
@@ -171,6 +176,28 @@ it('requires explicit confirmation, offers only supported formats and saves the 
   expect(mutations[0].state.status).toBe('success')
   expect(mutations[0].state.data).toBeUndefined()
   expect(document.querySelector('a[download]')).toBeNull()
+})
+
+it('keeps keyboard format selection inside the archive modal and returns focus on Escape', async () => {
+  const user = userEvent.setup()
+  renderDownload()
+  await user.click(
+    screen.getByRole('button', { name: 'Download user archive' })
+  )
+  const dialog = await screen.findByRole('dialog')
+  const format = within(dialog).getByRole('combobox', {
+    name: 'Archive format',
+  })
+  format.focus()
+  await user.keyboard('{ArrowDown}')
+  expect(await screen.findByRole('listbox')).toBeVisible()
+  expect(format).toHaveAttribute('aria-expanded', 'true')
+  await user.keyboard('{End}{Enter}')
+  await waitFor(() => expect(format).toHaveTextContent('TAR.GZ'))
+  await user.keyboard('{ArrowDown}{Escape}')
+  await waitFor(() => expect(format).toHaveFocus())
+  expect(dialog).toBeVisible()
+  expect(network).not.toHaveBeenCalled()
 })
 
 it('blocks duplicate submissions while pending and cancels without saving a late response', async () => {

@@ -220,6 +220,7 @@ func TestStudioGenerationHandlersAcknowledgeBeforeOptimizerFailure(t *testing.T)
 			c.Request.Header.Set("Content-Type", "application/json")
 			c.Set("id", 42)
 			c.Set("group", "default")
+			setStudioSessionFixture(c, 42)
 			tc.handler(c)
 			require.Equal(t, http.StatusAccepted, response.Code)
 			require.Eventually(t, func() bool {

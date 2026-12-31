@@ -181,6 +181,27 @@ func TestModelPriceHelperTieredRejectsPreConsumeOverflow(t *testing.T) {
 	require.Equal(t, common.QuotaClampOverflow, clamp.Kind)
 }
 
+func TestModelPriceHelperPerCallReturnsReadyMidjourneyReservation(t *testing.T) {
+	saved := ratio_setting.ModelPrice2JSONString()
+	t.Cleanup(func() { require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(saved)) })
+	require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{"mj-imagine":0.000031}`))
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ctx.Set("group", "default")
+	info := &relaycommon.RelayInfo{OriginModelName: "mj-imagine", UserGroup: "default", UsingGroup: "default"}
+	info.PriceData.AddOtherRatio("channel_discount", 0.5)
+
+	// Midjourney reserves directly from Quota, without a task recalculation.
+	price, err := ModelPriceHelperPerCall(ctx, info)
+	require.NoError(t, err)
+	require.Equal(t, 7, price.Quota)
+	require.False(t, price.FreeModel)
+	info.PriceData = price
+	info.PriceData.AddOtherRatio("channel_discount", 1)
+	repriced, err := ModelPriceHelperPerCall(ctx, info)
+	require.NoError(t, err)
+	require.Equal(t, 15, repriced.Quota)
+}
+
 func TestModelPriceHelperRequestBillingRatiosOnlyApplyToFixedPrice(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	savedModelPrices := ratio_setting.ModelPrice2JSONString()

@@ -344,6 +344,7 @@ export interface SendMailPayload {
   promotional: boolean
   all_users: boolean
   user_ids: number[]
+  direct_user_id?: number
   test?: boolean
   test_email?: string
 }

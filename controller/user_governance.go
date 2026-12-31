@@ -423,6 +423,8 @@ func ApplySuspiciousClusterAction(c *gin.Context) {
 		"skipped":     0,
 	}
 
+	allowedUserID := 0
+	restrictedUserIDs := make([]int, 0)
 	if action == "quick_action" {
 		if len(req.UserIDs) < 2 {
 			common.ApiErrorMsg(c, "The cluster must contain at least two accounts")
@@ -473,6 +475,7 @@ func ApplySuspiciousClusterAction(c *gin.Context) {
 		for i, candidate := range candidates {
 			user := candidate.user
 			if i == latest {
+				allowedUserID = user.Id
 				warning, totalWarnings, err := model.CreateUserWarning(user.Id, adminID, adminName, reason)
 				if err == nil {
 					model.RecordLog(user.Id, model.LogTypeManage, fmt.Sprintf("Cluster quick response warning (#%d): %s", totalWarnings, reason))
@@ -507,10 +510,11 @@ func ApplySuspiciousClusterAction(c *gin.Context) {
 				"until":  formatRestrictionUntil(0, "Until further notice"),
 			})
 			result["suspended"] = result["suspended"].(int) + 1
+			restrictedUserIDs = append(restrictedUserIDs, user.Id)
 		}
 	}
 
-	if err := model.RecordSuspiciousClusterAction(key, action, reason, req.LastSeenAt); err != nil {
+	if err := model.RecordSuspiciousClusterDecision(key, action, reason, req.LastSeenAt, allowedUserID, restrictedUserIDs); err != nil {
 		common.ApiError(c, err)
 		return
 	}

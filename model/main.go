@@ -279,10 +279,16 @@ func migrateDB() error {
 		&PasskeyCredential{},
 		&Option{},
 		&Redemption{},
+		&RedemptionUsage{},
+		&SuspiciousClusterAction{},
 		&Ability{},
 		&Log{},
 		&Midjourney{},
 		&TopUp{},
+		&PaymentGatewayConfig{},
+		&PaymentOrder{},
+		&PaymentReceipt{},
+		&ModelDonation{},
 		&QuotaData{},
 		&ModelWindow{},
 		&Task{},
@@ -291,6 +297,9 @@ func migrateDB() error {
 		&PrefillGroup{},
 		&Setup{},
 		&VideoAsset{},
+		&DiscordMedia{},
+		&DiscordMediaFile{},
+		&DeepgramAsyncJob{},
 		&StudioItem{},
 		&ProxyPoolEvent{},
 		&TwoFA{},
@@ -303,6 +312,8 @@ func migrateDB() error {
 		&UserOAuthBinding{},
 		&PerfMetric{},
 		&PerfMetricChannel{},
+		&PerfTelemetry{},
+		&LogPayloadRecord{},
 		&ArtificialAnalysisModel{},
 		&ArtificialAnalysisSyncState{},
 		&SystemInstance{},
@@ -369,6 +380,21 @@ func migrateDB() error {
 		}
 	}
 	migrateNewColumns()
+	return migrateStoredAccountAndModelData()
+}
+
+// These migrations depend on fully installed tables and indexes. Do not serve
+// requests if a legacy login name or a previous code claim could be reused.
+func migrateStoredAccountAndModelData() error {
+	if err := MigratePromptModelStorage(DB); err != nil {
+		return fmt.Errorf("migrate prompt model storage: %w", err)
+	}
+	if err := MigrateArchivedUsernames(DB); err != nil {
+		return fmt.Errorf("migrate archived usernames: %w", err)
+	}
+	if err := MigrateRedemptionUsages(DB); err != nil {
+		return fmt.Errorf("migrate redemption usages: %w", err)
+	}
 	return nil
 }
 
@@ -445,14 +471,25 @@ func migrateDBFast() error {
 		{&PasskeyCredential{}, "PasskeyCredential"},
 		{&Option{}, "Option"},
 		{&Redemption{}, "Redemption"},
+		{&RedemptionUsage{}, "RedemptionUsage"},
+		{&SuspiciousClusterAction{}, "SuspiciousClusterAction"},
+		{&MailCampaign{}, "MailCampaign"},
+		{&UserBalancePackage{}, "UserBalancePackage"},
 		{&Ability{}, "Ability"},
 		{&Log{}, "Log"},
 		{&Midjourney{}, "Midjourney"},
 		{&TopUp{}, "TopUp"},
+		{&PaymentGatewayConfig{}, "PaymentGatewayConfig"},
+		{&PaymentOrder{}, "PaymentOrder"},
+		{&PaymentReceipt{}, "PaymentReceipt"},
+		{&ModelDonation{}, "ModelDonation"},
 		{&QuotaData{}, "QuotaData"},
 		{&ModelWindow{}, "ModelWindow"},
 		{&Task{}, "Task"},
 		{&VideoAsset{}, "VideoAsset"},
+		{&DiscordMedia{}, "DiscordMedia"},
+		{&DiscordMediaFile{}, "DiscordMediaFile"},
+		{&DeepgramAsyncJob{}, "DeepgramAsyncJob"},
 		{&Model{}, "Model"},
 		{&Vendor{}, "Vendor"},
 		{&PrefillGroup{}, "PrefillGroup"},
@@ -467,6 +504,8 @@ func migrateDBFast() error {
 		{&UserOAuthBinding{}, "UserOAuthBinding"},
 		{&PerfMetric{}, "PerfMetric"},
 		{&PerfMetricChannel{}, "PerfMetricChannel"},
+		{&PerfTelemetry{}, "PerfTelemetry"},
+		{&LogPayloadRecord{}, "LogPayloadRecord"},
 		{&ArtificialAnalysisModel{}, "ArtificialAnalysisModel"},
 		{&ArtificialAnalysisSyncState{}, "ArtificialAnalysisSyncState"},
 		{&SystemInstance{}, "SystemInstance"},
@@ -479,11 +518,11 @@ func migrateDBFast() error {
 	if common.UsingMainDatabase(common.DatabaseTypeSQLite) {
 		for _, m := range migrations {
 			if err := DB.AutoMigrate(m.model); err != nil {
-				common.SysError(fmt.Sprintf("failed to migrate %s: %v", m.name, err))
+				return fmt.Errorf("failed to migrate %s: %w", m.name, err)
 			}
 		}
 		migrateNewColumns()
-		return nil
+		return migrateStoredAccountAndModelData()
 	}
 
 	var wg sync.WaitGroup
@@ -524,6 +563,9 @@ func migrateDBFast() error {
 		if err := DB.AutoMigrate(&SubscriptionPlan{}); err != nil {
 			return err
 		}
+	}
+	if err := migrateStoredAccountAndModelData(); err != nil {
+		return err
 	}
 	common.SysLog("database migrated")
 	return nil

@@ -23,6 +23,7 @@ afterEach(() => {
 })
 
 it('video uploads consume weighted shared capacity and adding audio applies the conditional video cap', async () => {
+  const errors = vi.spyOn(console, 'error')
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
@@ -106,4 +107,5 @@ it('video uploads consume weighted shared capacity and adding audio applies the 
   expect(
     screen.getByRole('button', { name: 'Remove video reference 1' })
   ).toBeInTheDocument()
+  expect(errors.mock.calls.flat().join(' ')).not.toContain('same key')
 })

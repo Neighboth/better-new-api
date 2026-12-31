@@ -21,9 +21,9 @@ func (LogPayloadRecord) TableName() string {
 }
 
 // SaveLogPayloadRecord stores or replaces the payload of one request.
-func SaveLogPayloadRecord(requestId string, payload string, createdAt int64) {
+func SaveLogPayloadRecord(requestId string, payload string, createdAt int64) bool {
 	if DB == nil || requestId == "" || payload == "" {
-		return
+		return false
 	}
 	record := LogPayloadRecord{
 		RequestId: requestId,
@@ -35,8 +35,9 @@ func SaveLogPayloadRecord(requestId string, payload string, createdAt int64) {
 		DoUpdates: clause.AssignmentColumns([]string{"payload", "created_at"}),
 	}).Create(&record).Error
 	if err != nil {
-		common.SysError("failed to persist log payload: " + err.Error())
+		common.SysError("failed to persist log payload")
 	}
+	return err == nil
 }
 
 // GetLogPayloadRecord returns the stored payload JSON for one request.

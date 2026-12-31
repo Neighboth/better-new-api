@@ -24,13 +24,18 @@ import {
   Code2,
   FileText,
   HeartPulse,
+  Image as ImageIcon,
   Info,
   Layers,
   Maximize2,
+  Music,
+  PanelRightOpen,
   Sparkles,
   Timer,
+  Type,
+  Video,
 } from 'lucide-react'
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { CopyButton } from '@/components/copy-button'
@@ -49,10 +54,8 @@ import {
 } from '@/components/ui/sheet'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import {
-  getChannelTypeIcon,
-} from '@/features/channels/lib/channel-utils'
-import { getPerfMetrics } from '@/features/performance-metrics/api'
+import { getChannelTypeIcon } from '@/features/channels/lib/channel-utils'
+import { ModelDonationBanner } from '@/features/payments/components/model-donation-banner'
 import {
   formatLatency,
   formatThroughput,
@@ -72,9 +75,17 @@ import {
 } from '../lib/dynamic-price'
 import { parseTags } from '../lib/filters'
 import { getAvailableGroups, isTokenBasedModel } from '../lib/model-helpers'
+import { withSelectedModel } from '../lib/model-navigation'
+import {
+  getModelTelemetry,
+  PERCENTILES,
+  percentileValue,
+  type ModelTelemetry,
+  type Percentile,
+} from '../lib/model-telemetry'
 import { formatFixedPrice, formatGroupPrice } from '../lib/price'
 import { deduplicatePricingChannels } from '../lib/pricing-channels'
-import { barsFromHistory, NO_REQUEST_RATE } from '../lib/uptime'
+import { NO_REQUEST_RATE } from '../lib/uptime'
 import type {
   ModelCapability,
   PriceType,
@@ -82,11 +93,14 @@ import type {
   TokenUnit,
 } from '../types'
 import { DynamicPricingBreakdown } from './dynamic-pricing-breakdown'
+import { ModelAvailabilitySection } from './model-availability-section'
 import { ModelBillingModeBadge } from './model-billing-mode-badge'
+import { ModelDetailsActivity } from './model-details-activity'
 import { ModelDetailsApi } from './model-details-api'
 import { ModelDetailsArtificialAnalysis } from './model-details-artificial-analysis'
 import { ModelDetailsPerformance } from './model-details-performance'
 import { ModelQuotas } from './model-quotas'
+import { ModelTryButton } from './model-try-button'
 
 // ----------------------------------------------------------------------------
 // Local UI helpers
@@ -121,6 +135,17 @@ const MODALITY_LABEL_KEYS: Record<string, string> = {
   audio: 'Audio',
   video: 'Video',
   file: 'File',
+}
+
+const MODALITY_ICONS: Record<
+  string,
+  React.ComponentType<{ className?: string; 'aria-hidden'?: boolean }>
+> = {
+  text: Type,
+  image: ImageIcon,
+  audio: Music,
+  video: Video,
+  file: FileText,
 }
 
 const TOKEN_FORMAT = new Intl.NumberFormat(undefined, {
@@ -182,53 +207,29 @@ function OverviewMetric(props: {
   )
 }
 
-function OverviewSummaryGrid(props: { model: PricingModel }) {
+function OverviewSummaryGrid(props: {
+  telemetry?: ModelTelemetry
+  percentile: Percentile
+}) {
   const { t } = useTranslation()
-  const metricsQuery = useQuery({
-    queryKey: ['perf-metrics', props.model.model_name],
-    queryFn: () => getPerfMetrics(props.model.model_name, 24),
-    staleTime: 60 * 1000,
-  })
-
-  const groups = metricsQuery.data?.data.groups ?? []
-  const successRates = groups
-    .map((group) => group.success_rate)
-    .filter((rate) => Number.isFinite(rate))
-  // A model that served no request has no failed request: the tile reads as a
-  // hundred percent instead of a dash that a reader takes for a broken model.
-  const successRate =
-    successRates.length > 0
-      ? successRates.reduce((sum, rate) => sum + rate, 0) / successRates.length
-      : NO_REQUEST_RATE
-  const tpsValues = groups
-    .map((group) => group.avg_tps)
-    .filter((value) => value > 0)
-  const avgTps =
-    tpsValues.length > 0
-      ? tpsValues.reduce((sum, value) => sum + value, 0) / tpsValues.length
-      : 0
-  const latencyValues = groups
-    .map((group) => group.avg_latency_ms)
-    .filter((value) => value > 0)
-  const avgLatency =
-    latencyValues.length > 0
-      ? Math.round(
-          latencyValues.reduce((sum, value) => sum + value, 0) /
-            latencyValues.length
-        )
-      : 0
+  const total = props.telemetry?.total
+  const successRate = total?.availability ?? NO_REQUEST_RATE
 
   return (
     <div className='bg-muted/20 grid overflow-hidden rounded-lg border sm:grid-cols-3 sm:divide-x'>
       <OverviewMetric
         icon={Timer}
-        label='TPS'
-        value={formatThroughput(avgTps)}
+        label={`${t('Throughput')} · P${props.percentile}`}
+        value={formatThroughput(
+          percentileValue(total, 'throughput_tps', props.percentile)
+        )}
       />
       <OverviewMetric
         icon={Timer}
-        label={t('Average latency')}
-        value={formatLatency(avgLatency)}
+        label={`${t('Serving latency')} · P${props.percentile}`}
+        value={formatLatency(
+          percentileValue(total, 'latency_ms', props.percentile)
+        )}
       />
       <OverviewMetric
         icon={HeartPulse}
@@ -280,11 +281,18 @@ function ModalityLabels(props: { items: string[] }) {
 
   return (
     <span className='inline-flex items-center gap-1 align-middle'>
-      {props.items.map((item) => (
-        <span key={item} className='font-medium'>
-          {t(MODALITY_LABEL_KEYS[item] ?? item)}
-        </span>
-      ))}
+      {props.items.map((item) => {
+        const Icon = MODALITY_ICONS[item] ?? FileText
+        return (
+          <span
+            key={item}
+            className='inline-flex items-center gap-1 font-medium'
+          >
+            <Icon className='text-muted-foreground size-3.5' aria-hidden />
+            {t(MODALITY_LABEL_KEYS[item] ?? item)}
+          </span>
+        )
+      })}
     </span>
   )
 }
@@ -533,7 +541,10 @@ function ModelBackendDetailsSection(props: { model: PricingModel }) {
 // Model header (always visible above the detail sections)
 // ----------------------------------------------------------------------------
 
-function ModelHeader(props: { model: PricingModel }) {
+function ModelHeader(props: {
+  model: PricingModel
+  headerActions?: React.ReactNode
+}) {
   const { t } = useTranslation()
   const model = props.model
   const modelIconKey = model.icon || model.vendor_icon
@@ -568,6 +579,10 @@ function ModelHeader(props: { model: PricingModel }) {
               successTooltip={t('Copied!')}
               aria-label={t('Copy model name')}
             />
+          </div>
+          <div className='flex shrink-0 items-center gap-2'>
+            {props.headerActions}
+            <ModelTryButton model={props.model} />
           </div>
         </div>
       </div>
@@ -623,9 +638,20 @@ export function ModelProvidersTable(props: {
   priceRate: number
   usdExchangeRate: number
   showRechargePrice: boolean
+  telemetry?: ModelTelemetry
+  percentile?: Percentile
+  selectedGroup?: string
 }) {
   const { t } = useTranslation()
-  const channels = deduplicatePricingChannels(props.model.channels || [])
+  const channels = deduplicatePricingChannels(
+    props.model.channels || []
+  ).filter(
+    (channel) =>
+      !props.selectedGroup ||
+      props.selectedGroup === 'all' ||
+      channel.group === props.selectedGroup
+  )
+  const percentile = props.percentile ?? '50'
   if (channels.length === 0) {
     return null
   }
@@ -654,13 +680,21 @@ export function ModelProvidersTable(props: {
               <th className='p-2.5'>{t('Input / 1M')}</th>
               <th className='p-2.5'>{t('Output / 1M')}</th>
               <th className='p-2.5'>{t('Cache Read')}</th>
-              <th className='p-2.5'>{t('Latency (TTFT)')}</th>
-              <th className='p-2.5'>{t('Throughput (TPS)')}</th>
-              <th className='min-w-[130px] p-2.5'>{t('Uptime (24h)')}</th>
+              <th className='p-2.5'>
+                {t('Latency (TTFT)')} · P{percentile}
+              </th>
+              <th className='p-2.5'>
+                {t('Throughput (TPS)')} · P{percentile}
+              </th>
+              <th className='min-w-[130px] p-2.5'>{t('Success rate')} (24h)</th>
             </tr>
           </thead>
           <tbody className='divide-border/40 divide-y font-mono'>
             {channels.map((ch) => {
+              const measured = props.telemetry?.providers.find(
+                (provider) =>
+                  provider.channel_id === ch.id && provider.group === ch.group
+              )
               const iconName = getChannelTypeIcon(ch.type)
               const icon =
                 getLobeIcon(`${iconName}.Color`, 18) ||
@@ -693,53 +727,24 @@ export function ModelProvidersTable(props: {
                       : '-'}
                   </td>
                   <td className='text-muted-foreground p-2.5'>
-                    <span
-                      className={
-                        ch.ttft && ch.ttft < 1.0
-                          ? 'font-semibold text-emerald-500'
-                          : 'text-amber-500'
-                      }
-                    >
-                      {ch.ttft ? `${ch.ttft.toFixed(2)}s` : '-'}
-                    </span>
+                    {formatLatency(
+                      percentileValue(measured, 'ttft_ms', percentile)
+                    )}
                   </td>
                   <td className='text-foreground p-2.5 font-medium whitespace-nowrap tabular-nums'>
-                    {ch.tps ? `${ch.tps.toFixed(1)} t/s` : '-'}
+                    {formatThroughput(
+                      percentileValue(measured, 'throughput_tps', percentile)
+                    )}
                   </td>
                   <td className='p-2.5'>
-                    {typeof ch.uptime === 'number' &&
-                    Number.isFinite(ch.uptime) ? (
-                      <div className='flex items-center gap-1.5 whitespace-nowrap'>
-                        <div className='flex items-center gap-0.5'>
-                          {barsFromHistory(ch.uptime_history).map((bar) => (
-                            <div
-                              key={bar.ts}
-                              className={cn(
-                                'w-1 h-3 rounded-xs transition-colors',
-                                // Two states: green when the requests of the
-                                // hour succeeded, red when one of them failed.
-                                // An hour without requests is green as well.
-                                bar.level === 'ok'
-                                  ? 'bg-emerald-500'
-                                  : 'bg-destructive'
-                              )}
-                              title={
-                                bar.requests === 0
-                                  ? t('No requests in this hour')
-                                  : `${bar.rate.toFixed(2)}%`
-                              }
-                            />
-                          ))}
-                        </div>
-                        <span
-                          className={cn(
-                            'text-[10px] font-semibold ml-1 tabular-nums',
-                            getSuccessRateTextClass(ch.uptime)
-                          )}
-                        >
-                          {ch.uptime.toFixed(2)}%
-                        </span>
-                      </div>
+                    {measured?.availability != null ? (
+                      <span
+                        className={getSuccessRateTextClass(
+                          measured.availability
+                        )}
+                      >
+                        {formatUptimePct(measured.availability)}
+                      </span>
                     ) : (
                       <span
                         className='text-muted-foreground'
@@ -1329,7 +1334,7 @@ function GroupPricingSection(props: {
   )
 }
 
-const TAB_VALUES = ['overview', 'performance', 'api'] as const
+const TAB_VALUES = ['overview', 'activity', 'performance', 'api'] as const
 type TabValue = (typeof TAB_VALUES)[number]
 
 const TAB_META: Record<
@@ -1337,6 +1342,7 @@ const TAB_META: Record<
   { icon: React.ComponentType<{ className?: string }>; labelKey: string }
 > = {
   overview: { icon: Info, labelKey: 'Overview' },
+  activity: { icon: Layers, labelKey: 'Activity' },
   performance: { icon: HeartPulse, labelKey: 'Performance' },
   api: { icon: Code2, labelKey: 'API' },
 }
@@ -1352,11 +1358,28 @@ export interface ModelDetailsContentProps {
   tokenUnit: TokenUnit
   showRechargePrice?: boolean
   alwaysCacheHit?: boolean
+  selectedGroup?: string
+  headerActions?: React.ReactNode
 }
 
 export function ModelDetailsContent(props: ModelDetailsContentProps) {
   const { t } = useTranslation()
+  const navigateToLogin = useNavigate()
+  const metadataId = props.model.id
   const showRechargePrice = props.showRechargePrice ?? false
+  const [percentile, setPercentile] = useState<Percentile>('50')
+  const telemetryQuery = useQuery({
+    queryKey: [
+      'model-telemetry',
+      props.model.model_name,
+      props.selectedGroup || 'all',
+    ],
+    queryFn: () =>
+      getModelTelemetry(props.model.model_name, props.selectedGroup),
+    staleTime: 60_000,
+    retry: false,
+  })
+  const telemetry = telemetryQuery.data
 
   const isDynamic =
     props.model.billing_mode === 'tiered_expr' &&
@@ -1364,27 +1387,84 @@ export function ModelDetailsContent(props: ModelDetailsContentProps) {
 
   return (
     <div className='@container/details space-y-4'>
-      <ModelHeader model={props.model} />
+      <ModelHeader model={props.model} headerActions={props.headerActions} />
+      <div className='flex flex-wrap items-center gap-2'>
+        <span className='text-muted-foreground text-xs'>
+          {t('Local performance percentile')}
+        </span>
+        <div
+          role='group'
+          aria-label={t('Performance percentile')}
+          className='flex flex-wrap gap-1'
+        >
+          {PERCENTILES.map((value) => (
+            <Button
+              key={value}
+              size='sm'
+              variant={value === percentile ? 'default' : 'outline'}
+              aria-pressed={value === percentile}
+              onClick={() => setPercentile(value)}
+            >
+              P{value}
+            </Button>
+          ))}
+        </div>
+      </div>
+      <p className='text-muted-foreground text-xs'>
+        {t(
+          'Approximate percentiles from observed histograms (up to 20% upper-bound error). Completed hours include persisted nodes; the current hour includes this process only. No historical data is fabricated.'
+        )}
+      </p>
+      {telemetryQuery.isError && (
+        <p role='status' className='text-muted-foreground text-xs'>
+          {t('Model telemetry is unavailable')}
+        </p>
+      )}
+      {telemetry?.incomplete && (
+        <p role='status' className='text-xs text-amber-600'>
+          {t(
+            'Some observations were omitted at collection capacity; these statistics are incomplete.'
+          )}
+        </p>
+      )}
 
+      {metadataId !== undefined &&
+        Number.isSafeInteger(metadataId) &&
+        metadataId > 0 && (
+          <ModelDonationBanner
+            key={metadataId}
+            modelId={metadataId}
+            onRequireLogin={() =>
+              void navigateToLogin({
+                to: '/sign-in',
+                search: {
+                  redirect: `/pricing/${encodeURIComponent(props.model.model_name)}`,
+                },
+              })
+            }
+          />
+        )}
       <Tabs defaultValue='overview' className='gap-4'>
-        <TabsList className='bg-muted/60 grid w-full grid-cols-3 gap-1 rounded-lg p-1 group-data-horizontal/tabs:h-auto'>
+        <TabsList className='bg-muted/60 grid w-full grid-cols-2 gap-1 rounded-lg p-1 group-data-horizontal/tabs:h-auto sm:grid-cols-4'>
           {TAB_VALUES.map((value) => {
             const Icon = TAB_META[value].icon
             return (
               <TabsTrigger
                 key={value}
                 value={value}
-                className='h-8 min-w-0 gap-1.5 rounded-md px-3 text-xs sm:text-sm'
+                className='min-h-8 min-w-0 gap-1.5 rounded-md px-2 text-xs whitespace-normal sm:text-sm'
               >
                 <Icon className='size-3.5' />
-                <span className='truncate'>{t(TAB_META[value].labelKey)}</span>
+                <span className='break-words'>
+                  {t(TAB_META[value].labelKey)}
+                </span>
               </TabsTrigger>
             )
           })}
         </TabsList>
 
         <TabsContent value='overview' className='space-y-6 outline-none'>
-          <OverviewSummaryGrid model={props.model} />
+          <OverviewSummaryGrid telemetry={telemetry} percentile={percentile} />
 
           <section className='bg-card/60 space-y-5 rounded-xl border p-4 shadow-sm'>
             <SectionTitle>{t('Pricing')}</SectionTitle>
@@ -1418,15 +1498,35 @@ export function ModelDetailsContent(props: ModelDetailsContentProps) {
             priceRate={props.priceRate}
             usdExchangeRate={props.usdExchangeRate}
             showRechargePrice={showRechargePrice}
+            telemetry={telemetry}
+            percentile={percentile}
+            selectedGroup={props.selectedGroup}
           />
 
-          <ModelDetailsArtificialAnalysis model={props.model} />
+          <ModelAvailabilitySection
+            modelName={props.model.model_name}
+            provider={props.model.official_status_provider}
+            component={props.model.official_status_component}
+            telemetry={telemetry}
+          />
+          <ModelDetailsArtificialAnalysis
+            model={props.model}
+            selectedGroup={props.selectedGroup}
+            localMetrics={telemetry?.total}
+            percentile={percentile}
+          />
           <ModelQuotas name={props.model.model_name} />
           <ModelBackendDetailsSection model={props.model} />
         </TabsContent>
 
         <TabsContent value='performance' className='outline-none'>
-          <ModelDetailsPerformance model={props.model} />
+          <ModelDetailsPerformance
+            telemetry={telemetry}
+            percentile={percentile}
+          />
+        </TabsContent>
+        <TabsContent value='activity' className='outline-none'>
+          <ModelDetailsActivity telemetry={telemetry} />
         </TabsContent>
 
         <TabsContent value='api' className='outline-none'>
@@ -1500,7 +1600,11 @@ export function ModelDetails() {
   }, [models, modelId])
 
   const handleBack = () => {
-    navigate({ to: '/pricing', search })
+    navigate({ to: '/pricing', search: { ...search, model: undefined } })
+  }
+
+  const handleOpenDrawer = () => {
+    navigate({ to: '/pricing', search: withSelectedModel(search, modelId) })
   }
 
   if (isLoading) {
@@ -1569,6 +1673,18 @@ export function ModelDetails() {
           tokenUnit={tokenUnit}
           showRechargePrice={search.rechargePrice ?? false}
           alwaysCacheHit={alwaysCacheHit}
+          selectedGroup={search.group}
+          headerActions={
+            <Button
+              variant='outline'
+              size='sm'
+              className='h-8 gap-1.5'
+              onClick={handleOpenDrawer}
+            >
+              <PanelRightOpen className='size-3.5' />
+              {t('Open in drawer')}
+            </Button>
+          }
           endpointMap={
             (endpointMap as Record<
               string,

@@ -366,10 +366,12 @@ func CalcOpenRouterCacheCreateTokens(usage dto.Usage, priceData types.PriceData)
 }
 
 func PostAudioConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usage *dto.Usage, extraContent string) {
+	completedAt := time.Now()
 	recordWindowUsage(ctx, usage)
 	if ctx != nil && common.GetContextKeyBool(ctx, constant.ContextKeyFreeInternalRequest) {
 		return
 	}
+	telemetrySample := perfmetrics.NewRelayUsageSample(relayInfo, usage, completedAt)
 
 	var tieredUsedVars map[string]bool
 	if snap := relayInfo.TieredBillingSnapshot; snap != nil {
@@ -483,7 +485,7 @@ func PostAudioConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, u
 		Other:            other,
 	})
 	gopool.Go(func() {
-		perfmetrics.RecordRelaySample(relayInfo, true, int64(usage.CompletionTokens))
+		perfmetrics.Record(telemetrySample)
 	})
 }
 

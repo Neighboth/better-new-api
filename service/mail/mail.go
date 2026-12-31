@@ -20,6 +20,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service/authz"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 )
 
@@ -354,8 +355,9 @@ func runCampaign(campaignId int) {
 		"started_at": startedAt,
 	})
 
-	ids := parseUserIds(campaign.UserIds)
-	sender, senderErr := common.NewMailSender()
+	// Authorize/resolve recipients before opening any SMTP connection.
+	var sender *common.MailSender
+	var senderErr error
 	throttle := DefaultThrottle
 
 	sent := 0
@@ -376,7 +378,7 @@ func runCampaign(campaignId int) {
 	}
 
 	var iterErr error
-	_, iterErr = model.IterateMailRecipients(ids, campaign.IsPromotional, 200, func(batch []model.MailRecipient) error {
+	_, iterErr = IterateCampaignRecipients(campaign, func(batch []model.MailRecipient) error {
 		for index, recipient := range batch {
 			if _, stopped := campaignStops.Load(campaign.Id); stopped {
 				return ErrCampaignStopped
@@ -448,6 +450,36 @@ func runCampaign(campaignId int) {
 		"status":   status,
 		"ended_at": endedAt,
 	})
+}
+
+// IterateCampaignRecipients keeps the direct exception out of bulk/all queries
+// and rechecks the queued operator and target at delivery time.
+func IterateCampaignRecipients(campaign *model.MailCampaign, handle func([]model.MailRecipient) error) (int, error) {
+	ids := parseUserIds(campaign.UserIds)
+	switch campaign.Audience {
+	case "direct":
+		if len(ids) != 1 {
+			return 0, errors.New("a direct campaign requires one recipient")
+		}
+		actor, err := model.GetUserById(campaign.CreatedBy, false)
+		if err != nil || actor.Status != common.UserStatusEnabled || !authz.Can(actor.Id, actor.Role, authz.UserWrite) {
+			return 0, errors.New("the operator can no longer send this message")
+		}
+		recipient, err := model.DirectMailRecipient(ids[0], actor.Role, campaign.IsPromotional)
+		if err != nil {
+			return 0, err
+		}
+		return 1, handle([]model.MailRecipient{*recipient})
+	case "selected":
+		if len(ids) == 0 {
+			return 0, errors.New("no recipients selected")
+		}
+	case "all":
+		ids = nil
+	default:
+		return 0, errors.New("invalid campaign audience")
+	}
+	return model.IterateMailRecipients(ids, campaign.IsPromotional, 200, handle)
 }
 
 // isPermanentError reports whether the server refused the message for a reason

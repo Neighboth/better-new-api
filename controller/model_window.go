@@ -45,6 +45,20 @@ func reserveRelayWindows(c *gin.Context, info *relaycommon.RelayInfo, rules []se
 	if len(rules) == 0 && previous == nil {
 		return nil, nil
 	}
+	if info.RelayFormat == relaycommon.RelayFormatDeepgramNative {
+		hold, err := model.ReserveTaskWindows(previous, info.UserId, rules, time.Now().Unix())
+		if err == nil {
+			info.WindowOutputBudget = hold.OutputBudget
+			return hold, nil
+		}
+		var hit *model.WindowLimitError
+		if errors.As(err, &hit) {
+			c.Header("Retry-After", strconv.FormatInt(hit.RetryAfter, 10))
+			return nil, types.NewErrorWithStatusCode(hit, "model_window_exceeded", http.StatusTooManyRequests, types.ErrOptionWithSkipRetry())
+		}
+		logger.LogError(c, "model window reservation: "+err.Error())
+		return nil, types.NewErrorWithStatusCode(errors.New("model quota unavailable"), "model_window_unavailable", http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry())
+	}
 	choices, output := 1, 0
 	switch req := info.Request.(type) {
 	case *dto.GeneralOpenAIRequest:

@@ -49,6 +49,13 @@ func SetApiRouter(router *gin.Engine) {
 		apiRouter.GET("/home_page_content/raw", controller.GetHomePageContentRaw)
 		apiRouter.GET("/pricing", middleware.HeaderNavModuleAuth("pricing"), controller.GetPricing)
 		apiRouter.GET("/artificial-analysis/model", controller.GetArtificialAnalysisModel)
+		apiRouter.GET("/model/telemetry", middleware.HeaderNavModulePublicOrUserAuth("pricing"), controller.GetModelTelemetry)
+		apiRouter.GET("/model/status", middleware.HeaderNavModulePublicOrUserAuth("pricing"), controller.GetModelOfficialStatus)
+		// The catalogue and component picker belong to the model editor, which
+		// remains accessible to authorized admins even with pricing disabled.
+		statusEditor := apiRouter.Group("/model/status", middleware.AdminAuth(), middleware.RequirePermission(authz.ModelRead))
+		statusEditor.GET("/providers", controller.GetOfficialStatusProviders)
+		statusEditor.GET("/components", controller.GetOfficialStatusComponents)
 		perfMetricsRoute := apiRouter.Group("/perf-metrics")
 		perfMetricsRoute.Use(middleware.HeaderNavModulePublicOrUserAuth("pricing"))
 		{
@@ -176,6 +183,8 @@ func SetApiRouter(router *gin.Engine) {
 				selfRoute.POST("/sessions/revoke-others", middleware.DisableCache(), controller.RevokeOtherLoginSessions)
 				selfRoute.GET("/self/groups", controller.GetUserGroups)
 				selfRoute.GET("/self", controller.GetSelf)
+				selfRoute.GET("/self/referrals", middleware.DisableCache(), controller.GetReferralSummary)
+				selfRoute.GET("/self/referrals/invitees", middleware.DisableCache(), controller.GetReferralInvitees)
 				selfRoute.GET("/models", controller.GetUserModels)
 				selfRoute.PUT("/self", middleware.CriticalRateLimit(), middleware.DisableCache(), controller.UpdateSelf)
 				selfRoute.POST("/avatar/upload", controller.UploadAvatar)
@@ -333,6 +342,22 @@ func SetApiRouter(router *gin.Engine) {
 			cryptoAdminRoute.GET("/utm/campaigns", controller.AdminListUTMCampaigns)
 			cryptoAdminRoute.DELETE("/utm/campaigns/:id", controller.AdminDeleteUTMCampaign)
 			cryptoAdminRoute.DELETE("/utm/campaigns", controller.AdminClearUTMCampaigns)
+		}
+
+		payments := apiRouter.Group("/payments", middleware.DisableCache())
+		{
+			// The payment service verifies the provider's original query or body.
+			payments.GET("/webhook/:provider/:environment", controller.PaymentGatewayWebhook)
+			payments.POST("/webhook/:provider/:environment", controller.PaymentGatewayWebhook)
+			payments.GET("/models/:id", controller.GetModelDonationInfo)
+			payments.GET("/providers", middleware.UserAuth(), controller.GetPaymentProviders)
+			payments.POST("/orders", middleware.UserAuth(), middleware.CriticalRateLimit(), controller.CreatePaymentOrder)
+			payments.GET("/orders/:id", middleware.UserAuth(), controller.GetPaymentOrder)
+			payments.GET("/requests/:id", middleware.UserAuth(), controller.GetPaymentOrderByRequest)
+			payments.GET("/config", middleware.AdminAuth(), middleware.RequirePermission(authz.SystemSettingRead), controller.GetPaymentGatewayConfigs)
+			payments.PUT("/config/:provider", middleware.AdminAuth(), middleware.RequirePermission(authz.SystemSettingWrite), controller.SavePaymentGatewayConfig)
+			payments.GET("/models/:id/settings", middleware.AdminAuth(), middleware.RequirePermission(authz.ModelRead), controller.GetModelDonationSettings)
+			payments.PUT("/models/:id/settings", middleware.AdminAuth(), middleware.RequirePermission(authz.ModelWrite), controller.SaveModelDonationSettings)
 		}
 
 		// Subscription billing (plans, purchase, admin management)
@@ -505,6 +530,7 @@ func SetApiRouter(router *gin.Engine) {
 		logRoute.GET("/export", middleware.AdminAuth(), middleware.TurnstileCheck(), controller.GetLogsExport)
 		logRoute.GET("/self/export", middleware.UserAuth(), middleware.TurnstileCheck(), controller.GetLogsSelfExport)
 		logRoute.GET("/:id/payload", middleware.UserAuth(), controller.GetLogPayload)
+		logRoute.GET("/:id/payload/media/:asset_id", middleware.UserAuth(), controller.GetLogPayloadMedia)
 		logRoute.GET("/:id/payload/download", middleware.UserAuth(), controller.DownloadLogPayload)
 		logRoute.GET("/payloads/stats", middleware.RootAuth(), controller.GetLogPayloadStats)
 		logRoute.DELETE("/payloads", middleware.RootAuth(), controller.CleanupLogPayloads)
@@ -585,7 +611,7 @@ func SetApiRouter(router *gin.Engine) {
 			playgroundConfigRoute.POST("/execute", middleware.UserAuth(), controller.ExecutePlaygroundCode)
 			playgroundConfigRoute.POST("/artifacts/render", middleware.UserAuth(), controller.RenderPlaygroundArtifact)
 			playgroundConfigRoute.POST("/downloads/create", middleware.UserAuth(), controller.CreatePlaygroundDownloadFile)
-			playgroundConfigRoute.GET("/downloads/:file_uuid", controller.DownloadPlaygroundFile)
+			playgroundConfigRoute.GET("/downloads/:file_uuid", middleware.UserAuth(), controller.DownloadPlaygroundFile)
 		}
 		apiRouter.GET("/public/artifacts/:share_id", controller.GetPublicPlaygroundArtifact)
 		apiRouter.POST("/public/artifacts/:share_id/render", controller.RenderPublicPlaygroundArtifact)

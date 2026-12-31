@@ -220,6 +220,11 @@ func PlaygroundImages(c *gin.Context) {
 // session of the dashboard user. The task is polled afterwards through
 // /api/task/self, which already belongs to the user.
 func PlaygroundVideo(c *gin.Context) {
+	identity, sessionAuthenticated := middleware.GetSessionAuthIdentity(c)
+	if !sessionAuthenticated || identity.UserID != c.GetInt("id") || c.GetBool("use_access_token") {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Authentication required", "error_code": "unauthorized"})
+		return
+	}
 	// The user may refresh or switch tabs while a provider accepts the job.
 	// Finish the bounded submission and persist its public ID independently
 	// of the HTTP connection so account-wide history can recover it.
@@ -228,13 +233,6 @@ func PlaygroundVideo(c *gin.Context) {
 		defer cancelSubmission()
 		c.Request = c.Request.WithContext(requestCtx)
 	}
-	if c.GetBool("use_access_token") {
-		c.JSON(http.StatusForbidden, gin.H{
-			"error": gin.H{"message": "access token is not supported for this endpoint", "type": "invalid_request_error"},
-		})
-		return
-	}
-
 	// Parse the body once. When the request carries the studio_optimize flag,
 	// the prompt optimization and the web/image search run entirely on the
 	// server - the browser only polls the task afterwards, so a refresh can
@@ -391,7 +389,10 @@ func PlaygroundVideo(c *gin.Context) {
 		Group:           targetGroup,
 		CrossGroupRetry: false,
 	}
-	_ = middleware.SetupContextForToken(c, tempToken)
+	if err := middleware.SetupContextForToken(c, tempToken); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"message": "could not prepare dashboard relay context", "type": "server_error"}})
+		return
+	}
 
 	RelayTask(c)
 

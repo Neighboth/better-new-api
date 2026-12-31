@@ -31,6 +31,7 @@ import {
   Info,
   Loader2,
   Settings,
+  Square,
   Trash2,
 } from 'lucide-react'
 import {
@@ -360,6 +361,8 @@ function ChannelTestDialogContent({
   const queryClient = useQueryClient()
   const currentChannelId = currentRow.id
   const batchStopRequestedRef = useRef(false)
+  const requestGenerationRef = useRef(0)
+  const activeTestsRef = useRef(new Map<string, AbortController>())
   const batchProgressToastIdRef = useRef<ReturnType<
     typeof toast.loading
   > | null>(null)
@@ -448,8 +451,17 @@ function ChannelTestDialogContent({
 
   useEffect(() => dismissBatchProgressToast, [dismissBatchProgressToast])
 
-  const resetState = useCallback(() => {
+  const abortOutstandingTests = useCallback(() => {
+    requestGenerationRef.current += 1
     batchStopRequestedRef.current = true
+    for (const controller of activeTestsRef.current.values()) controller.abort()
+    activeTestsRef.current.clear()
+  }, [])
+
+  useEffect(() => abortOutstandingTests, [abortOutstandingTests])
+
+  const resetState = useCallback(() => {
+    abortOutstandingTests()
     setEndpointType('auto')
     setIsStreamTest(false)
     setSearchTerm('')
@@ -464,7 +476,11 @@ function ChannelTestDialogContent({
     setIsDeletingFailed(false)
     setFailureDetails(null)
     setPagination({ pageIndex: 0, pageSize: 30 })
-  }, [])
+  }, [abortOutstandingTests])
+
+  useEffect(() => {
+    if (!open) resetState()
+  }, [open, resetState])
 
   const isCodexChannel =
     currentRow?.type === 57 || currentRow?.name?.toLowerCase().includes('codex')
@@ -619,14 +635,28 @@ function ChannelTestDialogContent({
       silent = false,
       refreshList = true
     ): Promise<TestResult | undefined> => {
-      if (!currentRow) return
+      if (!currentRow || activeTestsRef.current.has(model)) return
 
+      const generation = requestGenerationRef.current
+      const controller = new AbortController()
+      activeTestsRef.current.set(model, controller)
       markModelTesting(model, true)
       updateTestResult(model, { status: 'testing' })
       let finalResult: TestResult | undefined
+      const canceledResult = (): TestResult => ({
+        status: 'error',
+        completedAt: Date.now(),
+        error: t('Test canceled'),
+        errorCode: 'test_canceled',
+      })
+      let onAbort: () => void = () => undefined
+      const cancellation = new Promise<TestResult>((resolve) => {
+        onAbort = () => resolve(canceledResult())
+        controller.signal.addEventListener('abort', onAbort, { once: true })
+      })
 
       try {
-        await handleTestChannel(
+        const request = handleTestChannel(
           currentRow.id,
           {
             channelName: currentRow.name,
@@ -634,6 +664,7 @@ function ChannelTestDialogContent({
             endpointType: endpointType === 'auto' ? undefined : endpointType,
             stream: effectiveStreamTest || undefined,
             silent,
+            signal: controller.signal,
           },
           (success, responseTime, error, errorCode) => {
             const completedAt = Date.now()
@@ -645,19 +676,30 @@ function ChannelTestDialogContent({
               errorCode,
               message: success && error ? error : undefined,
             }
-            updateTestResult(model, finalResult)
           }
         )
+        const outcome = await Promise.race([
+          request.then(() => finalResult),
+          cancellation,
+        ])
+        finalResult = controller.signal.aborted ? canceledResult() : outcome
       } catch (error: unknown) {
         finalResult = {
           status: 'error',
           completedAt: Date.now(),
           error: error instanceof Error ? error.message : t('Test failed'),
         }
-        updateTestResult(model, finalResult)
       } finally {
-        markModelTesting(model, false)
-        if (refreshList) {
+        controller.signal.removeEventListener('abort', onAbort)
+        const isCurrent =
+          requestGenerationRef.current === generation &&
+          activeTestsRef.current.get(model) === controller
+        if (isCurrent) {
+          activeTestsRef.current.delete(model)
+          if (finalResult) updateTestResult(model, finalResult)
+          markModelTesting(model, false)
+        }
+        if (refreshList && isCurrent) {
           refreshChannelLists(
             createChannelTestCachePatch(
               finalResult?.responseTime,
@@ -679,6 +721,19 @@ function ChannelTestDialogContent({
     ]
   )
 
+  const stopModelTest = useCallback(
+    (model: string) => {
+      activeTestsRef.current.get(model)?.abort()
+      updateTestResult(model, {
+        status: 'error',
+        completedAt: Date.now(),
+        error: t('Test canceled'),
+        errorCode: 'test_canceled',
+      })
+    },
+    [t, updateTestResult]
+  )
+
   const handleStopBatchTest = useCallback(() => {
     if (!isBatchTesting || isBatchStopRequested) return
 
@@ -693,6 +748,7 @@ function ChannelTestDialogContent({
       ]
       if (!uniqueModels.length) return
 
+      const generation = requestGenerationRef.current
       batchStopRequestedRef.current = false
       setIsBatchTesting(true)
       setIsBatchStopRequested(false)
@@ -717,6 +773,7 @@ function ChannelTestDialogContent({
         })
 
         const recordBatchResult = (result: TestResult) => {
+          if (requestGenerationRef.current !== generation) return
           results.push(result)
           completedCount += 1
           if (result.status === 'success') {
@@ -764,6 +821,8 @@ function ChannelTestDialogContent({
 
           await Promise.allSettled(batchPromises)
 
+          if (requestGenerationRef.current !== generation) return
+
           if (
             batchStopRequestedRef.current ||
             startIndex + BATCH_TEST_CONCURRENCY >= uniqueModels.length
@@ -809,12 +868,14 @@ function ChannelTestDialogContent({
           )
         }
       } finally {
-        batchStopRequestedRef.current = false
-        setIsBatchTesting(false)
-        setIsBatchStopRequested(false)
-        setBatchProgress(null)
-        setRowSelection({})
-        refreshChannelLists(resultPatch)
+        if (requestGenerationRef.current === generation) {
+          batchStopRequestedRef.current = false
+          setIsBatchTesting(false)
+          setIsBatchStopRequested(false)
+          setBatchProgress(null)
+          setRowSelection({})
+          refreshChannelLists(resultPatch)
+        }
       }
     },
     [
@@ -1001,19 +1062,31 @@ function ChannelTestDialogContent({
                   <Button
                     variant='ghost'
                     size='icon-sm'
-                    onClick={() => testSingleModel(model)}
-                    disabled={isTestingModel || isBatchTesting}
-                    aria-label={t('Test Connection')}
+                    onClick={() =>
+                      isTestingModel
+                        ? stopModelTest(model)
+                        : testSingleModel(model)
+                    }
+                    disabled={!isTestingModel && isBatchTesting}
+                    aria-label={
+                      isTestingModel
+                        ? t('Stop testing {{model}}', { model })
+                        : t('Test Connection')
+                    }
                   />
                 }
               >
                 {isTestingModel ? (
-                  <Loader2 className='size-4 animate-spin' />
+                  <Square className='size-4' />
                 ) : (
                   <Gauge className='size-4' />
                 )}
               </TooltipTrigger>
-              <TooltipContent>{t('Test Connection')}</TooltipContent>
+              <TooltipContent>
+                {isTestingModel
+                  ? t('Stop testing {{model}}', { model })
+                  : t('Test Connection')}
+              </TooltipContent>
             </Tooltip>
           )
         },
@@ -1027,6 +1100,7 @@ function ChannelTestDialogContent({
       testResults,
       testingModels,
       testSingleModel,
+      stopModelTest,
     ]
   )
 

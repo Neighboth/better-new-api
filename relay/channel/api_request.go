@@ -530,8 +530,19 @@ func sendPingData(c *gin.Context, mutex *sync.Mutex) error {
 	}
 
 	logger.LogDebug(c, "SSE ping data sent")
-	c.Set("sse_ping_only", true)
 	return nil
+}
+
+// Keep the transport context alive until its response body has been consumed.
+// Canceling it as soon as headers arrive would truncate an otherwise healthy SSE.
+type upstreamRequestBody struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (b *upstreamRequestBody) Close() error {
+	defer b.cancel()
+	return b.ReadCloser.Close()
 }
 
 func DoRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http.Response, error) {
@@ -603,6 +614,24 @@ func isRetryableUnifiedTunnelError(ctx context.Context, err error) bool {
 }
 
 func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http.Response, error) {
+	requestCtx := c.Request.Context()
+	var cancelHeaders context.CancelFunc
+	if info.IsStream {
+		if timeout := helper.FirstTokenTimeout(); timeout > 0 {
+			started := info.AttemptStartTime
+			if started.IsZero() {
+				started = time.Now()
+			}
+			requestCtx, cancelHeaders = context.WithCancel(requestCtx)
+			timer := time.AfterFunc(time.Until(started.Add(timeout)), cancelHeaders)
+			defer timer.Stop()
+			defer func() {
+				if cancelHeaders != nil {
+					cancelHeaders()
+				}
+			}()
+		}
+	}
 	providerURL := req.URL
 	isAnonChannel := info.ChannelType == rootconstant.ChannelTypeOpenCode || info.ChannelType == rootconstant.ChannelTypeKiloCodeAnon || info.ChannelType == rootconstant.ChannelTypeOHVCloudAnon
 	isChannelTest := c.GetBool("channel_test_request")
@@ -750,6 +779,13 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 		// transparent stream retries.
 		relayClient := *client
 		relayClient.CheckRedirect = keepUpstreamRedirectResponse
+		if info.IsChannelTest {
+			// Channel tests install their own bounded, type-specific deadline. Never
+			// mutate the cached client or shorten a media test to RelayTimeout.
+			if _, bounded := c.Request.Context().Deadline(); bounded {
+				relayClient.Timeout = 0
+			}
+		}
 		if common2.DebugEnabled && req != nil && req.URL != nil {
 			policy := service.NormalizeHTTPTransportPolicy(info.ChannelSetting)
 			logger.LogDebug(c, fmt.Sprintf(
@@ -791,7 +827,7 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 				}
 			},
 		}
-		tracedCtx := httptrace.WithClientTrace(c.Request.Context(), trace)
+		tracedCtx := httptrace.WithClientTrace(requestCtx, trace)
 		switch {
 		case isChannelTest:
 			resp, transportErr = service.DoRelayRequestTest(&relayClient, req.WithContext(tracedCtx), providerURL)
@@ -885,6 +921,9 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 	}
 
 	if transportErr != nil {
+		if cancelHeaders != nil && requestCtx.Err() != nil && c.Request.Context().Err() == nil {
+			return nil, types.NewErrorWithStatusCode(errors.New("first token timeout before upstream headers"), types.ErrorCodeDoRequestFailed, http.StatusGatewayTimeout)
+		}
 		logger.LogError(c, "do request failed: "+transportErr.Error())
 		sanitized := regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)([^/@\s]+)@`).ReplaceAllString(strings.TrimSpace(transportErr.Error()), "${1}***@")
 		if len(sanitized) > 360 {
@@ -932,6 +971,10 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 	if route.Release != nil || tunnelRelease != nil {
 		resp.Body = route.LeaseBody(resp.Body, resp.StatusCode >= 200 && resp.StatusCode < 300, release)
 		leased = true
+	}
+	if cancelHeaders != nil {
+		resp.Body = &upstreamRequestBody{ReadCloser: resp.Body, cancel: cancelHeaders}
+		cancelHeaders = nil
 	}
 	return resp, nil
 }

@@ -31,6 +31,8 @@ import type {
   StripePaymentResponse,
   AffiliateCodeResponse,
   AffiliateTransferResponse,
+  ReferralSummary,
+  ReferralInviteesPage,
   BillingHistoryResponse,
   CompleteOrderRequest,
   CreemPaymentRequest,
@@ -233,6 +235,33 @@ export async function getAffiliateCode(): Promise<AffiliateCodeResponse> {
   return res.data
 }
 
+export async function getReferralSummary(): Promise<ReferralSummary> {
+  const res = await api.get<ApiResponse<ReferralSummary>>(
+    '/api/user/self/referrals'
+  )
+  if (!res.data.success || !res.data.data) {
+    throw new Error(res.data.message || 'Referral details could not be loaded.')
+  }
+  return res.data.data
+}
+
+export async function getReferralInvitees(
+  page: number,
+  pageSize: number
+): Promise<ReferralInviteesPage> {
+  const params = new URLSearchParams({
+    p: String(page),
+    page_size: String(pageSize),
+  })
+  const res = await api.get<ApiResponse<ReferralInviteesPage>>(
+    `/api/user/self/referrals/invitees?${params}`
+  )
+  if (!res.data.success || !res.data.data) {
+    throw new Error(res.data.message || 'Invited users could not be loaded.')
+  }
+  return res.data.data
+}
+
 /**
  * Transfer affiliate quota to balance
  */
@@ -342,8 +371,12 @@ export interface CryptoDepositItem {
 
 export async function createCryptoDeposit(data: {
   amount: number
+  amount_usd?: string
   network?: string
   wallet_id?: string
+  purpose?: 'wallet_topup' | 'model_donation'
+  model_id?: number
+  request_id?: string
 }): Promise<
   ApiResponse<{
     id: number
@@ -372,10 +405,12 @@ export async function submitCryptoTxHash(data: {
 
 export async function getUserCryptoDeposits(
   page: number = 0,
-  pageSize: number = 10
+  pageSize: number = 10,
+  purpose?: 'wallet_topup' | 'model_donation'
 ): Promise<ApiResponse<{ items: CryptoDepositItem[]; total: number }>> {
+  const purposeQuery = purpose ? `&purpose=${encodeURIComponent(purpose)}` : ''
   const res = await api.get(
-    `/api/user/crypto/deposits?p=${page}&page_size=${pageSize}`
+    `/api/user/crypto/deposits?p=${page}&page_size=${pageSize}${purposeQuery}`
   )
   return res.data
 }

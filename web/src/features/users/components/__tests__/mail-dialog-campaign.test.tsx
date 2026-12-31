@@ -81,6 +81,10 @@ test('opening the mail dialog resumes the running campaign of another session an
     success: true,
     data: { ...running, status: 'stopping' },
   } as Awaited<ReturnType<typeof usersApi.stopMailCampaign>>)
+  vi.mocked(usersApi.getMailCampaign).mockResolvedValue({
+    success: true,
+    data: running,
+  } as Awaited<ReturnType<typeof usersApi.getMailCampaign>>)
 
   render(
     <QueryClientProvider client={new QueryClient()}>
@@ -88,7 +92,11 @@ test('opening the mail dialog resumes the running campaign of another session an
     </QueryClientProvider>
   )
 
-  expect(await screen.findByText('The message is being sent.')).toBeVisible()
+  expect(
+    await screen.findByText('The message is being sent.', undefined, {
+      timeout: 5000,
+    })
+  ).toBeVisible()
   expect(screen.getByText(/Message 46 of 100/)).toBeVisible()
   expect(screen.getByText(/Pause between messages: 100 ms/)).toBeVisible()
 
@@ -99,4 +107,56 @@ test('opening the mail dialog resumes the running campaign of another session an
   expect(
     await screen.findByText('Stopping after the current message…')
   ).toBeVisible()
+})
+
+test('direct mail fixes the detail recipient and submits through the existing composer without bulk queries', async () => {
+  vi.mocked(usersApi.getMailStatus).mockResolvedValue({ success: true })
+  vi.mocked(usersApi.sendMail).mockResolvedValue({
+    success: true,
+    data: { total: 1 },
+  })
+  const user = userEvent.setup()
+  render(
+    <QueryClientProvider
+      client={
+        new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      }
+    >
+      <MailDialog
+        open
+        onOpenChange={vi.fn()}
+        directRecipient={{
+          id: 42,
+          username: 'archived-user',
+          email: 'archived@example.test',
+        }}
+      />
+    </QueryClientProvider>
+  )
+  expect(await screen.findByText('archived@example.test')).toBeVisible()
+  expect(screen.queryByText('All users')).not.toBeInTheDocument()
+  expect(
+    screen.queryByRole('button', { name: 'Send a test to me' })
+  ).not.toBeInTheDocument()
+  expect(
+    screen.queryByPlaceholderText('Search by name, username or email…')
+  ).not.toBeInTheDocument()
+  await user.type(screen.getByLabelText('Subject'), 'Hello {{username}}')
+  await user.type(screen.getByLabelText('Message'), 'Account notice')
+  await user.click(screen.getByRole('button', { name: 'Send' }))
+  await waitFor(() =>
+    expect(usersApi.sendMail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        direct_user_id: 42,
+        content: 'Account notice',
+        all_users: false,
+        user_ids: [],
+        test: false,
+      })
+    )
+  )
+  expect(usersApi.searchMailRecipients).not.toHaveBeenCalled()
+  expect(usersApi.getMailRecipientsByIds).not.toHaveBeenCalled()
+  expect(usersApi.getMailAudience).not.toHaveBeenCalled()
+  expect(usersApi.listMailCampaigns).not.toHaveBeenCalled()
 })

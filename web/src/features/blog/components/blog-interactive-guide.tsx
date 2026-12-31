@@ -74,7 +74,7 @@ export function BlogInteractiveGuide() {
       </p>
       <p>
         {t(
-          'Server mode sends requests for the block’s single HTTPS origin through this site’s server instead: fetch() calls are forwarded without cookies, with public-URL SSRF checks, a 15-second timeout and 256 KiB limits. Every HTTPS iframe source (for example a Google Maps embed) is also loaded through this site’s server. Use it when the target blocks browser requests with CORS or frame rules.'
+          'Server mode requires a published post and a short-lived reader grant for one HTTPS origin. Fetch and iframe requests use the server without site cookies, with public-URL checks, 25–30 second timeouts, 256 KiB request and 1–2 MiB response limits. GET, HEAD and POST are allowed by default; use methods="GET,HEAD" to narrow them. Other iframe origins, redirects and forms are blocked. A target’s framing refusal is never bypassed; use its official embed URL or open the original site. Permitted page assets may still load directly from the target.'
         )}
       </p>
       <p>

@@ -15,6 +15,7 @@ import (
 	"github.com/QuantumNous/new-api/service"
 
 	"github.com/gin-gonic/gin"
+	"github.com/tidwall/sjson"
 )
 
 func OaiResponsesHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response) (*dto.Usage, *types.NewAPIError) {
@@ -34,7 +35,18 @@ func OaiResponsesHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 		return nil, types.WithOpenAIError(*oaiError, resp.StatusCode)
 	}
 
-	// 写入新的 response body
+	targetModel := info.RequestedModelName
+	if targetModel == "" && c != nil {
+		targetModel = c.GetString("client_requested_model")
+	}
+	if targetModel != "" && responsesResponse.Model != targetModel {
+		responseBody, err = sjson.SetBytes(responseBody, "model", targetModel)
+		if err != nil {
+			return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
+		}
+	}
+
+	// Preserve provider extensions while restoring the public model identity.
 	service.IOCopyBytesGracefully(c, resp, responseBody)
 
 	// compute usage
@@ -84,6 +96,10 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 	var responseTextBuilder strings.Builder
 	imageCounter := &relaycommon.ImageGenerationCallCounter{}
 	imageCommitted := false
+	targetModel := info.RequestedModelName
+	if targetModel == "" && c != nil {
+		targetModel = c.GetString("client_requested_model")
+	}
 
 	helper.StreamScannerHandler(c, resp, info, func(data string, sr *helper.StreamResult) {
 
@@ -93,6 +109,14 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 			logger.LogError(c, "failed to unmarshal stream response: "+err.Error())
 			sr.Error(err)
 			return
+		}
+		if targetModel != "" && streamResponse.Response != nil && streamResponse.Response.Model != targetModel {
+			updated, err := sjson.Set(data, "response.model", targetModel)
+			if err != nil {
+				sr.Error(err)
+				return
+			}
+			data = updated
 		}
 		sendResponsesStreamData(c, streamResponse, data)
 		switch streamResponse.Type {

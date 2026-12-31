@@ -20,16 +20,23 @@ import { useTranslation } from 'react-i18next'
 
 import { getLobeIcon } from '@/lib/lobe-icon'
 
-import { formatTokens } from '../lib/format'
+import { formatShare, formatTokens } from '../lib/format'
 import type { ModelRanking } from '../types'
 import { ModelLink, VendorLink } from './entity-links'
 import { GrowthText } from './growth-text'
 
+function formatCount(value: number): string {
+  return new Intl.NumberFormat(undefined, {
+    notation: 'compact',
+    maximumFractionDigits: 1,
+  }).format(value)
+}
+
+export type RankingMetric = 'total_tokens' | 'requests' | 'avg_tokens'
+
 type ModelLeaderboardProps = {
   rows: ModelRanking[]
-  /** Density variant. `compact` is used inside per-category sections; the
-   * default fits the larger overall "Top Models" section. */
-  variant?: 'default' | 'compact'
+  metric: RankingMetric
   /** Optional cap (rows beyond this are dropped). */
   limit?: number
 }
@@ -48,89 +55,90 @@ export function ModelLeaderboard(props: ModelLeaderboardProps) {
   const half = Math.ceil(limited.length / 2)
   const left = limited.slice(0, half)
   const right = limited.slice(half)
-  const variant = props.variant ?? 'default'
 
   if (limited.length === 0) {
     return null
   }
 
   return (
-    <div className='grid grid-cols-1 gap-x-8 md:grid-cols-2'>
-      <ModelList rows={left} variant={variant} />
-      {right.length > 0 && <ModelList rows={right} variant={variant} />}
+    <div className='grid grid-cols-1 gap-x-8 lg:grid-cols-2'>
+      <ModelList rows={left} metric={props.metric} />
+      {right.length > 0 && <ModelList rows={right} metric={props.metric} />}
     </div>
   )
 }
 
-function ModelList(props: {
-  rows: ModelRanking[]
-  variant: 'default' | 'compact'
-}) {
+function ModelList(props: ModelLeaderboardProps) {
   const { t } = useTranslation()
-  const compact = props.variant === 'compact'
   return (
-    <ul>
+    <ul className='min-w-0 divide-y'>
       {props.rows.map((row) => (
         <li
           key={row.model_name}
-          className={
-            compact
-              ? 'flex items-center gap-3 py-2'
-              : 'flex items-center gap-3 py-2.5'
-          }
+          className='grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 py-3'
         >
           <span className='text-muted-foreground/80 w-6 shrink-0 text-right font-mono text-xs tabular-nums'>
             {row.rank}.
           </span>
-          <span className='shrink-0'>
-            {getLobeIcon(row.vendor_icon, compact ? 20 : 22)}
-          </span>
-          <div className='min-w-0 flex-1'>
-            <ModelLink
-              modelName={row.model_name}
-              className={
-                compact
-                  ? 'text-foreground block truncate font-mono text-xs font-medium'
-                  : 'text-foreground block truncate font-mono text-sm font-medium'
-              }
-            >
-              {row.model_name}
-            </ModelLink>
-            <p
-              className={
-                compact
-                  ? 'text-muted-foreground/80 truncate text-[11px] italic'
-                  : 'text-muted-foreground/80 truncate text-xs italic'
-              }
-            >
-              by{' '}
-              <VendorLink vendor={row.vendor}>
-                {row.vendor.toLowerCase()}
-              </VendorLink>
-            </p>
-          </div>
-          <div className='shrink-0 text-right'>
-            <div
-              className={
-                compact
-                  ? 'text-foreground font-mono text-xs font-semibold tabular-nums'
-                  : 'text-foreground font-mono text-sm font-semibold tabular-nums'
-              }
-            >
-              {formatTokens(row.total_tokens)}
-              {!compact && (
-                <>
-                  {' '}
-                  <span className='text-muted-foreground/80 font-normal'>
-                    {t('tokens')}
-                  </span>
-                </>
-              )}
+          <div className='flex min-w-0 items-center gap-2'>
+            <span className='hidden shrink-0 sm:block'>
+              {getLobeIcon(row.vendor_icon, 22)}
+            </span>
+            <div className='min-w-0'>
+              <ModelLink
+                modelName={row.model_name}
+                className='text-foreground block font-mono text-sm font-medium wrap-anywhere'
+              >
+                {row.model_name}
+              </ModelLink>
+              <p className='text-muted-foreground text-xs wrap-anywhere'>
+                <VendorLink vendor={row.vendor}>{row.vendor}</VendorLink>
+              </p>
             </div>
-            <GrowthText
-              value={row.growth_pct}
-              className={compact ? 'text-[10px]' : 'text-[11px]'}
-            />
+          </div>
+          <div className='text-right text-xs tabular-nums'>
+            <div className='font-mono text-sm font-semibold'>
+              {props.metric === 'requests'
+                ? formatCount(row.requests)
+                : formatTokens(row[props.metric])}
+            </div>
+            {row.previous_rank == null ? (
+              <span className='text-primary'>{t('New')}</span>
+            ) : (
+              <GrowthText value={row.growth_pct} />
+            )}
+          </div>
+          <div className='text-muted-foreground col-span-2 col-start-2 flex flex-wrap gap-x-3 gap-y-1 text-[11px] tabular-nums'>
+            <span>
+              {formatTokens(row.total_tokens)} {t('tokens')}
+            </span>
+            <span>
+              {t('{{requests}} requests', {
+                requests: formatCount(row.requests),
+              })}
+            </span>
+            {row.requests > 0 && (
+              <span>
+                {formatTokens(row.avg_tokens)} {t('avg/request')}
+              </span>
+            )}
+            <span className='ml-auto'>
+              {t('Share')}{' '}
+              <strong className='text-foreground'>
+                {formatShare(row.share)}
+              </strong>
+            </span>
+            <div
+              aria-hidden
+              className='bg-muted h-1 w-full overflow-hidden rounded-full'
+            >
+              <div
+                className='bg-primary/75 h-full rounded-full'
+                style={{
+                  width: `${Math.min(100, Math.max(0, row.share * 100))}%`,
+                }}
+              />
+            </div>
           </div>
         </li>
       ))}

@@ -50,7 +50,8 @@ export type PricingChannel = {
 }
 
 export type PricingModel = {
-  id: number
+  try_target?: 'playground' | 'studio' | ''
+  id?: number
   model_name: string
   display_name?: string
   tagline?: string
@@ -94,6 +95,9 @@ export type PricingModel = {
   /** Model-specific announcement bar configuration */
   announcement_bar?: string
   artificial_analysis_id?: string
+  artificial_analysis_disabled?: boolean
+  official_status_provider?: string
+  official_status_component?: string
   /**
    * The virtual Auto Model: it has no price of its own, the request is billed
    * as the model the router picks for it.

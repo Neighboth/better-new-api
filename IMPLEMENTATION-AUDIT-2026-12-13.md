@@ -1,5 +1,16 @@
 # 13 Aralık 2026 — kullanıcı isteği, yeniden denetim ve devam kaydı
 
+**Son durum — 31 Aralık 2026, Round 6:** Güncel kapsam ve madde durumları
+[36 maddelik kabul kaydında](docs/ROUND6-ACCEPTANCE-2026-12-30.md), ayrıntılı
+uygulama ve test sonuçları [teslim raporunda](docs/ROUND6-DELIVERY-2026-12-31.md),
+dağıtım koşulları [deployment notlarında](docs/ROUND6-DEPLOYMENT-NOTES.md).
+Aşağıdaki Dilim 51 özeti ve 30 Aralık ara kayıtları tarihsel durumdur. Eski
+tek frontend hatası, çalışan ajanlar, eksik OpenRouter araştırması, task fiyatı,
+merkezi router/migration/çeviri ve WSL runtime engeli güncel sonuç yerine
+kullanılmaz. Son kullanıcı isteğiyle yeni SS turu yapılmadı. Tam sandbox host
+gizliliği, production Studio 401 nedeni, CryptoNow sözleşmesi ve canlı medya/
+sağlayıcı kabul sınırları açıkça korunur. Round 6 kapanış kaydı dosyanın sonundadır.
+
 **Güncel kapsam notu (Dilim 51):** 20 Aralık'taki genişletilmiş proxy/tünel isteği nedeniyle R29–R32 yeniden `IN_PROGRESS`. Hourly uncapped public-list ingestion, automatic pinned Psiphon runtime provisioning, and the SMTP timeout-fixture repair are implemented and pass local Go/build checks. Psiphon clientlib Go-kütüphanesi gömme araştırması 21 Aralık'ta tamamlandı ve **uygulanmadı**: process-global notice writer/datastore per-channel yaşam döngüsüyle çakışıyor, kurulu Go 1.27.0'da runtime panic var, GPL-3.0 kararı çözülmedi; üretim alt süreç olarak kalıyor. Bilinmeyen proxy türleri artık ayrı `proxy_protocol` metadatasından gelir ve tür hücresi boş gösterilir (URL scheme'den türetilmez). The full frontend suite remains 1 test short of green. Tor/WARP/WireGuard transports, channel-target admission, and live evidence of 24 distinct exits remain incomplete. `VERIFIED_LOCAL` applies only to the stated environment and behavior. GitHub push is not production deployment.
 
 [Madde bazında sonuçlar](#kabul-listesi-yeniden-gönderilen-isteğin-tekrarları-birleştirildi) · [Eski rapordaki düzeltmeler](#eski-raporla-karşılaştırma) · [Engeller ve gereken kanıt](#devam-kaydı)
@@ -1846,3 +1857,144 @@ Ayrıntılı madde-madde rapor: [docs/REQUEST-STATUS-2026-12-24.md](docs/REQUEST
 - Sandbox kapsamı, tüm Deepgram ürün ailesi ve canlı dış entegrasyonlar tamam
   sayılmaz. Ayrıntılı 29 maddelik Türkçe rapor:
   [ROUND5-DELIVERY-2026-12-29.md](docs/ROUND5-DELIVERY-2026-12-29.md).
+
+## 30 Aralık — Round 6 yeniden açılan hatalar ve genişletilmiş istek
+
+- Güncel kullanıcı listesi önceki kısa test tercihini kaldırır: ekran görüntülü
+  son kullanıcı kabulü, i18n, commit/push ve uzun rapor isteniyor.
+- Yeni kapsam/36 kabul satırı:
+  [ROUND6-ACCEPTANCE-2026-12-30.md](docs/ROUND6-ACCEPTANCE-2026-12-30.md).
+- Başlangıç `8db7645`, temiz `main`; önceki Round 5 raporu yeni hata bildirimlerini
+  geçersiz kılmaz. Bu turda kullanıcı en çok yedi alt ajana açıkça izin verdi.
+- Sandbox için kullanıcının tam izole OS/ağ/paket kurulumu/chat kalıcılığı/toplam
+  kaynak/host bilgisi izolasyonu isteği kaydedildi. Compose/privileged/host-network
+  veya izolasyonsuz yürütmeyle bu isteğin karşılandığı iddia edilmeyecek.
+
+### Round 6 — ana oturum ara doğrulaması
+
+- Legacy fallback selector kaldırma, miras listenin Chat'e atomik taşınması ve
+  başarısız kayıtta draft korunması: önce 6 FAIL / 2 PASS, sonra 9/9 PASS;
+  etkilenen frontend lint başarılı. Sekiz dilde yeni açıklama var; bu turdaki
+  tüm ajan çevirileri henüz entegre edilmedi.
+- WARP güvenli iptal/drain/Stop sırası ve arka plan tünel bakımı için son
+  karma odaklı service komutu `2984899`: **PASS (.446 s)**. Tam komut ve
+  sınırlar [Round 6 kabul kaydında](docs/ROUND6-ACCEPTANCE-2026-12-30.md#güncel-doğrulama).
+  Canlı WARP timeout nedeninin bulunduğu veya saatlerce production tünellerinin
+  izlendiği iddia edilmiyor.
+- Cache incelemesinde ilk bootstrap kanalının fiyat çarpanını atlaması,
+  pending retry yollarının aynı eksikliği ve nötr retry kanalında eski indirimin
+  kalması bulundu. Runtime/yayın lookup artık ortak geçerli exact/lowercase/*/
+  default seçimini kullanır. Ücretli handler ve tiered regresyonları önce
+  `2992273` FAIL, onarım sonrası `2993491` dört pakette PASS (.712/.443/.200/.357 s).
+  Her denemede nötr 1 dahil çarpan yenilenir; promptta görünür model kullanılır.
+  Tiered tahmin/settlement çarpanı rounding/saturation öncesinde uygular; cache
+  yalnız bir kez çarpılır, bağımsız tool surcharge indirilmez. Özgün expression
+  ve grup audit'i korunur. Per-call/asenkron task yeniden fiyatlandırma ve
+  submit-sonrası ayarlama için ek trace/regresyon sürüyor; genel kabul kapanmadı.
+- Yedi ajanın alanları ve ortak migration/router/çeviri entegrasyonu sürüyor;
+  hiçbir Round 6 commit/push veya tam-suite/SS kabulü henüz tamamlanmadı.
+  Tarayıcı bağlantısı yokluğu OpenRouter SS araştırmasını engelledi. Tarihsel
+  eksik payload/IP'ler veya resmi belgesi bulunmayan ödeme protokolleri uydurulmaz.
+
+## 31 Aralık 2026 — Round 6 ortak entegrasyon ve teslim
+
+Bu bölüm yukarıdaki 30 Aralık ara durumunu günceller. Başlangıç HEAD
+`8db764555a5f377daac31cdd859f923ec9ffaff2`; yedi alan ajanının teslimi alındı.
+OpenCode'den Codex'e geçişte persistent araç yoktur; eski task kimlikleri
+yeniden açılmadı. Codex'teki iki sınırlı kapanış görevi yalnız belgeler ve
+salt okunur doğrulama içindir. Son kullanıcı düzeltmesi gereği yeni ayrıntılı
+test ve SS/browser kabul turu başlatılmadı; mevcut sonuçlarla rapor ve push
+isteniyor. Önceden tamamlanan 62 yerel JPG, dört OpenRouter PNG
+ve blog PNG'si korunur; [görüntü indeksi](docs/screenshots/round6-local/README.md).
+
+### Ortak uygulama sonucu
+
+- **Model ve ranking:** AA resmi/site fiyat, TPS ve TTFT karşılaştırması;
+  P50/P75/P90/P95/P99; yalnız seçili comparison satırına site ölçümü; model
+  bazlı AA kapatma; status provider/component ve input/output modalities
+  kaydı; bilinmeyen availability saatlerini `null` bırakma ve doğru Try
+  yönlendirmesi tamamlandı. OpenRouter canlı araştırması dört referans PNG
+  ile belgelendi; yerel ranking doğru toplam/dönem, arama, share ve pagination
+  kullanır. AA fixture 14/14 test ve SS 53–61 kaydı başarılıdır.
+- **Relay ve ücret:** exact/lowercase/*/default kanal çarpanı her attempt'te
+  yenilenir; cache tek kez, tiered ücret rounding/saturation öncesi çarpılır.
+  Ham per-call tabanı, MJ quota, patched/remix ve pahalı retry öncesi reserve
+  korunur. Distinct uygun anahtarlar, ayarlı retry turu, uzun prompt, combined
+  mapping ve heartbeat sonrası yanlış 499/fallback regresyonları onarıldı.
+- **Deepgram:** sekiz native HTTP/WS route, Voice Agent, gateway kontrollü
+  async callback ve sahip+token kontrollü job route'u merkezi router/migration
+  ile bağlıdır. Callback random path token + Basic secret, hash saklama,
+  request-ID korelasyonu ve terminal CAS kullanır; sağlayıcı dijital imzası
+  değildir. 72 saat expiry/saatlik purge ve private no-store uygulanır.
+  Native flat ücret kabul edilmiş upstream ID sonrasında settle edilir;
+  callback failure otomatik iade oluşturmaz, belirsiz submit reconciliation
+  gerektirir. 15 native ve ek callback/router/migration/retention testleri geçti.
+- **Blog ve sandbox:** blog grant'i yayımlanmış hedef/yöntem/reader/revision'a
+  bağlıdır; SSRF, credentialless/opaque origin, CORS ve erken body sınırları
+  korunur. Gerçek Chromium reader 7/7 ve gerçek Gin blog kabulü başarılıdır.
+  Ayrı Debian runtime ve WSL cgroup delegation ile gerçek OS, ağ, pip/npm,
+  guest root, chat kalıcılığı/ayrımı ve kaynak limitleri doğrulandı. Ortak
+  kernel host kapasitesini yine açığa çıkarabildiğinden tam gizlilik kapanmadı.
+- **Discord, hesap ve medya:** isimli/guild bağımlı selector, owner-only
+  sayfalı wizard, reply-only geçmiş, anonim username/72 saat journal/fence
+  temizliği; targeted mail, self-delete, suspicious cluster, distinct-account
+  redemption ve referral entegrasyonu tamamlandı. Gerçek relay payload capture
+  abuse observer'dan ayrıldı; 270 KiB agentic geçmişte beş mesaj korundu.
+  Whisper playback, SSE audio, görsel, task video, sahipli download, arşiv IP
+  ve uzun/cancellable kanal testleri yerel regresyonlarla doğrulandı.
+- **Ödeme ve bağış:** PayGate.to/NOWPayments/ePayVista ile EPay, Stripe, manuel
+  kripto ve dokuz hosted bağış yolu bağlıdır. Ortak minimum backend'de yukarı
+  cent'e yuvarlanır; EPay merchant tutarı USD diye gösterilmez. Donation-only
+  muhasebe, sıfır wallet quota, owner/UUID idempotency, encrypted binding,
+  exact amount/environment/receipt ve crypto TxClaim transaction kontrolleri
+  uygulanır. Direct Link/Shopier manuel inceleme gerektirir. CryptoNow eksik
+  resmi merchant sözleşmesi nedeniyle kapalıdır; gerçek tahsilat denenmedi.
+
+### Son doğrulama ve kanıtın sınırı
+
+| Kontrol | Gözlenen sonuç |
+| --- | --- |
+| Tam Go suite | `r6-wsl-latest.log`: Linux/WSL'de 62 testli paket PASS, 56 testsiz paket; FAIL/panic 0. controller 78.575s, model 14.747s, router 15.670s, service 191.489s |
+| Statik/build | Linux `go vet -p 2 ./...`, Windows `go build -p 2 ./...` ve bağımsız `relaykit` için `GOWORK=off go build ./...` PASS |
+| Sandbox gerçek Linux | `r6-worker-accept.log`: sekiz üst seviye PASS ve systemd success; ayrı izolasyon koşumunda 42 PASS |
+| Frontend build/typecheck | Son AA değişiminden sonra `r6-frontend-final.log` 39.6s; 65199.4 kB / gzip 18847.8 kB, typecheck dahil PASS |
+| Frontend biçim/lint | 128 TS/TSX format PASS; Codex tekrar lint: 0 error / 18 warning, exit 0 |
+| Tam frontend ilk Codex suite | 207 dosyada 206 PASS/1 FAIL; 998 testte 997 PASS/1 FAIL, 2096.19s. Tek hata mail kampanyasının varsayılan 1 saniyelik UI beklemesiydi; değişmeden odaklı koşum 2/2 PASS |
+| Mail regresyonu | Testte koşullu bekleme 5 saniye ve polling fixture'ı tamamlandı; kampanya/alıcı filtresi 2 dosya/4 test, typecheck ve dosya lint/format PASS |
+| Son frontend tekrarının sınırı | Dört thread ile tam tekrar, uzun prompt testinin bağış ayarları GET'i tamamlanmadan disabled kayıt düğmesine tıklaması görülünce durduruldu. Test, kontrollü Promise ve enabled beklemesiyle düzeltildi; uygulama kodu değişmedi. Son iki dosyanın değişiklik sonrası 18:14:58 Vitest cache kaydı `failed:false`; runner bitiş özeti/exit kodu alınamadı. İki dosyada doğrudan lint/format ve son `bun run typecheck` PASS |
+| Sekiz dil | 10.713 root key × 8; HEAD'e göre 189 yeni / bir kaldırılmış key, missing/extras/yeni çeviri ve placeholder farkı 0 |
+| Dosya/Git | 250 değişen Go dosyasında gofmt temiz; 485 dosyalık staged diff temiz. 418 metinde strict UTF-8/BEL/U+FFFD/NUL sorunu 0, 67 binary yalnız kabul görüntüsü; geçici binary/DB/log/gerçek credential adayı 0. Compose ve worker/desktop değişmedi; ref kontrolü Git tesliminde kaydedilir |
+
+Go tam koşumu yalnız cross-compile değildir; `r6-wsl-test.py` gerçek Linux
+binary'lerini WSL'de çalıştırdı. Codex'te Python PATH'te olmadığı için bitmiş
+günlükler incelendi. Kesilmiş `r6-vitest-latest.log` bitiş özeti içermediğinden
+tam test kanıtı sayılmadı; yeni Codex koşumu esas alınır. Windows vet'in yedi
+`unsafe.Pointer` bulgusu değişmemiş worker/desktop dosyalarındadır. Genel
+frontend lint/format borçları bu teslimde sıfırlanmış gibi raporlanmaz. Genel
+protected-header format script'i dosya argümanını filtrelemediğinden tüm repo
+borçlarını gösterdi; check modunda içerikler geri yüklendi. Doğrudan değişen
+test dosyasına `oxfmt --check` PASS; uygulama kodunda yeni değişiklik yoktur.
+
+Kullanıcının son talebiyle yeni kapsamlı test koşumu yapılmadan teslim edilir.
+R6-35, yeni tam frontend suite sonucu eksiksiz başarılı olmadığı için PARTIAL
+tutulur; tamamlanmış ilk Codex koşumunun 997/998 sonucu ve sonraki odaklı
+kanıtlar birlikte korunur. İptal edilmiş tekrar tam-suite PASS sayılmaz.
+
+### Tam kabul için kalanlar
+
+- R6-19 production Studio 401 nedeni için gerçek proxy/header/deployed binary
+  incelemesi; yerel login/session zinciri bildirilen olayı açıklamıyor.
+- R6-21 canlı WebSocket capture ve tüm provider formatları. Hiç saklanmamış
+  veya redacted/truncated tarihsel payload/IP/ölçüm yeniden oluşturulamaz.
+- R6-22 gerçek production Docker/pinned image kabulü ve microVM düzeyinde host
+  gizliliği. WSL cgroup testleri bu iki koşulun yerine geçmez; compose aynı.
+- R6-24 CryptoNow resmi merchant sözleşmesi ve tüm sağlayıcılarda canlı yetkili
+  interoperability. Discord/Deepgram/NVIDIA/AA, merchant olumlu callback ve
+  saatler süren production tünel kabulü yapılmadı.
+- MySQL/PostgreSQL runtime migration/concurrency, çok instance ve hedef
+  production depolama/ağ politikası ayrıca doğrulanmalı.
+
+Madde bazında durum ve örnekler [Round 6 kabul](docs/ROUND6-ACCEPTANCE-2026-12-30.md)
+ve [teslim raporunda](docs/ROUND6-DELIVERY-2026-12-31.md); işletim önkoşulları
+[deployment notlarında](docs/ROUND6-DEPLOYMENT-NOTES.md) tutulur. Commit/push
+ve uzak SHA eşitliği gözlendikten sonra Git kapanış kaydı eklenir.

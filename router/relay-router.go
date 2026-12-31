@@ -5,12 +5,17 @@ import (
 	"github.com/QuantumNous/new-api/controller"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/relay"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relaykit/types"
 
 	"github.com/gin-gonic/gin"
 )
 
 func SetRelayRouter(router *gin.Engine) {
+	// Provider callbacks use job-specific Basic auth and a bounded JSON body.
+	// Keep them outside the generic relay decompressor and distribution chain.
+	router.POST(relayconstant.DeepgramNativePrefix+"/v1/callbacks/:callback_token", middleware.RouteTag("callback"), middleware.GlobalAPIRateLimit(), controller.DeepgramNativeCallback)
 	router.Use(middleware.CORS())
 	router.Use(middleware.DecompressRequestMiddleware())
 	router.Use(middleware.BodyStorageCleanup()) // 清理请求体存储
@@ -80,6 +85,18 @@ func SetRelayRouter(router *gin.Engine) {
 		playgroundToolsRouter.POST("/web-search", controller.PlaygroundWebSearch)
 		playgroundToolsRouter.POST("/fetch-webpage", controller.PlaygroundFetchWebpage)
 	}
+	router.GET(relayconstant.DeepgramNativePrefix+"/v1/jobs/:job_id", middleware.RouteTag("api"), middleware.GlobalAPIRateLimit(), middleware.TokenAuth(), controller.GetDeepgramAsyncJob)
+	deepgram := router.Group(relayconstant.DeepgramNativePrefix, middleware.RouteTag("relay"), middleware.SystemPerformanceCheck(), middleware.TokenAuth(), middleware.ModelRequestRateLimit(), middleware.Distribute())
+	deepgramRelay := func(c *gin.Context) { controller.Relay(c, relaycommon.RelayFormatDeepgramNative) }
+	deepgram.POST(relayconstant.DeepgramNativeReadV1, deepgramRelay)
+	deepgram.POST(relayconstant.DeepgramNativeListenV1, deepgramRelay)
+	deepgram.POST(relayconstant.DeepgramNativeSpeakV1, deepgramRelay)
+	deepgram.GET(relayconstant.DeepgramNativeListenV1, deepgramRelay)
+	deepgram.GET(relayconstant.DeepgramNativeListenV2, deepgramRelay)
+	deepgram.GET(relayconstant.DeepgramNativeSpeakV1, deepgramRelay)
+	deepgram.GET(relayconstant.DeepgramNativeSpeakV2, deepgramRelay)
+	deepgram.GET(relayconstant.DeepgramNativeAgentV1, deepgramRelay)
+
 	relayV1Router := router.Group("/v1")
 	relayV1Router.Use(middleware.RouteTag("relay"))
 	relayV1Router.Use(middleware.SystemPerformanceCheck())

@@ -2,10 +2,12 @@ package discordbot
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -20,6 +22,9 @@ import (
 
 func discordRelayFixture(t *testing.T, handler http.HandlerFunc) (*Bot, *discordgo.MessageCreate, *[]string) {
 	t.Helper()
+	previousQueue := generations
+	generations = newGenerationQueue()
+	t.Cleanup(func() { generations = previousQueue })
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
 	conn, err := db.DB()
@@ -28,7 +33,7 @@ func discordRelayFixture(t *testing.T, handler http.HandlerFunc) (*Bot, *discord
 	oldDB := model.DB
 	model.DB = db
 	t.Cleanup(func() { model.DB = oldDB; _ = conn.Close() })
-	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Token{}, &model.StudioItem{}, &model.Task{}, &model.VideoAsset{}))
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Token{}, &model.StudioItem{}, &model.Task{}, &model.VideoAsset{}, &model.DiscordMedia{}, &model.DiscordMediaFile{}))
 	require.NoError(t, db.Create(&[]model.User{{Id: 1, Username: "fixture-root", Role: common.RoleRootUser, AffCode: "a"}, {Id: 2, Username: "fixture-user", DiscordId: "8", AffCode: "b"}, {Id: 3, Username: "fixture-bot", AffCode: "c"}}).Error)
 	require.NoError(t, db.Create(&[]model.Token{{UserId: 1, Key: "fixtureRoot", RemainQuota: 1}, {UserId: 2, Key: "fixturePrivate", Name: "other", RemainQuota: 1}, {UserId: 3, Key: "fixtureShared", RemainQuota: 1, Name: "discord-bot"}}).Error)
 	server := httptest.NewServer(handler)
@@ -36,15 +41,24 @@ func discordRelayFixture(t *testing.T, handler http.HandlerFunc) (*Bot, *discord
 	t.Setenv("PORT", strings.TrimPrefix(server.URL, "http://127.0.0.1:"))
 	t.Setenv("DISCORD_RELAY_API_KEY", "")
 	var responses []string
+	var responseMu sync.Mutex
+	var discordMessageSeq atomic.Int64
+	discordMessageSeq.Store(21)
 	b := instructionBot(t, 0, func(r *http.Request) (int, string) {
 		data, err := io.ReadAll(r.Body)
 		assert.NoError(t, err)
 		if len(strings.TrimSpace(string(data))) > 0 {
+			responseMu.Lock()
 			responses = append(responses, string(data))
+			responseMu.Unlock()
+		}
+		if r.Method == http.MethodPost && strings.Contains(r.URL.Path, "/messages") {
+			id := discordMessageSeq.Add(1) - 1
+			return 200, fmt.Sprintf(`{"id":"%d","channel_id":"12"}`, id)
 		}
 		return 200, `{"id":"21","channel_id":"12"}`
 	})
-	m := &discordgo.MessageCreate{Message: &discordgo.Message{ID: "20", Author: &discordgo.User{ID: "8"}, Content: "!imagine blue", ChannelID: "12", GuildID: "23"}}
+	m := &discordgo.MessageCreate{Message: &discordgo.Message{ID: "20", Author: &discordgo.User{ID: "8", Username: "discord-fixture"}, Content: "!imagine blue --model image", ChannelID: "12", GuildID: "23"}}
 	return b, m, &responses
 }
 
@@ -177,12 +191,22 @@ func TestDiscordMediaDispatchUsesAttachmentBytesAndDeliversFiles(t *testing.T) {
 			z := &discordgo.MessageAttachment{URL: "https://cdn.discordapp.com/attachments/1/3.png?signature=b", ContentType: "image/png"}
 			if tc.slash {
 				data := discordgo.ApplicationCommandInteractionData{Name: tc.command, Options: []*discordgo.ApplicationCommandInteractionDataOption{{Name: "prompt", Type: discordgo.ApplicationCommandOptionString, Value: "blue"}, {Name: "reference", Type: discordgo.ApplicationCommandOptionAttachment, Value: "3"}}, Resolved: &discordgo.ApplicationCommandInteractionDataResolved{Attachments: map[string]*discordgo.MessageAttachment{"2": a, "3": z}}}
+				modelName := "video"
+				if tc.command == "imagine" {
+					modelName = "image"
+				}
+				data.Options = append(data.Options, &discordgo.ApplicationCommandInteractionDataOption{Name: "model", Type: discordgo.ApplicationCommandOptionString, Value: modelName})
 				if tc.start {
 					data.Options = append(data.Options, &discordgo.ApplicationCommandInteractionDataOption{Name: "start_frame", Type: discordgo.ApplicationCommandOptionAttachment, Value: "2"})
 				}
-				b.HandleInteraction(b.Session, &discordgo.InteractionCreate{Interaction: &discordgo.Interaction{Type: discordgo.InteractionApplicationCommand, ID: "42", AppID: "7", Token: "fixture", ChannelID: m.ChannelID, Member: &discordgo.Member{User: m.Author}, Data: data}})
+				b.HandleInteraction(b.Session, &discordgo.InteractionCreate{Interaction: &discordgo.Interaction{Type: discordgo.InteractionApplicationCommand, ID: "42", AppID: "7", Token: "fixture", ChannelID: m.ChannelID, GuildID: m.GuildID, Member: &discordgo.Member{User: m.Author}, Data: data}})
 			} else {
 				m.Content = "!" + tc.command + " blue"
+				if tc.command == "imagine" {
+					m.Content += " --model image"
+				} else {
+					m.Content += " --model video"
+				}
 				if tc.start {
 					m.Attachments = append(m.Attachments, a)
 				}

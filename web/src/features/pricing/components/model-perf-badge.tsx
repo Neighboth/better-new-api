@@ -66,16 +66,11 @@ export const PERF_BAR_COUNT = 24
 export type { PerfBar }
 const PERF_BAR_WIDTH_SECONDS = 3600
 
-/**
- * Colour of a bar of the strip.
- *
- * Two states and no third one: the hour of a model is green when none of its
- * requests failed and red when one of them did. An hour without requests is
- * green as well, its tooltip says that the hour carried no request.
- */
+/** Silence is unknown, never evidence of a successful request. */
 const BAR_CLASS: Record<UptimeLevel, string> = {
   ok: 'bg-emerald-500',
   bad: 'bg-destructive',
+  unknown: 'bg-muted-foreground/25',
 }
 
 /**
@@ -93,16 +88,8 @@ function barTitle(bar: PerfBar, t: TFunction): string {
   return `${hour} · ${bar.rate.toFixed(2)}% (${bar.requests})`
 }
 
-/**
- * Build the bars of the last day of a model.
- *
- * Every bar is one hour of the real timeline and its colour is the measured
- * success rate of that hour: green when the requests of the hour succeeded, red
- * when one of them failed. An hour without requests is green and the tooltip of
- * the bar says that the hour carried no request, the panel never invents a
- * failure to fill the strip.
- */
-export function buildPerfBars(
+/** One slot per real hour; missing observations remain unknown. */
+function buildPerfBars(
   perf: ModelPerfBadgeData | undefined,
   nowMs: number = Date.now()
 ): PerfBar[] {
@@ -114,7 +101,7 @@ export function buildPerfBars(
       nowMs
     ).map((bucket) => ({
       ts: bucket.ts,
-      level: 'ok' as UptimeLevel,
+      level: 'unknown' as UptimeLevel,
       rate: 0,
       requests: 0,
     }))
@@ -134,7 +121,7 @@ export function buildPerfBars(
   }))
 }
 
-export function useModelPerfData(
+function useModelPerfData(
   perf: ModelPerfBadgeData | undefined,
   channels?: PricingChannel[]
 ) {
@@ -147,41 +134,10 @@ export function useModelPerfData(
       tps = formatCompactThroughput(perf.avg_tps)
     }
 
-    // The uptime of the model is its availability: the model answered when at
-    // least one of its providers answered. The status of one channel is a
-    // property of that channel and never proves that the model itself was
-    // reachable or unreachable, therefore the fallback unions every provider of
-    // the model instead of borrowing the rate of one of them.
-    //
-    // When the summary of the metrics is not loaded yet, the pricing payload of
-    // the installation carries the hourly measurements of the providers: the
-    // card unions them into the availability of the model and never shows a
-    // value that no request has proven.
+    // Shared-channel probes cannot establish this model's measurements.
     const measuredRate = uptimePercent(perf?.uptime_buckets)
     const channelAvailability = modelAvailabilityFromChannels(channels)
     const rate = measuredRate ?? channelAvailability.rate
-
-    const validTtfts = (channels ?? [])
-      .map((c) => c.ttft)
-      .filter((t): t is number => t != null && t > 0)
-    const validRespTimes = (channels ?? [])
-      .map((c) => c.response_time)
-      .filter((r): r is number => r != null && r > 0)
-    const validTps = (channels ?? [])
-      .map((c) => c.tps)
-      .filter((s): s is number => s != null && s > 0)
-
-    // The card shows the fastest reachable provider, not the average that
-    // includes a slow or failing channel: the lowest TTFT (or response time when
-    // TTFT is not published per channel) wins over the model-wide latency.
-    if (validTtfts.length > 0) {
-      lat = `${Math.min(...validTtfts).toFixed(2)}s`
-    } else if (validRespTimes.length > 0) {
-      lat = `${Math.min(...validRespTimes)}ms`
-    }
-    if (tps === '-' && validTps.length > 0) {
-      tps = `${Math.max(...validTps).toFixed(1)}t/s`
-    }
 
     return {
       statusRate: rate,
@@ -197,7 +153,7 @@ function statusClass(rate: number | null): string {
 }
 
 function statusText(rate: number | null): string {
-  return `${(rate ?? NO_REQUEST_RATE).toFixed(2)}%`
+  return rate === null || !Number.isFinite(rate) ? '-' : `${rate.toFixed(2)}%`
 }
 
 /**

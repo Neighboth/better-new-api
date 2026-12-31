@@ -79,6 +79,32 @@ type ApiResult<T> = {
   data: T
 }
 
+export type BlogReaderGrant = {
+  token: string
+  expires_at: number
+  methods: string[]
+}
+
+export async function requestBlogReaderGrant(
+  block: { post_id: number; locale: string; html: string; origin: string },
+  signal: AbortSignal
+): Promise<BlogReaderGrant> {
+  const response = await api.post<ApiResult<BlogReaderGrant>>(
+    '/api/blog/proxy?grant=1',
+    block,
+    { signal, headers: { 'X-Blog-Reader': '1' }, skipErrorHandler: true }
+  )
+  const grant = response.data.data
+  if (
+    !response.data.success ||
+    !/^[a-zA-Z0-9_-]{43}$/.test(grant?.token ?? '') ||
+    !Number.isSafeInteger(grant.expires_at)
+  ) {
+    throw new Error('Invalid blog reader grant')
+  }
+  return grant
+}
+
 export async function fetchBlogPosts(locale?: string) {
   const params = locale ? { lang: locale } : {}
   const res = await api.get<ApiResult<{ items: BlogPost[]; total: number }>>(

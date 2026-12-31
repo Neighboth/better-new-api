@@ -16,8 +16,19 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Check, Clock, Coins, Copy, ExternalLink, History, Info, Loader2, Send, XCircle } from 'lucide-react'
-import { useState, useEffect, useCallback } from 'react'
+import {
+  Check,
+  Clock,
+  Coins,
+  Copy,
+  ExternalLink,
+  History,
+  Info,
+  Loader2,
+  Send,
+  XCircle,
+} from 'lucide-react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -34,6 +45,8 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { PaymentOrderStatus } from '@/features/payments/components/payment-order-status'
+import type { PaymentOrder } from '@/features/payments/types'
 import { formatQuota } from '@/lib/format'
 
 import {
@@ -44,25 +57,78 @@ import {
 } from '../../api'
 import type { TopupInfo } from '../../types'
 
-interface CryptoPaymentDialogProps {
+const emptyCryptoWallets: NonNullable<TopupInfo['crypto_wallets']> = []
+
+interface ManualCryptoPaymentDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   topupInfo: TopupInfo | null
   topupAmount: number
   onSuccess?: () => void
+  donation?: {
+    modelId: number
+    noticeDescription: string
+    submittedMessage: string
+  }
 }
 
-export function CryptoPaymentDialog({
+interface VerifiedCryptoPaymentDialogProps {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  verifiedOrder: PaymentOrder
+  onSuccess?: () => void
+  onStartNew?: () => void
+}
+
+// Secure provider orders share the site's crypto modal, never its manual
+// deposit/TxID approval endpoints or wallet-credit success wording.
+export function CryptoPaymentDialog(
+  props: ManualCryptoPaymentDialogProps | VerifiedCryptoPaymentDialogProps
+) {
+  const { t } = useTranslation()
+  if ('verifiedOrder' in props) {
+    return (
+      <Dialog open={props.open} onOpenChange={props.onOpenChange}>
+        <DialogContent className='max-h-[90dvh] overflow-y-auto sm:max-w-lg'>
+          <DialogHeader>
+            <DialogTitle>
+              {props.verifiedOrder.purpose === 'model_donation'
+                ? t('Donate to this model')
+                : t('Crypto Currency Topup')}
+            </DialogTitle>
+            <DialogDescription>
+              {t(
+                'Only a verified provider callback can confirm payment. Returning from checkout is not payment confirmation.'
+              )}
+            </DialogDescription>
+          </DialogHeader>
+          <PaymentOrderStatus
+            key={props.verifiedOrder.id}
+            order={props.verifiedOrder}
+            active={props.open}
+            onSuccess={props.onSuccess}
+            onStartNew={props.onStartNew}
+          />
+        </DialogContent>
+      </Dialog>
+    )
+  }
+  return <ManualCryptoPaymentDialog {...props} />
+}
+
+function ManualCryptoPaymentDialog({
   open,
   onOpenChange,
   topupInfo,
   topupAmount,
   onSuccess,
-}: CryptoPaymentDialogProps) {
+  donation,
+}: ManualCryptoPaymentDialogProps) {
   const { t } = useTranslation()
-  const wallets = topupInfo?.crypto_wallets || []
+  const wallets = topupInfo?.crypto_wallets || emptyCryptoWallets
 
   const [selectedWalletId, setSelectedWalletId] = useState<string>('')
+  const pendingDonation = useRef<{ key: string; id: string } | null>(null)
   const [txHash, setTxHash] = useState('')
   const [senderAddress, setSenderAddress] = useState('')
   const [submitting, setSubmitting] = useState(false)
@@ -78,6 +144,7 @@ export function CryptoPaymentDialog({
   const [activeTab, setActiveTab] = useState<'pay' | 'history'>('pay')
   const [historyList, setHistoryList] = useState<CryptoDepositItem[]>([])
   const [historyLoading, setHistoryLoading] = useState(false)
+  const donationPurpose = donation ? 'model_donation' : undefined
 
   // Cleanup state when dialog closes
   useEffect(() => {
@@ -93,17 +160,22 @@ export function CryptoPaymentDialog({
   }, [open])
 
   useEffect(() => {
-    if (wallets.length > 0 && !selectedWalletId) {
+    if (
+      wallets.length > 0 &&
+      !wallets.some((wallet) => wallet.id === selectedWalletId)
+    ) {
       setSelectedWalletId(wallets[0].id)
     }
   }, [wallets, selectedWalletId])
 
-  const selectedWallet = wallets.find((w) => w.id === selectedWalletId) || wallets[0]
+  const selectedWallet =
+    wallets.find((w) => w.id === selectedWalletId) || wallets[0]
 
   const fetchHistory = useCallback(async () => {
     try {
       setHistoryLoading(true)
-      const res = await getUserCryptoDeposits(0, 20)
+      setHistoryList([])
+      const res = await getUserCryptoDeposits(0, 20, donationPurpose)
       if (res?.success && res.data?.items) {
         setHistoryList(res.data.items)
       }
@@ -112,7 +184,7 @@ export function CryptoPaymentDialog({
     } finally {
       setHistoryLoading(false)
     }
-  }, [])
+  }, [donationPurpose])
 
   useEffect(() => {
     if (open && activeTab === 'history') {
@@ -133,28 +205,48 @@ export function CryptoPaymentDialog({
   }
 
   const handleSubmit = async () => {
+    if (submitting) return
     if (!selectedWallet) {
       toast.error(t('Please select a crypto network'))
       return
     }
     const cleanTx = txHash.trim()
     if (!cleanTx) {
-      toast.error(t('Please enter the Transaction Hash (TxID) of your transfer'))
+      toast.error(
+        t('Please enter the Transaction Hash (TxID) of your transfer')
+      )
       return
     }
 
     try {
       setSubmitting(true)
+      if (donation) {
+        const key = JSON.stringify([
+          donation.modelId,
+          selectedWallet.id,
+          selectedWallet.network,
+          topupAmount.toFixed(2),
+        ])
+        if (pendingDonation.current?.key !== key) {
+          pendingDonation.current = { key, id: crypto.randomUUID() }
+        }
+      }
 
       // Step 1: Create deposit record
       const createRes = await createCryptoDeposit({
         amount: topupAmount,
+        amount_usd: donation ? topupAmount.toFixed(2) : undefined,
         network: selectedWallet.network,
         wallet_id: selectedWallet.id,
+        purpose: donation ? 'model_donation' : undefined,
+        model_id: donation?.modelId,
+        request_id: donation ? pendingDonation.current?.id : undefined,
       })
 
       if (!createRes?.success || !createRes.data?.id) {
-        toast.error(createRes?.message || t('Failed to create payment deposit record'))
+        toast.error(
+          createRes?.message || t('Failed to create payment deposit record')
+        )
         return
       }
 
@@ -173,6 +265,7 @@ export function CryptoPaymentDialog({
         return
       }
 
+      pendingDonation.current = null
       setSubmittedDeposit({
         id: depositId,
         reference_code: refCode,
@@ -181,10 +274,16 @@ export function CryptoPaymentDialog({
       })
       setTxHash('')
       setSenderAddress('')
-      toast.success(t('Crypto payment notice submitted successfully!'))
-      if (onSuccess) onSuccess()
+      toast.success(
+        donation?.submittedMessage ||
+          t('Crypto payment notice submitted successfully!')
+      )
+      if (!donation) onSuccess?.()
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : t('An error occurred during the transaction')
+      const msg =
+        err instanceof Error
+          ? err.message
+          : t('An error occurred during the transaction')
       toast.error(msg)
     } finally {
       setSubmitting(false)
@@ -214,16 +313,23 @@ export function CryptoPaymentDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className='max-w-xl max-h-[90vh] overflow-y-auto sm:max-w-2xl'>
+      <DialogContent className='max-h-[90vh] max-w-xl overflow-y-auto sm:max-w-2xl'>
         <DialogHeader>
           <div className='flex items-center gap-2'>
             <div className='bg-primary/10 text-primary rounded-lg p-2'>
               <Coins className='h-5 w-5' />
             </div>
             <div>
-              <DialogTitle>{t('Crypto Currency Topup')}</DialogTitle>
+              <DialogTitle>
+                {donation
+                  ? t('Donate to this model')
+                  : t('Crypto Currency Topup')}
+              </DialogTitle>
               <DialogDescription>
-                {t('Select the network, send the transfer, and submit your TxID.')}
+                {donation?.noticeDescription ||
+                  t(
+                    'Select the network, send the transfer, and submit your TxID.'
+                  )}
               </DialogDescription>
             </div>
           </div>
@@ -232,9 +338,9 @@ export function CryptoPaymentDialog({
         <Tabs
           value={activeTab}
           onValueChange={(val) => setActiveTab(val as 'pay' | 'history')}
-          className='w-full mt-2'
+          className='mt-2 w-full'
         >
-          <TabsList className='grid grid-cols-2 w-full'>
+          <TabsList className='grid w-full grid-cols-2'>
             <TabsTrigger value='pay' className='gap-2'>
               <Send className='h-4 w-4' />
               {t('Payment Notice')}
@@ -246,25 +352,30 @@ export function CryptoPaymentDialog({
           </TabsList>
 
           <TabsContent value='pay' className='space-y-4 pt-3'>
-            {submittedDeposit ? (
-              <div className='rounded-lg border bg-card p-6 text-center space-y-4 animate-in fade-in'>
-                <div className='mx-auto w-12 h-12 rounded-full bg-emerald-500/10 text-emerald-500 flex items-center justify-center'>
+            {submittedDeposit && (
+              <div className='bg-card animate-in fade-in space-y-4 rounded-lg border p-6 text-center'>
+                <div className='mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-500/10 text-emerald-500'>
                   <Check className='h-6 w-6' />
                 </div>
                 <div>
-                  <h3 className='text-base font-semibold text-foreground'>
+                  <h3 className='text-foreground text-base font-semibold'>
                     {t('Payment Notice Received!')}
                   </h3>
-                  <p className='text-xs text-muted-foreground mt-1'>
-                    {t('Your transfer will be credited to your account after verification on the blockchain and administrator approval.')}
+                  <p className='text-muted-foreground mt-1 text-xs'>
+                    {donation?.submittedMessage ||
+                      t(
+                        'Your transfer will be credited to your account after verification on the blockchain and administrator approval.'
+                      )}
                   </p>
                 </div>
 
-                <div className='bg-muted/50 rounded-lg p-4 max-w-sm mx-auto space-y-2 text-left'>
-                  <div className='flex justify-between items-center text-xs'>
-                    <span className='text-muted-foreground'>{t('Reference Code')}:</span>
+                <div className='bg-muted/50 mx-auto max-w-sm space-y-2 rounded-lg p-4 text-left'>
+                  <div className='flex items-center justify-between text-xs'>
+                    <span className='text-muted-foreground'>
+                      {t('Reference Code')}:
+                    </span>
                     <div className='flex items-center gap-1.5'>
-                      <span className='font-mono font-bold text-foreground text-sm'>
+                      <span className='text-foreground font-mono text-sm font-bold'>
                         {submittedDeposit.reference_code}
                       </span>
                       <Button
@@ -272,18 +383,30 @@ export function CryptoPaymentDialog({
                         variant='ghost'
                         size='icon'
                         className='h-6 w-6'
-                        onClick={() => handleCopy(submittedDeposit.reference_code, 'ref')}
+                        onClick={() =>
+                          handleCopy(submittedDeposit.reference_code, 'ref')
+                        }
                       >
-                        {copiedRef ? <Check className='h-3 w-3 text-emerald-500' /> : <Copy className='h-3 w-3' />}
+                        {copiedRef ? (
+                          <Check className='h-3 w-3 text-emerald-500' />
+                        ) : (
+                          <Copy className='h-3 w-3' />
+                        )}
                       </Button>
                     </div>
                   </div>
                   <div className='flex justify-between text-xs'>
-                    <span className='text-muted-foreground'>{t('Network')}:</span>
-                    <span className='font-medium text-foreground'>{submittedDeposit.network}</span>
+                    <span className='text-muted-foreground'>
+                      {t('Network')}:
+                    </span>
+                    <span className='text-foreground font-medium'>
+                      {submittedDeposit.network}
+                    </span>
                   </div>
                   <div className='flex justify-between text-xs'>
-                    <span className='text-muted-foreground'>{t('Amount')}:</span>
+                    <span className='text-muted-foreground'>
+                      {t('Amount')}:
+                    </span>
                     <span className='font-semibold text-emerald-600 dark:text-emerald-400'>
                       ${submittedDeposit.amount}
                     </span>
@@ -309,30 +432,44 @@ export function CryptoPaymentDialog({
                   </Button>
                 </div>
               </div>
-            ) : wallets.length === 0 ? (
+            )}
+            {!submittedDeposit && wallets.length === 0 && (
               <Alert>
                 <Info className='h-4 w-4' />
                 <AlertDescription>
-                  {t('No cryptocurrency wallets are configured. Please contact the administrator.')}
+                  {t(
+                    'No cryptocurrency wallets are configured. Please contact the administrator.'
+                  )}
                 </AlertDescription>
               </Alert>
-            ) : (
+            )}
+            {!submittedDeposit && wallets.length > 0 && (
               <>
                 {/* Network Selection */}
                 <div className='space-y-2'>
-                  <Label className='text-xs font-medium'>{t('1. Select Crypto Network')}</Label>
-                  <div className='grid grid-cols-2 sm:grid-cols-3 gap-2'>
+                  <Label className='text-xs font-medium'>
+                    {t('1. Select Crypto Network')}
+                  </Label>
+                  <div className='grid grid-cols-2 gap-2 sm:grid-cols-3'>
                     {wallets.map((w) => (
                       <Button
                         key={w.id}
                         type='button'
-                        variant={selectedWalletId === w.id ? 'default' : 'outline'}
-                        className='h-auto py-2 px-3 justify-start text-left flex flex-col items-start gap-0.5'
+                        variant={
+                          selectedWalletId === w.id ? 'default' : 'outline'
+                        }
+                        aria-pressed={selectedWalletId === w.id}
+                        disabled={submitting}
+                        className='flex h-auto flex-col items-start justify-start gap-0.5 px-3 py-2 text-left'
                         onClick={() => setSelectedWalletId(w.id)}
                       >
-                        <span className='text-xs font-semibold truncate max-w-full'>{w.network}</span>
+                        <span className='max-w-full truncate text-xs font-semibold'>
+                          {w.network}
+                        </span>
                         {w.min_deposit ? (
-                          <span className='text-[10px] opacity-70'>Min: ${w.min_deposit}</span>
+                          <span className='text-[10px] opacity-70'>
+                            {t('Minimum:')} ${w.min_deposit}
+                          </span>
                         ) : null}
                       </Button>
                     ))}
@@ -341,18 +478,22 @@ export function CryptoPaymentDialog({
 
                 {/* Target Address & QR Box */}
                 {selectedWallet && (
-                  <div className='rounded-lg border bg-muted/20 p-4 space-y-3'>
+                  <div className='bg-muted/20 space-y-3 rounded-lg border p-4'>
                     <div className='flex items-center justify-between'>
-                      <span className='text-xs font-semibold uppercase tracking-wider text-muted-foreground'>
+                      <span className='text-muted-foreground text-xs font-semibold tracking-wider uppercase'>
                         {t('Transfer Address')} ({selectedWallet.network})
                       </span>
-                      <Badge variant='outline' className='text-[11px] font-mono'>
-                        {t('To Deposit')}: ${topupAmount}
+                      <Badge
+                        variant='outline'
+                        className='font-mono text-[11px]'
+                      >
+                        {donation ? t('Amount') : t('To Deposit')}: $
+                        {topupAmount}
                       </Badge>
                     </div>
 
-                    <div className='flex items-center gap-2 bg-background rounded-md border p-2'>
-                      <code className='text-xs font-mono break-all flex-1 select-all'>
+                    <div className='bg-background flex items-center gap-2 rounded-md border p-2'>
+                      <code className='flex-1 font-mono text-xs break-all select-all'>
                         {selectedWallet.address}
                       </code>
                       <Button
@@ -360,7 +501,9 @@ export function CryptoPaymentDialog({
                         variant='secondary'
                         size='sm'
                         className='h-7 gap-1 px-2.5 text-xs'
-                        onClick={() => handleCopy(selectedWallet.address, 'address')}
+                        onClick={() =>
+                          handleCopy(selectedWallet.address, 'address')
+                        }
                       >
                         {copiedAddress ? (
                           <>
@@ -381,13 +524,13 @@ export function CryptoPaymentDialog({
                         <img
                           src={selectedWallet.qr_code}
                           alt='QR Code'
-                          className='h-28 w-28 object-contain rounded border bg-white p-1'
+                          className='h-28 w-28 rounded border bg-white object-contain p-1'
                         />
                       </div>
                     )}
 
                     {topupInfo?.crypto_instructions && (
-                      <p className='text-xs text-muted-foreground whitespace-pre-wrap leading-relaxed'>
+                      <p className='text-muted-foreground text-xs leading-relaxed whitespace-pre-wrap'>
                         {topupInfo.crypto_instructions}
                       </p>
                     )}
@@ -398,11 +541,14 @@ export function CryptoPaymentDialog({
                 <div className='space-y-3 pt-1'>
                   <div className='space-y-1.5'>
                     <div className='flex items-center justify-between'>
-                      <Label htmlFor='crypto-tx-hash' className='text-xs font-medium'>
+                      <Label
+                        htmlFor='crypto-tx-hash'
+                        className='text-xs font-medium'
+                      >
                         {t('2. Transaction Hash (TxID)')}{' '}
                         <span className='text-destructive'>*</span>
                       </Label>
-                      <span className='text-[11px] text-muted-foreground'>
+                      <span className='text-muted-foreground text-[11px]'>
                         {t('Required to verify your payment')}
                       </span>
                     </div>
@@ -416,7 +562,10 @@ export function CryptoPaymentDialog({
                   </div>
 
                   <div className='space-y-1.5'>
-                    <Label htmlFor='crypto-sender-address' className='text-xs font-medium'>
+                    <Label
+                      htmlFor='crypto-sender-address'
+                      className='text-xs font-medium'
+                    >
                       {t('Sender Wallet Address (Optional)')}
                     </Label>
                     <Input
@@ -429,7 +578,7 @@ export function CryptoPaymentDialog({
                   </div>
                 </div>
 
-                <div className='flex justify-end gap-2 pt-3 border-t'>
+                <div className='flex justify-end gap-2 border-t pt-3'>
                   <Button
                     type='button'
                     variant='outline'
@@ -462,30 +611,35 @@ export function CryptoPaymentDialog({
           </TabsContent>
 
           <TabsContent value='history' className='space-y-3 pt-3'>
-            {historyLoading ? (
-              <div className='py-8 text-center text-xs text-muted-foreground flex items-center justify-center gap-2'>
+            {historyLoading && (
+              <div className='text-muted-foreground flex items-center justify-center gap-2 py-8 text-center text-xs'>
                 <Loader2 className='h-4 w-4 animate-spin' />
                 {t('Loading crypto payments...')}
               </div>
-            ) : historyList.length === 0 ? (
-              <div className='rounded-lg border border-dashed p-8 text-center text-xs text-muted-foreground'>
+            )}
+            {!historyLoading && historyList.length === 0 && (
+              <div className='text-muted-foreground rounded-lg border border-dashed p-8 text-center text-xs'>
                 {t('You have not submitted any crypto payment notices yet.')}
               </div>
-            ) : (
-              <div className='space-y-2.5 max-h-[50vh] overflow-y-auto pr-1'>
+            )}
+            {!historyLoading && historyList.length > 0 && (
+              <div className='max-h-[50vh] space-y-2.5 overflow-y-auto pr-1'>
                 {historyList.map((item) => {
                   const explorerUrl = getExplorerUrl(item.network, item.tx_hash)
                   return (
                     <div
                       key={item.id}
-                      className='rounded-lg border bg-card p-3.5 space-y-2 text-xs'
+                      className='bg-card space-y-2 rounded-lg border p-3.5 text-xs'
                     >
                       <div className='flex items-center justify-between'>
                         <div className='flex items-center gap-2'>
-                          <Badge variant='outline' className='font-mono text-[11px] font-bold'>
+                          <Badge
+                            variant='outline'
+                            className='font-mono text-[11px] font-bold'
+                          >
                             {item.reference_code}
                           </Badge>
-                          <span className='font-semibold text-foreground'>
+                          <span className='text-foreground font-semibold'>
                             {item.network}
                           </span>
                         </div>
@@ -494,13 +648,19 @@ export function CryptoPaymentDialog({
                             ${item.amount}
                           </span>
                           {item.status === 'pending' && (
-                            <Badge variant='secondary' className='bg-primary/10 text-primary gap-1'>
+                            <Badge
+                              variant='secondary'
+                              className='bg-primary/10 text-primary gap-1'
+                            >
                               <Clock className='h-3 w-3' />
                               {t('Pending')}
                             </Badge>
                           )}
                           {item.status === 'approved' && (
-                            <Badge variant='secondary' className='gap-1 text-emerald-600 dark:text-emerald-400 bg-emerald-500/10'>
+                            <Badge
+                              variant='secondary'
+                              className='gap-1 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                            >
                               <Check className='h-3 w-3' />
                               {t('Approved')}
                             </Badge>
@@ -514,11 +674,12 @@ export function CryptoPaymentDialog({
                         </div>
                       </div>
 
-                      <div className='flex flex-wrap items-center gap-x-4 gap-y-1 text-muted-foreground text-[11px]'>
+                      <div className='text-muted-foreground flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px]'>
                         <span>
-                          {t('Date')}: {new Date(item.create_time * 1000).toLocaleString()}
+                          {t('Date')}:{' '}
+                          {new Date(item.create_time * 1000).toLocaleString()}
                         </span>
-                        {item.quota > 0 && (
+                        {!donation && item.quota > 0 && (
                           <span>
                             {t('Credited Quota')}: {formatQuota(item.quota)}
                           </span>
@@ -526,9 +687,9 @@ export function CryptoPaymentDialog({
                       </div>
 
                       {item.tx_hash && (
-                        <div className='flex items-center gap-1.5 pt-1 border-t text-[11px]'>
+                        <div className='flex items-center gap-1.5 border-t pt-1 text-[11px]'>
                           <span className='text-muted-foreground'>TxID:</span>
-                          <span className='font-mono truncate max-w-[280px] select-all'>
+                          <span className='max-w-[280px] truncate font-mono select-all'>
                             {item.tx_hash}
                           </span>
                           {explorerUrl && (
@@ -536,7 +697,7 @@ export function CryptoPaymentDialog({
                               href={explorerUrl}
                               target='_blank'
                               rel='noreferrer'
-                              className='text-primary hover:underline inline-flex items-center gap-0.5 ml-auto'
+                              className='text-primary ml-auto inline-flex items-center gap-0.5 hover:underline'
                             >
                               {t('Explorer')}
                               <ExternalLink className='h-3 w-3' />
@@ -546,7 +707,7 @@ export function CryptoPaymentDialog({
                       )}
 
                       {item.status === 'rejected' && item.reject_reason && (
-                        <div className='text-destructive text-[11px] bg-destructive/10 p-2 rounded'>
+                        <div className='text-destructive bg-destructive/10 rounded p-2 text-[11px]'>
                           {t('Rejection Reason')}: {item.reject_reason}
                         </div>
                       )}

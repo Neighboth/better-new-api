@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -23,7 +25,8 @@ import (
 
 const (
 	logPayloadDir            = "uploads/log_payloads"
-	maxCapturedPayloadBytes  = 256 * 1024 // 256 KB cap per response stream to keep concurrent RAM low
+	maxCapturedPayloadBytes  = 8 << 20
+	logPayloadStoredMaxBytes = 64 << 20
 	LogPayloadInlineMaxChars = 4000
 	LogPayloadInlineMaxLines = 120
 )
@@ -34,18 +37,24 @@ type LogPayloadMessage struct {
 }
 
 type StoredLogPayload struct {
-	RequestID    string                 `json:"request_id"`
-	Model        string                 `json:"model"`
-	SystemPrompt string                 `json:"system_prompt,omitempty"`
-	Parameters   map[string]interface{} `json:"parameters,omitempty"`
-	Messages     []LogPayloadMessage    `json:"messages,omitempty"`
-	Prompt       string                 `json:"prompt,omitempty"`
-	Tools        json.RawMessage        `json:"tools,omitempty"`
-	RawRequest   json.RawMessage        `json:"raw_request,omitempty"`
-	Response     string                 `json:"response,omitempty"`
-	Reasoning    string                 `json:"reasoning,omitempty"`
-	StatusCode   int                    `json:"status_code,omitempty"`
-	CapturedAt   int64                  `json:"captured_at"`
+	RequestID      string                 `json:"request_id"`
+	Model          string                 `json:"model"`
+	SystemPrompt   string                 `json:"system_prompt,omitempty"`
+	Parameters     map[string]interface{} `json:"parameters,omitempty"`
+	Messages       []LogPayloadMessage    `json:"messages,omitempty"`
+	Prompt         string                 `json:"prompt,omitempty"`
+	Tools          json.RawMessage        `json:"tools,omitempty"`
+	RawRequest     json.RawMessage        `json:"raw_request,omitempty"`
+	Response       string                 `json:"response,omitempty"`
+	Reasoning      string                 `json:"reasoning,omitempty"`
+	StatusCode     int                    `json:"status_code,omitempty"`
+	CapturedAt     int64                  `json:"captured_at"`
+	Media          []LogPayloadMedia      `json:"media,omitempty"`
+	Notices        []string               `json:"notices,omitempty"`
+	CaptureVersion int                    `json:"capture_version,omitempty"`
+	// Set only by the submission handler, never extracted from a request or
+	// provider response. Resolve the current result when the log is opened.
+	VideoTaskID string `json:"video_task_id,omitempty"`
 }
 
 type LogPayloadStorageStats struct {
@@ -65,6 +74,7 @@ type LogPayloadCleanupResult struct {
 // streaming (SSE) and non-streaming requests without touching upstream adaptors.
 type LogPayloadResponseWriter struct {
 	gin.ResponseWriter
+	mu        sync.Mutex
 	buf       bytes.Buffer
 	truncated bool
 }
@@ -74,6 +84,8 @@ func NewLogPayloadResponseWriter(w gin.ResponseWriter) *LogPayloadResponseWriter
 }
 
 func (w *LogPayloadResponseWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	if len(p) > 0 && w.buf.Len() < maxCapturedPayloadBytes {
 		remain := maxCapturedPayloadBytes - w.buf.Len()
 		if len(p) <= remain {
@@ -99,10 +111,29 @@ func (w *LogPayloadResponseWriter) Unwrap() http.ResponseWriter {
 }
 
 func (w *LogPayloadResponseWriter) CapturedBytes() []byte {
-	return w.buf.Bytes()
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return append([]byte(nil), w.buf.Bytes()...)
 }
 
-var base64DataURLRe = regexp.MustCompile(`data:[a-zA-Z0-9.+/-]+;base64,[A-Za-z0-9+/=]{120,}`)
+// TakeCapturedResponse detaches the completed tee. The queue makes its own
+// tight copy only after admission so a dropped response needs no second buffer.
+func (w *LogPayloadResponseWriter) TakeCapturedResponse() ([]byte, bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	data, truncated := w.buf.Bytes(), w.truncated
+	w.buf = bytes.Buffer{}
+	w.truncated = false
+	return data, truncated
+}
+
+func (w *LogPayloadResponseWriter) Truncated() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.truncated
+}
+
+var base64DataURLRe = regexp.MustCompile(`data:[a-zA-Z0-9.+/-]+;base64,[A-Za-z0-9+/=]+`)
 
 // RedactedFallbackMarker replaces the gateway's private fallback prompt layer
 // in captured payloads. It is language-neutral; the console replaces it with
@@ -124,10 +155,8 @@ func sanitizePayloadText(s string) string {
 			s = s[:start] + "\n" + RedactedFallbackMarker + s[start+end:]
 		}
 	}
-	if !strings.Contains(s, ";base64,") {
-		return s
-	}
-	return base64DataURLRe.ReplaceAllString(s, "[base64 media omitted]")
+	s = base64DataURLRe.ReplaceAllString(s, "[base64 media omitted]")
+	return redactPayloadCredentials(s)
 }
 
 // sanitizePayloadJSONValue applies sanitizePayloadText to every string inside a
@@ -146,7 +175,11 @@ func sanitizePayloadJSONValue(v interface{}) interface{} {
 	case map[string]interface{}:
 		out := make(map[string]interface{}, len(val))
 		for key, item := range val {
-			out[key] = sanitizePayloadJSONValue(item)
+			if isPayloadCredentialKey(key) {
+				out[key] = "[redacted]"
+			} else {
+				out[key] = sanitizePayloadJSONValue(item)
+			}
 		}
 		return out
 	default:
@@ -279,6 +312,14 @@ func extractContentString(v interface{}) string {
 					parts = append(parts, fmt.Sprintf("[tool_use: %s] %s", name, sanitizePayloadText(string(inp))))
 				} else if t == "tool_result" {
 					parts = append(parts, "[tool_result] "+extractContentString(m["content"]))
+				} else if call, ok := m["functionCall"].(map[string]interface{}); ok {
+					name, _ := call["name"].(string)
+					args, _ := common.Marshal(call["args"])
+					parts = append(parts, fmt.Sprintf("[Tool Call: %s]\n%s", name, sanitizePayloadText(string(args))))
+				} else if result, ok := m["functionResponse"].(map[string]interface{}); ok {
+					name, _ := result["name"].(string)
+					response, _ := common.Marshal(result["response"])
+					parts = append(parts, fmt.Sprintf("[Tool Result: %s]\n%s", name, sanitizePayloadText(string(response))))
 				} else if t == "image_url" || t == "image" || t == "input_image" {
 					parts = append(parts, "[image]")
 				} else if t == "input_audio" || t == "audio" {
@@ -702,21 +743,18 @@ func extractResponseTextAndReasoning(raw []byte) (string, string) {
 		}
 	}
 
-	rawStr := string(trimmed)
-	if len(rawStr) > 16000 {
-		rawStr = rawStr[:16000] + "\n...[truncated]"
-	}
-	return sanitizePayloadText(rawStr), ""
+	return sanitizePayloadText(string(trimmed)), ""
 }
 
 // SaveRelayLogPayload parses the request & captured response and stores it
 // asynchronously in a date+hash sharded directory keyed by request_id.
 func SaveRelayLogPayload(requestID string, modelName string, reqBody []byte, respBody []byte, statusCode int) {
+	capture := CaptureRelayLogRequest(requestID, 0, "application/json", bytes.NewReader(reqBody))
+	SaveCapturedRelayLogPayload(requestID, modelName, capture, respBody, "", false, statusCode)
+}
+
+func buildRelayLogPayload(requestID string, modelName string, reqBody []byte, respBody []byte, statusCode int) *StoredLogPayload {
 	now := time.Now().Unix()
-	dst := shardedLogPayloadPath(requestID, now)
-	if dst == "" {
-		return
-	}
 	payload := StoredLogPayload{
 		RequestID:  requestID,
 		Model:      modelName,
@@ -728,6 +766,7 @@ func SaveRelayLogPayload(requestID string, modelName string, reqBody []byte, res
 	if len(reqBody) > 0 {
 		var reqObj map[string]interface{}
 		if err := common.Unmarshal(reqBody, &reqObj); err == nil {
+			reqObj, _ = sanitizePayloadJSONValue(reqObj).(map[string]interface{})
 			if m, ok := reqObj["model"].(string); ok && m != "" && payload.Model == "" {
 				payload.Model = m
 			}
@@ -862,31 +901,47 @@ func SaveRelayLogPayload(requestID string, modelName string, reqBody []byte, res
 	}
 
 	payload.Response, payload.Reasoning = extractResponseTextAndReasoning(respBody)
+	sanitizeStoredLogPayload(&payload)
 	if payload.SystemPrompt == "" && len(payload.Messages) == 0 && payload.Prompt == "" && len(payload.Tools) == 0 && len(payload.RawRequest) == 0 && payload.Response == "" && payload.Reasoning == "" {
-		return
+		return nil
 	}
+	return &payload
+}
 
+func persistRelayLogPayload(payload *StoredLogPayload) bool {
+	dst := shardedLogPayloadPath(payload.RequestID, payload.CapturedAt)
+	if dst == "" {
+		return false
+	}
 	encoded, err := common.Marshal(payload)
 	if err != nil {
-		return
+		return false
 	}
-	// Fast path: sharded file next to the gateway's working directory.
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		common.SysError("failed to create log payload directory: " + err.Error())
-	} else if err := os.WriteFile(dst, encoded, 0o644); err != nil {
-		common.SysError("failed to write log payload file: " + err.Error())
+	fileErr := writeLogPayloadJSON(dst, encoded)
+	if fileErr != nil {
+		common.SysError("failed to write log payload cache")
 	}
 	// Durable copy: survives container restarts and is visible to every node
 	// sharing the database. The file above is only a fast local cache.
-	model.SaveLogPayloadRecord(requestID, string(encoded), now)
+	durable := model.SaveLogPayloadRecord(payload.RequestID, string(encoded), payload.CapturedAt)
+	return fileErr == nil || durable
 }
 
 func LoadRelayLogPayload(requestID string) (*StoredLogPayload, error) {
 	var data []byte
 	fromDatabase := false
 	if src := ResolveLogPayloadFilePath(requestID); src != "" {
-		if raw, err := os.ReadFile(src); err == nil {
-			data = raw
+		if root, err := openLogPayloadRoot(false); err == nil {
+			relative, _ := filepath.Rel(logPayloadDir, src)
+			file, err := root.Open(relative)
+			if err == nil {
+				info, statErr := file.Stat()
+				if statErr == nil && info.Mode().IsRegular() && info.Size() <= logPayloadStoredMaxBytes {
+					data, _ = io.ReadAll(io.LimitReader(file, logPayloadStoredMaxBytes+1))
+				}
+				file.Close()
+			}
+			root.Close()
 		}
 	}
 	if data == nil {
@@ -895,29 +950,45 @@ func LoadRelayLogPayload(requestID string) (*StoredLogPayload, error) {
 			fromDatabase = true
 		}
 	}
-	if data == nil {
+	if data == nil || len(data) > logPayloadStoredMaxBytes {
 		return nil, os.ErrNotExist
 	}
 	var out StoredLogPayload
 	if err := common.Unmarshal(data, &out); err != nil {
 		return nil, err
 	}
-	out.SystemPrompt = sanitizePayloadText(out.SystemPrompt)
-	for i := range out.Messages {
-		out.Messages[i].Content = sanitizePayloadText(out.Messages[i].Content)
+	if out.RequestID != requestID {
+		return nil, os.ErrNotExist
 	}
-	out.Prompt = sanitizePayloadText(out.Prompt)
-	out.Response = sanitizePayloadText(out.Response)
-	out.Reasoning = sanitizePayloadText(out.Reasoning)
+	sanitizeStoredLogPayload(&out)
+	for i, asset := range out.Media {
+		if asset.Status != "retained" {
+			continue
+		}
+		file, err := OpenLogPayloadMedia(requestID, asset)
+		if err == nil {
+			file.Close()
+			continue
+		}
+		out.Media[i].Status = "unavailable"
+		found := false
+		for _, notice := range out.Notices {
+			if notice == "media_unavailable" {
+				found = true
+				break
+			}
+		}
+		if !found {
+			out.Notices = append(out.Notices, "media_unavailable")
+		}
+	}
 	if fromDatabase {
 		// A DB read happens only on a local miss. Restore the sanitized file
 		// cache so repeated inspector opens do not keep querying the database.
 		if dst := shardedLogPayloadPath(requestID, out.CapturedAt); dst != "" {
 			if encoded, err := common.Marshal(out); err == nil {
-				if err := os.MkdirAll(filepath.Dir(dst), 0o755); err == nil {
-					if err := os.WriteFile(dst, encoded, 0o644); err != nil {
-						common.SysError("failed to cache log payload: " + err.Error())
-					}
+				if err := writeLogPayloadJSON(dst, encoded); err != nil {
+					common.SysError("failed to cache log payload")
 				}
 			}
 		}
@@ -1007,18 +1078,8 @@ func BuildLogPayloadPreview(p *StoredLogPayload) (sysPrompt string, msgs []LogPa
 		truncated = true
 	}
 	if len(p.Messages) > 0 {
-		const maxPreviewMsgs = 8
-		subset := p.Messages
-		if len(subset) > maxPreviewMsgs {
-			// Keep first 2 and last 6 messages so both opening prompt and latest turn are visible
-			combined := make([]LogPayloadMessage, 0, maxPreviewMsgs)
-			combined = append(combined, subset[:2]...)
-			combined = append(combined, subset[len(subset)-6:]...)
-			subset = combined
-			truncated = true
-		}
-		msgs = make([]LogPayloadMessage, 0, len(subset))
-		for _, m := range subset {
+		msgs = make([]LogPayloadMessage, 0, len(p.Messages))
+		for _, m := range p.Messages {
 			c, mt := truncatePreviewSection(sanitizePayloadText(m.Content), 1000, 12)
 			if mt {
 				truncated = true
@@ -1033,12 +1094,25 @@ func FormatLogPayloadAsText(p *StoredLogPayload) string {
 	if p == nil {
 		return ""
 	}
+	copy := *p
+	copy.Messages = append([]LogPayloadMessage(nil), p.Messages...)
+	sanitizeStoredLogPayload(&copy)
+	p = &copy
 	var sb strings.Builder
 	sb.WriteString(fmt.Sprintf("Request ID: %s\n", p.RequestID))
 	sb.WriteString(fmt.Sprintf("Model: %s\n", p.Model))
 	sb.WriteString(fmt.Sprintf("Status Code: %d\n", p.StatusCode))
 	if p.CapturedAt > 0 {
 		sb.WriteString(fmt.Sprintf("Captured At: %s\n", time.Unix(p.CapturedAt, 0).UTC().Format(time.RFC3339)))
+	}
+	if len(p.Notices) > 0 {
+		sb.WriteString("Capture notices: " + strings.Join(p.Notices, ", ") + "\n")
+	}
+	if p.CaptureVersion < 2 {
+		sb.WriteString("Historical capture: earlier size limits or omitted media may apply. Missing content cannot be reconstructed.\n")
+	}
+	for _, asset := range p.Media {
+		sb.WriteString(fmt.Sprintf("Media: %s | %s | %s | %s | %d bytes | %s\n", asset.ID, asset.Direction, asset.Kind, asset.Name, asset.Size, asset.Status))
 	}
 	if len(p.Parameters) > 0 {
 		if b, err := common.Marshal(p.Parameters); err == nil {
@@ -1088,15 +1162,27 @@ func FormatLogPayloadAsText(p *StoredLogPayload) string {
 // files) and returns current file count and total disk bytes.
 func GetLogPayloadStorageStats() (*LogPayloadStorageStats, error) {
 	stats := &LogPayloadStorageStats{}
-	if _, err := os.Stat(logPayloadDir); os.IsNotExist(err) {
+	root, err := openLogPayloadRoot(false)
+	if os.IsNotExist(err) {
 		return stats, nil
 	}
-	err := filepath.Walk(logPayloadDir, func(_ string, info os.FileInfo, walkErr error) error {
-		if walkErr != nil || info == nil || info.IsDir() {
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	err = fs.WalkDir(root.FS(), ".", func(_ string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
 			return nil
 		}
-		if !strings.HasSuffix(strings.ToLower(info.Name()), ".json") {
+		if !isLogPayloadStorageFile(entry.Name()) {
 			return nil
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
 		}
 		stats.FileCount++
 		stats.TotalBytes += info.Size()
@@ -1113,46 +1199,86 @@ func GetLogPayloadStorageStats() (*LogPayloadStorageStats, error) {
 }
 
 type relayLogPayloadJob struct {
-	requestID  string
-	modelName  string
-	reqBody    []byte
-	respBody   []byte
-	statusCode int
+	requestID           string
+	modelName           string
+	capture             *RelayLogPayloadCapture
+	respBody            []byte
+	responseContentType string
+	responseTruncated   bool
+	statusCode          int
+	bytes               int64
 }
 
 var (
 	relayLogPayloadOnce sync.Once
-	relayLogPayloadCh   chan relayLogPayloadJob
+	relayLogPayloadJobs *relayLogPayloadQueue
 )
 
-// EnqueueSaveRelayLogPayload dispatches payload persistence onto a bounded
-// worker pool so traffic bursts never spawn thousands of goroutines holding
-// request/response buffers in RAM.
-func EnqueueSaveRelayLogPayload(requestID string, modelName string, reqBody []byte, respBody []byte, statusCode int) {
-	if requestID == "" {
-		return
+type relayLogPayloadQueue struct {
+	mu       sync.Mutex
+	jobs     chan relayLogPayloadJob
+	bytes    int64
+	maxBytes int64
+}
+
+func (queue *relayLogPayloadQueue) enqueue(job relayLogPayloadJob) bool {
+	if job.capture == nil || job.requestID == "" || job.capture.requestID != job.requestID {
+		discardLogPayloadCapture(job.capture)
+		return false
 	}
+	if len(job.respBody) > maxCapturedPayloadBytes {
+		job.respBody = job.respBody[:maxCapturedPayloadBytes]
+		job.responseTruncated = true
+	}
+	job.bytes = int64(len(job.capture.Body) + len(job.respBody))
+	for _, pending := range job.capture.remote {
+		job.bytes += int64(len(pending.url))
+	}
+	queue.mu.Lock()
+	defer queue.mu.Unlock()
+	if job.bytes > queue.maxBytes-queue.bytes || len(queue.jobs) == cap(queue.jobs) {
+		discardLogPayloadCapture(job.capture)
+		return false
+	}
+	// Request snapshots are transferred to the queue. Response writers may be
+	// reused or released as soon as enqueue returns, so the tee is copied here.
+	job.respBody = append([]byte(nil), job.respBody...)
+	queue.bytes += job.bytes
+	queue.jobs <- job
+	return true
+}
+
+func (queue *relayLogPayloadQueue) persist(job relayLogPayloadJob) {
+	defer func() {
+		queue.mu.Lock()
+		queue.bytes -= job.bytes
+		queue.mu.Unlock()
+	}()
+	SaveCapturedRelayLogPayload(job.requestID, job.modelName, job.capture, job.respBody, job.responseContentType, job.responseTruncated, job.statusCode)
+}
+
+// EnqueueSaveCapturedRelayLogPayload takes ownership of capture, including its
+// private assets. A dropped job deletes them. Two workers, eight pending jobs
+// and 32 MiB of queued+in-flight input buffers bound asynchronous persistence.
+func EnqueueSaveCapturedRelayLogPayload(requestID, modelName string, capture *RelayLogPayloadCapture, response []byte, responseContentType string, responseTruncated bool, status int) bool {
 	relayLogPayloadOnce.Do(func() {
-		relayLogPayloadCh = make(chan relayLogPayloadJob, 64)
-		for i := 0; i < 4; i++ {
+		relayLogPayloadJobs = &relayLogPayloadQueue{jobs: make(chan relayLogPayloadJob, 8), maxBytes: 32 << 20}
+		for i := 0; i < 2; i++ {
 			go func() {
-				for job := range relayLogPayloadCh {
-					SaveRelayLogPayload(job.requestID, job.modelName, job.reqBody, job.respBody, job.statusCode)
+				for job := range relayLogPayloadJobs.jobs {
+					relayLogPayloadJobs.persist(job)
 				}
 			}()
 		}
 	})
-	select {
-	case relayLogPayloadCh <- relayLogPayloadJob{
-		requestID:  requestID,
-		modelName:  modelName,
-		reqBody:    reqBody,
-		respBody:   respBody,
-		statusCode: statusCode,
-	}:
-	default:
-		// Drop gracefully under extreme burst to protect process memory.
-	}
+	return relayLogPayloadJobs.enqueue(relayLogPayloadJob{requestID: requestID, modelName: modelName, capture: capture, respBody: response, responseContentType: responseContentType, responseTruncated: responseTruncated, statusCode: status})
+}
+
+// EnqueueSaveRelayLogPayload is the legacy JSON-only integration. New relay
+// hooks should snapshot an independent BodyStorage reader with its content type.
+func EnqueueSaveRelayLogPayload(requestID string, modelName string, reqBody []byte, respBody []byte, statusCode int) {
+	capture := CaptureRelayLogRequest(requestID, 0, "application/json", bytes.NewReader(reqBody))
+	EnqueueSaveCapturedRelayLogPayload(requestID, modelName, capture, respBody, "", false, statusCode)
 }
 
 // CleanupLogPayloads removes payload files older than keepDays (or ALL files if
@@ -1176,9 +1302,21 @@ type logPayloadFileMeta struct {
 
 func cleanupLogPayloadsInDir(root string, keepDays int, maxBytes int64) (*LogPayloadCleanupResult, error) {
 	res := &LogPayloadCleanupResult{}
-	if _, err := os.Stat(root); os.IsNotExist(err) {
+	info, err := os.Lstat(root)
+	if os.IsNotExist(err) {
 		return res, nil
 	}
+	if err != nil {
+		return res, err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return res, fmt.Errorf("unsafe payload directory")
+	}
+	storage, err := os.OpenRoot(root)
+	if err != nil {
+		return res, err
+	}
+	defer storage.Close()
 	var cutoff time.Time
 	if keepDays > 0 {
 		cutoff = time.Now().Add(-time.Duration(keepDays) * 24 * time.Hour)
@@ -1186,22 +1324,29 @@ func cleanupLogPayloadsInDir(root string, keepDays int, maxBytes int64) (*LogPay
 	var dirs []string
 	var kept []logPayloadFileMeta
 	var keptBytes int64
-	err := filepath.Walk(root, func(path string, info os.FileInfo, walkErr error) error {
-		if walkErr != nil || info == nil {
+	err = fs.WalkDir(storage.FS(), ".", func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.Type()&os.ModeSymlink != 0 {
 			return nil
 		}
-		if info.IsDir() {
-			if path != root {
+		if entry.IsDir() {
+			if path != "." {
 				dirs = append(dirs, path)
 			}
 			return nil
 		}
-		if !strings.HasSuffix(strings.ToLower(info.Name()), ".json") {
+		if !isLogPayloadStorageFile(entry.Name()) {
 			return nil
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
 		}
 		size := info.Size()
 		if keepDays <= 0 || info.ModTime().Before(cutoff) {
-			if rmErr := os.Remove(path); rmErr == nil {
+			if rmErr := storage.Remove(path); rmErr == nil {
 				res.DeletedFiles++
 				res.FreedBytes += size
 			}
@@ -1223,7 +1368,7 @@ func cleanupLogPayloadsInDir(root string, keepDays int, maxBytes int64) (*LogPay
 			if keptBytes <= maxBytes {
 				break
 			}
-			if rmErr := os.Remove(f.path); rmErr == nil {
+			if rmErr := storage.Remove(f.path); rmErr == nil {
 				keptBytes -= f.size
 				res.DeletedFiles++
 				res.FreedBytes += f.size
@@ -1233,9 +1378,14 @@ func cleanupLogPayloadsInDir(root string, keepDays int, maxBytes int64) (*LogPay
 	// Prune empty directories bottom-up
 	sort.Slice(dirs, func(i, j int) bool { return len(dirs[i]) > len(dirs[j]) })
 	for _, d := range dirs {
-		_ = os.Remove(d)
+		_ = storage.Remove(d)
 	}
 	return res, err
+}
+
+func isLogPayloadStorageFile(name string) bool {
+	ext := strings.ToLower(filepath.Ext(name))
+	return ext == ".json" || ext == ".bin" || ext == ".tmp"
 }
 
 var logPayloadRetentionOnce sync.Once

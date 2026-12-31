@@ -1,4 +1,4 @@
-﻿package controller
+package controller
 
 import (
 	"context"
@@ -8,12 +8,74 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestPlaygroundFetchDoesNotHideJavaScriptRenderFailures(t *testing.T) {
+	previousConfigured, previousRender, previousFetch := webpageRendererConfigured, renderWebpage, fetchWebpageText
+	t.Cleanup(func() {
+		webpageRendererConfigured, renderWebpage, fetchWebpageText = previousConfigured, previousRender, previousFetch
+	})
+	webpageRendererConfigured = func() bool { return true }
+	fetchWebpageText = func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/html"}}, Body: io.NopCloser(strings.NewReader(`<title>App</title><meta name="description" content="Only metadata"><div id="root"></div><script>boot()</script>`))}, nil
+	}
+	for _, tc := range []struct {
+		name   string
+		err    error
+		status int
+	}{
+		{"deadline", context.DeadlineExceeded, http.StatusGatewayTimeout},
+		{"unavailable", service.ErrWebpageRendererUnavailable, http.StatusServiceUnavailable},
+		{"rate limit", &service.WebRateLimitError{Seconds: 60}, http.StatusTooManyRequests},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			renderWebpage = func(ctx context.Context, _ string) (*service.RenderedWebpage, error) {
+				deadline, ok := ctx.Deadline()
+				assert.True(t, ok, "all fetch stages must share a bounded request context")
+				if ok {
+					assert.LessOrEqual(t, time.Until(deadline), 40*time.Second)
+				}
+				return nil, tc.err
+			}
+			response := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(response)
+			c.Request = httptest.NewRequest(http.MethodPost, "/api/playground/fetch-webpage", strings.NewReader(`{"url":"https://example.com/spa"}`))
+			c.Request.Header.Set("Content-Type", "application/json")
+			PlaygroundFetchWebpage(c)
+			assert.Equal(t, tc.status, response.Code, response.Body.String())
+			assert.NotContains(t, response.Body.String(), `"success":true`)
+			assert.NotContains(t, response.Body.String(), "Only metadata")
+		})
+	}
+}
+
+func TestPlaygroundFetchDoesNotRenderAroundUpstreamRateLimit(t *testing.T) {
+	previousConfigured, previousRender, previousFetch := webpageRendererConfigured, renderWebpage, fetchWebpageText
+	t.Cleanup(func() {
+		webpageRendererConfigured, renderWebpage, fetchWebpageText = previousConfigured, previousRender, previousFetch
+	})
+	webpageRendererConfigured = func() bool { return true }
+	fetchWebpageText = func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 429, Header: http.Header{"Retry-After": {"60"}}, Body: io.NopCloser(strings.NewReader("limited"))}, nil
+	}
+	renderWebpage = func(context.Context, string) (*service.RenderedWebpage, error) {
+		t.Error("429 must not trigger a second browser request")
+		return &service.RenderedWebpage{Markdown: "wrong"}, nil
+	}
+	response := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(response)
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/playground/fetch-webpage", strings.NewReader(`{"url":"https://example.com/busy"}`))
+	c.Request.Header.Set("Content-Type", "application/json")
+	PlaygroundFetchWebpage(c)
+	assert.Equal(t, http.StatusTooManyRequests, response.Code)
+	assert.Equal(t, "60", response.Header().Get("Retry-After"))
+}
 
 func TestPlaygroundFetchExplicitRenderDoesNotFallBackWithoutIsolation(t *testing.T) {
 	t.Setenv("WEBPAGE_RENDERER_IMAGE", "")
@@ -204,4 +266,3 @@ func TestFetchPublicWebpageDoesNotRetryRateLimitOrLongRetryAfter(t *testing.T) {
 		})
 	}
 }
-

@@ -2,6 +2,7 @@ package controller
 
 import (
 	"errors"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -17,12 +18,16 @@ import (
 )
 
 // redeemErrorCode maps internal redemption failures to stable response codes.
-// Code-state details (invalid, used, expired) stay collapsed into one generic
-// REDEEM_FAILED answer so a caller cannot probe whether a guessed code exists.
+// Invalid/disabled/expired codes stay collapsed into REDEEM_FAILED. A lifetime
+// duplicate and an exhausted distinct-account limit have explicit product errors.
 // Balance and amount problems are safe to name because they describe the
 // caller's own wallet and never reveal another code's state.
 func redeemErrorCode(err error) (string, string) {
 	switch {
+	case errors.Is(err, model.ErrRedeemLimitReached):
+		return "REDEEM_LIMIT_REACHED", "Redemption code usage limit reached"
+	case errors.Is(err, model.ErrRedeemAlreadyUsed):
+		return "REDEEM_ALREADY_USED", "You have already used this redemption code"
 	case errors.Is(err, model.ErrRedeemInvalidAmount):
 		return "REDEEM_INVALID_AMOUNT", i18n.MsgRedeemInvalidAmount
 	case errors.Is(err, model.ErrRedeemBalanceLimit):
@@ -136,6 +141,9 @@ func AddRedemption(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	if !validateRedemptionAccountLimit(c, redemption.MaxUses) {
+		return
+	}
 	if utf8.RuneCountInString(redemption.Name) == 0 || utf8.RuneCountInString(redemption.Name) > 20 {
 		common.ApiErrorI18n(c, i18n.MsgRedemptionNameLength)
 		return
@@ -158,6 +166,10 @@ func AddRedemption(c *gin.Context) {
 		return
 	}
 	var keys []string
+	maxUses := 1
+	if redemption.MaxUses != nil {
+		maxUses = *redemption.MaxUses
+	}
 	for i := 0; i < redemption.Count; i++ {
 		key := common.GetUUID()
 		cleanRedemption := model.Redemption{
@@ -170,6 +182,7 @@ func AddRedemption(c *gin.Context) {
 			ExpiredTime:     redemption.ExpiredTime,
 			ModelFilterMode: modelFilterMode,
 			Models:          models,
+			MaxUses:         redemption.MaxUses,
 		}
 		err = cleanRedemption.Insert()
 		if err != nil {
@@ -184,9 +197,10 @@ func AddRedemption(c *gin.Context) {
 		keys = append(keys, key)
 	}
 	recordManageAudit(c, "redemption.create", map[string]interface{}{
-		"name":  redemption.Name,
-		"count": redemption.Count,
-		"quota": logger.LogQuota(redemption.Quota),
+		"name":     redemption.Name,
+		"count":    redemption.Count,
+		"quota":    logger.LogQuota(redemption.Quota),
+		"max_uses": maxUses,
 	})
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
@@ -248,6 +262,9 @@ func UpdateRedemption(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	if !validateRedemptionAccountLimit(c, redemption.MaxUses) {
+		return
+	}
 	cleanRedemption, err := model.GetRedemptionById(redemption.Id)
 	if err != nil {
 		common.ApiError(c, err)
@@ -262,6 +279,9 @@ func UpdateRedemption(c *gin.Context) {
 		cleanRedemption.Name = redemption.Name
 		cleanRedemption.Quota = redemption.Quota
 		cleanRedemption.ExpiredTime = redemption.ExpiredTime
+		if redemption.MaxUses != nil {
+			cleanRedemption.MaxUses = redemption.MaxUses
+		}
 		modelFilterMode, models, filterErr := normalizeRedemptionModelFilter(redemption.ModelFilterMode, redemption.Models)
 		if filterErr != nil {
 			common.ApiError(c, filterErr)
@@ -273,17 +293,37 @@ func UpdateRedemption(c *gin.Context) {
 	if statusOnly != "" {
 		cleanRedemption.Status = redemption.Status
 	}
-	err = cleanRedemption.Update()
+	if statusOnly != "" {
+		err = cleanRedemption.UpdateStatus()
+	} else {
+		err = cleanRedemption.Update()
+	}
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
+	recordManageAudit(c, "redemption.update", map[string]interface{}{
+		"id": cleanRedemption.Id, "max_uses": cleanRedemption.MaxUses,
+		"used_count": cleanRedemption.UsedCount, "status": cleanRedemption.Status,
+	})
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"message": "",
 		"data":    cleanRedemption,
 	})
 	return
+}
+
+func validateRedemptionAccountLimit(c *gin.Context, limit *int) bool {
+	if limit == nil || (*limit >= 0 && *limit <= math.MaxInt32) {
+		return true
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"success": false,
+		"code":    "REDEMPTION_INVALID_LIMIT",
+		"message": i18n.T(c, "Distinct-account limit must be an integer between 0 and 2147483647"),
+	})
+	return false
 }
 
 func DeleteInvalidRedemption(c *gin.Context) {

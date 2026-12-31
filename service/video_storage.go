@@ -269,11 +269,17 @@ func downloadVideoAsset(ctx context.Context, asset *model.VideoAsset, upstreamUR
 	}
 
 	dstPath, _ := storedAssetLocation(userID, *asset)
+	partial := dstPath + ".part"
+	mediaID := discordMediaIDForVideoTask(asset.TaskId, userID)
+	if mediaID != "" {
+		if err := model.JournalDiscordMediaFiles(mediaID, []string{dstPath, partial, partial + ".wm.mp4"}); err != nil {
+			return &VideoStorageError{Stage: "database", Cause: err}
+		}
+	}
 	dir := filepath.Dir(dstPath)
 	if err := EnsureWritableStorageDir(dir); err != nil {
 		return &VideoStorageError{Stage: "disk", Cause: err}
 	}
-	partial := dstPath + ".part"
 	out, err := os.OpenFile(partial, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
 		return &VideoStorageError{Stage: "disk", Cause: err}
@@ -317,7 +323,13 @@ func downloadVideoAsset(ctx context.Context, asset *model.VideoAsset, upstreamUR
 	if err := ctx.Err(); err != nil {
 		return &VideoStorageError{Stage: "download", Cause: err}
 	}
-	if err := os.Rename(partial, dstPath); err != nil {
+	commitRename := func() error { return os.Rename(partial, dstPath) }
+	if mediaID != "" {
+		err = model.FenceDiscordMediaFileWrite(mediaID, commitRename)
+	} else {
+		err = commitRename()
+	}
+	if err != nil {
 		return &VideoStorageError{Stage: "disk", Cause: err}
 	}
 	asset.Size = info.Size()
@@ -484,6 +496,7 @@ func StartVideoExpirySweeper() {
 
 func sweepVideoAssets() {
 	now := time.Now().Unix()
+	SweepDiscordMedia(now)
 	theWarnBefore := operation_setting.VideoExpiryWarnDaysBefore()
 	warnHorizon := now + int64(theWarnBefore)*86400
 
@@ -491,6 +504,9 @@ func sweepVideoAssets() {
 	model.DB.Where("warn_sent = ? AND deleted = ? AND expires_at <= ? AND expires_at > ?", false, false, warnHorizon, now).
 		Find(&expiring)
 	for _, asset := range expiring {
+		if discordVideoAsset(asset) {
+			continue
+		}
 		sendVideoExpiryWarning(&asset)
 		model.DB.Model(&asset).Update("warn_sent", true)
 	}
@@ -499,6 +515,9 @@ func sweepVideoAssets() {
 	model.DB.Where("deleted = ? AND expires_at <= ?", false, now).
 		Find(&expired)
 	for _, asset := range expired {
+		if discordVideoAsset(asset) {
+			continue
+		}
 		_ = removeStoredAssetFile(asset.UserId, asset)
 		if purgeErr := removeStudioItemsForFile(asset.UserId, asset.FileName); purgeErr != nil {
 			common.SysError(fmt.Sprintf("video storage: studio items for %s were not purged: %s", asset.FileName, purgeErr.Error()))
@@ -508,6 +527,17 @@ func sweepVideoAssets() {
 			"deleted_reason": "expired",
 		})
 	}
+}
+
+// Discord assets use the stricter journal/ref-check lifecycle, not the legacy
+// best-effort video sweeper (including failed deletion retries).
+func discordVideoAsset(asset model.VideoAsset) bool {
+	if !model.DB.Migrator().HasTable(&model.DiscordMedia{}) {
+		return false
+	}
+	var count int64
+	err := model.DB.Model(&model.DiscordMedia{}).Where("task_id = ? AND billing_user_id = ? AND site_user_id = 0", asset.TaskId, asset.UserId).Count(&count).Error
+	return err != nil || count > 0
 }
 
 func sendVideoExpiryWarning(asset *model.VideoAsset) {

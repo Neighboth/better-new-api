@@ -13,13 +13,22 @@ GNU Affero General Public License for more details.
 
 You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
 */
 import { createFileRoute } from '@tanstack/react-router'
+import z from 'zod'
 
 import { Studio } from '@/features/studio'
 
-export const Route = createFileRoute('/_authenticated/studio')({
-  component: Studio,
+const studioSearchSchema = z.object({
+  model: z.string().optional(),
 })
+
+export const Route = createFileRoute('/_authenticated/studio')({
+  validateSearch: studioSearchSchema,
+  component: StudioRoute,
+})
+
+function StudioRoute() {
+  const { model } = Route.useSearch()
+  return <Studio initialModel={model} />
+}

@@ -7,7 +7,7 @@ import {
   within,
 } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import {
   EMPTY_PLAYGROUND_RUNTIME_CONFIG,
@@ -18,6 +18,8 @@ import { api } from '@/lib/api'
 import { Studio } from '..'
 import { mockMediaTracks } from '../components/__tests__/media-tracks'
 import type { StudioItem } from '../types'
+
+beforeEach(mockMediaTracks)
 
 afterEach(() => {
   cleanup()
@@ -71,7 +73,6 @@ function renderStudio(item?: StudioItem) {
 
 it('brings a video selected from history into view above the composer on short screens', async () => {
   const user = userEvent.setup()
-  const restore = mockMediaTracks()
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false }))
   try {
     renderStudio({
@@ -112,7 +113,6 @@ it('brings a video selected from history into view above the composer on short s
     )
     expect(canvas.querySelector('textarea')?.closest('.sticky')).toBeNull()
   } finally {
-    restore()
     vi.unstubAllGlobals()
   }
 })

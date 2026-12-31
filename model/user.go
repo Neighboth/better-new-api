@@ -81,6 +81,7 @@ func resolveUserSortOptions(sortOptions []UserSortOptions) UserSortOptions {
 type User struct {
 	Id               int     `json:"id"`
 	Username         string  `json:"username" gorm:"unique;index" validate:"max=20"`
+	ArchivedUsername string  `json:"-" gorm:"type:text"`
 	Password         string  `json:"password" gorm:"not null;" validate:"min=8,max=20"`
 	OriginalPassword string  `json:"original_password" gorm:"-:all"` // this field is only for Password change verification, don't save it to database!
 	DisplayName      string  `json:"display_name" gorm:"index" validate:"max=20"`
@@ -474,8 +475,8 @@ func SearchUsers(keyword string, group string, role *int, status *int, startIdx 
 
 	// 构建搜索条件 (also supports searching by IP address, Discord ID, or Discord username)
 	likeVal := "%" + strings.TrimSpace(keyword) + "%"
-	likeCondition := "username LIKE ? OR email LIKE ? OR display_name LIKE ? OR discord_id LIKE ? OR discord_username LIKE ?"
-	likeArgs := []interface{}{likeVal, likeVal, likeVal, likeVal, likeVal}
+	likeCondition := "username LIKE ? OR archived_username LIKE ? OR email LIKE ? OR display_name LIKE ? OR discord_id LIKE ? OR discord_username LIKE ?"
+	likeArgs := []interface{}{likeVal, likeVal, likeVal, likeVal, likeVal, likeVal}
 	if tx.Migrator().HasTable(&UserIPActivity{}) {
 		likeCondition += " OR id IN (SELECT DISTINCT user_id FROM user_ip_activities WHERE ip LIKE ?)"
 		likeArgs = append(likeArgs, likeVal)
@@ -803,30 +804,17 @@ func (user *User) FinishInsert(inviterId int) {
 	user.finishInsert(inviterId)
 }
 
-// archivedDeletedUsername frees a deleted account's username using an opaque
-// suffix. Never embed the database ID or a timestamp: those are predictable
-// and leak account metadata into the archived name.
-func archivedDeletedUsername(username string) (string, error) {
-	token, err := common.GenerateRandomCharsKey(12)
-	if err != nil {
-		return "", err
+// AfterFind projects the preserved archive identity without occupying an active
+// login name. All three supported databases allow multiple NULL unique values.
+func (user *User) AfterFind(_ *gorm.DB) error {
+	if user.Username == "" && user.ArchivedUsername != "" {
+		user.Username = user.ArchivedUsername
 	}
-	const maxArchivedUsernameLength = 48
-	suffix := "_del_" + token
-	original := []rune(strings.TrimSpace(username))
-	keep := maxArchivedUsernameLength - len(suffix)
-	if keep < 1 {
-		keep = 1
-	}
-	if len(original) > keep {
-		original = original[:keep]
-	}
-	return string(original) + suffix, nil
+	return nil
 }
 
-// ReleaseSoftDeletedUsername renames any previously soft-deleted user rows
-// that still occupy the given username unique index so an administrator can
-// recreate a deleted username cleanly across SQLite, MySQL, and PostgreSQL.
+// ReleaseSoftDeletedUsername preserves known historical names verbatim. Never
+// infer an original name by removing a legacy suffix: it may have been truncated.
 func ReleaseSoftDeletedUsername(tx *gorm.DB, username string) error {
 	trimmed := strings.TrimSpace(username)
 	if trimmed == "" {
@@ -834,17 +822,14 @@ func ReleaseSoftDeletedUsername(tx *gorm.DB, username string) error {
 	}
 	var deletedUsers []User
 	if err := tx.Unscoped().
-		Select("id", "username").
+		Select("id", "username", "archived_username").
 		Where("LOWER(username) = LOWER(?) AND deleted_at IS NOT NULL", trimmed).
 		Find(&deletedUsers).Error; err != nil {
 		return err
 	}
 	for _, du := range deletedUsers {
-		archived, err := archivedDeletedUsername(du.Username)
-		if err != nil {
-			return err
-		}
-		if err := tx.Unscoped().Model(&User{}).Where("id = ?", du.Id).Update("username", archived).Error; err != nil {
+		if err := tx.Unscoped().Model(&User{}).Where("id = ?", du.Id).
+			Updates(map[string]any{"username": nil, "archived_username": du.Username}).Error; err != nil {
 			return err
 		}
 	}
@@ -1113,14 +1098,12 @@ func (user *User) Delete() error {
 			return err
 		}
 		var existing User
-		if err := tx.Select("id", "username").Where("id = ?", user.Id).First(&existing).Error; err == nil && existing.Username != "" {
-			archived, err := archivedDeletedUsername(existing.Username)
-			if err != nil {
-				return err
-			}
-			if err := tx.Model(&User{}).Where("id = ?", user.Id).Update("username", archived).Error; err != nil {
-				return err
-			}
+		if err := tx.Select("id", "username").Where("id = ?", user.Id).First(&existing).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&User{}).Where("id = ?", user.Id).
+			Updates(map[string]any{"username": nil, "archived_username": existing.Username}).Error; err != nil {
+			return err
 		}
 		return tx.Delete(user).Error
 	}); err != nil {

@@ -18,7 +18,7 @@ import (
 func TestGetArtificialAnalysisModelReturnsComparisonModelsAndRank(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&model.ArtificialAnalysisModel{}))
+	require.NoError(t, db.AutoMigrate(&model.ArtificialAnalysisModel{}, &model.Model{}))
 	previousDB := model.DB
 	model.DB = db
 	t.Cleanup(func() { model.DB = previousDB })
@@ -60,4 +60,63 @@ func TestGetArtificialAnalysisModelReturnsComparisonModelsAndRank(t *testing.T) 
 	assert.Equal(t, "claude-opus-5", payload.Data.Comparisons[0].ExternalID)
 	assert.Equal(t, "Anthropic", payload.Data.Comparisons[0].Creator)
 	assert.Equal(t, 85.0, payload.Data.Comparisons[0].Metrics["evaluations.artificial_analysis_intelligence_index"])
+}
+
+func TestGetArtificialAnalysisModelHonorsModelDisableEvenWithExplicitID(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&model.ArtificialAnalysisModel{}, &model.Model{}))
+	previous := model.DB
+	model.DB = db
+	t.Cleanup(func() { model.DB = previous })
+	require.NoError(t, db.Create(&model.Model{ModelName: "private-aa", ArtificialAnalysisDisabled: true}).Error)
+	require.NoError(t, model.ReplaceArtificialAnalysisModels([]model.ArtificialAnalysisModel{
+		{ExternalId: "gpt-5", Name: "GPT-5", Payload: `{"slug":"gpt-5","evaluations":{"intelligence_index":70}}`},
+	}, 1700000000))
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodGet, "/api/artificial-analysis/model?name=private-aa&id=gpt-5", nil)
+	GetArtificialAnalysisModel(c)
+	var payload struct {
+		Success bool `json:"success"`
+		Data    any  `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &payload))
+	assert.True(t, payload.Success)
+	assert.Nil(t, payload.Data)
+}
+
+func TestGetArtificialAnalysisModelUsesCatalogRulePrecedenceForDisable(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		rows     []model.Model
+		disabled bool
+	}{
+		{"prefix", []model.Model{{ModelName: "gpt-", NameRule: model.NameRulePrefix, ArtificialAnalysisDisabled: true}}, true},
+		{"suffix", []model.Model{{ModelName: "-5", NameRule: model.NameRuleSuffix, ArtificialAnalysisDisabled: true}}, true},
+		{"contains", []model.Model{{ModelName: "pt-", NameRule: model.NameRuleContains, ArtificialAnalysisDisabled: true}}, true},
+		{"exact overrides prefix", []model.Model{{ModelName: "gpt-", NameRule: model.NameRulePrefix, ArtificialAnalysisDisabled: true}, {ModelName: "gpt-5", NameRule: model.NameRuleExact}}, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+			require.NoError(t, err)
+			require.NoError(t, db.AutoMigrate(&model.ArtificialAnalysisModel{}, &model.Model{}))
+			previous := model.DB
+			model.DB = db
+			t.Cleanup(func() { model.DB = previous })
+			require.NoError(t, db.Create(&test.rows).Error)
+			require.NoError(t, model.ReplaceArtificialAnalysisModels([]model.ArtificialAnalysisModel{{ExternalId: "gpt-5", Name: "GPT-5", Payload: `{"slug":"gpt-5"}`}}, 1700000000))
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest(http.MethodGet, "/api/artificial-analysis/model?name=gpt-5&id=gpt-5", nil)
+			GetArtificialAnalysisModel(c)
+			var payload struct {
+				Success bool `json:"success"`
+				Data    any  `json:"data"`
+			}
+			require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &payload))
+			require.True(t, payload.Success)
+			assert.Equal(t, test.disabled, payload.Data == nil)
+		})
+	}
 }

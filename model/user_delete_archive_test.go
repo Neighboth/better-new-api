@@ -1,8 +1,7 @@
 package model
 
 import (
-	"regexp"
-	"strconv"
+	"fmt"
 	"testing"
 	"time"
 
@@ -12,7 +11,7 @@ import (
 	"gorm.io/gorm"
 )
 
-func TestDeleteUserArchivesUsernameWithOpaqueSuffix(t *testing.T) {
+func TestDeleteUserPreservesOriginalUsernameAndReleasesLogin(t *testing.T) {
 	setupUserUpdateTestState(t)
 	user := User{
 		Username: "predictable-user",
@@ -28,16 +27,20 @@ func TestDeleteUserArchivesUsernameWithOpaqueSuffix(t *testing.T) {
 
 	var archived User
 	require.NoError(t, DB.Unscoped().First(&archived, user.Id).Error)
-	require.NotEqual(t, "predictable-user", archived.Username)
-	assert.Regexp(t, regexp.MustCompile(`^predictable-user_del_[A-Za-z0-9]{12}$`), archived.Username)
-	assert.NotContains(t, archived.Username, "_del_"+strconv.Itoa(user.Id)+"_")
-	// A random token may start with the ID's digits; reject the old full
-	// deterministic name, not a valid prefix of an opaque token.
-	assert.NotEqual(t, user.Username+"_del_"+strconv.Itoa(user.Id), archived.Username)
-	assert.NotEqual(t, user.Username+"_del_"+strconv.FormatInt(time.Now().Unix(), 10), archived.Username)
+	assert.Equal(t, "predictable-user", archived.Username)
+	assert.True(t, archived.DeletedAt.Valid)
+	users, total, err := SearchUsers("predictable-user", "", nil, nil, 0, 10)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, total, "archived identity remains searchable by administrators")
+	assert.Equal(t, archived.Id, users[0].Id)
+	replacement := User{Username: "predictable-user", Password: "password", AffCode: "replacement-aff"}
+	require.NoError(t, DB.Create(&replacement).Error)
+	assert.NotEqual(t, user.Id, replacement.Id)
+	duplicate := User{Username: replacement.Username, Password: "password", AffCode: "duplicate-aff"}
+	assert.Error(t, DB.Create(&duplicate).Error, "active usernames remain unique")
 }
 
-func TestReleaseSoftDeletedUsernameAlsoUsesOpaqueSuffix(t *testing.T) {
+func TestReleaseSoftDeletedUsernamePreservesKnownOriginal(t *testing.T) {
 	setupUserUpdateTestState(t)
 	user := User{
 		Username: "legacy-deleted-user",
@@ -56,6 +59,53 @@ func TestReleaseSoftDeletedUsernameAlsoUsesOpaqueSuffix(t *testing.T) {
 
 	var archived User
 	require.NoError(t, DB.Unscoped().First(&archived, user.Id).Error)
-	assert.Regexp(t, regexp.MustCompile(`^legacy-deleted-user_del_[A-Za-z0-9]{12}$`), archived.Username)
-	assert.NotEqual(t, user.Username+"_del_"+strconv.Itoa(user.Id), archived.Username)
+	assert.Equal(t, "legacy-deleted-user", archived.Username)
+	replacement := User{Username: user.Username, Password: "password", AffCode: "legacy-replacement-aff"}
+	require.NoError(t, DB.Create(&replacement).Error)
+}
+
+func TestArchivedUsernameMigrationIsIdempotentAndDoesNotGuessLegacyNames(t *testing.T) {
+	setupUserUpdateTestState(t)
+	legacy := User{Username: "truncated_del_legacy", Password: "password", AffCode: "legacy-migrate-aff"}
+	require.NoError(t, DB.Create(&legacy).Error)
+	require.NoError(t, DB.Delete(&legacy).Error)
+	require.NoError(t, MigrateArchivedUsernames(DB))
+	require.NoError(t, MigrateArchivedUsernames(DB))
+	archived, err := GetUserProfileForAdmin(legacy.Id)
+	require.NoError(t, err)
+	assert.Equal(t, "truncated_del_legacy", archived.Username)
+	var occupied int64
+	require.NoError(t, DB.Unscoped().Model(&User{}).Where("id = ? AND username IS NOT NULL", legacy.Id).Count(&occupied).Error)
+	assert.Zero(t, occupied)
+}
+
+func TestArchivedIdentitySurvivesMailAndDeepRiskProjections(t *testing.T) {
+	setupUserUpdateTestState(t)
+	require.NoError(t, DB.AutoMigrate(&Log{}, &UserIPActivity{}, &SuspiciousEvent{}))
+	archived := User{Username: "known-original", Password: "password", Email: "different-localpart@example.test", AffCode: "projection-archived"}
+	require.NoError(t, DB.Create(&archived).Error)
+	require.NoError(t, archived.Delete())
+	RecordMailDelivery(common.MailDeliveryEvent{UserID: archived.Id, Recipient: archived.Email, Kind: "admin", Success: true})
+	var log Log
+	require.NoError(t, DB.Where("user_id = ? AND type = ?", archived.Id, LogTypeMail).First(&log).Error)
+	assert.Equal(t, "known-original", log.Username, "an archived audit name must not become the address local-part")
+
+	invitee := User{Username: "new-invitee", Email: archived.Email, AffCode: "projection-invitee"}
+	require.NoError(t, DB.Create(&invitee).Error)
+	ObserveRegistrationForDeepRisk(invitee.Id, invitee.Username, invitee.Email, archived.Id, "203.0.113.212")
+	var referral SuspiciousEvent
+	require.NoError(t, DB.Where("user_id = ? AND event_type = ?", invitee.Id, SuspiciousEventReferralAbuse).First(&referral).Error)
+	assert.Equal(t, fmt.Sprintf("known-original (#%d)", archived.Id), referral.RelatedUsernames)
+
+	deepRiskMu.Lock()
+	previousFailures := failedLoginByIP
+	failedLoginByIP = map[string]*rollingEventWindow{}
+	deepRiskMu.Unlock()
+	t.Cleanup(func() { deepRiskMu.Lock(); failedLoginByIP = previousFailures; deepRiskMu.Unlock() })
+	for range 5 {
+		ObserveFailedLoginForAbuse(archived.Email, "203.0.113.213")
+	}
+	var failedLogin SuspiciousEvent
+	require.NoError(t, DB.Where("user_id = ? AND event_type = ?", archived.Id, SuspiciousEventCredentialStuffing).First(&failedLogin).Error)
+	assert.Equal(t, "known-original", failedLogin.Username)
 }

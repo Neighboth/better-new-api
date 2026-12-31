@@ -104,17 +104,16 @@ func refreshTieredBillingGroup(relayInfo *relaycommon.RelayInfo) (*billingexpr.B
 	}
 
 	groupRatio := relayInfo.PriceData.GroupRatioInfo.GroupRatio
-	if snap.GroupRatio == groupRatio {
-		return snap, nil
-	}
-
-	estimatedQuotaAfterGroup := snap.EstimatedQuotaBeforeGroup * groupRatio
+	// A new channel can change the price without changing the selected group.
+	// Recompute from the raw estimate, never an already rounded reservation.
+	estimatedQuotaAfterGroup := relayInfo.PriceData.ApplyOtherRatiosToFloat(snap.EstimatedQuotaBeforeGroup * groupRatio)
 	estimatedQuota, err := billingexpr.QuotaRoundStrict(estimatedQuotaAfterGroup)
 	if err != nil {
 		return nil, err
 	}
 	snap.GroupRatio = groupRatio
 	snap.EstimatedQuotaAfterGroup = estimatedQuota
+	relayInfo.PriceData.QuotaToPreConsume = estimatedQuota
 	return snap, nil
 }
 
@@ -171,7 +170,11 @@ func TryTieredSettle(relayInfo *relaycommon.RelayInfo, params billingexpr.TokenP
 		requestInput = *relayInfo.BillingRequestInput
 	}
 
-	tr, err := billingexpr.ComputeTieredQuotaWithRequest(snap, params, requestInput)
+	// Apply routing multipliers before the expression engine rounds/saturates.
+	// Keep the original expression output and group ratio intact for auditing.
+	settlementSnapshot := *snap
+	settlementSnapshot.GroupRatio = relayInfo.PriceData.ApplyOtherRatiosToFloat(snap.GroupRatio)
+	tr, err := billingexpr.ComputeTieredQuotaWithRequest(&settlementSnapshot, params, requestInput)
 	if err != nil {
 		quota = relayInfo.FinalPreConsumedQuota
 		if quota <= 0 {

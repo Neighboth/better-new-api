@@ -5,10 +5,9 @@ export type InteractiveRequestMode = 'server' | 'client'
 // - client (default): the block is rendered directly on the reader's browser
 //   inside a credentialless sandboxed frame; requests and sub-frames come
 //   from the reader's IP.
-// - server: the block is rendered by the site server (proxied/proxied frame
-//   page) so the reader's browser never talks to the third party directly;
-//   useful when the embedded page blocks client-side frames or needs a stable
-//   origin.
+// - server: scoped fetches and embeddable documents use a short-lived reader
+//   grant through the site server. Third-party framing refusals are preserved.
+//   A proxied document's permitted assets can still load from its own origin.
 export type InteractiveMode =
   | { kind: 'offline' }
   | { kind: 'online'; url: URL; requestMode: InteractiveRequestMode }

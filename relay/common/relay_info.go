@@ -721,6 +721,9 @@ func GenRelayInfo(c *gin.Context, relayFormat types.RelayFormat, request dto.Req
 			return GenRelayInfoAlphaSearch(c, request), nil
 		}
 		return nil, errors.New("request is not a AlphaSearchRequest")
+	case RelayFormatDeepgramNative:
+		info = genBaseRelayInfo(c, request)
+		info.RelayFormat = RelayFormatDeepgramNative
 	case types.RelayFormatTask:
 		info = genBaseRelayInfo(c, nil)
 		// The path alone cannot distinguish a video GET from image generation.

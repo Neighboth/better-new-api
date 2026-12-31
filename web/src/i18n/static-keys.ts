@@ -244,6 +244,16 @@ export const STATIC_I18N_KEYS = [
   'No user selected',
 
   // Redemption codes
+  'Redemption code usage limit reached',
+  'Prompt model system prompt exceeds the 2 MiB UTF-8 limit.',
+  'Operational',
+  'Degraded performance',
+  'Partial outage',
+  'Major outage',
+  'Under maintenance',
+  'Active incident',
+  'You have already used this redemption code',
+  'Distinct-account limit must be an integer between 0 and 2147483647',
   'Unused',
   'Disabled',
   'Used',

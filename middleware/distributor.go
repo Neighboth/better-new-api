@@ -385,6 +385,13 @@ func getModelRequest(c *gin.Context) (*ModelRequest, bool, error) {
 	var modelRequest ModelRequest
 	shouldSelectChannel := true
 	var err error
+	if relayconstant.IsDeepgramNativePath(c.Request.URL.Path) {
+		modelRequest.Model = strings.TrimSpace(c.Query("model"))
+		if modelRequest.Model == "" {
+			return nil, false, errors.New(i18n.T(c, i18n.MsgDistributorModelNameRequired))
+		}
+		return &modelRequest, true, nil
+	}
 	if strings.Contains(c.Request.URL.Path, "/mj/") {
 		relayMode := relayconstant.Path2RelayModeMidjourney(c.Request.URL.Path)
 		if relayMode == relayconstant.RelayModeMidjourneyTaskFetch ||
@@ -698,8 +705,9 @@ func extractModelNameFromGeminiPath(path string) string {
 		return ""
 	}
 
-	// 查找 ":" 的位置，模型名在 ":" 之前
-	colonIndex := strings.Index(path[startIndex:], ":")
+	// The final colon separates the RPC action; public model IDs can contain
+	// suffixes such as ":free" that must survive access and billing checks.
+	colonIndex := strings.LastIndex(path[startIndex:], ":")
 	if colonIndex == -1 {
 		// 如果没有找到 ":"，返回从 "/models/" 到路径结尾的部分
 		return path[startIndex:]

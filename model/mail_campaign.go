@@ -198,6 +198,26 @@ func rowToRecipient(row *User) MailRecipient {
 	}
 }
 
+// DirectMailRecipient is an explicit per-user administrative exception, never
+// used by bulk/all selectors. Deleted/restricted targets still need an address,
+// strict role hierarchy, and (for promotional messages) the reader's consent.
+func DirectMailRecipient(id, operatorRole int, promotional bool) (*MailRecipient, error) {
+	var user User
+	if id <= 0 || operatorRole <= 0 {
+		return nil, gorm.ErrRecordNotFound
+	}
+	err := DB.Unscoped().Select("id", "username", "archived_username", "display_name", "email", "setting").
+		Where("id = ? AND role < ? AND email <> ''", id, operatorRole).First(&user).Error
+	if err != nil {
+		return nil, err
+	}
+	recipient := rowToRecipient(&user)
+	if promotional && !recipient.MarketingEnabled {
+		return nil, errors.New("the recipient does not accept announcements")
+	}
+	return &recipient, nil
+}
+
 // MailAudience is the number of the readers of a message.
 //
 // The numbers come as a breakdown and not as a single total: an administrator

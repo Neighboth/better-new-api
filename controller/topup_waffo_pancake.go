@@ -456,11 +456,10 @@ func WaffoPancakeWebhook(c *gin.Context) {
 	}
 
 	signature := c.GetHeader("X-Waffo-Signature")
-	logger.LogInfo(c.Request.Context(), fmt.Sprintf("Waffo Pancake webhook 收到请求 path=%q client_ip=%s signature=%q body=%q", c.Request.RequestURI, c.ClientIP(), signature, string(bodyBytes)))
 
 	event, err := service.VerifyConfiguredWaffoPancakeWebhook(string(bodyBytes), signature)
 	if err != nil {
-		logger.LogWarn(c.Request.Context(), fmt.Sprintf("Waffo Pancake webhook 验签失败 path=%q client_ip=%s signature=%q body=%q error=%q", c.Request.RequestURI, c.ClientIP(), signature, string(bodyBytes), err.Error()))
+		logger.LogWarn(c.Request.Context(), "Waffo Pancake webhook 验签失败")
 		c.String(http.StatusUnauthorized, "invalid signature")
 		return
 	}
@@ -483,6 +482,15 @@ func WaffoPancakeWebhook(c *gin.Context) {
 	// Dispatch by trade_no prefix. OrderMerchantExternalID = our trade_no;
 	// OrderID is Pancake's internal ORD_* (logs only).
 	rawTradeNo := strings.TrimSpace(event.Data.OrderMerchantExternalID)
+	if strings.HasPrefix(rawTradeNo, "D6") {
+		err := model.ConfirmHostedDonation(model.DonationProof{Reference: rawTradeNo, Provider: "waffo_pancake", Environment: donationEnvironment(expectedEnv == "test"), Currency: event.Data.Currency, Amount: event.Data.Amount, Receipt: event.Data.OrderID, Binding: common.Sha256([]byte(event.StoreID + ":" + event.Data.MerchantProvidedBuyerIdentity))})
+		if err != nil {
+			c.Status(http.StatusBadRequest)
+			return
+		}
+		c.String(http.StatusOK, "OK")
+		return
+	}
 	isSubscription := strings.HasPrefix(rawTradeNo, "WAFFO_PANCAKE_SUB-")
 
 	if isSubscription {

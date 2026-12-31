@@ -165,6 +165,21 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 			}
 		}
 	})
+	if info.StreamStatus != nil && (!info.StreamStatus.IsNormalEnd() || info.StreamStatus.HasErrors()) {
+		// Do not fabricate usage or a successful DONE for a failed attempt. A
+		// silent/heartbeat-only stream can still fall back; committed data cannot.
+		if lastStreamData != "" && !info.StreamStatus.HasErrors() {
+			_ = HandleStreamFormat(c, info, lastStreamData, info.ChannelSetting.ForceFormat, info.ChannelSetting.ThinkingToContent)
+		}
+		status := http.StatusBadGateway
+		if info.StreamStatus.EndReason == relaycommon.StreamEndReasonTimeout {
+			status = http.StatusGatewayTimeout
+		}
+		return nil, types.NewOpenAIError(fmt.Errorf("upstream stream interrupted: %s", info.StreamStatus.EndReason), types.ErrorCodeBadResponseBody, status)
+	}
+	if lastStreamData == "" {
+		return nil, types.NewOpenAIError(fmt.Errorf("upstream stream ended without a response"), types.ErrorCodeBadResponseBody, http.StatusBadGateway)
+	}
 
 	// 对音频模型，从倒数第二个stream data中提取usage信息
 	if isAudioModel && secondLastStreamData != "" {

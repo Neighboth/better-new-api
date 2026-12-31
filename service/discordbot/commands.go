@@ -24,6 +24,12 @@ func parseMediaFlags(args []string) (string, mediaOptions) {
 		token := args[index]
 		key, value, hasValue := strings.Cut(token, "=")
 		switch strings.ToLower(key) {
+		case "--size":
+			if !hasValue && index+1 < len(args) {
+				index++
+				value = args[index]
+			}
+			opts.size = strings.TrimSpace(value)
 		case "--quality", "-q":
 			if !hasValue && index+1 < len(args) {
 				index++
@@ -98,10 +104,14 @@ func (b *Bot) handleCommand(s *discordgo.Session, m *discordgo.MessageCreate, se
 		_, _ = sendPanel(s, m.ChannelID, b.modelsPanel(m.Author.ID)...)
 	case "imagine", "resim":
 		prompt, opts := parseMediaFlags(args[1:])
-		model := service.FindMediaModel("image", settings.ImageModel)
+		modelName := settings.ImageModel
+		if opts.model != "" {
+			modelName = opts.model
+		}
+		model := service.FindMediaModel("image", modelName)
 		_, _, refs, invalid := classifyAttachments(m.Attachments, model, false, false)
 		input := mediaCommand{
-			channel: m.ChannelID, guild: m.GuildID, user: m.Author.ID, prompt: prompt,
+			channel: m.ChannelID, guild: m.GuildID, user: m.Author.ID, username: m.Author.Username, prompt: prompt,
 			kind: "image", options: opts, refs: refs, invalid: invalid,
 			reference: m.Reference(), messageID: m.ID, lang: lang,
 		}
@@ -119,7 +129,7 @@ func (b *Bot) handleCommand(s *discordgo.Session, m *discordgo.MessageCreate, se
 		model := service.FindMediaModel("video", modelName)
 		startRef, endRef, refs, invalid := classifyAttachments(m.Attachments, model, start, opts.endFlag)
 		input := mediaCommand{
-			channel: m.ChannelID, guild: m.GuildID, user: m.Author.ID, prompt: prompt,
+			channel: m.ChannelID, guild: m.GuildID, user: m.Author.ID, username: m.Author.Username, prompt: prompt,
 			kind: "video", video: true, start: start, options: opts,
 			startRef: startRef, endRef: endRef, refs: refs, invalid: invalid,
 			reference: m.Reference(), messageID: m.ID, lang: lang,
@@ -137,6 +147,15 @@ func sendBotText(s *discordgo.Session, channelID, text string) {
 func (b *Bot) resetHistory(userID, channelID string) {
 	b.historyMu.Lock()
 	delete(b.UserHistory, userID+"@"+channelID)
+	if b.historyEpoch == nil {
+		b.historyEpoch = make(map[string]uint64)
+	}
+	b.historyEpoch[userID+"@"+channelID]++
+	for id, branch := range b.chatBranches {
+		if branch.Owner == userID && branch.Channel == channelID {
+			delete(b.chatBranches, id)
+		}
+	}
 	b.historyMu.Unlock()
 }
 
@@ -228,6 +247,11 @@ func (b *Bot) HandleInteraction(s *discordgo.Session, i *discordgo.InteractionCr
 	if !currentSettings().Enabled || i == nil || i.Interaction == nil {
 		return
 	}
+	settings := currentSettings()
+	if i.GuildID != "" && (strings.TrimSpace(settings.GuildID) == "" || i.GuildID != strings.TrimSpace(settings.GuildID)) {
+		_ = respondPanel(s, i, textDisplay(botText(settings.Language, "guild.required")))
+		return
+	}
 	switch i.Type {
 	case discordgo.InteractionApplicationCommand:
 		b.handleApplicationCommand(s, i)
@@ -246,6 +270,9 @@ func (b *Bot) HandleInteraction(s *discordgo.Session, i *discordgo.InteractionCr
 			return
 		case strings.HasPrefix(data.CustomID, "dv:"):
 			b.handleVideoComponent(s, i, data.CustomID)
+			return
+		case strings.HasPrefix(data.CustomID, "dmw:"):
+			b.handleMediaWizard(s, i, data)
 			return
 		case data.CustomID == "model_select" && len(data.Values) > 0:
 			_ = respondPanel(s, i, b.modelsPanel(interactionUserID(i))...)
@@ -366,10 +393,24 @@ func (b *Bot) handleApplicationCommand(s *discordgo.Session, i *discordgo.Intera
 		if kind == "video" {
 			modelName = settings.VideoModel
 		}
+		if name, present := interactionStringOption(data, "model"); present {
+			modelName = name
+		}
 		model := service.FindMediaModel(kind, modelName)
 		input := mediaCommand{
 			user: userID, channel: i.ChannelID, guild: i.GuildID, interaction: i,
 			prompt: prompt, kind: kind, video: kind == "video", lang: lang,
+		}
+		if i.Member != nil && i.Member.User != nil {
+			input.username = i.Member.User.Username
+		} else if i.User != nil {
+			input.username = i.User.Username
+		}
+		if name, present := interactionStringOption(data, "model"); present {
+			input.options.model = name
+		}
+		if size, present := interactionStringOption(data, "size"); present {
+			input.options.size = size
 		}
 		if quality, present := interactionStringOption(data, "quality"); present {
 			input.options.quality = quality

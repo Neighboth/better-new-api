@@ -393,18 +393,7 @@ export function VideoStorageQuota({
   )
 }
 
-/** Reference-image chip strip: cap + source from the model's option rules. */
-// Deterministic 48-bit-ish hash of a URL/data-URL string - used for React
-// keys on unique reference entries.
-function referenceKey(url: string): string {
-  let hash = 0
-  for (let i = 0; i < url.length; i += 113) {
-    hash = (hash * 31 + url.charCodeAt(i)) >>> 0
-  }
-  return hash.toString(36) + ':' + url.length.toString(36)
-}
-
-export function Studio() {
+export function Studio(props: { initialModel?: string }) {
   const { t } = useTranslation()
   const user = useAuthStore((state) => state.auth.user)
   const [mode, setMode] = useState<StudioMode>('video')
@@ -663,6 +652,23 @@ export function Studio() {
       defaultModelAppliedRef.current = true
     }
   }, [runtime.studio?.default_model, videoModels, imageModels])
+
+  const requestedModelAppliedRef = useRef('')
+  useEffect(() => {
+    const requested = props.initialModel?.trim()
+    if (!requested || requestedModelAppliedRef.current === requested) return
+    if (videoModels.some((model) => model.model === requested)) {
+      requestedModelAppliedRef.current = requested
+      setMode('video')
+      setVideoModel(requested)
+      return
+    }
+    if (imageModels.some((model) => model.model === requested)) {
+      requestedModelAppliedRef.current = requested
+      setMode('image')
+      setImageModel(requested)
+    }
+  }, [props.initialModel, videoModels, imageModels])
 
   const imageSizes = selectedImageModel?.sizes?.length
     ? selectedImageModel.sizes
@@ -1885,7 +1891,7 @@ export function Studio() {
               )}
               {referenceImages.map((url, index) => (
                 <div
-                  key={`img-${referenceKey(url)}`}
+                  key={`img-${url}`}
                   className='border-border/60 relative flex size-14 shrink-0 items-end overflow-hidden rounded-lg border'
                 >
                   <StudioReferencePreview
@@ -1921,7 +1927,7 @@ export function Studio() {
               ))}
               {audioReferences.map((url, index) => (
                 <StudioAudioReference
-                  key={`aud-${referenceKey(url)}`}
+                  key={`aud-${url}`}
                   url={url}
                   index={index}
                   onRemove={() =>
@@ -1931,14 +1937,14 @@ export function Studio() {
                   }
                 />
               ))}
-              {videoReferences.map((_url, index) => (
+              {videoReferences.map((url, index) => (
                 <div
-                  key={`vid-${referenceKey(_url)}`}
+                  key={`vid-${url}`}
                   className='border-border/60 bg-muted relative flex size-14 shrink-0 flex-col items-center justify-center gap-0.5 overflow-hidden rounded-lg border'
                 >
                   <StudioReferencePreview
                     type='video'
-                    url={_url}
+                    url={url}
                     label={t('Video {{index}}', { index: index + 1 })}
                     className='size-full flex-col gap-0.5'
                   >

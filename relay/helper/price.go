@@ -272,65 +272,52 @@ func ModelPriceHelperPerCall(c *gin.Context, info *relaycommon.RelayInfo) (hostt
 		}
 	}
 
-	var quota int
+	var baseQuota float64
 	freeModel := false
 
 	if usePrice {
-		var err error
-		quota, err = common.QuotaFromFloatStrict(modelPrice * common.QuotaPerUnit * groupRatioInfo.GroupRatio)
-		if err != nil {
-			return hosttypes.PriceData{}, err
-		}
+		baseQuota = modelPrice * common.QuotaPerUnit * groupRatioInfo.GroupRatio
 		if groupRatioInfo.GroupRatio == 0 || modelPrice == 0 {
-			quota = 0
+			baseQuota = 0
 			freeModel = true
 		}
 	} else {
 		// 按量计费：以模型倍率的一半作为预扣额度
-		var err error
-		quota, err = common.QuotaFromFloatStrict(modelRatio / 2 * common.QuotaPerUnit * groupRatioInfo.GroupRatio)
-		if err != nil {
-			return hosttypes.PriceData{}, err
-		}
+		baseQuota = modelRatio / 2 * common.QuotaPerUnit * groupRatioInfo.GroupRatio
 		modelPrice = -1
 		if groupRatioInfo.GroupRatio == 0 || modelRatio == 0 {
-			quota = 0
+			baseQuota = 0
 			freeModel = true
 		}
 	}
 
 	priceData := hosttypes.PriceData{
-		FreeModel:      freeModel,
-		ModelPrice:     modelPrice,
-		ModelRatio:     modelRatio,
-		UsePrice:       usePrice,
-		Quota:          quota,
-		GroupRatioInfo: groupRatioInfo,
+		FreeModel:        freeModel,
+		ModelPrice:       modelPrice,
+		ModelRatio:       modelRatio,
+		UsePrice:         usePrice,
+		PerCallBaseQuota: &baseQuota,
+		GroupRatioInfo:   groupRatioInfo,
 	}
+	priceData.ReplaceOtherRatios(info.PriceData.OtherRatios())
+	// Include every factor before converting: truncating the base first loses
+	// fractional prices and can reject a large base that a discount makes valid.
+	quota, err := common.QuotaFromFloatStrict(priceData.ApplyOtherRatiosToFloat(baseQuota))
+	if err != nil {
+		return hosttypes.PriceData{}, err
+	}
+	priceData.Quota = quota
 	return priceData, nil
 }
 
 // GetChannelModelDiscount returns the optional per-channel price multiplier
-// for a model (1.0 = no discount). Values are clamped to (0, 1000]; invalid,
-// missing, NaN or non-positive entries fall back to 1.0.
+// for a model (1.0 = no discount), using the same validated fallback lookup as
+// the public pricing API.
 func GetChannelModelDiscount(channel *model.Channel, modelName string) float64 {
-	if channel == nil || channel.ModelRatioOverride == nil {
+	if channel == nil {
 		return 1.0
 	}
-	raw := *channel.ModelRatioOverride
-	if raw == "" {
-		return 1.0
-	}
-	var overrides map[string]float64
-	if err := common.Unmarshal([]byte(raw), &overrides); err != nil {
-		return 1.0
-	}
-	if v, ok := overrides[modelName]; ok {
-		if v > 0 && v <= 1000 && !math.IsNaN(v) && !math.IsInf(v, 0) {
-			return v
-		}
-	}
-	return 1.0
+	return model.GetChannelModelPriceMultiplier(channel.ModelRatioOverride, modelName)
 }
 
 func HasModelBillingConfig(modelName string) bool {

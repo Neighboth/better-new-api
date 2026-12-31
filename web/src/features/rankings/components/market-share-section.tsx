@@ -28,13 +28,6 @@ import { formatShare, formatTokens } from '../lib/format'
 import type { RankingPeriod, VendorRanking, VendorShareSeries } from '../types'
 import { VendorLink } from './entity-links'
 
-const PERIOD_DESCRIPTIONS: Record<RankingPeriod, string> = {
-  today: 'Token share by model author across the last 24 hours',
-  week: 'Token share by model author across the past few weeks',
-  month: 'Token share by model author across the past month',
-  year: 'Token share by model author across the past year',
-}
-
 /** Stable colour palette for vendors, used in both the share chart and the
  * legend dots. Falls back to a neutral palette for unknown vendors so that
  * future additions still render. */
@@ -206,6 +199,12 @@ export function MarketShareSection(props: MarketShareSectionProps) {
     }
   }, [chartGridColor, chartTextColor, colourMap, orderedPoints])
 
+  const descriptions = {
+    today: t('Token share by model author across the last 24 hours'),
+    week: t('Token share by model author over the last 7 days'),
+    month: t('Token share by model author over the last 30 days'),
+    year: t('Token share by model author across the past year'),
+  }
   const visible = props.rows.slice(0, MAX_VENDORS_IN_LIST)
   const half = Math.ceil(visible.length / 2)
   const left = visible.slice(0, half)
@@ -220,7 +219,7 @@ export function MarketShareSection(props: MarketShareSectionProps) {
           {t('Market Share')}
         </h2>
         <p className='text-muted-foreground mt-1 text-sm'>
-          {t(PERIOD_DESCRIPTIONS[props.period])}
+          {descriptions[props.period]}
         </p>
       </header>
 

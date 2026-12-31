@@ -43,6 +43,7 @@ func TestStudioVideoRouteRejectsInvalidCountersAndWeightedOrConditionalExcessBef
 			response := httptest.NewRecorder()
 			c, _ := gin.CreateTestContext(response)
 			c.Request = httptest.NewRequest(http.MethodPost, "/pg/videos/generations", bytes.NewBufferString(`{"model":"reference-budget","prompt":"ok","metadata":`+test.metadata+`}`))
+			setStudioSessionFixture(c, 42)
 			PlaygroundVideo(c)
 			assert.Contains(t, response.Body.String(), test.message)
 		})

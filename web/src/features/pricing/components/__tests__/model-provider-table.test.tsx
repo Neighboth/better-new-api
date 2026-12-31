@@ -7,6 +7,7 @@ import { ModelProvidersTable } from '../model-details'
 import { CodeSamplesSection } from '../model-details-api'
 
 vi.mock('@/lib/lobe-icon', () => ({ getLobeIcon: () => null }))
+vi.mock('@visactor/react-vchart', () => ({ VChart: () => null }))
 vi.mock('@/lib/api', () => ({
   api: { get: vi.fn().mockRejectedValue(new Error('offline')) },
   getStatus: vi.fn().mockRejectedValue(new Error('offline')),
@@ -62,7 +63,7 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
-test('provider table shows each channel own uptime and a dash when it was not measured', () => {
+test('provider table does not attribute channel-wide availability or probes to this model', () => {
   render(
     <ModelProvidersTable
       model={model}
@@ -73,13 +74,15 @@ test('provider table shows each channel own uptime and a dash when it was not me
     />
   )
 
-  expect(screen.getByText('99.25%')).toBeVisible()
+  expect(screen.queryByText('99.25%')).not.toBeInTheDocument()
+  expect(screen.queryByText('0.50s')).not.toBeInTheDocument()
   expect(screen.queryByText('100.00%')).not.toBeInTheDocument()
-  const unmeasured = screen.getByTitle('No measured requests for this provider')
-  expect(unmeasured).toHaveTextContent('-')
+  expect(
+    screen.getAllByTitle('No measured requests for this provider')
+  ).toHaveLength(2)
 })
 
-test('provider table keeps TPS on a single line', () => {
+test('provider table does not borrow shared-channel throughput', () => {
   render(
     <ModelProvidersTable
       model={model}
@@ -90,8 +93,7 @@ test('provider table keeps TPS on a single line', () => {
     />
   )
 
-  const tps = screen.getByText('49.4 t/s')
-  expect(tps).toHaveClass('whitespace-nowrap')
+  expect(screen.queryByText('49.4 t/s')).not.toBeInTheDocument()
 })
 
 test('API code samples are syntax highlighted in every sample language', async () => {

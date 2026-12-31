@@ -102,7 +102,8 @@ func TestSearchRedemptionsFiltersAndPaginates(t *testing.T) {
 
 func setupRedeemFixture(t *testing.T, quota int) (userId int, key string) {
 	t.Helper()
-	require.NoError(t, DB.AutoMigrate(&Redemption{}))
+	require.NoError(t, DB.AutoMigrate(&Redemption{}, &RedemptionUsage{}))
+	require.NoError(t, DB.Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(&RedemptionUsage{}).Error)
 	require.NoError(t, DB.Session(&gorm.Session{AllowGlobalUpdate: true}).Unscoped().Delete(&Redemption{}).Error)
 	t.Cleanup(func() {
 		require.NoError(t, DB.Session(&gorm.Session{AllowGlobalUpdate: true}).Unscoped().Delete(&Redemption{}).Error)
@@ -227,6 +228,10 @@ func TestRedeemFailedCreditLeavesCodeUsable(t *testing.T) {
 	require.NoError(t, DB.Where("key = ?", key).First(&code).Error)
 	require.Equal(t, common.RedemptionCodeStatusEnabled, code.Status)
 	require.Zero(t, code.UsedUserId)
+	require.Zero(t, code.UsedCount)
+	var uses int64
+	require.NoError(t, DB.Model(&RedemptionUsage{}).Where("redemption_id = ?", code.Id).Count(&uses).Error)
+	require.Zero(t, uses, "failed credit rolls back the lifetime claim too")
 	var packages int64
 	require.NoError(t, DB.Model(&UserBalancePackage{}).Where("redemption_id = ?", code.Id).Count(&packages).Error)
 	require.Zero(t, packages)

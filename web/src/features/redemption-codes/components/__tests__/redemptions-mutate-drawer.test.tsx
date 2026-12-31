@@ -32,7 +32,8 @@ const { I18nextProvider, initReactI18next } = await import('react-i18next')
 const { Toaster, toast } = await import('sonner')
 const { api } = await import('@/lib/api')
 const { useSystemConfigStore } = await import('@/stores/system-config-store')
-const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query')
+const { QueryClient, QueryClientProvider } =
+  await import('@tanstack/react-query')
 const { RedemptionsProvider } = await import('../redemptions-provider')
 const { RedemptionsMutateDrawer } = await import('../redemptions-mutate-drawer')
 
@@ -62,6 +63,7 @@ type ApiMethod = (url: string, data?: unknown) => Promise<{ data: unknown }>
 type MockableApi = {
   get: ApiMethod
   put: ApiMethod
+  post: ApiMethod
 }
 type RenderedDrawer = {
   result: RenderResult
@@ -74,6 +76,7 @@ type CurrencyFixture = {
 const apiClient = api as unknown as MockableApi
 const originalGet = apiClient.get
 const originalPut = apiClient.put
+const originalPost = apiClient.post
 const originalConsoleLog = Reflect.get(console, 'log')
 let renderedDrawer: RenderedDrawer | null = null
 
@@ -102,7 +105,7 @@ function deferred<T>() {
   return { promise, reject, resolve }
 }
 
-function drawerTree(currentRow: Redemption) {
+function drawerTree(currentRow?: Redemption) {
   return (
     <QueryClientProvider client={testQueryClient}>
       <I18nextProvider i18n={i18n}>
@@ -120,7 +123,7 @@ function drawerTree(currentRow: Redemption) {
 }
 
 async function renderDrawer(
-  currentRow: Redemption,
+  currentRow?: Redemption,
   currency: CurrencyFixture = {
     quotaDisplayType: 'USD',
     usdExchangeRate: 1,
@@ -191,6 +194,8 @@ async function waitForLoadedForm(): Promise<void> {
 afterEach(() => {
   apiClient.get = originalGet
   apiClient.put = originalPut
+  apiClient.post = originalPost
+  testQueryClient.clear()
   Reflect.set(console, 'log', originalConsoleLog)
   toast.dismiss()
   localStorage.clear()
@@ -198,6 +203,44 @@ afterEach(() => {
 })
 
 describe('redemption drawer', () => {
+  test('creates a code with the default single-account limit', async () => {
+    const creates: unknown[] = []
+    apiClient.get = async () => ({ data: { success: true, data: [] } })
+    apiClient.post = async (_url, data) => {
+      creates.push(data)
+      return { data: { success: true, data: ['new-code'] } }
+    }
+    await renderDrawer()
+    expect(
+      screen.getByRole('spinbutton', { name: 'Distinct-account limit' })
+    ).toHaveValue(1)
+    fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), {
+      target: { value: 'single' },
+    })
+    fireEvent.click(getSaveButton())
+    await waitFor(() => expect(creates).toHaveLength(1))
+    expect(creates[0]).toMatchObject({ name: 'single', max_uses: 1 })
+  })
+  test('edits the distinct-account limit and sends explicit zero for unlimited', async () => {
+    const original = { ...redemption(1), max_uses: 5, used_count: 2 }
+    const updates: unknown[] = []
+    apiClient.get = async () => ({ data: { success: true, data: original } })
+    apiClient.put = async (_url, data) => {
+      updates.push(data)
+      return { data: { success: true, data: original } }
+    }
+    await renderDrawer(original)
+    await waitForLoadedForm()
+    const limit = screen.getByRole('spinbutton', {
+      name: 'Distinct-account limit',
+    })
+    expect(limit).toHaveValue(5)
+    fireEvent.change(limit, { target: { value: '0' } })
+    fireEvent.click(getSaveButton())
+    await waitFor(() => expect(updates).toHaveLength(1))
+    expect(updates[0]).toMatchObject({ id: 1, max_uses: 0 })
+  })
+
   test('shows the reported CNY quota without floating-point noise', async () => {
     const original = redemption(1, 13888889)
     apiClient.get = async () => ({ data: { success: true, data: original } })

@@ -3,6 +3,7 @@ package controller
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -13,7 +14,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -25,20 +28,65 @@ import (
 )
 
 const (
-	playgroundWorkspacesRootDir = "uploads/playground_workspaces"
-	playgroundDownloadsRootDir  = "uploads/playground_downloads"
-	playgroundArtifactIdleDays  = 3
-	maxPlaygroundUploadBytes    = 50 * 1024 * 1024
+	playgroundWorkspacesRootDir       = "uploads/playground_workspaces"
+	playgroundDownloadsRootDir        = "uploads/playground_downloads"
+	playgroundArtifactIdleDays        = 3
+	maxPlaygroundUploadBytes          = 50 * 1024 * 1024
+	maxPlaygroundChatSaveBytes        = 64 * 1024 * 1024
+	maxPlaygroundArtifactRequestBytes = 16 * 1024 * 1024
+	// Base64 expands a 50 MiB download by roughly 4/3; leave room for JSON fields.
+	maxPlaygroundDownloadRequestBytes = 72 * 1024 * 1024
 )
 
-var safePlaygroundIDRe = regexp.MustCompile(`[^a-zA-Z0-9_-]+`)
+var (
+	safePlaygroundIDRe        = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
+	playgroundDownloadQuotaMu sync.Mutex
+)
+
+func decodePlaygroundJSONBody(c *gin.Context, dst any, limit int64) bool {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, limit)
+	if err := common.DecodeJson(c.Request.Body, dst); err != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			playgroundExecutionError(c, http.StatusRequestEntityTooLarge, "sandbox_payload_too_large", "Request payload is too large.")
+			return false
+		}
+		message := "invalid JSON request"
+		if _, execution := dst.(*executePlaygroundCodeRequest); execution {
+			message = "invalid code execution request"
+		}
+		playgroundExecutionError(c, http.StatusBadRequest, "sandbox_invalid_request", message)
+		return false
+	}
+	return true
+}
+
+func respondPlaygroundExecutionError(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, service.ErrSandboxDisabled):
+		playgroundExecutionError(c, http.StatusForbidden, "sandbox_disabled", "Code execution is disabled by the administrator.")
+	case errors.Is(err, service.ErrSandboxBusy):
+		playgroundExecutionError(c, http.StatusServiceUnavailable, "sandbox_busy", "The sandbox is busy. Try again later.")
+	case errors.Is(err, service.ErrSandboxWorkspaceFull):
+		playgroundExecutionError(c, http.StatusRequestEntityTooLarge, "sandbox_workspace_full", "Sandbox storage is full. Free space or start a new chat.")
+	case errors.Is(err, service.ErrSandboxWorkspaceUnavailable):
+		playgroundExecutionError(c, http.StatusServiceUnavailable, "sandbox_workspace_unavailable", "The sandbox workspace is unavailable. Ask an administrator to check storage and permissions.")
+	case errors.Is(err, service.ErrSandboxArtifactInvalid):
+		playgroundExecutionError(c, http.StatusBadRequest, "sandbox_invalid_artifact", "The artifact project or request is invalid.")
+	case errors.Is(err, service.ErrSandboxResourceLimitInvalid):
+		common.SysError("playground sandbox resource configuration invalid: " + err.Error())
+		playgroundExecutionError(c, http.StatusServiceUnavailable, "sandbox_configuration_invalid", "The sandbox resource limits are misconfigured. Ask an administrator to review them.")
+	default:
+		common.SysError("playground sandbox unavailable: " + err.Error())
+		playgroundExecutionError(c, http.StatusServiceUnavailable, "sandbox_unavailable", "OS isolation is required. Ask an administrator to check the sandbox worker.")
+	}
+}
 
 func sanitizePlaygroundID(raw string) string {
-	clean := safePlaygroundIDRe.ReplaceAllString(strings.TrimSpace(raw), "")
-	if len(clean) > 64 {
-		clean = clean[:64]
+	if !safePlaygroundIDRe.MatchString(raw) {
+		return ""
 	}
-	return clean
+	return raw
 }
 
 func sanitizePlaygroundFilename(name string) string {
@@ -102,8 +150,8 @@ func formatContentDispositionAttachment(filename string) string {
 
 func playgroundWorkspacePath(userId int, chatUUID string) string {
 	safeChat := sanitizePlaygroundID(chatUUID)
-	if safeChat == "" {
-		safeChat = "default"
+	if safeChat == "" || userId <= 0 {
+		return ""
 	}
 	return filepath.Join(playgroundWorkspacesRootDir, fmt.Sprintf("%d", userId), safeChat)
 }
@@ -150,13 +198,15 @@ type savePlaygroundChatRequest struct {
 func SavePlaygroundChat(c *gin.Context) {
 	userId := c.GetInt("id")
 	var req savePlaygroundChatRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		common.ApiErrorMsg(c, "invalid chat payload")
+	if !decodePlaygroundJSONBody(c, &req, maxPlaygroundChatSaveBytes) {
 		return
 	}
 	chatUUID := sanitizePlaygroundID(req.ChatUUID)
-	if chatUUID == "" {
+	if req.ChatUUID == "" {
 		chatUUID = model.GenerateShortPlaygroundID(12)
+	} else if chatUUID == "" {
+		playgroundExecutionError(c, http.StatusBadRequest, "sandbox_invalid_request", "invalid chat_uuid")
+		return
 	}
 	title := strings.TrimSpace(req.Title)
 	if len(title) > 200 {
@@ -187,10 +237,17 @@ func SavePlaygroundChat(c *gin.Context) {
 func DeletePlaygroundChat(c *gin.Context) {
 	userId := c.GetInt("id")
 	chatUUID := sanitizePlaygroundID(c.Param("chat_uuid"))
-	if chatUUID == "" {
+	if chatUUID == "" || userId <= 0 {
 		common.ApiErrorMsg(c, "chat_uuid is required")
 		return
 	}
+	path := playgroundWorkspacePath(userId, chatUUID)
+	release, err := service.LockSandboxWorkspace(c.Request.Context(), path)
+	if err != nil {
+		common.ApiErrorMsg(c, "workspace is unavailable")
+		return
+	}
+	defer release()
 	downloadPaths, err := model.DeletePlaygroundChatPermanently(userId, chatUUID)
 	if err != nil {
 		common.ApiError(c, err)
@@ -199,7 +256,9 @@ func DeletePlaygroundChat(c *gin.Context) {
 	for _, p := range downloadPaths {
 		_ = os.Remove(p)
 	}
-	_ = os.RemoveAll(playgroundWorkspacePath(userId, chatUUID))
+	if err := service.RemoveSandboxWorkspace(path); err != nil {
+		common.SysError("playground workspace cleanup failed: " + err.Error())
+	}
 	common.ApiSuccess(c, gin.H{"deleted": true, "chat_uuid": chatUUID})
 }
 
@@ -209,9 +268,18 @@ func DeletePlaygroundChat(c *gin.Context) {
 // RTF, EPUB, CSV, SQL, code, and text files).
 func UploadPlaygroundWorkspaceFile(c *gin.Context) {
 	userId := c.GetInt("id")
-	chatUUID := sanitizePlaygroundID(c.PostForm("chat_uuid"))
-	if chatUUID == "" {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxPlaygroundUploadBytes+1024*1024)
+	rawChat := c.PostForm("chat_uuid")
+	if c.Request.MultipartForm != nil {
+		defer c.Request.MultipartForm.RemoveAll()
+	}
+	chatUUID := sanitizePlaygroundID(rawChat)
+	if rawChat == "" {
 		chatUUID = "default"
+	}
+	if chatUUID == "" || userId <= 0 {
+		playgroundExecutionError(c, http.StatusBadRequest, "sandbox_invalid_request", "invalid chat_uuid")
+		return
 	}
 
 	fileHeader, err := c.FormFile("file")
@@ -231,37 +299,29 @@ func UploadPlaygroundWorkspaceFile(c *gin.Context) {
 	}
 
 	workspaceDir := playgroundWorkspacePath(userId, chatUUID)
-	if err := service.EnsureWritableStorageDir(workspaceDir); err != nil {
-		common.ApiError(c, err)
+	release, err := service.LockSandboxWorkspace(c.Request.Context(), workspaceDir)
+	if err != nil {
+		playgroundExecutionError(c, http.StatusServiceUnavailable, "sandbox_workspace_unavailable", "Sandbox workspace is unavailable.")
 		return
 	}
+	defer release()
 
 	src, err := fileHeader.Open()
 	if err != nil {
-		common.ApiError(c, err)
+		common.SysError("playground upload could not open multipart file: " + err.Error())
+		playgroundExecutionError(c, http.StatusBadRequest, "sandbox_invalid_upload", "Uploaded file could not be read.")
 		return
 	}
 	defer func() { _ = src.Close() }()
 
 	data, err := io.ReadAll(io.LimitReader(src, maxPlaygroundUploadBytes+1))
 	if err != nil {
-		common.ApiError(c, err)
+		common.SysError("playground upload read failed: " + err.Error())
+		playgroundExecutionError(c, http.StatusBadRequest, "sandbox_invalid_upload", "Uploaded file could not be read.")
 		return
 	}
 	if int64(len(data)) > maxPlaygroundUploadBytes {
 		common.ApiErrorMsg(c, "file exceeds maximum 50 MB upload size")
-		return
-	}
-
-	var curSize int64
-	_ = filepath.Walk(workspaceDir, func(_ string, info os.FileInfo, wErr error) error {
-		if wErr == nil && info != nil && !info.IsDir() {
-			curSize += info.Size()
-		}
-		return nil
-	})
-	if curSize+int64(len(data)) > maxContainerBytes {
-		common.ApiErrorMsg(c, fmt.Sprintf("session workspace storage limit exceeded (%d MB)", setting.CodeExecPerContainerStorageMB))
 		return
 	}
 
@@ -270,9 +330,8 @@ func UploadPlaygroundWorkspaceFile(c *gin.Context) {
 		rawFilename = fileHeader.Filename
 	}
 	safeName := sanitizePlaygroundFilename(rawFilename)
-	dstPath := filepath.Join(workspaceDir, safeName)
-	if err := os.WriteFile(dstPath, data, 0o644); err != nil {
-		common.ApiError(c, err)
+	if err := service.WriteSandboxWorkspaceFile(workspaceDir, safeName, data, maxContainerBytes); err != nil {
+		playgroundExecutionError(c, http.StatusBadRequest, "sandbox_workspace_unavailable", "Workspace upload was refused: invalid file or storage limit.")
 		return
 	}
 
@@ -323,13 +382,16 @@ func playgroundExecutionError(c *gin.Context, status int, code, message string) 
 func ExecutePlaygroundCode(c *gin.Context) {
 	userId := c.GetInt("id")
 	var req executePlaygroundCodeRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		playgroundExecutionError(c, http.StatusBadRequest, "sandbox_invalid_request", "invalid code execution request")
+	if !decodePlaygroundJSONBody(c, &req, maxPlaygroundArtifactRequestBytes) {
 		return
 	}
 	chatUUID := sanitizePlaygroundID(req.ChatUUID)
-	if chatUUID == "" {
+	if req.ChatUUID == "" {
 		chatUUID = "default"
+	}
+	if chatUUID == "" || userId <= 0 {
+		playgroundExecutionError(c, http.StatusBadRequest, "sandbox_invalid_request", "invalid chat_uuid")
+		return
 	}
 
 	// Reject a disabled sandbox before creating any workspace directory, so a
@@ -340,10 +402,6 @@ func ExecutePlaygroundCode(c *gin.Context) {
 	}
 
 	workspaceDir := playgroundWorkspacePath(userId, chatUUID)
-	if err := service.EnsureWritableStorageDir(workspaceDir); err != nil {
-		playgroundExecutionError(c, http.StatusServiceUnavailable, "sandbox_workspace_unavailable", "The sandbox workspace is unavailable. Ask an administrator to check storage and permissions.")
-		return
-	}
 	res, err := service.ExecutePlaygroundCode(c.Request.Context(), service.SandboxExecRequest{
 		UserID:       userId,
 		ChatUUID:     chatUUID,
@@ -354,21 +412,7 @@ func ExecutePlaygroundCode(c *gin.Context) {
 		Env:          req.Env,
 	})
 	if err != nil {
-		switch {
-		case errors.Is(err, service.ErrSandboxDisabled):
-			playgroundExecutionError(c, http.StatusForbidden, "sandbox_disabled", "Code execution is disabled by the administrator.")
-		case errors.Is(err, service.ErrSandboxBusy):
-			playgroundExecutionError(c, http.StatusServiceUnavailable, "sandbox_busy", "The sandbox is busy. Try again later.")
-		case errors.Is(err, service.ErrSandboxWorkspaceFull):
-			playgroundExecutionError(c, http.StatusRequestEntityTooLarge, "sandbox_workspace_full", "Sandbox storage is full. Free space or start a new chat.")
-		case errors.Is(err, service.ErrSandboxWorkspaceUnavailable):
-			playgroundExecutionError(c, http.StatusServiceUnavailable, "sandbox_workspace_unavailable", "The sandbox workspace is unavailable. Ask an administrator to check storage and permissions.")
-		default:
-			// Keep worker stderr and host paths out of the tool transcript, but
-			// record the actual isolation failure in the server log for admins.
-			common.SysError("playground sandbox unavailable: " + err.Error())
-			playgroundExecutionError(c, http.StatusServiceUnavailable, "sandbox_unavailable", "OS isolation is required. Ask an administrator to check the sandbox worker.")
-		}
+		respondPlaygroundExecutionError(c, err)
 		return
 	}
 	common.ApiSuccess(c, res)
@@ -389,13 +433,16 @@ type createPlaygroundDownloadRequest struct {
 func CreatePlaygroundDownloadFile(c *gin.Context) {
 	userId := c.GetInt("id")
 	var req createPlaygroundDownloadRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		common.ApiErrorMsg(c, "invalid download file request")
+	if !decodePlaygroundJSONBody(c, &req, maxPlaygroundDownloadRequestBytes) {
 		return
 	}
 	chatUUID := sanitizePlaygroundID(req.ChatUUID)
-	if chatUUID == "" {
+	if req.ChatUUID == "" {
 		chatUUID = "default"
+	}
+	if chatUUID == "" || userId <= 0 {
+		playgroundExecutionError(c, http.StatusBadRequest, "sandbox_invalid_request", "invalid chat_uuid")
+		return
 	}
 
 	safeName := sanitizePlaygroundFilename(req.Filename)
@@ -424,14 +471,20 @@ func CreatePlaygroundDownloadFile(c *gin.Context) {
 		data = buf.Bytes()
 	case strings.TrimSpace(req.WorkspacePath) != "":
 		wsDir := playgroundWorkspacePath(userId, chatUUID)
-		rel := filepath.Clean(strings.TrimPrefix(strings.TrimSpace(req.WorkspacePath), "/"))
-		if strings.HasPrefix(rel, "..") || filepath.IsAbs(rel) {
+		rel := strings.TrimPrefix(strings.TrimSpace(req.WorkspacePath), "/workspace/")
+		if !filepath.IsLocal(rel) || strings.Contains(rel, "\\") || strings.Contains(rel, ":") {
 			common.ApiErrorMsg(c, "invalid workspace_path")
 			return
 		}
-		data, err = os.ReadFile(filepath.Join(wsDir, rel))
+		release, lockErr := service.LockSandboxWorkspace(c.Request.Context(), wsDir)
+		if lockErr != nil {
+			common.ApiErrorMsg(c, "workspace is unavailable")
+			return
+		}
+		data, err = service.ReadSandboxWorkspaceFile(wsDir, rel, maxPlaygroundUploadBytes)
+		release()
 		if err != nil {
-			common.ApiErrorMsg(c, "workspace file not found: "+rel)
+			common.ApiErrorMsg(c, "workspace file is unavailable or exceeds the download limit")
 			return
 		}
 		if strings.TrimSpace(req.Filename) == "" {
@@ -462,26 +515,38 @@ func CreatePlaygroundDownloadFile(c *gin.Context) {
 		maxGlobalGB = 20
 	}
 	maxGlobalBytes := int64(maxGlobalGB * 1024 * 1024 * 1024)
-	usedBytes, _ := model.GetTotalPlaygroundDownloadBytes()
-	if usedBytes+int64(len(data)) > maxGlobalBytes {
-		common.ApiErrorMsg(c, "global playground downloads storage quota reached")
-		return
-	}
-
 	retentionHours := setting.PlaygroundDownloadsRetentionHr
 	if retentionHours <= 0 {
 		retentionHours = 72
 	}
 
+	// Serialize quota check, file publication and metadata insert in this
+	// process. Multi-instance deployments still need a shared quota/lock store.
+	playgroundDownloadQuotaMu.Lock()
+	defer playgroundDownloadQuotaMu.Unlock()
+
+	usedBytes, err := model.GetTotalPlaygroundDownloadBytes()
+	if err != nil {
+		common.SysError("playground download quota lookup failed: " + err.Error())
+		playgroundExecutionError(c, http.StatusServiceUnavailable, "sandbox_download_unavailable", "Download storage is unavailable.")
+		return
+	}
+	if usedBytes+int64(len(data)) > maxGlobalBytes {
+		common.ApiErrorMsg(c, "global playground downloads storage quota reached")
+		return
+	}
+
 	fileUUID := model.GenerateShortPlaygroundID(12)
-	userDir := filepath.Join(playgroundDownloadsRootDir, fmt.Sprintf("%d", userId))
+	userDir := filepath.Join(playgroundDownloadsRootDir, strconv.Itoa(userId))
 	if err := service.EnsureWritableStorageDir(userDir); err != nil {
-		common.ApiError(c, err)
+		common.SysError("playground download storage unavailable: " + err.Error())
+		playgroundExecutionError(c, http.StatusServiceUnavailable, "sandbox_workspace_unavailable", "Download storage is unavailable.")
 		return
 	}
 	storagePath := filepath.Join(userDir, fileUUID+"_"+safeName)
 	if err := os.WriteFile(storagePath, data, 0o644); err != nil {
-		common.ApiError(c, err)
+		common.SysError("playground download write failed: " + err.Error())
+		playgroundExecutionError(c, http.StatusServiceUnavailable, "sandbox_workspace_unavailable", "Download could not be stored.")
 		return
 	}
 
@@ -507,7 +572,8 @@ func CreatePlaygroundDownloadFile(c *gin.Context) {
 	}
 	if err := model.CreatePlaygroundDownloadFile(record); err != nil {
 		_ = os.Remove(storagePath)
-		common.ApiError(c, err)
+		common.SysError("playground download metadata create failed: " + err.Error())
+		playgroundExecutionError(c, http.StatusServiceUnavailable, "sandbox_download_unavailable", "Download could not be saved.")
 		return
 	}
 
@@ -521,32 +587,70 @@ func CreatePlaygroundDownloadFile(c *gin.Context) {
 	})
 }
 
+func playgroundDownloadPathAllowed(userID int, storagePath string) (string, bool) {
+	if userID <= 0 || strings.TrimSpace(storagePath) == "" {
+		return "", false
+	}
+	rootAbs, err := filepath.Abs(playgroundDownloadsRootDir)
+	if err != nil {
+		return "", false
+	}
+	pathAbs, err := filepath.Abs(storagePath)
+	if err != nil {
+		return "", false
+	}
+	rel, err := filepath.Rel(rootAbs, pathAbs)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", false
+	}
+	parts := strings.Split(filepath.ToSlash(rel), "/")
+	if len(parts) < 2 || parts[0] != strconv.Itoa(userID) {
+		return "", false
+	}
+	return filepath.Join(parts[1:]...), true
+}
+
 func DownloadPlaygroundFile(c *gin.Context) {
+	userId := c.GetInt("id")
 	fileUUID := sanitizePlaygroundID(c.Param("file_uuid"))
-	if fileUUID == "" {
+	if fileUUID == "" || userId <= 0 {
 		c.Status(http.StatusBadRequest)
 		return
 	}
 	rec, err := model.GetPlaygroundDownloadFileByUUID(fileUUID)
-	if err != nil {
+	if err != nil || rec.UserId != userId {
 		c.JSON(http.StatusNotFound, gin.H{"success": false, "message": "file not found or expired"})
 		return
 	}
-	if rec.ExpiresAt > 0 && time.Now().Unix() > rec.ExpiresAt {
+	if rec.ExpiresAt > 0 && time.Now().Unix() >= rec.ExpiresAt {
 		c.JSON(http.StatusGone, gin.H{"success": false, "message": "file has expired"})
 		return
 	}
-	if _, err := os.Stat(rec.StoragePath); err != nil {
+	storagePath, allowed := playgroundDownloadPathAllowed(userId, rec.StoragePath)
+	if !allowed {
+		common.SysError("playground download path outside user storage: user=" + strconv.Itoa(userId) + " file=" + rec.FileUUID)
+		c.JSON(http.StatusNotFound, gin.H{"success": false, "message": "file not found or expired"})
+		return
+	}
+	file, err := os.OpenInRoot(filepath.Join(playgroundDownloadsRootDir, strconv.Itoa(userId)), storagePath)
+	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"success": false, "message": "file no longer exists on server"})
 		return
 	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		c.JSON(http.StatusNotFound, gin.H{"success": false, "message": "file no longer exists on server"})
+		return
+	}
+	c.Header("Cache-Control", "private, no-store")
 	c.Header("X-Content-Type-Options", "nosniff")
 	c.Header("Content-Security-Policy", "default-src 'none'; sandbox")
 	c.Header("X-Frame-Options", "DENY")
 	c.Header("Referrer-Policy", "no-referrer")
 	c.Header("Content-Disposition", formatContentDispositionAttachment(rec.Filename))
 	c.Header("Content-Type", "application/octet-stream")
-	c.File(rec.StoragePath)
+	http.ServeContent(c.Writer, c.Request, rec.Filename, info.ModTime(), file)
 }
 
 func DownloadPlaygroundArtifactZip(c *gin.Context) {
@@ -605,7 +709,15 @@ func GetPublicPlaygroundArtifact(c *gin.Context) {
 		c.JSON(http.StatusGone, gin.H{"success": false, "message": "artifact expired after 3 days of inactivity"})
 		return
 	}
-	model.TouchPlaygroundChatLastAccessed(chat.Id)
+	active, touchErr := model.TouchPlaygroundChatArtifact(chat.Id)
+	if touchErr != nil {
+		common.ApiError(c, touchErr)
+		return
+	}
+	if !active {
+		c.JSON(http.StatusGone, gin.H{"success": false, "message": "artifact expired after 3 days of inactivity"})
+		return
+	}
 
 	files := map[string]string{}
 	env := map[string]string{}
@@ -639,13 +751,16 @@ type renderPlaygroundArtifactRequest struct {
 func RenderPlaygroundArtifact(c *gin.Context) {
 	userId := c.GetInt("id")
 	var req renderPlaygroundArtifactRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		common.ApiErrorMsg(c, "invalid artifact render request")
+	if !decodePlaygroundJSONBody(c, &req, maxPlaygroundArtifactRequestBytes) {
 		return
 	}
 	chatUUID := sanitizePlaygroundID(req.ChatUUID)
-	if chatUUID == "" {
+	if req.ChatUUID == "" {
 		chatUUID = "default"
+	}
+	if chatUUID == "" || userId <= 0 {
+		playgroundExecutionError(c, http.StatusBadRequest, "sandbox_invalid_request", "invalid chat_uuid")
+		return
 	}
 	res, err := service.RenderPlaygroundArtifact(
 		c.Request.Context(),
@@ -661,7 +776,7 @@ func RenderPlaygroundArtifact(c *gin.Context) {
 		},
 	)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": err.Error()})
+		respondPlaygroundExecutionError(c, err)
 		return
 	}
 	common.ApiSuccess(c, res)
@@ -686,8 +801,6 @@ func RenderPublicPlaygroundArtifact(c *gin.Context) {
 		c.JSON(http.StatusGone, gin.H{"success": false, "message": "artifact expired after 3 days of inactivity"})
 		return
 	}
-	model.TouchPlaygroundChatLastAccessed(chat.Id)
-
 	var req struct {
 		Entry  string            `json:"entry"`
 		Method string            `json:"method"`
@@ -695,7 +808,19 @@ func RenderPublicPlaygroundArtifact(c *gin.Context) {
 		Query  map[string]string `json:"query"`
 		Body   map[string]string `json:"body"`
 	}
-	_ = c.ShouldBindJSON(&req)
+	if !decodePlaygroundJSONBody(c, &req, maxPlaygroundArtifactRequestBytes) {
+		return
+	}
+
+	active, touchErr := model.TouchPlaygroundChatArtifact(chat.Id)
+	if touchErr != nil {
+		common.ApiError(c, touchErr)
+		return
+	}
+	if !active {
+		c.JSON(http.StatusGone, gin.H{"success": false, "message": "artifact expired after 3 days of inactivity"})
+		return
+	}
 
 	files := map[string]string{}
 	env := map[string]string{}
@@ -717,7 +842,7 @@ func RenderPublicPlaygroundArtifact(c *gin.Context) {
 		},
 	)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": err.Error()})
+		respondPlaygroundExecutionError(c, err)
 		return
 	}
 	common.ApiSuccess(c, res)
@@ -741,8 +866,19 @@ func RunPlaygroundCleanupOnce() {
 	idleCutoff := now - int64(playgroundArtifactIdleDays*24*3600)
 	if staleChats, err := model.ListStaleArtifactChats(idleCutoff); err == nil {
 		for _, ch := range staleChats {
-			_ = model.ClearChatArtifactsByID(ch.Id)
-			_ = os.RemoveAll(playgroundWorkspacePath(ch.UserId, ch.ChatUUID))
+			path := playgroundWorkspacePath(ch.UserId, ch.ChatUUID)
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			release, err := service.LockSandboxWorkspace(ctx, path)
+			if err == nil {
+				cleared, clearErr := model.ClearStalePlaygroundArtifacts(ch.Id, idleCutoff)
+				if clearErr == nil && cleared {
+					if removeErr := service.RemoveSandboxWorkspace(path); removeErr != nil {
+						common.SysError("playground artifact workspace cleanup failed: " + removeErr.Error())
+					}
+				}
+				release()
+			}
+			cancel()
 		}
 	}
 }

@@ -29,7 +29,16 @@ export type ComboboxInputOption = {
   icon?: React.ReactNode
 }
 
-interface ComboboxInputProps {
+interface ComboboxInputProps extends Omit<
+  React.ComponentPropsWithoutRef<typeof Input>,
+  | 'value'
+  | 'onChange'
+  | 'onKeyDown'
+  | 'onFocus'
+  | 'type'
+  | 'role'
+  | 'defaultValue'
+> {
   options: ComboboxInputOption[]
   value?: string
   onValueChange: (value: string) => void
@@ -51,6 +60,7 @@ export function ComboboxInput({
   id,
   allowCustomValue = false,
   openOnFocus = true,
+  ...inputProps
 }: ComboboxInputProps) {
   const { t } = useTranslation()
   const [open, setOpen] = React.useState(false)
@@ -60,6 +70,7 @@ export function ComboboxInput({
   const inputRef = React.useRef<HTMLInputElement>(null)
   const listRef = React.useRef<HTMLUListElement>(null)
   const pointerFocusRef = React.useRef(false)
+  const listId = React.useId()
   const selectedOption = React.useMemo(
     () => options.find((option) => option.value === value),
     [options, value]
@@ -108,6 +119,7 @@ export function ComboboxInput({
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (!open && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+      e.preventDefault()
       setOpen(true)
       return
     }
@@ -154,13 +166,10 @@ export function ComboboxInput({
     item?.scrollIntoView({ block: 'nearest' })
   }, [highlightedIndex])
 
-  const showDropdown =
-    open &&
-    (filteredOptions.length > 0 || (allowCustomValue && searchValue.trim()))
-
   return (
     <div ref={containerRef} className='relative'>
       <Input
+        {...inputProps}
         ref={inputRef}
         id={id}
         type='text'
@@ -168,6 +177,12 @@ export function ComboboxInput({
         aria-expanded={open}
         aria-haspopup='listbox'
         aria-autocomplete='list'
+        aria-controls={open && filteredOptions.length > 0 ? listId : undefined}
+        aria-activedescendant={
+          open && highlightedIndex >= 0
+            ? `${listId}-option-${highlightedIndex}`
+            : undefined
+        }
         autoComplete='off'
         placeholder={placeholder}
         value={displayValue}
@@ -197,17 +212,19 @@ export function ComboboxInput({
       />
       <ChevronsUpDown className='pointer-events-none absolute top-1/2 right-3 size-4 shrink-0 -translate-y-1/2 opacity-50' />
 
-      {showDropdown && (
+      {open && (
         <div className='bg-popover text-popover-foreground absolute top-full z-100 mt-1 w-full rounded-md border shadow-md'>
           {filteredOptions.length > 0 ? (
             <ul
               ref={listRef}
+              id={listId}
               role='listbox'
               className='max-h-[200px] overflow-y-auto p-1'
             >
               {filteredOptions.map((option, index) => (
                 <li
                   key={option.value}
+                  id={`${listId}-option-${index}`}
                   role='option'
                   aria-selected={value === option.value}
                   data-highlighted={index === highlightedIndex}
@@ -235,7 +252,7 @@ export function ComboboxInput({
               ))}
             </ul>
           ) : (
-            <div className='px-2 py-6 text-center text-sm'>
+            <div role='status' className='px-2 py-6 text-center text-sm'>
               {t(emptyText)}
               {allowCustomValue && searchValue.trim() && (
                 <div className='text-muted-foreground mt-1 text-xs'>

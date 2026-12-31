@@ -14,6 +14,13 @@ import {
   DialogTrigger,
 } from '@/components/ui/dialog'
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import {
   ADMIN_PERMISSION_RESOURCES,
   hasPermission,
 } from '@/lib/admin-permissions'
@@ -166,19 +173,24 @@ export function UserArchiveDownload(props: {
           <label htmlFor={formatId} className='text-sm font-medium'>
             {t('Archive format')}
           </label>
-          <select
-            id={formatId}
+          <Select
             value={format}
             disabled={mutation.isPending}
-            onChange={(event) =>
-              setFormat(event.target.value as UserArchiveFormat)
-            }
-            className='bg-background h-9 w-full rounded-md border px-3 text-sm disabled:opacity-50'
+            onValueChange={(value) => {
+              if (value === 'zip' || value === 'tar' || value === 'tar.gz') {
+                setFormat(value)
+              }
+            }}
           >
-            <option value='zip'>ZIP</option>
-            <option value='tar'>TAR</option>
-            <option value='tar.gz'>TAR.GZ</option>
-          </select>
+            <SelectTrigger id={formatId} className='w-full'>
+              <SelectValue>{format.toUpperCase()}</SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value='zip'>ZIP</SelectItem>
+              <SelectItem value='tar'>TAR</SelectItem>
+              <SelectItem value='tar.gz'>TAR.GZ</SelectItem>
+            </SelectContent>
+          </Select>
         </div>
         {mutation.isPending && (
           <p role='status' className='text-muted-foreground text-sm'>

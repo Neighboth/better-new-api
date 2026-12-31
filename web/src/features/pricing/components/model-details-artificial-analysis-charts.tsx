@@ -90,6 +90,8 @@ export function ModelComparisonChart(props: {
   options: ArtificialAnalysisComparisonOption[]
   selectedId: string
   onSelect: (id: string) => void
+  siteName: string
+  siteValues: Record<string, string | undefined>
 }) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.language)
@@ -134,6 +136,9 @@ export function ModelComparisonChart(props: {
             maxValue > 0
               ? Math.max(2, Math.round((Math.abs(row.value) / maxValue) * 100))
               : 0
+          const siteValue = row.isCurrent
+            ? props.siteValues[active.id]
+            : undefined
           return (
             <li
               key={row.id}
@@ -176,13 +181,25 @@ export function ModelComparisonChart(props: {
                   />
                 </div>
               </div>
-              <span className='text-foreground font-mono tabular-nums'>
-                {formatMetricValue(row.value, active.id, {
-                  t,
-                  locale,
-                  kind: active.kind,
-                })}
-              </span>
+              <div className='text-right'>
+                <span className='text-foreground font-mono tabular-nums'>
+                  {formatMetricValue(row.value, active.id, {
+                    t,
+                    locale,
+                    kind: active.kind,
+                  })}
+                </span>
+                {['price', 'speed', 'latency'].includes(active.kind) && (
+                  <span className='text-muted-foreground ml-1'>
+                    ({t('Official API')})
+                  </span>
+                )}
+                {siteValue && (
+                  <div className='text-muted-foreground max-w-40 text-[10px] wrap-anywhere'>
+                    {siteValue} · {props.siteName} ({t('this site')})
+                  </div>
+                )}
+              </div>
             </li>
           )
         })}

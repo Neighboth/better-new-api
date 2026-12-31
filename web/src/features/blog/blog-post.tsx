@@ -138,7 +138,11 @@ export function BlogPostPage(props: BlogPostPageProps) {
           />
         ) : null}
 
-        <BlogMarkdown content={post.content} />
+        <BlogMarkdown
+          content={post.content}
+          postId={post.id}
+          locale={i18n.language}
+        />
 
         <div className='flex items-center gap-2 border-y py-3'>
           <ReactionButtons

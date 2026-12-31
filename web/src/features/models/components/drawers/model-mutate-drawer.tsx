@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, ChevronDown, Loader2, Trash2 } from 'lucide-react'
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react'
 import { useForm } from 'react-hook-form'
@@ -36,11 +36,13 @@ import {
 import { JsonEditor } from '@/components/json-editor'
 import { TagInput } from '@/components/tag-input'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import {
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
 } from '@/components/ui/collapsible'
+import { ComboboxInput } from '@/components/ui/combobox-input'
 import {
   Form,
   FormControl,
@@ -74,6 +76,12 @@ import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { useSiteModelOptions } from '@/features/channels/hooks/use-site-model-options'
 import {
+  getModelDonationSettings,
+  saveModelDonationSettings,
+} from '@/features/payments/api'
+import { ModelDonationSettings } from '@/features/payments/components/model-donation-settings'
+import type { ModelDonationValue } from '@/features/payments/types'
+import {
   useSystemOptions,
   getOptionValue,
 } from '@/features/system-settings/hooks/use-system-options'
@@ -93,6 +101,7 @@ import { createModel, updateModel, getModel, getVendors } from '../../api'
 import { getNameRuleOptions, ENDPOINT_TEMPLATES } from '../../constants'
 import { modelsQueryKeys, vendorsQueryKeys, parseModelTags } from '../../lib'
 import type { Model } from '../../types'
+import { ModelStatusFields } from './model-status-fields'
 
 // Extended schema for ratio configuration (internal form state only)
 const extendedModelFormSchema = z.object({
@@ -115,6 +124,15 @@ const extendedModelFormSchema = z.object({
   pin_color: z.string().optional(),
   announcement_bar: z.string().optional(),
   artificial_analysis_id: z.string().optional(),
+  artificial_analysis_disabled: z.boolean(),
+  input_modalities: z.array(
+    z.enum(['text', 'image', 'audio', 'video', 'file'])
+  ),
+  output_modalities: z.array(
+    z.enum(['text', 'image', 'audio', 'video', 'file'])
+  ),
+  official_status_provider: z.string().optional(),
+  official_status_component: z.string().optional(),
   prompt_model_enabled: z.boolean().optional(),
   prompt_model_backend: z.string().optional(),
   prompt_model_system_prompt: z.string().optional(),
@@ -303,6 +321,8 @@ function readPricingConfig(
   }
 }
 
+const emptyDonations: ModelDonationValue = { enabled: false, providers: [] }
+
 type ModelMutateDrawerProps = {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -325,6 +345,32 @@ export function ModelMutateDrawer({
   const currentModelId = currentRow?.id
   const isEditing = Boolean(currentModelId)
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [createdId, setCreatedId] = useState<number>()
+  const [donationDraft, setDonationDraft] = useState<ModelDonationValue>()
+  const [donationError, setDonationError] = useState<
+    'provider' | 'save' | 'id'
+  >()
+  useEffect(() => {
+    setCreatedId(undefined)
+    setDonationDraft(undefined)
+    setDonationError(undefined)
+  }, [open, currentModelId])
+
+  const donationSettings = useQuery({
+    queryKey: ['payments', 'model', currentModelId, 'settings'],
+    queryFn: () => getModelDonationSettings(currentModelId ?? 0),
+    enabled: open && isEditing,
+    refetchOnWindowFocus: false,
+    retry: false,
+  })
+  const donations = donationDraft ?? donationSettings.data ?? emptyDonations
+  const donationBlocked =
+    isEditing && (!donationSettings.isSuccess || donationSettings.isFetching)
+  const { mutateAsync: saveDonations } = useMutation({
+    mutationFn: ({ id, value }: { id: number; value: ModelDonationValue }) =>
+      saveModelDonationSettings(id, value),
+    retry: false,
+  })
   const [pricingMode, setPricingMode] = useState<PricingMode>('per-token')
   const [chargeScope, setChargeScope] = useState<ChargeScope>('all')
   const [pricingSubMode, setPricingSubMode] = useState<PricingSubMode>('ratio')
@@ -456,6 +502,9 @@ export function ModelMutateDrawer({
     resolver: zodResolver(extendedModelFormSchema),
     defaultValues: {
       model_name: '',
+      display_name: '',
+      tagline: '',
+      property_boxes: '',
       description: '',
       icon: '',
       tags: [],
@@ -469,6 +518,11 @@ export function ModelMutateDrawer({
       pin_color: 'amber',
       announcement_bar: '',
       artificial_analysis_id: '',
+      artificial_analysis_disabled: false,
+      input_modalities: [],
+      output_modalities: [],
+      official_status_provider: '',
+      official_status_component: '',
       prompt_model_enabled: false,
       prompt_model_backend: '',
       prompt_model_system_prompt: '',
@@ -526,8 +580,43 @@ export function ModelMutateDrawer({
     }
   }
 
-  // Load model data for editing and ratio configuration
+  // The options request can complete after typing starts. Hydrate only the
+  // price fields in that case, never reset the rest of an open draft.
+  const initialized = useRef<{ key: string; priced: boolean } | null>(null)
+  const initialModelName = currentRow?.model_name || ''
   useEffect(() => {
+    if (!open) {
+      initialized.current = null
+      return
+    }
+    if (isEditing && !modelData?.data) return
+    const key = isEditing
+      ? `edit:${currentModelId}`
+      : `create:${initialModelName}`
+    if (initialized.current?.key === key) {
+      if (!hasModelSettings || initialized.current.priced) return
+      initialized.current.priced = true
+      const name = isEditing ? modelData?.data?.model_name : initialModelName
+      if (!name || form.getValues('model_name') !== name) return
+      const keys = Object.keys(EMPTY_PRICING_FIELDS) as (keyof PricingFields)[]
+      if (
+        keys.some(
+          (field) => form.getFieldState(field).isDirty || form.getValues(field)
+        )
+      ) {
+        return
+      }
+      const pricing = readPricingConfig(modelSettingsRef.current, name)
+      setLoadedPricingName(name)
+      setPricingMode(pricing.mode)
+      setChargeScope(pricing.chargeScope)
+      setPromptPrice(pricing.promptPrice)
+      setCompletionPrice(pricing.completionPrice)
+      setAdvancedOpen(pricing.advancedOpen)
+      for (const field of keys) form.setValue(field, pricing.fields[field])
+      return
+    }
+    initialized.current = { key, priced: hasModelSettings }
     if (open && isEditing && modelData?.data) {
       const model = modelData.data
       setOldModelName(model.model_name)
@@ -536,7 +625,7 @@ export function ModelMutateDrawer({
         modelSettingsRef.current,
         model.model_name
       )
-      setLoadedPricingName(model.model_name)
+      setLoadedPricingName(hasModelSettings ? model.model_name : '')
       setPricingMode(pricing.mode)
       setChargeScope(pricing.chargeScope)
       setPromptPrice(pricing.promptPrice)
@@ -599,6 +688,13 @@ export function ModelMutateDrawer({
         pin_color: model.pin_color || 'amber',
         announcement_bar: model.announcement_bar || '',
         artificial_analysis_id: model.artificial_analysis_id || '',
+        artificial_analysis_disabled: Boolean(
+          model.artificial_analysis_disabled
+        ),
+        input_modalities: model.input_modalities || [],
+        output_modalities: model.output_modalities || [],
+        official_status_provider: model.official_status_provider || '',
+        official_status_component: model.official_status_component || '',
         prompt_model_enabled: Boolean(model.prompt_model_enabled),
         prompt_model_backend: model.prompt_model_backend || '',
         prompt_model_system_prompt: model.prompt_model_system_prompt || '',
@@ -608,10 +704,10 @@ export function ModelMutateDrawer({
       // Pre-fill model name if passed from missing models, along with any
       // pricing that name already has, so the user edits it instead of being
       // shown an empty form that hides existing configuration.
-      const modelName = currentRow?.model_name || ''
+      const modelName = initialModelName
       const pricing = readPricingConfig(modelSettingsRef.current, modelName)
       setOldModelName('')
-      setLoadedPricingName(modelName)
+      setLoadedPricingName(hasModelSettings ? modelName : '')
       setPricingSubMode('ratio')
       setPropertyBoxes([])
       setLocalizedData({
@@ -644,20 +740,45 @@ export function ModelMutateDrawer({
         pin_color: 'amber',
         announcement_bar: '',
         artificial_analysis_id: '',
+        artificial_analysis_disabled: false,
+        input_modalities: [],
+        output_modalities: [],
+        official_status_provider: '',
+        official_status_component: '',
         prompt_model_enabled: false,
         prompt_model_backend: '',
         prompt_model_system_prompt: '',
         ...pricing.fields,
       })
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, isEditing, modelData, currentRow, form, hasModelSettings])
+  }, [
+    open,
+    isEditing,
+    currentModelId,
+    modelData,
+    initialModelName,
+    form,
+    hasModelSettings,
+  ])
 
   const onSubmit = useCallback(
     async (values: ExtendedModelFormValues): Promise<void> => {
+      if (
+        !canWrite ||
+        isSubmitting ||
+        donationBlocked ||
+        donationError === 'id'
+      ) {
+        return
+      }
+      if (donations.enabled && donations.providers.length === 0) {
+        setDonationError('provider')
+        return
+      }
+      setDonationError(undefined)
       const promptEnabled = Boolean(values.prompt_model_enabled)
       const promptBackend = (values.prompt_model_backend ?? '').trim()
-      const promptText = (values.prompt_model_system_prompt ?? '').trim()
+      const promptText = values.prompt_model_system_prompt ?? ''
       if (promptEnabled) {
         if (!promptBackend) {
           toast.error(t('A background model is required for a prompt model.'))
@@ -669,7 +790,7 @@ export function ModelMutateDrawer({
           )
           return
         }
-        if (!promptText) {
+        if (!promptText.trim()) {
           toast.error(t('A system prompt is required for a prompt model.'))
           return
         }
@@ -700,15 +821,27 @@ export function ModelMutateDrawer({
           ...modelData
         } = submitData
 
-        const response =
-          isEditing && currentModelId
-            ? await updateModel({ ...modelData, id: currentModelId })
-            : await createModel(modelData)
+        // A retry after creating the model must target the same row, including
+        // edits made while recovering from a failed option or donation write.
+        const existingId = currentModelId || createdId
+        const response = existingId
+          ? await updateModel({ ...modelData, id: existingId })
+          : await createModel(modelData)
 
         if (response.success) {
+          const savedId = existingId || response.data?.id
+          if (!savedId || !Number.isSafeInteger(savedId) || savedId <= 0) {
+            setDonationError('id')
+            void queryClient.invalidateQueries({
+              queryKey: modelsQueryKeys.lists(),
+            })
+            return
+          }
+          if (!isEditing) setCreatedId(savedId)
           // Handle ratio configuration updates in system settings
           const finalModelName = values.model_name
-          const isSet = (v: any) => v !== undefined && v !== null && v !== ''
+          const isSet = (v: unknown) =>
+            v !== undefined && v !== null && v !== ''
           const hasRatioConfig =
             (pricingMode === 'per-request' && isSet(values.price)) ||
             ((pricingMode === 'per-token' ||
@@ -726,9 +859,16 @@ export function ModelMutateDrawer({
           const skipPricing =
             (finalModelName ?? '').trim().toLowerCase() === 'auto'
 
-          // Always process system settings updates if we have modelSettings
-          // This ensures we can remove stale entries even when clearing all pricing fields
-          if (modelSettings && !skipPricing) {
+          // Only a price that was loaded or explicitly entered belongs to
+          // this draft. A successful metadata POST alone cannot claim it.
+          const loadedOldPrice = Boolean(
+            existingId && oldModelName && oldModelName === loadedPricingName
+          )
+          const canWritePrice =
+            hasRatioConfig ||
+            loadedOldPrice ||
+            finalModelName === loadedPricingName
+          if (modelSettings && !skipPricing && canWritePrice) {
             // Read existing configurations
             const priceMap = safeJsonParse<Record<string, number>>(
               modelSettings.ModelPrice,
@@ -764,7 +904,11 @@ export function ModelMutateDrawer({
             )
 
             // Remove old model name entries if model name changed (always, even if no new config)
-            if (isEditing && oldModelName && oldModelName !== finalModelName) {
+            if (
+              loadedOldPrice &&
+              oldModelName &&
+              oldModelName !== finalModelName
+            ) {
               delete priceMap[oldModelName]
               delete ratioMap[oldModelName]
               delete cacheMap[oldModelName]
@@ -925,23 +1069,49 @@ export function ModelMutateDrawer({
 
             // Apply all updates (including deletions when clearing fields)
             for (const update of updates) {
-              await updateOption.mutateAsync(update)
+              const result = await updateOption.mutateAsync(update)
+              if (!result.success) return
             }
+            setLoadedPricingName(finalModelName)
           }
 
-          toast.success(
-            isEditing
-              ? 'Model updated successfully'
-              : 'Model created successfully'
-          )
-          queryClient.invalidateQueries({ queryKey: modelsQueryKeys.lists() })
-          queryClient.invalidateQueries({ queryKey: ['system-options'] })
+          setOldModelName(finalModelName)
+          void queryClient.invalidateQueries({
+            queryKey: modelsQueryKeys.lists(),
+          })
+          void queryClient.invalidateQueries({ queryKey: ['system-options'] })
+          void queryClient.invalidateQueries({ queryKey: ['pricing'] })
+          void queryClient.invalidateQueries({
+            queryKey: modelsQueryKeys.detail(savedId),
+            refetchType: 'none',
+          })
+          if (donationDraft) {
+            try {
+              await saveDonations({ id: savedId, value: donationDraft })
+            } catch {
+              setDonationError('save')
+              return
+            }
+            void queryClient.invalidateQueries({
+              queryKey: ['payments', 'model', savedId],
+            })
+          }
+          toast.success(t('Saved successfully'))
           onOpenChange(false)
         } else {
-          toast.error(response.message || 'Operation failed')
+          toast.error(
+            response.message
+              ? t(response.message, { defaultValue: response.message })
+              : t('Operation failed')
+          )
         }
       } catch (error: unknown) {
-        toast.error((error as Error)?.message || 'Operation failed')
+        const message = (error as Error)?.message
+        toast.error(
+          message
+            ? t(message, { defaultValue: message })
+            : t('Operation failed')
+        )
       } finally {
         setIsSubmitting(false)
       }
@@ -949,6 +1119,14 @@ export function ModelMutateDrawer({
     [
       isEditing,
       currentModelId,
+      createdId,
+      canWrite,
+      isSubmitting,
+      donationBlocked,
+      donationDraft,
+      donationError,
+      donations,
+      saveDonations,
       queryClient,
       onOpenChange,
       pricingMode,
@@ -971,7 +1149,12 @@ export function ModelMutateDrawer({
   }
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
+    <Sheet
+      open={open}
+      onOpenChange={(next) => {
+        if (!isSubmitting) onOpenChange(next)
+      }}
+    >
       <SheetContent className={sideDrawerContentClassName('sm:max-w-2xl')}>
         <SheetHeader className={sideDrawerHeaderClassName()}>
           <SheetTitle>
@@ -1034,38 +1217,17 @@ export function ModelMutateDrawer({
                       render={({ field }) => (
                         <FormItem>
                           <FormLabel>{t('Background model')}</FormLabel>
-                          <Select
-                            items={promptBackendOptions}
-                            value={field.value || undefined}
-                            onValueChange={(value) =>
-                              field.onChange(value ?? '')
-                            }
-                          >
-                            <FormControl>
-                              <SelectTrigger className='w-full'>
-                                <SelectValue
-                                  placeholder={t('Select background model')}
-                                />
-                              </SelectTrigger>
-                            </FormControl>
-                            <SelectContent alignItemWithTrigger={false}>
-                              <SelectGroup>
-                                {promptBackendOptions.map((option) => (
-                                  <SelectItem
-                                    key={option.value}
-                                    value={option.value}
-                                  >
-                                    {option.label}
-                                  </SelectItem>
-                                ))}
-                              </SelectGroup>
-                              {promptBackendOptions.length === 0 && (
-                                <div className='text-muted-foreground px-2 py-1.5 text-xs'>
-                                  {modelEmptyText}
-                                </div>
-                              )}
-                            </SelectContent>
-                          </Select>
+                          <FormControl>
+                            <ComboboxInput
+                              options={promptBackendOptions}
+                              value={field.value ?? ''}
+                              onValueChange={field.onChange}
+                              onBlur={field.onBlur}
+                              placeholder={t('Select background model')}
+                              emptyText={modelEmptyText}
+                              openOnFocus={false}
+                            />
+                          </FormControl>
                           <FormDescription>
                             {t(
                               'The model that actually generates the answer. Shown by display name.'
@@ -1193,6 +1355,119 @@ export function ModelMutateDrawer({
                       {t('The unique API identifier for this model')}
                     </FormDescription>
                     <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              <FormField
+                control={form.control}
+                name='artificial_analysis_disabled'
+                render={({ field }) => (
+                  <FormItem className={sideDrawerSwitchItemClassName()}>
+                    <div className='space-y-1'>
+                      <FormLabel>{t('Disable Artificial Analysis')}</FormLabel>
+                      <FormDescription>
+                        {t(
+                          'Hide official benchmarks and comparisons for this model.'
+                        )}
+                      </FormDescription>
+                    </div>
+                    <FormControl>
+                      <Switch
+                        checked={field.value}
+                        onCheckedChange={field.onChange}
+                      />
+                    </FormControl>
+                  </FormItem>
+                )}
+              />
+
+              {(['input_modalities', 'output_modalities'] as const).map(
+                (name) => (
+                  <FormField
+                    key={name}
+                    control={form.control}
+                    name={name}
+                    render={({ field }) => (
+                      <fieldset className='space-y-2 rounded-lg border p-3'>
+                        <legend className='px-1 text-sm font-medium'>
+                          {name === 'input_modalities'
+                            ? t('Input modalities')
+                            : t('Output modalities')}
+                        </legend>
+                        <div className='flex flex-wrap gap-4'>
+                          {(
+                            [
+                              ['text', 'Text'],
+                              ['image', 'Image'],
+                              ['audio', 'Audio'],
+                              ['video', 'Video'],
+                              ['file', 'File'],
+                            ] as const
+                          ).map(([value, label]) => (
+                            <label
+                              key={value}
+                              className='flex items-center gap-2 text-xs'
+                            >
+                              <Checkbox
+                                checked={field.value.includes(value)}
+                                onCheckedChange={(checked) =>
+                                  field.onChange(
+                                    checked
+                                      ? [...field.value, value]
+                                      : field.value.filter(
+                                          (item) => item !== value
+                                        )
+                                  )
+                                }
+                              />
+                              {t(label)}
+                            </label>
+                          ))}
+                        </div>
+                        <p className='text-muted-foreground text-xs'>
+                          {t(
+                            'Select only supported types. Leave empty when unknown.'
+                          )}
+                        </p>
+                      </fieldset>
+                    )}
+                  />
+                )
+              )}
+
+              <FormField
+                control={form.control}
+                name='official_status_provider'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('Official status')}</FormLabel>
+                    <FormControl>
+                      <ModelStatusFields
+                        provider={field.value || ''}
+                        component={
+                          form.watch('official_status_component') || ''
+                        }
+                        onProviderChange={(provider) => {
+                          field.onChange(provider)
+                          form.setValue('official_status_component', '', {
+                            shouldDirty: true,
+                          })
+                        }}
+                        onComponentChange={(component) =>
+                          form.setValue(
+                            'official_status_component',
+                            component,
+                            { shouldDirty: true }
+                          )
+                        }
+                      />
+                    </FormControl>
+                    <FormDescription>
+                      {t(
+                        'Select a built-in provider and one published component. The public chart keeps official incident-free time separate from measured request success.'
+                      )}
+                    </FormDescription>
                   </FormItem>
                 )}
               />
@@ -2495,6 +2770,52 @@ export function ModelMutateDrawer({
                 />
               </div>
             </SideDrawerSection>
+            <SideDrawerSection>
+              {isEditing && donationSettings.isError && (
+                <div
+                  role='alert'
+                  className='flex items-center justify-between gap-3'
+                >
+                  <span>{t('Donation settings could not be loaded')}</span>
+                  <Button
+                    type='button'
+                    variant='outline'
+                    onClick={() => void donationSettings.refetch()}
+                  >
+                    {t('Retry')}
+                  </Button>
+                </div>
+              )}
+              {donationBlocked && !donationSettings.isError && (
+                <p role='status'>{t('Loading...')}</p>
+              )}
+              {!donationBlocked && (
+                <ModelDonationSettings
+                  value={donations}
+                  disabled={!canWrite || isSubmitting || donationError === 'id'}
+                  onChange={(value) => {
+                    setDonationDraft(value)
+                    if (donationError === 'provider') {
+                      setDonationError(undefined)
+                    }
+                  }}
+                />
+              )}
+              {donationError && (
+                <p className='text-destructive text-sm' role='alert'>
+                  {donationError === 'provider' &&
+                    t('Select at least one payment provider')}
+                  {donationError === 'save' &&
+                    t(
+                      'The model was saved, but its donation settings were not. Try saving again.'
+                    )}
+                  {donationError === 'id' &&
+                    t(
+                      'The server did not return a model ID. Reopen the model before saving again.'
+                    )}
+                </p>
+              )}
+            </SideDrawerSection>
           </form>
         </Form>
 
@@ -2505,7 +2826,13 @@ export function ModelMutateDrawer({
             {t('Cancel')}
           </SheetClose>
           {canWrite && (
-            <Button form='model-form' type='submit' disabled={isSubmitting}>
+            <Button
+              form='model-form'
+              type='submit'
+              disabled={
+                isSubmitting || donationBlocked || donationError === 'id'
+              }
+            >
               {isSubmitting && (
                 <Loader2 className='mr-2 h-4 w-4 animate-spin' />
               )}

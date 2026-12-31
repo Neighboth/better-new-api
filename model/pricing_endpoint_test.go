@@ -7,9 +7,61 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestPricingChannelMultiplierIncludesCacheWithValidatedFallbacks(t *testing.T) {
+	resetPricingEndpointTestTables(t)
+	oldPrices := ratio_setting.ModelPrice2JSONString()
+	oldRatios := ratio_setting.ModelRatio2JSONString()
+	oldCompletion := ratio_setting.CompletionRatio2JSONString()
+	oldCache := ratio_setting.CacheRatio2JSONString()
+	t.Cleanup(func() {
+		require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(oldPrices))
+		require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(oldRatios))
+		require.NoError(t, ratio_setting.UpdateCompletionRatioByJSONString(oldCompletion))
+		require.NoError(t, ratio_setting.UpdateCacheRatioByJSONString(oldCache))
+	})
+	require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{}`))
+	require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"Model-A":2}`))
+	require.NoError(t, ratio_setting.UpdateCompletionRatioByJSONString(`{"Model-A":3}`))
+	require.NoError(t, ratio_setting.UpdateCacheRatioByJSONString(`{"Model-A":0.1}`))
+	tests := []struct {
+		raw        string
+		multiplier float64
+	}{
+		{`{"Model-A":0.5,"model-a":0.25,"*":2}`, 0.5},
+		{`{"model-a":0.25,"*":2}`, 0.25},
+		{`{"*":1.5,"default":3}`, 1.5},
+		{`{"Model-A":-1,"*":0.5}`, 0.5},
+		{`{"Model-A":1001,"default":0.5}`, 0.5},
+		{`{"*":1001}`, 1},
+		{`{"default":1000}`, 1000},
+	}
+	for index, test := range tests {
+		id := 800 + index
+		insertPricingEndpointChannel(t, id, constant.ChannelTypeOpenAI, dto.ChannelOtherSettings{})
+		require.NoError(t, DB.Model(&Channel{}).Where("id = ?", id).Update("model_ratio_override", test.raw).Error)
+		insertPricingEndpointAbility(t, id, "Model-A")
+	}
+	InitChannelCache()
+	var channels []PricingChannel
+	for _, pricing := range GetPricing() {
+		if pricing.ModelName == "Model-A" {
+			channels = pricing.Channels
+		}
+	}
+	require.Len(t, channels, len(tests))
+	for _, channel := range channels {
+		multiplier := tests[channel.Id-800].multiplier
+		assert.InDelta(t, 4*multiplier, channel.InputPrice, 1e-9, channel.Id)
+		assert.InDelta(t, 12*multiplier, channel.OutputPrice, 1e-9, channel.Id)
+		require.NotNil(t, channel.CachePrice, channel.Id)
+		assert.InDelta(t, 0.4*multiplier, *channel.CachePrice, 1e-9, channel.Id)
+	}
+}
 
 func resetPricingEndpointTestTables(t *testing.T) {
 	t.Helper()
@@ -76,6 +128,29 @@ func pricingEndpointTypesFromPricing(pricings []Pricing) map[string][]constant.E
 		byModel[pricing.ModelName] = pricing.SupportedEndpointTypes
 	}
 	return byModel
+}
+
+func TestPricingPublishesOnlyPersistedModelMetadataIDs(t *testing.T) {
+	resetPricingEndpointTestTables(t)
+	insertPricingEndpointChannel(t, 81, constant.ChannelTypeOpenAI, dto.ChannelOtherSettings{})
+	for _, name := range []string{"family-exact", "family-other", "no-metadata"} {
+		insertPricingEndpointAbility(t, 81, name)
+	}
+	require.NoError(t, DB.Create(&Model{Id: 741, ModelName: "family-", NameRule: NameRulePrefix}).Error)
+	require.NoError(t, DB.Create(&Model{Id: 932, ModelName: "family-exact"}).Error)
+	InitChannelCache()
+	payload, err := common.Marshal(GetPricing())
+	require.NoError(t, err)
+	var rows []struct {
+		Name string `json:"model_name"`
+		ID   int    `json:"id"`
+	}
+	require.NoError(t, common.Unmarshal(payload, &rows))
+	ids := make(map[string]int)
+	for _, row := range rows {
+		ids[row.Name] = row.ID
+	}
+	assert.Equal(t, map[string]int{"family-exact": 932, "family-other": 741, "no-metadata": 0}, ids)
 }
 
 func TestPricingMarksModelsServedOnlyByAgentOnlyChannels(t *testing.T) {

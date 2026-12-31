@@ -1,5 +1,8 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, render, screen } from '@testing-library/react'
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+
+import { api } from '@/lib/api'
 
 import { BlogInteractiveGuide } from '../blog-interactive-guide'
 import { BlogMarkdown } from '../blog-markdown'
@@ -12,6 +15,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   cleanup()
+  vi.restoreAllMocks()
   Reflect.deleteProperty(HTMLIFrameElement.prototype, 'credentialless')
 })
 
@@ -123,127 +127,36 @@ it('keeps the opaque frame sandbox for online tags with forms and frames', () =>
   ).toContain('connect-src https://other.example.org;')
 })
 
-it('routes fetch and iframe requests through the site server in server mode', () => {
-  const content =
-    '<interactive-html url="https://api.example.org" mode="server">\n<button onclick="fetch(\'/v1/echo\')">Send</button>\n</interactive-html>'
-  render(<BlogMarkdown content={content} />)
-  const frame = screen.getByTitle('Interactive example')
-  expect(frame).toHaveAttribute('sandbox', 'allow-scripts allow-forms')
-  const source = frame.getAttribute('srcdoc') ?? ''
-  expect(source).toContain(`connect-src ${window.location.origin};`)
-  expect(source).toContain(`frame-src ${window.location.origin};`)
-  expect(source).toContain('/api/blog/proxy?url=')
-  expect(source).toContain('&render=1')
-  expect(source).toContain("fetch('/v1/echo')")
-  expect(source).not.toContain('connect-src https://api.example.org')
-})
-
-it('proxies every HTTPS iframe, such as a Google Maps embed, through the site server in server mode', () => {
-  const content =
-    '<interactive-html url="https://api.example.org" mode="server">\n<iframe src="https://www.google.com/maps/embed?pb=test" title="Map"></iframe>\n</interactive-html>'
-  render(<BlogMarkdown content={content} />)
-  const source =
-    screen.getByTitle('Interactive example').getAttribute('srcdoc') ?? ''
-  expect(source).toContain('resolved.protocol!==\'https:\'')
-  expect(source).toContain("PROXY+encodeURIComponent(resolved.href)+'&render=1'")
-  expect(source).toContain('https://www.google.com/maps/embed?pb=test')
-})
-
-it('accepts the server token on an interactive-html fence', () => {
-  render(
-    <BlogMarkdown
-      content={
-        '```interactive-html https://api.example.org server\n<button>Send</button>\n```'
-      }
-    />
-  )
-  const source =
-    screen.getByTitle('Interactive example').getAttribute('srcdoc') ?? ''
-  expect(source).toContain(`connect-src ${window.location.origin};`)
-  expect(source).toContain('/api/blog/proxy?url=')
-  expect(source).toContain('<button>Send</button>')
-})
-
-it('accepts a bare server attribute on an interactive-html tag', () => {
-  render(
-    <BlogMarkdown
-      content={
-        '<interactive-html url="https://api.example.org" server>\n<button>Send</button>\n</interactive-html>'
-      }
-    />
-  )
-  const source =
-    screen.getByTitle('Interactive example').getAttribute('srcdoc') ?? ''
-  expect(source).toContain(`connect-src ${window.location.origin};`)
-  expect(source).toContain('/api/blog/proxy?url=')
-})
-
-it('accepts a quoted mode attribute token on an interactive-html fence', () => {
-  render(
-    <BlogMarkdown
-      content={
-        '```interactive-html https://api.example.org mode="server"\n<button>Send</button>\n```'
-      }
-    />
-  )
-  const source =
-    screen.getByTitle('Interactive example').getAttribute('srcdoc') ?? ''
-  expect(source).toContain(`connect-src ${window.location.origin};`)
-  expect(source).toContain('/api/blog/proxy?url=')
-})
-
-it('proxies URL objects and omits credentials from rewritten server-mode fetches', async () => {
-  render(
-    <BlogMarkdown
-      content={
-        '<interactive-html url="https://api.example.org" mode="server">\n<button>Send</button>\n</interactive-html>'
-      }
-    />
-  )
-  const source =
-    screen.getByTitle('Interactive example').getAttribute('srcdoc') ?? ''
-  const script = source.match(/<script>([\s\S]*?)<\/script>/)?.[1]
-  expect(script).toBeTruthy()
-  const calls: Array<{ url: string; init: RequestInit | undefined }> = []
-  const originalFetch = window.fetch
-  window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
-    calls.push({ url: String(input), init })
-    return Promise.resolve({} as Response)
-  }) as typeof window.fetch
-  try {
-    new Function(script ?? '')()
-    await window.fetch(new URL('https://api.example.org/v1/echo'), {
-      credentials: 'include',
+it.each([
+  '```interactive-html https://api.example.org server\n<button>Send</button>\n```',
+  '<interactive-html url="https://api.example.org" server>\n<button>Send</button>\n</interactive-html>',
+  '```interactive-html https://api.example.org mode="server" methods="GET,HEAD"\n<button>Send</button>\n```',
+  '<<<interactive-html https://api.example.org server\n<button>Send</button>\nEOF;',
+])(
+  'loads a published server block with a reader grant: %s',
+  async (content) => {
+    vi.spyOn(api, 'post').mockResolvedValue({
+      data: {
+        success: true,
+        data: {
+          token: 'a'.repeat(43),
+          expires_at: Math.floor(Date.now() / 1000) + 300,
+          methods: ['GET'],
+        },
+      },
     })
-    await window.fetch('/relative')
-  } finally {
-    window.fetch = originalFetch
+    const client = new QueryClient()
+    render(
+      <QueryClientProvider client={client}>
+        <BlogMarkdown content={content} postId={42} locale='en' />
+      </QueryClientProvider>
+    )
+    const frame = await screen.findByTitle('Interactive example')
+    expect(frame).toHaveAttribute('sandbox', 'allow-scripts')
+    expect(frame.getAttribute('srcdoc')).toContain('/api/blog/proxy?cap=')
+    expect(frame.getAttribute('srcdoc')).toContain('<button>Send</button>')
   }
-  const prefix = `${window.location.origin}/api/blog/proxy?url=`
-  expect(calls).toHaveLength(2)
-  expect(calls[0].url).toBe(
-    prefix + encodeURIComponent('https://api.example.org/v1/echo')
-  )
-  expect(calls[0].init?.credentials).toBe('omit')
-  expect(calls[1].url).toBe(
-    prefix + encodeURIComponent('https://api.example.org/relative')
-  )
-  expect(calls[1].init?.credentials).toBe('omit')
-})
-
-it('accepts the server token on a direct interactive-html heredoc', () => {
-  render(
-    <BlogMarkdown
-      content={`<<<interactive-html https://api.example.org server
-<button>Send</button>
-EOF;`}
-    />
-  )
-  const source =
-    screen.getByTitle('Interactive example').getAttribute('srcdoc') ?? ''
-  expect(source).toContain('/api/blog/proxy?url=')
-  expect(source).toContain('<button>Send</button>')
-})
+)
 
 it('removed the api-tester blocks and tags instead of rendering them as frames', () => {
   const view = render(

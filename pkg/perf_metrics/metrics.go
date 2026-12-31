@@ -12,10 +12,12 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/uptime"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/setting/perf_metrics_setting"
 )
 
 var hotBuckets sync.Map
+var metricsLifecycleMu sync.RWMutex
 
 // seriesSchema is a stable client cache/schema marker. Do not change it when
 // hiding fields or making response-only privacy hardening changes.
@@ -26,14 +28,51 @@ func Init() {
 }
 
 func RecordRelaySample(info *relaycommon.RelayInfo, success bool, outputTokens int64) {
+	RecordRelaySampleAt(info, success, outputTokens, time.Now())
+}
+
+func RecordRelaySampleAt(info *relaycommon.RelayInfo, success bool, outputTokens int64, observedAt time.Time) {
+	Record(NewRelaySample(info, success, outputTokens, nil, observedAt))
+}
+
+// RecordRelayUsage receives the original usage, never billing-normalized data.
+func RecordRelayUsage(info *relaycommon.RelayInfo, usage *dto.Usage) {
+	RecordRelayUsageAt(info, usage, time.Now())
+}
+
+// RecordRelayUsageAt attributes the sample to response completion time. The
+// caller captures this before billing/log work queues the recorder.
+func RecordRelayUsageAt(info *relaycommon.RelayInfo, usage *dto.Usage, observedAt time.Time) {
+	Record(NewRelayUsageSample(info, usage, observedAt))
+}
+
+// NewRelayUsageSample copies the original upstream usage and timing at the
+// response boundary. Callers can hand the immutable sample to a background
+// recorder without billing/log work changing its attribution.
+func NewRelayUsageSample(info *relaycommon.RelayInfo, usage *dto.Usage, observedAt time.Time) Sample {
+	output := int64(0)
+	if usage != nil {
+		output = int64(usage.CompletionTokens)
+	}
+	return NewRelaySample(info, true, output, usage, observedAt)
+}
+
+func NewRelayFailureSample(info *relaycommon.RelayInfo, observedAt time.Time) Sample {
+	return NewRelaySample(info, false, 0, nil, observedAt)
+}
+
+func NewRelaySample(info *relaycommon.RelayInfo, success bool, outputTokens int64, usage *dto.Usage, observedAt time.Time) Sample {
 	if info == nil {
-		return
+		return Sample{}
 	}
 	modelName := info.RequestedModelName
 	if modelName == "" {
 		modelName = info.OriginModelName
 	}
-	now := time.Now()
+	now := observedAt
+	if now.IsZero() {
+		now = time.Now()
+	}
 	// A successful fallback happens on a later channel attempt: measuring from
 	// the request start would count the failed provider's timeout as latency and
 	// TTFT of the healthy provider that actually answered.
@@ -46,7 +85,10 @@ func RecordRelaySample(info *relaycommon.RelayInfo, success bool, outputTokens i
 	if hasTtft {
 		ttftMs = info.FirstResponseTime.Sub(start).Milliseconds()
 	}
-	latencyMs := now.Sub(start).Milliseconds()
+	latencyMs := int64(0)
+	if !start.IsZero() {
+		latencyMs = now.Sub(start).Milliseconds()
+	}
 	generationMs := latencyMs
 	if hasTtft {
 		generationMs = now.Sub(info.FirstResponseTime).Milliseconds()
@@ -60,7 +102,7 @@ func RecordRelaySample(info *relaycommon.RelayInfo, success bool, outputTokens i
 	if info.ChannelMeta != nil {
 		channelID = info.ChannelId
 	}
-	Record(Sample{
+	sample := Sample{
 		Model:        modelName,
 		Group:        info.UsingGroup,
 		ChannelId:    channelID,
@@ -70,10 +112,23 @@ func RecordRelaySample(info *relaycommon.RelayInfo, success bool, outputTokens i
 		Success:      success,
 		OutputTokens: outputTokens,
 		GenerationMs: generationMs,
-	})
+	}
+	if !info.StartTime.IsZero() {
+		sample.EndToEndMs = now.Sub(info.StartTime).Milliseconds()
+	}
+	if usage != nil {
+		sample.HasUsage = true
+		sample.PromptTokens = int64(usage.PromptTokens)
+		sample.ReasoningTokens = int64(usage.CompletionTokenDetails.ReasoningTokens)
+		sample.CacheReadTokens = int64(usage.PromptTokensDetails.CachedTokens)
+		sample.CacheObserved = true
+	}
+	return sample
 }
 
 func Record(sample Sample) {
+	metricsLifecycleMu.RLock()
+	defer metricsLifecycleMu.RUnlock()
 	setting := perf_metrics_setting.GetSetting()
 	if !setting.Enabled || sample.Model == "" {
 		return
@@ -84,6 +139,7 @@ func Record(sample Sample) {
 	if sample.LatencyMs < 0 {
 		sample.LatencyMs = 0
 	}
+	recordTelemetry(sample)
 
 	key := bucketKey{
 		model:    sample.Model,
@@ -278,7 +334,7 @@ func recentSuccessRates(buckets map[int64]counters, limit int) []float64 {
 	}
 	rates := make([]float64, 0, len(timestamps))
 	for _, ts := range timestamps {
-		rates = append(rates, uptime.AvailabilityPercent(buckets[ts].requestCount, buckets[ts].successCount))
+		rates = append(rates, uptime.Percent(buckets[ts].requestCount, unavailableRequests(buckets[ts])))
 	}
 	return rates
 }
@@ -305,15 +361,10 @@ func alignedUptimeBuckets(buckets map[int64]counters, startTs int64, endTs int64
 	return alignedBuckets(buckets, startTs, endTs, slotWidth, false)
 }
 
-// alignedModelUptimeBuckets returns the availability timeline of a model, a
-// slot without requests included.
-//
-// A model is served by one or more channels. A slot in which at least one
-// request succeeded is available, even if other requests of the same slot
-// failed on every channel; only a slot where every request failed has an
-// outage of the model itself.
+// alignedModelUptimeBuckets reports the actual request success rate, not
+// whether any provider answered at least once during the slot.
 func alignedModelUptimeBuckets(buckets map[int64]counters, startTs int64, endTs int64, slotWidth int64) []UptimeBucket {
-	return alignedBuckets(buckets, startTs, endTs, slotWidth, true)
+	return alignedBuckets(buckets, startTs, endTs, slotWidth, false)
 }
 
 func alignedBuckets(buckets map[int64]counters, startTs int64, endTs int64, slotWidth int64, availability bool) []UptimeBucket {
@@ -365,7 +416,7 @@ func alignedBuckets(buckets map[int64]counters, startTs int64, endTs int64, slot
 			result = append(result, UptimeBucket{
 				Ts:             ts,
 				DurationSecond: width,
-				SuccessRate:    uptime.AvailabilityPercent(value.requestCount, value.successCount),
+				SuccessRate:    uptime.Percent(value.requestCount, unavailableRequests(value)),
 				RequestCount:   value.requestCount,
 				FailedCount:    unavailableRequests(value),
 			})
@@ -388,8 +439,8 @@ func alignedBuckets(buckets map[int64]counters, startTs int64, endTs int64, slot
 	return result
 }
 
-// availabilityRate returns the share of the requests of the window that fall
-// in a slot where at least one channel answered, rounded to two decimals.
+// availabilityRate is successful requests / observed requests, weighted across
+// buckets. Silence is identified separately by the request count.
 func availabilityRate(buckets map[int64]counters) float64 {
 	var requests int64
 	var available int64
@@ -398,9 +449,7 @@ func availabilityRate(buckets map[int64]counters) float64 {
 			continue
 		}
 		requests += value.requestCount
-		if value.successCount > 0 {
-			available += value.requestCount
-		}
+		available += value.requestCount - unavailableRequests(value)
 	}
 	if requests <= 0 {
 		return 0
@@ -408,14 +457,12 @@ func availabilityRate(buckets map[int64]counters) float64 {
 	return math.Round(float64(available)/float64(requests)*10000) / 100
 }
 
-// unavailableRequests counts the requests of a slot that have no answer at all
-// when the slot is read as model availability: one success makes the slot
-// available and leaves no request of the slot as an outage of the model.
+// unavailableRequests clamps malformed stored counters without hiding partial failures.
 func unavailableRequests(value counters) int64 {
-	if value.requestCount <= 0 || value.successCount > 0 {
+	if value.requestCount <= 0 {
 		return 0
 	}
-	return value.requestCount
+	return min(value.requestCount, max(int64(0), value.requestCount-value.successCount))
 }
 
 func allowedGroupSet(groups []string) map[string]struct{} {
@@ -517,7 +564,7 @@ func bucketPoint(ts int64, value counters) BucketPoint {
 		Ts:           ts,
 		AvgTtftMs:    avg(value.ttftSumMs, value.ttftCount),
 		AvgLatencyMs: avg(value.totalLatencyMs, value.requestCount),
-		SuccessRate:  uptime.AvailabilityPercent(value.requestCount, value.successCount),
+		SuccessRate:  uptime.Percent(value.requestCount, unavailableRequests(value)),
 		AvgTps:       avgTps(value),
 		RequestCount: value.requestCount,
 		FailedCount:  unavailableRequests(value),
@@ -666,6 +713,33 @@ func QueryChannelSummaryAll(hours int) (map[int]ChannelSummary, error) {
 	return summaries, nil
 }
 func ResetAll() {
+	metricsLifecycleMu.Lock()
+	defer metricsLifecycleMu.Unlock()
+	telemetryFlushMu.Lock()
+	defer telemetryFlushMu.Unlock()
+	resetMemory()
+}
+
+// ResetPersistent serializes recording/flushing with the administrator reset.
+// A failed DB transaction leaves the in-memory observations intact.
+func ResetPersistent() error {
+	metricsLifecycleMu.Lock()
+	defer metricsLifecycleMu.Unlock()
+	telemetryFlushMu.Lock()
+	defer telemetryFlushMu.Unlock()
+	if err := model.DeleteAllPerfMetrics(); err != nil {
+		return err
+	}
+	resetMemory()
+	return nil
+}
+
+func resetMemory() {
+	telemetryMu.Lock()
+	telemetryHot = map[telemetryKey]model.PerfTelemetry{}
+	telemetryOmissions = map[int64]model.PerfTelemetry{}
+	telemetryPrunedHour = 0
+	telemetryMu.Unlock()
 	hotBuckets.Range(func(key, value any) bool {
 		hotBuckets.Delete(key)
 		return true

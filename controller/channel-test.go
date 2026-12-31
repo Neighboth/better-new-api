@@ -88,8 +88,13 @@ func resolveChannelTestUserID(c *gin.Context) (int, error) {
 }
 
 func testChannel(ctx context.Context, channel *model.Channel, testUserID int, testModel string, endpointType string, isStream bool) testResult {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(ctx, channelTestBudget(channel, testModel, endpointType))
+	defer cancel()
 	res := testChannelInternal(ctx, channel, testUserID, testModel, endpointType, isStream, "")
-	if res.localErr != nil {
+	if res.localErr != nil && ctx.Err() == nil {
 		errStr := withUpstreamModelEntitlementHint(res.localErr.Error())
 		fallbackVoice := ""
 		if strings.Contains(errStr, "Supported:") {
@@ -132,9 +137,47 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 	return res
 }
 
+// Each dashboard test is bounded independently of ordinary relay timeouts.
+// Provider submission and polling requests use shorter child deadlines.
+func channelTestBudget(channel *model.Channel, modelName, endpoint string) time.Duration {
+	if strings.TrimSpace(modelName) == "" && channel != nil {
+		if channel.TestModel != nil {
+			modelName = *channel.TestModel
+		}
+		if modelName == "" && len(channel.GetModels()) > 0 {
+			modelName = channel.GetModels()[0]
+		}
+	}
+	lower := strings.ToLower(modelName)
+	switch {
+	case endpoint == string(constant.EndpointTypeOpenAIVideo):
+		return 15 * time.Minute
+	case endpoint == string(constant.EndpointTypeImageGeneration):
+		return 8 * time.Minute
+	case strings.HasPrefix(endpoint, "audio-"):
+		return 5 * time.Minute
+	case channel != nil && channel.Type == constant.ChannelTypeAepi:
+		if isAepiImageTestModel(lower) {
+			return 8 * time.Minute
+		}
+		return 15 * time.Minute
+	case strings.Contains(lower, "video"), strings.Contains(lower, "sora"), strings.Contains(lower, "veo"), strings.Contains(lower, "seedance"):
+		return 15 * time.Minute
+	case strings.Contains(lower, "image"), strings.Contains(lower, "dall-e"), strings.Contains(lower, "flux"), strings.Contains(lower, "seedream"):
+		return 8 * time.Minute
+	default:
+		return 3 * time.Minute
+	}
+}
+
 func testChannelInternal(ctx context.Context, channel *model.Channel, testUserID int, testModel string, endpointType string, isStream bool, overrideVoice string, customPrompt ...string) testResult {
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	ctx, cancelTest := context.WithTimeout(ctx, channelTestBudget(channel, testModel, endpointType))
+	defer cancelTest()
+	if err := ctx.Err(); err != nil {
+		return testResult{localErr: err}
 	}
 	tik := time.Now()
 	var unsupportedTestChannelTypes = []int{
@@ -703,7 +746,9 @@ func testChannelInternal(ctx context.Context, channel *model.Channel, testUserID
 		if clientErr != nil || httpClient == nil {
 			httpClient = service.GetHttpClient()
 		}
-		directResp, doErr := httpClient.Do(httpReq)
+		testClient := *httpClient
+		testClient.Timeout = 0 // The bounded test context, not a shared relay timeout, owns this request.
+		directResp, doErr := testClient.Do(httpReq)
 		if doErr != nil {
 			return testResult{
 				context:     c,
@@ -1285,7 +1330,10 @@ func uploadAepiTestSource(ctx context.Context, client *http.Client, baseURL, key
 		return "", err
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(resp.Body)
+	body, readErr := readChannelTestJSON(resp.Body)
+	if readErr != nil {
+		return "", readErr
+	}
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
 		return "", fmt.Errorf("Aepi kaynak yükleme başarısız (HTTP %d): %s", resp.StatusCode, string(body))
 	}
@@ -1319,6 +1367,14 @@ func extractAepiJobErrorMessage(body []byte) string {
 }
 
 func testAepiChannel(ctx context.Context, channel *model.Channel, testUserID int, testModel string, endpointType string, tik time.Time) testResult {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx, cancelTest := context.WithTimeout(ctx, channelTestBudget(channel, testModel, endpointType))
+	defer cancelTest()
+	if err := ctx.Err(); err != nil {
+		return testResult{localErr: err}
+	}
 	baseURL := channel.GetBaseURL()
 	if baseURL == "" {
 		baseURL = "https://videoapi.aerobox.eu.cc"
@@ -1396,8 +1452,9 @@ func testAepiChannel(ctx context.Context, channel *model.Channel, testUserID int
 		}
 	}
 
-	pollCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
-	defer cancel()
+	testClient := *client
+	testClient.Timeout = 0
+	client = &testClient
 
 	jobReq := taskaepi.AepiJobRequest{
 		Operation: operation,
@@ -1408,7 +1465,9 @@ func testAepiChannel(ctx context.Context, channel *model.Channel, testUserID int
 		jobReq.Duration = 4
 	}
 	if needsSource {
-		sourceID, upErr := uploadAepiTestSource(pollCtx, client, baseURL, key)
+		uploadCtx, cancelUpload := context.WithTimeout(ctx, time.Minute)
+		sourceID, upErr := uploadAepiTestSource(uploadCtx, client, baseURL, key)
+		cancelUpload()
 		if upErr != nil {
 			return testResult{localErr: upErr}
 		}
@@ -1421,11 +1480,13 @@ func testAepiChannel(ctx context.Context, channel *model.Channel, testUserID int
 	}
 
 	submitJob := func(payload taskaepi.AepiJobRequest) (int, []byte, error) {
-		bodyBytes, mErr := json.Marshal(payload)
+		bodyBytes, mErr := common.Marshal(payload)
 		if mErr != nil {
 			return 0, nil, mErr
 		}
-		req, rErr := http.NewRequestWithContext(pollCtx, http.MethodPost, baseURL+"/v1/jobs", bytes.NewReader(bodyBytes))
+		submitCtx, cancelSubmit := context.WithTimeout(ctx, 90*time.Second)
+		defer cancelSubmit()
+		req, rErr := http.NewRequestWithContext(submitCtx, http.MethodPost, baseURL+"/v1/jobs", bytes.NewReader(bodyBytes))
 		if rErr != nil {
 			return 0, nil, rErr
 		}
@@ -1439,8 +1500,8 @@ func testAepiChannel(ctx context.Context, channel *model.Channel, testUserID int
 			return 0, nil, dErr
 		}
 		defer resp.Body.Close()
-		rb, _ := io.ReadAll(resp.Body)
-		return resp.StatusCode, rb, nil
+		rb, readErr := readChannelTestJSON(resp.Body)
+		return resp.StatusCode, rb, readErr
 	}
 
 	statusCode, respBody, submitErr := submitJob(jobReq)
@@ -1452,7 +1513,9 @@ func testAepiChannel(ctx context.Context, channel *model.Channel, testUserID int
 	if statusCode == http.StatusBadRequest && endpointType == "" {
 		lowerErr := strings.ToLower(string(respBody))
 		if strings.Contains(lowerErr, "requires a source") || strings.Contains(lowerErr, "source is required") {
-			sourceID, upErr := uploadAepiTestSource(pollCtx, client, baseURL, key)
+			uploadCtx, cancelUpload := context.WithTimeout(ctx, time.Minute)
+			sourceID, upErr := uploadAepiTestSource(uploadCtx, client, baseURL, key)
+			cancelUpload()
 			if upErr == nil {
 				if jobReq.Operation == "image" {
 					jobReq.ReferenceImages = []string{sourceID}
@@ -1491,7 +1554,7 @@ func testAepiChannel(ctx context.Context, channel *model.Channel, testUserID int
 		Status string                  `json:"status"`
 		Output *taskaepi.AepiJobOutput `json:"output"`
 	}
-	if err := json.Unmarshal(respBody, &createdJob); err != nil || strings.TrimSpace(createdJob.Id) == "" {
+	if err := common.Unmarshal(respBody, &createdJob); err != nil || strings.TrimSpace(createdJob.Id) == "" {
 		return testResult{
 			localErr: fmt.Errorf("Aepi iş yanıtı okunamadı: %s", string(respBody)),
 		}
@@ -1521,6 +1584,9 @@ func testAepiChannel(ctx context.Context, channel *model.Channel, testUserID int
 		}
 	}
 
+	if err := ctx.Err(); err != nil {
+		return testResult{localErr: err}
+	}
 	if strings.EqualFold(createdJob.Status, "done") && createdJob.Output != nil {
 		if outURL := resolveOutputURL(createdJob.Output.Url); outURL != "" {
 			return testResult{
@@ -1537,13 +1603,15 @@ func testAepiChannel(ctx context.Context, channel *model.Channel, testUserID int
 
 	for {
 		select {
-		case <-pollCtx.Done():
+		case <-ctx.Done():
 			return testResult{
-				localErr: fmt.Errorf("Aepi model (%s) üretim zaman aşımına uğradı: %w", resolvedModel, pollCtx.Err()),
+				localErr: fmt.Errorf("Aepi model (%s) test stopped: %w", resolvedModel, ctx.Err()),
 			}
 		case <-ticker.C:
+			pollCtx, cancelPoll := context.WithTimeout(ctx, 30*time.Second)
 			pReq, pErr := http.NewRequestWithContext(pollCtx, http.MethodGet, pollURL, nil)
 			if pErr != nil {
+				cancelPoll()
 				continue
 			}
 			pReq.Header.Set("Authorization", "Bearer "+key)
@@ -1552,10 +1620,18 @@ func testAepiChannel(ctx context.Context, channel *model.Channel, testUserID int
 
 			pResp, dErr := client.Do(pReq)
 			if dErr != nil {
+				cancelPoll()
 				continue
 			}
-			pBody, _ := io.ReadAll(pResp.Body)
+			pBody, readErr := readChannelTestJSON(pResp.Body)
 			pResp.Body.Close()
+			cancelPoll()
+			if err := ctx.Err(); err != nil {
+				return testResult{localErr: err}
+			}
+			if readErr != nil {
+				return testResult{localErr: readErr}
+			}
 
 			if pResp.StatusCode >= 400 {
 				return testResult{
@@ -1567,7 +1643,7 @@ func testAepiChannel(ctx context.Context, channel *model.Channel, testUserID int
 				Status string                  `json:"status"`
 				Output *taskaepi.AepiJobOutput `json:"output"`
 			}
-			if err := json.Unmarshal(pBody, &pollJob); err != nil {
+			if err := common.Unmarshal(pBody, &pollJob); err != nil {
 				continue
 			}
 			status := strings.ToLower(strings.TrimSpace(pollJob.Status))
@@ -1602,6 +1678,18 @@ func testAepiChannel(ctx context.Context, channel *model.Channel, testUserID int
 			}
 		}
 	}
+}
+
+func readChannelTestJSON(body io.Reader) ([]byte, error) {
+	const limit = 1 << 20
+	data, err := io.ReadAll(io.LimitReader(body, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > limit {
+		return nil, errors.New("channel test response exceeds 1 MiB")
+	}
+	return data, nil
 }
 
 func attachTestBillingRequestInput(info *relaycommon.RelayInfo, request dto.Request) error {
@@ -2049,10 +2137,15 @@ func TestChannel(c *gin.Context) {
 	if c.Request != nil {
 		requestCtx = c.Request.Context()
 	}
+	requestCtx, cancelTest := context.WithTimeout(requestCtx, channelTestBudget(channel, testModel, endpointType))
+	defer cancelTest()
 	result := testChannel(requestCtx, channel, testUserID, testModel, endpointType, isStream)
 	if channel.ChannelInfo.IsMultiKey && result.newAPIError != nil && result.newAPIError.StatusCode == http.StatusTooManyRequests {
 		rawKeys := strings.Split(strings.TrimSpace(channel.Key), "\n")
 		for idx, rawKey := range rawKeys {
+			if requestCtx.Err() != nil {
+				break
+			}
 			k := strings.TrimSpace(rawKey)
 			if k == "" {
 				continue
@@ -2069,6 +2162,14 @@ func TestChannel(c *gin.Context) {
 				break
 			}
 		}
+	}
+	if err := requestCtx.Err(); err != nil {
+		code := "test_timeout"
+		if errors.Is(err, context.Canceled) {
+			code = "test_canceled"
+		}
+		c.JSON(http.StatusOK, gin.H{"success": false, "message": err.Error(), "error_code": code, "time": 0})
+		return
 	}
 	if result.localErr != nil {
 		resp := gin.H{

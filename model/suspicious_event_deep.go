@@ -96,7 +96,7 @@ func ObserveRegistrationForDeepRisk(userId int, username string, email string, i
 	if inviterId > 0 && inviterId != userId {
 		canonical, _, _ := canonicalEmailKey(email)
 		var inviter User
-		if DB.Unscoped().Select("id, username, email").Where("id = ?", inviterId).First(&inviter).Error == nil {
+		if DB.Unscoped().Select("id, username, archived_username, email").Where("id = ?", inviterId).First(&inviter).Error == nil {
 			var inviterActs []UserIPActivity
 			_ = DB.Where("user_id = ?", inviterId).Order("last_seen_at DESC").Limit(20).Find(&inviterActs).Error
 			sameIP := false
@@ -278,7 +278,7 @@ func ObserveFailedLoginForAbuse(attemptedUsername string, rawIP string) {
 	targetUsername := strings.TrimSpace(attemptedUsername)
 	if targetUsername != "" {
 		var u User
-		if DB.Unscoped().Select("id, username").Where("username = ? OR email = ?", targetUsername, targetUsername).First(&u).Error == nil {
+		if DB.Unscoped().Select("id, username, archived_username").Where("username = ? OR email = ?", targetUsername, targetUsername).First(&u).Error == nil {
 			targetUserID = u.Id
 			targetUsername = u.Username
 		}

@@ -245,7 +245,7 @@ func TestStudioGenerationHandlersRejectOversizeMediaBeforeOptimizerAndRelay(t *t
 		t.Run(test.name, func(t *testing.T) {
 			response := httptest.NewRecorder()
 			c, _ := gin.CreateTestContext(response)
-			c.Set("id", 42)
+			setStudioSessionFixture(c, 42)
 			c.Request = httptest.NewRequest(http.MethodPost, "/pg/"+test.name+"s/generations", strings.NewReader(`{"model":"limited","prompt":"fixture","metadata":{"studio_optimize":true,"reference_images":["/uploads/videos/42/large.png"]}}`))
 			test.handler(c)
 			assert.Contains(t, response.Body.String(), "Studio reference exceeds the selected model's size limit (1 MiB)")
@@ -542,6 +542,7 @@ func TestStudioHistoryRetainsNormalizedMediaAfterOptimizerFailureAndReleasesLast
 	c.Set("id", 42)
 	c.Set("group", "default")
 	c.Request = httptest.NewRequest(http.MethodPost, "/pg/videos/generations", strings.NewReader(body))
+	setStudioSessionFixture(c, 42)
 	PlaygroundVideo(c)
 	require.Equal(t, http.StatusAccepted, response.Code, response.Body.String())
 	require.Eventually(t, func() bool {

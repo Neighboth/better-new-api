@@ -178,11 +178,12 @@ func DeletePerfMetricChannelsBefore(cutoffTs int64) error {
 }
 
 func DeleteAllPerfMetrics() error {
-	if err := DB.Exec("DELETE FROM perf_metrics").Error; err != nil {
-		return err
-	}
-	if err := DB.Exec("DELETE FROM perf_metric_channels").Error; err != nil {
-		return err
-	}
-	return nil
+	return DB.Transaction(func(tx *gorm.DB) error {
+		for _, table := range []any{&PerfMetric{}, &PerfMetricChannel{}, &PerfTelemetry{}} {
+			if err := tx.Where("1 = 1").Delete(table).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }

@@ -9,9 +9,9 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -47,6 +47,7 @@ type SandboxExecRequest struct {
 	Language     string
 	Code         string
 	WasmBase64   string
+	Files        map[string]string
 	WorkspaceDir string
 	Env          map[string]string
 }
@@ -198,11 +199,7 @@ func detectBwrapBinary() string {
 			sandboxBwrapProbeError = runErr.Error()
 		}
 	}
-	if detectLandlockABI() >= 4 {
-		common.SysLog(fmt.Sprintf("sandbox: bwrap namespace sandbox unavailable (%s); using Landlock + seccomp isolation", sandboxBwrapProbeError))
-	} else {
-		common.SysError(fmt.Sprintf("sandbox: bwrap at %s cannot build an unprivileged namespace sandbox on this host (%s); retrying after %s", bin, sandboxBwrapProbeError, sandboxBwrapReprobeInterval))
-	}
+	common.SysError(fmt.Sprintf("sandbox: bwrap at %s cannot build an unprivileged namespace sandbox on this host (%s); retrying after %s; no host fallback", bin, sandboxBwrapProbeError, sandboxBwrapReprobeInterval))
 	return ""
 }
 
@@ -211,7 +208,30 @@ var (
 	ErrSandboxBusy                 = errors.New("sandbox capacity reached")
 	ErrSandboxWorkspaceFull        = errors.New("sandbox workspace storage quota exceeded")
 	ErrSandboxWorkspaceUnavailable = errors.New("sandbox workspace unavailable")
+	ErrSandboxArtifactInvalid      = errors.New("invalid sandbox artifact request")
+	ErrSandboxResourceLimitInvalid = errors.New("sandbox resource limit configuration is invalid")
 )
+
+const (
+	maxArtifactFiles      = 200
+	maxArtifactFileBytes  = 2 * 1024 * 1024
+	maxArtifactTotalBytes = 16 * 1024 * 1024
+	maxArtifactEnvKeys    = 64
+	maxArtifactEnvValue   = 8 * 1024
+	maxArtifactFormFields = 100
+	maxArtifactFormValue  = 16 * 1024
+	maxArtifactPathLength = 512
+)
+
+var allowedArtifactMethods = map[string]struct{}{
+	http.MethodGet:     {},
+	http.MethodHead:    {},
+	http.MethodPost:    {},
+	http.MethodPut:     {},
+	http.MethodPatch:   {},
+	http.MethodDelete:  {},
+	http.MethodOptions: {},
+}
 
 func acquireSandboxSlot(setting *operation_setting.PlaygroundSetting) (release func(), err error) {
 	perRAM := setting.CodeExecPerContainerRAMMB
@@ -230,11 +250,11 @@ func acquireSandboxSlot(setting *operation_setting.PlaygroundSetting) (release f
 	if maxCPU <= 0 {
 		maxCPU = 80
 	}
-	if perRAM > maxRAM {
-		perRAM = maxRAM
-	}
-	if perCPU > maxCPU {
-		perCPU = maxCPU
+	// Do not silently clamp the governor reservation while the cgroup still
+	// uses the larger per-container value. Such a setting cannot satisfy the
+	// aggregate budget and must fail closed until corrected.
+	if perRAM > maxRAM || perCPU > maxCPU {
+		return nil, fmt.Errorf("%w: per-container RAM/CPU exceeds the global sandbox budget", ErrSandboxResourceLimitInvalid)
 	}
 
 	sandboxGovernor.mu.Lock()
@@ -298,59 +318,13 @@ func sandboxSafeHTTPFetch(ctx context.Context, method, rawURL string, headers ma
 	}
 	ctx, cancel := context.WithTimeout(ctx, sandboxHTTPTimeout)
 	defer cancel()
-	parsed, err := url.Parse(strings.TrimSpace(rawURL))
-	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Hostname() == "" {
-		return 0, nil, nil, errors.New("only public http:// and https:// URLs are permitted in sandbox")
+	dialer := newSandboxEgressDialer()
+	parsed, err := dialer.validateURL(rawURL)
+	if err != nil {
+		return 0, nil, nil, err
 	}
-	host := strings.ToLower(strings.TrimSpace(parsed.Hostname()))
-	if host == "localhost" || strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal") {
-		return 0, nil, nil, fmt.Errorf("blocked private host %q", host)
-	}
-
-	dialer := &net.Dialer{Timeout: 8 * time.Second}
-	transport := &http.Transport{
-		DialContext: func(dCtx context.Context, network, addr string) (net.Conn, error) {
-			h, p, splitErr := net.SplitHostPort(addr)
-			if splitErr != nil {
-				return nil, splitErr
-			}
-			ips, lookupErr := net.DefaultResolver.LookupIPAddr(dCtx, h)
-			if lookupErr != nil || len(ips) == 0 {
-				if lookupErr == nil {
-					lookupErr = fmt.Errorf("could not resolve host %s", h)
-				}
-				return nil, lookupErr
-			}
-			for _, ipAddr := range ips {
-				if isPrivateOrLocalIP(ipAddr.IP) {
-					return nil, fmt.Errorf("blocked connection to private/local IP %s", ipAddr.IP.String())
-				}
-			}
-			conn, err := dialer.DialContext(dCtx, network, net.JoinHostPort(ips[0].IP.String(), p))
-			if err != nil {
-				return nil, err
-			}
-			return limitSandboxConn(ctx, conn), nil
-		},
-	}
-	defer transport.CloseIdleConnections()
-	client := &http.Client{
-		Transport: transport,
-		Timeout:   sandboxHTTPTimeout,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= 6 {
-				return errors.New("too many redirects")
-			}
-			if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
-				return errors.New("redirect to non-http scheme blocked")
-			}
-			rh := strings.ToLower(req.URL.Hostname())
-			if rh == "localhost" || strings.HasSuffix(rh, ".local") || strings.HasSuffix(rh, ".internal") {
-				return fmt.Errorf("blocked redirect to private host %q", rh)
-			}
-			return nil
-		},
-	}
+	client := newSandboxHTTPClient(ctx, dialer)
+	defer client.CloseIdleConnections()
 
 	if strings.TrimSpace(method) == "" {
 		method = http.MethodGet
@@ -376,9 +350,12 @@ func sandboxSafeHTTPFetch(ctx context.Context, method, rawURL string, headers ma
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxSandboxHTTPBodyBytes))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxSandboxHTTPBodyBytes+1))
 	if err != nil {
 		return resp.StatusCode, nil, nil, err
+	}
+	if len(data) > maxSandboxHTTPBodyBytes {
+		return resp.StatusCode, nil, nil, errors.New("sandbox network response limit exceeded")
 	}
 	hdrs := make(map[string]string, len(resp.Header))
 	for k, vals := range resp.Header {
@@ -407,7 +384,13 @@ func ExecutePlaygroundCode(ctx context.Context, req SandboxExecRequest) (*Sandbo
 	if workspaceDir == "" {
 		return nil, ErrSandboxWorkspaceUnavailable
 	}
-	if err := os.MkdirAll(workspaceDir, 0o755); err != nil {
+	unlock, err := LockSandboxWorkspace(ctx, workspaceDir)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrSandboxWorkspaceUnavailable, err)
+	}
+	defer unlock()
+	root, err := OpenSandboxWorkspace(workspaceDir, true)
+	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrSandboxWorkspaceUnavailable, err)
 	}
 
@@ -415,7 +398,12 @@ func ExecutePlaygroundCode(ctx context.Context, req SandboxExecRequest) (*Sandbo
 	if maxContainerBytes <= 0 {
 		maxContainerBytes = 128 * 1024 * 1024
 	}
-	if curBytes := computeDirSizeBytes(workspaceDir); curBytes > maxContainerBytes {
+	curBytes, err := sandboxWorkspaceSize(root, ".")
+	root.Close()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrSandboxWorkspaceUnavailable, err)
+	}
+	if curBytes > maxContainerBytes {
 		return nil, ErrSandboxWorkspaceFull
 	}
 
@@ -491,6 +479,89 @@ type RenderArtifactOptions struct {
 	Body   map[string]string
 }
 
+func validateArtifactRelativePath(name string) error {
+	if name == "" || len(name) > maxArtifactPathLength || strings.ContainsAny(name, "\\:\x00") {
+		return ErrSandboxArtifactInvalid
+	}
+	if !filepath.IsLocal(name) {
+		return ErrSandboxArtifactInvalid
+	}
+	return nil
+}
+
+func validateArtifactRequestPath(requestPath string) error {
+	if requestPath == "" || len(requestPath) > maxArtifactPathLength || strings.ContainsAny(requestPath, "\x00\r\n\\") {
+		return ErrSandboxArtifactInvalid
+	}
+	cleaned := path.Clean(requestPath)
+	if cleaned == ".." || strings.HasPrefix(cleaned, "../") || strings.Contains(cleaned, "/../") {
+		return ErrSandboxArtifactInvalid
+	}
+	return nil
+}
+
+func validateArtifactStringMap(values map[string]string, maxKeys, maxKeyBytes, maxValueBytes int) error {
+	if len(values) > maxKeys {
+		return ErrSandboxArtifactInvalid
+	}
+	for key, value := range values {
+		if key == "" || len(key) > maxKeyBytes || len(value) > maxValueBytes || strings.ContainsAny(key, "=\x00\r\n") {
+			return ErrSandboxArtifactInvalid
+		}
+	}
+	return nil
+}
+
+func validateArtifactRequest(files map[string]string, env map[string]string, entry string, opt *RenderArtifactOptions) error {
+	if len(files) == 0 || len(files) > maxArtifactFiles {
+		return ErrSandboxArtifactInvalid
+	}
+	totalBytes := 0
+	for name, content := range files {
+		if err := validateArtifactRelativePath(name); err != nil {
+			return err
+		}
+		size := len(content)
+		if size > maxArtifactFileBytes || size > maxArtifactTotalBytes-totalBytes {
+			return ErrSandboxArtifactInvalid
+		}
+		totalBytes += size
+	}
+	if len(env) > maxArtifactEnvKeys {
+		return ErrSandboxArtifactInvalid
+	}
+	if err := validateArtifactStringMap(env, maxArtifactEnvKeys, 128, maxArtifactEnvValue); err != nil {
+		return err
+	}
+	if strings.TrimSpace(entry) != "" {
+		if err := validateArtifactRelativePath(entry); err != nil {
+			return err
+		}
+	}
+	if opt == nil {
+		return nil
+	}
+	opt.Method = strings.ToUpper(strings.TrimSpace(opt.Method))
+	if opt.Method == "" {
+		opt.Method = http.MethodGet
+	}
+	if _, ok := allowedArtifactMethods[opt.Method]; !ok {
+		return ErrSandboxArtifactInvalid
+	}
+	if strings.TrimSpace(opt.Path) != "" {
+		if err := validateArtifactRequestPath(opt.Path); err != nil {
+			return err
+		}
+	}
+	if err := validateArtifactStringMap(opt.Query, maxArtifactFormFields, 128, maxArtifactFormValue); err != nil {
+		return err
+	}
+	if err := validateArtifactStringMap(opt.Body, maxArtifactFormFields, 128, maxArtifactFormValue); err != nil {
+		return err
+	}
+	return nil
+}
+
 // RenderPlaygroundArtifact materializes multi-file artifact code into an isolated
 // temporary directory (preserving relative paths for PHP include/require or Python
 // imports) and executes the entry file inside the sandbox, returning HTML output.
@@ -498,29 +569,12 @@ func RenderPlaygroundArtifact(ctx context.Context, workspaceDir string, files ma
 	if len(files) == 0 {
 		return nil, errors.New("no artifact files provided")
 	}
-	renderDir := filepath.Join(workspaceDir, ".artifact_render")
-	_ = os.RemoveAll(renderDir)
-	if err := os.MkdirAll(renderDir, 0o755); err != nil {
-		return nil, err
-	}
-	defer func() { _ = os.RemoveAll(renderDir) }()
-
 	var sortedPaths []string
-	for rel, content := range files {
-		clean := filepath.Clean(strings.TrimLeft(strings.TrimSpace(rel), "/\\"))
-		if clean == "" || clean == "." || strings.HasPrefix(clean, "..") || filepath.IsAbs(clean) {
-			continue
+	for rel := range files {
+		if !filepath.IsLocal(rel) || strings.ContainsAny(rel, "\\:\x00") {
+			return nil, errors.New("invalid artifact filename")
 		}
-		target, err := resolveJailedWorkspacePath(renderDir, clean)
-		if err != nil {
-			continue
-		}
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-			continue
-		}
-		if err := os.WriteFile(target, []byte(content), 0o644); err == nil {
-			sortedPaths = append(sortedPaths, filepath.ToSlash(clean))
-		}
+		sortedPaths = append(sortedPaths, rel)
 	}
 	sort.Strings(sortedPaths)
 	if len(sortedPaths) == 0 {
@@ -584,6 +638,9 @@ func RenderPlaygroundArtifact(ctx context.Context, workspaceDir string, files ma
 	if strings.TrimSpace(opt.Path) == "" {
 		opt.Path = "/" + entry
 	}
+	if err := validateArtifactRequest(files, env, entry, &opt); err != nil {
+		return nil, err
+	}
 	if opt.Method == http.MethodGet && len(opt.Body) > 0 {
 		if opt.Query == nil {
 			opt.Query = map[string]string{}
@@ -613,7 +670,8 @@ func RenderPlaygroundArtifact(ctx context.Context, workspaceDir string, files ma
 	execRes, err := ExecutePlaygroundCode(ctx, SandboxExecRequest{
 		Language:     lang,
 		Code:         code,
-		WorkspaceDir: renderDir,
+		WorkspaceDir: workspaceDir,
+		Files:        files,
 		Env:          execEnv,
 	})
 	if err != nil {

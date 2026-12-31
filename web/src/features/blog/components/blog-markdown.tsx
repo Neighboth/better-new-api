@@ -184,7 +184,10 @@ function parseInteractiveTokens(
   raw?: string
 ): InteractiveSnippet {
   const tokens = (raw ?? '').trim().split(/\s+/).filter(Boolean)
-  const targets = tokens.filter((token) => !isRequestModeToken(token))
+  const targets = tokens.filter(
+    (token) =>
+      !isRequestModeToken(token) && !token.toLowerCase().startsWith('methods=')
+  )
   return {
     kind: kind.toLowerCase(),
     target: targets[0],
@@ -451,6 +454,8 @@ function parseBlogMarkdownBlocks(
 export interface BlogMarkdownProps {
   content: string
   className?: string
+  postId?: number
+  locale?: string
 }
 
 /**
@@ -459,7 +464,12 @@ export interface BlogMarkdownProps {
  * - Official responsive YouTube embeds (`::youtube[URL_OR_ID]` or bare YouTube URL)
  * - Full Studio Video.js player (`::video[URL]`, `![video](URL)`, or direct `.mp4/.webm/.mov` URL)
  */
-export function BlogMarkdown({ content, className }: BlogMarkdownProps) {
+export function BlogMarkdown({
+  content,
+  className,
+  postId,
+  locale,
+}: BlogMarkdownProps) {
   const blocks = useMemo(
     () => parseBlogMarkdownBlocks(content || ''),
     [content]
@@ -475,9 +485,11 @@ export function BlogMarkdown({ content, className }: BlogMarkdownProps) {
         if (block.type === 'interactive') {
           return (
             <BlogInteractiveExample
-              key={`${block.key}:${block.content}`}
+              key={`${postId}:${locale}:${block.key}:${block.content}`}
               mode={block.mode}
               html={block.content}
+              postId={postId}
+              locale={locale}
             />
           )
         }

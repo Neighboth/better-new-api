@@ -54,6 +54,7 @@ import {
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { VerifiedPaymentSettings } from '@/features/payments/components/verified-payment-settings'
 import { cn } from '@/lib/utils'
 
 import { confirmPaymentCompliance } from '../api'
@@ -66,11 +67,11 @@ import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOption } from '../hooks/use-update-option'
 import { safeNumberFieldProps } from '../utils/numeric-field'
+import { AdminCryptoDepositsTable } from './admin-crypto-deposits-table'
 import { AmountDiscountVisualEditor } from './amount-discount-visual-editor'
 import { AmountOptionsVisualEditor } from './amount-options-visual-editor'
 import { CreemProductsVisualEditor } from './creem-products-visual-editor'
 import { CryptoWalletsVisualEditor } from './crypto-wallets-visual-editor'
-import { AdminCryptoDepositsTable } from './admin-crypto-deposits-table'
 import { PaymentMethodsVisualEditor } from './payment-methods-visual-editor'
 import {
   formatJsonForEditor,
@@ -471,7 +472,13 @@ export function PaymentSettingsSection({
 
   const rawEpayProviders = form.watch('EpayProviders')
   const epayProvidersList = React.useMemo<
-    { id: string; name?: string; pay_address: string; partner_id: string; key: string }[]
+    {
+      id: string
+      name?: string
+      pay_address: string
+      partner_id: string
+      key: string
+    }[]
   >(() => {
     try {
       const parsed = JSON.parse(rawEpayProviders || '[]')
@@ -589,9 +596,12 @@ export function PaymentSettingsSection({
         (p, i) => i !== index && (p.id || '').trim().toLowerCase() === cleanId
       )
       if (duplicateIndex !== -1) {
-        return t('This slug ("{{slug}}") is already in use by another provider.', {
-          slug: id,
-        })
+        return t(
+          'This slug ("{{slug}}") is already in use by another provider.',
+          {
+            slug: id,
+          }
+        )
       }
       return null
     },
@@ -614,9 +624,12 @@ export function PaymentSettingsSection({
         (p, i) => i !== index && (p.id || '').trim().toLowerCase() === cleanId
       )
       if (duplicateIndex !== -1) {
-        return t('This slug ("{{slug}}") is already in use by another provider.', {
-          slug: id,
-        })
+        return t(
+          'This slug ("{{slug}}") is already in use by another provider.',
+          {
+            slug: id,
+          }
+        )
       }
       return null
     },
@@ -751,7 +764,9 @@ export function PaymentSettingsSection({
       ),
       ShopierApiKey: (initialRef.current.ShopierApiKey || '').trim(),
       ShopierApiSecret: (initialRef.current.ShopierApiSecret || '').trim(),
-      ShopierWebsiteIndex: (initialRef.current.ShopierWebsiteIndex || '').trim(),
+      ShopierWebsiteIndex: (
+        initialRef.current.ShopierWebsiteIndex || ''
+      ).trim(),
       PayTRMerchantId: (initialRef.current.PayTRMerchantId || '').trim(),
       PayTRMerchantKey: (initialRef.current.PayTRMerchantKey || '').trim(),
       PayTRMerchantSalt: (initialRef.current.PayTRMerchantSalt || '').trim(),
@@ -761,14 +776,24 @@ export function PaymentSettingsSection({
       PayPalMode: (initialRef.current.PayPalMode || 'sandbox').trim(),
       IyzicoApiKey: (initialRef.current.IyzicoApiKey || '').trim(),
       IyzicoSecretKey: (initialRef.current.IyzicoSecretKey || '').trim(),
-      IyzicoBaseUrl: (initialRef.current.IyzicoBaseUrl || 'https://sandbox-api.iyzipay.com').trim(),
+      IyzicoBaseUrl: (
+        initialRef.current.IyzicoBaseUrl || 'https://sandbox-api.iyzipay.com'
+      ).trim(),
       ShopifyStoreDomain: (initialRef.current.ShopifyStoreDomain || '').trim(),
       ShopifyAccessToken: (initialRef.current.ShopifyAccessToken || '').trim(),
-      ShopifyWebhookSecret: (initialRef.current.ShopifyWebhookSecret || '').trim(),
-      DirectLinkUrl: removeTrailingSlash(initialRef.current.DirectLinkUrl?.trim() || ''),
-      DirectLinkDescription: (initialRef.current.DirectLinkDescription || '').trim(),
+      ShopifyWebhookSecret: (
+        initialRef.current.ShopifyWebhookSecret || ''
+      ).trim(),
+      DirectLinkUrl: removeTrailingSlash(
+        initialRef.current.DirectLinkUrl?.trim() || ''
+      ),
+      DirectLinkDescription: (
+        initialRef.current.DirectLinkDescription || ''
+      ).trim(),
       DirectLinkMinTopup: initialRef.current.DirectLinkMinTopup || 1,
-      DirectLinkProviders: (initialRef.current.DirectLinkProviders || '').trim(),
+      DirectLinkProviders: (
+        initialRef.current.DirectLinkProviders || ''
+      ).trim(),
       CryptoWallets: (initialRef.current.CryptoWallets || '[]').trim(),
       CryptoInstructions: (initialRef.current.CryptoInstructions || '').trim(),
       CryptoMinTopup: initialRef.current.CryptoMinTopup || 1,
@@ -972,21 +997,42 @@ export function PaymentSettingsSection({
     if (sanitized.ShopierApiKey !== initial.ShopierApiKey) {
       updates.push({ key: 'ShopierApiKey', value: sanitized.ShopierApiKey })
     }
-    if (sanitized.ShopierApiSecret && sanitized.ShopierApiSecret !== initial.ShopierApiSecret) {
-      updates.push({ key: 'ShopierApiSecret', value: sanitized.ShopierApiSecret })
+    if (
+      sanitized.ShopierApiSecret &&
+      sanitized.ShopierApiSecret !== initial.ShopierApiSecret
+    ) {
+      updates.push({
+        key: 'ShopierApiSecret',
+        value: sanitized.ShopierApiSecret,
+      })
     }
     if (sanitized.ShopierWebsiteIndex !== initial.ShopierWebsiteIndex) {
-      updates.push({ key: 'ShopierWebsiteIndex', value: sanitized.ShopierWebsiteIndex })
+      updates.push({
+        key: 'ShopierWebsiteIndex',
+        value: sanitized.ShopierWebsiteIndex,
+      })
     }
 
     if (sanitized.PayTRMerchantId !== initial.PayTRMerchantId) {
       updates.push({ key: 'PayTRMerchantId', value: sanitized.PayTRMerchantId })
     }
-    if (sanitized.PayTRMerchantKey && sanitized.PayTRMerchantKey !== initial.PayTRMerchantKey) {
-      updates.push({ key: 'PayTRMerchantKey', value: sanitized.PayTRMerchantKey })
+    if (
+      sanitized.PayTRMerchantKey &&
+      sanitized.PayTRMerchantKey !== initial.PayTRMerchantKey
+    ) {
+      updates.push({
+        key: 'PayTRMerchantKey',
+        value: sanitized.PayTRMerchantKey,
+      })
     }
-    if (sanitized.PayTRMerchantSalt && sanitized.PayTRMerchantSalt !== initial.PayTRMerchantSalt) {
-      updates.push({ key: 'PayTRMerchantSalt', value: sanitized.PayTRMerchantSalt })
+    if (
+      sanitized.PayTRMerchantSalt &&
+      sanitized.PayTRMerchantSalt !== initial.PayTRMerchantSalt
+    ) {
+      updates.push({
+        key: 'PayTRMerchantSalt',
+        value: sanitized.PayTRMerchantSalt,
+      })
     }
     if (sanitized.PayTRTestMode !== initial.PayTRTestMode) {
       updates.push({ key: 'PayTRTestMode', value: sanitized.PayTRTestMode })
@@ -995,8 +1041,14 @@ export function PaymentSettingsSection({
     if (sanitized.PayPalClientId !== initial.PayPalClientId) {
       updates.push({ key: 'PayPalClientId', value: sanitized.PayPalClientId })
     }
-    if (sanitized.PayPalClientSecret && sanitized.PayPalClientSecret !== initial.PayPalClientSecret) {
-      updates.push({ key: 'PayPalClientSecret', value: sanitized.PayPalClientSecret })
+    if (
+      sanitized.PayPalClientSecret &&
+      sanitized.PayPalClientSecret !== initial.PayPalClientSecret
+    ) {
+      updates.push({
+        key: 'PayPalClientSecret',
+        value: sanitized.PayPalClientSecret,
+      })
     }
     if (sanitized.PayPalMode !== initial.PayPalMode) {
       updates.push({ key: 'PayPalMode', value: sanitized.PayPalMode })
@@ -1005,7 +1057,10 @@ export function PaymentSettingsSection({
     if (sanitized.IyzicoApiKey !== initial.IyzicoApiKey) {
       updates.push({ key: 'IyzicoApiKey', value: sanitized.IyzicoApiKey })
     }
-    if (sanitized.IyzicoSecretKey && sanitized.IyzicoSecretKey !== initial.IyzicoSecretKey) {
+    if (
+      sanitized.IyzicoSecretKey &&
+      sanitized.IyzicoSecretKey !== initial.IyzicoSecretKey
+    ) {
       updates.push({ key: 'IyzicoSecretKey', value: sanitized.IyzicoSecretKey })
     }
     if (sanitized.IyzicoBaseUrl !== initial.IyzicoBaseUrl) {
@@ -1013,33 +1068,60 @@ export function PaymentSettingsSection({
     }
 
     if (sanitized.ShopifyStoreDomain !== initial.ShopifyStoreDomain) {
-      updates.push({ key: 'ShopifyStoreDomain', value: sanitized.ShopifyStoreDomain })
+      updates.push({
+        key: 'ShopifyStoreDomain',
+        value: sanitized.ShopifyStoreDomain,
+      })
     }
-    if (sanitized.ShopifyAccessToken && sanitized.ShopifyAccessToken !== initial.ShopifyAccessToken) {
-      updates.push({ key: 'ShopifyAccessToken', value: sanitized.ShopifyAccessToken })
+    if (
+      sanitized.ShopifyAccessToken &&
+      sanitized.ShopifyAccessToken !== initial.ShopifyAccessToken
+    ) {
+      updates.push({
+        key: 'ShopifyAccessToken',
+        value: sanitized.ShopifyAccessToken,
+      })
     }
-    if (sanitized.ShopifyWebhookSecret && sanitized.ShopifyWebhookSecret !== initial.ShopifyWebhookSecret) {
-      updates.push({ key: 'ShopifyWebhookSecret', value: sanitized.ShopifyWebhookSecret })
+    if (
+      sanitized.ShopifyWebhookSecret &&
+      sanitized.ShopifyWebhookSecret !== initial.ShopifyWebhookSecret
+    ) {
+      updates.push({
+        key: 'ShopifyWebhookSecret',
+        value: sanitized.ShopifyWebhookSecret,
+      })
     }
 
     if (sanitized.DirectLinkUrl !== initial.DirectLinkUrl) {
       updates.push({ key: 'DirectLinkUrl', value: sanitized.DirectLinkUrl })
     }
     if (sanitized.DirectLinkDescription !== initial.DirectLinkDescription) {
-      updates.push({ key: 'DirectLinkDescription', value: sanitized.DirectLinkDescription })
+      updates.push({
+        key: 'DirectLinkDescription',
+        value: sanitized.DirectLinkDescription,
+      })
     }
     if (sanitized.DirectLinkMinTopup !== initial.DirectLinkMinTopup) {
-      updates.push({ key: 'DirectLinkMinTopup', value: sanitized.DirectLinkMinTopup })
+      updates.push({
+        key: 'DirectLinkMinTopup',
+        value: sanitized.DirectLinkMinTopup,
+      })
     }
     if (sanitized.DirectLinkProviders !== initial.DirectLinkProviders) {
-      updates.push({ key: 'DirectLinkProviders', value: sanitized.DirectLinkProviders })
+      updates.push({
+        key: 'DirectLinkProviders',
+        value: sanitized.DirectLinkProviders,
+      })
     }
 
     if (sanitized.CryptoWallets !== initial.CryptoWallets) {
       updates.push({ key: 'CryptoWallets', value: sanitized.CryptoWallets })
     }
     if (sanitized.CryptoInstructions !== initial.CryptoInstructions) {
-      updates.push({ key: 'CryptoInstructions', value: sanitized.CryptoInstructions })
+      updates.push({
+        key: 'CryptoInstructions',
+        value: sanitized.CryptoInstructions,
+      })
     }
     if (sanitized.CryptoMinTopup !== initial.CryptoMinTopup) {
       updates.push({ key: 'CryptoMinTopup', value: sanitized.CryptoMinTopup })
@@ -1230,7 +1312,9 @@ export function PaymentSettingsSection({
                 <TabsTrigger value='iyzico'>{t('iyzico')}</TabsTrigger>
                 <TabsTrigger value='shopify'>{t('Shopify')}</TabsTrigger>
                 <TabsTrigger value='creem'>{t('Creem')}</TabsTrigger>
-                <TabsTrigger value='waffo-pancake'>{t('Waffo Pancake')}</TabsTrigger>
+                <TabsTrigger value='waffo-pancake'>
+                  {t('Waffo Pancake')}
+                </TabsTrigger>
                 <TabsTrigger value='waffo'>{t('Waffo')}</TabsTrigger>
                 <TabsTrigger value='direct'>{t('Direct Link')}</TabsTrigger>
                 <TabsTrigger value='crypto'>{t('Crypto')}</TabsTrigger>
@@ -1503,14 +1587,19 @@ export function PaymentSettingsSection({
                   </AlertDescription>
                 </Alert>
 
-                <div className='flex items-center justify-between pb-3 border-b pt-2'>
+                <div className='flex items-center justify-between border-b pt-2 pb-3'>
                   <div className='flex items-center gap-2'>
-                    <h4 className='font-semibold text-sm'>{t('Primary EPay Provider')}</h4>
-                    <Badge variant='outline' className='text-[10px] font-mono text-muted-foreground'>
+                    <h4 className='text-sm font-semibold'>
+                      {t('Primary EPay Provider')}
+                    </h4>
+                    <Badge
+                      variant='outline'
+                      className='text-muted-foreground font-mono text-[10px]'
+                    >
                       slug: epay
                     </Badge>
                   </div>
-                  <span className='text-xs text-muted-foreground'>
+                  <span className='text-muted-foreground text-xs'>
                     {t('Default primary gateway')}
                   </span>
                 </div>
@@ -1613,12 +1702,16 @@ export function PaymentSettingsSection({
                   />
                 </div>
 
-                <div className='mt-8 pt-6 border-t space-y-4'>
+                <div className='mt-8 space-y-4 border-t pt-6'>
                   <div className='flex items-center justify-between'>
                     <div>
-                      <h4 className='font-semibold text-sm'>{t('Other EPay Providers (optional)')}</h4>
-                      <p className='text-xs text-muted-foreground'>
-                        {t('Configure additional EPay merchants or payment channels for your users.')}
+                      <h4 className='text-sm font-semibold'>
+                        {t('Other EPay Providers (optional)')}
+                      </h4>
+                      <p className='text-muted-foreground text-xs'>
+                        {t(
+                          'Configure additional EPay merchants or payment channels for your users.'
+                        )}
                       </p>
                     </div>
                     <Button
@@ -1627,35 +1720,44 @@ export function PaymentSettingsSection({
                       size='sm'
                       onClick={handleAddEpayProvider}
                     >
-                      <Plus className='h-4 w-4 mr-1.5' />
+                      <Plus className='mr-1.5 h-4 w-4' />
                       {t('Add Provider')}
                     </Button>
                   </div>
 
                   {epayProvidersList.length === 0 ? (
-                    <div className='rounded-md border border-dashed p-6 text-center text-xs text-muted-foreground'>
-                      {t('No additional EPay providers configured. The default provider above will be used.')}
+                    <div className='text-muted-foreground rounded-md border border-dashed p-6 text-center text-xs'>
+                      {t(
+                        'No additional EPay providers configured. The default provider above will be used.'
+                      )}
                     </div>
                   ) : (
                     <div className='space-y-3'>
                       {epayProvidersList.map((provider, index) => {
-                        const slugErr = getEpaySlugError(index, provider.id || '')
+                        const slugErr = getEpaySlugError(
+                          index,
+                          provider.id || ''
+                        )
                         const providerKey = provider.id || `epay-${index}`
                         return (
                           <div
                             key={providerKey}
                             className={cn(
                               'rounded-lg border p-4 bg-muted/20 space-y-3',
-                              slugErr && 'border-destructive/60 bg-destructive/5'
+                              slugErr &&
+                                'border-destructive/60 bg-destructive/5'
                             )}
                           >
                             <div className='flex items-center justify-between'>
                               <div className='flex items-center gap-2'>
-                                <span className='font-semibold text-sm text-muted-foreground'>
+                                <span className='text-muted-foreground text-sm font-semibold'>
                                   #{index + 1} {provider.id || t('Provider')}
                                 </span>
                                 {slugErr && (
-                                  <Badge variant='destructive' className='text-[10px] py-0 px-1.5'>
+                                  <Badge
+                                    variant='destructive'
+                                    className='px-1.5 py-0 text-[10px]'
+                                  >
                                     {t('Slug Error')}
                                   </Badge>
                                 )}
@@ -1664,7 +1766,7 @@ export function PaymentSettingsSection({
                                 type='button'
                                 variant='ghost'
                                 size='icon'
-                                className='h-7 w-7 text-destructive hover:bg-destructive/10'
+                                className='text-destructive hover:bg-destructive/10 h-7 w-7'
                                 onClick={() => handleRemoveEpayProvider(index)}
                               >
                                 <Trash2 className='h-3.5 w-3.5' />
@@ -1672,49 +1774,82 @@ export function PaymentSettingsSection({
                             </div>
                             <div className='grid gap-3 sm:grid-cols-2 md:grid-cols-3'>
                               <div>
-                                <label className='text-[11px] font-medium text-muted-foreground'>{t('ID / Slug')}</label>
+                                <label className='text-muted-foreground text-[11px] font-medium'>
+                                  {t('ID / Slug')}
+                                </label>
                                 <Input
                                   placeholder='epay-1'
                                   value={provider.id || ''}
                                   className={cn(
                                     'h-8 text-xs font-mono',
-                                    slugErr && 'border-destructive focus-visible:ring-destructive'
+                                    slugErr &&
+                                      'border-destructive focus-visible:ring-destructive'
                                   )}
-                                  onChange={(e) => handleUpdateEpayProvider(index, 'id', e.target.value)}
+                                  onChange={(e) =>
+                                    handleUpdateEpayProvider(
+                                      index,
+                                      'id',
+                                      e.target.value
+                                    )
+                                  }
                                 />
                                 {slugErr && (
-                                  <p className='text-[10px] text-destructive mt-1 leading-tight font-medium'>
+                                  <p className='text-destructive mt-1 text-[10px] leading-tight font-medium'>
                                     {slugErr}
                                   </p>
                                 )}
                               </div>
                               <div>
-                                <label className='text-[11px] font-medium text-muted-foreground'>{t('Gateway URL')}</label>
+                                <label className='text-muted-foreground text-[11px] font-medium'>
+                                  {t('Gateway URL')}
+                                </label>
                                 <Input
                                   placeholder='https://pay.example.com'
                                   value={provider.pay_address || ''}
                                   className='h-8 text-xs'
-                                  onChange={(e) => handleUpdateEpayProvider(index, 'pay_address', e.target.value)}
+                                  onChange={(e) =>
+                                    handleUpdateEpayProvider(
+                                      index,
+                                      'pay_address',
+                                      e.target.value
+                                    )
+                                  }
                                 />
                               </div>
                               <div>
-                                <label className='text-[11px] font-medium text-muted-foreground'>{t('Merchant ID')}</label>
+                                <label className='text-muted-foreground text-[11px] font-medium'>
+                                  {t('Merchant ID')}
+                                </label>
                                 <Input
                                   placeholder='10002'
                                   value={provider.partner_id || ''}
                                   className='h-8 text-xs'
-                                  onChange={(e) => handleUpdateEpayProvider(index, 'partner_id', e.target.value)}
+                                  onChange={(e) =>
+                                    handleUpdateEpayProvider(
+                                      index,
+                                      'partner_id',
+                                      e.target.value
+                                    )
+                                  }
                                 />
                               </div>
                             </div>
                             <div>
-                              <label className='text-[11px] font-medium text-muted-foreground'>{t('Secret Key')}</label>
+                              <label className='text-muted-foreground text-[11px] font-medium'>
+                                {t('Secret Key')}
+                              </label>
                               <Input
                                 type='password'
                                 placeholder={t('Secret Key')}
                                 value={provider.key || ''}
                                 className='h-8 text-xs'
-                                onChange={(e) => handleUpdateEpayProvider(index, 'key', e.target.value)}
+                                onChange={(e) =>
+                                  handleUpdateEpayProvider(
+                                    index,
+                                    'key',
+                                    e.target.value
+                                  )
+                                }
                               />
                             </div>
                           </div>
@@ -1730,8 +1865,13 @@ export function PaymentSettingsSection({
               <div className='space-y-4'>
                 <div>
                   <div className='flex items-center gap-2'>
-                    <h3 className='text-lg font-medium'>{t('Stripe Gateway')}</h3>
-                    <Badge variant='outline' className='text-[10px] font-mono text-muted-foreground'>
+                    <h3 className='text-lg font-medium'>
+                      {t('Stripe Gateway')}
+                    </h3>
+                    <Badge
+                      variant='outline'
+                      className='text-muted-foreground font-mono text-[10px]'
+                    >
                       slug: stripe
                     </Badge>
                   </div>
@@ -1927,8 +2067,13 @@ export function PaymentSettingsSection({
               <div className='space-y-4'>
                 <div>
                   <div className='flex items-center gap-2'>
-                    <h3 className='text-lg font-medium'>{t('Shopier Gateway')}</h3>
-                    <Badge variant='outline' className='text-[10px] font-mono text-muted-foreground'>
+                    <h3 className='text-lg font-medium'>
+                      {t('Shopier Gateway')}
+                    </h3>
+                    <Badge
+                      variant='outline'
+                      className='text-muted-foreground font-mono text-[10px]'
+                    >
                       slug: shopier
                     </Badge>
                   </div>
@@ -1938,7 +2083,9 @@ export function PaymentSettingsSection({
                 </div>
 
                 <div className='rounded-md bg-blue-50 p-4 text-sm text-blue-900 dark:bg-blue-950 dark:text-blue-100'>
-                  <p className='font-medium'>{t('Shopier Callback / Notification URL:')}</p>
+                  <p className='font-medium'>
+                    {t('Shopier Callback / Notification URL:')}
+                  </p>
                   <code className='rounded bg-blue-100 px-1 py-0.5 text-xs dark:bg-blue-900'>
                     {'<ServerAddress>/api/user/shopier/notify'}
                   </code>
@@ -1976,7 +2123,9 @@ export function PaymentSettingsSection({
                             onChange={(e) => field.onChange(e.target.value)}
                           />
                         </FormControl>
-                        <FormDescription>{t('Website Index defined in your Shopier dashboard')}</FormDescription>
+                        <FormDescription>
+                          {t('Website Index defined in your Shopier dashboard')}
+                        </FormDescription>
                         <FormMessage />
                       </FormItem>
                     )}
@@ -1999,7 +2148,9 @@ export function PaymentSettingsSection({
                             onChange={(e) => field.onChange(e.target.value)}
                           />
                         </FormControl>
-                        <FormDescription>{t('Leave blank unless rotating the secret')}</FormDescription>
+                        <FormDescription>
+                          {t('Leave blank unless rotating the secret')}
+                        </FormDescription>
                         <FormMessage />
                       </FormItem>
                     )}
@@ -2012,8 +2163,13 @@ export function PaymentSettingsSection({
               <div className='space-y-4'>
                 <div>
                   <div className='flex items-center gap-2'>
-                    <h3 className='text-lg font-medium'>{t('PayTR Gateway')}</h3>
-                    <Badge variant='outline' className='text-[10px] font-mono text-muted-foreground'>
+                    <h3 className='text-lg font-medium'>
+                      {t('PayTR Gateway')}
+                    </h3>
+                    <Badge
+                      variant='outline'
+                      className='text-muted-foreground font-mono text-[10px]'
+                    >
                       slug: paytr
                     </Badge>
                   </div>
@@ -2063,7 +2219,9 @@ export function PaymentSettingsSection({
                             onChange={(e) => field.onChange(e.target.value)}
                           />
                         </FormControl>
-                        <FormDescription>{t('Leave blank unless rotating')}</FormDescription>
+                        <FormDescription>
+                          {t('Leave blank unless rotating')}
+                        </FormDescription>
                         <FormMessage />
                       </FormItem>
                     )}
@@ -2084,7 +2242,9 @@ export function PaymentSettingsSection({
                             onChange={(e) => field.onChange(e.target.value)}
                           />
                         </FormControl>
-                        <FormDescription>{t('Leave blank unless rotating')}</FormDescription>
+                        <FormDescription>
+                          {t('Leave blank unless rotating')}
+                        </FormDescription>
                         <FormMessage />
                       </FormItem>
                     )}
@@ -2097,7 +2257,9 @@ export function PaymentSettingsSection({
                   render={({ field }) => (
                     <FormItem className='flex flex-row items-center justify-between rounded-lg border p-4'>
                       <div className='space-y-0.5'>
-                        <FormLabel className='text-base'>{t('PayTR Test Mode')}</FormLabel>
+                        <FormLabel className='text-base'>
+                          {t('PayTR Test Mode')}
+                        </FormLabel>
                         <FormDescription>
                           {t('Enable test transactions without real payments')}
                         </FormDescription>
@@ -2118,8 +2280,13 @@ export function PaymentSettingsSection({
               <div className='space-y-4'>
                 <div>
                   <div className='flex items-center gap-2'>
-                    <h3 className='text-lg font-medium'>{t('PayPal Gateway')}</h3>
-                    <Badge variant='outline' className='text-[10px] font-mono text-muted-foreground'>
+                    <h3 className='text-lg font-medium'>
+                      {t('PayPal Gateway')}
+                    </h3>
+                    <Badge
+                      variant='outline'
+                      className='text-muted-foreground font-mono text-[10px]'
+                    >
                       slug: paypal
                     </Badge>
                   </div>
@@ -2169,7 +2336,9 @@ export function PaymentSettingsSection({
                             onChange={(e) => field.onChange(e.target.value)}
                           />
                         </FormControl>
-                        <FormDescription>{t('Leave blank unless rotating')}</FormDescription>
+                        <FormDescription>
+                          {t('Leave blank unless rotating')}
+                        </FormDescription>
                         <FormMessage />
                       </FormItem>
                     )}
@@ -2187,7 +2356,9 @@ export function PaymentSettingsSection({
                         >
                           <FormControl>
                             <SelectTrigger>
-                              <SelectValue placeholder={t('Select Environment')} />
+                              <SelectValue
+                                placeholder={t('Select Environment')}
+                              />
                             </SelectTrigger>
                           </FormControl>
                           <SelectContent>
@@ -2199,7 +2370,11 @@ export function PaymentSettingsSection({
                             </SelectItem>
                           </SelectContent>
                         </Select>
-                        <FormDescription>{t('Select sandbox for testing or live for production')}</FormDescription>
+                        <FormDescription>
+                          {t(
+                            'Select sandbox for testing or live for production'
+                          )}
+                        </FormDescription>
                         <FormMessage />
                       </FormItem>
                     )}
@@ -2212,8 +2387,13 @@ export function PaymentSettingsSection({
               <div className='space-y-4'>
                 <div>
                   <div className='flex items-center gap-2'>
-                    <h3 className='text-lg font-medium'>{t('iyzico Gateway')}</h3>
-                    <Badge variant='outline' className='text-[10px] font-mono text-muted-foreground'>
+                    <h3 className='text-lg font-medium'>
+                      {t('iyzico Gateway')}
+                    </h3>
+                    <Badge
+                      variant='outline'
+                      className='text-muted-foreground font-mono text-[10px]'
+                    >
                       slug: iyzico
                     </Badge>
                   </div>
@@ -2263,7 +2443,9 @@ export function PaymentSettingsSection({
                             onChange={(e) => field.onChange(e.target.value)}
                           />
                         </FormControl>
-                        <FormDescription>{t('Leave blank unless rotating')}</FormDescription>
+                        <FormDescription>
+                          {t('Leave blank unless rotating')}
+                        </FormDescription>
                         <FormMessage />
                       </FormItem>
                     )}
@@ -2276,17 +2458,22 @@ export function PaymentSettingsSection({
                       <FormItem>
                         <FormLabel>{t('Environment / Base URL')}</FormLabel>
                         <Select
-                          value={field.value || 'https://sandbox-api.iyzipay.com'}
+                          value={
+                            field.value || 'https://sandbox-api.iyzipay.com'
+                          }
                           onValueChange={field.onChange}
                         >
                           <FormControl>
                             <SelectTrigger>
-                              <SelectValue placeholder={t('Select Environment')} />
+                              <SelectValue
+                                placeholder={t('Select Environment')}
+                              />
                             </SelectTrigger>
                           </FormControl>
                           <SelectContent>
                             <SelectItem value='https://sandbox-api.iyzipay.com'>
-                              {t('Sandbox (Test)')} - https://sandbox-api.iyzipay.com
+                              {t('Sandbox (Test)')} -
+                              https://sandbox-api.iyzipay.com
                             </SelectItem>
                             <SelectItem value='https://api.iyzipay.com'>
                               {t('Production (Live)')} - https://api.iyzipay.com
@@ -2294,7 +2481,9 @@ export function PaymentSettingsSection({
                           </SelectContent>
                         </Select>
                         <FormDescription>
-                          {t('Select sandbox for testing or production for live transactions')}
+                          {t(
+                            'Select sandbox for testing or production for live transactions'
+                          )}
                         </FormDescription>
                         <FormMessage />
                       </FormItem>
@@ -2308,18 +2497,27 @@ export function PaymentSettingsSection({
               <div className='space-y-4'>
                 <div>
                   <div className='flex items-center gap-2'>
-                    <h3 className='text-lg font-medium'>{t('Shopify Integration')}</h3>
-                    <Badge variant='outline' className='text-[10px] font-mono text-muted-foreground'>
+                    <h3 className='text-lg font-medium'>
+                      {t('Shopify Integration')}
+                    </h3>
+                    <Badge
+                      variant='outline'
+                      className='text-muted-foreground font-mono text-[10px]'
+                    >
                       slug: shopify
                     </Badge>
                   </div>
                   <p className='text-muted-foreground text-sm'>
-                    {t('Configuration for Shopify store orders and webhook synchronization')}
+                    {t(
+                      'Configuration for Shopify store orders and webhook synchronization'
+                    )}
                   </p>
                 </div>
 
                 <div className='rounded-md bg-blue-50 p-4 text-sm text-blue-900 dark:bg-blue-950 dark:text-blue-100'>
-                  <p className='font-medium'>{t('Shopify Webhook URL (Topic: orders/paid):')}</p>
+                  <p className='font-medium'>
+                    {t('Shopify Webhook URL (Topic: orders/paid):')}
+                  </p>
                   <code className='rounded bg-blue-100 px-1 py-0.5 text-xs dark:bg-blue-900'>
                     {'<ServerAddress>/api/user/shopify/webhook'}
                   </code>
@@ -2359,7 +2557,9 @@ export function PaymentSettingsSection({
                             onChange={(e) => field.onChange(e.target.value)}
                           />
                         </FormControl>
-                        <FormDescription>{t('Leave blank unless rotating')}</FormDescription>
+                        <FormDescription>
+                          {t('Leave blank unless rotating')}
+                        </FormDescription>
                         <FormMessage />
                       </FormItem>
                     )}
@@ -2380,7 +2580,9 @@ export function PaymentSettingsSection({
                             onChange={(e) => field.onChange(e.target.value)}
                           />
                         </FormControl>
-                        <FormDescription>{t('Leave blank unless rotating')}</FormDescription>
+                        <FormDescription>
+                          {t('Leave blank unless rotating')}
+                        </FormDescription>
                         <FormMessage />
                       </FormItem>
                     )}
@@ -2393,8 +2595,13 @@ export function PaymentSettingsSection({
               <div className='space-y-4'>
                 <div>
                   <div className='flex items-center gap-2'>
-                    <h3 className='text-lg font-medium'>{t('Creem Gateway')}</h3>
-                    <Badge variant='outline' className='text-[10px] font-mono text-muted-foreground'>
+                    <h3 className='text-lg font-medium'>
+                      {t('Creem Gateway')}
+                    </h3>
+                    <Badge
+                      variant='outline'
+                      className='text-muted-foreground font-mono text-[10px]'
+                    >
                       slug: creem
                     </Badge>
                   </div>
@@ -2580,21 +2787,30 @@ export function PaymentSettingsSection({
               <div className='space-y-6'>
                 <div>
                   <div className='flex items-center gap-2'>
-                    <h3 className='text-lg font-medium'>{t('Direct Link Gateway')}</h3>
+                    <h3 className='text-lg font-medium'>
+                      {t('Direct Link Gateway')}
+                    </h3>
                   </div>
                   <p className='text-muted-foreground text-sm'>
-                    {t('Configure direct links to redirect users to an external payment page or shop.')}
+                    {t(
+                      'Configure direct links to redirect users to an external payment page or shop.'
+                    )}
                   </p>
                 </div>
 
-                <div className='flex items-center justify-between pb-3 border-b pt-2'>
+                <div className='flex items-center justify-between border-b pt-2 pb-3'>
                   <div className='flex items-center gap-2'>
-                    <h4 className='font-semibold text-sm'>{t('Primary Direct Link Provider')}</h4>
-                    <Badge variant='outline' className='text-[10px] font-mono text-muted-foreground'>
+                    <h4 className='text-sm font-semibold'>
+                      {t('Primary Direct Link Provider')}
+                    </h4>
+                    <Badge
+                      variant='outline'
+                      className='text-muted-foreground font-mono text-[10px]'
+                    >
                       slug: direct_link
                     </Badge>
                   </div>
-                  <span className='text-xs text-muted-foreground'>
+                  <span className='text-muted-foreground text-xs'>
                     {t('Default primary direct link')}
                   </span>
                 </div>
@@ -2615,7 +2831,9 @@ export function PaymentSettingsSection({
                             />
                           </FormControl>
                           <FormDescription>
-                            {t('The external payment page address users will be redirected to.')}
+                            {t(
+                              'The external payment page address users will be redirected to.'
+                            )}
                           </FormDescription>
                           <FormMessage />
                         </FormItem>
@@ -2637,7 +2855,9 @@ export function PaymentSettingsSection({
                             />
                           </FormControl>
                           <FormDescription>
-                            {t('Minimum topup amount required to select this payment method.')}
+                            {t(
+                              'Minimum topup amount required to select this payment method.'
+                            )}
                           </FormDescription>
                           <FormMessage />
                         </FormItem>
@@ -2659,7 +2879,9 @@ export function PaymentSettingsSection({
                           />
                         </FormControl>
                         <FormDescription>
-                          {t('Optional short description shown under the payment method in the wallet.')}
+                          {t(
+                            'Optional short description shown under the payment method in the wallet.'
+                          )}
                         </FormDescription>
                         <FormMessage />
                       </FormItem>
@@ -2667,12 +2889,16 @@ export function PaymentSettingsSection({
                   />
                 </div>
 
-                <div className='mt-8 pt-6 border-t space-y-4'>
+                <div className='mt-8 space-y-4 border-t pt-6'>
                   <div className='flex items-center justify-between'>
                     <div>
-                      <h4 className='font-semibold text-sm'>{t('Other Direct Link Providers (optional)')}</h4>
-                      <p className='text-xs text-muted-foreground'>
-                        {t('Configure additional direct links or external payment shops.')}
+                      <h4 className='text-sm font-semibold'>
+                        {t('Other Direct Link Providers (optional)')}
+                      </h4>
+                      <p className='text-muted-foreground text-xs'>
+                        {t(
+                          'Configure additional direct links or external payment shops.'
+                        )}
                       </p>
                     </div>
                     <Button
@@ -2681,35 +2907,44 @@ export function PaymentSettingsSection({
                       size='sm'
                       onClick={handleAddDirectLinkProvider}
                     >
-                      <Plus className='h-4 w-4 mr-1.5' />
+                      <Plus className='mr-1.5 h-4 w-4' />
                       {t('Add Direct Link Provider')}
                     </Button>
                   </div>
 
                   {directLinkProvidersList.length === 0 ? (
-                    <div className='rounded-md border border-dashed p-6 text-center text-xs text-muted-foreground'>
-                      {t('No additional direct link providers configured. The default direct link above will be used.')}
+                    <div className='text-muted-foreground rounded-md border border-dashed p-6 text-center text-xs'>
+                      {t(
+                        'No additional direct link providers configured. The default direct link above will be used.'
+                      )}
                     </div>
                   ) : (
                     <div className='space-y-3'>
                       {directLinkProvidersList.map((provider, index) => {
-                        const slugErr = getDirectLinkSlugError(index, provider.id || '')
+                        const slugErr = getDirectLinkSlugError(
+                          index,
+                          provider.id || ''
+                        )
                         const providerKey = provider.id || `direct-${index}`
                         return (
                           <div
                             key={providerKey}
                             className={cn(
                               'rounded-lg border p-4 bg-muted/20 space-y-3',
-                              slugErr && 'border-destructive/60 bg-destructive/5'
+                              slugErr &&
+                                'border-destructive/60 bg-destructive/5'
                             )}
                           >
                             <div className='flex items-center justify-between'>
                               <div className='flex items-center gap-2'>
-                                <span className='font-semibold text-sm text-muted-foreground'>
+                                <span className='text-muted-foreground text-sm font-semibold'>
                                   #{index + 1} {provider.id || t('Provider')}
                                 </span>
                                 {slugErr && (
-                                  <Badge variant='destructive' className='text-[10px] py-0 px-1.5'>
+                                  <Badge
+                                    variant='destructive'
+                                    className='px-1.5 py-0 text-[10px]'
+                                  >
                                     {t('Slug Error')}
                                   </Badge>
                                 )}
@@ -2718,58 +2953,93 @@ export function PaymentSettingsSection({
                                 type='button'
                                 variant='ghost'
                                 size='icon'
-                                className='h-7 w-7 text-destructive hover:bg-destructive/10'
-                                onClick={() => handleRemoveDirectLinkProvider(index)}
+                                className='text-destructive hover:bg-destructive/10 h-7 w-7'
+                                onClick={() =>
+                                  handleRemoveDirectLinkProvider(index)
+                                }
                               >
                                 <Trash2 className='h-3.5 w-3.5' />
                               </Button>
                             </div>
                             <div className='grid gap-3 sm:grid-cols-2 md:grid-cols-3'>
                               <div>
-                                <label className='text-[11px] font-medium text-muted-foreground'>{t('ID / Slug')}</label>
+                                <label className='text-muted-foreground text-[11px] font-medium'>
+                                  {t('ID / Slug')}
+                                </label>
                                 <Input
                                   placeholder='direct-1'
                                   value={provider.id || ''}
                                   className={cn(
                                     'h-8 text-xs font-mono',
-                                    slugErr && 'border-destructive focus-visible:ring-destructive'
+                                    slugErr &&
+                                      'border-destructive focus-visible:ring-destructive'
                                   )}
-                                  onChange={(e) => handleUpdateDirectLinkProvider(index, 'id', e.target.value)}
+                                  onChange={(e) =>
+                                    handleUpdateDirectLinkProvider(
+                                      index,
+                                      'id',
+                                      e.target.value
+                                    )
+                                  }
                                 />
                                 {slugErr && (
-                                  <p className='text-[10px] text-destructive mt-1 leading-tight font-medium'>
+                                  <p className='text-destructive mt-1 text-[10px] leading-tight font-medium'>
                                     {slugErr}
                                   </p>
                                 )}
                               </div>
                               <div>
-                                <label className='text-[11px] font-medium text-muted-foreground'>{t('Payment Link (URL)')}</label>
+                                <label className='text-muted-foreground text-[11px] font-medium'>
+                                  {t('Payment Link (URL)')}
+                                </label>
                                 <Input
                                   placeholder='https://shop.example.com/pay'
                                   value={provider.url || ''}
                                   className='h-8 text-xs'
-                                  onChange={(e) => handleUpdateDirectLinkProvider(index, 'url', e.target.value)}
+                                  onChange={(e) =>
+                                    handleUpdateDirectLinkProvider(
+                                      index,
+                                      'url',
+                                      e.target.value
+                                    )
+                                  }
                                 />
                               </div>
                               <div>
-                                <label className='text-[11px] font-medium text-muted-foreground'>{t('Minimum Amount ($)')}</label>
+                                <label className='text-muted-foreground text-[11px] font-medium'>
+                                  {t('Minimum Amount ($)')}
+                                </label>
                                 <Input
                                   type='number'
                                   min='0'
                                   placeholder='1'
                                   value={provider.min_topup ?? 1}
                                   className='h-8 text-xs'
-                                  onChange={(e) => handleUpdateDirectLinkProvider(index, 'min_topup', Number(e.target.value) || 0)}
+                                  onChange={(e) =>
+                                    handleUpdateDirectLinkProvider(
+                                      index,
+                                      'min_topup',
+                                      Number(e.target.value) || 0
+                                    )
+                                  }
                                 />
                               </div>
                             </div>
                             <div>
-                              <label className='text-[11px] font-medium text-muted-foreground'>{t('Description / Note')}</label>
+                              <label className='text-muted-foreground text-[11px] font-medium'>
+                                {t('Description / Note')}
+                              </label>
                               <Input
                                 placeholder={t('Secure external payment page')}
                                 value={provider.description || ''}
                                 className='h-8 text-xs'
-                                onChange={(e) => handleUpdateDirectLinkProvider(index, 'description', e.target.value)}
+                                onChange={(e) =>
+                                  handleUpdateDirectLinkProvider(
+                                    index,
+                                    'description',
+                                    e.target.value
+                                  )
+                                }
                               />
                             </div>
                           </div>
@@ -2785,13 +3055,20 @@ export function PaymentSettingsSection({
               <div className='space-y-6'>
                 <div>
                   <div className='flex items-center gap-2'>
-                    <h3 className='text-lg font-medium'>{t('Crypto Payment Gateway')}</h3>
-                    <Badge variant='outline' className='text-[10px] font-mono text-muted-foreground'>
+                    <h3 className='text-lg font-medium'>
+                      {t('Crypto Payment Gateway')}
+                    </h3>
+                    <Badge
+                      variant='outline'
+                      className='text-muted-foreground font-mono text-[10px]'
+                    >
                       slug: crypto
                     </Badge>
                   </div>
                   <p className='text-muted-foreground text-sm'>
-                    {t('Configure cryptocurrency wallets and deposit verification management here.')}
+                    {t(
+                      'Configure cryptocurrency wallets and deposit verification management here.'
+                    )}
                   </p>
                 </div>
 
@@ -2802,7 +3079,9 @@ export function PaymentSettingsSection({
                       name='CryptoMinTopup'
                       render={({ field }) => (
                         <FormItem>
-                          <FormLabel>{t('Minimum Crypto Topup Amount ($)')}</FormLabel>
+                          <FormLabel>
+                            {t('Minimum Crypto Topup Amount ($)')}
+                          </FormLabel>
                           <FormControl>
                             <Input
                               type='number'
@@ -2812,7 +3091,9 @@ export function PaymentSettingsSection({
                             />
                           </FormControl>
                           <FormDescription>
-                            {t('Minimum amount accepted for cryptocurrency topups.')}
+                            {t(
+                              'Minimum amount accepted for cryptocurrency topups.'
+                            )}
                           </FormDescription>
                           <FormMessage />
                         </FormItem>
@@ -2827,13 +3108,17 @@ export function PaymentSettingsSection({
                           <FormLabel>{t('User Instructions')}</FormLabel>
                           <FormControl>
                             <Input
-                              placeholder={t('Please enter your TxID after transferring to the specified address.')}
+                              placeholder={t(
+                                'Please enter your TxID after transferring to the specified address.'
+                              )}
                               {...field}
                               onChange={(e) => field.onChange(e.target.value)}
                             />
                           </FormControl>
                           <FormDescription>
-                            {t('Custom instructions displayed to users inside the crypto payment modal.')}
+                            {t(
+                              'Custom instructions displayed to users inside the crypto payment modal.'
+                            )}
                           </FormDescription>
                           <FormMessage />
                         </FormItem>
@@ -2841,7 +3126,7 @@ export function PaymentSettingsSection({
                     />
                   </div>
 
-                  <div className='mt-6 pt-6 border-t'>
+                  <div className='mt-6 border-t pt-6'>
                     <CryptoWalletsVisualEditor
                       value={form.watch('CryptoWallets') || '[]'}
                       onChange={(val) =>
@@ -2860,6 +3145,7 @@ export function PaymentSettingsSection({
           </Tabs>
         </SettingsForm>
       </Form>
+      <VerifiedPaymentSettings disabled={!complianceConfirmed} />
     </SettingsSection>
   )
 }

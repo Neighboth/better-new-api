@@ -11,6 +11,7 @@ import (
 	"github.com/QuantumNous/new-api/logger"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type Redemption struct {
@@ -27,6 +28,8 @@ type Redemption struct {
 	RedeemedTime    int64          `json:"redeemed_time" gorm:"bigint"`
 	Count           int            `json:"count" gorm:"-:all"` // only for api request
 	UsedUserId      int            `json:"used_user_id"`
+	MaxUses         *int           `json:"max_uses" gorm:"default:1"`
+	UsedCount       int64          `json:"used_count" gorm:"not null;default:0"`
 	UsedUsername    string         `json:"used_username" gorm:"-:all"`
 	IsReseller      bool           `json:"is_reseller" gorm:"-:all"`
 	DeletedAt       gorm.DeletedAt `gorm:"index"`
@@ -162,11 +165,20 @@ func RedeemWithType(key string, userId int) (quota int, redemptionType int, err 
 	if common.UsingMainDatabase(common.DatabaseTypePostgreSQL) {
 		keyCol = `"key"`
 	}
-	common.RandomSleep()
 	err = DB.Transaction(func(tx *gorm.DB) error {
 		err := lockForUpdate(tx).Where(keyCol+" = ?", key).First(redemption).Error
 		if err != nil {
 			return ErrRedeemKeyInvalid
+		}
+		var previousUses int64
+		if err := tx.Model(&RedemptionUsage{}).Where("redemption_id = ? AND user_id = ?", redemption.Id, userId).Count(&previousUses).Error; err != nil {
+			return err
+		}
+		if previousUses > 0 || redemption.UsedUserId == userId {
+			return ErrRedeemAlreadyUsed
+		}
+		if redemption.Status == common.RedemptionCodeStatusUsed || (redemption.MaxUses != nil && *redemption.MaxUses > 0 && redemption.UsedCount >= int64(*redemption.MaxUses)) {
+			return ErrRedeemLimitReached
 		}
 		if redemption.Status != common.RedemptionCodeStatusEnabled {
 			return ErrRedeemKeyUsed
@@ -187,21 +199,37 @@ func RedeemWithType(key string, userId int) (quota int, redemptionType int, err 
 		if redemption.Quota > maxRedeemAmount {
 			return ErrRedeemInvalidAmount
 		}
-		// Compare-and-swap on status: only the transaction that flips
-		// enabled -> used may credit quota, so a concurrent redeem of the
-		// same code loses here even without a row lock (e.g. on SQLite).
+		// CAS serializes claims with edits, soft-deletion, and other claims.
+		// The unique ledger below separately enforces the lifetime per-user rule.
+		nextStatus := common.RedemptionCodeStatusEnabled
+		maxUses := 1
+		if redemption.MaxUses != nil {
+			maxUses = *redemption.MaxUses
+		}
+		if maxUses > 0 && redemption.UsedCount+1 >= int64(maxUses) {
+			nextStatus = common.RedemptionCodeStatusUsed
+		}
 		result := tx.Model(&Redemption{}).
-			Where("id = ? AND status = ?", redemption.Id, common.RedemptionCodeStatusEnabled).
+			Where("id = ? AND status = ? AND used_count = ? AND used_count < ? AND (max_uses = 0 OR used_count < max_uses)", redemption.Id, common.RedemptionCodeStatusEnabled, redemption.UsedCount, int64(math.MaxInt64)).
 			Updates(map[string]interface{}{
 				"redeemed_time": common.GetTimestamp(),
-				"status":        common.RedemptionCodeStatusUsed,
+				"status":        nextStatus,
 				"used_user_id":  userId,
+				"used_count":    gorm.Expr("used_count + 1"),
 			})
 		if result.Error != nil {
 			return result.Error
 		}
 		if result.RowsAffected == 0 {
-			return ErrRedeemKeyUsed
+			return ErrRedeemLimitReached
+		}
+		usage := RedemptionUsage{RedemptionID: redemption.Id, UserID: userId, RedeemedAt: common.GetTimestamp()}
+		claim := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&usage)
+		if claim.Error != nil {
+			return claim.Error
+		}
+		if claim.RowsAffected != 1 {
+			return ErrRedeemAlreadyUsed
 		}
 		if redemption.ModelFilterMode != "" && redemption.ModelFilterMode != "none" {
 			pkg := &UserBalancePackage{
@@ -253,6 +281,8 @@ func RedeemWithType(key string, userId int) (quota int, redemptionType int, err 
 		switch {
 		case errors.Is(err, ErrRedeemKeyInvalid),
 			errors.Is(err, ErrRedeemKeyUsed),
+			errors.Is(err, ErrRedeemAlreadyUsed),
+			errors.Is(err, ErrRedeemLimitReached),
 			errors.Is(err, ErrRedeemKeyExpired),
 			errors.Is(err, ErrRedeemInvalidAmount),
 			errors.Is(err, ErrRedeemBalanceLimit),
@@ -431,10 +461,11 @@ func (redemption *Redemption) SelectUpdate() error {
 
 // Update Make sure your token's fields is completed, because this will update non-zero values
 func (redemption *Redemption) Update() error {
-	var err error
-	err = DB.Model(redemption).Select("name", "status", "quota", "type", "redeemed_time", "expired_time", "model_filter_mode", "models").Updates(redemption).Error
-	return err
+	return redemption.updateWithStatus(false)
 }
+
+// UpdateStatus never writes a stale usage counter or last redeemer.
+func (redemption *Redemption) UpdateStatus() error { return redemption.updateWithStatus(true) }
 
 func (redemption *Redemption) Delete() error {
 	var err error

@@ -17,9 +17,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import type { Table as TanstackTable } from '@tanstack/react-table'
-import { Database } from 'lucide-react'
+import { Ban, Database } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { Ban } from 'lucide-react'
 
 import { DISABLED_ROW_MOBILE } from '@/components/data-table'
 import { MaskedValueDisplay } from '@/components/masked-value-display'
@@ -39,6 +38,7 @@ import { REDEMPTION_STATUS, REDEMPTION_STATUSES } from '../constants'
 import { isRedemptionExpired } from '../lib'
 import type { Redemption } from '../types'
 import { DataTableRowActions } from './data-table-row-actions'
+import { RedemptionUsage } from './redemption-usage'
 
 const MOBILE_SKELETON_KEYS = [
   'redemption-mobile-skeleton-1',
@@ -129,7 +129,7 @@ export function RedemptionsMobileList(props: RedemptionsMobileListProps) {
                   {redemption.name}
                 </div>
                 {redemption.model_filter_mode === 'whitelist' && (
-                  <div className='mt-1 flex items-center gap-1 text-xs text-destructive'>
+                  <div className='text-destructive mt-1 flex items-center gap-1 text-xs'>
                     <Ban aria-hidden='true' className='size-3.5 shrink-0' />
                     <span className='truncate'>
                       {t('Restricted to: {{models}}', {
@@ -172,6 +172,12 @@ export function RedemptionsMobileList(props: RedemptionsMobileListProps) {
               <DataTableRowActions row={row} />
             </div>
 
+            <div className='flex items-center justify-between gap-2 text-xs'>
+              <span className='text-muted-foreground'>
+                {t('Account usage')}
+              </span>
+              <RedemptionUsage redemption={redemption} />
+            </div>
             <div className='flex items-center justify-between gap-2 text-xs'>
               <span className='text-muted-foreground'>{t('Quota')}</span>
               <span className='font-medium tabular-nums'>

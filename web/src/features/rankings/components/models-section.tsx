@@ -26,14 +26,7 @@ import { VCHART_OPTION } from '@/lib/vchart'
 
 import { formatTokens } from '../lib/format'
 import type { ModelHistorySeries, ModelRanking, RankingPeriod } from '../types'
-import { ModelLeaderboard } from './model-leaderboard'
-
-const PERIOD_DESCRIPTIONS: Record<RankingPeriod, string> = {
-  today: 'Hourly token usage by model across the last 24 hours',
-  week: 'Weekly token usage by model across the past few weeks',
-  month: 'Daily token usage by model across the past month',
-  year: 'Weekly token usage by model across the past year',
-}
+import { ModelExplorer } from './model-explorer'
 
 const TOOLTIP_MAX_ROWS = 10
 
@@ -72,10 +65,17 @@ export function ModelsSection(props: ModelsSectionProps) {
     })
   }, [props.history])
 
-  const totalTokens = useMemo(
-    () => props.rows.reduce((s, r) => s + r.total_tokens, 0),
-    [props.rows]
+  // History includes the long tail even when the leaderboard is capped.
+  const totalTokens = props.history.models.reduce(
+    (sum, row) => sum + row.total,
+    0
   )
+  const descriptions = {
+    today: t('Hourly token usage by model across the last 24 hours'),
+    week: t('Daily token usage by model over the last 7 days'),
+    month: t('Daily token usage by model over the last 30 days'),
+    year: t('Weekly token usage by model across the past year'),
+  }
 
   const spec = useMemo(() => {
     if (orderedPoints.length === 0) return null
@@ -173,7 +173,7 @@ export function ModelsSection(props: ModelsSectionProps) {
             {t('Top Models')}
           </h2>
           <p className='text-muted-foreground mt-1 text-sm'>
-            {t(PERIOD_DESCRIPTIONS[props.period])}
+            {descriptions[props.period]}
           </p>
         </div>
         <div className='shrink-0 text-right'>
@@ -217,15 +217,7 @@ export function ModelsSection(props: ModelsSectionProps) {
             {t('Compare the most popular models on the platform')}
           </p>
         </header>
-        {props.rows.length === 0 ? (
-          <div className='text-muted-foreground/80 px-5 py-8 text-center text-sm'>
-            {t('No models match the selected filters')}
-          </div>
-        ) : (
-          <div className='px-5 pt-1 pb-4'>
-            <ModelLeaderboard rows={props.rows} />
-          </div>
-        )}
+        <ModelExplorer rows={props.rows} />
       </div>
     </section>
   )

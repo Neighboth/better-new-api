@@ -1,5 +1,5 @@
-import { useQuery } from '@tanstack/react-query'
 import { zodResolver } from '@hookform/resolvers/zod'
+import { useQuery } from '@tanstack/react-query'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import * as z from 'zod'
@@ -27,7 +27,7 @@ import {
 import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
 import { useResetForm } from '../hooks/use-reset-form'
-import { useUpdateOption } from '../hooks/use-update-option'
+import { useUpdateOptionsBulk } from '../hooks/use-update-option'
 import { parseSettingList } from '../lib/setting-lists'
 
 const fallbackSchema = z.object({
@@ -53,7 +53,7 @@ export function RelayFallbackSection({
   defaultValues,
 }: RelayFallbackSectionProps) {
   const { t } = useTranslation()
-  const updateOption = useUpdateOption()
+  const updateOptions = useUpdateOptionsBulk()
   const { modelOptions, modelEmptyText } = useSiteModelOptions()
   const channelsQuery = useQuery({
     queryKey: ['relay-fallback-channels'],
@@ -72,12 +72,21 @@ export function RelayFallbackSection({
     channelEmptyText = t('Failed to load channels')
   }
 
+  // Show the effective legacy chat list until the next save migrates it. Clearing
+  // the visible list must also clear its old source, otherwise it reappears.
+  const formDefaults = {
+    ...defaultValues,
+    fallback_models: '',
+    fallback_chat_models: defaultValues.fallback_chat_models?.trim()
+      ? defaultValues.fallback_chat_models
+      : defaultValues.fallback_models,
+  }
   const form = useForm({
     resolver: zodResolver(fallbackSchema),
-    defaultValues,
+    defaultValues: formDefaults,
   })
 
-  useResetForm(form, defaultValues)
+  useResetForm(form, formDefaults)
 
   const onSubmit = async (data: FallbackFormValues) => {
     const keyMap: Record<keyof FallbackFormValues, string> = {
@@ -95,13 +104,16 @@ export function RelayFallbackSection({
         'relay_fallback_setting.first_token_timeout_seconds',
     }
 
-    const updates = Object.entries(data).filter(
-      ([key, value]) => value !== defaultValues[key as keyof FallbackFormValues]
-    )
-
-    for (const [key, value] of updates) {
-      const optionKey = keyMap[key as keyof FallbackFormValues]
-      await updateOption.mutateAsync({ key: optionKey, value })
+    const updates: Record<string, string | boolean | number> = {}
+    for (const [key, value] of Object.entries(data)) {
+      const field = key as keyof FallbackFormValues
+      if (value !== defaultValues[field]) updates[keyMap[field]] = value
+    }
+    if (Object.keys(updates).length === 0) return
+    try {
+      await updateOptions.mutateAsync(updates)
+    } catch {
+      // The mutation displays the error. Preserve the edited values for retry.
     }
   }
 
@@ -111,7 +123,7 @@ export function RelayFallbackSection({
         <SettingsForm onSubmit={form.handleSubmit(onSubmit)}>
           <SettingsPageFormActions
             onSave={form.handleSubmit(onSubmit)}
-            isSaving={updateOption.isPending}
+            isSaving={updateOptions.isPending}
           />
           <FormField
             control={form.control}
@@ -153,9 +165,7 @@ export function RelayFallbackSection({
                   />
                 </FormControl>
                 <FormDescription>
-                  {t(
-                    'Fallback models for chat and text completions. If left blank, general fallback models will be used.'
-                  )}
+                  {t('Fallback models for chat and text completions.')}
                 </FormDescription>
               </FormItem>
             )}
@@ -280,31 +290,6 @@ export function RelayFallbackSection({
                 <FormDescription>
                   {t(
                     'Selected channels are skipped only during relay fallback. A direct request to their model still uses them.'
-                  )}
-                </FormDescription>
-              </FormItem>
-            )}
-          />
-          <FormField
-            control={form.control}
-            name='fallback_models'
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>{t('General Fallback Models (Legacy)')}</FormLabel>
-                <FormControl>
-                  <MultiSelect
-                    aria-label={t('General Fallback Models (Legacy)')}
-                    allowCreate
-                    emptyText={modelEmptyText}
-                    options={modelOptions}
-                    selected={parseSettingList(field.value)}
-                    onChange={(values) => field.onChange(values.join(','))}
-                    placeholder={t('Select items...')}
-                  />
-                </FormControl>
-                <FormDescription>
-                  {t(
-                    'Global fallback models used as default for text chat when specific chat fallback is unset.'
                   )}
                 </FormDescription>
               </FormItem>

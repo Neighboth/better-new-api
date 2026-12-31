@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 
@@ -9,6 +10,7 @@ import (
 	"github.com/QuantumNous/new-api/service"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 // GetArtificialAnalysisModel returns the cached Artificial Analysis entry of a
@@ -21,6 +23,17 @@ func GetArtificialAnalysisModel(c *gin.Context) {
 	if name == "" && explicitID == "" {
 		common.ApiSuccess(c, nil)
 		return
+	}
+	if name != "" {
+		meta, err := model.GetModelMetaMatched(name)
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			common.ApiError(c, err)
+			return
+		}
+		if meta != nil && meta.ArtificialAnalysisDisabled {
+			common.ApiSuccess(c, nil)
+			return
+		}
 	}
 	entry, ok := model.FindArtificialAnalysisModel(name, explicitID)
 	if !ok || entry == nil {

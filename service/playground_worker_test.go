@@ -71,3 +71,15 @@ func TestSandboxOutputIsBoundedWhileConsumingAllBytes(t *testing.T) {
 	assert.Equal(t, 4, n)
 	assert.Equal(t, 4, b.Len())
 }
+
+func TestWorkspaceCopyPreservesExecutablePackageEntryPoints(t *testing.T) {
+	src, dst := t.TempDir(), t.TempDir()
+	path := filepath.Join(src, "package-tool")
+	require.NoError(t, os.WriteFile(path, []byte("#!/bin/sh\necho package-ok\n"), 0o700))
+	require.NoError(t, copySandboxWorkspace(src, dst, 1024))
+	info, err := os.Stat(filepath.Join(dst, "package-tool"))
+	require.NoError(t, err)
+	if info.Mode().Perm()&0o111 == 0 && os.PathSeparator != '\\' {
+		t.Fatal("installed package entry point lost its executable permission")
+	}
+}

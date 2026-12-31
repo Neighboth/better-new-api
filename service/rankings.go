@@ -37,6 +37,9 @@ type RankedModel struct {
 	VendorIcon   string  `json:"vendor_icon,omitempty"`
 	Category     string  `json:"category"`
 	TotalTokens  int64   `json:"total_tokens"`
+	Requests     int64   `json:"requests"`
+	TotalQuota   int64   `json:"total_quota"`
+	AvgTokens    int64   `json:"avg_tokens"`
 	Share        float64 `json:"share"`
 	GrowthPct    float64 `json:"growth_pct"`
 }
@@ -273,6 +276,10 @@ func buildRankedModels(totals []model.RankingQuotaTotal, totalTokens int64, prev
 		if showGrowth {
 			growth = rankingGrowthPct(item.TotalTokens, previousTokens[item.ModelName])
 		}
+		var avgTokens int64
+		if item.Requests > 0 {
+			avgTokens = item.TotalTokens / item.Requests
+		}
 		rows = append(rows, RankedModel{
 			Rank:         idx + 1,
 			PreviousRank: previousRank,
@@ -281,6 +288,9 @@ func buildRankedModels(totals []model.RankingQuotaTotal, totalTokens int64, prev
 			VendorIcon:   modelMeta.vendorIcon,
 			Category:     "all",
 			TotalTokens:  item.TotalTokens,
+			Requests:     item.Requests,
+			TotalQuota:   item.Quota,
+			AvgTokens:    avgTokens,
 			Share:        rankingShare(item.TotalTokens, totalTokens),
 			GrowthPct:    growth,
 		})

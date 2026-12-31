@@ -19,6 +19,8 @@ type TopUp struct {
 	TradeNo         string  `json:"trade_no" gorm:"unique;type:varchar(255);index"`
 	PaymentMethod   string  `json:"payment_method" gorm:"type:varchar(50)"`
 	PaymentProvider string  `json:"payment_provider" gorm:"type:varchar(50);default:''"`
+	Purpose         string  `json:"purpose" gorm:"type:varchar(24);not null;default:'wallet_topup';index"`
+	ModelID         int     `json:"model_id" gorm:"index;default:0"`
 	CreateTime      int64   `json:"create_time"`
 	CompleteTime    int64   `json:"complete_time"`
 	Status          string  `json:"status"`
@@ -203,7 +205,7 @@ func RechargeEpay(tradeNo string, actualPaymentMethod string, callerIp string) (
 		if err := lockForUpdate(tx).Where(refCol+" = ?", tradeNo).First(topUp).Error; err != nil {
 			return ErrTopUpNotFound
 		}
-		if topUp.PaymentProvider != PaymentProviderEpay {
+		if topUp.PaymentProvider != PaymentProviderEpay || topUp.Purpose != PaymentPurposeWallet {
 			return ErrPaymentMethodMismatch
 		}
 		if topUp.Status == common.TopUpStatusSuccess {
@@ -263,6 +265,9 @@ func RechargeByProvider(tradeNo string, provider string, callerIp string) (alrea
 		if err := lockForUpdate(tx).Where(refCol+" = ?", tradeNo).First(topUp).Error; err != nil {
 			return ErrTopUpNotFound
 		}
+		if topUp.Purpose != PaymentPurposeWallet {
+			return ErrPaymentMethodMismatch
+		}
 		if topUp.Status == common.TopUpStatusSuccess {
 			alreadyDone = true
 			return nil
@@ -317,7 +322,7 @@ func Recharge(referenceId string, customerId string, callerIp string) (err error
 			return errors.New("充值订单不存在")
 		}
 
-		if topUp.PaymentProvider != PaymentProviderStripe {
+		if topUp.PaymentProvider != PaymentProviderStripe || topUp.Purpose != PaymentPurposeWallet {
 			return ErrPaymentMethodMismatch
 		}
 
@@ -377,14 +382,14 @@ func GetUserTopUps(userId int, pageInfo *common.PageInfo) (topups []*TopUp, tota
 	cutoff := topUpQueryCutoff()
 
 	// Get total count within transaction
-	err = tx.Model(&TopUp{}).Where("user_id = ? AND create_time >= ?", userId, cutoff).Count(&total).Error
+	err = tx.Model(&TopUp{}).Where("user_id = ? AND create_time >= ? AND purpose = ?", userId, cutoff, PaymentPurposeWallet).Count(&total).Error
 	if err != nil {
 		tx.Rollback()
 		return nil, 0, err
 	}
 
 	// Get paginated topups within same transaction
-	err = tx.Where("user_id = ? AND create_time >= ?", userId, cutoff).Order("id desc").Limit(pageInfo.GetPageSize()).Offset(pageInfo.GetStartIdx()).Find(&topups).Error
+	err = tx.Where("user_id = ? AND create_time >= ? AND purpose = ?", userId, cutoff, PaymentPurposeWallet).Order("id desc").Limit(pageInfo.GetPageSize()).Offset(pageInfo.GetStartIdx()).Find(&topups).Error
 	if err != nil {
 		tx.Rollback()
 		return nil, 0, err
@@ -407,7 +412,7 @@ func CleanupStaleTopUps(userId int, cutoffTs int64) (int64, error) {
 		return 0, nil
 	}
 	query := DB.Model(&TopUp{}).
-		Where("create_time < ?", cutoffTs).
+		Where("create_time < ? AND purpose = ?", cutoffTs, PaymentPurposeWallet).
 		Where("status IN ?", []string{common.TopUpStatusPending, common.TopUpStatusFailed, common.TopUpStatusExpired})
 	if userId > 0 {
 		query = query.Where("user_id = ?", userId)
@@ -428,12 +433,12 @@ func GetAllTopUps(pageInfo *common.PageInfo) (topups []*TopUp, total int64, err 
 		}
 	}()
 
-	if err = tx.Model(&TopUp{}).Count(&total).Error; err != nil {
+	if err = tx.Model(&TopUp{}).Where("purpose = ?", PaymentPurposeWallet).Count(&total).Error; err != nil {
 		tx.Rollback()
 		return nil, 0, err
 	}
 
-	if err = tx.Order("id desc").Limit(pageInfo.GetPageSize()).Offset(pageInfo.GetStartIdx()).Find(&topups).Error; err != nil {
+	if err = tx.Where("purpose = ?", PaymentPurposeWallet).Order("id desc").Limit(pageInfo.GetPageSize()).Offset(pageInfo.GetStartIdx()).Find(&topups).Error; err != nil {
 		tx.Rollback()
 		return nil, 0, err
 	}
@@ -461,7 +466,7 @@ func SearchUserTopUps(userId int, keyword string, pageInfo *common.PageInfo) (to
 		}
 	}()
 
-	query := tx.Model(&TopUp{}).Where("user_id = ? AND create_time >= ?", userId, topUpQueryCutoff())
+	query := tx.Model(&TopUp{}).Where("user_id = ? AND create_time >= ? AND purpose = ?", userId, topUpQueryCutoff(), PaymentPurposeWallet)
 	if keyword != "" {
 		pattern, perr := sanitizeLikePattern(keyword)
 		if perr != nil {
@@ -501,7 +506,7 @@ func SearchAllTopUps(keyword string, pageInfo *common.PageInfo) (topups []*TopUp
 		}
 	}()
 
-	query := tx.Model(&TopUp{})
+	query := tx.Model(&TopUp{}).Where("purpose = ?", PaymentPurposeWallet)
 	if keyword != "" {
 		pattern, perr := sanitizeLikePattern(keyword)
 		if perr != nil {
@@ -552,6 +557,9 @@ func ManualCompleteTopUp(tradeNo string, callerIp string) error {
 			return errors.New("充值订单不存在")
 		}
 
+		if topUp.Purpose != PaymentPurposeWallet {
+			return ErrPaymentMethodMismatch
+		}
 		// 幂等处理：已成功直接返回
 		if topUp.Status == common.TopUpStatusSuccess {
 			return nil
@@ -624,7 +632,7 @@ func RechargeCreem(referenceId string, customerEmail string, customerName string
 			return errors.New("充值订单不存在")
 		}
 
-		if topUp.PaymentProvider != PaymentProviderCreem {
+		if topUp.PaymentProvider != PaymentProviderCreem || topUp.Purpose != PaymentPurposeWallet {
 			return ErrPaymentMethodMismatch
 		}
 
@@ -696,7 +704,7 @@ func RechargeWaffo(tradeNo string, callerIp string) (err error) {
 			return errors.New("充值订单不存在")
 		}
 
-		if topUp.PaymentProvider != PaymentProviderWaffo {
+		if topUp.PaymentProvider != PaymentProviderWaffo || topUp.Purpose != PaymentPurposeWallet {
 			return ErrPaymentMethodMismatch
 		}
 
@@ -756,7 +764,7 @@ func RechargeWaffoPancake(tradeNo string) (err error) {
 			return errors.New("充值订单不存在")
 		}
 
-		if topUp.PaymentProvider != PaymentProviderWaffoPancake {
+		if topUp.PaymentProvider != PaymentProviderWaffoPancake || topUp.Purpose != PaymentPurposeWallet {
 			return ErrPaymentMethodMismatch
 		}
 

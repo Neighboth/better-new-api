@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { type ColumnDef } from '@tanstack/react-table'
+import type { ColumnDef } from '@tanstack/react-table'
 import { Ban } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
@@ -34,8 +34,9 @@ import { formatRedemptionQuota, formatTimestampToDate } from '@/lib/format'
 
 import { REDEMPTION_FILTER_EXPIRED, REDEMPTION_STATUSES } from '../constants'
 import { isRedemptionExpired, isTimestampExpired } from '../lib'
-import { type Redemption } from '../types'
+import type { Redemption } from '../types'
 import { DataTableRowActions } from './data-table-row-actions'
+import { RedemptionUsage } from './redemption-usage'
 
 export function useRedemptionsColumns(): ColumnDef<Redemption>[] {
   const { t } = useTranslation()
@@ -87,7 +88,7 @@ export function useRedemptionsColumns(): ColumnDef<Redemption>[] {
                 render={
                   <Ban
                     aria-label={t('Model restricted')}
-                    className='size-4 shrink-0 text-destructive'
+                    className='text-destructive size-4 shrink-0'
                   />
                 }
               />
@@ -101,7 +102,7 @@ export function useRedemptionsColumns(): ColumnDef<Redemption>[] {
           {row.original.is_reseller && (
             <Badge
               variant='outline'
-              className='text-[10px] px-1.5 py-0 h-4 font-semibold text-amber-600 border-amber-400 bg-amber-50 dark:bg-amber-950/40 dark:text-amber-300'
+              className='h-4 border-amber-400 bg-amber-50 px-1.5 py-0 text-[10px] font-semibold text-amber-600 dark:bg-amber-950/40 dark:text-amber-300'
             >
               {t('[Bayi]')}
             </Badge>
@@ -200,6 +201,12 @@ export function useRedemptionsColumns(): ColumnDef<Redemption>[] {
       size: 120,
     },
     {
+      id: 'account_usage',
+      header: t('Account usage'),
+      cell: ({ row }) => <RedemptionUsage redemption={row.original} />,
+      size: 140,
+    },
+    {
       accessorKey: 'created_time',
       header: t('Created'),
       meta: { mobileHidden: true },
@@ -241,7 +248,7 @@ export function useRedemptionsColumns(): ColumnDef<Redemption>[] {
     },
     {
       accessorKey: 'used_user_id',
-      header: t('Redeemed By'),
+      header: t('Last redeemed by'),
       meta: { mobileHidden: true },
       cell: ({ row }) => {
         const userId = row.getValue('used_user_id') as number
@@ -262,7 +269,7 @@ export function useRedemptionsColumns(): ColumnDef<Redemption>[] {
                   className='cursor-help'
                 />
               }
-            ></TooltipTrigger>
+            />
             <TooltipContent>
               <div className='space-y-1 text-xs'>
                 <div>

@@ -164,6 +164,7 @@ func main() {
 
 	// Proxy pool periodic egress test & auto-disable/enable task
 	service.StartProxyPoolAutoTester()
+	service.StartUnifiedTunnelMaintenance()
 
 	// Public proxy inventory: refresh maintained GitHub lists and public
 	// proxy APIs hourly so the pool keeps receiving live entries
@@ -179,6 +180,7 @@ func main() {
 	// Video storage: warn users 3 days before their stored videos expire and
 	// delete the ones past retention (default 30 days)
 	service.StartVideoExpirySweeper()
+	service.StartDiscordMediaExpirySweeper()
 
 	// Fine-tuning storage: warn users before model retention expires and purge
 	// expired fine-tuning artifacts + orphaned staged uploads

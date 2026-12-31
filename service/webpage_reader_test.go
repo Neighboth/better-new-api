@@ -1,14 +1,90 @@
 package service
 
 import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestReadWebpageJavaScriptShellRequiresActualRenderedContent(t *testing.T) {
+	shell := `<title>Metadata only</title><meta name="description" content="not the DOM"><div id="root"></div><script src="/app.js"></script>`
+	for _, tc := range []struct {
+		name string
+		page *RenderedWebpage
+		err  error
+	}{
+		{name: "rendered DOM", page: &RenderedWebpage{Title: "Hydrated page", Markdown: "Actual article from the JavaScript DOM"}},
+		{name: "unavailable", err: ErrWebpageRendererUnavailable},
+		{name: "timeout", err: context.DeadlineExceeded},
+		{name: "anti-bot", err: ErrWebpageAccessChallenge},
+		{name: "empty", page: &RenderedWebpage{}, err: nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result, err := readWebpageMarkdown(context.Background(), "https://93.184.216.34/", func(req *http.Request) (*http.Response, error) {
+				deadline, ok := req.Context().Deadline()
+				require.True(t, ok)
+				assert.LessOrEqual(t, time.Until(deadline), webReaderTextTimeout)
+				return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/html"}}, Body: io.NopCloser(strings.NewReader(shell))}, nil
+			}, true, func(ctx context.Context, target string) (*RenderedWebpage, error) {
+				deadline, ok := ctx.Deadline()
+				require.True(t, ok)
+				assert.LessOrEqual(t, time.Until(deadline), 40*time.Second)
+				assert.Equal(t, "https://93.184.216.34/", target)
+				return tc.page, tc.err
+			})
+			if tc.err != nil {
+				require.ErrorIs(t, err, tc.err)
+				assert.Nil(t, result)
+				return
+			}
+			if tc.name == "empty" {
+				require.ErrorIs(t, err, ErrWebpageEmptyDOM)
+				return
+			}
+			require.NoError(t, err)
+			assert.True(t, result.Rendered)
+			assert.False(t, result.NeedsJS)
+			assert.Equal(t, tc.page.Markdown, result.Markdown)
+		})
+	}
+}
+
+func TestReadWebpageRateLimitAndCancellationNeverTriggerSecondRequest(t *testing.T) {
+	for _, status := range []int{http.StatusTooManyRequests, 0} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if status == 0 {
+				cancel()
+			}
+			_, err := readWebpageMarkdown(ctx, "https://93.184.216.34/", func(req *http.Request) (*http.Response, error) {
+				if status == 0 {
+					return nil, req.Context().Err()
+				}
+				return &http.Response{StatusCode: status, Header: http.Header{"Retry-After": {"120"}}, Body: io.NopCloser(strings.NewReader("limited"))}, nil
+			}, true, func(context.Context, string) (*RenderedWebpage, error) {
+				t.Fatal("rate-limited or canceled read must not start the renderer")
+				return nil, nil
+			})
+			require.Error(t, err)
+			if status == 0 {
+				assert.ErrorIs(t, err, context.Canceled)
+			} else {
+				var limited *WebRateLimitError
+				assert.True(t, errors.As(err, &limited))
+			}
+		})
+	}
+}
 
 func TestExtractWebpageMarkdownKeepsStructureAndEmbeddedJSON(t *testing.T) {
 	htmlText := `<!doctype html><html><head><title>Example Article</title>

@@ -1,3 +1,5 @@
+//go:build linux
+
 package service
 
 import (
@@ -20,6 +22,7 @@ func TestIsolatedWorker(t *testing.T) {
 	if os.Getenv("PLAYGROUND_SANDBOX_INTEGRATION") != "1" {
 		t.Skip("requires an explicitly enabled Linux namespace integration environment")
 	}
+	requireLinuxSandboxAcceptance(t)
 	require.NotEmpty(t, detectBwrapBinary(), "bubblewrap and unprivileged user namespaces are required")
 	setting := *operation_setting.GetPlaygroundSetting()
 	setting.CodeExecPerContainerRAMMB = 256
@@ -80,7 +83,9 @@ open('other-chat.txt', 'w').write('ok')`
 			t.Run(tc.language, func(t *testing.T) {
 				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 				defer cancel()
-				out, stderr, exit, err := runSandboxWorker(ctx, SandboxExecRequest{Language: tc.language, Code: tc.code}, t.TempDir(), 1024*1024, &setting)
+				// Go links its executable on the bounded workspace, so allow
+				// compiler scratch space. Disk exhaustion has a separate 1 MiB test.
+				out, stderr, exit, err := runSandboxWorker(ctx, SandboxExecRequest{Language: tc.language, Code: tc.code}, t.TempDir(), 64*1024*1024, &setting)
 				require.NoError(t, err)
 				assert.Zero(t, exit, stderr)
 				assert.Contains(t, out, tc.want)

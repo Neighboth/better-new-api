@@ -117,7 +117,7 @@ func TestModelWindowQueuedTaskCountsOnceAndReleasesTokensOnFailure(t *testing.T)
 	assert.Equal(t, 91, admitted.ChannelId)
 }
 
-func discordMediaRoutes(t *testing.T, handler http.HandlerFunc) func(string, string) *httptest.ResponseRecorder {
+func discordMediaRoutes(t *testing.T, handler http.HandlerFunc) func(string, string, ...[2]string) *httptest.ResponseRecorder {
 	t.Helper()
 	oldDB, oldLog, oldCache := model.DB, model.LOG_DB, common.MemoryCacheEnabled
 	t.Cleanup(func() { model.DB, model.LOG_DB, common.MemoryCacheEnabled = oldDB, oldLog, oldCache })
@@ -141,7 +141,7 @@ func discordMediaRoutes(t *testing.T, handler http.HandlerFunc) func(string, str
 	engine.Use(middleware.BodyStorageCleanup())
 	SetRelayRouter(engine)
 	SetVideoRouter(engine)
-	return func(path, body string) *httptest.ResponseRecorder {
+	return func(path, body string, headers ...[2]string) *httptest.ResponseRecorder {
 		method := http.MethodPost
 		if body == "" {
 			method = http.MethodGet
@@ -149,6 +149,9 @@ func discordMediaRoutes(t *testing.T, handler http.HandlerFunc) func(string, str
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
 		req.Header.Set("Authorization", "Bearer sk-fixtureOptIn")
 		req.Header.Set("Content-Type", "application/json")
+		for _, header := range headers {
+			req.Header.Set(header[0], header[1])
+		}
 		rec := httptest.NewRecorder()
 		engine.ServeHTTP(rec, req)
 		return rec

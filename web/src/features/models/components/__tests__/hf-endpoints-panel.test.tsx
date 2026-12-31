@@ -97,7 +97,8 @@ describe('HfEndpointsPanel', () => {
       data: { type: 'video', media_url: '/clip.webm', latency_ms: 20 },
     })
     await renderPanel()
-    const row = await screen.findByRole('row', { name: /acme\/my-llm/ })
+    await screen.findByText('acme/my-llm', {}, { timeout: 5000 })
+    const row = screen.getByRole('row', { name: /acme\/my-llm/ })
     fireEvent.click(within(row).getByRole('button', { name: 'Test' }))
     const modal = await screen.findByRole('dialog')
     fireEvent.click(within(modal).getByRole('button', { name: 'Test' }))

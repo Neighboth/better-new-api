@@ -32,8 +32,12 @@ type Bot struct {
 	reconnectMu  sync.Mutex
 	reconnecting bool
 
-	historyMu   sync.RWMutex
-	UserHistory map[string][]MessageHistory // "userID@channelID" -> messages
+	historyMu    sync.RWMutex
+	UserHistory  map[string][]MessageHistory // "userID@channelID" -> messages
+	chatBranches map[string]chatBranch       // only successfully delivered bot message IDs
+	historyEpoch map[string]uint64
+	wizardMu     sync.Mutex
+	mediaWizards map[string]*mediaWizard
 
 	ownerMu       sync.Mutex
 	ownerSessions map[string]*ownerSession     // discord user id -> authenticated session
@@ -291,6 +295,8 @@ func (b *Bot) registerSlashCommands(s *discordgo.Session) {
 					Required:    true,
 				},
 				{Type: discordgo.ApplicationCommandOptionAttachment, Name: "reference", Description: "İsteğe bağlı referans görüntüsü"},
+				{Type: discordgo.ApplicationCommandOptionString, Name: "model", Description: "Site kataloğundaki görüntü modeli"},
+				{Type: discordgo.ApplicationCommandOptionString, Name: "size", Description: "Modelin desteklediği boyut"},
 				{Type: discordgo.ApplicationCommandOptionString, Name: "quality", Description: "Kalite (örn. standard, hd)"},
 				{Type: discordgo.ApplicationCommandOptionString, Name: "ratio", Description: "En-boy oranı (örn. 1:1, 16:9)"},
 			},
@@ -320,6 +326,8 @@ func (b *Bot) registerSlashCommands(s *discordgo.Session) {
 				{Type: discordgo.ApplicationCommandOptionAttachment, Name: "reference", Description: "İsteğe bağlı referans görüntüsü"},
 				{Type: discordgo.ApplicationCommandOptionAttachment, Name: "reference_video", Description: "İsteğe bağlı referans videosu"},
 				{Type: discordgo.ApplicationCommandOptionAttachment, Name: "reference_audio", Description: "İsteğe bağlı referans sesi"},
+				{Type: discordgo.ApplicationCommandOptionString, Name: "model", Description: "Site kataloğundaki video modeli"},
+				{Type: discordgo.ApplicationCommandOptionString, Name: "size", Description: "Modelin desteklediği boyut"},
 				{Type: discordgo.ApplicationCommandOptionString, Name: "quality", Description: "Kalite (örn. standard, high)"},
 				{Type: discordgo.ApplicationCommandOptionInteger, Name: "duration", Description: "Süre (saniye)"},
 				{Type: discordgo.ApplicationCommandOptionString, Name: "ratio", Description: "En-boy oranı (örn. 16:9, 9:16)"},
@@ -379,12 +387,6 @@ var mediaChannelCommands = map[string]bool{
 
 func (b *Bot) handleDirectMedia(s *discordgo.Session, m *discordgo.MessageCreate, settings Settings, kind string) {
 	lang := NormalizeBotLanguage(settings.Language)
-	// A user with an active generation gets every new message in the media
-	// channel removed while the previous request finishes.
-	if generations.userBusy(m.Author.ID) {
-		_ = s.ChannelMessageDelete(m.ChannelID, m.ID)
-		return
-	}
 	prompt, opts := parseMediaFlags(strings.Fields(strings.TrimSpace(m.Content)))
 	modelName := settings.ImageModel
 	if kind == "video" {
@@ -396,7 +398,8 @@ func (b *Bot) handleDirectMedia(s *discordgo.Session, m *discordgo.MessageCreate
 	model := service.FindMediaModel(kind, modelName)
 	startRef, endRef, refs, invalid := classifyAttachments(m.Attachments, model, kind == "video" && opts.startFlag, kind == "video" && opts.endFlag)
 	input := mediaCommand{
-		channel: m.ChannelID, guild: m.GuildID, user: m.Author.ID, prompt: prompt,
+		username: m.Author.Username,
+		channel:  m.ChannelID, guild: m.GuildID, user: m.Author.ID, prompt: prompt,
 		kind: kind, video: kind == "video", options: opts,
 		startRef: startRef, endRef: endRef, refs: refs, invalid: invalid,
 		reference: m.Reference(), messageID: m.ID, lang: lang,
@@ -413,6 +416,10 @@ func (b *Bot) messageCreate(s *discordgo.Session, m *discordgo.MessageCreate) {
 	if m == nil || m.Message == nil {
 		return
 	}
+	settings := currentSettings()
+	if !settings.Enabled || (m.GuildID != "" && (strings.TrimSpace(settings.GuildID) == "" || m.GuildID != strings.TrimSpace(settings.GuildID))) {
+		return
+	}
 	// Discord posts a channel notice every time someone pins a message. The
 	// bot deletes those notices so the channel stays clean.
 	if m.Type == discordgo.MessageTypeChannelPinnedMessage {
@@ -425,10 +432,6 @@ func (b *Bot) messageCreate(s *discordgo.Session, m *discordgo.MessageCreate) {
 		return
 	}
 
-	settings := currentSettings()
-	if !settings.Enabled {
-		return
-	}
 	botID := sessionUserID(s)
 	if botID == "" {
 		return
@@ -462,6 +465,10 @@ func (b *Bot) messageCreate(s *discordgo.Session, m *discordgo.MessageCreate) {
 		}
 	}
 
+	if mediaKindForChannel(settings, m.ChannelID) != "" && generations.userBusy(m.Author.ID) {
+		b.rejectBusyMedia(s, mediaCommand{channel: m.ChannelID, user: m.Author.ID, messageID: m.ID, reference: m.Reference()}, settings)
+		return
+	}
 	if settings.Prefix != "" && strings.HasPrefix(content, settings.Prefix) {
 		if kind := mediaKindForChannel(settings, m.ChannelID); kind != "" {
 			args := strings.Fields(strings.TrimPrefix(content, settings.Prefix))
@@ -485,7 +492,8 @@ func (b *Bot) messageCreate(s *discordgo.Session, m *discordgo.MessageCreate) {
 		chatChannelID = settings.AutoReplyChannelID
 	}
 	mentioned := mentionsBot(content, botID)
-	if (chatChannelID != "" && m.ChannelID == chatChannelID) || mentioned || m.GuildID == "" {
+	_, replying := b.replyBranch(m.Message, botID)
+	if (chatChannelID != "" && m.ChannelID == chatChannelID) || mentioned || replying || m.GuildID == "" {
 		if m.GuildID != "" && !b.roleAllowedFor(s, m.GuildID, m.Author.ID, "chat", settings) {
 			_, _ = sendPanelReply(s, m.ChannelID, m.Reference(), textDisplay(botText(lang, "role.denied")))
 			return
@@ -512,22 +520,17 @@ func (b *Bot) handleAutoReply(s *discordgo.Session, m *discordgo.MessageCreate, 
 		_, _ = sendPanelReply(s, m.ChannelID, m.Reference(), renderEmbed(key, embedDescriptor{Kind: "msg", Data: map[string]string{"msg": "error.friendly"}}, lang)...)
 		return
 	}
-	b.historyMu.Lock()
-	// Memory is isolated per user and per channel: "userID@channelID".
-	userKey := m.Author.ID + "@" + m.ChannelID
-	cutoff := time.Now().Add(-30 * 24 * time.Hour)
-
-	history := b.UserHistory[userKey][:0]
-	for _, entry := range b.UserHistory[userKey] {
-		if entry.Timestamp.After(cutoff) {
-			history = append(history, entry)
-		}
+	// A mention (even on a reply) always starts afresh. Only a successfully
+	// delivered bot answer belonging to this user/channel can open a branch.
+	var history []MessageHistory
+	if branch, ok := b.replyBranch(m.Message, botID); ok && !mentionsBot(m.Content, botID) {
+		history = append(history, branch.History...)
 	}
+	b.historyMu.RLock()
+	epoch := b.historyEpoch[m.Author.ID+"@"+m.ChannelID]
+	b.historyMu.RUnlock()
 	history = append(history, MessageHistory{Role: "user", Content: content, Timestamp: time.Now(), AuthorID: m.Author.ID})
-	b.UserHistory[userKey] = history
-	history = append([]MessageHistory(nil), history...)
 	turns := historyTurns(history)
-	b.historyMu.Unlock()
 
 	systemPrompt := settings.AISystemPrompt
 	if systemPrompt == "" {
@@ -556,14 +559,12 @@ func (b *Bot) handleAutoReply(s *discordgo.Session, m *discordgo.MessageCreate, 
 		return
 	}
 
-	b.historyMu.Lock()
-	b.UserHistory[userKey] = append(b.UserHistory[userKey], MessageHistory{
+	history = append(history, MessageHistory{
 		Role:      "assistant",
 		Content:   reply,
 		Timestamp: time.Now(),
 		AuthorID:  sessionUserID(s),
 	})
-	b.historyMu.Unlock()
 
 	data := map[string]string{
 		"reply": reply,
@@ -573,8 +574,10 @@ func (b *Bot) handleAutoReply(s *discordgo.Session, m *discordgo.MessageCreate, 
 		"owner": m.Author.ID,
 	}
 	key := registerEmbed("chat", data)
-	if _, err := sendPanelReply(s, m.ChannelID, ref, renderEmbed(key, embedDescriptor{Kind: "chat", Data: data}, lang)...); err != nil {
+	if sent, err := sendPanelReply(s, m.ChannelID, ref, renderEmbed(key, embedDescriptor{Kind: "chat", Data: data}, lang)...); err != nil {
 		log.Printf("Discord auto-reply could not be delivered: %v", err)
+	} else if sent != nil && sent.ID != "" {
+		b.rememberChatReply(sent.ID, m.Message, history, epoch)
 	}
 }
 

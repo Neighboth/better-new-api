@@ -34,7 +34,9 @@ const fetchWebpageMaxBodyBytes = 512 * 1024
 // fetchWebpageTimeout is the total timeout of one fetch. It leaves room for a
 // quick transient retry plus the isolated renderer fallback without hitting a
 // gateway 504 on slow public pages.
-const fetchWebpageTimeout = 25 * time.Second
+const fetchWebpageTimeout = 40 * time.Second
+
+const fetchWebpageTextTimeout = 12 * time.Second
 
 var (
 	fetchScriptStyleRe = regexp.MustCompile(`(?is)<(script|style|noscript|template|svg)[^>]*>.*?</(script|style|noscript|template|svg)>`)
@@ -302,6 +304,10 @@ func extractWebpageContent(htmlText string) extractedWebpageContent {
 }
 
 func writeRenderedWebpage(c *gin.Context, target string, page *service.RenderedWebpage) {
+	if page == nil || strings.TrimSpace(page.Markdown) == "" {
+		writeRenderedWebpageError(c, service.ErrWebpageEmptyDOM)
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{"url": target, "title": page.Title, "markdown": page.Markdown, "bytes": page.Bytes, "fetched": time.Now().Unix(), "rendered": true, "requires_javascript": false}})
 }
 
@@ -311,16 +317,42 @@ func writeRenderedWebpageError(c *gin.Context, err error) {
 	}
 	status := http.StatusBadGateway
 	message := "could not render the page within isolation limits"
+	code := "render_failed"
+	if errors.Is(err, context.DeadlineExceeded) {
+		status = http.StatusGatewayTimeout
+		message = "the page did not finish rendering within the time limit"
+		code = "render_timeout"
+	}
+	if errors.Is(err, context.Canceled) {
+		status = 499
+		message = "the page request was canceled"
+		code = "request_canceled"
+	}
 	if errors.Is(err, service.ErrWebpageRendererUnavailable) {
 		status = http.StatusServiceUnavailable
 		message = "isolated webpage renderer is not configured or unavailable"
+		code = "renderer_unavailable"
 	}
 	if errors.Is(err, service.ErrWebpageRendererBusy) {
 		status = http.StatusServiceUnavailable
 		c.Header("Retry-After", "5")
 		message = "isolated webpage renderer is busy"
+		code = "renderer_busy"
 	}
-	c.JSON(status, gin.H{"success": false, "message": message})
+	var upstream *service.WebpageHTTPError
+	if errors.As(err, &upstream) {
+		message = upstream.Error()
+		code = "upstream_http_error"
+	}
+	if errors.Is(err, service.ErrWebpageAccessChallenge) {
+		message = service.ErrWebpageAccessChallenge.Error()
+		code = "upstream_access_challenge"
+	}
+	if errors.Is(err, service.ErrWebpageEmptyDOM) {
+		message = service.ErrWebpageEmptyDOM.Error()
+		code = "empty_rendered_dom"
+	}
+	c.JSON(status, gin.H{"success": false, "message": message, "error": gin.H{"code": code}})
 }
 
 // PlaygroundFetchWebpage fetches one public web page and returns readable
@@ -345,8 +377,10 @@ func PlaygroundFetchWebpage(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "url is required"})
 		return
 	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), fetchWebpageTimeout)
+	defer cancel()
 	if req.Render != nil && *req.Render {
-		page, err := renderWebpage(c.Request.Context(), target)
+		page, err := renderWebpage(ctx, target)
 		if err != nil {
 			if webRequestLimited(c, err) {
 				return
@@ -368,9 +402,10 @@ func PlaygroundFetchWebpage(c *gin.Context) {
 			return false
 		}
 		renderAttempted = true
-		page, err := renderWebpage(c.Request.Context(), target)
+		page, err := renderWebpage(ctx, target)
 		if err != nil {
-			return false
+			writeRenderedWebpageError(c, err)
+			return true
 		}
 		writeRenderedWebpage(c, target, page)
 		return true
@@ -380,11 +415,15 @@ func PlaygroundFetchWebpage(c *gin.Context) {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(c.Request.Context(), fetchWebpageTimeout)
-	defer cancel()
+	textCtx, textCancel := context.WithTimeout(ctx, fetchWebpageTextTimeout)
+	defer textCancel()
 
-	resp, err := fetchPublicWebpage(ctx, target, fetchWebpageText, fetchWebpageRetryDelay)
+	resp, err := fetchPublicWebpage(textCtx, target, fetchWebpageText, fetchWebpageRetryDelay)
 	if err != nil {
+		if ctx.Err() != nil {
+			writeRenderedWebpageError(c, ctx.Err())
+			return
+		}
 		if webRequestLimited(c, err) {
 			return
 		}
@@ -392,17 +431,23 @@ func PlaygroundFetchWebpage(c *gin.Context) {
 			return
 		}
 		if errors.Is(err, context.DeadlineExceeded) {
-			c.JSON(http.StatusGatewayTimeout, gin.H{"success": false, "message": "the page timed out after 25 seconds"})
+			c.JSON(http.StatusGatewayTimeout, gin.H{"success": false, "message": "the page text request timed out"})
 			return
 		}
 		c.JSON(http.StatusBadGateway, gin.H{"success": false, "message": "could not fetch the page: " + err.Error()})
 		return
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusTooManyRequests {
+		c.Header("Retry-After", resp.Header.Get("Retry-After"))
+		c.JSON(http.StatusTooManyRequests, gin.H{"success": false, "message": "the page answered HTTP 429; respect the upstream retry delay"})
+		return
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		// Bot protection and upstream hiccups often answer 403/429/5xx to a
 		// plain HTTP client; the browser renderer can still read the page.
-		if tryRenderFallback() {
+		_ = resp.Body.Close()
+		if resp.StatusCode == http.StatusForbidden && tryRenderFallback() {
 			return
 		}
 		c.JSON(http.StatusBadGateway, gin.H{"success": false, "message": fmt.Sprintf("the page answered %d", resp.StatusCode)})
@@ -423,7 +468,8 @@ func PlaygroundFetchWebpage(c *gin.Context) {
 		return
 	}
 
-	body, err := io.ReadAll(io.LimitReader(resp.Body, fetchWebpageMaxBodyBytes))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, fetchWebpageMaxBodyBytes+1))
+	_ = resp.Body.Close()
 	if err != nil {
 		if tryRenderFallback() {
 			return
@@ -431,12 +477,19 @@ func PlaygroundFetchWebpage(c *gin.Context) {
 		c.JSON(http.StatusBadGateway, gin.H{"success": false, "message": "could not read the page body"})
 		return
 	}
+	if len(body) > fetchWebpageMaxBodyBytes {
+		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"success": false, "message": "the page exceeds the 512 KiB text limit"})
+		return
+	}
 
 	extracted := extractWebpageContent(string(body))
 	// A JavaScript shell (SPA root with little server-rendered text) is
 	// rendered with the isolated browser when available; otherwise the partial
 	// read keeps its explicit requires_javascript warning.
-	if extracted.JavaScriptShell && tryRenderFallback() {
+	if extracted.JavaScriptShell && !renderDisabled {
+		if !tryRenderFallback() {
+			writeRenderedWebpageError(c, service.ErrWebpageRendererUnavailable)
+		}
 		return
 	}
 	markdown := extracted.Markdown

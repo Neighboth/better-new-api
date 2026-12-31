@@ -1,8 +1,6 @@
 package controller
 
 import (
-	"slices"
-
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/middleware"
@@ -80,13 +78,10 @@ func (s *combinedModelRuntime) retryKey(c *gin.Context, info *relaycommon.RelayI
 		return false
 	}
 	s.current.attemptedKeys = append(s.current.attemptedKeys, common.GetContextKeyInt(c, constant.ContextKeyChannelMultiKeyIndex))
-	for index := range channel.GetKeys() {
-		status, set := channel.ChannelInfo.MultiKeyStatusList[index]
-		if (!set || status == common.ChannelStatusEnabled) && !slices.Contains(s.current.attemptedKeys, index) {
-			s.pending = channel
-			s.pendingModel = info.OriginModelName
-			return true
-		}
+	if len(channel.EnabledKeyIndices(s.current.attemptedKeys)) > 0 {
+		s.pending = channel
+		s.pendingModel = info.OriginModelName
+		return true
 	}
 	return false
 }

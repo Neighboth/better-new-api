@@ -73,6 +73,7 @@ type psiphonTunnelInstance struct {
 	rotatedAt        time.Time
 	lastProbeAt      time.Time
 	exitProbeRunning bool
+	recoveryQueued   bool
 	connectedCh      chan struct{}
 	onceReady        sync.Once
 }
@@ -370,6 +371,10 @@ func startPsiphonInstanceLocked(channelID int, regionIdx int, binPath string) (*
 						}
 						inst.status = "connected"
 						inst.lastError = ""
+						delete(psiphonWarmRetryAfter, channelID)
+						psiphonRecoveryMu.Lock()
+						delete(psiphonRecoveryAttempts, channelID)
+						psiphonRecoveryMu.Unlock()
 						proxyURL := fmt.Sprintf("socks5://127.0.0.1:%d", inst.socksPort)
 						psiphonMu.Unlock()
 						inst.onceReady.Do(func() { close(inst.connectedCh) })
@@ -452,63 +457,29 @@ var (
 	psiphonRecoveryAttempts = map[int]int{}
 )
 
-// schedulePsiphonAutoRecovery attempts automatic clean restart (clearing stale boltdb
-// and falling back to auto-region "") when psiphon-tunnel-core times out or exits.
+// schedulePsiphonAutoRecovery leaves retries to the bounded background warmer.
+// After three short retries, a longer interval starts another burst instead of
+// permanently abandoning the persisted assignment. Repeated exit/timeout
+// notices for the same instance cannot consume multiple retries.
 func schedulePsiphonAutoRecovery(channelID int, failedInst *psiphonTunnelInstance) {
 	psiphonMu.Lock()
-	epoch := psiphonLifecycleEpoch[channelID]
-	psiphonMu.Unlock()
+	defer psiphonMu.Unlock()
+	if psiphonInstances[channelID] != failedInst || failedInst == nil || failedInst.recoveryQueued {
+		return
+	}
+	failedInst.recoveryQueued = true
 	psiphonRecoveryMu.Lock()
 	attempts := psiphonRecoveryAttempts[channelID]
+	backoff := time.Duration((attempts+1)*5) * time.Second
 	if attempts >= 3 {
-		psiphonRecoveryMu.Unlock()
-		return
+		attempts = 0
+		backoff = 5 * time.Minute
+	} else {
+		attempts++
 	}
-	attempts++
 	psiphonRecoveryAttempts[channelID] = attempts
 	psiphonRecoveryMu.Unlock()
-
-	backoff := time.Duration(attempts*5) * time.Second
-	time.Sleep(backoff)
-
-	if !model.IsChannelPsiphonEnabled(channelID) {
-		return
-	}
-	binPath, err := provisionPsiphonRuntime(context.Background())
-	if err != nil || !model.IsChannelPsiphonEnabled(channelID) || isUnifiedTunnelChannelDisabled(channelID) {
-		return
-	}
-
-	psiphonMu.Lock()
-	if epoch != psiphonLifecycleEpoch[channelID] || !model.IsChannelPsiphonEnabled(channelID) || isUnifiedTunnelChannelDisabled(channelID) {
-		psiphonMu.Unlock()
-		return
-	}
-	if cur := psiphonInstances[channelID]; cur != failedInst {
-		psiphonMu.Unlock()
-		return
-	}
-	stopPsiphonInstanceLocked(channelID)
-	dataDir := psiphonChannelDataDir(channelID)
-	_ = os.Remove(filepath.Join(dataDir, "psiphon.boltdb"))
-	// Always fall back to region index 0 (auto-select best region) during recovery
-	nextInst, err := startPsiphonInstanceLocked(channelID, 0, binPath)
-	psiphonMu.Unlock()
-	if err != nil || nextInst == nil {
-		return
-	}
-	select {
-	case <-nextInst.connectedCh:
-	case <-time.After(65 * time.Second):
-	}
-	psiphonMu.Lock()
-	connected := psiphonInstances[channelID] == nextInst && nextInst.status == "connected"
-	psiphonMu.Unlock()
-	if connected {
-		psiphonRecoveryMu.Lock()
-		delete(psiphonRecoveryAttempts, channelID)
-		psiphonRecoveryMu.Unlock()
-	}
+	psiphonWarmRetryAfter[channelID] = time.Now().Add(backoff)
 }
 
 func truncatePsiphonErr(s string) string {
@@ -879,23 +850,41 @@ var errUnifiedTunnelChannelDisabled = errors.New("channel is disabled; tunnel tr
 
 var psiphonLifecycleEpoch = make(map[int]uint64) // guarded by psiphonMu
 var psiphonWarmPending = make(map[int]bool)      // guarded by psiphonMu
+var psiphonWarmRetryAfter = make(map[int]time.Time)
+var psiphonWarmSlots = make(chan struct{}, 4)
 
 func warmPsiphonForChannel(channelID int) {
 	psiphonMu.Lock()
-	if psiphonWarmPending[channelID] {
+	if channelID <= 0 || psiphonWarmPending[channelID] || time.Now().Before(psiphonWarmRetryAfter[channelID]) {
 		psiphonMu.Unlock()
 		return
 	}
+	if current := psiphonInstances[channelID]; current != nil && current.status != "error" && current.status != "stopped" {
+		psiphonMu.Unlock()
+		return
+	}
+	select {
+	case psiphonWarmSlots <- struct{}{}:
+	default:
+		psiphonMu.Unlock()
+		return
+	}
+	epoch := psiphonLifecycleEpoch[channelID]
 	psiphonWarmPending[channelID] = true
 	psiphonMu.Unlock()
 	go func() {
+		var startErr error
 		defer func() {
 			psiphonMu.Lock()
 			delete(psiphonWarmPending, channelID)
+			if startErr != nil && epoch == psiphonLifecycleEpoch[channelID] {
+				psiphonWarmRetryAfter[channelID] = time.Now().Add(5 * time.Minute)
+			}
 			psiphonMu.Unlock()
+			<-psiphonWarmSlots
 		}()
 		if model.IsChannelPsiphonEnabled(channelID) {
-			_, _ = StartPsiphonForChannel(channelID)
+			_, startErr = StartPsiphonForChannel(channelID)
 		}
 	}()
 }
@@ -907,8 +896,10 @@ func PauseUnifiedTunnelForChannel(channelID int) {
 	if channelID <= 0 {
 		return
 	}
+	StopWarpForChannel(channelID)
 	psiphonMu.Lock()
 	psiphonLifecycleEpoch[channelID]++
+	delete(psiphonWarmRetryAfter, channelID)
 	inst := psiphonInstances[channelID]
 	delete(psiphonInstances, channelID)
 	psiphonMu.Unlock()
@@ -937,7 +928,7 @@ func StartPsiphonForChannel(channelID int) (PsiphonRuntimeStatus, error) {
 	}
 	epoch := psiphonLifecycleEpoch[channelID]
 	existing := psiphonInstances[channelID]
-	if existing != nil && (existing.status == "connected" || existing.status == "starting") {
+	if existing != nil && (existing.status == "connected" || existing.status == "starting" || existing.status == "reconnecting" || existing.status == "rotating") {
 		st := existing.runtimeStatusLocked()
 		psiphonMu.Unlock()
 		return st, nil
@@ -957,12 +948,15 @@ func StartPsiphonForChannel(channelID int) (PsiphonRuntimeStatus, error) {
 		psiphonMu.Unlock()
 		return PsiphonRuntimeStatus{Enabled: true, Status: "error", LastError: err.Error()}, err
 	}
-	if existing = psiphonInstances[channelID]; existing != nil && (existing.status == "connected" || existing.status == "starting") {
+	if existing = psiphonInstances[channelID]; existing != nil && (existing.status == "connected" || existing.status == "starting" || existing.status == "reconnecting" || existing.status == "rotating") {
 		st := existing.runtimeStatusLocked()
 		psiphonMu.Unlock()
 		return st, nil
 	}
 	stopPsiphonInstanceLocked(channelID)
+	if existing != nil && existing.status == "error" {
+		_ = os.Remove(filepath.Join(psiphonChannelDataDir(channelID), "psiphon.boltdb"))
+	}
 	inst, err := startPsiphonInstanceLocked(channelID, 0, binPath)
 	psiphonMu.Unlock()
 	if err != nil {
@@ -986,6 +980,7 @@ func StartPsiphonForChannel(channelID int) (PsiphonRuntimeStatus, error) {
 func StopPsiphonForChannel(channelID int) {
 	psiphonMu.Lock()
 	psiphonLifecycleEpoch[channelID]++
+	delete(psiphonWarmRetryAfter, channelID)
 	_ = model.DeleteChannelPsiphon(channelID)
 	inst, ok := psiphonInstances[channelID]
 	if ok {
@@ -1214,13 +1209,6 @@ func GetPsiphonStatus(channelID int) PsiphonRuntimeStatus {
 			TargetTunnels: psiphonTunnelPoolSize,
 		}
 	}
-
-	// The persisted assignment survives restarts but the in-process tunnel
-	// instances do not. Re-arm the warm pools lazily on the first status poll
-	// so the proxy-pool page does not report "Connecting..." forever and the
-	// next relay request does not pay the cold-start cost.
-	defaultVPNGateManager.Start(channelID)
-	warmPsiphonForChannel(channelID)
 
 	if rec.Status == "connected" {
 		rec.Status = "reconnecting"

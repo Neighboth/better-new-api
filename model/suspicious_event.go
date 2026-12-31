@@ -136,15 +136,18 @@ type SuspiciousIPCluster struct {
 // account group. The group key is stable across IP changes because it is built
 // from the sorted account IDs, not from the current primary IP.
 type SuspiciousClusterAction struct {
-	Id             int    `json:"id" gorm:"primaryKey"`
-	ClusterKey     string `json:"cluster_key" gorm:"uniqueIndex;size:255;not null"`
-	Action         string `json:"action" gorm:"size:32;not null"` // ignore | quick_action
-	Reason         string `json:"reason" gorm:"type:text"`
-	ViolationCount int    `json:"violation_count" gorm:"default:1"`
-	LastActionAt   int64  `json:"last_action_at"`
-	LastSeenAt     int64  `json:"last_seen_at"`
-	CreatedAt      int64  `json:"created_at"`
-	UpdatedAt      int64  `json:"updated_at"`
+	Id                 int    `json:"id" gorm:"primaryKey"`
+	ClusterKey         string `json:"cluster_key" gorm:"uniqueIndex;size:255;not null"`
+	Action             string `json:"action" gorm:"size:32;not null"` // ignore | quick_action
+	Reason             string `json:"reason" gorm:"type:text"`
+	ViolationCount     int    `json:"violation_count" gorm:"default:1"`
+	LastActionAt       int64  `json:"last_action_at"`
+	LastSeenAt         int64  `json:"last_seen_at"`
+	CreatedAt          int64  `json:"created_at"`
+	UpdatedAt          int64  `json:"updated_at"`
+	AllowedUserID      int    `json:"-" gorm:"index"`
+	RestrictedUserIDs  string `json:"-" gorm:"type:text"`
+	RestrictedActivity string `json:"-" gorm:"type:text"`
 }
 
 // Cross-IP conversation continuation & rate-limit hopping ring cache.
@@ -665,7 +668,7 @@ func RecordUserIPAndDetect(userId int, username string, rawIP string, userAgent 
 			"username":     username,
 			"user_agent":   ua,
 			"action":       act,
-			"seen_count":   existing.SeenCount + 1,
+			"seen_count":   gorm.Expr("seen_count + 1"),
 			"last_seen_at": now,
 		}).Error
 	} else {
@@ -696,10 +699,10 @@ func RecordUserIPAndDetect(userId int, username string, rawIP string, userAgent 
 		}
 	}
 	var curUser User
-	_ = DB.Unscoped().Select("id, username, email, status, quota, used_quota, inviter_id").Where("id = ?", userId).First(&curUser).Error
+	_ = DB.Unscoped().Select("id, username, archived_username, email, status, quota, used_quota, inviter_id").Where("id = ?", userId).First(&curUser).Error
 
 	var peerUsers []User
-	_ = DB.Unscoped().Select("id, username, email, status, quota, used_quota, inviter_id").Where("id IN ?", peerIDs).Find(&peerUsers).Error
+	_ = DB.Unscoped().Select("id, username, archived_username, email, status, quota, used_quota, inviter_id").Where("id IN ?", peerIDs).Find(&peerUsers).Error
 
 	bannedPeers := make([]string, 0)
 	exhaustedPeers := make([]string, 0)
@@ -711,10 +714,37 @@ func RecordUserIPAndDetect(userId int, username string, rawIP string, userAgent 
 	for _, p := range peers {
 		peerActivityByUser[p.UserId] = p
 	}
+	// A reviewed, explicitly allowed account is not a restricted account's
+	// evasion merely because it keeps using the same IP. Exempt only the exact
+	// peers handled by that decision, and only while they have no new activity.
+	reviewedPeers := map[int]int64{}
+	if curUser.Status == common.UserStatusEnabled {
+		var decisions []SuspiciousClusterAction
+		if DB.Where("action = ? AND allowed_user_id = ?", "quick_action", userId).Find(&decisions).Error == nil {
+			for _, decision := range decisions {
+				changed, err := quickActionHasNewRestrictedActivity(decision)
+				if err != nil || changed {
+					continue
+				}
+				var ids []int
+				if common.UnmarshalJsonStr(decision.RestrictedUserIDs, &ids) != nil {
+					continue
+				}
+				for _, id := range ids {
+					if decision.LastActionAt > reviewedPeers[id] {
+						reviewedPeers[id] = decision.LastActionAt
+					}
+				}
+			}
+		}
+	}
 	for _, pu := range peerUsers {
 		seenName[pu.Id] = pu.Username
 		if pu.Status == common.UserStatusBanned || pu.Status == common.UserStatusSuspended {
-			bannedPeers = append(bannedPeers, fmt.Sprintf("%s (#%d)", pu.Username, pu.Id))
+			seen := peerActivityByUser[pu.Id].LastSeenAt
+			if reviewedPeers[pu.Id] == 0 || seen > reviewedPeers[pu.Id] {
+				bannedPeers = append(bannedPeers, fmt.Sprintf("%s (#%d)", pu.Username, pu.Id))
+			}
 		}
 		if pu.Quota <= 0 && pu.UsedQuota > 0 {
 			if actRow, ok := peerActivityByUser[pu.Id]; ok && now-actRow.LastSeenAt <= 48*3600 {
@@ -1057,7 +1087,7 @@ func buildUnifiedAccountIPClusters(search string) ([]SuspiciousIPCluster, int64,
 	userMap := map[int]User{}
 	if len(allUIDs) > 0 {
 		var users []User
-		_ = DB.Unscoped().Select("id, username, email, status, role, deleted_at").Where("id IN ?", allUIDs).Find(&users).Error
+		_ = DB.Unscoped().Select("id, username, archived_username, email, status, role, deleted_at").Where("id IN ?", allUIDs).Find(&users).Error
 		for _, u := range users {
 			userMap[u.Id] = u
 		}
@@ -1393,7 +1423,10 @@ func applyClusterActionVisibility(clusters []SuspiciousIPCluster) []SuspiciousIP
 			// restricted account, or a newly linked account (which changes the
 			// signature/key), is genuinely new evidence and reappears.
 			if action.Action == "quick_action" {
-				renewedEvidence := false
+				renewedEvidence, err := quickActionHasNewRestrictedActivity(action)
+				if err != nil {
+					renewedEvidence = true
+				}
 				for _, account := range keyAccounts {
 					restricted := account.Status == common.UserStatusBanned || account.Status == common.UserStatusSuspended
 					if restricted && account.LastSeenAt > action.LastActionAt {
@@ -1418,21 +1451,40 @@ func applyClusterActionVisibility(clusters []SuspiciousIPCluster) []SuspiciousIP
 
 // RecordSuspiciousClusterAction stores or refreshes the decision for a cluster.
 func RecordSuspiciousClusterAction(clusterKey, action, reason string, lastSeenAt int64) error {
+	return RecordSuspiciousClusterDecision(clusterKey, action, reason, lastSeenAt, 0, nil)
+}
+
+func RecordSuspiciousClusterDecision(clusterKey, action, reason string, lastSeenAt int64, allowedUserID int, restrictedUserIDs []int) error {
 	clusterKey = boundClusterKey(strings.TrimSpace(clusterKey))
 	action = strings.TrimSpace(action)
 	if clusterKey == "" || action == "" {
 		return errors.New("invalid cluster action")
 	}
 	now := time.Now().Unix()
+	encoded, err := common.Marshal(restrictedUserIDs)
+	if err != nil {
+		return err
+	}
+	activity, err := restrictedAccountActivityCounts(restrictedUserIDs)
+	if err != nil {
+		return err
+	}
+	encodedActivity, err := common.Marshal(activity)
+	if err != nil {
+		return err
+	}
 	result := DB.Model(&SuspiciousClusterAction{}).
 		Where("cluster_key = ?", clusterKey).
 		Updates(map[string]interface{}{
-			"action":          action,
-			"reason":          strings.TrimSpace(reason),
-			"violation_count": gorm.Expr("violation_count + 1"),
-			"last_action_at":  now,
-			"last_seen_at":    lastSeenAt,
-			"updated_at":      now,
+			"action":              action,
+			"reason":              strings.TrimSpace(reason),
+			"violation_count":     gorm.Expr("violation_count + 1"),
+			"last_action_at":      now,
+			"last_seen_at":        lastSeenAt,
+			"updated_at":          now,
+			"allowed_user_id":     allowedUserID,
+			"restricted_user_ids": string(encoded),
+			"restricted_activity": string(encodedActivity),
 		})
 	if result.Error != nil {
 		return result.Error
@@ -1441,15 +1493,63 @@ func RecordSuspiciousClusterAction(clusterKey, action, reason string, lastSeenAt
 		return nil
 	}
 	return DB.Create(&SuspiciousClusterAction{
-		ClusterKey:     clusterKey,
-		Action:         action,
-		Reason:         strings.TrimSpace(reason),
-		ViolationCount: 1,
-		LastActionAt:   now,
-		LastSeenAt:     lastSeenAt,
-		CreatedAt:      now,
-		UpdatedAt:      now,
+		ClusterKey:         clusterKey,
+		Action:             action,
+		Reason:             strings.TrimSpace(reason),
+		ViolationCount:     1,
+		LastActionAt:       now,
+		LastSeenAt:         lastSeenAt,
+		CreatedAt:          now,
+		UpdatedAt:          now,
+		AllowedUserID:      allowedUserID,
+		RestrictedUserIDs:  string(encoded),
+		RestrictedActivity: string(encodedActivity),
 	}).Error
+}
+
+// Counters retain fresh attempts within the same timestamp second. Failures
+// never grant an exemption; old decisions without counters keep timestamp rules.
+func quickActionHasNewRestrictedActivity(action SuspiciousClusterAction) (bool, error) {
+	var baseline map[int]int64
+	if action.RestrictedActivity == "" {
+		return false, nil
+	}
+	if err := common.UnmarshalJsonStr(action.RestrictedActivity, &baseline); err != nil {
+		return false, err
+	}
+	ids := make([]int, 0, len(baseline))
+	for id := range baseline {
+		ids = append(ids, id)
+	}
+	current, err := restrictedAccountActivityCounts(ids)
+	if err != nil {
+		return false, err
+	}
+	for id, count := range current {
+		if count > baseline[id] {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func restrictedAccountActivityCounts(ids []int) (map[int]int64, error) {
+	counts := make(map[int]int64, len(ids))
+	if len(ids) == 0 {
+		return counts, nil
+	}
+	for _, id := range ids {
+		counts[id] = 0
+	}
+	var rows []struct {
+		UserID int
+		Count  int64
+	}
+	err := DB.Model(&UserIPActivity{}).Select("user_id, SUM(seen_count) AS count").Where("user_id IN ?", ids).Group("user_id").Scan(&rows).Error
+	for _, row := range rows {
+		counts[row.UserID] = row.Count
+	}
+	return counts, err
 }
 
 func UpdateSuspiciousEventStatus(id int, status string, adminId int) error {

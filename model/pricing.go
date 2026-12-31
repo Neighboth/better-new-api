@@ -46,37 +46,45 @@ type PricingChannel struct {
 }
 
 type Pricing struct {
-	ModelName              string                  `json:"model_name"`
-	DisplayName            string                  `json:"display_name,omitempty"`
-	Tagline                string                  `json:"tagline,omitempty"`
-	PropertyBoxes          string                  `json:"property_boxes,omitempty"`
-	Localizations          string                  `json:"localizations,omitempty"`
-	Channels               []PricingChannel        `json:"channels,omitempty"`
-	Description            string                  `json:"description,omitempty"`
-	Icon                   string                  `json:"icon,omitempty"`
-	Tags                   string                  `json:"tags,omitempty"`
-	VendorID               int                     `json:"vendor_id,omitempty"`
-	QuotaType              int                     `json:"quota_type"`
-	ModelRatio             float64                 `json:"model_ratio"`
-	ModelPrice             float64                 `json:"model_price"`
-	OwnerBy                string                  `json:"owner_by"`
-	CompletionRatio        float64                 `json:"completion_ratio"`
-	CacheRatio             *float64                `json:"cache_ratio,omitempty"`
-	CreateCacheRatio       *float64                `json:"create_cache_ratio,omitempty"`
-	ImageRatio             *float64                `json:"image_ratio,omitempty"`
-	AudioRatio             *float64                `json:"audio_ratio,omitempty"`
-	AudioCompletionRatio   *float64                `json:"audio_completion_ratio,omitempty"`
-	EnableGroup            []string                `json:"enable_groups"`
-	SupportedEndpointTypes []constant.EndpointType `json:"supported_endpoint_types"`
-	BillingMode            string                  `json:"billing_mode,omitempty"`
-	BillingExpr            string                  `json:"billing_expr,omitempty"`
-	PricingVersion         string                  `json:"pricing_version,omitempty"`
-	IsPinned               bool                    `json:"is_pinned"`
-	PinOrder               int                     `json:"pin_order"`
-	PinColor               string                  `json:"pin_color,omitempty"`
-	AnnouncementBar        string                  `json:"announcement_bar,omitempty"`
-	ArtificialAnalysisID   string                  `json:"artificial_analysis_id,omitempty"`
-	Anonymous              bool                    `json:"anonymous,omitempty"`
+	ID                         int                     `json:"id,omitempty"`
+	ModelName                  string                  `json:"model_name"`
+	DisplayName                string                  `json:"display_name,omitempty"`
+	Tagline                    string                  `json:"tagline,omitempty"`
+	PropertyBoxes              string                  `json:"property_boxes,omitempty"`
+	Localizations              string                  `json:"localizations,omitempty"`
+	Channels                   []PricingChannel        `json:"channels,omitempty"`
+	Description                string                  `json:"description,omitempty"`
+	Icon                       string                  `json:"icon,omitempty"`
+	Tags                       string                  `json:"tags,omitempty"`
+	VendorID                   int                     `json:"vendor_id,omitempty"`
+	QuotaType                  int                     `json:"quota_type"`
+	ModelRatio                 float64                 `json:"model_ratio"`
+	ModelPrice                 float64                 `json:"model_price"`
+	OwnerBy                    string                  `json:"owner_by"`
+	CompletionRatio            float64                 `json:"completion_ratio"`
+	CacheRatio                 *float64                `json:"cache_ratio,omitempty"`
+	CreateCacheRatio           *float64                `json:"create_cache_ratio,omitempty"`
+	ImageRatio                 *float64                `json:"image_ratio,omitempty"`
+	AudioRatio                 *float64                `json:"audio_ratio,omitempty"`
+	AudioCompletionRatio       *float64                `json:"audio_completion_ratio,omitempty"`
+	EnableGroup                []string                `json:"enable_groups"`
+	SupportedEndpointTypes     []constant.EndpointType `json:"supported_endpoint_types"`
+	BillingMode                string                  `json:"billing_mode,omitempty"`
+	BillingExpr                string                  `json:"billing_expr,omitempty"`
+	PricingVersion             string                  `json:"pricing_version,omitempty"`
+	IsPinned                   bool                    `json:"is_pinned"`
+	PinOrder                   int                     `json:"pin_order"`
+	PinColor                   string                  `json:"pin_color,omitempty"`
+	AnnouncementBar            string                  `json:"announcement_bar,omitempty"`
+	ArtificialAnalysisID       string                  `json:"artificial_analysis_id,omitempty"`
+	ArtificialAnalysisDisabled bool                    `json:"artificial_analysis_disabled"`
+	InputModalities            []string                `json:"input_modalities,omitempty"`
+	OutputModalities           []string                `json:"output_modalities,omitempty"`
+	OfficialStatusProvider     string                  `json:"official_status_provider,omitempty"`
+	OfficialStatusComponent    string                  `json:"official_status_component,omitempty"`
+	// Empty explicitly disables the action; clients must not guess from modalities.
+	TryTarget string `json:"try_target"`
+	Anonymous bool   `json:"anonymous,omitempty"`
 	// AutoModel marks the virtual "auto" model of the Auto Model feature. It
 	// has no price of its own: the request is routed to a real model and billed
 	// as that model, so the square shows it without a price.
@@ -443,21 +451,7 @@ func updatePricing() {
 		// Every enabled channel appears on its own. Two channels with the
 		// same name or the same type still appear separately: merging them
 		// hides real differences such as base URL, price or uptime.
-		multiplier := 1.0
-		if row.ModelRatioOverride != nil && *row.ModelRatioOverride != "" {
-			var m map[string]float64
-			if err := common.Unmarshal([]byte(*row.ModelRatioOverride), &m); err == nil {
-				if r, ok := m[row.Model]; ok && r > 0 {
-					multiplier = r
-				} else if r, ok := m[strings.ToLower(row.Model)]; ok && r > 0 {
-					multiplier = r
-				} else if r, ok := m["*"]; ok && r > 0 {
-					multiplier = r
-				} else if r, ok := m["default"]; ok && r > 0 {
-					multiplier = r
-				}
-			}
-		}
+		multiplier := GetChannelModelPriceMultiplier(row.ModelRatioOverride, row.Model)
 
 		baseModelPrice, hasPrice := ratio_setting.GetModelPrice(row.Model, false)
 		var inPrice, outPrice float64
@@ -515,6 +509,7 @@ func updatePricing() {
 			if meta.Status != 1 {
 				continue
 			}
+			pricing.ID = meta.Id
 			pricing.DisplayName = meta.DisplayName
 			pricing.Tagline = meta.Tagline
 			pricing.PropertyBoxes = meta.PropertyBoxes
@@ -528,6 +523,11 @@ func updatePricing() {
 			pricing.PinColor = meta.PinColor
 			pricing.AnnouncementBar = meta.AnnouncementBar
 			pricing.ArtificialAnalysisID = meta.ArtificialAnalysisID
+			pricing.ArtificialAnalysisDisabled = meta.ArtificialAnalysisDisabled
+			pricing.InputModalities = meta.InputModalities
+			pricing.OutputModalities = meta.OutputModalities
+			pricing.OfficialStatusProvider = meta.OfficialStatusProvider
+			pricing.OfficialStatusComponent = meta.OfficialStatusComponent
 		}
 		if chs, ok := modelChannelsMap[model]; ok {
 			pricing.Channels = chs

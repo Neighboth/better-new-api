@@ -39,7 +39,8 @@ const TOOL_DEFINITIONS: Record<
         properties: {
           prompt: {
             type: 'string',
-            description: 'Detailed description of the image to generate, in English.',
+            description:
+              'Detailed description of the image to generate, in English.',
           },
           size: {
             type: 'string',
@@ -61,7 +62,8 @@ const TOOL_DEFINITIONS: Record<
         properties: {
           prompt: {
             type: 'string',
-            description: 'Detailed description of the video to generate, in English.',
+            description:
+              'Detailed description of the video to generate, in English.',
           },
           duration: {
             type: 'number',
@@ -172,7 +174,8 @@ const TOOL_DEFINITIONS: Record<
           env: {
             type: 'object',
             additionalProperties: { type: 'string' },
-            description: 'Optional environment variables injected into preview and sandbox.',
+            description:
+              'Optional environment variables injected into preview and sandbox.',
           },
         },
         required: ['title', 'files'],
@@ -190,7 +193,8 @@ const TOOL_DEFINITIONS: Record<
         properties: {
           path: {
             type: 'string',
-            description: 'Relative path inside the artifact, e.g. app.js or styles.css.',
+            description:
+              'Relative path inside the artifact, e.g. app.js or styles.css.',
           },
           content: {
             type: 'string',
@@ -241,7 +245,8 @@ const TOOL_DEFINITIONS: Record<
           key: { type: 'string', description: 'Environment variable name.' },
           value: {
             type: 'string',
-            description: 'Value to set (omit or pass empty string with remove=true to delete).',
+            description:
+              'Value to set (omit or pass empty string with remove=true to delete).',
           },
           remove: {
             type: 'boolean',
@@ -262,7 +267,10 @@ const TOOL_DEFINITIONS: Record<
         type: 'object',
         properties: {
           title: { type: 'string', description: 'Diagram title.' },
-          mermaid: { type: 'string', description: 'Valid Mermaid diagram definition.' },
+          mermaid: {
+            type: 'string',
+            description: 'Valid Mermaid diagram definition.',
+          },
         },
         required: ['title', 'mermaid'],
       },
@@ -279,7 +287,8 @@ const TOOL_DEFINITIONS: Record<
         properties: {
           filename: {
             type: 'string',
-            description: 'Output file name (e.g. report.csv, project.zip, script.py).',
+            description:
+              'Output file name (e.g. report.csv, project.zip, script.py).',
           },
           content: {
             type: 'string',
@@ -408,11 +417,13 @@ export function buildToolAvailabilityPrompt(
   }
   if (toolsEnabled.create_download_file) {
     available.push(
-      '`create_download_file` - packages any file or multi-file ZIP archive as a clickable download card; returns `file_uuid`, `download_url`, and `inline_placeholder` (`[[download:<file_uuid>]]`) which you can place anywhere in your answer text to render the download card inline at that exact spot'
+      '`create_download_file` - packages any file or multi-file ZIP archive as an authenticated download card; use its `inline_placeholder` (`[[download:<file_uuid>]]`) in your answer instead of a direct URL'
     )
   }
   if (toolsEnabled.generate_image) {
-    available.push('`generate_image` - creates an image and attaches it to the answer')
+    available.push(
+      '`generate_image` - creates an image and attaches it to the answer'
+    )
   }
   if (toolsEnabled.generate_video) {
     available.push('`generate_video` - renders a short video and attaches it')

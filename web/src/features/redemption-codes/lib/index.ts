@@ -26,6 +26,7 @@ export { isRedemptionExpired, isTimestampExpired } from './utils'
 // ============================================================================
 export {
   getRedemptionFormSchema,
+  type RedemptionFormInput,
   type RedemptionFormValues,
   REDEMPTION_FORM_DEFAULT_VALUES,
   transformFormDataToPayload,

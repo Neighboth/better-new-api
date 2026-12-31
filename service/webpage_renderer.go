@@ -21,6 +21,17 @@ import (
 
 var ErrWebpageRendererUnavailable = errors.New("isolated webpage renderer unavailable")
 var ErrWebpageRendererBusy = errors.New("webpage renderer is busy")
+var ErrWebpageRenderTimeout = fmt.Errorf("page rendering timed out: %w", context.DeadlineExceeded)
+var ErrWebpageEmptyDOM = errors.New("the rendered page contains no readable DOM content")
+var ErrWebpageAccessChallenge = errors.New("the page returned an access challenge; browser verification or authentication is required")
+
+type WebpageHTTPError struct {
+	Status int
+}
+
+func (e *WebpageHTTPError) Error() string {
+	return fmt.Sprintf("the page answered HTTP %d", e.Status)
+}
 
 const (
 	webpageRenderTimeout = 25 * time.Second
@@ -112,6 +123,10 @@ func validateWebpageRenderURL(target string) error {
 	return policy.ValidateNetworkTarget(u.Hostname(), port)
 }
 
+func ValidatePublicWebpageURL(target string) error {
+	return validateWebpageRenderURL(target)
+}
+
 func newWebpageRenderHTTPClient() *http.Client {
 	dialer := &protectedFetchDialer{resolver: net.DefaultResolver, dialContext: (&net.Dialer{Timeout: 5 * time.Second}).DialContext, getProtection: webpageRenderProtection}
 	return &http.Client{
@@ -120,6 +135,13 @@ func newWebpageRenderHTTPClient() *http.Client {
 		// Chromium follows redirects, so each hop returns through the broker.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
+}
+
+// NewPublicWebpageHTTPClient never inherits provider-only private-network,
+// proxy or TLS bypass settings. Each dial resolves, checks and pins public IPs.
+// Callers must keep its redirect policy or narrow it further.
+func NewPublicWebpageHTTPClient() *http.Client {
+	return newWebpageRenderHTTPClient()
 }
 
 type webpageResourceBroker struct {
@@ -183,7 +205,23 @@ func (b *webpageResourceBroker) fetch(ctx context.Context, message webpageRender
 
 // serve keeps untrusted worker output bounded and rejects malformed protocol
 // messages. In particular the worker cannot ask for POSTs, headers or credentials.
-func (b *webpageResourceBroker) serve(ctx context.Context, input io.Reader, output io.Writer) (*RenderedWebpage, error) {
+func (b *webpageResourceBroker) serve(ctx context.Context, input io.Reader, output io.Writer) (page *RenderedWebpage, resultErr error) {
+	// Cancellation must interrupt both an idle worker and a worker that stops
+	// reading responses. Checking ctx only between protocol messages is too late.
+	stop := context.AfterFunc(ctx, func() {
+		if closer, ok := input.(io.Closer); ok {
+			_ = closer.Close()
+		}
+		if closer, ok := output.(io.Closer); ok {
+			_ = closer.Close()
+		}
+	})
+	defer func() {
+		stop()
+		if err := ctx.Err(); err != nil {
+			page, resultErr = nil, err
+		}
+	}()
 	scanner := bufio.NewScanner(input)
 	scanner.Buffer(make([]byte, 4096), 256<<10)
 	for scanner.Scan() {
@@ -214,7 +252,25 @@ func (b *webpageResourceBroker) serve(ctx context.Context, input io.Reader, outp
 			if len(message.Markdown) > 96000 || len(message.Title) > 4096 {
 				return nil, fmt.Errorf("renderer text size limit exceeded")
 			}
+			if strings.TrimSpace(message.Markdown) == "" {
+				return nil, ErrWebpageEmptyDOM
+			}
 			return &RenderedWebpage{Title: message.Title, Markdown: message.Markdown, Bytes: b.bytes}, nil
+		case "error":
+			// Never reflect arbitrary worker diagnostics (URLs, payloads or paths).
+			switch message.Error {
+			case "navigation_timeout":
+				return nil, ErrWebpageRenderTimeout
+			case "upstream_http":
+				if message.Status >= 400 && message.Status <= 599 {
+					return nil, &WebpageHTTPError{Status: message.Status}
+				}
+			case "access_challenge":
+				return nil, ErrWebpageAccessChallenge
+			case "empty_dom":
+				return nil, ErrWebpageEmptyDOM
+			}
+			return nil, errors.New("page could not be rendered within isolation limits")
 		default:
 			return nil, fmt.Errorf("page could not be rendered within isolation limits")
 		}

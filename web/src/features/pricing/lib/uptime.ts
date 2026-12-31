@@ -27,9 +27,7 @@ import type { UptimeBucket } from '@/features/performance-metrics/types'
 // window together with the number of requests of the slot, therefore:
 //
 //   - the rate of a slot is the rate of the requests of that slot,
-//   - a slot without requests is drawn green, because the strip answers whether
-//     a request of the model failed and a silent hour lost no request; its
-//     tooltip names the hour as empty instead of showing a made up rate,
+//   - a slot without requests is unknown, never an assumed success,
 //   - a slot is never counted as a failure on the strength of the silence of the
 //     installation, red comes only from a request that the slot actually lost,
 //   - the position of a failing slot on the timeline follows from its timestamp,
@@ -43,7 +41,7 @@ import type { UptimeBucket } from '@/features/performance-metrics/types'
  * slot that lost a request is red. A yellow state between the two of them made
  * a reader look for a third meaning that the strip never explained.
  */
-export type UptimeLevel = 'ok' | 'bad'
+export type UptimeLevel = 'ok' | 'bad' | 'unknown'
 
 /**
  * The rate from which a slot is drawn green.
@@ -64,7 +62,7 @@ const UPTIME_OK_MIN = 99.9
  * measurement that nobody made, the tooltip of the bar still names the hour as
  * empty and the tooltip of the status still says that the model served nothing.
  */
-export const NO_REQUEST_RATE = 100
+export const NO_REQUEST_RATE = Number.NaN
 
 export type UptimeDayPoint = {
   /** Local date of the day, `YYYY-MM-DD`. */
@@ -113,8 +111,8 @@ export function failedRequests(bucket: UptimeBucket): number {
  * installation for a measurement.
  */
 export function bucketLevel(bucket: UptimeBucket | undefined): UptimeLevel {
-  if (!bucket || bucket.request_count <= 0) return 'ok'
-  if (!Number.isFinite(bucket.success_rate)) return 'bad'
+  if (!bucket || bucket.request_count <= 0) return 'unknown'
+  if (!Number.isFinite(bucket.success_rate)) return 'unknown'
   return bucket.success_rate >= UPTIME_OK_MIN ? 'ok' : 'bad'
 }
 
@@ -132,8 +130,9 @@ export function uptimePercent(
   let requests = 0
   let succeeded = 0
   for (const bucket of buckets) {
-    if (!Number.isFinite(bucket.request_count) || bucket.request_count <= 0)
+    if (!Number.isFinite(bucket.request_count) || bucket.request_count <= 0) {
       continue
+    }
     requests += bucket.request_count
     succeeded += bucket.request_count - failedRequests(bucket)
   }
@@ -267,9 +266,8 @@ export function buildDailyUptime(
       date: key,
       uptime_pct: (succeeded / value.requests) * 100,
       incidents: value.failingSlots,
-      // The duration of the outage follows from the share of the requests that
-      // failed, a day of requests is one day of monitoring.
-      outage_minutes: Math.round((value.failed / value.requests) * 24 * 60),
+      // Request failures do not measure wall-clock outage duration.
+      outage_minutes: 0,
       requests: value.requests,
     })
   }
@@ -324,7 +322,12 @@ export function barsFromHistory(
   return slots.map((slot, index) => {
     const value = index >= start ? values[index - start] : undefined
     if (value === undefined || value === null || !Number.isFinite(value)) {
-      return { ts: slot.ts, level: 'ok' as UptimeLevel, rate: 0, requests: 0 }
+      return {
+        ts: slot.ts,
+        level: 'unknown' as UptimeLevel,
+        rate: 0,
+        requests: 0,
+      }
     }
     // The history is a percentage, the same unit as the rate of a slot of the
     // card. Tricking a rate of one percent into a fraction would draw an hour
@@ -372,64 +375,19 @@ export type ModelAvailability = {
  * answered.
  */
 export function modelAvailabilityFromChannels(
-  channels: ChannelUptimeSource[] | undefined,
+  _channels: ChannelUptimeSource[] | undefined,
   nowMs: number = Date.now()
 ): ModelAvailability {
   const slots = fillBuckets(undefined, 3600, 24, nowMs)
-  const sources = (channels ?? []).filter(
-    (channel): channel is ChannelUptimeSource =>
-      channel !== null && typeof channel === 'object'
-  )
-  const histories = sources
-    .map((channel) => channel.uptime_history ?? [])
-    .filter((history) => history.length > 0)
-
-  if (histories.length === 0) {
-    const rates = sources
-      .map((channel) => channel.uptime)
-      .filter(
-        (rate): rate is number =>
-          typeof rate === 'number' && Number.isFinite(rate)
-      )
-    return {
-      rate: rates.length > 0 ? Math.max(...rates) : null,
-      bars: slots.map((slot) => ({
-        ts: slot.ts,
-        level: 'ok' as UptimeLevel,
-        rate: 0,
-        requests: 0,
-      })),
-    }
-  }
-
-  let measuredSlots = 0
-  let availableSlots = 0
-  const bars: PerfBar[] = slots.map((slot, slotIndex) => {
-    let measured = false
-    let anySuccess = false
-    for (const history of histories) {
-      // Every history is aligned by its own length to the same right edge of
-      // the window (the newest hour), like barsFromHistory does.
-      const historyStart = slots.length - history.length
-      const value = history[slotIndex - historyStart]
-      if (typeof value !== 'number' || !Number.isFinite(value)) continue
-      measured = true
-      if (value > 0) anySuccess = true
-    }
-    if (!measured) {
-      return { ts: slot.ts, level: 'ok', rate: 0, requests: 0 }
-    }
-    measuredSlots += 1
-    if (anySuccess) {
-      availableSlots += 1
-      return { ts: slot.ts, level: 'ok', rate: 100 }
-    }
-    return { ts: slot.ts, level: 'bad', rate: 0 }
-  })
-
+  // Legacy pricing channel metrics aggregate every model of that channel and
+  // lack the request counts needed to weight a model rate. Do not borrow them.
   return {
-    rate:
-      measuredSlots === 0 ? null : (availableSlots / measuredSlots) * 100,
-    bars,
+    rate: null,
+    bars: slots.map((slot) => ({
+      ts: slot.ts,
+      level: 'unknown',
+      rate: 0,
+      requests: 0,
+    })),
   }
 }

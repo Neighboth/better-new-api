@@ -107,11 +107,7 @@ func TestAlignedUptimeBucketsSumsTheFinerBucketsOfASlot(t *testing.T) {
 	assert.NotEqual(t, 100.0, got[0].SuccessRate)
 }
 
-// A model served by many providers is available in a slot as long as one of
-// them answered. The failures of the other providers are outages of those
-// providers; they never turn the model itself red while a provider still
-// answered.
-func TestAlignedModelUptimeBucketsIsAvailableWhenAnyProviderAnswers(t *testing.T) {
+func TestAlignedModelUptimeBucketsPreservesPartialRequestFailures(t *testing.T) {
 	const hour = int64(3600)
 	const minute = int64(60)
 	start := int64(1_700_000_000) - int64(1_700_000_000)%hour
@@ -132,29 +128,29 @@ func TestAlignedModelUptimeBucketsIsAvailableWhenAnyProviderAnswers(t *testing.T
 	got := alignedModelUptimeBuckets(buckets, start, start+4*hour, 0)
 	require.Len(t, got, 5)
 
-	assert.Equal(t, 100.0, got[1].SuccessRate)
+	assert.InDelta(t, 100.0/14, got[1].SuccessRate, 0.01)
 	assert.Equal(t, int64(14), got[1].RequestCount)
-	assert.Equal(t, int64(0), got[1].FailedCount)
+	assert.Equal(t, int64(13), got[1].FailedCount)
 
 	assert.Equal(t, 0.0, got[2].SuccessRate)
 	assert.Equal(t, int64(4), got[2].FailedCount)
 
-	assert.Equal(t, 100.0, got[3].SuccessRate)
+	assert.InDelta(t, 100.0/6, got[3].SuccessRate, 0.01)
 	assert.Equal(t, int64(6), got[3].RequestCount)
-	assert.Equal(t, int64(0), got[3].FailedCount)
+	assert.Equal(t, int64(5), got[3].FailedCount)
 
 	// An empty slot still carries no rate.
 	assert.Equal(t, int64(0), got[0].RequestCount)
 	assert.Equal(t, 0.0, got[0].SuccessRate)
 }
 
-func TestAvailabilityRateCountsOnlyWindowsWithoutAnyAnswer(t *testing.T) {
+func TestAvailabilityRateWeightsActualSuccessesByRequestCount(t *testing.T) {
 	buckets := map[int64]counters{
 		1: {requestCount: 5, successCount: 1},
 		2: {requestCount: 5, successCount: 0},
 	}
-	assert.Equal(t, 50.0, availabilityRate(buckets))
-	assert.Equal(t, 100.0, availabilityRate(map[int64]counters{
+	assert.Equal(t, 10.0, availabilityRate(buckets))
+	assert.Equal(t, 80.0, availabilityRate(map[int64]counters{
 		1: {requestCount: 3, successCount: 1},
 		2: {requestCount: 7, successCount: 7},
 	}))

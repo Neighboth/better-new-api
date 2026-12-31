@@ -23,6 +23,7 @@ func TestStudioVideoFullStorageStopsBeforeOptimizer(t *testing.T) {
 	response := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(response)
 	c.Set("id", 42)
+	setStudioSessionFixture(c, 42)
 	c.Set("studio_generation_worker", true)
 	c.Set("group", "default")
 	c.Request = httptest.NewRequest(http.MethodPost, "/pg/videos/generations", strings.NewReader(`{"model":"seedance-2.0-fast","prompt":"lake","metadata":{"studio_optimize":true}}`))

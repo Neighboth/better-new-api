@@ -8,15 +8,21 @@ type Store interface {
 }
 
 type Sample struct {
-	Model        string
-	Group        string
-	ChannelId    int
-	LatencyMs    int64
-	TtftMs       int64
-	HasTtft      bool
-	Success      bool
-	OutputTokens int64
-	GenerationMs int64
+	Model           string
+	Group           string
+	ChannelId       int
+	LatencyMs       int64
+	TtftMs          int64
+	HasTtft         bool
+	Success         bool
+	OutputTokens    int64
+	GenerationMs    int64
+	EndToEndMs      int64
+	HasUsage        bool
+	PromptTokens    int64
+	ReasoningTokens int64
+	CacheReadTokens int64
+	CacheObserved   bool
 }
 
 type QueryParams struct {

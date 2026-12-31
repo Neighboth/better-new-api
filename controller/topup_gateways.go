@@ -179,6 +179,26 @@ func ShopierNotify(c *gin.Context) {
 	}
 
 	if strings.ToLower(status) == "success" {
+		if strings.HasPrefix(platformOrderId, "D6") {
+			order, err := model.HostedDonation(platformOrderId)
+			if err != nil || order.Provider != "shopier" || !order.ReviewRequired || order.CheckoutParamsJSON == "" {
+				c.Status(http.StatusBadRequest)
+				return
+			}
+			order.HydrateCheckoutParams()
+			if randomNr == "" || order.CheckoutParams["random_nr"] != randomNr {
+				c.Status(http.StatusBadRequest)
+				return
+			}
+			// The merchant must verify the amount independently. Never run a
+			// wallet handler for this callback or assume the browser paid.
+			if err := model.DB.Model(order).Where("status = ?", "pending").Update("provider_status", "review_required").Error; err != nil {
+				c.Status(http.StatusServiceUnavailable)
+				return
+			}
+			c.Redirect(http.StatusFound, "/")
+			return
+		}
 		if totalOrderValStr := strings.TrimSpace(c.PostForm("total_order_value")); totalOrderValStr != "" {
 			if paidVal, parseErr := strconv.ParseFloat(totalOrderValStr, 64); parseErr == nil {
 				if existing := model.GetTopUpByTradeNo(platformOrderId); existing != nil && existing.Money > 0 && math.Abs(paidVal-existing.Money) > 0.05 {
@@ -361,13 +381,22 @@ func PayTRNotify(c *gin.Context) {
 	h.Write([]byte(expectedHashStr))
 	expectedHash := base64.StdEncoding.EncodeToString(h.Sum(nil))
 
-	if hash != expectedHash {
+	if merchantKey == "" || merchantSalt == "" || !hmac.Equal([]byte(hash), []byte(expectedHash)) {
 		logger.LogError(c.Request.Context(), fmt.Sprintf("PayTR hash mismatch: oid=%s", merchantOid))
 		c.String(http.StatusBadRequest, "PAYTR notification failed: bad hash")
 		return
 	}
 
 	if status == "success" {
+		if strings.HasPrefix(merchantOid, "D6") {
+			cents, err := strconv.ParseUint(totalAmount, 10, 42)
+			if err != nil || cents == 0 || model.ConfirmHostedDonation(model.DonationProof{Reference: merchantOid, Provider: "paytr", Environment: donationEnvironment(setting.PayTRTestMode), Currency: "TRY", Amount: fmt.Sprintf("%d.%02d", cents/100, cents%100), Receipt: merchantOid, Binding: common.Sha256([]byte(setting.PayTRMerchantId))}) != nil {
+				c.String(http.StatusBadRequest, "Payment mismatch")
+				return
+			}
+			c.String(http.StatusOK, "OK")
+			return
+		}
 		payload, _ := common.Marshal(c.Request.PostForm)
 		_, err := model.CompleteProviderPayment(merchantOid, model.PaymentProviderPayTR, string(payload), model.PaymentMethodPayTR, c.ClientIP())
 		if err != nil {
@@ -549,6 +578,22 @@ func RequestPayPal(c *gin.Context) {
 func PayPalCapture(c *gin.Context) {
 	orderId := c.Query("token")
 	tradeNo := c.Query("trade_no")
+	donation := strings.HasPrefix(tradeNo, "D6")
+	if donation {
+		o, err := model.HostedDonation(tradeNo)
+		if err != nil || orderId == "" || o.Provider != "paypal" || o.GatewayBinding != common.Sha256([]byte(orderId)) || o.Environment != donationEnvironment(setting.PayPalMode != "live") {
+			c.Status(http.StatusBadRequest)
+			return
+		}
+		if o.Status == "paid" {
+			c.Redirect(http.StatusFound, "/")
+			return
+		}
+		if o.Status != "pending" {
+			c.Status(http.StatusConflict)
+			return
+		}
+	}
 	if orderId == "" && tradeNo == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Missing token or trade_no"})
 		return
@@ -565,7 +610,14 @@ func PayPalCapture(c *gin.Context) {
 		return
 	}
 
-	captureReq, _ := http.NewRequest("POST", baseUrl+fmt.Sprintf("/v2/checkout/orders/%s/capture", orderId), nil)
+	captureReq, err := http.NewRequest("POST", baseUrl+fmt.Sprintf("/v2/checkout/orders/%s/capture", url.PathEscape(orderId)), nil)
+	if err != nil {
+		c.Status(http.StatusBadRequest)
+		return
+	}
+	if donation {
+		captureReq.Header.Set("PayPal-Request-Id", tradeNo)
+	}
 	captureReq.Header.Set("Authorization", "Bearer "+accessToken)
 	captureReq.Header.Set("Content-Type", "application/json")
 
@@ -578,11 +630,13 @@ func PayPalCapture(c *gin.Context) {
 	defer resp.Body.Close()
 
 	var capData struct {
+		ID            string `json:"id"`
 		Status        string `json:"status"`
 		PurchaseUnits []struct {
 			ReferenceID string `json:"reference_id"`
 			Payments    struct {
 				Captures []struct {
+					ID     string `json:"id"`
 					Status string `json:"status"`
 					Amount struct {
 						CurrencyCode string `json:"currency_code"`
@@ -597,6 +651,10 @@ func PayPalCapture(c *gin.Context) {
 		return
 	}
 
+	if donation && (resp.StatusCode/100 != 2 || capData.Status != "COMPLETED" || capData.ID != orderId || len(capData.PurchaseUnits) != 1) {
+		c.Status(http.StatusBadRequest)
+		return
+	}
 	if capData.Status == "COMPLETED" && tradeNo != "" {
 		// Verify that PayPal's authoritative reference_id and captured amount
 		// match the requested trade_no so an attacker cannot swap a $0.01 order
@@ -609,6 +667,14 @@ func PayPalCapture(c *gin.Context) {
 		captures := capData.PurchaseUnits[0].Payments.Captures
 		if len(captures) == 0 || captures[0].Status != "COMPLETED" {
 			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "PayPal capture not completed"})
+			return
+		}
+		if donation {
+			if len(captures) != 1 || model.ConfirmHostedDonation(model.DonationProof{Reference: tradeNo, Provider: "paypal", Environment: donationEnvironment(mode != "live"), Currency: captures[0].Amount.CurrencyCode, Amount: captures[0].Amount.Value, Receipt: captures[0].ID, Binding: common.Sha256([]byte(orderId))}) != nil {
+				c.Status(http.StatusBadRequest)
+				return
+			}
+			c.Redirect(http.StatusFound, "/")
 			return
 		}
 		capturedVal, parseErr := strconv.ParseFloat(captures[0].Amount.Value, 64)
@@ -733,7 +799,7 @@ func initializeIyzicoCheckout(tradeNo string, payMoney float64, productName stri
 		return "", "", fmt.Errorf("Failed to parse iyzico response")
 	}
 
-	if iyzicoRes.Status != "success" && iyzicoRes.PaymentPageUrl == "" {
+	if iyzicoRes.Status != "success" || iyzicoRes.PaymentPageUrl == "" {
 		if iyzicoRes.ErrorMessage != "" {
 			return "", "", fmt.Errorf("%s", iyzicoRes.ErrorMessage)
 		}
@@ -805,6 +871,14 @@ func RequestIyzico(c *gin.Context) {
 func IyzicoCallback(c *gin.Context) {
 	tradeNo := c.Query("trade_no")
 	token := c.PostForm("token")
+	if strings.HasPrefix(tradeNo, "D6") {
+		if err := verifyIyzicoDonation(c, tradeNo, token); err != nil {
+			c.Status(http.StatusBadRequest)
+			return
+		}
+		c.Redirect(http.StatusFound, "/")
+		return
+	}
 
 	if token != "" && tradeNo != "" {
 		if isSubscriptionTradeNo(tradeNo) {
@@ -876,6 +950,10 @@ func createShopifyDraftOrder(tradeNo string, payMoney float64, productName strin
 	}
 
 	jsonBytes, _ := common.Marshal(draftPayload)
+	if strings.HasPrefix(tradeNo, "D6") {
+		draftPayload["draft_order"].(map[string]interface{})["currency"] = "USD"
+		jsonBytes, _ = common.Marshal(draftPayload)
+	}
 	shopifyUrl := fmt.Sprintf("https://%s/admin/api/2024-01/draft_orders.json", storeDomain)
 	shopReq, _ := http.NewRequest("POST", shopifyUrl, strings.NewReader(string(jsonBytes)))
 	shopReq.Header.Set("X-Shopify-Access-Token", accessToken)
@@ -890,12 +968,17 @@ func createShopifyDraftOrder(tradeNo string, payMoney float64, productName strin
 
 	var shopRes struct {
 		DraftOrder struct {
+			Currency   string `json:"currency"`
+			TotalPrice string `json:"total_price"`
 			Id         int64  `json:"id"`
 			InvoiceUrl string `json:"invoice_url"`
 		} `json:"draft_order"`
 	}
 	if err := common.DecodeJson(resp.Body, &shopRes); err != nil || shopRes.DraftOrder.InvoiceUrl == "" {
 		return "", fmt.Errorf("Failed to generate Shopify checkout URL")
+	}
+	if strings.HasPrefix(tradeNo, "D6") && (shopRes.DraftOrder.Currency != "USD" || shopRes.DraftOrder.TotalPrice != fmt.Sprintf("%.2f", payMoney)) {
+		return "", service.ErrPaymentUnavailable
 	}
 	return shopRes.DraftOrder.InvoiceUrl, nil
 }
@@ -986,6 +1069,10 @@ func ShopifyWebhook(c *gin.Context) {
 	}
 
 	var orderEvent struct {
+		ID              int64  `json:"id"`
+		Total           string `json:"total_price"`
+		Currency        string `json:"currency"`
+		Test            bool   `json:"test"`
 		FinancialStatus string `json:"financial_status"`
 		NoteAttributes  []struct {
 			Name  string `json:"name"`
@@ -999,6 +1086,14 @@ func ShopifyWebhook(c *gin.Context) {
 		}
 		for _, attr := range orderEvent.NoteAttributes {
 			if attr.Name == "trade_no" && attr.Value != "" {
+				if strings.HasPrefix(attr.Value, "D6") {
+					if orderEvent.ID <= 0 || topic != "orders/paid" || model.ConfirmHostedDonation(model.DonationProof{Reference: attr.Value, Provider: "shopify", Environment: donationEnvironment(orderEvent.Test), Currency: orderEvent.Currency, Amount: orderEvent.Total, Receipt: strconv.FormatInt(orderEvent.ID, 10), Binding: common.Sha256([]byte(c.GetHeader("X-Shopify-Shop-Domain")))}) != nil {
+						c.Status(http.StatusBadRequest)
+						return
+					}
+					c.String(http.StatusOK, "OK")
+					return
+				}
 				LockOrder(attr.Value)
 				_, err := model.CompleteProviderPayment(attr.Value, model.PaymentProviderShopify, string(data), model.PaymentMethodShopify, c.ClientIP())
 				UnlockOrder(attr.Value)

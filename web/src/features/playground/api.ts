@@ -499,6 +499,29 @@ export async function uploadPlaygroundFile(
   }
 }
 
+function savePlaygroundBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob)
+  const anchor = document.createElement('a')
+  try {
+    anchor.href = url
+    anchor.download = filename
+    document.body.appendChild(anchor)
+    anchor.click()
+  } finally {
+    anchor.remove()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
+}
+
+export async function downloadPlaygroundFile(fileId: string, filename: string) {
+  if (!/^[a-zA-Z0-9_-]{1,64}$/.test(fileId)) throw new Error('Invalid file ID')
+  const result = await api.get<Blob>(`/api/playground/downloads/${fileId}`, {
+    responseType: 'blob',
+    skipErrorHandler: true,
+  } as Record<string, unknown>)
+  savePlaygroundBlob(result.data, filename)
+}
+
 export async function downloadPlaygroundArtifactZip(
   chatUUID: string,
   fallbackTitle?: string
@@ -514,23 +537,13 @@ export async function downloadPlaygroundArtifactZip(
     res.data instanceof Blob
       ? res.data
       : new Blob([res.data], { type: 'application/zip' })
-  const url = URL.createObjectURL(blob)
-  try {
-    const cleanName = (fallbackTitle || `artifact-${chatUUID}`)
-      .replaceAll(/[\\/:*?"<>|]+/g, '_')
-      .trim()
-    const filename = cleanName.toLowerCase().endsWith('.zip')
-      ? cleanName
-      : `${cleanName || 'artifact'}.zip`
-    const a = document.createElement('a')
-    a.href = url
-    a.download = filename
-    document.body.appendChild(a)
-    a.click()
-    a.remove()
-  } finally {
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
-  }
+  const cleanName = (fallbackTitle || `artifact-${chatUUID}`)
+    .replaceAll(/[\\/:*?"<>|]+/g, '_')
+    .trim()
+  const filename = cleanName.toLowerCase().endsWith('.zip')
+    ? cleanName
+    : `${cleanName || 'artifact'}.zip`
+  savePlaygroundBlob(blob, filename)
 }
 
 export interface ArtifactRenderResponse {

@@ -101,7 +101,9 @@ func footerText(lang, botName, modelID string, turn int) string {
 }
 
 func languageButton(key string, lang string) discordgo.Button {
-	return secondaryButton("dlang:open:"+key, botText(lang, "btn.change_language"))
+	button := secondaryButton("dlang:open:"+key, botText(lang, "btn.change_language"))
+	button.Emoji = &discordgo.ComponentEmoji{Name: "🌐"}
+	return button
 }
 
 func languageRow(key, lang string) discordgo.ActionsRow {
@@ -122,7 +124,7 @@ func renderEmbed(key string, desc embedDescriptor, lang string) []discordgo.Mess
 			separator(),
 			textDisplay(footerText(lang, data["bot"], data["model"], turn)),
 			actionRow(
-				dangerButton("dmemreset:"+data["owner"], botText(lang, "btn.reset_memory")),
+				secondaryButton("dmemreset:"+data["owner"], botText(lang, "btn.reset_memory")),
 				languageButton(key, lang),
 			),
 		}
@@ -145,6 +147,10 @@ func renderEmbed(key string, desc embedDescriptor, lang string) []discordgo.Mess
 			lines = append(lines, field(botText(lang, "label.ratio"), r))
 		}
 		lines = append(lines, field(botText(lang, "label.status"), botText(lang, "status.generating")))
+		lines = append(lines, field(botText(lang, "label.progress"), botText(lang, "progress.waiting")))
+		if data["anonymous"] == "1" {
+			lines = append(lines, "-# "+botText(lang, "media.retention"))
+		}
 		return []discordgo.MessageComponent{
 			textDisplay(strings.Join(lines, "\n")),
 			separator(),
@@ -181,6 +187,9 @@ func renderEmbed(key string, desc embedDescriptor, lang string) []discordgo.Mess
 			lines = append(lines, fmt.Sprintf("[%s](%s)", label, link))
 		}
 		rows := make([]discordgo.MessageComponent, 0, 2)
+		if data["anonymous"] == "1" {
+			lines = append(lines, "-# "+botText(lang, "media.retention"))
+		}
 		if itemID := strings.TrimSpace(data["item"]); itemID != "" {
 			rows = append(rows, actionRow(
 				dangerButton(fmt.Sprintf("dv:del:%s:%s", data["owner"], itemID), botText(lang, "btn.delete")),
@@ -232,6 +241,9 @@ func renderEmbed(key string, desc embedDescriptor, lang string) []discordgo.Mess
 			lines = append(lines, botText(lang, "error.friendly"))
 		} else {
 			lines = append(lines, field(botText(lang, "label.status"), botText(lang, statusKey)))
+		}
+		if data["anonymous"] == "1" {
+			lines = append(lines, "-# "+botText(lang, "media.retention"))
 		}
 		return []discordgo.MessageComponent{
 			textDisplay(strings.Join(lines, "\n")),
@@ -304,7 +316,7 @@ func renderEmbed(key string, desc embedDescriptor, lang string) []discordgo.Mess
 		components := []discordgo.MessageComponent{textDisplay(text), separator(), languageRow(key, lang)}
 		if owner := strings.TrimSpace(data["owner"]); owner != "" && data["reset"] == "1" {
 			components[len(components)-1] = actionRow(
-				dangerButton("dmemreset:"+owner, botText(lang, "btn.reset_memory")),
+				secondaryButton("dmemreset:"+owner, botText(lang, "btn.reset_memory")),
 				languageButton(key, lang),
 			)
 		}

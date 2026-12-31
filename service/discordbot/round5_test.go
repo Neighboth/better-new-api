@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/QuantumNous/new-api/model"
@@ -96,6 +97,7 @@ func TestChatFooterShowsModelDisplayNameTurnAndOwnerButtons(t *testing.T) {
 	assert.Contains(t, (*replies)[0], "dlang:open:")
 
 	m.Content = "second question"
+	m.MessageReference = &discordgo.MessageReference{MessageID: "21", ChannelID: "12", GuildID: "23"}
 	b.handleAutoReply(b.Session, m, settings, "7")
 	require.Len(t, *replies, 2)
 	assert.Contains(t, (*replies)[1], "Turn 2")
@@ -192,26 +194,14 @@ func TestDirectMediaMessageInVideoChannelTriggersGenerationAndKeepsPromptMessage
 	requests := captureDiscord(t, b)
 	require.NoError(t, model.DB.AutoMigrate(&model.StudioItem{}))
 	message := &discordgo.MessageCreate{Message: &discordgo.Message{
-		ID: "77", Author: &discordgo.User{ID: "8"}, Content: "a man", ChannelID: "12", GuildID: "23",
+		ID: "77", Author: &discordgo.User{ID: "8"}, Content: "a man --model video", ChannelID: "12", GuildID: "23",
 	}}
 	b.messageCreate(b.Session, message)
 	require.EqualValues(t, 1, submissions.Load())
 	all := joined(*requests)
 	assert.NotContains(t, all, "DELETE /api/v9/channels/12/messages/77", "the initiating message must be kept")
 	assert.Contains(t, all, "POST /api/v9/channels/12/messages")
-	// While a generation is active for the user, new messages are removed.
-	waited, release, ok := generations.acquire(b.ctx, "user:2", "8", "12")
-	require.True(t, ok)
-	require.False(t, waited)
-	requests2Start := len(*requests)
-	chatter := &discordgo.MessageCreate{Message: &discordgo.Message{
-		ID: "78", Author: &discordgo.User{ID: "8"}, Content: "another prompt", ChannelID: "12", GuildID: "23",
-	}}
-	b.messageCreate(b.Session, chatter)
-	release()
-	allNew := strings.Join((*requests)[requests2Start:], "\n")
-	assert.Contains(t, allNew, "DELETE /api/v9/channels/12/messages/78")
-	assert.EqualValues(t, 1, submissions.Load(), "a busy user's chatter must not start another generation")
+	// Busy-message delayed cleanup is exercised with a virtual clock in busy_regression_test.go.
 }
 
 func TestDirectMediaImageChannelAndNonGenerationChatterCleanup(t *testing.T) {
@@ -232,7 +222,7 @@ func TestDirectMediaImageChannelAndNonGenerationChatterCleanup(t *testing.T) {
 	setCurrentSettings(settings)
 	requests := captureDiscord(t, b)
 	msg := &discordgo.MessageCreate{Message: &discordgo.Message{
-		ID: "80", Author: &discordgo.User{ID: "8"}, Content: "a red apple", ChannelID: "12", GuildID: "23",
+		ID: "80", Author: &discordgo.User{ID: "8"}, Content: "a red apple --model image", ChannelID: "12", GuildID: "23",
 	}}
 	b.messageCreate(b.Session, msg)
 	require.EqualValues(t, 1, imageCalls.Load())
@@ -250,6 +240,7 @@ func TestDirectMediaImageChannelAndNonGenerationChatterCleanup(t *testing.T) {
 func TestMediaValidationRequiresValidQualityDurationAndPromptWhenModelConfigured(t *testing.T) {
 	settings := currentSettings()
 	settings.Enabled = true
+	settings.GuildID = "23"
 	settings.VideoChannelID = "12"
 	settings.VideoEnabled = true
 	settings.VideoModel = "strict-video"
@@ -262,7 +253,7 @@ func TestMediaValidationRequiresValidQualityDurationAndPromptWhenModelConfigured
 		ReferenceImage: true, MaxReferenceImages: 1, MaxTotalReferences: 4,
 		ReferenceImageWeight: 1,
 	}}
-	base := mediaCommand{channel: "12", user: "8", prompt: "a calm sea", kind: "video", video: true}
+	base := mediaCommand{channel: "12", guild: "23", user: "8", prompt: "a calm sea", kind: "video", video: true}
 
 	missing := base
 	err := missing.validate(settings)
@@ -322,7 +313,7 @@ func TestInvalidDirectVideoAttemptIsRejectedAndRemoved(t *testing.T) {
 	playground.VideoModels = []operation_setting.MediaModel{{Model: "strict-video", Qualities: []string{"high"}, Durations: []int{5}, Ratios: []string{"16:9"}}}
 	requests := captureDiscord(t, b)
 	msg := &discordgo.MessageCreate{Message: &discordgo.Message{
-		ID: "90", Author: &discordgo.User{ID: "8"}, Content: "a man --quality low", ChannelID: "12", GuildID: "23",
+		ID: "90", Author: &discordgo.User{ID: "8"}, Content: "a man --model strict-video --duration 5 --quality low --ratio 16:9", ChannelID: "12", GuildID: "23",
 	}}
 	b.messageCreate(b.Session, msg)
 	assert.Zero(t, submissions.Load(), "invalid options must be rejected before calling the relay")
@@ -332,40 +323,45 @@ func TestInvalidDirectVideoAttemptIsRejectedAndRemoved(t *testing.T) {
 }
 
 func TestGenerationQueueSerializesPerAccount(t *testing.T) {
-	generations = newGenerationQueue()
-	waited, release, ok := generations.acquire(context.Background(), "user:2", "8", "12")
-	require.True(t, ok)
-	require.False(t, waited)
-	assert.True(t, generations.userBusy("8"))
-	assert.True(t, generations.channelBusy("12"))
+	synctest.Test(t, func(t *testing.T) {
+		queue := newGenerationQueue()
+		waited, release, ok := queue.acquire(context.Background(), "user:2", "8", "12")
+		require.True(t, ok)
+		require.False(t, waited)
+		defer release()
+		assert.True(t, queue.userBusy("8"))
+		assert.True(t, queue.channelBusy("12"))
 
-	acquired := make(chan bool, 1)
-	released := make(chan struct{})
-	go func() {
-		waited2, release2, ok2 := generations.acquire(context.Background(), "user:2", "8", "12")
-		if !ok2 {
-			acquired <- false
-			return
+		acquired := make(chan bool, 1)
+		released := make(chan struct{})
+		go func() {
+			waited2, release2, ok2 := queue.acquire(context.Background(), "user:2", "9", "12")
+			if !ok2 {
+				acquired <- false
+				return
+			}
+			acquired <- waited2
+			release2()
+			close(released)
+		}()
+		synctest.Wait()
+		select {
+		case <-acquired:
+			t.Fatal("second generation must wait for the first one of the same account")
+		default:
 		}
-		acquired <- waited2
-		close(released)
-		release2()
-	}()
-	select {
-	case <-acquired:
-		t.Fatal("second generation must wait for the first one of the same account")
-	case <-time.After(30 * time.Millisecond):
-	}
-	assert.False(t, generations.userBusy("99"))
-	release()
-	select {
-	case waited2 := <-acquired:
-		assert.True(t, waited2, "the waiting generation resumes after the first finishes")
-	case <-time.After(time.Second):
-		t.Fatal("waiting generation did not resume")
-	}
-	<-released
-	assert.False(t, generations.userBusy("8"))
+		assert.True(t, queue.userBusy("9"))
+		assert.False(t, queue.userBusy("99"))
+		release()
+		select {
+		case waited2 := <-acquired:
+			assert.True(t, waited2, "the waiting generation resumes after the first finishes")
+		case <-time.After(time.Second):
+			t.Fatal("waiting generation did not resume")
+		}
+		<-released
+		assert.False(t, queue.userBusy("8"))
+	})
 }
 
 func TestOnlyLinkedAccountsToggleSemantics(t *testing.T) {
@@ -394,7 +390,7 @@ func TestOnlyLinkedAccountsToggleSemantics(t *testing.T) {
 		settings := currentSettings()
 		settings.OnlyLinkedAccounts = false
 		setCurrentSettings(settings)
-		m.Content = "!imagine blue"
+		m.Content = "!imagine blue --model image"
 		m.Author.ID = "8"
 		b.handleCommand(b.Session, m, settings)
 		m.Author.ID = "99"
@@ -423,7 +419,7 @@ func TestOnlyLinkedAccountsToggleSemantics(t *testing.T) {
 		settings.OnlyLinkedAccounts = false
 		setCurrentSettings(settings)
 		m.Author.ID = "99"
-		m.Content = "!imagine blue"
+		m.Content = "!imagine blue --model image"
 		b.handleCommand(b.Session, m, settings)
 		require.Len(t, authHeaders, 1)
 		var shared model.Token
@@ -460,18 +456,24 @@ func TestRoleWhitelistControlsChatVideoAndDMMembership(t *testing.T) {
 	assert.True(t, b.roleAllowedFor(b.Session, "23", "56", "chat", settings))
 }
 
-func TestVideoComponentButtonsRespondForOwnerAndRejectOthers(t *testing.T) {
+func TestVideoComponentWithoutBackendBindingRejectsOwnerAndOthers(t *testing.T) {
 	b, _, replies := discordRelayFixture(t, func(w http.ResponseWriter, r *http.Request) {})
-	b.HandleInteraction(b.Session, componentInteraction("9", "12", "23", "dv:dm:8:discord-task_missing", nil))
-	require.NotEmpty(t, *replies)
-	assert.Contains(t, (*replies)[0], "Only the user who created this")
-	b.HandleInteraction(b.Session, componentInteraction("8", "12", "23", "dv:dm:8:discord-task_missing", nil))
-	all := joined(*replies)
-	assert.Contains(t, all, `"type":5`, "the owner receives an immediate deferred ephemeral ack")
-	assert.Contains(t, all, "no longer available")
-	b.HandleInteraction(b.Session, componentInteraction("8", "12", "23", "dv:del:8:discord-task_missing", nil))
-	all = joined(*replies)
-	assert.Contains(t, all, `"type":6`, "delete acknowledges the interaction instead of ignoring it")
+	for _, tc := range []struct {
+		user     string
+		customID string
+	}{
+		{"9", "dv:dm:8:discord-task_missing"},
+		{"8", "dv:dm:8:discord-task_missing"},
+		{"8", "dv:del:8:discord-task_missing"},
+	} {
+		b.HandleInteraction(b.Session, componentInteraction(tc.user, "12", "23", tc.customID, nil))
+	}
+	require.Len(t, *replies, 3)
+	for _, reply := range *replies {
+		assert.Contains(t, reply, `"type":4`, "an unbound copied button gets an ephemeral rejection, not a deferred action")
+		assert.Contains(t, reply, `"flags":64`)
+		assert.Contains(t, reply, "Only the user who created this")
+	}
 }
 
 func TestInstructionsEmbedNeverShowsLegacyMarker(t *testing.T) {

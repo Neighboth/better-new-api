@@ -40,6 +40,9 @@ func (q *instructionQueue) close() {
 }
 
 func (b *Bot) ensurePinnedInstructionEmbeds(s *discordgo.Session, settings Settings) {
+	if strings.TrimSpace(settings.GuildID) == "" {
+		return
+	}
 	seen := make(map[string]bool)
 	for _, id := range []string{settings.ChatChannelID, settings.ImageChannelID, settings.VideoChannelID} {
 		if id == "" || seen[id] {
@@ -95,7 +98,7 @@ func (b *Bot) refreshInstructions(s *discordgo.Session, id string, delay bool) {
 
 	settings := currentSettings()
 	var err error
-	if settings.Enabled && (id == settings.ImageChannelID || id == settings.VideoChannelID || id == settings.ChatChannelID) {
+	if settings.Enabled && strings.TrimSpace(settings.GuildID) != "" && (id == settings.ImageChannelID || id == settings.VideoChannelID || id == settings.ChatChannelID) {
 		ctx, cancel := context.WithTimeout(b.ctx, 30*time.Second)
 		err = reconcileInstruction(ctx, s, id, settings)
 		cancel()
@@ -275,6 +278,16 @@ func readInstructionPins(s *discordgo.Session, id, botID string, options ...disc
 }
 
 func reconcileInstruction(ctx context.Context, s *discordgo.Session, id string, settings Settings) error {
+	if strings.TrimSpace(settings.GuildID) == "" {
+		return errors.New("Discord guild required")
+	}
+	channel, err := s.State.Channel(id)
+	if err != nil {
+		channel, err = s.Channel(id, discordgo.WithContext(ctx))
+	}
+	if err != nil || channel == nil || channel.GuildID != strings.TrimSpace(settings.GuildID) {
+		return errors.New("Discord channel is outside the configured guild")
+	}
 	options := []discordgo.RequestOption{discordgo.WithContext(ctx), discordgo.WithRetryOnRatelimit(false), discordgo.WithRestRetries(0)}
 	botID := sessionUserID(s)
 	if botID == "" {

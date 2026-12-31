@@ -50,7 +50,16 @@ func VideoProxy(c *gin.Context) {
 		videoProxyError(c, http.StatusNotFound, "invalid_request_error", "Task not found")
 		return
 	}
+	serveAuthorizedTaskVideo(c, task)
+}
 
+// Caller must authorize the task through owner access or the matching payload
+// manifest. Processing and watermark policies always use the original owner.
+func serveAuthorizedTaskVideo(c *gin.Context, task *model.Task) {
+	userID, taskID := task.UserId, task.TaskID
+	c.Header("Cache-Control", "private, no-store")
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("Content-Security-Policy", "default-src 'none'; sandbox")
 	if task.Status != model.TaskStatusSuccess {
 		videoProxyError(c, http.StatusBadRequest, "invalid_request_error",
 			fmt.Sprintf("Task is not completed yet, current status: %s", task.Status))
@@ -65,8 +74,6 @@ func VideoProxy(c *gin.Context) {
 			return
 		}
 		defer file.Close()
-		c.Header("Cache-Control", "private, no-store")
-		c.Header("X-Content-Type-Options", "nosniff")
 		http.ServeContent(c.Writer, c.Request, filepath.Base(file.Name()), time.Time{}, file)
 		return
 	}
@@ -155,8 +162,11 @@ func VideoProxy(c *gin.Context) {
 	wmCachePath := ""
 	if needsWatermark {
 		wmCachePath = service.WatermarkedProxyCachePath(taskID)
+		if journalErr := service.JournalDiscordTaskCache(task, wmCachePath); journalErr != nil {
+			videoProxyError(c, http.StatusInternalServerError, "server_error", "Failed to prepare video cache")
+			return
+		}
 		if fi, statErr := os.Stat(wmCachePath); statErr == nil && fi.Size() > 0 {
-			c.Header("Cache-Control", "public, max-age=86400")
 			http.ServeFile(c.Writer, c.Request, wmCachePath)
 			return
 		}
@@ -165,7 +175,7 @@ func VideoProxy(c *gin.Context) {
 	if strings.HasPrefix(videoURL, "data:") {
 		if needsWatermark && wmCachePath != "" {
 			if rawBytes, err := decodeVideoDataURLBytes(videoURL); err == nil && len(rawBytes) > 0 {
-				if serveWatermarkedBytes(c, wmCachePath, rawBytes, userID, videoModelName) {
+				if serveWatermarkedBytes(c, wmCachePath, rawBytes, userID, videoModelName, task.PrivateData.DiscordMediaID) {
 					return
 				}
 			}
@@ -186,13 +196,13 @@ func VideoProxy(c *gin.Context) {
 	}
 	if validateErr != nil {
 		logger.LogError(c.Request.Context(), fmt.Sprintf("Video URL blocked for task %s: %v", taskID, validateErr))
-		videoProxyError(c, http.StatusForbidden, "server_error", fmt.Sprintf("request blocked: %v", validateErr))
+		videoProxyError(c, http.StatusForbidden, "server_error", "Video request blocked")
 		return
 	}
 
 	req.URL, err = url.Parse(videoURL)
 	if err != nil {
-		logger.LogError(c.Request.Context(), fmt.Sprintf("Failed to parse URL %s: %s", videoURL, err.Error()))
+		logger.LogError(c.Request.Context(), fmt.Sprintf("Failed to parse video location for task %s", taskID))
 		videoProxyError(c, http.StatusInternalServerError, "server_error", "Failed to create proxy request")
 		return
 	}
@@ -205,14 +215,14 @@ func VideoProxy(c *gin.Context) {
 
 	resp, err := client.Do(req)
 	if err != nil {
-		logger.LogError(c.Request.Context(), fmt.Sprintf("Failed to fetch video from %s: %s", videoURL, err.Error()))
+		logger.LogError(c.Request.Context(), fmt.Sprintf("Failed to fetch video for task %s", taskID))
 		videoProxyError(c, http.StatusBadGateway, "server_error", "Failed to fetch video content")
 		return
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {
-		logger.LogError(c.Request.Context(), fmt.Sprintf("Upstream returned status %d for %s", resp.StatusCode, videoURL))
+		logger.LogError(c.Request.Context(), fmt.Sprintf("Upstream returned status %d for task %s", resp.StatusCode, taskID))
 		videoProxyError(c, http.StatusBadGateway, "server_error",
 			fmt.Sprintf("Upstream service returned status %d", resp.StatusCode))
 		return
@@ -226,9 +236,13 @@ func VideoProxy(c *gin.Context) {
 				_ = f.Close()
 				if copyErr == nil && written > 0 {
 					_ = service.ApplyVideoWatermarkToFile(c.Request.Context(), tmpPath, userID, videoModelName)
-					_ = os.Rename(tmpPath, wmCachePath)
+					renameErr := model.FenceDiscordMediaFileWrite(task.PrivateData.DiscordMediaID, func() error {
+						return os.Rename(tmpPath, wmCachePath)
+					})
+					if renameErr != nil {
+						_ = os.Remove(tmpPath)
+					}
 					if fi, sErr := os.Stat(wmCachePath); sErr == nil && fi.Size() > 0 {
-						c.Header("Cache-Control", "public, max-age=86400")
 						http.ServeFile(c.Writer, c.Request, wmCachePath)
 						return
 					}
@@ -253,7 +267,6 @@ func VideoProxy(c *gin.Context) {
 		}
 	}
 
-	c.Writer.Header().Set("Cache-Control", "public, max-age=86400")
 	c.Writer.WriteHeader(resp.StatusCode)
 	if _, err = io.Copy(c.Writer, resp.Body); err != nil {
 		logger.LogError(c.Request.Context(), fmt.Sprintf("Failed to stream video content: %s", err.Error()))
@@ -287,7 +300,6 @@ func writeVideoDataURL(c *gin.Context, dataURL string) error {
 	}
 
 	c.Writer.Header().Set("Content-Type", mimeType)
-	c.Writer.Header().Set("Cache-Control", "public, max-age=86400")
 	c.Writer.WriteHeader(http.StatusOK)
 	_, err = c.Writer.Write(videoBytes)
 	return err
@@ -305,7 +317,7 @@ func decodeVideoDataURLBytes(dataURL string) ([]byte, error) {
 	return videoBytes, err
 }
 
-func serveWatermarkedBytes(c *gin.Context, wmCachePath string, raw []byte, userID int, modelName string) bool {
+func serveWatermarkedBytes(c *gin.Context, wmCachePath string, raw []byte, userID int, modelName, discordMediaID string) bool {
 	if err := os.MkdirAll(filepath.Dir(wmCachePath), 0o755); err != nil {
 		return false
 	}
@@ -314,11 +326,12 @@ func serveWatermarkedBytes(c *gin.Context, wmCachePath string, raw []byte, userI
 		return false
 	}
 	_ = service.ApplyVideoWatermarkToFile(c.Request.Context(), tmpPath, userID, modelName)
-	if err := os.Rename(tmpPath, wmCachePath); err != nil {
+	if err := model.FenceDiscordMediaFileWrite(discordMediaID, func() error {
+		return os.Rename(tmpPath, wmCachePath)
+	}); err != nil {
 		_ = os.Remove(tmpPath)
 		return false
 	}
-	c.Header("Cache-Control", "public, max-age=86400")
 	http.ServeFile(c.Writer, c.Request, wmCachePath)
 	return true
 }

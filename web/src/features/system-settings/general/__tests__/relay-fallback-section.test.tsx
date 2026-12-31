@@ -9,13 +9,19 @@ import { api } from '@/lib/api'
 import { SettingsPageProvider } from '../../components/settings-page-context'
 import { RelayFallbackSection } from '../relay-fallback-section'
 
-vi.mock('@/features/channels/api', () => ({ getSiteModels: vi.fn(), getAllChannels: vi.fn() }))
+vi.mock('@/features/channels/api', () => ({
+  getSiteModels: vi.fn(),
+  getAllChannels: vi.fn(),
+}))
 vi.mock('@/lib/api', () => ({ api: { get: vi.fn(), put: vi.fn() } }))
 
 const clients: QueryClient[] = []
 
 function renderFallback(chatModels = '', legacyModels = '') {
-  vi.mocked(getAllChannels).mockResolvedValue({success: true, data: {items: [{id: 17, name: 'Primary provider'}]}} as Awaited<ReturnType<typeof getAllChannels>>)
+  vi.mocked(getAllChannels).mockResolvedValue({
+    success: true,
+    data: { items: [{ id: 17, name: 'Primary provider' }] },
+  } as Awaited<ReturnType<typeof getAllChannels>>)
   const client = new QueryClient({
     defaultOptions: {
       queries: { retry: false },
@@ -70,20 +76,35 @@ describe('Relay fallback model selectors', () => {
     mockModels()
     renderFallback('site-alpha')
     const user = userEvent.setup()
-    await user.click(screen.getByRole('combobox', { name: 'Channels excluded from relay fallback' }))
-    await user.click(await screen.findByRole('option', { name: 'Primary provider (#17)' }))
+    await user.click(
+      screen.getByRole('combobox', {
+        name: 'Channels excluded from relay fallback',
+      })
+    )
+    await user.click(
+      await screen.findByRole('option', { name: 'Primary provider (#17)' })
+    )
     await user.keyboard('{Escape}')
-    await user.click(screen.getByRole('button', {name: 'Save Changes'}))
-    await waitFor(() => expect(api.put).toHaveBeenCalledWith('/api/option/', {key: 'relay_fallback_setting.fallback_excluded_channels', value: '17'}))
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await waitFor(() =>
+      expect(api.put).toHaveBeenCalledWith('/api/option/bulk', {
+        options: { 'relay_fallback_setting.fallback_excluded_channels': '17' },
+      })
+    )
     expect(api.put).toHaveBeenCalledOnce()
   })
-  it('searches the legacy fallback by label and retains its original IDs in order on save', async () => {
+  it('replaces the legacy selector with its effective chat models and migrates them atomically on save', async () => {
     mockModels()
     renderFallback('', 'retired,site-beta')
     const user = userEvent.setup()
     const input = screen.getByRole('combobox', {
-      name: 'General Fallback Models (Legacy)',
+      name: 'Chat Fallback Models',
     })
+    expect(
+      screen.queryByRole('combobox', {
+        name: 'General Fallback Models (Legacy)',
+      })
+    ).not.toBeInTheDocument()
     expect(screen.getByText('retired')).toBeVisible()
     await user.type(input, 'Alpha')
     await user.click(await screen.findByRole('option', { name: 'Alpha Model' }))
@@ -93,9 +114,61 @@ describe('Relay fallback model selectors', () => {
     expect(chips).toHaveTextContent('retiredsite-betaAlpha Model')
     await user.click(screen.getByRole('button', { name: 'Save Changes' }))
     await waitFor(() =>
-      expect(api.put).toHaveBeenCalledWith('/api/option/', {
-        key: 'relay_fallback_setting.fallback_models',
-        value: 'retired,site-beta,site-alpha',
+      expect(api.put).toHaveBeenCalledWith('/api/option/bulk', {
+        options: {
+          'relay_fallback_setting.fallback_models': '',
+          'relay_fallback_setting.fallback_chat_models':
+            'retired,site-beta,site-alpha',
+        },
+      })
+    )
+    expect(api.put).toHaveBeenCalledOnce()
+  })
+  it('clears inherited chat models without letting a hidden legacy list become active again', async () => {
+    mockModels()
+    renderFallback('', 'site-beta')
+    const user = userEvent.setup()
+    await user.click(
+      screen.getByRole('combobox', { name: 'Chat Fallback Models' })
+    )
+    await user.keyboard('{Backspace}{Escape}')
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await waitFor(() =>
+      expect(api.put).toHaveBeenCalledWith('/api/option/bulk', {
+        options: { 'relay_fallback_setting.fallback_models': '' },
+      })
+    )
+  })
+  it('retains the inherited list and retries the same atomic migration after a rejected save', async () => {
+    mockModels()
+    vi.mocked(api.put).mockResolvedValueOnce({
+      data: { success: false, message: 'Save rejected' },
+    })
+    renderFallback('', 'retired,site-beta')
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await waitFor(() => expect(api.put).toHaveBeenCalledOnce())
+    expect(screen.getByText('retired')).toBeVisible()
+    expect(screen.getByText('site-beta')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await waitFor(() => expect(api.put).toHaveBeenCalledTimes(2))
+    expect(api.put).toHaveBeenLastCalledWith('/api/option/bulk', {
+      options: {
+        'relay_fallback_setting.fallback_models': '',
+        'relay_fallback_setting.fallback_chat_models': 'retired,site-beta',
+      },
+    })
+  })
+  it('keeps the explicit chat list instead of merging in retired legacy models', async () => {
+    mockModels()
+    renderFallback('site-alpha', 'site-beta')
+    expect(await screen.findByText('Alpha Model')).toBeVisible()
+    expect(screen.queryByText('site-beta')).not.toBeInTheDocument()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await waitFor(() =>
+      expect(api.put).toHaveBeenCalledWith('/api/option/bulk', {
+        options: { 'relay_fallback_setting.fallback_models': '' },
       })
     )
   })
@@ -111,9 +184,10 @@ describe('Relay fallback model selectors', () => {
     await user.click(screen.getByRole('button', { name: 'Save Changes' }))
 
     await waitFor(() =>
-      expect(api.put).toHaveBeenCalledWith('/api/option/', {
-        key: 'relay_fallback_setting.fallback_chat_models',
-        value: 'site-beta,site-alpha',
+      expect(api.put).toHaveBeenCalledWith('/api/option/bulk', {
+        options: {
+          'relay_fallback_setting.fallback_chat_models': 'site-beta,site-alpha',
+        },
       })
     )
     expect(getSiteModels).toHaveBeenCalledOnce()
@@ -148,9 +222,8 @@ describe('Relay fallback model selectors', () => {
     await user.type(timeout, '0')
     await user.click(screen.getByRole('button', { name: 'Save Changes' }))
     await waitFor(() =>
-      expect(api.put).toHaveBeenCalledWith('/api/option/', {
-        key: 'relay_fallback_setting.first_token_timeout_seconds',
-        value: 0,
+      expect(api.put).toHaveBeenCalledWith('/api/option/bulk', {
+        options: { 'relay_fallback_setting.first_token_timeout_seconds': 0 },
       })
     )
   })

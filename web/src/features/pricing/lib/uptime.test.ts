@@ -36,11 +36,7 @@ const DAY = 86_400
 /** A fixed point of the time, the tests do not depend on the clock. */
 const NOW = Date.UTC(2026, 9, 30, 12, 30, 0) / 1000
 
-function bucket(
-  ts: number,
-  requests: number,
-  failed: number
-): UptimeBucket {
+function bucket(ts: number, requests: number, failed: number): UptimeBucket {
   return {
     ts,
     duration_seconds: HOUR,
@@ -73,8 +69,8 @@ describe('uptime of a model', () => {
   it('draws the slot of a model green or red and never a third colour', () => {
     // A slot without requests proves no failure: it is green, the tooltip of
     // the bar tells that the hour carried no request.
-    expect(bucketLevel(bucket(NOW, 0, 0))).toBe('ok')
-    expect(bucketLevel(undefined)).toBe('ok')
+    expect(bucketLevel(bucket(NOW, 0, 0))).toBe('unknown')
+    expect(bucketLevel(undefined)).toBe('unknown')
     expect(bucketLevel(bucket(NOW, 10, 0))).toBe('ok')
     // A slot that lost a request of a hundred is red, the strip has no yellow
     // state between a good hour and a failed one.
@@ -98,7 +94,7 @@ describe('fillBuckets', () => {
   it('puts the last slot of the answer at the current hour', () => {
     const filled = fillBuckets([], HOUR, 24, NOW * 1000)
     expect(filled).toHaveLength(24)
-    expect(filled[filled.length - 1].ts).toBe(NOW - (NOW % HOUR))
+    expect(filled.at(-1)?.ts).toBe(NOW - (NOW % HOUR))
     expect(filled[0].ts).toBe(NOW - (NOW % HOUR) - 23 * HOUR)
   })
 
@@ -106,7 +102,12 @@ describe('fillBuckets', () => {
     // The answer carries 25 slots for a day of hours, the panel draws the last
     // 24 of them and the failure of an hour stays on that hour.
     const failing = bucket(NOW - (NOW % HOUR) - 5 * HOUR, 4, 4)
-    const filled = fillBuckets([bucket(NOW, 10, 0), failing], HOUR, 24, NOW * 1000)
+    const filled = fillBuckets(
+      [bucket(NOW, 10, 0), failing],
+      HOUR,
+      24,
+      NOW * 1000
+    )
     const index = filled.findIndex((entry) => entry.ts === failing.ts)
     expect(index).toBe(24 - 6)
     expect(filled[index].failed_count).toBe(4)
@@ -128,12 +129,14 @@ describe('buildDailyUptime', () => {
     )
 
     expect(series).toHaveLength(30)
-    const last = series[series.length - 1]
+    const last = series.at(-1)
+    expect.assert(last)
     expect(last.requests).toBe(20)
     expect(last.uptime_pct).toBeCloseTo(90, 5)
     expect(last.incidents).toBe(2)
 
-    const yesterday = series[series.length - 2]
+    const yesterday = series.at(-2)
+    expect.assert(yesterday)
     expect(yesterday.requests).toBe(4)
     expect(yesterday.uptime_pct).toBe(100)
     expect(yesterday.incidents).toBe(0)
@@ -177,9 +180,9 @@ describe('a payload without the counter of the failures', () => {
     } as UptimeBucket
     expect(failedRequests(measured)).toBe(3)
     expect(uptimePercent([measured])).toBeCloseTo(97, 5)
-    expect(bucketLevel(fillBuckets([measured], HOUR, 24, NOW * 1000)[23])).not.toBe(
-      'ok'
-    )
+    expect(
+      bucketLevel(fillBuckets([measured], HOUR, 24, NOW * 1000)[23])
+    ).not.toBe('ok')
   })
 
   it('sums the finer buckets of a slot instead of keeping one of them', () => {
@@ -198,7 +201,8 @@ describe('a payload without the counter of the failures', () => {
       })
     }
     const filled = fillBuckets(minutes, HOUR, 24, NOW * 1000)
-    const hour = filled[filled.length - 1]
+    const hour = filled.at(-1)
+    expect.assert(hour)
     expect(hour.request_count).toBe(60)
     expect(hour.failed_count).toBe(3)
     expect(hour.success_rate).toBeCloseTo(95, 5)
@@ -213,7 +217,7 @@ describe('barsFromHistory', () => {
     // their bar says that the hour carried no request.
     const bars = barsFromHistory([null, null, 100], NOW * 1000)
     expect(bars).toHaveLength(24)
-    expect(bars.slice(0, 21).every((bar) => bar.level === 'ok')).toBe(true)
+    expect(bars.slice(0, 21).every((bar) => bar.level === 'unknown')).toBe(true)
     expect(bars.slice(0, 21).every((bar) => bar.requests === 0)).toBe(true)
     expect(bars[23].level).toBe('ok')
     expect(bars[23].requests).toBeUndefined()
@@ -227,9 +231,9 @@ describe('barsFromHistory', () => {
     const bars = barsFromHistory(history, NOW * 1000)
     expect(bars[20].level).toBe('bad')
     expect(bars[20].requests).toBeUndefined()
-    expect(bars[21].level).toBe('ok')
-    expect(bars[22].level).toBe('ok')
-    expect(bars[23].level).toBe('ok')
+    expect(bars[21].level).toBe('unknown')
+    expect(bars[22].level).toBe('unknown')
+    expect(bars[23].level).toBe('unknown')
   })
 
   it('never reads a low rate as a fraction of a perfect hour', () => {
@@ -243,7 +247,7 @@ describe('barsFromHistory', () => {
   it('draws an empty history as a green day without a measurement', () => {
     const bars = barsFromHistory(undefined, NOW * 1000)
     expect(bars).toHaveLength(24)
-    expect(bars.every((bar) => bar.level === 'ok')).toBe(true)
+    expect(bars.every((bar) => bar.level === 'unknown')).toBe(true)
     expect(bars.every((bar) => bar.requests === 0)).toBe(true)
   })
 })

@@ -174,6 +174,43 @@ func TouchPlaygroundChatLastAccessed(chatId int) {
 		Update("last_accessed_at", time.Now().Unix()).Error
 }
 
+// TouchPlaygroundChatArtifact renews an artifact share only while the artifact
+// payload is still present. The conditional update is the database half of the
+// cleanup/access race: a cleanup that commits first makes the share unavailable,
+// while an access that commits first prevents cleanup from clearing it.
+func TouchPlaygroundChatArtifact(chatId int) (bool, error) {
+	if DB == nil || chatId <= 0 {
+		return false, errors.New("database not initialized")
+	}
+	result := DB.Model(&PlaygroundChat{}).
+		Where("id = ? AND artifact_files_json <> '' AND artifact_files_json <> '{}' AND artifact_files_json <> '[]'", chatId).
+		Update("last_accessed_at", time.Now().Unix())
+	if result.Error != nil {
+		return false, result.Error
+	}
+	return result.RowsAffected == 1, nil
+}
+
+// ClearStalePlaygroundArtifacts clears one chat only when its access time is
+// still older than the cleanup cutoff and it still contains an artifact. The
+// caller may remove the workspace only after this conditional claim succeeds.
+func ClearStalePlaygroundArtifacts(chatId int, cutoff int64) (bool, error) {
+	if DB == nil || chatId <= 0 {
+		return false, errors.New("database not initialized")
+	}
+	result := DB.Model(&PlaygroundChat{}).
+		Where("id = ? AND last_accessed_at > 0 AND last_accessed_at < ? AND artifact_files_json <> '' AND artifact_files_json <> '{}' AND artifact_files_json <> '[]'", chatId, cutoff).
+		Updates(map[string]any{
+			"artifact_files_json": "",
+			"artifact_env_json":   "",
+			"share_id":            "",
+		})
+	if result.Error != nil {
+		return false, result.Error
+	}
+	return result.RowsAffected == 1, nil
+}
+
 // ListStaleArtifactChats returns chats whose artifacts/share links have not been
 // accessed since idleCutoff and still have stored artifact content.
 func ListStaleArtifactChats(idleCutoff int64) ([]PlaygroundChat, error) {

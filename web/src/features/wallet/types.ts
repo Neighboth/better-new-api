@@ -42,6 +42,21 @@ export type PaymentResponse = ApiResponse<Record<string, unknown>> & {
 export type StripePaymentResponse = ApiResponse<{ pay_link: string }>
 export type AffiliateCodeResponse = ApiResponse<string>
 export type AffiliateTransferResponse = ApiResponse
+export interface ReferralSummary {
+  inviter_username: string | null
+  inviter_reward: number
+  invitee_reward: number
+  invitees_preview: string[]
+  invitees_total: number
+}
+
+export interface ReferralInviteesPage {
+  items: string[]
+  total: number
+  page: number
+  page_size: number
+}
+
 export type CreemPaymentResponse = ApiResponse<{ checkout_url: string }>
 export type WaffoPaymentResponse = ApiResponse<
   { payment_url?: string } | string

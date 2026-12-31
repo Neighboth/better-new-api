@@ -3,11 +3,14 @@ package controller
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service/authz"
 	"github.com/QuantumNous/new-api/service/mail"
 
 	"github.com/gin-gonic/gin"
@@ -28,6 +31,142 @@ func newTestContext(method string, target string, body string) (*gin.Context, *h
 	context, _ := gin.CreateTestContext(recorder)
 	context.Request = request
 	return context, recorder
+}
+
+func TestDirectMailCannotUseBulkFilterOrBypassTargetHierarchy(t *testing.T) {
+	db := setupMailRecipientDB(t)
+	previousDispatch := dispatchMailCampaign
+	var queuedIDs []int
+	dispatchMailCampaign = func(id int) { queuedIDs = append(queuedIDs, id) }
+	t.Cleanup(func() { dispatchMailCampaign = previousDispatch })
+	root := model.User{Id: 10, Username: "mail-root", Role: common.RoleRootUser, Status: common.UserStatusEnabled, AffCode: "mail-root-aff"}
+	require.NoError(t, db.Create(&root).Error)
+	for _, tc := range []struct {
+		name, body string
+		role       int
+		success    bool
+	}{
+		{"disabled direct", `{"direct_user_id":2}`, common.RoleRootUser, true},
+		{"suspended direct", `{"direct_user_id":3}`, common.RoleRootUser, true},
+		{"banned direct", `{"direct_user_id":4}`, common.RoleRootUser, true},
+		{"deleted direct", `{"direct_user_id":5}`, common.RoleRootUser, true},
+		{"peer target forbidden", `{"direct_user_id":10}`, common.RoleRootUser, false},
+		{"missing permission", `{"direct_user_id":2}`, common.RoleCommonUser, false},
+		{"cannot widen direct", `{"direct_user_id":2,"all_users":true}`, common.RoleRootUser, false},
+		{"cannot add selection", `{"direct_user_id":2,"user_ids":[1]}`, common.RoleRootUser, false},
+		{"missing address", `{"direct_user_id":6}`, common.RoleRootUser, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Queue only; no SMTP sender or background job is started.
+			before := len(queuedIDs)
+			body := strings.TrimSuffix(tc.body, "}") + `,"subject":"Hello {username}","content":"Body"}`
+			c, response := newTestContext(http.MethodPost, "/api/user/mail/send", body)
+			c.Set("id", root.Id)
+			c.Set("role", tc.role)
+			SendMailCampaign(c)
+			var payload struct{ Success bool }
+			require.NoError(t, common.Unmarshal(response.Body.Bytes(), &payload))
+			assert.Equal(t, tc.success, payload.Success, response.Body.String())
+			if !tc.success {
+				assert.Len(t, queuedIDs, before)
+				return
+			}
+			require.Len(t, queuedIDs, before+1)
+			campaign, err := model.GetMailCampaign(queuedIDs[before])
+			require.NoError(t, err)
+			assert.Equal(t, "direct", campaign.Audience)
+			count, err := mail.IterateCampaignRecipients(campaign, func(batch []model.MailRecipient) error {
+				require.Len(t, batch, 1)
+				assert.Contains(t, []int{2, 3, 4, 5}, batch[0].Id)
+				message := mail.BuildMessage(campaign.Subject, campaign.Content, campaign.IsHtml, campaign.IsPromotional, batch[0])
+				assert.Equal(t, "Hello "+batch[0].Username, message.Subject)
+				return nil
+			})
+			require.NoError(t, err)
+			assert.Equal(t, 1, count)
+		})
+	}
+}
+
+func TestDirectMailDeliveryRechecksQueuedOperatorTargetAndConsent(t *testing.T) {
+	db := setupMailRecipientDB(t)
+	actor := model.User{Id: 10, Username: "queued-operator", Role: common.RoleRootUser, Status: common.UserStatusEnabled, AffCode: "queued-operator"}
+	require.NoError(t, db.Create(&actor).Error)
+	campaign := &model.MailCampaign{Audience: "direct", CreatedBy: actor.Id, UserIds: "2"}
+	for _, tc := range []struct {
+		name    string
+		change  func()
+		restore func()
+	}{
+		{"operator disabled", func() { require.NoError(t, db.Model(&actor).Update("status", common.UserStatusDisabled).Error) }, func() { require.NoError(t, db.Model(&actor).Update("status", common.UserStatusEnabled).Error) }},
+		{"target promoted", func() {
+			require.NoError(t, db.Model(&model.User{}).Where("id = ?", 2).Update("role", common.RoleRootUser).Error)
+		}, func() {
+			require.NoError(t, db.Model(&model.User{}).Where("id = ?", 2).Update("role", common.RoleCommonUser).Error)
+		}},
+		{"malformed direct", func() { campaign.UserIds = "2,3" }, func() { campaign.UserIds = "2" }},
+		{"promotional opt out", func() {
+			campaign.IsPromotional = true
+			require.NoError(t, db.Model(&model.User{}).Where("id = ?", 2).Update("setting", `{"marketing_email_opt_out":true}`).Error)
+		}, func() { campaign.IsPromotional = false }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.change()
+			defer tc.restore()
+			calls := 0
+			_, err := mail.IterateCampaignRecipients(campaign, func(batch []model.MailRecipient) error { calls++; return nil })
+			require.Error(t, err)
+			assert.Zero(t, calls, "authorization must fail before the delivery callback")
+		})
+	}
+}
+
+func TestDirectMailRevokedPermissionBlocksQueuedDeliveryAndNewCampaign(t *testing.T) {
+	// The authorization enforcer is process-global. Use an isolated test process
+	// so initializing/revoking this fixture cannot replace another test's policy.
+	const isolated = "ROUND6_DIRECT_MAIL_AUTHZ_TEST"
+	if os.Getenv(isolated) != "1" {
+		binary, err := os.Executable()
+		require.NoError(t, err)
+		command := exec.Command(binary, "-test.run=^TestDirectMailRevokedPermissionBlocksQueuedDeliveryAndNewCampaign$", "-test.timeout=30s")
+		command.Env = append(os.Environ(), isolated+"=1")
+		output, err := command.CombinedOutput()
+		require.NoError(t, err, "%s", output)
+		return
+	}
+	db := setupMailRecipientDB(t)
+	require.NoError(t, db.AutoMigrate(&model.CasbinRule{}, &model.AuthzRole{}))
+	common.IsMasterNode = false
+	require.NoError(t, authz.Init(db))
+	actor := model.User{Id: 10, Username: "mail-admin", Role: common.RoleAdminUser, Status: common.UserStatusEnabled, AffCode: "mail-admin"}
+	require.NoError(t, db.Create(&actor).Error)
+	require.NoError(t, authz.SetUserPermissions(actor.Id, authz.PermissionsMap{"user": {"write": true}}))
+	require.True(t, authz.Can(actor.Id, actor.Role, authz.UserWrite))
+	queuedID, dispatches := 0, 0
+	dispatchMailCampaign = func(id int) { queuedID = id; dispatches++ }
+	c, response := newTestContext(http.MethodPost, "/api/user/mail/send", `{"direct_user_id":2,"subject":"Hello","content":"Body"}`)
+	c.Set("id", actor.Id)
+	c.Set("role", actor.Role)
+	SendMailCampaign(c)
+	require.Contains(t, response.Body.String(), `"success":true`)
+	campaign, err := model.GetMailCampaign(queuedID)
+	require.NoError(t, err)
+	count, err := mail.IterateCampaignRecipients(campaign, func(batch []model.MailRecipient) error { return nil })
+	require.NoError(t, err)
+	require.Equal(t, 1, count)
+
+	require.NoError(t, authz.SetUserPermissions(actor.Id, authz.PermissionsMap{"user": {"write": false}}))
+	require.False(t, authz.Can(actor.Id, actor.Role, authz.UserWrite))
+	deliveries := 0
+	_, err = mail.IterateCampaignRecipients(campaign, func(batch []model.MailRecipient) error { deliveries++; return nil })
+	require.Error(t, err)
+	assert.Zero(t, deliveries, "revoked queued mail must never reach the SMTP boundary")
+	c, response = newTestContext(http.MethodPost, "/api/user/mail/send", `{"direct_user_id":2,"subject":"Hello","content":"Body"}`)
+	c.Set("id", actor.Id)
+	c.Set("role", actor.Role)
+	SendMailCampaign(c)
+	assert.Contains(t, response.Body.String(), `"success":false`)
+	assert.Equal(t, 1, dispatches)
 }
 
 // The link of the message has to work without a session: the reader opens it

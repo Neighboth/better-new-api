@@ -273,6 +273,7 @@ export async function handleTestChannel(
     endpointType?: string
     stream?: boolean
     silent?: boolean
+    signal?: AbortSignal
   },
   onTestComplete?: (
     success: boolean,
@@ -293,7 +294,8 @@ export async function handleTestChannel(
       : undefined
 
   try {
-    const response = await testChannel(id, payload)
+    const response = await testChannel(id, payload, { signal: options?.signal })
+    if (options?.signal?.aborted) return
     const responseTime = getChannelTestResponseTime(response)
     const duration = formatChannelTestDuration(responseTime)
     const target = getChannelTestLabel(options)
@@ -328,6 +330,7 @@ export async function handleTestChannel(
       onTestComplete?.(false, responseTime, errorMsg, response.error_code)
     }
   } catch (_error: unknown) {
+    if (options?.signal?.aborted) return
     const err = _error as { response?: { data?: { message?: string } } }
     const errorMsg =
       err?.response?.data?.message || i18next.t(ERROR_MESSAGES.TEST_FAILED)

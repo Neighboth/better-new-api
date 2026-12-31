@@ -205,3 +205,19 @@ func TestWebpageRenderWithoutIsolationConfigurationFailsClosed(t *testing.T) {
 	_, err = RenderWebpage(context.Background(), "https://safe.example/")
 	assert.ErrorIs(t, err, ErrWebpageRendererUnavailable)
 }
+
+func TestWebpageRenderRejectsEmptyDOMAndPreservesWorkerFailureClass(t *testing.T) {
+	for _, tc := range []struct{ input, message string }{
+		{`{"type":"done","title":"Metadata only","markdown":" "}`, "readable DOM"},
+		{`{"type":"error","error":"navigation_timeout"}`, "timed out"},
+		{`{"type":"error","error":"upstream_http","status":403}`, "403"},
+		{`{"type":"error","error":"access_challenge"}`, "access challenge"},
+	} {
+		t.Run(tc.message, func(t *testing.T) {
+			broker := webpageResourceBroker{}
+			page, err := broker.serve(context.Background(), strings.NewReader(tc.input+"\n"), io.Discard)
+			require.ErrorContains(t, err, tc.message)
+			assert.Nil(t, page)
+		})
+	}
+}

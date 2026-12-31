@@ -22,7 +22,7 @@ func (f discordTransport) RoundTrip(r *http.Request) (*http.Response, error) { r
 func instructionBot(t *testing.T, permissions int64, serve func(*http.Request) (int, string)) *Bot {
 	t.Helper()
 	previous := currentSettings()
-	setCurrentSettings(Settings{Enabled: true, Prefix: "!", ImageChannelID: "12", VideoChannelID: "12", VideoEnabled: true, VideoModel: "video", ImageModel: "image"})
+	setCurrentSettings(Settings{Enabled: true, GuildID: "23", Prefix: "!", ImageChannelID: "12", VideoChannelID: "12", VideoEnabled: true, VideoModel: "video", ImageModel: "image"})
 	t.Cleanup(func() { setCurrentSettings(previous) })
 	b, err := NewBot()
 	require.NoError(t, err)

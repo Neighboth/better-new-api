@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -26,14 +27,26 @@ type WarpRuntimeStatus struct {
 }
 
 type warpTunnelInstance struct {
-	channelID int
-	client    *warp.Client
-	cancel    context.CancelFunc
-	proxyURL  string
-	status    string
-	egressIP  string
-	lastError string
-	startedAt time.Time
+	channelID  int
+	client     warpRuntimeClient
+	cancel     context.CancelFunc
+	proxyURL   string
+	status     string
+	egressIP   string
+	lastError  string
+	startedAt  time.Time
+	retryAfter time.Time
+}
+
+type warpRuntimeClient interface {
+	Start(context.Context) error
+	Stop() error
+	SOCKSAddr() netip.AddrPort
+	Rotate(context.Context) (netip.Addr, netip.Addr, error)
+}
+
+var newWarpRuntimeClient = func(config warp.Config) (warpRuntimeClient, error) {
+	return warp.NewClient(config)
 }
 
 var (
@@ -44,12 +57,15 @@ var (
 
 const (
 	warpStartupProbeTimeout = 30 * time.Second
-	warpReadyTimeout        = 45 * time.Second
-	warpRetryDelay          = 5 * time.Second
-	warpStartupAttempts     = 3
-	warpEgressProbeTimeout  = 10 * time.Second
-	warpRotateTimeout       = 25 * time.Second
-	warpTraceURL            = "https://www.cloudflare.com/cdn-cgi/trace"
+	// The SDK may spend 30s registering and 8s on each of six endpoint
+	// handshakes. Leave room for DNS without cutting off the later endpoints.
+	warpReadyTimeout       = 2 * time.Minute
+	warpRetryDelay         = 5 * time.Second
+	warpRecoveryInterval   = 5 * time.Minute
+	warpStartupAttempts    = 3
+	warpEgressProbeTimeout = 10 * time.Second
+	warpRotateTimeout      = 25 * time.Second
+	warpTraceURL           = "https://www.cloudflare.com/cdn-cgi/trace"
 )
 
 var warpEndpoints = []string{
@@ -69,8 +85,8 @@ var warpEgressProbeTargets = tunnelEgressProbeTargets
 // infrastructure. Probes bypass cross-request provider cooldown state and
 // never create a proxy cooldown, so a previous 429 cannot permanently fail
 // every later startup attempt.
-func probeWarpEgressIP(channelID int, proxyURL string) string {
-	ctx, cancel := context.WithTimeout(context.Background(), warpEgressProbeTimeout)
+func probeWarpEgressIP(ctx context.Context, channelID int, proxyURL string) string {
+	ctx, cancel := context.WithTimeout(ctx, warpEgressProbeTimeout)
 	defer cancel()
 	ip, _, limited, err := probeTunnelEgressTargets(ctx, proxyURL, warpEgressProbeTargets)
 	if limited != nil && !limited.observedDeadline.IsZero() {
@@ -122,7 +138,7 @@ func warmWarpForChannel(channelID int) {
 	if current, exists := warpInstances[channelID]; exists {
 		// A finished error instance may be retried; a live starting/connected
 		// or rotating instance must not be duplicated.
-		if current != nil && current.status != "error" {
+		if current != nil && (current.status != "error" || time.Now().Before(current.retryAfter)) {
 			warpMu.Unlock()
 			return
 		}
@@ -177,12 +193,16 @@ func runWarpInstance(ctx context.Context, inst *warpTunnelInstance) {
 			lastErr = errors.New("WARP tunnel stopped unexpectedly")
 		}
 		setWarpState(inst, func(w *warpTunnelInstance) {
-			w.status = "error"
+			w.status = "starting"
 			w.lastError = lastErr.Error()
 			w.client = nil
 			w.proxyURL = ""
 		})
 	}
+	setWarpState(inst, func(w *warpTunnelInstance) {
+		w.status = "error"
+		w.retryAfter = time.Now().Add(warpRecoveryInterval)
+	})
 }
 
 // runWarpSession brings up one WARP client, waits for the SDK OnReady signal
@@ -190,10 +210,12 @@ func runWarpInstance(ctx context.Context, inst *warpTunnelInstance) {
 // for OnReady removes the startup race where probes hit the SOCKS listener
 // before the tunnel handshake completed and wasted the entire startup budget.
 func runWarpSession(ctx context.Context, inst *warpTunnelInstance, dataDir string) error {
+	sessionCtx, cancelSession := context.WithCancel(ctx)
+	defer cancelSession()
 	readyCh := make(chan struct{})
 	var readyOnce sync.Once
 	signalReady := func() { readyOnce.Do(func() { close(readyCh) }) }
-	client, err := warp.NewClient(warp.Config{
+	client, err := newWarpRuntimeClient(warp.Config{
 		DataDir:   dataDir,
 		Endpoints: append([]string(nil), warpEndpoints...),
 		OnReady:   signalReady,
@@ -211,7 +233,17 @@ func runWarpSession(ctx context.Context, inst *warpTunnelInstance, dataDir strin
 	inst.client = client
 	inst.proxyURL = proxyURL
 	warpMu.Unlock()
-	stopClient := func() {
+	startDone := make(chan struct{})
+	var startErr error
+	go func() {
+		startErr = client.Start(sessionCtx)
+		close(startDone)
+	}()
+	defer func() {
+		// Stop alone does not cancel an SDK Start still inside bringUp. Cancel
+		// and drain it before Stop's once-only cleanup or a replacement session.
+		cancelSession()
+		<-startDone
 		_ = client.Stop()
 		setWarpState(inst, func(w *warpTunnelInstance) {
 			if w.client == client {
@@ -219,26 +251,20 @@ func runWarpSession(ctx context.Context, inst *warpTunnelInstance, dataDir strin
 				w.proxyURL = ""
 			}
 		})
-	}
-
-	startDone := make(chan error, 1)
-	go func() { startDone <- client.Start(ctx) }()
+	}()
 
 	readyTimer := time.NewTimer(warpReadyTimeout)
 	defer readyTimer.Stop()
 	select {
 	case <-readyCh:
-	case startErr := <-startDone:
-		stopClient()
+	case <-startDone:
 		if startErr == nil {
 			startErr = errors.New("WARP tunnel stopped unexpectedly")
 		}
 		return errors.New("WARP tunnel failed: " + startErr.Error())
 	case <-readyTimer.C:
-		stopClient()
 		return errors.New("WARP tunnel bring-up timed out")
 	case <-ctx.Done():
-		stopClient()
 		return ctx.Err()
 	}
 
@@ -246,30 +272,26 @@ func runWarpSession(ctx context.Context, inst *warpTunnelInstance, dataDir strin
 	egress := ""
 	for time.Now().Before(deadline) {
 		select {
-		case startErr := <-startDone:
-			stopClient()
+		case <-startDone:
 			if startErr == nil {
 				startErr = errors.New("WARP tunnel stopped unexpectedly")
 			}
 			return errors.New("WARP tunnel failed: " + startErr.Error())
 		case <-ctx.Done():
-			stopClient()
 			return ctx.Err()
 		default:
 		}
-		if ip := probeWarpEgressIP(inst.channelID, proxyURL); ip != "" {
+		if ip := probeWarpEgressIP(sessionCtx, inst.channelID, proxyURL); ip != "" {
 			egress = ip
 			break
 		}
 		select {
 		case <-time.After(750 * time.Millisecond):
 		case <-ctx.Done():
-			stopClient()
 			return ctx.Err()
 		}
 	}
 	if egress == "" {
-		stopClient()
 		return errors.New("WARP tunnel did not pass the egress probe")
 	}
 	lastErr := ""
@@ -287,8 +309,11 @@ func runWarpSession(ctx context.Context, inst *warpTunnelInstance, dataDir strin
 
 	// Start blocks until the context ends or the tunnel dies. Keep the status
 	// honest if it exits while the channel still expects WARP.
-	startErr := <-startDone
-	stopClient()
+	select {
+	case <-startDone:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 	if ctx.Err() != nil {
 		return nil
 	}
@@ -342,9 +367,8 @@ func StopWarpForChannel(channelID int) {
 	if inst.cancel != nil {
 		inst.cancel()
 	}
-	if inst.client != nil {
-		_ = inst.client.Stop()
-	}
+	// The session owner cancels, drains Start and closes the SDK client in
+	// that order. Calling Stop here can race its in-progress bringUp.
 }
 
 // RotateWarpForChannel moves the WARP tunnel to a new handshake-verified
@@ -370,7 +394,7 @@ func RotateWarpForChannel(channelID int) (string, error) {
 		})
 		return "", err
 	}
-	egress := probeWarpEgressIP(channelID, proxyURL)
+	egress := probeWarpEgressIP(ctx, channelID, proxyURL)
 	if egress == "" {
 		setWarpState(inst, func(w *warpTunnelInstance) {
 			w.status = "connected"

@@ -23,9 +23,12 @@ func createSandboxHTTPBrokerPipes() (string, error) {
 }
 
 func configureSandboxWorkerLimits(ramMB int, timeout time.Duration) error {
-	// DATA also covers anonymous mappings on Linux >=4.7. The worker may die
-	// on exhaustion; the API process and its credentials remain outside it.
-	memory := uint64(max(64, ramMB)+64) * 1024 * 1024
+	// Linux charges virtual mappings to DATA even before they are resident.
+	// Node 24 reserves a 512 MiB code range on startup, including for npm.
+	// The mandatory cgroup still enforces the configured aggregate RAM limit
+	// with zero swap before any worker or descendant can start.
+	const v8CodeRangeMB = 512
+	memory := uint64(max(64, ramMB)+64+v8CodeRangeMB) * 1024 * 1024
 	for resource, limit := range map[int]uint64{
 		unix.RLIMIT_DATA:   memory,
 		unix.RLIMIT_CPU:    uint64(timeout/time.Second) + 2,

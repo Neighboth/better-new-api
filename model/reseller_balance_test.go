@@ -82,7 +82,7 @@ func TestResellerConcurrentCreationDoesNotOverspend(t *testing.T) {
 func TestResellerRefundAndRedeemCannotBothSucceed(t *testing.T) {
 	truncateTables(t)
 	resetBatchUpdateTestState(t)
-	require.NoError(t, DB.AutoMigrate(&Redemption{}, &UserBalancePackage{}))
+	require.NoError(t, DB.AutoMigrate(&Redemption{}, &RedemptionUsage{}, &UserBalancePackage{}))
 	owner := createReserveTestUser(t, 80)
 	recipient := createReserveTestUser(t, 0)
 	t.Cleanup(func() { DB.Unscoped().Where("user_id = ?", owner.Id).Delete(&Redemption{}) })

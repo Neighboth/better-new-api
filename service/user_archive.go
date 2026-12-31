@@ -374,7 +374,11 @@ func formatUserArchiveLog(log *model.Log) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("Log ID: %d\nRequest ID: %s\nCreated At (UTC): %s\nModel: %s\nIP: %s\nChannel ID: %d\nGroup: %s\nQuota (stored units): %d\nInput Tokens: %d\nOutput Tokens: %d\nDuration (stored seconds): %d\nComplete retained usage record (JSON):\n%s\n", log.Id, log.RequestId, time.Unix(log.CreatedAt, 0).UTC().Format(time.RFC3339), log.ModelName, log.Ip, log.ChannelId, log.Group, log.Quota, log.PromptTokens, log.CompletionTokens, log.UseTime, data), nil
+	ip := log.Ip
+	if strings.TrimSpace(ip) == "" {
+		ip = "Not retained"
+	}
+	return fmt.Sprintf("Log ID: %d\nRequest ID: %s\nCreated At (UTC): %s\nModel: %s\nIP: %s\nChannel ID: %d\nGroup: %s\nQuota (stored units): %d\nInput Tokens: %d\nOutput Tokens: %d\nDuration (stored seconds): %d\nComplete retained usage record (JSON):\n%s\n", log.Id, log.RequestId, time.Unix(log.CreatedAt, 0).UTC().Format(time.RFC3339), log.ModelName, ip, log.ChannelId, log.Group, log.Quota, log.PromptTokens, log.CompletionTokens, log.UseTime, data), nil
 }
 
 func loadUserArchivePayload(ctx context.Context, userID int, requestID string, maxBytes int64) (*StoredLogPayload, string, error) {

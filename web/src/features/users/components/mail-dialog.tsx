@@ -84,6 +84,7 @@ type MailDialogProps = {
   onOpenChange: (open: boolean) => void
   /** The users that the table selected, the dialog starts with them. */
   initialUserIds?: number[]
+  directRecipient?: { id: number; username: string; email: string }
 }
 
 /**
@@ -98,6 +99,7 @@ export function MailDialog({
   open,
   onOpenChange,
   initialUserIds = [],
+  directRecipient,
 }: MailDialogProps) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
@@ -150,6 +152,11 @@ export function MailDialog({
     }
     if (startedRef.current) return
     startedRef.current = true
+    if (directRecipient) {
+      setAllUsers(false)
+      setSelected([])
+      return
+    }
     if (initialUserIds.length > 0) {
       setAllUsers(false)
       void getMailRecipientsByIds(initialUserIds).then((result) => {
@@ -169,11 +176,11 @@ export function MailDialog({
     ) {
       resetForm()
     }
-  }, [open, initialUserIds, campaign, resetForm])
+  }, [open, initialUserIds, campaign, resetForm, directRecipient])
 
   const searchQuery = useQuery({
     queryKey: ['mail-recipients', debouncedKeyword, page],
-    enabled: open && !allUsers,
+    enabled: open && !allUsers && !directRecipient,
     queryFn: () => searchMailRecipients(debouncedKeyword, PAGE_SIZE, page),
     staleTime: 30 * 1000,
   })
@@ -184,7 +191,7 @@ export function MailDialog({
 
   const audienceQuery = useQuery({
     queryKey: ['mail-audience', allUsers ? 'all' : idsKey],
-    enabled: open,
+    enabled: open && !directRecipient,
     queryFn: () => getMailAudience(allUsers ? [] : selectedIds),
     staleTime: 30 * 1000,
   })
@@ -200,13 +207,13 @@ export function MailDialog({
   // resumes the progress view instead of starting a new message.
   const campaignsQuery = useQuery({
     queryKey: ['mail-campaigns'],
-    enabled: open,
+    enabled: open && !directRecipient,
     queryFn: () => listMailCampaigns(5),
     staleTime: 0,
   })
 
   useEffect(() => {
-    if (!open) return
+    if (!open || directRecipient) return
     const campaigns = campaignsQuery.data?.data ?? []
     const active =
       campaigns.find(
@@ -215,7 +222,7 @@ export function MailDialog({
     if (active) {
       setCampaign((current) => (current?.id === active.id ? current : active))
     }
-  }, [open, campaignsQuery.data])
+  }, [open, campaignsQuery.data, directRecipient])
 
   // The progress of the campaign is polled until the campaign stops.
   useEffect(() => {
@@ -272,7 +279,9 @@ export function MailDialog({
 
   const audience = audienceQuery.data?.data
   let recipientCount = 0
-  if (allUsers) {
+  if (directRecipient) {
+    recipientCount = directRecipient.email ? 1 : 0
+  } else if (allUsers) {
     recipientCount = promotional
       ? (audience?.marketing ?? 0)
       : (audience?.addresses ?? 0)
@@ -300,7 +309,7 @@ export function MailDialog({
         toast.error(t('The message is empty.'))
         return
       }
-      if (!test && !allUsers && selected.length === 0) {
+      if (!test && !directRecipient && !allUsers && selected.length === 0) {
         toast.error(t('Select at least one user.'))
         return
       }
@@ -311,9 +320,10 @@ export function MailDialog({
           content,
           is_html: isHtml,
           promotional,
-          all_users: allUsers,
-          user_ids: allUsers ? [] : selectedIds,
-          test,
+          all_users: directRecipient ? false : allUsers,
+          user_ids: directRecipient || allUsers ? [] : selectedIds,
+          direct_user_id: directRecipient?.id,
+          test: directRecipient ? false : test,
         })
         if (!result.success) {
           toast.error(result.message || t('The message could not be sent.'))
@@ -342,6 +352,7 @@ export function MailDialog({
     [
       allUsers,
       content,
+      directRecipient,
       isHtml,
       promotional,
       queryClient,
@@ -397,7 +408,9 @@ export function MailDialog({
             {t('Send mail')}
           </DialogTitle>
           <DialogDescription>
-            {t('Write a message to the users of the site.')}
+            {directRecipient
+              ? t('This message is sent only to this user.')
+              : t('Write a message to the users of the site.')}
           </DialogDescription>
         </DialogHeader>
 
@@ -497,207 +510,222 @@ export function MailDialog({
               ) : null}
 
               {/* Recipients */}
-              <div className='space-y-2'>
-                <div className='flex items-center justify-between'>
+              {directRecipient ? (
+                <div className='min-w-0 space-y-1 rounded-lg border p-3 text-sm'>
                   <Label>{t('Recipients')}</Label>
-                  <div className='text-muted-foreground text-xs'>
-                    {t('{{count}} users will receive the message.', {
-                      count: recipientCount,
-                    })}
-                  </div>
+                  <p className='font-medium break-words'>
+                    {directRecipient.username}
+                  </p>
+                  <p className='text-muted-foreground break-words'>
+                    {directRecipient.email}
+                  </p>
                 </div>
-
-                <label className='flex items-center gap-2 text-sm'>
-                  <Checkbox
-                    checked={allUsers}
-                    onCheckedChange={(value) => setAllUsers(value === true)}
-                  />
-                  {t('All users')}
-                  {promotional && audience ? (
-                    <Badge variant='secondary' className='ml-1 text-[10px]'>
-                      {t('{{count}} of {{total}} accept the announcements', {
-                        count: audience.marketing,
-                        total: audience.addresses,
+              ) : (
+                <div className='space-y-2'>
+                  <div className='flex items-center justify-between'>
+                    <Label>{t('Recipients')}</Label>
+                    <div className='text-muted-foreground text-xs'>
+                      {t('{{count}} users will receive the message.', {
+                        count: recipientCount,
                       })}
-                    </Badge>
-                  ) : null}
-                </label>
+                    </div>
+                  </div>
 
-                {/* The reach of the message is never a bare number: the panel
+                  <label className='flex items-center gap-2 text-sm'>
+                    <Checkbox
+                      checked={allUsers}
+                      onCheckedChange={(value) => setAllUsers(value === true)}
+                    />
+                    {t('All users')}
+                    {promotional && audience ? (
+                      <Badge variant='secondary' className='ml-1 text-[10px]'>
+                        {t('{{count}} of {{total}} accept the announcements', {
+                          count: audience.marketing,
+                          total: audience.addresses,
+                        })}
+                      </Badge>
+                    ) : null}
+                  </label>
+
+                  {/* The reach of the message is never a bare number: the panel
                   names the users that the message cannot reach, so an
                   administrator never reads a smaller number as a lost contact. */}
-                {audience ? (
-                  <div className='text-muted-foreground bg-muted/40 space-y-1 rounded-lg border px-3 py-2 text-[11px]'>
-                    <div>
-                      {t('{{total}} users in the installation.', {
-                        total: audience.total,
-                      })}
-                    </div>
-                    <div>
-                      {t('{{count}} have an address and an enabled account.', {
-                        count: audience.addresses,
-                      })}
-                    </div>
-                    {audience.disabled > 0 ? (
+                  {audience ? (
+                    <div className='text-muted-foreground bg-muted/40 space-y-1 rounded-lg border px-3 py-2 text-[11px]'>
+                      <div>
+                        {t('{{total}} users in the installation.', {
+                          total: audience.total,
+                        })}
+                      </div>
                       <div>
                         {t(
-                          '{{count}} disabled, suspended, or banned accounts are skipped.',
+                          '{{count}} have an address and an enabled account.',
                           {
-                            count: audience.disabled,
+                            count: audience.addresses,
                           }
                         )}
                       </div>
-                    ) : null}
-                    {audience.no_email > 0 ? (
-                      <div>
-                        {t('{{count}} accounts have no address.', {
-                          count: audience.no_email,
-                        })}
-                      </div>
-                    ) : null}
-                    {audience.opted_out > 0 ? (
-                      <div>
-                        {t(
-                          '{{count}} turned the announcements off in their profile.',
-                          { count: audience.opted_out }
-                        )}
-                      </div>
-                    ) : null}
-                  </div>
-                ) : null}
-
-                {!allUsers && (
-                  <div className='rounded-lg border'>
-                    <div className='flex items-center gap-2 border-b p-2'>
-                      <Search className='text-muted-foreground size-3.5' />
-                      <Input
-                        value={keyword}
-                        onChange={(event) => {
-                          setKeyword(event.target.value)
-                          setPage(1)
-                        }}
-                        placeholder={t('Search by name, username or email…')}
-                        className='h-8 border-0 shadow-none focus-visible:ring-0'
-                      />
-                    </div>
-                    <div
-                      ref={recipientListRef}
-                      className='relative max-h-44 overflow-y-auto'
-                    >
-                      {searchQuery.isFetching && !searchQuery.isLoading ? (
-                        <div className='absolute top-2 right-2 z-10'>
-                          <Loader2 className='text-primary size-3.5 animate-spin' />
+                      {audience.disabled > 0 ? (
+                        <div>
+                          {t(
+                            '{{count}} disabled, suspended, or banned accounts are skipped.',
+                            {
+                              count: audience.disabled,
+                            }
+                          )}
                         </div>
                       ) : null}
-                      {searchQuery.isLoading && (
-                        <div className='text-muted-foreground p-3 text-center text-xs'>
-                          {t('Loading…')}
+                      {audience.no_email > 0 ? (
+                        <div>
+                          {t('{{count}} accounts have no address.', {
+                            count: audience.no_email,
+                          })}
                         </div>
-                      )}
-                      {!searchQuery.isLoading && results.length === 0 && (
-                        <div className='text-muted-foreground p-3 text-center text-xs'>
-                          {t('No user matches the search.')}
+                      ) : null}
+                      {audience.opted_out > 0 ? (
+                        <div>
+                          {t(
+                            '{{count}} turned the announcements off in their profile.',
+                            { count: audience.opted_out }
+                          )}
                         </div>
-                      )}
-                      {!searchQuery.isLoading &&
-                        results.length > 0 &&
-                        results.map((user) => {
-                          const checked = selected.some(
-                            (item) => item.id === user.id
-                          )
-                          return (
-                            <button
-                              key={user.id}
-                              type='button'
-                              onClick={() => toggleRecipient(user)}
-                              className={cn(
-                                'hover:bg-muted/50 flex w-full items-center gap-2 px-2 py-1.5 text-left text-xs',
-                                checked && 'bg-primary/5'
-                              )}
-                            >
-                              <Checkbox
-                                checked={checked}
-                                className='size-3.5'
-                              />
-                              <span className='truncate font-medium'>
-                                {user.display_name || user.username}
-                              </span>
-                              <span className='text-muted-foreground truncate'>
-                                {user.email}
-                              </span>
-                              {!user.marketing && promotional ? (
-                                <Badge
-                                  variant='outline'
-                                  className='ml-auto text-[10px]'
-                                >
-                                  {t('No announcements')}
-                                </Badge>
-                              ) : null}
-                            </button>
-                          )
-                        })}
+                      ) : null}
                     </div>
-                    <div className='text-muted-foreground flex items-center justify-between border-t px-2 py-1 text-[11px]'>
-                      <span>
-                        {t('{{count}} selected', { count: selected.length })}
-                      </span>
-                      <div className='flex items-center gap-1'>
-                        <Button
-                          type='button'
-                          variant='ghost'
-                          size='sm'
-                          className='h-6 px-2 text-[11px]'
-                          disabled={page <= 1}
-                          onClick={() =>
-                            setPage((current) => Math.max(1, current - 1))
-                          }
-                        >
-                          {t('Previous')}
-                        </Button>
-                        <span>{page}</span>
-                        <Button
-                          type='button'
-                          variant='ghost'
-                          size='sm'
-                          className='h-6 px-2 text-[11px]'
-                          disabled={
-                            (searchQuery.data?.data?.count ?? 0) < PAGE_SIZE
-                          }
-                          onClick={() => setPage((current) => current + 1)}
-                        >
-                          {t('Next')}
-                        </Button>
+                  ) : null}
+
+                  {!allUsers && (
+                    <div className='rounded-lg border'>
+                      <div className='flex items-center gap-2 border-b p-2'>
+                        <Search className='text-muted-foreground size-3.5' />
+                        <Input
+                          value={keyword}
+                          onChange={(event) => {
+                            setKeyword(event.target.value)
+                            setPage(1)
+                          }}
+                          placeholder={t('Search by name, username or email…')}
+                          className='h-8 border-0 shadow-none focus-visible:ring-0'
+                        />
+                      </div>
+                      <div
+                        ref={recipientListRef}
+                        className='relative max-h-44 overflow-y-auto'
+                      >
+                        {searchQuery.isFetching && !searchQuery.isLoading ? (
+                          <div className='absolute top-2 right-2 z-10'>
+                            <Loader2 className='text-primary size-3.5 animate-spin' />
+                          </div>
+                        ) : null}
+                        {searchQuery.isLoading && (
+                          <div className='text-muted-foreground p-3 text-center text-xs'>
+                            {t('Loading…')}
+                          </div>
+                        )}
+                        {!searchQuery.isLoading && results.length === 0 && (
+                          <div className='text-muted-foreground p-3 text-center text-xs'>
+                            {t('No user matches the search.')}
+                          </div>
+                        )}
+                        {!searchQuery.isLoading &&
+                          results.length > 0 &&
+                          results.map((user) => {
+                            const checked = selected.some(
+                              (item) => item.id === user.id
+                            )
+                            return (
+                              <button
+                                key={user.id}
+                                type='button'
+                                onClick={() => toggleRecipient(user)}
+                                className={cn(
+                                  'hover:bg-muted/50 flex w-full items-center gap-2 px-2 py-1.5 text-left text-xs',
+                                  checked && 'bg-primary/5'
+                                )}
+                              >
+                                <Checkbox
+                                  checked={checked}
+                                  className='size-3.5'
+                                />
+                                <span className='truncate font-medium'>
+                                  {user.display_name || user.username}
+                                </span>
+                                <span className='text-muted-foreground truncate'>
+                                  {user.email}
+                                </span>
+                                {!user.marketing && promotional ? (
+                                  <Badge
+                                    variant='outline'
+                                    className='ml-auto text-[10px]'
+                                  >
+                                    {t('No announcements')}
+                                  </Badge>
+                                ) : null}
+                              </button>
+                            )
+                          })}
+                      </div>
+                      <div className='text-muted-foreground flex items-center justify-between border-t px-2 py-1 text-[11px]'>
+                        <span>
+                          {t('{{count}} selected', { count: selected.length })}
+                        </span>
+                        <div className='flex items-center gap-1'>
+                          <Button
+                            type='button'
+                            variant='ghost'
+                            size='sm'
+                            className='h-6 px-2 text-[11px]'
+                            disabled={page <= 1}
+                            onClick={() =>
+                              setPage((current) => Math.max(1, current - 1))
+                            }
+                          >
+                            {t('Previous')}
+                          </Button>
+                          <span>{page}</span>
+                          <Button
+                            type='button'
+                            variant='ghost'
+                            size='sm'
+                            className='h-6 px-2 text-[11px]'
+                            disabled={
+                              (searchQuery.data?.data?.count ?? 0) < PAGE_SIZE
+                            }
+                            onClick={() => setPage((current) => current + 1)}
+                          >
+                            {t('Next')}
+                          </Button>
+                        </div>
                       </div>
                     </div>
-                  </div>
-                )}
+                  )}
 
-                {selected.length > 0 && !allUsers ? (
-                  <div className='flex flex-wrap gap-1'>
-                    {selected.slice(0, 12).map((user) => (
-                      <Badge
-                        key={user.id}
-                        variant='secondary'
-                        className='gap-1 text-[10px]'
-                      >
-                        {user.display_name || user.username}
-                        <button
-                          type='button'
-                          onClick={() => toggleRecipient(user)}
-                          aria-label={t('Remove')}
+                  {selected.length > 0 && !allUsers ? (
+                    <div className='flex flex-wrap gap-1'>
+                      {selected.slice(0, 12).map((user) => (
+                        <Badge
+                          key={user.id}
+                          variant='secondary'
+                          className='gap-1 text-[10px]'
                         >
-                          <X className='size-3' />
-                        </button>
-                      </Badge>
-                    ))}
-                    {selected.length > 12 ? (
-                      <Badge variant='outline' className='text-[10px]'>
-                        +{selected.length - 12}
-                      </Badge>
-                    ) : null}
-                  </div>
-                ) : null}
-              </div>
+                          {user.display_name || user.username}
+                          <button
+                            type='button'
+                            onClick={() => toggleRecipient(user)}
+                            aria-label={t('Remove')}
+                          >
+                            <X className='size-3' />
+                          </button>
+                        </Badge>
+                      ))}
+                      {selected.length > 12 ? (
+                        <Badge variant='outline' className='text-[10px]'>
+                          +{selected.length - 12}
+                        </Badge>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
+              )}
 
               {/* Subject and body */}
               <div className='space-y-1.5'>
@@ -865,14 +893,16 @@ export function MailDialog({
             </div>
 
             <DialogFooter className='mt-2 shrink-0 gap-2 border-t pt-3'>
-              <Button
-                type='button'
-                variant='outline'
-                disabled={sending}
-                onClick={() => void send(true)}
-              >
-                {t('Send a test to me')}
-              </Button>
+              {!directRecipient && (
+                <Button
+                  type='button'
+                  variant='outline'
+                  disabled={sending}
+                  onClick={() => void send(true)}
+                >
+                  {t('Send a test to me')}
+                </Button>
+              )}
               <Button
                 type='button'
                 disabled={sending || recipientCount === 0}

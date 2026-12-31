@@ -1,3 +1,5 @@
+//go:build linux
+
 package service
 
 import (
@@ -14,6 +16,7 @@ func TestSandboxExecutesBasicCodeInsideIsolation(t *testing.T) {
 	if runtime.GOOS != "linux" || detectBwrapBinary() == "" {
 		t.Skip("requires Linux user namespaces and bubblewrap")
 	}
+	requireLinuxSandboxAcceptance(t)
 	settings := operation_setting.GetPlaygroundSetting()
 	previous := *settings
 	t.Cleanup(func() { *settings = previous })

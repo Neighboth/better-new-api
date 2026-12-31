@@ -17,6 +17,7 @@ import (
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
@@ -398,4 +399,26 @@ func TestCombinedModelGuardKeepsOrdinaryPinnedUpstreamFailureTerminal(t *testing
 	w := postWindowChat(r, "")
 	require.Equal(t, 502, w.Code, w.Body.String())
 	assert.Equal(t, 1, calls, "ordinary pinned upstream failures are not retried by the existing policy")
+}
+
+func TestCombinedModelSkipsBlockedAndMembershipRestrictedVariants(t *testing.T) {
+	var seen []string
+	r := modelWindowRouter(t, func(w http.ResponseWriter, req *http.Request) {
+		var body struct{ Model string }
+		assert.NoError(t, common.DecodeJson(req.Body, &body))
+		seen = append(seen, body.Model)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"ok"}}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`)
+	}, func(c *gin.Context) {
+		common.SetContextKey(c, constant.ContextKeyUserSetting, dto.UserSetting{BlockedModels: []string{"blocked"}})
+	})
+	pg := operation_setting.GetPlaygroundSetting()
+	old := *pg
+	t.Cleanup(func() { *pg = old })
+	pg.StudioDiscordGateModels = "members-only"
+	pg.StudioDiscordGateRegex = ""
+	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 954).Update("setting", `{"combined_models":{"window-chat":{"variants":[{"model":"blocked"},{"model":"members-only"},{"model":"available"}]}}}`).Error)
+	w := postWindowChat(r, "")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Equal(t, []string{"available"}, seen)
 }

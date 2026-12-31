@@ -223,6 +223,16 @@ func truncateReaderMarkdown(markdown string) string {
 // the plain fetch fails or finds a JavaScript shell and the isolated browser
 // renderer is configured, it renders the page with that renderer.
 func ReadWebpageMarkdown(ctx context.Context, target string) (*WebpageReadResult, error) {
+	client := GetSSRFProtectedHTTPClient()
+	if client == nil || client.Transport == nil {
+		return nil, errors.New("web client unavailable")
+	}
+	return readWebpageMarkdown(ctx, target, FetchWebpageText, WebpageRendererConfigured(), RenderWebpage)
+}
+
+func readWebpageMarkdown(ctx context.Context, target string, fetch func(*http.Request) (*http.Response, error), rendererConfigured bool, render func(context.Context, string) (*RenderedWebpage, error)) (*WebpageReadResult, error) {
+	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
+	defer cancel()
 	target = strings.TrimSpace(target)
 	if target == "" {
 		return nil, errors.New("url is required")
@@ -231,19 +241,25 @@ func ReadWebpageMarkdown(ctx context.Context, target string) (*WebpageReadResult
 		return nil, fmt.Errorf("url is not allowed: %w", err)
 	}
 	result := &WebpageReadResult{URL: target}
-	renderFallback := func() bool {
-		if !WebpageRendererConfigured() {
-			return false
+	renderFallback := func() (*WebpageReadResult, error) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
-		page, err := RenderWebpage(ctx, target)
-		if err != nil || page == nil || strings.TrimSpace(page.Markdown) == "" {
-			return false
+		if !rendererConfigured {
+			return nil, ErrWebpageRendererUnavailable
+		}
+		page, err := render(ctx, target)
+		if err != nil {
+			return nil, err
+		}
+		if page == nil || strings.TrimSpace(page.Markdown) == "" {
+			return nil, ErrWebpageEmptyDOM
 		}
 		result.Title = page.Title
 		result.Markdown = truncateReaderMarkdown(page.Markdown)
 		result.Rendered = true
 		result.NeedsJS = false
-		return true
+		return result, nil
 	}
 
 	requestCtx, cancel := context.WithTimeout(ctx, webReaderTextTimeout)
@@ -255,29 +271,27 @@ func ReadWebpageMarkdown(ctx context.Context, target string) (*WebpageReadResult
 	req.Header.Set("User-Agent", webReaderUA)
 	req.Header.Set("Accept", "text/html,application/xhtml+xml,text/plain,text/markdown;q=0.9,*/*;q=0.8")
 	req.Header.Set("Accept-Language", "en-US,en;q=0.9")
-	client := GetSSRFProtectedHTTPClient()
-	if client == nil || client.Transport == nil {
-		return nil, errors.New("web client unavailable")
-	}
-	resp, err := client.Do(req)
+	resp, err := fetch(req)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		if renderFallback() {
-			return result, nil
+		if rendererConfigured {
+			return renderFallback()
 		}
 		return nil, fmt.Errorf("could not fetch the page: %w", err)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusTooManyRequests {
+		now := time.Now()
+		return nil, webRateLimit(FetchRetryDeadline(resp.Header.Get("Retry-After"), now), now)
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		if renderFallback() {
-			return result, nil
+		_ = resp.Body.Close()
+		if resp.StatusCode == http.StatusForbidden && rendererConfigured {
+			return renderFallback()
 		}
-		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusForbidden || resp.StatusCode >= 500 {
-			return nil, fmt.Errorf("the page answered HTTP %d", resp.StatusCode)
-		}
-		return nil, fmt.Errorf("the page answered HTTP %d", resp.StatusCode)
+		return nil, &WebpageHTTPError{Status: resp.StatusCode}
 	}
 	contentType := strings.ToLower(resp.Header.Get("Content-Type"))
 	if contentType != "" {
@@ -289,18 +303,19 @@ func ReadWebpageMarkdown(ctx context.Context, target string) (*WebpageReadResult
 			}
 		}
 		if !ok {
-			if renderFallback() {
-				return result, nil
-			}
 			return nil, fmt.Errorf("content type is not text: %s", contentType)
 		}
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, webReaderMaxBodyBytes))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, webReaderMaxBodyBytes+1))
+	_ = resp.Body.Close()
 	if err != nil {
-		if renderFallback() {
-			return result, nil
+		if rendererConfigured {
+			return renderFallback()
 		}
 		return nil, errors.New("could not read the page body")
+	}
+	if len(body) > webReaderMaxBodyBytes {
+		return nil, errors.New("the page exceeds the 512 KiB text limit")
 	}
 	if strings.Contains(contentType, "application/json") {
 		var raw any
@@ -313,8 +328,8 @@ func ReadWebpageMarkdown(ctx context.Context, target string) (*WebpageReadResult
 	markdown, title, jsShell := ExtractWebpageMarkdown(string(body))
 	result.Title = title
 	result.NeedsJS = jsShell
-	if jsShell && renderFallback() {
-		return result, nil
+	if jsShell {
+		return renderFallback()
 	}
 	result.Markdown = truncateReaderMarkdown(markdown)
 	return result, nil

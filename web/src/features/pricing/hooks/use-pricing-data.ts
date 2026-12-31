@@ -21,8 +21,24 @@ import { useMemo } from 'react'
 
 import { useStatus } from '@/hooks/use-status'
 
-import { getPricing } from '../api'
 import { getRankings } from '../../rankings/api'
+import { getPricing } from '../api'
+
+const VENDOR_NAME_NORM: Record<string, string> = {
+  讯飞: 'iFlytek',
+  科大讯飞: 'iFlytek',
+  快手: 'Kuaishou',
+  字节跳动: 'ByteDance',
+  火山引擎: 'ByteDance',
+  百度: 'Baidu',
+  腾讯: 'Tencent',
+  零一万物: '01.AI',
+  即梦: 'Jimeng',
+  智谱: 'Z.AI',
+  智谱AI: 'Z.AI',
+  阿里巴巴: 'Qwen',
+  阿里: 'Qwen',
+}
 
 export function usePricingData() {
   const { status } = useStatus()
@@ -33,7 +49,7 @@ export function usePricingData() {
     staleTime: 5 * 60 * 1000,
   })
 
-  const { data: rankingsData } = useQuery({
+  const { data: rankingsData, isLoading: rankingsLoading } = useQuery({
     queryKey: ['pricing-rankings'],
     queryFn: () => getRankings('month'),
     staleTime: 5 * 60 * 1000,
@@ -55,7 +71,7 @@ export function usePricingData() {
       let n = name.trim().toLowerCase()
       const slashIdx = n.indexOf('/')
       if (slashIdx !== -1) {
-        n = n.substring(slashIdx + 1)
+        n = n.slice(slashIdx + 1)
       }
       return n
     }
@@ -75,46 +91,30 @@ export function usePricingData() {
     return map
   }, [rankingsData])
 
+  const vendors = useMemo(() => {
+    return (data?.vendors ?? []).map((vendor) => {
+      const name = VENDOR_NAME_NORM[vendor.name] || vendor.name
+      let icon = vendor.icon
+      if (name === 'Meta') icon = 'Meta.Color'
+      if (name === 'Z.AI') icon = 'ZAI'
+      return { ...vendor, name, icon }
+    })
+  }, [data?.vendors])
+
   const models = useMemo(() => {
     if (!data?.data || !data?.vendors) return []
 
-    const VENDOR_NAME_NORM: Record<string, string> = {
-      '讯飞': 'iFlytek',
-      '科大讯飞': 'iFlytek',
-      '快手': 'Kuaishou',
-      '字节跳动': 'ByteDance',
-      '火山引擎': 'ByteDance',
-      '百度': 'Baidu',
-      '腾讯': 'Tencent',
-      '零一万物': '01.AI',
-      '即梦': 'Jimeng',
-      '智谱': 'Z.AI',
-      '智谱AI': 'Z.AI',
-      '阿里巴巴': 'Qwen',
-      '阿里': 'Qwen',
-    }
-
-    const normalizedVendors = (data.vendors || []).map((v) => ({
-      ...v,
-      name: VENDOR_NAME_NORM[v.name] || v.name,
-      icon:
-        v.name === 'Meta'
-          ? 'Meta.Color'
-          : v.name === 'Z.AI' || v.name === '智谱' || v.name === '智谱AI'
-            ? 'ZAI'
-            : v.icon,
-    }))
-
-    const vendorMap = new Map(normalizedVendors.map((v) => [v.id, v]))
+    const vendorMap = new Map(vendors.map((vendor) => [vendor.id, vendor]))
 
     const getRank = (name: string): number => {
       if (!name) return 999999
       const raw = name.trim().toLowerCase()
-      if (rankMap.has(raw)) return rankMap.get(raw)!
+      const exactRank = rankMap.get(raw)
+      if (exactRank !== undefined) return exactRank
       let norm = raw
       const slashIdx = norm.indexOf('/')
       if (slashIdx !== -1) {
-        norm = norm.substring(slashIdx + 1)
+        norm = norm.slice(slashIdx + 1)
       }
       return rankMap.get(norm) ?? 999999
     }
@@ -132,7 +132,10 @@ export function usePricingData() {
         mNameLower.startsWith('meta-') ||
         mNameLower.includes('llama')
 
-      if (isMetaModel && (!modelIcon || modelIcon === 'Ollama' || modelIcon === 'Ollama.Color')) {
+      if (
+        isMetaModel &&
+        (!modelIcon || modelIcon === 'Ollama' || modelIcon === 'Ollama.Color')
+      ) {
         modelIcon = 'Meta.Color'
       }
 
@@ -145,47 +148,22 @@ export function usePricingData() {
         modelIcon = 'ZAI'
       }
 
+      let vendorIcon = vendor?.icon
+      if (isMetaModel) vendorIcon = 'Meta.Color'
+      else if (isZaiModel) vendorIcon = 'ZAI'
+
       return {
         ...model,
         icon: modelIcon,
         key: model.model_name,
         rank: getRank(model.model_name),
-        vendor_name: vendor ? (VENDOR_NAME_NORM[vendor.name] || vendor.name) : undefined,
-        vendor_icon: isMetaModel ? 'Meta.Color' : (isZaiModel ? 'ZAI' : vendor?.icon),
+        vendor_name: vendor?.name,
+        vendor_icon: vendorIcon,
         vendor_description: vendor?.description,
         group_ratio: data.group_ratio,
       }
     })
-  }, [data, rankMap])
-
-  const VENDOR_NAME_NORM: Record<string, string> = {
-    '讯飞': 'iFlytek',
-    '科大讯飞': 'iFlytek',
-    '快手': 'Kuaishou',
-    '字节跳动': 'ByteDance',
-    '火山引擎': 'ByteDance',
-    '百度': 'Baidu',
-    '腾讯': 'Tencent',
-    '零一万物': '01.AI',
-    '即梦': 'Jimeng',
-    '智谱': 'Z.AI',
-    '智谱AI': 'Z.AI',
-    '阿里巴巴': 'Qwen',
-    '阿里': 'Qwen',
-  }
-
-  const vendors = useMemo(() => {
-    return (data?.vendors ?? []).map((v) => ({
-      ...v,
-      name: VENDOR_NAME_NORM[v.name] || v.name,
-      icon:
-        v.name === 'Meta'
-          ? 'Meta.Color'
-          : v.name === 'Z.AI' || v.name === '智谱' || v.name === '智谱AI'
-            ? 'ZAI'
-            : v.icon,
-    }))
-  }, [data?.vendors])
+  }, [data, rankMap, vendors])
 
   return {
     models,
@@ -195,7 +173,10 @@ export function usePricingData() {
     endpointMap: data?.supported_endpoint ?? {},
     autoGroups: data?.auto_groups ?? [],
     alwaysCacheHit: Boolean(data?.always_cache_hit),
-    isLoading,
+    // Do not publish an unranked first frame while the independent popularity
+    // query is still loading. A failed/empty ranking uses the stable ID fallback;
+    // a background refresh with cached ranks does not hide the catalog.
+    isLoading: isLoading || rankingsLoading,
     error,
     refetch,
     priceRate,

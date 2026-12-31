@@ -11,6 +11,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/service/authz"
 
 	"github.com/gin-gonic/gin"
 )
@@ -219,8 +220,8 @@ func exportLogs(c *gin.Context, selfOnly bool) {
 	markExportCooldown(userId, nextAllowed)
 
 	c.JSON(http.StatusOK, gin.H{
-		"success":         true,
-		"message":         "",
+		"success": true,
+		"message": "",
 		"data": gin.H{
 			"rows":            rows,
 			"total":           total,
@@ -289,6 +290,11 @@ func GetLogsSelfStat(c *gin.Context) {
 }
 
 func resolveAuthorizedLogForPayload(c *gin.Context) (*model.Log, bool) {
+	userID := c.GetInt("id")
+	if userID <= 0 {
+		c.JSON(http.StatusUnauthorized, gin.H{"success": false, "message": "Authentication required"})
+		return nil, false
+	}
 	logID, _ := strconv.Atoi(c.Param("id"))
 	requestID := strings.TrimSpace(c.Query("request_id"))
 	if requestID == "" && logID <= 0 {
@@ -309,8 +315,7 @@ func resolveAuthorizedLogForPayload(c *gin.Context) (*model.Log, bool) {
 		return nil, false
 	}
 	role := c.GetInt("role")
-	userId := c.GetInt("id")
-	if role < common.RoleAdminUser && logEntry.UserId != userId {
+	if logEntry.UserId != userID && (role < common.RoleAdminUser || !authz.Can(userID, role, authz.LogRead)) {
 		c.JSON(http.StatusForbidden, gin.H{"success": false, "message": "Permission denied"})
 		return nil, false
 	}
@@ -332,34 +337,33 @@ func GetLogPayload(c *gin.Context) {
 		return
 	}
 	totalChars, totalLines, inlineAllowed := service.ComputeLogPayloadMetrics(payload)
+	if _, asset := resolvePayloadVideo(logEntry, payload); asset != nil {
+		payload.Media = append(payload.Media, *asset)
+	}
 	resp := gin.H{
-		"available":      true,
-		"request_id":     payload.RequestID,
-		"model":          payload.Model,
-		"parameters":     payload.Parameters,
-		"status_code":    payload.StatusCode,
-		"captured_at":    payload.CapturedAt,
-		"total_chars":    totalChars,
-		"total_lines":    totalLines,
-		"total_messages": len(payload.Messages),
-		"inline_allowed": inlineAllowed,
+		"available":       true,
+		"request_id":      payload.RequestID,
+		"model":           payload.Model,
+		"parameters":      payload.Parameters,
+		"status_code":     payload.StatusCode,
+		"captured_at":     payload.CapturedAt,
+		"total_chars":     totalChars,
+		"total_lines":     totalLines,
+		"total_messages":  len(payload.Messages),
+		"inline_allowed":  inlineAllowed,
+		"system_prompt":   payload.SystemPrompt,
+		"messages":        payload.Messages,
+		"prompt":          payload.Prompt,
+		"reasoning":       payload.Reasoning,
+		"response":        payload.Response,
+		"raw_request":     payload.RawRequest,
+		"tools":           payload.Tools,
+		"media":           payload.Media,
+		"notices":         payload.Notices,
+		"capture_version": payload.CaptureVersion,
+		"truncated":       false,
 	}
-	if inlineAllowed {
-		resp["system_prompt"] = payload.SystemPrompt
-		resp["messages"] = payload.Messages
-		resp["prompt"] = payload.Prompt
-		resp["reasoning"] = payload.Reasoning
-		resp["response"] = payload.Response
-		resp["truncated"] = false
-	} else {
-		sysPrev, msgsPrev, promptPrev, reasonPrev, respPrev, truncated := service.BuildLogPayloadPreview(payload)
-		resp["system_prompt"] = sysPrev
-		resp["messages"] = msgsPrev
-		resp["prompt"] = promptPrev
-		resp["reasoning"] = reasonPrev
-		resp["response"] = respPrev
-		resp["truncated"] = truncated
-	}
+	c.Header("Cache-Control", "private, no-store")
 	common.ApiSuccess(c, resp)
 }
 
@@ -417,7 +421,9 @@ func DownloadLogPayload(c *gin.Context) {
 		contentType = "text/plain; charset=utf-8"
 		body = []byte(service.FormatLogPayloadAsText(payload))
 	}
-	filename := fmt.Sprintf("log-%d-%s.%s", logEntry.Id, payload.RequestID, ext)
+	filename := fmt.Sprintf("log-%d.%s", logEntry.Id, ext)
+	c.Header("Cache-Control", "private, no-store")
+	c.Header("X-Content-Type-Options", "nosniff")
 	c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
 	c.Data(http.StatusOK, contentType, body)
 }

@@ -1,6 +1,7 @@
 package perfmetrics
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 	"time"
@@ -24,6 +25,9 @@ func flushLoop() {
 }
 
 func flushCompletedBuckets() {
+	metricsLifecycleMu.RLock()
+	defer metricsLifecycleMu.RUnlock()
+	flushTelemetry()
 	currentBucket := bucketStart(time.Now().Unix())
 	hotBuckets.Range(func(key, value any) bool {
 		k := key.(bucketKey)
@@ -95,6 +99,11 @@ func cleanupExpiredMetrics(retentionDays int) {
 	}
 	if err := model.DeletePerfMetricChannelsBefore(cutoff); err != nil {
 		common.SysError("failed to cleanup expired channel perf metrics: " + err.Error())
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if err := model.DeletePerfTelemetryBefore(ctx, cutoff); err != nil {
+		common.SysError("failed to cleanup model telemetry: " + err.Error())
 	}
 }
 

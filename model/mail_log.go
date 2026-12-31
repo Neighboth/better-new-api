@@ -33,8 +33,8 @@ func RecordMailDelivery(event common.MailDeliveryEvent) {
 	if userId > 0 && DB != nil {
 		// Unscoped includes archived accounts so a deleted user's mail history
 		// keeps its username on the detail page.
-		var lookup struct{ Username string }
-		if err := DB.Unscoped().Model(&User{}).Select("username").Where("id = ?", userId).Take(&lookup).Error; err == nil {
+		var lookup User
+		if err := DB.Unscoped().Select("username", "archived_username").Where("id = ?", userId).Take(&lookup).Error; err == nil {
 			username = lookup.Username
 		}
 	}

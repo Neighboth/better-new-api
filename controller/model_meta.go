@@ -3,6 +3,7 @@ package controller
 import (
 	"errors"
 	"fmt"
+	"net/http"
 	"sort"
 	"strconv"
 	"strings"
@@ -151,7 +152,9 @@ func normalizePromptModelMeta(m *model.Model) error {
 		return nil
 	}
 	m.PromptModelBackend = strings.TrimSpace(m.PromptModelBackend)
-	m.PromptModelSystemPrompt = strings.TrimSpace(m.PromptModelSystemPrompt)
+	if len(m.PromptModelSystemPrompt) > model.MaxPromptModelSystemPromptBytes {
+		return model.ErrPromptModelSystemPromptTooLong
+	}
 	if !m.PromptModelEnabled {
 		return nil
 	}
@@ -161,7 +164,7 @@ func normalizePromptModelMeta(m *model.Model) error {
 	if m.PromptModelBackend == m.ModelName {
 		return errors.New("Prompt model background model cannot be the model itself")
 	}
-	if m.PromptModelSystemPrompt == "" {
+	if strings.TrimSpace(m.PromptModelSystemPrompt) == "" {
 		return errors.New("Prompt model requires a system prompt")
 	}
 	return nil
@@ -178,6 +181,10 @@ func CreateModelMeta(c *gin.Context) {
 		return
 	}
 	if err := normalizePromptModelMeta(&m); err != nil {
+		if errors.Is(err, model.ErrPromptModelSystemPromptTooLong) {
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": err.Error()})
+			return
+		}
 		common.ApiError(c, err)
 		return
 	}
@@ -221,6 +228,10 @@ func UpdateModelMeta(c *gin.Context) {
 		}
 	} else {
 		if err := normalizePromptModelMeta(&m); err != nil {
+			if errors.Is(err, model.ErrPromptModelSystemPromptTooLong) {
+				c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": err.Error()})
+				return
+			}
 			common.ApiError(c, err)
 			return
 		}

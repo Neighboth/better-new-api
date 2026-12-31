@@ -32,7 +32,7 @@ func setupAuthSessionTestDB(t *testing.T) *model.User {
 	sqlDB, err := db.DB()
 	require.NoError(t, err)
 	sqlDB.SetMaxOpenConns(1)
-	require.NoError(t, db.AutoMigrate(&model.User{}, &model.UserSession{}, &model.AuthFlow{}))
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.UserSession{}, &model.AuthFlow{}, &model.DeepgramAsyncJob{}))
 	model.DB = db
 	common.RedisEnabled = false
 	common.UserSessionActiveLimit = common.DefaultUserSessionActiveLimit
@@ -256,6 +256,31 @@ func TestCleanupAuthArtifactsAlertsBeforeDeletingHourlyIssuance(t *testing.T) {
 	assert.Contains(t, logBuffer.String(), "hourly user session issuance exceeded alert threshold")
 	require.NoError(t, model.DB.Model(&model.UserSession{}).Count(&count).Error)
 	assert.Zero(t, count, "alerting must happen before expired rows are deleted")
+}
+
+func TestDeepgramExpiryBlocksLateReadsBeforeHourlyCleanup(t *testing.T) {
+	user := setupAuthSessionTestDB(t)
+	for _, id := range []string{"expired", "current"} {
+		created := time.Now()
+		if id == "expired" {
+			created = created.Add(-72 * time.Hour)
+		}
+		require.NoError(t, model.CreateDeepgramAsyncJob(&model.DeepgramAsyncJob{
+			JobID: id, UserId: user.Id, TokenId: 1, CreatedAt: created.Unix(),
+			CallbackTokenHash: model.DeepgramCallbackDigest(id), CallbackSecretHash: model.DeepgramCallbackDigest("fixture"),
+			Status: model.DeepgramAsyncJobSuccess, Result: []byte(`{"results":{}}`),
+		}))
+	}
+	_, err := model.GetDeepgramAsyncJobForUser("expired", user.Id)
+	require.ErrorIs(t, err, gorm.ErrRecordNotFound)
+	_, err = model.GetDeepgramAsyncJobByCallbackToken("expired")
+	require.ErrorIs(t, err, gorm.ErrRecordNotFound)
+	cleanupAuthArtifacts()
+	var jobs []model.DeepgramAsyncJob
+	require.NoError(t, model.DB.Unscoped().Find(&jobs).Error)
+	require.Len(t, jobs, 1)
+	assert.Equal(t, "current", jobs[0].JobID)
+	assert.JSONEq(t, `{"results":{}}`, string(jobs[0].Result))
 }
 
 func TestCleanupAuthArtifactsRemovesOnlyExpiredRecords(t *testing.T) {

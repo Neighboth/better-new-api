@@ -88,8 +88,7 @@ func filterActiveGroups(groups []perfmetrics.GroupResult) []perfmetrics.GroupRes
 	})
 }
 func ResetPerfMetrics(c *gin.Context) {
-	perfmetrics.ResetAll()
-	err := model.DeleteAllPerfMetrics()
+	err := perfmetrics.ResetPersistent()
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"success": false,

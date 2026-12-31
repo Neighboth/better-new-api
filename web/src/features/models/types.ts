@@ -55,6 +55,11 @@ export interface Model {
   pin_color?: string
   announcement_bar?: string
   artificial_analysis_id?: string
+  artificial_analysis_disabled?: boolean
+  input_modalities?: Array<'text' | 'image' | 'audio' | 'video' | 'file'>
+  output_modalities?: Array<'text' | 'image' | 'audio' | 'video' | 'file'>
+  official_status_provider?: string
+  official_status_component?: string
   prompt_model_enabled?: boolean
   prompt_model_backend?: string
   prompt_model_system_prompt?: string

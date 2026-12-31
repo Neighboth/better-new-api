@@ -543,13 +543,19 @@ func AdminListVideos(c *gin.Context) {
 		usedURLs[u] = true
 	}
 
-	// Hydrate usernames in one batch query.
+	// Hydrate usernames in one batch query. Anonymous Discord media is owned
+	// by the shared billing account, so its Discord username is provenance and
+	// must override the shared site username in this admin-only storage view.
 	userIDSet := map[int]bool{}
+	taskIDSet := map[string]bool{}
 	allRows := make([]*adminVideoRow, 0, len(rowsByKey))
 	for _, r := range rowsByKey {
 		allRows = append(allRows, r)
 		if r.UserID > 0 {
 			userIDSet[r.UserID] = true
+		}
+		if r.TaskID != "" {
+			taskIDSet[r.TaskID] = true
 		}
 	}
 	userIDs := make([]int, 0, len(userIDSet))
@@ -557,7 +563,16 @@ func AdminListVideos(c *gin.Context) {
 		userIDs = append(userIDs, id)
 	}
 	usernameMap, _ := model.GetSiteStatsUsernames(userIDs)
+	taskIDs := make([]string, 0, len(taskIDSet))
+	for id := range taskIDSet {
+		taskIDs = append(taskIDs, id)
+	}
+	discordUsernameMap, _ := model.DiscordMediaUsernamesByTaskIDs(taskIDs)
 	for _, r := range allRows {
+		if name := discordUsernameMap[r.TaskID]; name != "" {
+			r.Username = name
+			continue
+		}
 		if name := usernameMap[r.UserID]; name != "" {
 			r.Username = name
 		} else if r.UserID > 0 {

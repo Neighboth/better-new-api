@@ -30,6 +30,8 @@ var (
 	ErrRedeemKeyExpired    = errors.New("redeem.code_expired")
 	ErrRedeemInvalidAmount = errors.New("redeem.invalid_amount")
 	ErrRedeemBalanceLimit  = errors.New("redeem.balance_limit")
+	ErrRedeemLimitReached  = errors.New("redemption code usage limit reached")
+	ErrRedeemAlreadyUsed   = errors.New("you have already used this redemption code")
 )
 
 // 2FA errors

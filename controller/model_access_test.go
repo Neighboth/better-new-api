@@ -86,6 +86,7 @@ func modelAccessFixture(t *testing.T) *gin.Engine {
 		// address would otherwise start unrelated work past fixture cleanup.
 		c.Request.RemoteAddr = ""
 		c.Set("id", 84)
+		setStudioSessionFixture(c, 84)
 		common.SetContextKey(c, constant.ContextKeyUserGroup, "default")
 		common.SetContextKey(c, constant.ContextKeyUsingGroup, "default")
 	})

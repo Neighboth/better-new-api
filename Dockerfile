@@ -28,6 +28,24 @@ COPY . .
 COPY --from=builder /build/web/dist ./web/dist
 RUN go build -ldflags "-s -w -X 'github.com/QuantumNous/new-api/common.Version=$(cat VERSION)'" -o new-api
 
+# This root is copied as data, never mounted from the API host's live /usr or
+# /etc. Node 24.5+ provides built-in checked HTTP_PROXY/HTTPS_PROXY support.
+FROM node:24.24.0-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS sandbox-node
+FROM debian:bookworm-slim@sha256:f06537653ac770703bc45b4b113475bd402f451e85223f0f2837acbf89ab020a AS sandbox-runtime
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl python3 python3-pip python3-venv python3-dev php-cli ruby lua5.4 golang-go build-essential pkg-config git libatomic1 libstdc++6 \
+    && update-ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /workspace /run/workspace-seed /run/sandbox-broker \
+    && touch /sandbox-worker \
+    && rmdir /tmp \
+    && ln -s /workspace/.tmp /tmp
+COPY --from=sandbox-node /usr/local/bin/node /usr/local/bin/node
+COPY --from=sandbox-node /usr/local/lib/node_modules /usr/local/lib/node_modules
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+    && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
+    && ln -s /usr/bin/lua5.4 /usr/local/bin/lua
+
 FROM debian:bookworm-slim@sha256:f06537653ac770703bc45b4b113475bd402f451e85223f0f2837acbf89ab020a
 ENV GODEBUG=tlsrsakex=1,x509sha1=1,tls10server=1,x509negativeserial=1
 
@@ -40,6 +58,7 @@ RUN apt-get update \
     && chown -R 10001:10001 /data /app/logs
 
 COPY --from=builder2 /build/new-api /
+COPY --from=sandbox-runtime / /opt/playground-runtime/
 COPY --from=builder2 /build/worker/binaries /worker/binaries
 COPY --from=builder2 /build/worker/binaries /data/worker/binaries
 COPY LICENSE NOTICE THIRD-PARTY-LICENSES.md /licenses/

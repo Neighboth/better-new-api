@@ -11,6 +11,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 
 import { api } from '@/lib/api'
 
+import type { TelemetryStats } from '../../lib/model-telemetry'
 import type { PricingModel } from '../../types'
 import { ModelDetailsArtificialAnalysis } from '../model-details-artificial-analysis'
 
@@ -97,13 +98,15 @@ const entry = {
   ],
 }
 
-function renderComponent() {
+function renderComponent(selectedModel = model, selectedGroup?: string) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
   return render(
     <QueryClientProvider client={client}>
-      <ModelDetailsArtificialAnalysis model={model} />
+      <ModelDetailsArtificialAnalysis
+        {...{ model: selectedModel, selectedGroup }}
+      />
     </QueryClientProvider>
   )
 }
@@ -273,6 +276,111 @@ test('unmatched model hides the Artificial Analysis section', async () => {
   ).not.toBeInTheDocument()
 })
 
+test('a model with Artificial Analysis disabled does not fetch or display cached benchmarks', async () => {
+  mockEntry(entry)
+  renderComponent({
+    ...model,
+    artificial_analysis_disabled: true,
+  } as PricingModel)
+  expect(api.get).not.toHaveBeenCalled()
+  expect(
+    screen.queryByRole('region', { name: 'Artificial Analysis' })
+  ).not.toBeInTheDocument()
+})
+
+test('official input price is distinct from the actual site token price', async () => {
+  mockEntry(entry)
+  renderComponent({ ...model, model_ratio: 0.175, completion_ratio: 4 })
+  await screen.findByRole('heading', { name: 'Artificial Analysis' })
+  const card = screen.getByText(
+    'Input price (per 1M tokens) (Official API)'
+  ).parentElement
+  expect(card).toHaveTextContent('$1.25')
+  expect(card).toHaveTextContent(/\$0[.,]35/)
+  expect(card).toHaveTextContent('(this site)')
+  const speedCard = screen.getByText(
+    'Median output speed (Official API)'
+  ).parentElement
+  expect(speedCard).toHaveTextContent('120')
+  expect(speedCard).not.toHaveTextContent('(this site)')
+})
+
+test('P95 speed and first-token time appear beside the official metrics and only on the selected comparison row', async () => {
+  mockEntry(entry)
+  const empty = { '50': null, '75': null, '90': null, '95': null, '99': null }
+  const metrics: TelemetryStats = {
+    requests: 20,
+    failed: 1,
+    usage_requests: 19,
+    prompt_tokens: 50,
+    reasoning_tokens: 2,
+    completion_tokens: 300,
+    cache_read_tokens: 0,
+    cache_observed: false,
+    availability: 95,
+    percentiles: {
+      throughput_tps: { ...empty, '50': 20, '95': 35 },
+      ttft_ms: { ...empty, '50': 100, '95': 400 },
+      latency_ms: empty,
+      end_to_end_ms: empty,
+    },
+  }
+  const client = new QueryClient()
+  render(
+    <QueryClientProvider client={client}>
+      <ModelDetailsArtificialAnalysis
+        model={model}
+        percentile='95'
+        localMetrics={metrics}
+      />
+    </QueryClientProvider>
+  )
+  const speed = (await screen.findByText('Median output speed (Official API)'))
+    .parentElement
+  expect(speed).toHaveTextContent(/120.*35.0 t\/s.*P95/)
+  expect(
+    screen.getByText('Time to first token (Official API)').parentElement
+  ).toHaveTextContent(/400ms.*P95/)
+  for (const [metric, value] of [
+    ['Output speed', '35.0 t/s'],
+    ['Time to first token', '400ms'],
+  ]) {
+    await userEvent.click(screen.getByRole('button', { name: metric }))
+    const rows = within(
+      screen.getByRole('list', { name: 'Model comparison chart' })
+    ).getAllByRole('listitem')
+    const local = rows.filter((row) => row.textContent?.includes('P95'))
+    expect(local).toHaveLength(1)
+    expect(local[0]).toHaveTextContent('This model')
+    expect(local[0]).toHaveTextContent(value)
+  }
+  client.clear()
+})
+
+test('official output price shows the real site price beneath it and only annotates the selected comparison', async () => {
+  mockEntry(entry)
+  renderComponent({ ...model, model_ratio: 0.175, completion_ratio: 4 })
+  await screen.findByRole('heading', { name: 'Artificial Analysis' })
+  const card = screen.getByText(
+    'Output price (per 1M tokens) (Official API)'
+  ).parentElement
+  expect(card).toHaveTextContent('$10')
+  expect(card).toHaveTextContent(/\$1[.,]4/)
+  expect(card?.textContent).toMatch(/\$10.*\$1[.,]4/)
+  await userEvent.click(
+    screen.getByRole('button', { name: 'Output price (per 1M tokens)' })
+  )
+  const rows = within(
+    screen.getByRole('list', { name: 'Model comparison chart' })
+  ).getAllByRole('listitem')
+  expect(
+    rows.find((row) => row.textContent?.includes('This model'))
+  ).toHaveTextContent(/\$1[.,]4/)
+  expect(
+    rows.filter((row) => row.textContent?.includes('(this site)'))
+  ).toHaveLength(1)
+})
+
 test('load failure shows an error state whose retry button fetches again', async () => {
   vi.mocked(api.get)
     .mockRejectedValueOnce(new Error('offline'))
@@ -288,4 +396,41 @@ test('load failure shows an error state whose retry button fetches again', async
       screen.queryByText('Artificial Analysis data could not be loaded.')
     ).not.toBeInTheDocument()
   )
+})
+
+test('site prices follow the selected group rather than a cheaper available group', async () => {
+  mockEntry(entry)
+  renderComponent(
+    {
+      ...model,
+      model_ratio: 0.175,
+      completion_ratio: 4,
+      enable_groups: ['default', 'premium'],
+      group_ratio: { default: 1, premium: 2 },
+    },
+    'premium'
+  )
+  await screen.findByRole('heading', { name: 'Artificial Analysis' })
+  expect(
+    screen.getByText('Input price (per 1M tokens) (Official API)').parentElement
+  ).toHaveTextContent(/\$0[.,]7/)
+  expect(
+    screen.getByText('Output price (per 1M tokens) (Official API)')
+      .parentElement
+  ).toHaveTextContent(/\$2[.,]8/)
+})
+
+test('context and release metadata are visible without opening a benchmark category', async () => {
+  mockEntry({
+    ...entry,
+    data: {
+      ...modelPayload,
+      context_window: 128000,
+      release_date: '2026-01-02',
+    },
+  })
+  renderComponent()
+  await screen.findByRole('heading', { name: 'Artificial Analysis' })
+  expect(screen.getByText('Context window')).toBeVisible()
+  expect(screen.getByText('2026-01-02')).toBeVisible()
 })

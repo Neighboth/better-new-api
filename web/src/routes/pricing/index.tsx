@@ -24,6 +24,7 @@ import { getFreshModuleAccess } from '@/lib/nav-modules'
 import { useAuthStore } from '@/stores/auth-store'
 
 const pricingSearchSchema = z.object({
+  model: z.string().optional(),
   search: z.string().optional(),
   sort: z.string().optional(),
   vendor: z.string().optional(),

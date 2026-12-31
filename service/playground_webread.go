@@ -113,13 +113,23 @@ sys.exit(0 if d.get("ok") else 1)'
 // the worker workspace so Python/JS/PHP/Ruby/Shell code can call webread(url)
 // directly instead of exposing a separate model tool.
 func ensureSandboxWebreadHelpers(workspaceDir string) {
+	root, err := os.OpenRoot(workspaceDir)
+	if err != nil {
+		return
+	}
+	defer root.Close()
 	write := func(rel, content string, mode os.FileMode) {
-		path := filepath.Join(workspaceDir, rel)
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		if err := root.MkdirAll(filepath.Dir(rel), 0o700); err != nil {
 			return
 		}
-		_ = os.WriteFile(path, []byte(content), mode)
-		_ = os.Chmod(path, mode)
+		// A user may have installed their own module here. Never truncate or
+		// chmod it, and never follow a guest link outside this directory handle.
+		file, err := root.OpenFile(rel, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+		if err != nil {
+			return
+		}
+		_, _ = file.WriteString(content)
+		_ = file.Close()
 	}
 	write(filepath.Join(".pylibs", "webread.py"), sandboxPythonWebread, 0o644)
 	write(filepath.Join(".webtools", "webread.php"), sandboxPHPWebread, 0o644)

@@ -41,6 +41,9 @@ import { Label } from '@/components/ui/label'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { api } from '@/lib/api'
 
+import { LogPayloadMediaList, type LogPayloadMedia } from './log-payload-media'
+import { LogPayloadNotices } from './log-payload-notices'
+
 interface LogPayloadResponse {
   available: boolean
   request_id?: string
@@ -58,6 +61,11 @@ interface LogPayloadResponse {
   status_code?: number
   inline_allowed?: boolean
   truncated?: boolean
+  media?: LogPayloadMedia[]
+  notices?: string[]
+  capture_version?: number
+  raw_request?: unknown
+  tools?: unknown
 }
 
 const HIDDEN_MARKERS = /\[GİZLENDİ\]|\[hidden\]/g
@@ -140,13 +148,15 @@ export function LogPayloadSection(props: {
 
   const payloadQuery = useQuery({
     queryKey: ['usage-log-payload', props.logId, props.requestId],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const res = await api.get<{
         success: boolean
         data?: LogPayloadResponse
       }>(`/api/log/${props.logId}/payload`, {
         params: props.requestId ? { request_id: props.requestId } : undefined,
         skipErrorHandler: true,
+        signal,
+        disableDuplicate: true,
       })
       return res.data?.data ?? { available: false }
     },
@@ -274,17 +284,11 @@ export function LogPayloadSection(props: {
         </div>
       )}
 
-      {(data.truncated || !data.inline_allowed) && (
-        <div className='bg-muted/40 text-muted-foreground rounded-lg border px-3 py-2 text-[11px]'>
-          {t(
-            'Showing a structured preview of a large payload ({{chars}} chars, {{lines}} lines). Download the full file using the buttons above.',
-            {
-              chars: (data.total_chars ?? 0).toLocaleString(),
-              lines: (data.total_lines ?? 0).toLocaleString(),
-            }
-          )}
-        </div>
-      )}
+      <LogPayloadNotices
+        notices={data.notices}
+        captureVersion={data.capture_version}
+        truncated={data.truncated}
+      />
 
       <div className='space-y-2.5'>
         {/* System Prompt Box */}
@@ -307,16 +311,7 @@ export function LogPayloadSection(props: {
 
         {/* Structured Message Boxes */}
         {(() => {
-          const visibleMessages = (data.messages ?? []).filter((m) => {
-            if (
-              data.system_prompt &&
-              (m.role === 'system' || m.role === 'developer') &&
-              m.content === data.system_prompt
-            ) {
-              return false
-            }
-            return true
-          })
+          const visibleMessages = data.messages ?? []
           if (visibleMessages.length > 0) {
             return (
               <div className='space-y-2'>
@@ -330,12 +325,15 @@ export function LogPayloadSection(props: {
                   )
                 </div>
                 <div className='max-h-72 space-y-2 overflow-y-auto pr-0.5'>
-                  {visibleMessages.map((m) => {
+                  {visibleMessages.map((m, index) => {
                     const meta = getRoleMeta(m.role)
                     const RoleIcon = meta.icon
                     return (
                       <div
-                        key={`${m.role}:${m.content}`}
+                        // Retained payload messages are immutable and have no provider ID;
+                        // their position in the supplied history is the stable identity.
+                        // eslint-disable-next-line react/no-array-index-key
+                        key={index}
                         className='bg-card overflow-hidden rounded-lg border shadow-xs'
                       >
                         <div
@@ -382,6 +380,27 @@ export function LogPayloadSection(props: {
           }
           return null
         })()}
+
+        <LogPayloadMediaList
+          logId={props.logId}
+          requestId={props.requestId}
+          media={data.media}
+          direction='request'
+        />
+
+        {data.raw_request != null && (
+          <details className='bg-card rounded-lg border p-3 text-xs'>
+            <summary className='cursor-pointer font-medium'>
+              {t('Full retained request JSON')}
+            </summary>
+            <pre className='max-h-80 overflow-auto pt-2 font-mono text-[11px] break-words whitespace-pre-wrap'>
+              {localizeHiddenMarkers(
+                JSON.stringify(data.raw_request, null, 2),
+                hiddenLabel
+              )}
+            </pre>
+          </details>
+        )}
 
         {/* Reasoning Box */}
         {data.reasoning && (
@@ -446,6 +465,12 @@ export function LogPayloadSection(props: {
             </pre>
           </div>
         )}
+        <LogPayloadMediaList
+          logId={props.logId}
+          requestId={props.requestId}
+          media={data.media}
+          direction='response'
+        />
       </div>
     </div>
   )

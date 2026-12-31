@@ -105,26 +105,31 @@ func TestExecutePlaygroundCodeEmbeddedEnginesAndJail(t *testing.T) {
 		UserID:       1,
 		ChatUUID:     "chat1",
 		Language:     "javascript",
-		Code:         `fs.writeFileSync("out.txt", "val=" + process.env.MY_KEY); console.log(fs.readFileSync("out.txt"));`,
+		Code:         `fs.writeFileSync("out.txt", "val=" + process.env.MY_KEY); console.log(fs.readFileSync("out.txt", "utf8"));`,
 		WorkspaceDir: ws,
 		Env:          map[string]string{"MY_KEY": "secret-42"},
 	})
 	require.NoError(t, err)
-	assert.Equal(t, 0, res.ExitCode)
+	assert.Equal(t, 0, res.ExitCode, "%s", res.Stderr)
 	assert.Contains(t, res.Stdout, "val=secret-42")
 	assert.Contains(t, res.FilesCreated, "out.txt")
 
-	// 2. Jail escape MUST be rejected
+	// 2. A real OS image has its own /etc. Check a known host-only file,
+	// rather than relying on the image lacking a particular public file.
+	outside := filepath.Join(t.TempDir(), "host-only.txt")
+	require.NoError(t, os.WriteFile(outside, []byte("host-canary"), 0600))
 	resEscape, err := ExecutePlaygroundCode(context.Background(), SandboxExecRequest{
 		UserID:       1,
 		ChatUUID:     "chat1",
 		Language:     "javascript",
-		Code:         `fs.readFileSync("../../etc/passwd")`,
+		Env:          map[string]string{"OUTSIDE": "../.." + outside},
+		Code:         `console.log(fs.readFileSync(process.env.OUTSIDE, "utf8"))`,
 		WorkspaceDir: ws,
 	})
 	require.NoError(t, err)
 	assert.NotEqual(t, 0, resEscape.ExitCode)
-	assert.Contains(t, resEscape.Stderr, "escapes sandbox workspace")
+	assert.Contains(t, resEscape.Stderr, "ENOENT")
+	assert.NotContains(t, resEscape.Stdout, "host-canary")
 
 	// 3. Python embedded evaluator
 	resPy, err := ExecutePlaygroundCode(context.Background(), SandboxExecRequest{
@@ -147,7 +152,7 @@ func TestExecutePlaygroundCodeEmbeddedEnginesAndJail(t *testing.T) {
 		WorkspaceDir: ws,
 	})
 	require.NoError(t, err)
-	assert.Equal(t, 0, resGo.ExitCode)
+	assert.Equal(t, 0, resGo.ExitCode, "%s", resGo.Stderr)
 	assert.Contains(t, resGo.Stdout, "hello-yaegi 42")
 
 	// 5. Lua (Gopher-Lua)
@@ -222,7 +227,7 @@ func TestSandboxPublicHTTPFetchUsesCheckedBroker(t *testing.T) {
 		WorkspaceDir: t.TempDir(),
 	})
 	require.NoError(t, err)
-	assert.Equal(t, 0, result.ExitCode)
+	assert.Equal(t, 0, result.ExitCode, "%s", result.Stderr)
 	assert.Contains(t, result.Stdout, "200")
 }
 

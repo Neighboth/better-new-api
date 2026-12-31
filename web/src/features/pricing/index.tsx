@@ -1,3 +1,5 @@
+import { useNavigate, useSearch } from '@tanstack/react-router'
+import { Maximize2 } from 'lucide-react'
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -16,11 +18,12 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { PublicLayout } from '@/components/layout'
 import { PageTransition } from '@/components/page-transition'
+import { Button } from '@/components/ui/button'
 
 import {
   LoadingSkeleton,
@@ -35,12 +38,19 @@ import {
 import { EXCLUDED_GROUPS, VIEW_MODES } from './constants'
 import { useFilters } from './hooks/use-filters'
 import { usePricingData } from './hooks/use-pricing-data'
+import { withoutSelectedModel, withSelectedModel } from './lib/model-navigation'
 
 export function Pricing() {
   const { t } = useTranslation()
+  const navigate = useNavigate({ from: '/pricing/' })
+  const search = useSearch({ from: '/pricing/' })
   const [selectedModelName, setSelectedModelName] = useState<string | null>(
-    null
+    search.model ?? null
   )
+
+  useEffect(() => {
+    setSelectedModelName(search.model ?? null)
+  }, [search.model])
 
   const {
     models,
@@ -84,9 +94,51 @@ export function Pricing() {
     clearSearch,
   } = useFilters(models || [])
 
-  const handleModelClick = useCallback((modelName: string) => {
-    setSelectedModelName(modelName)
-  }, [])
+  const handleModelClick = useCallback(
+    (modelName: string) => {
+      setSelectedModelName(modelName)
+      navigate({
+        to: '/pricing',
+        search: (prev) => withSelectedModel(prev, modelName),
+      })
+    },
+    [navigate]
+  )
+
+  const handleDrawerOpenChange = useCallback(
+    (open: boolean) => {
+      if (!open) {
+        setSelectedModelName(null)
+        navigate({
+          to: '/pricing',
+          search: (prev) => withoutSelectedModel(prev),
+        })
+      }
+    },
+    [navigate]
+  )
+
+  const handleExpandModel = useCallback(
+    (modelName: string) => {
+      navigate({
+        to: '/pricing/$modelId',
+        params: { modelId: modelName },
+        search: {
+          search: search.search,
+          sort: search.sort,
+          vendor: search.vendor,
+          group: search.group,
+          quotaType: search.quotaType,
+          endpointType: search.endpointType,
+          tag: search.tag,
+          tokenUnit: search.tokenUnit,
+          view: search.view,
+          rechargePrice: search.rechargePrice,
+        },
+      })
+    },
+    [navigate, search]
+  )
 
   const selectedModel = useMemo(
     () =>
@@ -265,9 +317,18 @@ export function Pricing() {
           {selectedModel && (
             <ModelDetailsDrawer
               open={Boolean(selectedModel)}
-              onOpenChange={(open) => {
-                if (!open) setSelectedModelName(null)
-              }}
+              onOpenChange={handleDrawerOpenChange}
+              headerActions={
+                <Button
+                  variant='outline'
+                  size='sm'
+                  className='h-8 gap-1.5'
+                  onClick={() => handleExpandModel(selectedModel.model_name)}
+                >
+                  <Maximize2 className='size-3.5' />
+                  {t('Full page')}
+                </Button>
+              }
               model={selectedModel}
               groupRatio={groupRatio || {}}
               usableGroup={usableGroup || {}}
@@ -283,6 +344,7 @@ export function Pricing() {
               tokenUnit={tokenUnit}
               showRechargePrice={showRechargePrice}
               alwaysCacheHit={alwaysCacheHit}
+              selectedGroup={groupFilter}
             />
           )}
         </PageTransition>

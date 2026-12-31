@@ -64,7 +64,6 @@ import {
 } from '@/components/ui/dialog'
 import { IconBadge, type IconBadgeTone } from '@/components/ui/icon-badge'
 import { Progress } from '@/components/ui/progress'
-import { Separator } from '@/components/ui/separator'
 import {
   Table,
   TableBody,
@@ -75,6 +74,7 @@ import {
 } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { TitledCard } from '@/components/ui/titled-card'
+import { MailDialog } from '@/features/users/components/mail-dialog'
 import {
   UserGovernanceActionDialog,
   type GovernanceActionMode,
@@ -179,6 +179,7 @@ export function UserDetail() {
   const [warningToDelete, setWarningToDelete] =
     useState<UserDetailWarning | null>(null)
   const [hardDeleteOpen, setHardDeleteOpen] = useState(false)
+  const [mailOpen, setMailOpen] = useState(false)
 
   // A stale/guest link such as /users/0 must not render an empty detail page
   // (or fire admin requests with an invalid id). Return to the user list.
@@ -348,6 +349,11 @@ export function UserDetail() {
     currentUser !== undefined &&
     currentUser.role > user.role &&
     hasPermission(currentUser, ADMIN_PERMISSION_RESOURCES.USER, 'delete')
+  const canSendMail = Boolean(
+    currentUser &&
+    currentUser.role > user.role &&
+    hasPermission(currentUser, ADMIN_PERMISSION_RESOURCES.USER, 'write')
+  )
   const requestsBalance = user.requests_balance
   const tokensBalance = user.tokens_balance
   const fineTuningJobs = data.fine_tuning_jobs ?? []
@@ -417,15 +423,30 @@ export function UserDetail() {
             <ArrowLeft className='size-4' />
             {t('Back to users')}
           </Button>
-          <Button
-            variant='outline'
-            size='sm'
-            onClick={() => void refetch()}
-            disabled={isFetching}
-          >
-            <RefreshCw className={cn('size-4', isFetching && 'animate-spin')} />
-            {t('Refresh')}
-          </Button>
+          <div className='flex flex-wrap items-center gap-2'>
+            {canSendMail && (
+              <Button
+                variant='outline'
+                size='sm'
+                disabled={!user.email}
+                onClick={() => setMailOpen(true)}
+              >
+                <Mail className='size-4' />
+                {t('Send mail')}
+              </Button>
+            )}
+            <Button
+              variant='outline'
+              size='sm'
+              onClick={() => void refetch()}
+              disabled={isFetching}
+            >
+              <RefreshCw
+                className={cn('size-4', isFetching && 'animate-spin')}
+              />
+              {t('Refresh')}
+            </Button>
+          </div>
         </div>
 
         {/* Vibrant Hero Header */}
@@ -925,7 +946,6 @@ export function UserDetail() {
                       value={tokensBalance.toLocaleString()}
                     />
                   )}
-                  <Separator className='my-2' />
                   <DetailRow
                     label={t('Referral balance')}
                     value={
@@ -1465,6 +1485,18 @@ export function UserDetail() {
         </Tabs>
       </div>
 
+      {canSendMail && (
+        <MailDialog
+          key={userId}
+          open={mailOpen}
+          onOpenChange={setMailOpen}
+          directRecipient={{
+            id: user.id,
+            username: user.username,
+            email: user.email ?? '',
+          }}
+        />
+      )}
       <UserGovernanceActionDialog
         open={Boolean(govMode)}
         mode={govMode}

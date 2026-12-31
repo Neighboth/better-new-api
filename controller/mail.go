@@ -12,6 +12,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service/authz"
 	"github.com/QuantumNous/new-api/service/mail"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 
@@ -24,6 +25,10 @@ const (
 	maxMailContentLength = 200000
 	maxMailRecipients    = 50000
 )
+
+// The dispatcher is the external delivery boundary; controller tests replace it
+// rather than opening SMTP connections or starting background delivery jobs.
+var dispatchMailCampaign = mail.SendCampaign
 
 // MailCampaignRequest is the message of the page of the users.
 type MailCampaignRequest struct {
@@ -39,7 +44,8 @@ type MailCampaignRequest struct {
 	// AllUsers sends the message to every user of the installation.
 	AllUsers bool `json:"all_users"`
 	// UserIds sends the message to the selected users.
-	UserIds []int `json:"user_ids"`
+	UserIds      []int `json:"user_ids"`
+	DirectUserID int   `json:"direct_user_id"`
 	// Test sends the message to the address of the administrator only.
 	Test bool `json:"test"`
 	// TestEmail is the address of the test message. An empty value sends the
@@ -177,6 +183,23 @@ func SendMailCampaign(c *gin.Context) {
 	}
 
 	userId := c.GetInt("id")
+	var directRecipient *model.MailRecipient
+	if req.DirectUserID != 0 {
+		if req.DirectUserID < 0 || req.AllUsers || len(req.UserIds) > 0 || req.Test || req.TestEmail != "" {
+			common.ApiErrorMsg(c, "A direct message must have exactly one fixed recipient.")
+			return
+		}
+		if userId <= 0 || !authz.Can(userId, c.GetInt("role"), authz.UserWrite) {
+			c.JSON(http.StatusForbidden, gin.H{"success": false, "message": "Permission denied"})
+			return
+		}
+		var err error
+		directRecipient, err = model.DirectMailRecipient(req.DirectUserID, c.GetInt("role"), req.Promotional)
+		if err != nil {
+			c.JSON(http.StatusForbidden, gin.H{"success": false, "message": "The recipient is not available for this message."})
+			return
+		}
+	}
 
 	if req.Test {
 		address := strings.TrimSpace(req.TestEmail)
@@ -201,7 +224,9 @@ func SendMailCampaign(c *gin.Context) {
 	}
 
 	ids := normalizeIds(req.UserIds)
-	if req.AllUsers {
+	if directRecipient != nil {
+		ids = []int{directRecipient.Id}
+	} else if req.AllUsers {
 		// The audience of the whole installation never narrows to the ids a
 		// client may have sent along with the flag.
 		ids = nil
@@ -218,14 +243,19 @@ func SendMailCampaign(c *gin.Context) {
 
 	audience := "selected"
 	userIds := ""
-	if req.AllUsers {
+	if directRecipient != nil {
+		audience = "direct"
+		userIds = mail.FormatUserIds(ids)
+	} else if req.AllUsers {
 		audience = "all"
 	} else {
 		userIds = mail.FormatUserIds(ids)
 	}
 
 	total := 0
-	if req.AllUsers {
+	if directRecipient != nil {
+		total = 1
+	} else if req.AllUsers {
 		audienceCount, err := model.CountMailAudience()
 		if err != nil {
 			common.ApiError(c, err)
@@ -263,7 +293,7 @@ func SendMailCampaign(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	mail.SendCampaign(campaign.Id)
+	dispatchMailCampaign(campaign.Id)
 	common.ApiSuccess(c, gin.H{"campaign_id": campaign.Id, "total": total})
 }
 

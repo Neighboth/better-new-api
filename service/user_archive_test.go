@@ -30,8 +30,16 @@ func TestPayloadTextIncludesRetainedToolsRawRequestAndStatus(t *testing.T) {
 		Response:   "retained response",
 	}
 	text := FormatLogPayloadAsText(p)
-	assert.Contains(t, text, string(p.Tools))
-	assert.Contains(t, text, string(p.RawRequest))
+	// The archive re-encodes retained JSON after redaction. The complete
+	// object and array contents matter, not the ordering of object keys.
+	_, retained, ok := strings.Cut(text, "CLIENT TOOLS (RETAINED JSON) ================\n")
+	require.True(t, ok)
+	tools, retained, ok := strings.Cut(retained, "\n\n================ FULL RETAINED REQUEST JSON ================\n")
+	require.True(t, ok)
+	request, _, ok := strings.Cut(retained, "\n\n================ RESPONSE ================\n")
+	require.True(t, ok)
+	assert.JSONEq(t, string(p.Tools), tools)
+	assert.JSONEq(t, string(p.RawRequest), request)
 	assert.Contains(t, text, "Status Code: 201")
 	assert.Contains(t, text, p.Messages[0].Content)
 	assert.Contains(t, text, p.Response)
@@ -142,6 +150,9 @@ func TestUserArchiveFormatsExportOwnedPayloadOnceAndAllUsageMetadata(t *testing.
 			}
 			assert.Equal(t, 1, payloadCount)
 			assert.Equal(t, 2, usageCount)
+			assert.Contains(t, entries["usage_logs/log-1.txt"], "IP: 203.0.113.7\n")
+			assert.Contains(t, entries["log_payloads/request-1.txt"], "IP: 203.0.113.7\n")
+			assert.Contains(t, entries["usage_logs/log-2.txt"], "IP: Not retained\n")
 			assert.Contains(t, entries["manifest.json"], "256 KiB")
 			assert.Contains(t, entries["records/account.jsonl"], "archive-owner")
 			dir := filepath.Dir(archive.Path)

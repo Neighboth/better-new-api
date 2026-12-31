@@ -169,3 +169,58 @@ it('hides permanent deletion when the operator lacks permission or target role h
     screen.queryByRole('button', { name: 'Permanently delete' })
   ).not.toBeInTheDocument()
 })
+
+it('offers mail for archived accounts with user write permission and strict role hierarchy', async () => {
+  mocks.currentUser = {
+    id: 7,
+    role: 10,
+    permissions: { admin_permissions: { user: { write: true } } },
+  }
+  mocks.getUserDetail.mockResolvedValue(archivedUserDetail())
+  renderDetail()
+  expect(await screen.findByRole('button', { name: 'Send mail' })).toBeVisible()
+})
+
+it('does not offer mail without write permission', async () => {
+  mocks.currentUser = {
+    id: 7,
+    role: 10,
+    permissions: { admin_permissions: { user: { write: false } } },
+  }
+  mocks.getUserDetail.mockResolvedValue(archivedUserDetail())
+  renderDetail()
+  await screen.findAllByText('Archived User')
+  expect(
+    screen.queryByRole('button', { name: 'Send mail' })
+  ).not.toBeInTheDocument()
+})
+
+it.each([10, 100])(
+  'does not offer mail to an equal or higher target role (%s)',
+  async (role) => {
+    mocks.currentUser = {
+      id: 7,
+      role: 10,
+      permissions: { admin_permissions: { user: { write: true } } },
+    }
+    const detail = archivedUserDetail()
+    detail.data.user.role = role
+    mocks.getUserDetail.mockResolvedValue(detail)
+    renderDetail()
+    await screen.findAllByText('Archived User')
+    expect(
+      screen.queryByRole('button', { name: 'Send mail' })
+    ).not.toBeInTheDocument()
+  }
+)
+
+it('uses only the balance list divider above referral balance', async () => {
+  mocks.getUserDetail.mockResolvedValue(archivedUserDetail())
+  renderDetail()
+  const label = await screen.findByText('Referral balance', { selector: 'dt' })
+  const list = label.closest('dl')
+  expect(list).toHaveClass('divide-y')
+  expect(
+    list?.querySelector('[data-slot="separator"], [role="separator"]')
+  ).toBeNull()
+})

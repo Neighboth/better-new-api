@@ -96,6 +96,10 @@ const serverErrorMessageKeys = {
     'Top-up failed because your wallet balance has reached the maximum allowed limit. Contact the administrator.',
   TOPUP_AMOUNT_TOO_LARGE: 'The maximum single top-up amount is {{max}}.',
   REDEEM_FAILED: 'Redemption failed, please try again later',
+  REDEEM_LIMIT_REACHED: 'Redemption code usage limit reached',
+  REDEEM_ALREADY_USED: 'You have already used this redemption code',
+  REDEMPTION_INVALID_LIMIT:
+    'Distinct-account limit must be an integer between 0 and 2147483647',
   REDEEM_INVALID_AMOUNT: 'This redemption code has an invalid amount',
   REDEEM_BALANCE_LIMIT:
     'Your balance cannot accept this redemption code. Contact the administrator.',

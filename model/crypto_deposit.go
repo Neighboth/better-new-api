@@ -39,10 +39,16 @@ type CryptoDeposit struct {
 	Network       string  `json:"network" gorm:"type:varchar(50);index"`
 	Address       string  `json:"address" gorm:"type:varchar(255)"`
 	Amount        float64 `json:"amount"` // USD money amount
-	Quota         int64   `json:"quota"`  // Quota to add
+	AmountUSD     string  `json:"amount_usd" gorm:"type:varchar(40);not null;default:''"`
+	Quota         int64   `json:"quota"` // Quota to add; zero for model donations
+	Purpose       string  `json:"purpose" gorm:"type:varchar(24);not null;default:'wallet_topup';index"`
+	ModelID       int     `json:"model_id" gorm:"index;default:0"`
 	ReferenceCode string  `json:"reference_code" gorm:"unique;type:varchar(64);index"`
 	TradeNo       string  `json:"trade_no" gorm:"unique;type:varchar(100);index"`
 	TxHash        string  `json:"tx_hash" gorm:"type:varchar(255);index"`
+	// Nullable unique claim: multiple unsubmitted or rejected notices are
+	// allowed, but two pending/approved notices cannot claim one transfer.
+	TxClaim       *string `json:"-" gorm:"size:64;uniqueIndex"`
 	SenderAddress string  `json:"sender_address" gorm:"type:varchar(255)"`
 	Status        string  `json:"status" gorm:"type:varchar(20);index;default:'pending'"` // pending, approved, rejected
 	RejectReason  string  `json:"reject_reason" gorm:"type:text"`
@@ -92,45 +98,59 @@ func SubmitCryptoTxHash(userId int, depositId int, txHash string, senderAddress 
 		return nil, errors.New("İşlem Özeti (TxID / Hash) boş bırakılamaz")
 	}
 
-	var duplicateCount int64
-	// Check if this txHash is already used by another non-rejected deposit
-	err := DB.Model(&CryptoDeposit{}).
-		Where("tx_hash = ? AND status != ? AND id != ?", txHash, CryptoDepositStatusRejected, depositId).
-		Count(&duplicateCount).Error
+	if len(txHash) > 255 || len(senderAddress) > 255 || userId <= 0 || depositId <= 0 {
+		return nil, ErrPaymentConflict
+	}
+	deposit := &CryptoDeposit{}
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		if err := lockForUpdate(tx).Where("id = ? AND user_id = ?", depositId, userId).First(deposit).Error; err != nil {
+			return errors.New("ödeme kaydı bulunamadı")
+		}
+		if deposit.Status != CryptoDepositStatusPending {
+			return errors.New("bu ödeme talebi zaten sonuçlandırılmış")
+		}
+		if deposit.TxHash != "" {
+			if deposit.TxHash == txHash && deposit.SenderAddress == senderAddress {
+				return nil // Acknowledgement lost; the original notice is immutable.
+			}
+			return ErrPaymentConflict
+		}
+		// Older transfers predate tx_claim. Keep checking them without changing
+		// historical accounting or requiring a destructive deduplication migration.
+		var duplicates int64
+		if err := tx.Model(&CryptoDeposit{}).Where("tx_hash = ? AND status <> ?", txHash, CryptoDepositStatusRejected).Count(&duplicates).Error; err != nil {
+			return ErrPaymentConflict
+		}
+		if duplicates != 0 {
+			return errors.New("bu TxID / İşlem Özeti zaten başka bir ödemede kullanılmış veya onay bekliyor")
+		}
+		claim := common.Sha256([]byte(txHash))
+		result := tx.Model(deposit).Where("user_id = ? AND status = ? AND tx_claim IS NULL", userId, CryptoDepositStatusPending).
+			Updates(map[string]any{"tx_hash": txHash, "tx_claim": claim, "sender_address": senderAddress})
+		if result.Error != nil || result.RowsAffected != 1 {
+			return ErrPaymentConflict
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	if duplicateCount > 0 {
-		return nil, errors.New("bu TxID / İşlem Özeti zaten başka bir ödemede kullanılmış veya onay bekliyor")
-	}
-
-	deposit := &CryptoDeposit{}
-	err = DB.Where("id = ? AND user_id = ?", depositId, userId).First(deposit).Error
-	if err != nil {
-		return nil, errors.New("ödeme kaydı bulunamadı")
-	}
-
-	if deposit.Status != CryptoDepositStatusPending {
-		return nil, errors.New("bu ödeme talebi zaten sonuçlandırılmış")
-	}
-
-	deposit.TxHash = txHash
-	if senderAddress != "" {
-		deposit.SenderAddress = senderAddress
-	}
-
-	err = DB.Save(deposit).Error
-	return deposit, err
+	return deposit, nil
 }
 
-func GetUserCryptoDeposits(userId int, offset int, limit int) ([]*CryptoDeposit, int64, error) {
+func GetUserCryptoDeposits(userId int, offset int, limit int, purpose string) ([]*CryptoDeposit, int64, error) {
 	var deposits []*CryptoDeposit
 	var total int64
-	err := DB.Model(&CryptoDeposit{}).Where("user_id = ?", userId).Count(&total).Error
-	if err != nil {
+	countQuery := DB.Model(&CryptoDeposit{}).Where("user_id = ?", userId)
+	listQuery := DB.Where("user_id = ?", userId)
+	if purpose == PaymentPurposeDonation || purpose == PaymentPurposeWallet {
+		countQuery = countQuery.Where("purpose = ?", purpose)
+		listQuery = listQuery.Where("purpose = ?", purpose)
+	}
+	if err := countQuery.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
-	err = DB.Where("user_id = ?", userId).
+	err := listQuery.
 		Order("id desc").
 		Offset(offset).
 		Limit(limit).
@@ -167,6 +187,14 @@ func GetAdminCryptoDeposits(status string, keyword string, offset int, limit int
 }
 
 func ApproveCryptoDeposit(depositId int, adminUsername string, callerIp string) (*CryptoDeposit, error) {
+	var purpose string
+	if err := DB.Model(&CryptoDeposit{}).Where("id = ?", depositId).Select("purpose").Scan(&purpose).Error; err != nil {
+		return nil, err
+	}
+	if purpose == PaymentPurposeDonation {
+		return ApproveCryptoDonationDeposit(depositId, adminUsername, callerIp)
+	}
+
 	deposit := &CryptoDeposit{}
 	var quotaToAdd int
 
@@ -179,6 +207,9 @@ func ApproveCryptoDeposit(depositId int, adminUsername string, callerIp string) 
 			return errors.New("bu ödeme zaten sonuçlandırılmış")
 		}
 
+		if deposit.Purpose != PaymentPurposeWallet || deposit.ModelID != 0 || strings.TrimSpace(deposit.TxHash) == "" {
+			return ErrPaymentMethodMismatch
+		}
 		if deposit.Quota <= 0 || deposit.Quota > math.MaxInt32 {
 			return errors.New("invalid quota amount")
 		}
@@ -203,7 +234,9 @@ func ApproveCryptoDeposit(depositId int, adminUsername string, callerIp string) 
 			CompleteTime:    deposit.CompleteTime,
 			Status:          common.TopUpStatusSuccess,
 		}
-		_ = tx.Save(topUp).Error
+		if err := tx.Create(topUp).Error; err != nil {
+			return err
+		}
 
 		return creditTopUpQuota(tx, deposit.UserId, quotaToAdd, nil)
 	})
@@ -235,9 +268,27 @@ func RejectCryptoDeposit(depositId int, reason string) (*CryptoDeposit, error) {
 			return errors.New("this deposit has already been finalized")
 		}
 		deposit.Status = CryptoDepositStatusRejected
+		deposit.TxClaim = nil
 		deposit.RejectReason = strings.TrimSpace(reason)
 		deposit.CompleteTime = time.Now().Unix()
-		return tx.Save(deposit).Error
+		if err := tx.Save(deposit).Error; err != nil {
+			return err
+		}
+		if deposit.Purpose == PaymentPurposeDonation {
+			order, err := lockCryptoDonationOrderTx(tx, deposit)
+			if err != nil {
+				return err
+			}
+			result := tx.Model(order).Where("status = ? AND revision = ?", "pending", order.Revision).
+				Updates(map[string]any{"status": "cancelled", "revision": order.Revision + 1, "updated_at": deposit.CompleteTime})
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected != 1 {
+				return ErrPaymentConflict
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err

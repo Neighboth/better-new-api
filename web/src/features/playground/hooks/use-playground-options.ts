@@ -39,7 +39,11 @@ import { useEffect, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
-import { getPlaygroundRuntimeConfig, getUserGroups, getUserModels } from '../api'
+import {
+  getPlaygroundRuntimeConfig,
+  getUserGroups,
+  getUserModels,
+} from '../api'
 import {
   getGroupFallback,
   getModelFallback,
@@ -49,6 +53,7 @@ import {
 import type { GroupOption, ModelOption, PlaygroundConfig } from '../types'
 
 type UsePlaygroundOptionsParams = {
+  initialModel?: string
   currentGroup: string
   currentModel: string
   setGroups: (groups: GroupOption[]) => void
@@ -60,6 +65,7 @@ type UsePlaygroundOptionsParams = {
 }
 
 export function usePlaygroundOptions({
+  initialModel,
   currentGroup,
   currentModel,
   setGroups,
@@ -117,6 +123,7 @@ export function usePlaygroundOptions({
   })
 
   const appliedConfiguredDefaultRef = useRef(false)
+  const requestedModelRef = useRef('')
 
   const filteredModels = useMemo(() => {
     if (!modelsData) return undefined
@@ -139,10 +146,18 @@ export function usePlaygroundOptions({
   ])
 
   useEffect(() => {
-    if (!filteredModels) return
-
+    if (!filteredModels || isLoadingRuntimeConfig) return
     setModels(filteredModels)
-    if (isLoadingRuntimeConfig) return
+
+    const requested = initialModel?.trim() ?? ''
+    if (requested !== requestedModelRef.current) {
+      requestedModelRef.current = requested
+      if (requested && filteredModels.some((m) => m.value === requested)) {
+        appliedConfiguredDefaultRef.current = true
+        if (currentModel !== requested) updateConfig('model', requested)
+        return
+      }
+    }
 
     const configuredDefault = (
       runtimeConfig?.playground?.default_model ?? ''
@@ -178,6 +193,7 @@ export function usePlaygroundOptions({
     }
   }, [
     filteredModels,
+    initialModel,
     currentModel,
     isLoadingRuntimeConfig,
     runtimeConfig?.playground?.default_model,

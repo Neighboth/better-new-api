@@ -1,0 +1,355 @@
+import { zodResolver } from '@hookform/resolvers/zod'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useId } from 'react'
+import { useForm, type UseFormReturn } from 'react-hook-form'
+import { useTranslation } from 'react-i18next'
+import { z } from 'zod'
+
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+
+import { getPaymentGatewayConfigs, savePaymentGatewayConfig } from '../api'
+import { paymentCents } from '../lib/payment-validation'
+import {
+  paymentProviderNames,
+  type PaymentGatewayConfig,
+  type PaymentGatewayProfile,
+} from '../types'
+
+const profileSchema = z.object({
+  api_key: z.string(),
+  callback_secret: z.string(),
+  api_key_set: z.boolean().optional(),
+  callback_secret_set: z.boolean().optional(),
+  clear_credentials: z.boolean().optional(),
+  callback_origin: z.string(),
+  api_origin: z.string(),
+  checkout_origin: z.string(),
+  payout_address: z.string(),
+  pay_currency: z.string(),
+  outcome_currency: z.string(),
+  network: z.string(),
+  paygate_provider: z.string(),
+  test_case: z.string(),
+})
+const configSchema = z
+  .object({
+    provider: z.enum(['paygate', 'nowpayments', 'epayvista', 'cryptonow']),
+    enabled: z.boolean(),
+    sandbox: z.boolean(),
+    minimum_usd: z.string(),
+    maximum_usd: z.string(),
+    production: profileSchema,
+    test: profileSchema,
+  })
+  .refine(
+    (value) => {
+      const minimum = paymentCents(value.minimum_usd)
+      const maximum = paymentCents(value.maximum_usd)
+      return (
+        minimum !== null &&
+        maximum !== null &&
+        maximum >= minimum &&
+        maximum <= 500000n
+      )
+    },
+    {
+      path: ['minimum_usd'],
+      message: 'Enter an exact USD amount within the provider limits',
+    }
+  )
+
+function GatewayProfileFields(props: {
+  form: UseFormReturn<PaymentGatewayConfig>
+  environment: 'production' | 'test'
+  provider: PaymentGatewayConfig['provider']
+}) {
+  const { t } = useTranslation()
+  const id = useId()
+  const profile = props.form.watch(props.environment)
+  const fields: {
+    key: keyof PaymentGatewayProfile
+    label: string
+    secret?: boolean
+  }[] = [
+    { key: 'callback_origin', label: t('Merchant callback origin') },
+    { key: 'pay_currency', label: t('Payment currency code') },
+  ]
+  if (props.provider === 'paygate') {
+    fields.push(
+      { key: 'api_origin', label: t('Dedicated PayGate API origin') },
+      { key: 'checkout_origin', label: t('Merchant checkout origin') },
+      { key: 'payout_address', label: t('Payout wallet address') },
+      { key: 'paygate_provider', label: t('PayGate provider ID') }
+    )
+  } else {
+    fields.push(
+      { key: 'api_key', label: t('API key'), secret: true },
+      { key: 'callback_secret', label: t('Webhook secret'), secret: true }
+    )
+  }
+  if (props.provider === 'nowpayments') {
+    fields.push({ key: 'outcome_currency', label: t('Outcome currency code') })
+  }
+  if (props.provider === 'epayvista') {
+    fields.push({ key: 'network', label: t('Network code') })
+  }
+
+  return (
+    <div className='space-y-3'>
+      <div className='grid gap-4 sm:grid-cols-2'>
+        {fields.map((field) => {
+          const saved =
+            field.key === 'api_key'
+              ? profile.api_key_set
+              : profile.callback_secret_set
+          return (
+            <div key={field.key} className='space-y-1.5'>
+              <Label htmlFor={`${id}-${field.key}`}>{field.label}</Label>
+              <Input
+                id={`${id}-${field.key}`}
+                type={field.secret ? 'password' : 'text'}
+                autoComplete='off'
+                placeholder={
+                  field.secret && saved
+                    ? t('Saved; leave blank to keep')
+                    : undefined
+                }
+                {...props.form.register(`${props.environment}.${field.key}`)}
+              />
+            </div>
+          )
+        })}
+      </div>
+      {props.provider !== 'paygate' && (
+        <label className='flex items-center gap-2 text-sm'>
+          <input
+            type='checkbox'
+            {...props.form.register(`${props.environment}.clear_credentials`)}
+          />
+          {t('Clear credentials for this environment')}
+        </label>
+      )}
+      {props.environment === 'test' && props.provider === 'nowpayments' && (
+        <div className='space-y-1.5'>
+          <Label htmlFor={`${id}-case`}>{t('Sandbox test case')}</Label>
+          <select
+            id={`${id}-case`}
+            className='bg-background rounded-md border p-2 text-sm'
+            {...props.form.register('test.test_case')}
+          >
+            <option value=''>{t('Select')}</option>
+            <option value='success'>success</option>
+            <option value='common'>common</option>
+            <option value='failed'>failed</option>
+            <option value='partially_paid'>partially_paid</option>
+          </select>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function GatewayConfigForm(props: {
+  config: PaymentGatewayConfig
+  disabled?: boolean
+}) {
+  const { t } = useTranslation()
+  const id = useId()
+  const client = useQueryClient()
+  const form = useForm<PaymentGatewayConfig>({
+    resolver: zodResolver(configSchema),
+    defaultValues: props.config,
+  })
+  const mutation = useMutation({
+    mutationFn: savePaymentGatewayConfig,
+    retry: false,
+    onSuccess: async () => {
+      const value = form.getValues()
+      for (const environment of ['production', 'test'] as const) {
+        const profile = value[environment]
+        profile.api_key_set =
+          !profile.clear_credentials &&
+          (!!profile.api_key || profile.api_key_set)
+        profile.callback_secret_set =
+          !profile.clear_credentials &&
+          (!!profile.callback_secret || profile.callback_secret_set)
+        profile.api_key = ''
+        profile.callback_secret = ''
+        profile.clear_credentials = false
+      }
+      form.reset(value)
+      await client.invalidateQueries({ queryKey: ['payments'] })
+    },
+  })
+  const supportsSandbox =
+    props.config.provider === 'nowpayments' ||
+    props.config.provider === 'epayvista'
+  if (props.config.provider === 'cryptonow') {
+    return (
+      <div role='note' className='rounded-lg border p-4'>
+        <h4 className='font-medium'>CryptoNow</h4>
+        <p className='text-muted-foreground text-sm'>
+          {t(
+            'CryptoNow is disabled: an official merchant API and authenticated callback contract could not be verified.'
+          )}
+        </p>
+      </div>
+    )
+  }
+
+  return (
+    <form
+      className='space-y-4 rounded-lg border p-4'
+      onSubmit={form.handleSubmit((value) => mutation.mutate(value))}
+      data-no-autosubmit='true'
+    >
+      <h4 className='font-medium'>
+        {paymentProviderNames[props.config.provider]}
+      </h4>
+      <fieldset
+        disabled={props.disabled || mutation.isPending}
+        className='space-y-4'
+      >
+        <label className='flex items-center gap-2 text-sm'>
+          <input type='checkbox' {...form.register('enabled')} />
+          {t('Enable provider')}
+        </label>
+        {supportsSandbox ? (
+          <label className='flex items-center gap-2 text-sm'>
+            <input type='checkbox' {...form.register('sandbox')} />
+            {t('Use sandbox environment')}
+          </label>
+        ) : (
+          <p className='text-muted-foreground text-sm'>
+            {t(
+              'PayGate does not document a sandbox. Only a provisioned dedicated API and your own checkout domain are supported.'
+            )}
+          </p>
+        )}
+        <div className='grid gap-4 sm:grid-cols-2'>
+          <div className='space-y-1.5'>
+            <Label htmlFor={`${id}-min`}>{t('Minimum amount (USD)')}</Label>
+            <Input
+              id={`${id}-min`}
+              inputMode='decimal'
+              {...form.register('minimum_usd')}
+            />
+          </div>
+          <div className='space-y-1.5'>
+            <Label htmlFor={`${id}-max`}>{t('Maximum amount (USD)')}</Label>
+            <Input
+              id={`${id}-max`}
+              inputMode='decimal'
+              {...form.register('maximum_usd')}
+            />
+          </div>
+        </div>
+        <Tabs defaultValue='production'>
+          <TabsList>
+            <TabsTrigger value='production'>
+              {t('Production credentials')}
+            </TabsTrigger>
+            {supportsSandbox && (
+              <TabsTrigger value='test'>{t('Sandbox credentials')}</TabsTrigger>
+            )}
+          </TabsList>
+          <TabsContent value='production'>
+            <GatewayProfileFields
+              form={form}
+              provider={props.config.provider}
+              environment='production'
+            />
+          </TabsContent>
+          {supportsSandbox && (
+            <TabsContent value='test'>
+              <GatewayProfileFields
+                form={form}
+                provider={props.config.provider}
+                environment='test'
+              />
+            </TabsContent>
+          )}
+        </Tabs>
+        {props.config.provider === 'epayvista' && (
+          <p className='text-muted-foreground text-xs'>
+            {t(
+              'Register the matching HTTPS callback URL in the ePayVista merchant portal for each environment.'
+            )}
+          </p>
+        )}
+        {props.config.provider === 'nowpayments' && (
+          <p className='text-muted-foreground text-xs'>
+            {t(
+              'NOWPayments warns that its sandbox is not actively synchronized with production. Verify production interoperability separately.'
+            )}
+          </p>
+        )}
+        <p className='text-muted-foreground text-xs'>
+          {t(
+            'Use separate production and sandbox credentials. Provider minimums are checked again when an order is created.'
+          )}
+        </p>
+        {form.formState.errors.minimum_usd && (
+          <p role='alert'>
+            {t('Enter an exact USD amount within the provider limits')}
+          </p>
+        )}
+        {mutation.isError && (
+          <p role='alert'>
+            {t(
+              'Payment settings could not be saved. Check the provider configuration.'
+            )}
+          </p>
+        )}
+        {mutation.isSuccess && (
+          <p role='status'>{t('Payment settings saved')}</p>
+        )}
+        <Button type='submit' disabled={mutation.isPending || props.disabled}>
+          {t('Save provider settings')}
+        </Button>
+      </fieldset>
+    </form>
+  )
+}
+
+export function VerifiedPaymentSettings(props: { disabled?: boolean }) {
+  const { t } = useTranslation()
+  const query = useQuery({
+    queryKey: ['payments', 'config'],
+    queryFn: getPaymentGatewayConfigs,
+    retry: false,
+  })
+  return (
+    <section className='mt-8 space-y-4'>
+      <h3 className='text-lg font-medium'>
+        {t('Additional payment providers')}
+      </h3>
+      <p className='text-muted-foreground text-sm'>
+        {t(
+          'These providers use encrypted credentials and separate wallet or model-donation orders. Save each provider separately.'
+        )}
+      </p>
+      {query.isPending && (
+        <p role='status'>{t('Loading payment providers...')}</p>
+      )}
+      {query.isError && (
+        <div role='alert'>
+          {t('Payment providers could not be loaded')}{' '}
+          <Button type='button' onClick={() => void query.refetch()}>
+            {t('Retry')}
+          </Button>
+        </div>
+      )}
+      {query.data?.map((config) => (
+        <GatewayConfigForm
+          key={config.provider}
+          config={config}
+          disabled={props.disabled}
+        />
+      ))}
+    </section>
+  )
+}

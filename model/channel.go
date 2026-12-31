@@ -205,6 +205,20 @@ func (channel *Channel) GetNextEnabledKey() (string, int, *types.NewAPIError) {
 	return channel.GetNextEnabledKeyExcluding(nil)
 }
 
+// EnabledKeyIndices excludes disabled and empty credentials without changing
+// their stored indexes (status lists and proxy bindings refer to those indexes).
+func (channel *Channel) EnabledKeyIndices(excluded []int) []int {
+	keys := channel.GetKeys()
+	indices := make([]int, 0, len(keys))
+	for index, key := range keys {
+		status, set := channel.ChannelInfo.MultiKeyStatusList[index]
+		if strings.TrimSpace(key) != "" && (!set || status == common.ChannelStatusEnabled) && !slices.Contains(excluded, index) {
+			indices = append(indices, index)
+		}
+	}
+	return indices
+}
+
 // GetNextEnabledKeyExcluding keeps request-local retries distinct without
 // changing the channel's configured random or polling policy across requests.
 func (channel *Channel) GetNextEnabledKeyExcluding(excluded []int) (string, int, *types.NewAPIError) {
@@ -224,25 +238,8 @@ func (channel *Channel) GetNextEnabledKeyExcluding(excluded []int) (string, int,
 	lock.Lock()
 	defer lock.Unlock()
 
-	statusList := channel.ChannelInfo.MultiKeyStatusList
-	// helper to get key status, default to enabled when missing
-	getStatus := func(idx int) int {
-		if statusList == nil {
-			return common.ChannelStatusEnabled
-		}
-		if status, ok := statusList[idx]; ok {
-			return status
-		}
-		return common.ChannelStatusEnabled
-	}
-
 	// Collect indexes of enabled keys
-	enabledIdx := make([]int, 0, len(keys))
-	for i := range keys {
-		if getStatus(i) == common.ChannelStatusEnabled && !slices.Contains(excluded, i) {
-			enabledIdx = append(enabledIdx, i)
-		}
-	}
+	enabledIdx := channel.EnabledKeyIndices(excluded)
 	// If no specific status list or none enabled, return an explicit error so caller can
 	// properly handle a channel with no available keys (e.g. mark channel disabled).
 	// Returning the first key here caused requests to keep using an already-disabled key.
@@ -279,7 +276,7 @@ func (channel *Channel) GetNextEnabledKeyExcluding(excluded []int) (string, int,
 		}
 		for i := 0; i < len(keys); i++ {
 			idx := (start + i) % len(keys)
-			if getStatus(idx) == common.ChannelStatusEnabled && !slices.Contains(excluded, idx) {
+			if slices.Contains(enabledIdx, idx) {
 				// update polling index for next call (point to the next position)
 				channel.ChannelInfo.MultiKeyPollingIndex = (idx + 1) % len(keys)
 				return keys[idx], idx, nil
@@ -1086,11 +1083,8 @@ func (channel *Channel) ValidateSettings() error {
 		if err := common.UnmarshalJsonStr(*channel.ModelMapping, &mapping); err != nil {
 			return fmt.Errorf("invalid model mapping: %w", err)
 		}
-		for alias := range channelParams.CombinedModels {
-			if _, conflict := mapping[alias]; conflict {
-				return fmt.Errorf("combined_models alias %q also exists in model mapping", alias)
-			}
-		}
+		// Explicit combined variants take precedence over a legacy mapping origin
+		// for the public alias. Mapping back into any alias remains ambiguous.
 		for _, target := range mapping {
 			if _, nested := channelParams.CombinedModels[target]; nested {
 				return fmt.Errorf("model mapping may not target combined_models alias %q", target)

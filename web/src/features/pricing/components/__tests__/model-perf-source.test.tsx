@@ -1,0 +1,38 @@
+import { cleanup, render, screen } from '@testing-library/react'
+import { afterEach, expect, test } from 'vitest'
+
+import { ModelPerfStatsRow } from '../model-perf-badge'
+
+const channels = [
+  {
+    id: 11,
+    name: 'shared-channel',
+    type: 1,
+    group: 'default',
+    input_price: 1,
+    output_price: 1,
+    ttft: 0.1,
+    response_time: 5,
+    tps: 999,
+  },
+]
+
+afterEach(cleanup)
+
+test('model measurements are never replaced with a faster unrelated channel probe', () => {
+  render(
+    <ModelPerfStatsRow
+      perf={{ avg_latency_ms: 2000, avg_tps: 20, success_rate: 90 }}
+      channels={channels}
+    />
+  )
+  expect(screen.getByText('2.00s')).toBeVisible()
+  expect(screen.getByText('20.0t/s')).toBeVisible()
+})
+
+test('channel-only speed measurements leave an unmeasured model unknown', () => {
+  render(<ModelPerfStatsRow perf={undefined} channels={channels} />)
+  expect(screen.getByText('Lat.').parentElement).toHaveTextContent('Lat.-')
+  expect(screen.getByText('TPS').parentElement).toHaveTextContent('TPS-')
+  expect(screen.queryByText('999.0t/s')).not.toBeInTheDocument()
+})

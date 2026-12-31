@@ -94,24 +94,12 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	//originalModel := common.GetContextKeyString(c, constant.ContextKeyOriginalModel)
 
 	var (
-		newAPIError     *types.NewAPIError
-		ws              *websocket.Conn
-		moderation      *moderationGate
-		payloadCapture  *service.LogPayloadResponseWriter
-		capturedModel   string
-		capturedReqBody []byte
+		newAPIError    *types.NewAPIError
+		ws             *websocket.Conn
+		moderation     *moderationGate
+		payloadCapture *relayPayloadCapture
+		capturedModel  string
 	)
-
-	payloadLoggingDisabled := false
-	if rawSetting, exists := c.Get(string(constant.ContextKeyUserSetting)); exists {
-		if userSetting, ok := rawSetting.(dto.UserSetting); ok && userSetting.DisableRequestLogging {
-			payloadLoggingDisabled = true
-		}
-	}
-	if !payloadLoggingDisabled && relayFormat != types.RelayFormatOpenAIRealtime {
-		payloadCapture = service.NewLogPayloadResponseWriter(c.Writer)
-		c.Writer = payloadCapture
-	}
 
 	if uid := c.GetInt("id"); uid > 0 {
 		uname := c.GetString("username")
@@ -158,7 +146,8 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			// an HTTP error envelope cannot replace the bytes already delivered.
 			suppressModerationError := moderation != nil &&
 				moderation.blocked() && moderation.responseStarted()
-			if !suppressModerationError {
+			suppressCommittedError := c.Writer != nil && c.Writer.Written() && !c.GetBool("sse_ping_only")
+			if !suppressModerationError && !suppressCommittedError {
 				switch relayFormat {
 				case types.RelayFormatOpenAIRealtime:
 					helper.WssError(c, ws, newAPIError.ToOpenAIError())
@@ -174,31 +163,11 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 				}
 			}
 		}
-		if payloadCapture != nil && requestId != "" {
-			var reqCopy []byte
-			if len(capturedReqBody) > 0 {
-				reqCopy = capturedReqBody
-			} else if rawReq, exists := c.Get(common.KeyRequestBody); exists {
-				if b, ok := rawReq.([]byte); ok && len(b) > 0 {
-					limit := len(b)
-					if limit > 2*1024*1024 {
-						limit = 2 * 1024 * 1024
-					}
-					reqCopy = make([]byte, limit)
-					copy(reqCopy, b[:limit])
-				}
+		if payloadCapture != nil {
+			if capturedModel == "" {
+				capturedModel = c.GetString("client_requested_model")
 			}
-			respBytes := payloadCapture.CapturedBytes()
-			respCopy := make([]byte, len(respBytes))
-			copy(respCopy, respBytes)
-			statusCode := payloadCapture.Status()
-			modelCopy := capturedModel
-			if modelCopy == "" {
-				modelCopy = c.GetString("client_requested_model")
-			}
-			if c.Request.Context().Err() == nil || len(respBytes) > 0 {
-				service.EnqueueSaveRelayLogPayload(requestId, modelCopy, reqCopy, respCopy, statusCode)
-			}
+			payloadCapture.finish(capturedModel)
 		}
 	}()
 
@@ -213,25 +182,6 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		return
 	}
 
-	// Snapshot the validated request body from BodyStorage BEFORE downstream
-	// cleanup releases it, bounded to 256 KB so concurrent long-running streams
-	// keep process RAM low.
-	if payloadCapture != nil {
-		if bs, bsErr := common.GetBodyStorage(c); bsErr == nil && bs != nil {
-			if _, seekErr := bs.Seek(0, io.SeekStart); seekErr == nil {
-				if rawBytes, readErr := io.ReadAll(io.LimitReader(bs, 256*1024)); readErr == nil && len(rawBytes) > 0 {
-					capturedReqBody = rawBytes
-					if uid := c.GetInt("id"); uid > 0 && !payloadLoggingDisabled {
-						uname := c.GetString("username")
-						clientIP := common.RealClientIP(c)
-						go model.ObserveRelayConversationForAbuse(uid, uname, clientIP, capturedReqBody)
-					}
-				}
-				_, _ = bs.Seek(0, io.SeekStart)
-			}
-		}
-	}
-
 	relayInfo, err := relaycommon.GenRelayInfo(c, relayFormat, request, ws)
 	if err != nil {
 		newAPIError = types.NewError(err, types.ErrorCodeGenRelayInfoFailed)
@@ -240,6 +190,12 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 
 	if !middleware.ModelAccessAllowed(c, relayInfo.OriginModelName, true) {
 		return
+	}
+	if relayFormat == types.RelayFormatOpenAIImage && !applyDiscordMediaClaim(c, relayInfo, "image") {
+		return
+	}
+	if relayFormat != types.RelayFormatOpenAIRealtime && !websocket.IsWebSocketUpgrade(c.Request) {
+		payloadCapture = beginRelayPayloadCapture(c, true)
 	}
 	// Resumable streaming: detach the generation from the client connection so
 	// a dropped connection does not cancel the upstream, and buffer the SSE
@@ -252,6 +208,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 				service.StreamResumeMaxLifetime,
 			)
 			c.Request = c.Request.WithContext(detached)
+			requestCtx = detached
 			resumableWriter = service.NewResumableStreamWriter(c.Writer, session, cancelStream)
 			c.Writer = resumableWriter
 			c.Header("X-Stream-Session", session.ID)
@@ -468,6 +425,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	estimatedRequest := request
 	windowRequest := request
 	combinedRT := &combinedModelRuntime{}
+	multiKeyRT := &multiKeyRuntime{}
 
 	for {
 		finishAttempt()
@@ -528,8 +486,19 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 				retryParam.IgnoredChannelIds = append(retryParam.IgnoredChannelIds, channel.Id)
 				continue
 			}
+		} else if multiKeyRT.pending != nil && multiKeyRT.pendingModel == relayInfo.OriginModelName {
+			channel = multiKeyRT.pending
+			multiKeyRT.pending = nil
+			fresh, cacheErr := model.CacheGetChannel(channel.Id)
+			if cacheErr != nil || fresh == nil || fresh.Status != common.ChannelStatusEnabled || !model.ChannelSupportsSelection(fresh, retryParam.SelectionOptions()) {
+				retryParam.IgnoredChannelIds = append(retryParam.IgnoredChannelIds, channel.Id)
+				continue
+			}
+			channel = fresh
+			channelErr = middleware.SetupContextForSelectedChannelWithKeyExclusions(c, channel, relayInfo.OriginModelName, multiKeyRT.excluded)
 		} else {
 			combinedRT.pending = nil
+			multiKeyRT.pending = nil
 			channel, channelErr = getChannel(c, relayInfo, retryParam)
 		}
 		if channelErr != nil {
@@ -631,6 +600,10 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			windowVariant = relayInfo.SelectedVariantName
 			windowRequest = request
 		}
+		// All selection paths (including bootstrap, combined variants and key
+		// retries) converge here. Always replace a previous attempt's multiplier,
+		// including with 1, and price prompt backends by the visible billing model.
+		relayInfo.PriceData.AddOtherRatio("channel_discount", helper.GetChannelModelDiscount(channel, relayInfo.GetBillingModelName()))
 		addUsedChannel(c, channel.Id)
 		if billingErr := service.PrepareTieredBillingForSelectedGroup(c, relayInfo); billingErr != nil {
 			logger.LogWarn(c, fmt.Sprintf("prepare billing failed for model %s: %s", relayInfo.OriginModelName, billingErr.Error()))
@@ -703,6 +676,8 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		switch relayFormat {
 		case types.RelayFormatOpenAIRealtime:
 			newAPIError = relay.WssHelper(c, relayInfo)
+		case relaycommon.RelayFormatDeepgramNative:
+			newAPIError = deepgramNativeRelay(c, relayInfo)
 		case types.RelayFormatClaude:
 			newAPIError = relay.ClaudeHelper(c, relayInfo)
 		case types.RelayFormatGemini:
@@ -719,6 +694,10 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		// the user-facing rewrites below hide provider details.
 		fallbackError := newAPIError
 		newAPIError, fallbackError = classifyRelayAttemptFailure(c, newAPIError, moderation)
+		if requestCtx.Err() != nil {
+			newAPIError = types.NewErrorWithStatusCode(errors.New("client request canceled"), types.ErrorCodeDoRequestFailed, 499, types.ErrOptionWithSkipRetry())
+			break
+		}
 		if channelapi.DiscordRelay(c) && !channelapi.DiscordRelayMayFallBack(c, newAPIError.StatusCode) {
 			break
 		}
@@ -743,7 +722,6 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		}
 		chErr := *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, common.GetContextKeyString(c, constant.ContextKeyChannelKey), channel.GetAutoBan())
 		logger.LogError(c, fmt.Sprintf("channel error (channel #%d, status code: %d, multi_key_index: %d): %s", chErr.ChannelId, newAPIError.StatusCode, common.GetContextKeyInt(c, constant.ContextKeyChannelMultiKeyIndex), common.LocalLogPreview(newAPIError.Error())))
-		keyExhausted := false
 		if chErr.IsMultiKey {
 			// For a multi-key channel, disable the failing key SYNCHRONOUSLY so the
 			// next attempt deterministically picks a fresh key; the channel itself
@@ -751,18 +729,13 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			if service.ShouldDisableChannel(newAPIError, chErr.ChannelType) && chErr.AutoBan {
 				model.UpdateChannelStatus(channel.Id, chErr.UsingKey, common.ChannelStatusAutoDisabled, newAPIError.ErrorWithStatusCode())
 			}
-			if retryParam.AttemptedKeys == nil {
-				retryParam.AttemptedKeys = map[int]int{}
-			}
-			retryParam.AttemptedKeys[channel.Id]++
-			keyExhausted = retryParam.AttemptedKeys[channel.Id] >= channel.ChannelInfo.MultiKeySize
 		} else if service.ShouldDisableChannel(newAPIError, chErr.ChannelType) && chErr.AutoBan {
 			gopool.Go(func() {
 				service.DisableChannel(chErr, newAPIError.ErrorWithStatusCode())
 			})
 		}
 		_, pinnedChannel := c.Get("specific_channel_id")
-		if !pinnedChannel && relayInfo.SelectedVariantName == "" && (!chErr.IsMultiKey || keyExhausted) {
+		if !pinnedChannel && relayInfo.SelectedVariantName == "" && !chErr.IsMultiKey {
 			// non-multi-key channels, or a multi-key channel whose pool is
 			// exhausted: exclude from further selection for this request.
 			retryParam.IgnoredChannelIds = append(retryParam.IgnoredChannelIds, channel.Id)
@@ -794,6 +767,15 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			if _, specific := c.Get("specific_channel_id"); specific {
 				break
 			}
+		}
+		if relayInfo.SelectedVariantName == "" && chErr.IsMultiKey {
+			if multiKeyRT.retry(c, relayInfo.OriginModelName, channel, newAPIError) {
+				continue
+			}
+			if pinnedChannel {
+				break
+			}
+			retryParam.IgnoredChannelIds = append(retryParam.IgnoredChannelIds, channel.Id)
 		}
 		// If the client asked for one specific channel and it is not a model
 		// fallback, follow the channel's own retry policy only.
@@ -835,8 +817,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	}
 	if newAPIError != nil {
 		recordRelayErrorLog(c, relayInfo, newAPIError)
+		failureSample := perfmetrics.NewRelayFailureSample(relayInfo, time.Now())
 		gopool.Go(func() {
-			perfmetrics.RecordRelaySample(relayInfo, false, 0)
+			perfmetrics.Record(failureSample)
 		})
 	}
 }
@@ -1113,12 +1096,6 @@ func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service
 	if newAPIError != nil {
 		retryParam.IgnoredChannelIds = append(retryParam.IgnoredChannelIds, channel.Id)
 		return nil, newAPIError
-	}
-	// Optional per-channel model discount, e.g. channel X serves gpt-4o at 0.5x.
-	// Applied via OtherRatios so settlement honors it; pre-consume stays at the
-	// base price (safe over-reserve, difference is refunded).
-	if discount := helper.GetChannelModelDiscount(channel, info.OriginModelName); discount != 1.0 {
-		info.PriceData.AddOtherRatio("channel_discount", discount)
 	}
 	return channel, nil
 }
@@ -1425,9 +1402,19 @@ func RelayTask(c *gin.Context) {
 	if !middleware.ModelAccessAllowed(c, relayInfo.OriginModelName, true) {
 		return
 	}
+	if !applyDiscordMediaClaim(c, relayInfo, "video") {
+		return
+	}
 	windowRules := relayWindows(c, relayInfo)
 	var queuedWindows []model.ModelWindow
 	queued, _ := common.GetContextKeyType[*model.Task](c, queuedAdmissionKey)
+	var capture *relayPayloadCapture
+	if queued == nil {
+		capture = beginRelayPayloadCapture(c, false)
+		if capture != nil {
+			defer capture.finish(relayInfo.OriginModelName)
+		}
+	}
 	// Aepi videos require a local copy. Providers serving content by ID do
 	// not. Recheck before dispatch, including a previously queued submission.
 	if (queued != nil || common.GetContextKeyInt(c, constant.ContextKeyChannelType) == constant.ChannelTypeAepi) && aepi.IsVideoModel(relayInfo.OriginModelName) {
@@ -1461,6 +1448,9 @@ func RelayTask(c *gin.Context) {
 	// it FIFO when a slot frees.
 	if enqueued, taskErr := relay.EnqueueAepiRelay(c, relayInfo, hold.Snapshot()); enqueued != nil {
 		accepted = true
+		if capture != nil {
+			capture.request.VideoTaskID = enqueued.TaskID
+		}
 		logger.LogInfo(c, fmt.Sprintf("aepi queue: parked task %s for model %s (slots exhausted)", enqueued.TaskID, relayInfo.OriginModelName))
 		c.JSON(http.StatusAccepted, enqueued)
 		return
@@ -1488,6 +1478,7 @@ func RelayTask(c *gin.Context) {
 	// walks this list. The chat fallback's "every enabled model" sweep is
 	// deliberately NOT applied here.
 	fbState := newTaskVideoFallbackState(relayInfo)
+	multiKeyRT := &multiKeyRuntime{}
 
 	retryParam := &service.RetryParam{
 		Ctx:         c,
@@ -1502,9 +1493,27 @@ func RelayTask(c *gin.Context) {
 		// fallback decision at the end of the pass.
 		channelUnavailable := false
 		for ; retryParam.GetRetry() <= common.RetryTimes; retryParam.IncreaseRetry() {
+			if c.Request.Context().Err() != nil {
+				taskErr = service.TaskErrorWrapperLocal(errors.New("client request canceled"), "request_canceled", 499)
+				break
+			}
 			var channel *model.Channel
 
-			if lockedCh, ok := relayInfo.LockedChannel.(*model.Channel); ok && lockedCh != nil {
+			if multiKeyRT.pending != nil && multiKeyRT.pendingModel == relayInfo.OriginModelName {
+				channel = multiKeyRT.pending
+				multiKeyRT.pending = nil
+				fresh, cacheErr := model.CacheGetChannel(channel.Id)
+				if cacheErr != nil || fresh == nil || fresh.Status != common.ChannelStatusEnabled || !model.ChannelSupportsSelection(fresh, retryParam.SelectionOptions()) {
+					retryParam.IgnoredChannelIds = append(retryParam.IgnoredChannelIds, channel.Id)
+					retryParam.SetRetry(-1)
+					continue
+				}
+				channel = fresh
+				if setupErr := middleware.SetupContextForSelectedChannelWithKeyExclusions(c, channel, relayInfo.OriginModelName, multiKeyRT.excluded); setupErr != nil {
+					taskErr = service.TaskErrorWrapperLocal(setupErr.Err, "setup_channel_failed", http.StatusServiceUnavailable)
+					break
+				}
+			} else if lockedCh, ok := relayInfo.LockedChannel.(*model.Channel); ok && lockedCh != nil {
 				channel = lockedCh
 				if retryParam.GetRetry() > 0 {
 					if setupErr := middleware.SetupContextForSelectedChannel(c, channel, relayInfo.OriginModelName); setupErr != nil {
@@ -1531,6 +1540,7 @@ func RelayTask(c *gin.Context) {
 				}
 			}
 
+			relayInfo.PriceData.AddOtherRatio("channel_discount", helper.GetChannelModelDiscount(channel, relayInfo.GetBillingModelName()))
 			addUsedChannel(c, channel.Id)
 			bodyStorage, bodyErr := common.GetBodyStorage(c)
 			if bodyErr != nil {
@@ -1545,6 +1555,10 @@ func RelayTask(c *gin.Context) {
 
 			result, taskErr = relay.RelayTaskSubmit(c, relayInfo)
 			if taskErr == nil {
+				break
+			}
+			if c.Request.Context().Err() != nil {
+				taskErr = service.TaskErrorWrapperLocal(errors.New("client request canceled"), "request_canceled", 499)
 				break
 			}
 			if c.GetBool(channelapi.ProviderRateLimited) || taskErr.StatusCode == http.StatusTooManyRequests || taskErr.UpstreamStatusCode == http.StatusTooManyRequests {
@@ -1583,22 +1597,23 @@ func RelayTask(c *gin.Context) {
 					if service.ShouldDisableChannel(types.NewOpenAIError(taskErr.Error, types.ErrorCodeBadResponseStatusCode, taskErr.StatusCode), chTaskErr.ChannelType) && chTaskErr.AutoBan {
 						model.UpdateChannelStatus(channel.Id, chTaskErr.UsingKey, common.ChannelStatusAutoDisabled, types.NewOpenAIError(taskErr.Error, types.ErrorCodeBadResponseStatusCode, taskErr.StatusCode).ErrorWithStatusCode())
 					}
-					if retryParam.AttemptedKeys == nil {
-						retryParam.AttemptedKeys = map[int]int{}
-					}
-					retryParam.AttemptedKeys[channel.Id]++
 				} else if service.ShouldDisableChannel(types.NewOpenAIError(taskErr.Error, types.ErrorCodeBadResponseStatusCode, taskErr.StatusCode), chTaskErr.ChannelType) && chTaskErr.AutoBan {
 					processChannelError(c,
 						chTaskErr,
 						types.NewOpenAIError(taskErr.Error, types.ErrorCodeBadResponseStatusCode, taskErr.StatusCode))
 				}
-				if !chTaskErr.IsMultiKey || retryParam.AttemptedKeys[channel.Id] >= channel.ChannelInfo.MultiKeySize {
-					retryParam.IgnoredChannelIds = append(retryParam.IgnoredChannelIds, channel.Id)
-					channelIgnored = true
+				if chTaskErr.IsMultiKey && multiKeyRT.retry(c, relayInfo.OriginModelName, channel, types.NewOpenAIError(taskErr.Error, types.ErrorCodeBadResponseStatusCode, taskErr.StatusCode)) {
+					retryParam.SetRetry(-1)
+					continue
 				}
+				retryParam.IgnoredChannelIds = append(retryParam.IgnoredChannelIds, channel.Id)
+				channelIgnored = true
 			}
 
 			if channelIgnored {
+				if relayInfo.LockedChannel != nil {
+					break // A remix cannot move to another channel after key exhaustion.
+				}
 				// The failed channel is excluded for this request; reset the
 				// retry counter so the next channel of the same model is tried
 				// before giving up on the model. The post statement increments
@@ -1652,6 +1667,7 @@ func RelayTask(c *gin.Context) {
 		service.LogTaskConsumption(c, relayInfo)
 
 		task := model.InitTask(result.Platform, relayInfo)
+		task.PrivateData.DiscordMediaID = c.GetString(discordMediaIDContextKey)
 		task.PrivateData.ModelWindows = append(slices.Clone(queuedWindows), hold.Snapshot()...)
 		task.PrivateData.WalletHoldID = c.GetString(common.WalletTransferHoldContextKey)
 		task.PrivateData.WalletHoldNeedsReview = settlementNeedsReview
@@ -1684,6 +1700,8 @@ func RelayTask(c *gin.Context) {
 			}
 		} else if insertErr := task.Insert(); insertErr != nil {
 			common.SysError("insert task error: " + insertErr.Error())
+		} else if capture != nil {
+			capture.request.VideoTaskID = task.TaskID
 		}
 	}
 
@@ -1693,6 +1711,9 @@ func RelayTask(c *gin.Context) {
 		// trying for fifteen minutes instead of failing the user.
 		if parked := relay.TryParkAepiUpstreamFailure(c, relayInfo, taskErr, append(slices.Clone(queuedWindows), hold.Snapshot()...)); parked != nil {
 			accepted = true
+			if capture != nil {
+				capture.request.VideoTaskID = parked.TaskID
+			}
 			c.JSON(http.StatusAccepted, parked)
 			return
 		}

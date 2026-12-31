@@ -27,6 +27,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/shopspring/decimal"
@@ -72,9 +73,13 @@ func GetCryptoWallets() []CryptoWalletItem {
 }
 
 type CreateCryptoDepositRequest struct {
-	Amount   float64 `json:"amount"`
-	WalletId string  `json:"wallet_id"`
-	Network  string  `json:"network"`
+	Purpose   string  `json:"purpose"`
+	ModelID   int     `json:"model_id"`
+	AmountUSD string  `json:"amount_usd"`
+	RequestID string  `json:"request_id"`
+	Amount    float64 `json:"amount"`
+	WalletId  string  `json:"wallet_id"`
+	Network   string  `json:"network"`
 }
 
 func CreateCryptoDeposit(c *gin.Context) {
@@ -95,6 +100,14 @@ func CreateCryptoDeposit(c *gin.Context) {
 		return
 	}
 
+	if req.Purpose == model.PaymentPurposeDonation {
+		createManualCryptoDonation(c, req)
+		return
+	}
+	if (req.Purpose != "" && req.Purpose != model.PaymentPurposeWallet) || req.ModelID != 0 || req.AmountUSD != "" {
+		paymentAPIError(c, http.StatusBadRequest)
+		return
+	}
 	minTopup := float64(getCryptoMinTopup())
 	if math.IsNaN(req.Amount) || math.IsInf(req.Amount, 0) || req.Amount <= 0 || req.Amount > 1000000 {
 		c.JSON(http.StatusOK, gin.H{
@@ -202,6 +215,39 @@ func CreateCryptoDeposit(c *gin.Context) {
 	})
 }
 
+// Manual donations share the reviewed transfer UI, never the credit calculation.
+func createManualCryptoDonation(c *gin.Context, req CreateCryptoDepositRequest) {
+	c.Header("Cache-Control", "private, no-store")
+	userID := c.GetInt("id")
+	input := service.PaymentOrderRequest{Purpose: req.Purpose, ModelID: req.ModelID, AmountUSD: req.AmountUSD, RequestID: req.RequestID, Provider: model.DonationProviderCrypto}
+	amount, _, key, err := validateLegacyDonationRequest(userID, input)
+	if err != nil || req.WalletId == "" || req.Network == "" || (req.Amount != 0 && req.Amount != amount.InexactFloat64()) {
+		paymentAPIError(c, http.StatusBadRequest)
+		return
+	}
+	for _, wallet := range GetCryptoWallets() {
+		if wallet.Id != req.WalletId || wallet.Network != req.Network || strings.TrimSpace(wallet.Address) == "" || strings.TrimSpace(wallet.Network) == "" || strings.TrimSpace(wallet.Id) == "" || wallet.MinDeposit < 0 {
+			continue
+		}
+		if amount.LessThan(decimal.NewFromFloat(wallet.MinDeposit)) {
+			break
+		}
+		user, err := model.GetUserById(userID, false)
+		if err != nil || user == nil {
+			break
+		}
+		deposit := &model.CryptoDeposit{UserId: userID, Username: user.Username, ModelID: req.ModelID, Network: wallet.Network, Address: wallet.Address, AmountUSD: amount.StringFixed(2), Amount: amount.InexactFloat64()}
+		err = model.CreateCryptoDonationForRequest(deposit, key)
+		if err != nil {
+			paymentAPIError(c, http.StatusConflict)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"success": true, "data": deposit})
+		return
+	}
+	paymentAPIError(c, http.StatusBadRequest)
+}
+
 type SubmitCryptoTxHashRequest struct {
 	Id            int    `json:"id"`
 	TxHash        string `json:"tx_hash"`
@@ -236,9 +282,13 @@ func SubmitCryptoTxHash(c *gin.Context) {
 		return
 	}
 
+	message := "İşlem özeti (TxID) başarıyla kaydedildi. Ödemeniz incelendikten sonra bakiyeniz tanımlanacaktır."
+	if deposit.Purpose == model.PaymentPurposeDonation {
+		message = "Donation notice pending review"
+	}
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
-		"message": "İşlem özeti (TxID) başarıyla kaydedildi. Ödemeniz incelendikten sonra bakiyeniz tanımlanacaktır.",
+		"message": message,
 		"data":    deposit,
 	})
 }
@@ -252,7 +302,12 @@ func GetUserCryptoDeposits(c *gin.Context) {
 	}
 	offset := p * pageSize
 
-	deposits, total, err := model.GetUserCryptoDeposits(userId, offset, pageSize)
+	purpose := c.DefaultQuery("purpose", model.PaymentPurposeWallet)
+	if purpose != model.PaymentPurposeWallet && purpose != model.PaymentPurposeDonation {
+		paymentAPIError(c, http.StatusBadRequest)
+		return
+	}
+	deposits, total, err := model.GetUserCryptoDeposits(userId, offset, pageSize, purpose)
 	if err != nil {
 		c.JSON(http.StatusOK, gin.H{
 			"success": false,

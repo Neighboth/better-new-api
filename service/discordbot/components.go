@@ -3,6 +3,8 @@ package discordbot
 import (
 	"fmt"
 	"strings"
+	"unicode"
+	"unicode/utf16"
 
 	"github.com/bwmarrin/discordgo"
 )
@@ -35,7 +37,11 @@ func sanitizeMentions(text string) string {
 }
 
 func textDisplay(content string) discordgo.TextDisplay {
-	return discordgo.TextDisplay{Content: truncateText(sanitizeMentions(content), textDisplayLimit)}
+	content = strings.TrimRightFunc(sanitizeMentions(content), unicode.IsSpace)
+	if content == "" {
+		content = "-"
+	}
+	return discordgo.TextDisplay{Content: truncateText(content, textDisplayLimit)}
 }
 
 func separator() discordgo.Separator {
@@ -239,10 +245,9 @@ func extractV1(components []discordgo.MessageComponent) (*discordgo.MessageEmbed
 		walk(c)
 	}
 
-	desc := sb.String()
-	if len(desc) > 4096 {
-		desc = desc[:4093] + "…"
-	}
+	desc := strings.TrimRightFunc(sb.String(), unicode.IsSpace)
+	desc = strings.TrimSuffix(desc, "───")
+	desc = truncateText(strings.TrimRightFunc(desc, unicode.IsSpace), 4096)
 
 	embed := &discordgo.MessageEmbed{
 		Description: desc,
@@ -288,6 +293,8 @@ func textInput(customID, label, placeholder string, required bool, style discord
 
 // field renders a "**Label**\nvalue" block for panels.
 func field(label, value string) string {
+	label = strings.TrimSpace(label)
+	value = strings.TrimRightFunc(value, unicode.IsSpace)
 	if value == "" {
 		value = "-"
 	}
@@ -306,11 +313,24 @@ func bulletList(entries []string, empty string) string {
 }
 
 func truncateText(value string, limit int) string {
-	runes := []rune(value)
-	if len(runes) <= limit {
+	if limit <= 0 {
+		return ""
+	}
+	if len(utf16.Encode([]rune(value))) <= limit {
 		return value
 	}
-	return string(runes[:limit-1]) + "…"
+	units := 0
+	for index, char := range value {
+		width := 1
+		if char > 0xffff {
+			width = 2
+		}
+		if units+width > limit-1 {
+			return value[:index] + "…"
+		}
+		units += width
+	}
+	return value
 }
 
 // inlineCode wraps a value in a code span, escaping any backtick it contains.

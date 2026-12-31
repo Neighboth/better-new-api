@@ -10,6 +10,8 @@ import (
 type RankingQuotaTotal struct {
 	ModelName   string `json:"model_name"`
 	TotalTokens int64  `json:"total_tokens"`
+	Requests    int64  `json:"requests"`
+	Quota       int64  `json:"quota"`
 }
 
 type RankingQuotaBucket struct {
@@ -21,7 +23,7 @@ type RankingQuotaBucket struct {
 func GetRankingQuotaTotals(startTime int64, endTime int64) ([]RankingQuotaTotal, error) {
 	var rows []RankingQuotaTotal
 	query := DB.Table("quota_data").
-		Select("model_name, sum(token_used) as total_tokens").
+		Select("model_name, sum(token_used) as total_tokens, sum(count) as requests, sum(quota) as quota").
 		Where("model_name <> ''").
 		Group("model_name").
 		Having("sum(token_used) > 0").

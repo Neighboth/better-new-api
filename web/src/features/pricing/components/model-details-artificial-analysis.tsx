@@ -21,11 +21,16 @@ import { AlertTriangle, ExternalLink, RefreshCw } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import {
+  formatLatency,
+  formatThroughput,
+} from '@/features/performance-metrics/lib/format'
 import { toIntlLocale } from '@/i18n/languages'
 import { api } from '@/lib/api'
 import { formatTimestampRelative } from '@/lib/format'
 import { getLobeIcon } from '@/lib/lobe-icon'
 import { cn } from '@/lib/utils'
+import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import {
   buildArtificialAnalysisComparisonOptions,
@@ -38,6 +43,13 @@ import {
   type MetricHighlight,
   type MetricRow,
 } from '../lib/artificial-analysis'
+import { isDynamicPricingModel } from '../lib/dynamic-price'
+import {
+  percentileValue,
+  type Percentile,
+  type TelemetryStats,
+} from '../lib/model-telemetry'
+import { formatPrice } from '../lib/price'
 import type { PricingModel } from '../types'
 import {
   BenchmarkBars,
@@ -57,13 +69,20 @@ interface ArtificialAnalysisEntry {
   comparisons?: ArtificialAnalysisComparisonModel[]
 }
 
-function HighlightCard(props: { item: MetricHighlight; hint?: string }) {
+function HighlightCard(props: {
+  item: MetricHighlight
+  hint?: string
+  siteValue?: string
+  siteName?: string
+}) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.language)
+  const official = ['price', 'speed', 'latency'].includes(props.item.kind)
   return (
     <div className='bg-background/60 rounded-lg border p-2.5'>
-      <div className='text-muted-foreground truncate text-[11px]'>
+      <div className='text-muted-foreground text-[11px] wrap-anywhere'>
         {t(props.item.labelKey)}
+        {official ? ` (${t('Official API')})` : ''}
       </div>
       <div className='font-mono text-base font-semibold tabular-nums'>
         {formatMetricValue(props.item.value, props.item.key, {
@@ -72,6 +91,12 @@ function HighlightCard(props: { item: MetricHighlight; hint?: string }) {
           kind: props.item.kind,
         })}
       </div>
+      {props.siteValue && (
+        <div className='text-muted-foreground mt-1 text-[11px] wrap-anywhere'>
+          <span className='font-mono tabular-nums'>{props.siteValue}</span>{' '}
+          {props.siteName} ({t('this site')})
+        </div>
+      )}
       {props.hint && (
         <div className='text-muted-foreground truncate text-[10px]'>
           {props.hint}
@@ -81,8 +106,14 @@ function HighlightCard(props: { item: MetricHighlight; hint?: string }) {
   )
 }
 
-export function ModelDetailsArtificialAnalysis(props: { model: PricingModel }) {
+export function ModelDetailsArtificialAnalysis(props: {
+  model: PricingModel
+  selectedGroup?: string
+  localMetrics?: TelemetryStats
+  percentile?: Percentile
+}) {
   const { t, i18n } = useTranslation()
+  const siteName = useSystemConfigStore((state) => state.config.systemName)
   const locale = toIntlLocale(i18n.language)
   const [showAllRows, setShowAllRows] = useState(false)
   const [activeCategoryId, setActiveCategoryId] =
@@ -112,6 +143,7 @@ export function ModelDetailsArtificialAnalysis(props: { model: PricingModel }) {
     },
     staleTime: 5 * 60 * 1000,
     retry: false,
+    enabled: !props.model.artificial_analysis_disabled,
   })
 
   const entry = entryQuery.data ?? null
@@ -155,6 +187,7 @@ export function ModelDetailsArtificialAnalysis(props: { model: PricingModel }) {
       .slice(0, 16)
   }, [report])
 
+  if (props.model.artificial_analysis_disabled) return null
   if (entryQuery.isError) {
     return (
       <section
@@ -206,6 +239,31 @@ export function ModelDetailsArtificialAnalysis(props: { model: PricingModel }) {
     entry.creator,
     entry.name
   )
+  const tokenPricing =
+    props.model.quota_type === 0 &&
+    !isDynamicPricingModel(props.model) &&
+    !props.model.auto_model
+  const siteInput = tokenPricing
+    ? formatPrice(props.model, 'input', 'M', false, 1, 1, props.selectedGroup)
+    : undefined
+  const siteOutput = tokenPricing
+    ? formatPrice(props.model, 'output', 'M', false, 1, 1, props.selectedGroup)
+    : undefined
+  const percentile = props.percentile ?? '50'
+  const throughput = percentileValue(
+    props.localMetrics,
+    'throughput_tps',
+    percentile
+  )
+  const ttft = percentileValue(props.localMetrics, 'ttft_ms', percentile)
+  const siteSpeed =
+    throughput > 0
+      ? `${formatThroughput(throughput)} · P${percentile}`
+      : undefined
+  const siteTTFT =
+    ttft > 0 ? `${formatLatency(ttft)} · P${percentile}` : undefined
+  const contextRows =
+    report.categories.find((category) => category.id === 'context')?.rows ?? []
 
   return (
     <section
@@ -226,6 +284,11 @@ export function ModelDetailsArtificialAnalysis(props: { model: PricingModel }) {
               {entry.updated_at
                 ? ` · ${t('Updated')} ${formatTimestampRelative(entry.updated_at)}`
                 : ''}
+            </p>
+            <p className='text-muted-foreground mt-1 text-[11px]'>
+              {t(
+                'Official API prices and performance from Artificial Analysis. Site prices and local measurements are labeled separately.'
+              )}
             </p>
           </div>
         </div>
@@ -273,11 +336,73 @@ export function ModelDetailsArtificialAnalysis(props: { model: PricingModel }) {
                 {t('Price & speed')}
               </h4>
               <div className='grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4'>
-                {report.efficiencyHighlights.map((item) => (
-                  <HighlightCard key={item.key} item={item} />
-                ))}
+                {report.efficiencyHighlights.map((item) => {
+                  let siteValue: string | undefined
+                  if (item.labelKey === 'Input price (per 1M tokens)') {
+                    siteValue = siteInput
+                  }
+                  if (item.labelKey === 'Output price (per 1M tokens)') {
+                    siteValue = siteOutput
+                  }
+                  if (item.kind === 'speed') siteValue = siteSpeed
+                  if (item.labelKey === 'Time to first token') {
+                    siteValue = siteTTFT
+                  }
+                  return (
+                    <HighlightCard
+                      key={item.key}
+                      item={item}
+                      siteName={siteName}
+                      siteValue={siteValue}
+                    />
+                  )
+                })}
               </div>
             </div>
+          )}
+          {props.localMetrics &&
+            (!report.efficiencyHighlights.some(
+              (item) => item.kind === 'speed'
+            ) ||
+              !report.efficiencyHighlights.some(
+                (item) => item.labelKey === 'Time to first token'
+              )) && (
+              <div className='bg-muted/20 rounded-lg border p-3 text-xs'>
+                <h4 className='mb-1 font-semibold'>
+                  {siteName} ({t('Local measurements')}) · P{percentile}
+                </h4>
+                <p>
+                  {t('Throughput')}: {formatThroughput(throughput)} ·{' '}
+                  {t('Time to first token')}: {formatLatency(ttft)}
+                </p>
+              </div>
+            )}
+
+          {contextRows.length > 0 && (
+            <section
+              aria-label={t('Context & capabilities')}
+              className='grid grid-cols-2 gap-2 sm:grid-cols-3'
+            >
+              {contextRows
+                .filter((row) => row.definitionId !== 'context_window')
+                .map((row) => (
+                  <div
+                    key={row.key}
+                    className='bg-background/60 rounded-lg border p-2.5'
+                  >
+                    <div className='text-muted-foreground text-[11px]'>
+                      {t(row.labelKey)}
+                    </div>
+                    <div className='font-mono text-sm tabular-nums'>
+                      {formatMetricValue(row.value, row.key, {
+                        t,
+                        locale,
+                        kind: row.kind,
+                      })}
+                    </div>
+                  </div>
+                ))}
+            </section>
           )}
 
           {(overviewRows.length > 0 || radar) && (
@@ -316,6 +441,13 @@ export function ModelDetailsArtificialAnalysis(props: { model: PricingModel }) {
                 options={comparisonOptions}
                 selectedId={activeComparisonId}
                 onSelect={setComparisonMetricId}
+                siteName={siteName}
+                siteValues={{
+                  input_price: siteInput,
+                  output_price: siteOutput,
+                  output_speed: siteSpeed,
+                  time_to_first_token: siteTTFT,
+                }}
               />
             ) : (
               <p className='text-muted-foreground rounded-lg border p-3 text-xs'>

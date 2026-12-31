@@ -2,6 +2,7 @@ package controller
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -152,6 +153,49 @@ func applyPricingUptime(pricing []model.Pricing) []model.Pricing {
 		enriched[index] = item
 	}
 	return enriched
+}
+
+// Studio membership comes from runtime settings, including legacy single-model
+// entries. Keep disabled entries in the map so they never fall through to chat.
+func applyPricingNavigation(pricing []model.Pricing, settings *operation_setting.PlaygroundSetting) []model.Pricing {
+	media := make(map[string]bool)
+	for _, option := range settings.ImageModelOptions() {
+		media[option.Model] = settings.ImageEnabled
+	}
+	for _, option := range settings.VideoModelOptions() {
+		media[option.Model] = media[option.Model] || settings.VideoEnabled
+	}
+	hidden := make(map[string]bool, len(settings.PlaygroundHiddenModels))
+	for _, name := range settings.PlaygroundHiddenModels {
+		hidden[strings.TrimSpace(name)] = true
+	}
+	result := slices.Clone(pricing)
+	for i := range result {
+		item := &result[i]
+		item.TryTarget = ""
+		if item.AgentOnly || item.ModelName == "" {
+			continue
+		}
+		if enabled, registered := media[item.ModelName]; registered {
+			if enabled && settings.StudioEnabled {
+				item.TryTarget = "studio"
+			}
+			continue
+		}
+		if hidden[item.ModelName] || (len(item.OutputModalities) > 0 && !slices.Contains(item.OutputModalities, "text")) {
+			continue
+		}
+		if len(item.SupportedEndpointTypes) == 0 || slices.ContainsFunc(item.SupportedEndpointTypes, func(endpoint constant.EndpointType) bool {
+			switch endpoint {
+			case constant.EndpointTypeOpenAI, constant.EndpointTypeOpenAIResponse, constant.EndpointTypeAnthropic, constant.EndpointTypeGemini:
+				return true
+			}
+			return false
+		}) {
+			item.TryTarget = "playground"
+		}
+	}
+	return result
 }
 
 func GetPricing(c *gin.Context) {
@@ -347,6 +391,12 @@ func GetPricing(c *gin.Context) {
 			AutoModel:              true,
 		}
 		if meta, err := model.GetModelMetaExact(operation_setting.AutoModelName); err == nil {
+			autoPricing.ID = meta.Id
+			autoPricing.ArtificialAnalysisDisabled = meta.ArtificialAnalysisDisabled
+			autoPricing.InputModalities = meta.InputModalities
+			autoPricing.OutputModalities = meta.OutputModalities
+			autoPricing.OfficialStatusProvider = meta.OfficialStatusProvider
+			autoPricing.OfficialStatusComponent = meta.OfficialStatusComponent
 			autoPricing.DisplayName = meta.DisplayName
 			autoPricing.Tagline = meta.Tagline
 			autoPricing.PropertyBoxes = meta.PropertyBoxes
@@ -457,6 +507,7 @@ func GetPricing(c *gin.Context) {
 	}
 
 	pricing = applyPricingUptime(pricing)
+	pricing = applyPricingNavigation(pricing, operation_setting.GetPlaygroundSetting())
 
 	c.JSON(200, gin.H{
 		"success":            true,

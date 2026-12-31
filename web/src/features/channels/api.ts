@@ -314,11 +314,18 @@ export async function batchEditChannels(
  */
 export async function testChannel(
   id: number,
-  params?: { model?: string; endpoint_type?: string; stream?: boolean }
+  params?: { model?: string; endpoint_type?: string; stream?: boolean },
+  options?: { signal?: AbortSignal }
 ): Promise<ChannelTestResponse> {
   const res = await api.get(
     `/api/channel/test/${id}`,
-    channelActionConfig({ params })
+    channelActionConfig({
+      params,
+      signal: options?.signal,
+      // Auto-detection can also select video. The server applies narrower type budgets.
+      timeout: 16 * 60_000,
+      disableDuplicate: true,
+    })
   )
   return res.data
 }

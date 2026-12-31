@@ -114,6 +114,7 @@ func (m Properties) Value() (driver.Value, error) {
 }
 
 type TaskPrivateData struct {
+	DiscordMediaID        string           `json:"discord_media_id,omitempty"`
 	VideoStorage          *VideoStorageJob `json:"video_storage,omitempty"`
 	ModelWindows          []ModelWindow    `json:"model_windows,omitempty"`
 	WindowGroup           string           `json:"window_group,omitempty"`
@@ -190,7 +191,7 @@ func (p *TaskPrivateData) Scan(val interface{}) error {
 }
 
 func (p TaskPrivateData) Value() (driver.Value, error) {
-	if p.VideoStorage == nil && len(p.ModelWindows) == 0 && p.WindowGroup == "" && p.Key == "" && p.WalletHoldID == "" && !p.WalletHoldNeedsReview &&
+	if p.DiscordMediaID == "" && p.VideoStorage == nil && len(p.ModelWindows) == 0 && p.WindowGroup == "" && p.Key == "" && p.WalletHoldID == "" && !p.WalletHoldNeedsReview &&
 		p.UpstreamTaskID == "" && p.ResultURL == "" && p.BillingSource == "" &&
 		p.SubscriptionId == 0 && p.ReferralQuota == 0 && p.TokenId == 0 && p.NodeName == "" && p.BillingContext == nil &&
 		len(p.EnqueuedRequest) == 0 && p.EnqueuedContentType == "" &&

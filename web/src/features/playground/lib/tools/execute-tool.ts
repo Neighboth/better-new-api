@@ -477,22 +477,18 @@ async function executeCreateDownloadFile(
     ctx.signal
   )
 
-  const origin =
-    typeof window !== 'undefined' && window.location?.origin
-      ? window.location.origin
-      : ''
-  const fullDownloadUrl = origin
-    ? `${origin}${created.download_url}`
-    : created.download_url
   const inlinePlaceholder = `[[download:${created.file_uuid}]]`
 
   return {
     content: JSON.stringify({
       ok: true,
-      ...created,
-      full_download_url: fullDownloadUrl,
+      file_uuid: created.file_uuid,
+      filename: created.filename,
+      size_bytes: created.size_bytes,
+      mime_type: created.mime_type,
+      expires_at: created.expires_at,
       inline_placeholder: inlinePlaceholder,
-      note: `File created successfully. Place the token ${inlinePlaceholder} at the exact position in your response where you want the clickable download card to render inline (otherwise it will appear at the end of your message). Direct download URL: ${fullDownloadUrl}`,
+      note: `Place ${inlinePlaceholder} inline to show the authenticated download card. Do not provide a direct URL.`,
     }),
     summary: created.filename,
     downloads: [created],
