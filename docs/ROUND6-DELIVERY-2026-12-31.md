@@ -268,10 +268,11 @@ her madde için gösterir. GitHub push üretime deployment anlamına gelmez.
     Missing/extras/untranslated ve yeni anahtar placeholder farkı sıfırdır.
     Alan belgelerindeki eski router/migration/çeviri ve geçici compile/typecheck
     engelleri tarihsel kayıttır; güncel ortak sonuçlar önceliklidir.
-36. **R6-36 — teslim.** Kod, test, araştırma ve kabul belgeleri aynı Round 6
-    teslimine alınır. Commit/push sonrası yerel HEAD, origin/main ve uzak
-    refs/heads/main eşitliği ile temiz ağaç kontrolü son sohbet raporunda
-    kaydedilir. Uzak SHA bu commit'in kendi içine yazılarak döngü oluşturulmaz.
+36. **R6-36 — teslim.** Kod, test, araştırma ve kabul belgeleri
+    `85054ddfba2076aa9953f44d865c4fdf50e23064` ile main'e commit edildi ve
+    origin/main'e push edildi. Push sonrası yerel HEAD, origin/main ve uzak
+    refs/heads/main aynı SHA'yı verdi; çalışma ağacı temizdi. Bu gözlenen
+    sonuç ayrı belge kapanış commit'ine alınır; son ref sohbet raporunda verilir.
 
 ### Test sonuçları
 
@@ -346,3 +347,15 @@ son uygulama ağacında eksiksiz başarılı bir tam frontend suite sonucu yoktu
 Alan teslim belgeleri ara çalışma geçmişini korur; güncel durum bu rapor ve
 36 maddelik kabul tablosudur. Gizli credentials, gerçek kullanıcı verisi veya
 production veritabanı/medya dosyası bu teslimin kabul fixture'ı yapılmadı.
+
+### Git teslim kaydı
+
+- Uygulama teslimi: [85054ddfba2076aa9953f44d865c4fdf50e23064](https://github.com/Neighboth/better-new-api/commit/85054ddfba2076aa9953f44d865c4fdf50e23064).
+- Commit: `feat: deliver round six gateway, billing, models and dashboard updates`.
+- Bu commit'te 485 dosya, 43.812 ekleme ve 4.109 silme vardır.
+- `git push origin main` başarılı; push sonrası `git rev-parse HEAD`,
+  `git rev-parse origin/main` ve `git ls-remote --heads origin main` aynı
+  `85054ddfba2076aa9953f44d865c4fdf50e23064` sonucunu verdi.
+- `git status --short --branch` yalnız `## main...origin/main` döndürdü.
+  Kapanış belgesi bundan sonra ayrı commit edilir. GitHub teslimi üretim
+  deployment veya yukarıda açık tutulan canlı kabul koşullarının kanıtı değildir.

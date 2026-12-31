@@ -67,7 +67,7 @@ Madde bazında ayrıntılar: [31 Aralık teslim raporu](ROUND6-DELIVERY-2026-12-
 | R6-33 | Kullanıcı detayı çift ayırıcı | VERIFIED_LOCAL — fazladan separator kaldırıldı; user-detail testleri |
 | R6-34 | NVIDIA PING sonrası yanlış 499/fallback | VERIFIED_LOCAL — attempt context ayrımı, heartbeat sonrası fallback; içerik sonrası iki yanıt birleştirilmez. Canlı NVIDIA çağrısı açık |
 | R6-35 | Sekiz dil ve test/build/lint | PARTIAL — 10.713×8, yeni placeholder farkı 0, 62 Go paketi PASS, build/typecheck ve değişen dosyalarda 0 lint error. Tam Codex suite 997/998; mail onarımı sonrası odaklı 4/4 PASS. Son tekrar uzun prompt testinin hazır oluş yarışı görülünce durduruldu; yalnız test fixture'ı düzeltildi. Son iki dosyanın güncel Vitest cache'i başarılı, runner bitiş özeti alınamadı. Kullanıcı ek ayrıntılı testi kaldırdı; yeni tam-suite PASS iddiası yok |
-| R6-36 | Commit/push ve ayrıntılı rapor | IN_PROGRESS — 31 Aralık raporu tamamlandı; kod ve belgelerin commit/push ve uzak SHA kontrolü teslimin son adımı |
+| R6-36 | Commit/push ve ayrıntılı rapor | VERIFIED_DELIVERY — kod/test/araştırma/rapor `85054ddfba2076aa9953f44d865c4fdf50e23064` ile main'e commit ve origin/main'e push edildi; ardından HEAD, origin/main ve uzak refs/heads/main eşitliği ve temiz ağaç gözlendi. Bu kapanış kaydı ayrı belge commit'ine alınır |
 
 ## Çalışma dağılımı
 

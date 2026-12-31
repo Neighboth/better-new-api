@@ -1996,5 +1996,19 @@ kanıtlar birlikte korunur. İptal edilmiş tekrar tam-suite PASS sayılmaz.
 
 Madde bazında durum ve örnekler [Round 6 kabul](docs/ROUND6-ACCEPTANCE-2026-12-30.md)
 ve [teslim raporunda](docs/ROUND6-DELIVERY-2026-12-31.md); işletim önkoşulları
-[deployment notlarında](docs/ROUND6-DEPLOYMENT-NOTES.md) tutulur. Commit/push
-ve uzak SHA eşitliği gözlendikten sonra Git kapanış kaydı eklenir.
+[deployment notlarında](docs/ROUND6-DEPLOYMENT-NOTES.md) tutulur.
+
+### Git kapanış kaydı
+
+- Round 6 kodu, testleri, araştırma ve kabul belgeleri
+  `85054ddfba2076aa9953f44d865c4fdf50e23064`
+  (`feat: deliver round six gateway, billing, models and dashboard updates`)
+  ile main'e commit ve origin/main'e push edildi: 485 dosya, 43.812 ekleme,
+  4.109 silme.
+- Push sonrasında HEAD, origin/main ve `git ls-remote --heads origin main`
+  aynı SHA'yı verdi; çalışma ağacı temizdi. Compose ve worker/desktop
+  değişikliği yoktur. Bu gözlenen teslim kaydı ayrı belge commit'ine alınır;
+  son ref kullanıcıya sohbet raporunda verilir.
+- R6-36 VERIFIED_DELIVERY; R6-35 yeni tam frontend PASS kanıtı bulunmadığından
+  PARTIAL. Kullanıcı yeni ayrıntılı test/SS turunu kaldırdı. Yukarıdaki
+  production/altyapı/sözleşme eksikleri Git teslimiyle kapatılmaz.
