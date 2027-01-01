@@ -8,9 +8,11 @@ import (
 	"net/http"
 	"net/url"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/setting/system_setting"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -93,8 +95,8 @@ func TestProtectedFetchDialerRejectsMixedResolvedIPs(t *testing.T) {
 	dialer := &protectedFetchDialer{
 		resolver: staticSSRFResolver{
 			"safe.example": {
-				{IP: net.ParseIP("10.0.0.1")},
 				{IP: net.ParseIP("8.8.8.8")},
+				{IP: net.ParseIP("10.0.0.1")},
 			},
 		},
 		dialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
@@ -143,6 +145,46 @@ func TestProtectedFetchDialerDialsWhenAllResolvedIPsAllowed(t *testing.T) {
 	require.NotNil(t, conn)
 
 	require.Equal(t, []string{"8.8.8.8:443"}, dialed)
+}
+
+func TestProtectedFetchDialerAddressFamilyOrder(t *testing.T) {
+	for _, tc := range []struct {
+		name, network, reachable string
+		want                     []string
+	}{
+		{"IPv4 within short budget", "tcp", "1.1.1.1:443", []string{"1.1.1.1:443"}},
+		{"IPv6 fallback", "tcp", "[2606:4700::1111]:443", []string{"1.1.1.1:443", "8.8.8.8:443", "[2606:4700::1111]:443"}},
+		{"explicit IPv6", "tcp6", "[2606:4700::1111]:443", []string{"[2606:4700::1111]:443"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			var attempts []string
+			dialer := &protectedFetchDialer{
+				resolver: staticSSRFResolver{"safe.example": {
+					{IP: net.ParseIP("2606:4700::1111")},
+					{IP: net.ParseIP("2606:4700::1001")},
+					{IP: net.ParseIP("1.1.1.1")},
+					{IP: net.ParseIP("8.8.8.8")},
+				}},
+				dialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+					attempts = append(attempts, address)
+					assert.Equal(t, tc.network, network)
+					require.NoError(t, ctx.Err())
+					if address != tc.reachable {
+						return nil, context.DeadlineExceeded
+					}
+					return testConn(t), nil
+				},
+				getProtection: staticProtection(&common.SSRFProtection{ApplyIPFilterForDomain: true}),
+			}
+			conn, err := dialer.DialContext(ctx, tc.network, "safe.example:443")
+			require.NoError(t, err)
+			require.NotNil(t, conn)
+			assert.Equal(t, tc.want, attempts)
+			require.NoError(t, conn.Close())
+		})
+	}
 }
 
 func TestProtectedFetchDialerAllowsPrivateIPWhenWhitelisted(t *testing.T) {

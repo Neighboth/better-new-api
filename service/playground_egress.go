@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -138,12 +139,25 @@ func (d *sandboxEgressDialer) DialContext(ctx context.Context, network, address 
 			}
 		}
 	}
+	if network == "tcp" {
+		// Try IPv4 first so unreachable IPv6 does not exhaust a short request deadline.
+		sort.SliceStable(addresses, func(i, j int) bool {
+			return addresses[i].IP.To4() != nil && addresses[j].IP.To4() == nil
+		})
+	}
 	var lastErr error
 	for _, candidate := range addresses {
 		if !networkAllowsIP(network, candidate.IP) {
 			continue
 		}
-		conn, err := d.dial(ctx, network, net.JoinHostPort(candidate.IP.String(), portText))
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		// Leave time for another validated address when one family has a route
+		// but cannot connect, as with unavailable IPv6 on dual-stack hosts.
+		attemptCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		conn, err := d.dial(attemptCtx, network, net.JoinHostPort(candidate.IP.String(), portText))
+		cancel()
 		if err == nil {
 			return conn, nil
 		}

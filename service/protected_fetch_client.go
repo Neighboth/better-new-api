@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"sync"
 	"time"
@@ -210,6 +211,12 @@ func (d *protectedFetchDialer) DialContext(ctx context.Context, network, addr st
 			return nil, err
 		}
 		candidateIPs = append(candidateIPs, ip)
+	}
+	if network == "tcp" {
+		// Try IPv4 first so unreachable IPv6 does not exhaust a short request deadline.
+		sort.SliceStable(candidateIPs, func(i, j int) bool {
+			return candidateIPs[i].To4() != nil && candidateIPs[j].To4() == nil
+		})
 	}
 
 	var lastDialErr error

@@ -115,6 +115,69 @@ func TestSandboxEgressRedirectsAndConnectionReuseCannotBypassPolicy(t *testing.T
 	assert.Equal(t, 2, dials)
 }
 
+func TestSandboxEgressReservesTimeForAnotherPublicAddress(t *testing.T) {
+	configureSSRFTestFetchSetting(t)
+	var attempts []string
+	d := &sandboxEgressDialer{resolver: staticSSRFResolver{
+		"public.example": {{IP: net.ParseIP("1.1.1.1")}, {IP: net.ParseIP("8.8.8.8")}},
+	}, dial: func(ctx context.Context, _, address string) (net.Conn, error) {
+		attempts = append(attempts, address)
+		deadline, ok := ctx.Deadline()
+		require.True(t, ok, "each inspected address must have a connection deadline")
+		assert.LessOrEqual(t, time.Until(deadline), 2*time.Second, "one unreachable address must not consume the whole connection budget")
+		if len(attempts) == 1 {
+			return nil, context.DeadlineExceeded
+		}
+		require.NoError(t, ctx.Err(), "a failed address must not cancel the next attempt")
+		return testConn(t), nil
+	}}
+	conn, err := d.DialContext(context.Background(), "tcp", "public.example:443")
+	require.NoError(t, err)
+	require.NotNil(t, conn)
+	assert.Equal(t, []string{"1.1.1.1:443", "8.8.8.8:443"}, attempts)
+	require.NoError(t, conn.Close())
+}
+
+func TestSandboxEgressAddressFamilyOrder(t *testing.T) {
+	configureSSRFTestFetchSetting(t)
+	for _, tc := range []struct {
+		name, network, reachable string
+		want                     []string
+	}{
+		{"IPv4 within short budget", "tcp", "1.1.1.1:443", []string{"1.1.1.1:443"}},
+		{"IPv6 fallback", "tcp", "[2606:4700::1111]:443", []string{"1.1.1.1:443", "8.8.8.8:443", "[2606:4700::1111]:443"}},
+		{"explicit IPv6", "tcp6", "[2606:4700::1111]:443", []string{"[2606:4700::1111]:443"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			var attempts []string
+			d := &sandboxEgressDialer{
+				resolver: staticSSRFResolver{"public.example": {
+					{IP: net.ParseIP("2606:4700::1111")},
+					{IP: net.ParseIP("2606:4700::1001")},
+					{IP: net.ParseIP("1.1.1.1")},
+					{IP: net.ParseIP("8.8.8.8")},
+				}},
+				dial: func(ctx context.Context, network, address string) (net.Conn, error) {
+					attempts = append(attempts, address)
+					assert.Equal(t, tc.network, network)
+					require.NoError(t, ctx.Err())
+					if address != tc.reachable {
+						return nil, context.DeadlineExceeded
+					}
+					return testConn(t), nil
+				},
+			}
+			conn, err := d.DialContext(ctx, tc.network, "public.example:443")
+			require.NoError(t, err)
+			require.NotNil(t, conn)
+			assert.Equal(t, tc.want, attempts)
+			require.NoError(t, conn.Close())
+		})
+	}
+}
+
 func TestSandboxRendererSubresourcesUseSandboxSitePolicy(t *testing.T) {
 	configureSSRFTestFetchSetting(t)
 	d := &sandboxEgressDialer{sites: []string{"site.example"}}

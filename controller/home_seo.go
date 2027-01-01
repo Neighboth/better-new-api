@@ -18,6 +18,7 @@ import (
 type homeSnapshot struct {
 	text    string
 	updated time.Time
+	failed  bool
 	loading bool
 	done    chan struct{}
 }
@@ -54,7 +55,11 @@ func renderHomeSnapshot(page, content, baseURL string) string {
 		homeSnapshots.entries[key] = entry
 	}
 	first := entry.updated.IsZero()
-	if !entry.loading && (first || time.Since(entry.updated) > 10*time.Minute) {
+	refreshInterval := 10 * time.Minute
+	if entry.failed {
+		refreshInterval = 15 * time.Second
+	}
+	if !entry.loading && (first || time.Since(entry.updated) > refreshInterval) {
 		entry.loading = true
 		entry.done = make(chan struct{})
 		go func() {
@@ -63,6 +68,7 @@ func renderHomeSnapshot(page, content, baseURL string) string {
 			if text != "" {
 				entry.text = text
 			}
+			entry.failed = text == ""
 			entry.updated = time.Now()
 			entry.loading = false
 			close(entry.done)
@@ -162,7 +168,15 @@ func readHomeSnapshot(content, baseURL string, fetch func(*http.Request) (*http.
 		}
 		content += "\n" + string(body)
 	}
-	text, _, _ := service.ExtractWebpageMarkdown(content)
+	if strings.TrimSpace(content) == "" {
+		return ""
+	}
+	text, _, jsShell := service.ExtractWebpageMarkdown(content)
+	// The reader's diagnostic is useful to its API callers, but is not
+	// homepage content and must not replace a successful cached snapshot.
+	if text == "The page contains no readable text." || (jsShell && strings.HasPrefix(text, "The page contains no readable text.\n\n> ")) {
+		return ""
+	}
 	runes := []rune(text)
 	if len(runes) > 32000 {
 		text = string(runes[:32000])
