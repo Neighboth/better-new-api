@@ -85,11 +85,27 @@ func renderHomeSnapshot(page, content, baseURL string) string {
 	if text == "" {
 		return page
 	}
-	marker := `<div id="root">`
-	if !strings.Contains(page, marker) {
-		marker = `<div id='root'>`
+	tokenizer := xhtml.NewTokenizer(strings.NewReader(page))
+	offset := 0
+	for {
+		kind := tokenizer.Next()
+		if kind == xhtml.ErrorToken {
+			return page
+		}
+		offset += len(tokenizer.Raw())
+		if kind != xhtml.StartTagToken {
+			continue
+		}
+		token := tokenizer.Token()
+		if token.DataAtom != atom.Div {
+			continue
+		}
+		for _, attr := range token.Attr {
+			if attr.Key == "id" && attr.Val == "root" {
+				return page[:offset] + `<main data-homepage-snapshot><div style="white-space:pre-wrap">` + html.EscapeString(text) + `</div></main>` + page[offset:]
+			}
+		}
 	}
-	return strings.Replace(page, marker, marker+`<main data-homepage-snapshot><div style="white-space:pre-wrap">`+html.EscapeString(text)+`</div></main>`, 1)
 }
 
 func readHomeSnapshot(content, baseURL string, fetch func(*http.Request) (*http.Response, error)) string {

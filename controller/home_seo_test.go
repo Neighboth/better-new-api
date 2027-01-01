@@ -11,14 +11,23 @@ import (
 )
 
 func TestHomeSnapshotExposesReadableTextWithoutExecutingMarkup(t *testing.T) {
-	page := `<html><body><div id="root"></div><script src="app.js"></script></body></html>`
-	result := renderHomeSnapshot(page, `<h1>Public home</h1><p>Readable without JavaScript &amp; iframe execution.</p><script>privateExecutable()</script>`, "https://gateway.example")
-	assert.Contains(t, result, "Public home")
-	assert.Contains(t, result, "Readable without JavaScript &amp; iframe execution.")
-	assert.NotContains(t, result, "privateExecutable")
-	assert.Contains(t, result, `data-homepage-snapshot`)
-	assert.Contains(t, result, `<script src="app.js"></script>`)
-	assert.Equal(t, 1, strings.Count(result, `id="root"`))
+	for _, root := range []string{
+		`<div id="root">`,
+		`<div id="root" translate="no" class="notranslate">`,
+		`<div id=root translate=no class=notranslate>`,
+		`<div class='notranslate' id='root' translate='no'>`,
+	} {
+		t.Run(root, func(t *testing.T) {
+			page := `<html><body>` + root + `</div><script src="app.js"></script></body></html>`
+			result := renderHomeSnapshot(page, `<h1>Public home</h1><p>Readable without JavaScript &amp; iframe execution.</p><script>privateExecutable()</script>`, "https://gateway.example")
+			require.Contains(t, result, root+`<main data-homepage-snapshot>`)
+			assert.Contains(t, result, "Public home")
+			assert.Contains(t, result, "Readable without JavaScript &amp; iframe execution.")
+			assert.NotContains(t, result, "privateExecutable")
+			assert.Contains(t, result, `</main></div><script src="app.js"></script>`)
+			assert.Equal(t, 1, strings.Count(result, root))
+		})
+	}
 }
 
 func TestHomeSnapshotRefusesPrivateAndRecursiveIframeDestinations(t *testing.T) {
