@@ -46,6 +46,8 @@ func TestTelemetrySeparatesModelsProvidersAndWeightsRequests(t *testing.T) {
 	require.NotNil(t, result.Providers[0].Series[0].Availability)
 	assert.Equal(t, 50.0, *result.Providers[0].Series[0].Availability)
 	assert.Equal(t, 50.0, *result.Total.Availability)
+	require.Len(t, result.ProviderTotals, 1)
+	assert.Equal(t, int64(2), result.ProviderTotals[0].Requests, "provider totals obey the selected groups")
 	require.NotNil(t, result.Total.Percentiles.TtftMs["50"])
 	assert.InDelta(t, 20, *result.Total.Percentiles.TtftMs["50"], 4)
 	assert.Greater(t, *result.Total.Percentiles.EndToEndMs["50"], *result.Total.Percentiles.LatencyMs["50"])
@@ -67,6 +69,34 @@ func TestTelemetrySeparatesModelsProvidersAndWeightsRequests(t *testing.T) {
 	result, err = QueryTelemetry("chat-a", []string{"default"}, 24)
 	require.NoError(t, err)
 	assert.Equal(t, int64(2), result.Total.Requests)
+}
+
+func TestTelemetryProviderTotalsMergeGroupDistributionsWithoutDoubleCounting(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	oldDB := model.DB
+	model.DB = db
+	t.Cleanup(func() { model.DB = oldDB; _ = sqlDB.Close(); ResetAll() })
+	require.NoError(t, db.AutoMigrate(&model.PerfTelemetry{}))
+	ResetAll()
+	recordTelemetry(Sample{Model: "grouped", Group: "default", ChannelId: 11, Success: true, LatencyMs: 100, HasTtft: true, TtftMs: 20, OutputTokens: 10, GenerationMs: 100})
+	recordTelemetry(Sample{Model: "grouped", Group: "premium", ChannelId: 11, Success: false, LatencyMs: 900})
+	recordTelemetry(Sample{Model: "grouped", Group: "all", ChannelId: 11, Success: true, LatencyMs: 300})
+	result, err := QueryTelemetry("grouped", []string{"default", "premium", "all"}, 24)
+	require.NoError(t, err)
+	assert.EqualValues(t, 3, result.Total.Requests)
+	require.Len(t, result.Providers, 3)
+	require.Len(t, result.ProviderTotals, 1)
+	provider := result.ProviderTotals[0]
+	assert.EqualValues(t, 3, provider.Requests)
+	assert.EqualValues(t, 1, provider.Failed)
+	assert.Equal(t, result.Total.Percentiles, provider.Percentiles)
+	require.Len(t, provider.Series, 1)
+	assert.EqualValues(t, 3, provider.Series[0].Requests)
+	assert.InDelta(t, 66.6667, *provider.Availability, 0.001)
 }
 
 func TestTelemetryMissingTimingsDoNotBecomeZeroMillisecondMeasurements(t *testing.T) {

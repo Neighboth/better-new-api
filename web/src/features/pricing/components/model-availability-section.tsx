@@ -54,6 +54,7 @@ export function ModelAvailabilitySection(props: {
   const hasLocal =
     props.telemetry?.total.requests != null &&
     props.telemetry.total.requests > 0
+  const localAvailability = props.telemetry?.total.availability
   const hasOfficial = Boolean(officialQuery.data)
   if (!hasLocal && !hasOfficial && !officialQuery.isError) return null
 
@@ -88,6 +89,12 @@ export function ModelAvailabilitySection(props: {
       <div className='flex flex-wrap items-start justify-between gap-3'>
         <div>
           <h2 className='text-sm font-semibold'>{t('Availability')}</h2>
+          {hasLocal && (
+            <p className='mt-1 font-mono text-sm'>
+              {localSeriesName} · 24h:{' '}
+              {localAvailability == null ? '-' : formatUptimePct(localAvailability)}
+            </p>
+          )}
           <p className='text-muted-foreground mt-1 max-w-3xl text-xs'>
             {t(
               'Local availability is successful requests divided by observed requests. Official availability is published incident-free time, not a request-success rate. Missing observations remain gaps.'
@@ -129,7 +136,7 @@ export function ModelAvailabilitySection(props: {
       )}
 
       <ModelMetricChart
-        title={t('Availability · 0–100%')}
+        title={t('Hourly request success rate · 0–100%')}
         points={points}
         percent
         unit='%'

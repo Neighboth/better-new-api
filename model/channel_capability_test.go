@@ -241,6 +241,18 @@ func TestChannelSupportsSelectionHonorsCapabilities(t *testing.T) {
 	}
 }
 
+func TestChannelSupportsSelectionSub2APIPlaygroundConversion(t *testing.T) {
+	channel := &Channel{Type: constant.ChannelTypeSub2API}
+	channel.SetSetting(dto.ChannelSettings{Capabilities: &dto.ChannelCapabilities{EndpointMode: "responses_only", StreamOnly: true, AgentOnly: true}})
+	opts := ChannelSelectionOptions{RequestPath: "/pg/chat/completions", Model: "m", IsAgentClient: true, AllowChatToResponses: true}
+	assert.True(t, ChannelSupportsSelection(channel, opts), "Playground may convert chat to Responses and aggregate the upstream stream")
+	opts.IsAgentClient = false
+	assert.False(t, ChannelSupportsSelection(channel, opts), "conversion does not bypass the agent requirement")
+	opts.IsAgentClient = true
+	opts.AllowChatToResponses = false
+	assert.False(t, ChannelSupportsSelection(channel, opts), "ordinary chat callers must not use a responses-only channel")
+}
+
 func TestIsAgentClientUserAgent(t *testing.T) {
 	assert.True(t, IsAgentClientUserAgent("deepseek-harness/0.4.1-alpha.1 (+https://github.com/deepseek-ai/deepseek-harness)"))
 	assert.True(t, IsAgentClientUserAgent("codex_cli_rs/0.44.0"))

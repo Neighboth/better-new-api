@@ -269,7 +269,9 @@ func readWebpageMarkdown(ctx context.Context, target string, fetch func(*http.Re
 		return nil, err
 	}
 	req.Header.Set("User-Agent", webReaderUA)
-	req.Header.Set("Accept", "text/html,application/xhtml+xml,text/plain,text/markdown;q=0.9,*/*;q=0.8")
+	// Use ordinary document negotiation. Some sites route any Accept containing
+	// text/markdown to a separate endpoint, even when HTML has higher priority.
+	req.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
 	req.Header.Set("Accept-Language", "en-US,en;q=0.9")
 	resp, err := fetch(req)
 	if err != nil {

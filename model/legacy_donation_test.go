@@ -10,6 +10,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestLegacyDonationProviderAllowsGenericEPayCheckout(t *testing.T) {
+	for _, provider := range []string{"epay:epay", "epay:alipay", "epay:wxpay"} {
+		assert.True(t, IsLegacyDonationProvider(provider), provider)
+	}
+	for _, provider := range []string{"epay:stripe", "epay:../epay", "epay:", "epay:direct_link"} {
+		assert.False(t, IsLegacyDonationProvider(provider), provider)
+	}
+}
+
 func TestHostedDonationRejectsReceiptReuseAndSeparatesReviewAndTestMode(t *testing.T) {
 	db := setupVerifiedPaymentDB(t)
 	makeOrder := func(provider, env string, review bool) (*PaymentOrder, DonationProof) {

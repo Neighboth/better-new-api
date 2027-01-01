@@ -139,6 +139,8 @@ func TestSitemapBlogPostsIncludeAllLanguageAlternates(t *testing.T) {
 	require.Equal(t, http.StatusOK, recorder.Code)
 	body := recorder.Body.String()
 	postURL := fmt.Sprintf("https://example.com/blog/%d", post.Id)
+	assert.Equal(t, "application/xml; charset=utf-8", recorder.Header().Get("Content-Type"))
+	assert.Contains(t, body, `<?xml-stylesheet type="text/xsl" href="/sitemap.xsl"?>`)
 	assert.Contains(t, body, "<loc>"+postURL+"</loc>")
 	assert.Contains(t, body, fmt.Sprintf(`hreflang="zh-CN" href="%s?lang=zh_CN"`, postURL))
 	assert.Contains(t, body, fmt.Sprintf(`hreflang="zh-TW" href="%s?lang=zh_TW"`, postURL))

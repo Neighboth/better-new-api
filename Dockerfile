@@ -46,11 +46,20 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
     && ln -s /usr/bin/lua5.4 /usr/local/bin/lua
 
+FROM debian:bookworm-slim@sha256:f06537653ac770703bc45b4b113475bd402f451e85223f0f2837acbf89ab020a AS sandbox-isolator
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl xz-utils build-essential meson ninja-build pkg-config libcap-dev \
+    && curl -fsSL https://github.com/containers/bubblewrap/releases/download/v0.12.0/bubblewrap-0.12.0.tar.xz -o /tmp/bubblewrap.tar.xz \
+    && echo '9760d007363e3abba7c747489910f9f82d9fca53ba3bd3282e396fa3c97a3314  /tmp/bubblewrap.tar.xz' | sha256sum -c - \
+    && tar -xJf /tmp/bubblewrap.tar.xz -C /tmp \
+    && meson setup /tmp/bubblewrap-build /tmp/bubblewrap-0.12.0 --prefix=/usr -Dman=disabled -Dtests=false -Dselinux=disabled -Dbash_completion=disabled -Dzsh_completion=disabled \
+    && ninja -C /tmp/bubblewrap-build
+
 FROM debian:bookworm-slim@sha256:f06537653ac770703bc45b4b113475bd402f451e85223f0f2837acbf89ab020a
 ENV GODEBUG=tlsrsakex=1,x509sha1=1,tls10server=1,x509negativeserial=1
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates tzdata libasan8 wget curl ffmpeg poppler-utils python3 python3-pip python3-venv php-cli bubblewrap tor \
+    && apt-get install -y --no-install-recommends ca-certificates tzdata libasan8 libcap2 wget curl ffmpeg poppler-utils python3 python3-pip python3-venv php-cli tor \
     && pip3 install --no-cache-dir --break-system-packages modal \
     && rm -rf /var/lib/apt/lists/* \
     && update-ca-certificates \
@@ -59,10 +68,13 @@ RUN apt-get update \
 
 COPY --from=builder2 /build/new-api /
 COPY --from=sandbox-runtime / /opt/playground-runtime/
+COPY --from=sandbox-isolator /tmp/bubblewrap-build/bwrap /usr/bin/bwrap
 COPY --from=builder2 /build/worker/binaries /worker/binaries
 COPY --from=builder2 /build/worker/binaries /data/worker/binaries
 COPY LICENSE NOTICE THIRD-PARTY-LICENSES.md /licenses/
-RUN chown -R 10001:10001 /data /app/logs
+RUN rm /opt/playground-runtime/sandbox-worker \
+    && ln /new-api /opt/playground-runtime/sandbox-worker \
+    && chown -R 10001:10001 /data /app/logs
 EXPOSE 3000
 WORKDIR /data
 # The process starts as root only long enough to give /data (a bind mount keeps

@@ -487,6 +487,12 @@ func UpdateOption(c *gin.Context) {
 			})
 			return
 		}
+	case "ModelRequestConcurrency":
+		err = setting.CheckModelRequestConcurrency(option.Value.(string))
+		if err != nil {
+			c.JSON(http.StatusOK, gin.H{"success": false, "message": err.Error()})
+			return
+		}
 	case "ModelRequestConcurrencyGroup":
 		err = setting.CheckModelRequestConcurrencyGroup(option.Value.(string))
 		if err != nil {

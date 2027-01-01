@@ -82,6 +82,7 @@ type ApiResult<T> = {
 export type BlogReaderGrant = {
   token: string
   expires_at: number
+  frame_origins?: string[]
   methods: string[]
 }
 

@@ -291,7 +291,7 @@ func channelSupportsRequestPath(c *gin.Context, channel *model.Channel, requestP
 	if c != nil {
 		if c.Request != nil {
 			opts.IsAgentClient = model.IsAgentRequest(c.Request) || c.GetBool("playground_agent_request")
-			opts.AllowChatToResponses = c.GetBool("playground_agent_request")
+			opts.AllowChatToResponses = c.Request.URL.Path == "/pg/chat/completions"
 		}
 		if isStream, ok := c.Get(string(constant.ContextKeyIsStream)); ok {
 			if streamVal, ok := isStream.(bool); ok {

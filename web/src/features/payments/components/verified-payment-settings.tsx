@@ -124,6 +124,20 @@ function GatewayProfileFields(props: {
 
   return (
     <div className='space-y-3'>
+      {props.provider === 'epayvista' && (
+        <p className='text-muted-foreground text-xs'>
+          {t(
+            'Network and currency are optional. Leave both blank for the hosted checkout defaults (Base / USDC); the buyer can choose another available payment method.'
+          )}
+        </p>
+      )}
+      {props.provider === 'paygate' && (
+        <p className='text-muted-foreground text-xs'>
+          {t(
+            'Enter the dedicated endpoint supplied by PayGate as the API origin. PayGate also requires your payout wallet and your own checkout domain or workers.dev address. No API key is needed. Settlement currency: polygon_usdc.'
+          )}
+        </p>
+      )}
       <div className='grid gap-4 sm:grid-cols-2'>
         {fields.map((field) => {
           const saved =
@@ -314,6 +328,22 @@ function GatewayConfigForm(props: {
             )}
           </p>
         )}
+        <a
+          className='text-primary text-xs underline'
+          href={
+            {
+              paygate: 'https://paygate.to/docs/payment-gateway-api/',
+              epayvista: 'https://pay.epayvista.com/sandbox',
+              cryptonow: 'https://cryptnow.io/en/docs-v2/webhooks',
+              nowpayments:
+                'https://documenter.getpostman.com/view/7907941/2s93JusNJt',
+            }[props.config.provider]
+          }
+          target='_blank'
+          rel='noreferrer'
+        >
+          {t('Official API documentation')}
+        </a>
         {props.config.provider === 'nowpayments' && (
           <p className='text-muted-foreground text-xs'>
             {t(

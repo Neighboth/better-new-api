@@ -88,7 +88,7 @@ func (s PaymentGatewaySettings) Configured() bool {
 	case GatewayNOWPayments:
 		return p.PayCurrency != "" && p.OutcomeCurrency != "" && (!s.Sandbox || p.TestCase != "")
 	case GatewayEPayVista:
-		return p.PayCurrency != "" && p.Network != ""
+		return true
 	}
 	return false
 }
@@ -159,7 +159,7 @@ func (s PaymentGatewaySettings) Validate() error {
 	if err := ValidatePaymentOrigin(p.CallbackOrigin); err != nil {
 		return err
 	}
-	if s.Provider != GatewayCryptoNow && !paymentCodePattern.MatchString(p.PayCurrency) {
+	if s.Provider != GatewayCryptoNow && s.Provider != GatewayEPayVista && !paymentCodePattern.MatchString(p.PayCurrency) {
 		return errors.New("payment currency is required")
 	}
 	switch s.Provider {
@@ -217,8 +217,8 @@ func (s PaymentGatewaySettings) Validate() error {
 			if s.Sandbox && p.TestCase != "success" && p.TestCase != "common" && p.TestCase != "failed" && p.TestCase != "partially_paid" {
 				return errors.New("invalid NOWPayments sandbox case")
 			}
-		} else if !paymentCodePattern.MatchString(p.Network) {
-			return errors.New("ePayVista network required")
+		} else if (p.Network != "" && !paymentCodePattern.MatchString(p.Network)) || (p.PayCurrency != "" && !paymentCodePattern.MatchString(p.PayCurrency)) {
+			return errors.New("invalid ePayVista network or currency")
 		}
 	}
 	return nil

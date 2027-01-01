@@ -19,7 +19,8 @@ type ExampleProps = {
 function exampleDocument(
   mode: InteractiveMode,
   body: string,
-  token?: string
+  token?: string,
+  frameOrigins?: string[]
 ): string {
   const base =
     "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; worker-src 'none'; object-src 'none'; base-uri 'none';"
@@ -30,12 +31,14 @@ function exampleDocument(
   } else if (mode.kind === 'online' && token) {
     const site = window.location.origin
     network = `connect-src ${site}/api/blog/proxy; frame-src ${site}/api/blog/proxy; form-action 'none';`
-    bootstrap = `<script>${blogServerBootstrap(site, mode.url.origin, token)}</script>`
+    bootstrap = `<script>${blogServerBootstrap(site, mode.url.origin, token, frameOrigins)}</script>`
   }
   return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${base} ${network}"><meta name="referrer" content="no-referrer"><meta name="viewport" content="width=device-width,initial-scale=1">${bootstrap}</head><body>${body}</body></html>`
 }
 
-function ExampleFrame(props: ExampleProps & { token?: string }) {
+function ExampleFrame(
+  props: ExampleProps & { token?: string; frameOrigins?: string[] }
+) {
   const { t } = useTranslation()
   return (
     <iframe
@@ -48,7 +51,12 @@ function ExampleFrame(props: ExampleProps & { token?: string }) {
       referrerPolicy='no-referrer'
       {...{ credentialless: '' }}
       allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'; payment 'none'; usb 'none'; fullscreen 'none'"
-      srcDoc={exampleDocument(props.mode, props.html, props.token)}
+      srcDoc={exampleDocument(
+        props.mode,
+        props.html,
+        props.token,
+        props.frameOrigins
+      )}
       className='h-96 w-full rounded-md border bg-transparent'
     />
   )
@@ -123,7 +131,13 @@ function PublishedServerExample(
       </div>
     )
   }
-  return <ExampleFrame {...props} token={token} />
+  return (
+    <ExampleFrame
+      {...props}
+      token={token}
+      frameOrigins={grant.data?.frame_origins}
+    />
+  )
 }
 
 export function BlogInteractiveExample(props: ExampleProps) {

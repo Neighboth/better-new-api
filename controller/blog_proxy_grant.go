@@ -15,21 +15,23 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/gin-gonic/gin"
+	htmlparser "golang.org/x/net/html"
 )
 
 const blogProxyGrantTTL = 5 * time.Minute
 
 type blogProxyGrant struct {
-	PostID   int64
-	Locale   string
-	Source   [32]byte
-	Block    [32]byte
-	Reader   [32]byte
-	Origin   string
-	Methods  []string
-	Expires  time.Time
-	Requests int
-	Preview  bool
+	PostID       int64
+	Locale       string
+	Source       [32]byte
+	Block        [32]byte
+	Reader       [32]byte
+	Origin       string
+	FrameOrigins []string
+	Methods      []string
+	Expires      time.Time
+	Requests     int
+	Preview      bool
 }
 
 // Grants are deliberately bounded, short-lived and process-local. A restart or
@@ -206,6 +208,37 @@ func issueBlogProxyGrant(c *gin.Context, preview bool) {
 		token := base64.RawURLEncoding.EncodeToString(random[:])
 		now := time.Now()
 		grant := &blogProxyGrant{PostID: req.PostID, Preview: preview, Locale: locale, Source: sha256.Sum256([]byte(source)), Block: sha256.Sum256([]byte(block.HTML)), Reader: blogProxyReader(c), Origin: block.Origin, Methods: block.Methods, Expires: now.Add(blogProxyGrantTTL)}
+		// Frame destinations come from the authorized source, never a reader's
+		// request. Additional origins grant read-only frame resources.
+		grant.FrameOrigins = []string{block.Origin}
+		tokens := htmlparser.NewTokenizer(strings.NewReader(block.HTML))
+		base, _ := url.Parse(block.Origin + "/")
+		for len(grant.FrameOrigins) < 17 {
+			kind := tokens.Next()
+			if kind == htmlparser.ErrorToken {
+				break
+			}
+			if kind != htmlparser.StartTagToken && kind != htmlparser.SelfClosingTagToken {
+				continue
+			}
+			node := tokens.Token()
+			if node.Data != "iframe" {
+				continue
+			}
+			for _, attr := range node.Attr {
+				if attr.Key != "src" {
+					continue
+				}
+				u, err := base.Parse(attr.Val)
+				if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
+					continue
+				}
+				origin := u.Scheme + "://" + strings.ToLower(u.Host)
+				if origin != blogProxySiteOrigin(c) && !slices.Contains(grant.FrameOrigins, origin) {
+					grant.FrameOrigins = append(grant.FrameOrigins, origin)
+				}
+			}
+		}
 		blogProxyGrants.Lock()
 		for key, old := range blogProxyGrants.items {
 			if !old.Expires.After(now) {
@@ -219,7 +252,7 @@ func issueBlogProxyGrant(c *gin.Context, preview bool) {
 		}
 		blogProxyGrants.items[sha256.Sum256([]byte(token))] = grant
 		blogProxyGrants.Unlock()
-		c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{"token": token, "expires_at": grant.Expires.Unix(), "methods": grant.Methods}})
+		c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{"token": token, "expires_at": grant.Expires.Unix(), "methods": grant.Methods, "frame_origins": grant.FrameOrigins}})
 		return
 	}
 	writeBlogProxyError(c, http.StatusForbidden, "the server block is not present in this published post")
@@ -233,7 +266,7 @@ func authorizeBlogProxy(c *gin.Context, method string, consume bool) (*blogProxy
 	}
 	blogProxyGrants.Lock()
 	stored := blogProxyGrants.items[sha256.Sum256([]byte(token))]
-	if stored == nil || !stored.Expires.After(time.Now()) || stored.Reader != blogProxyReader(c) || stored.Requests >= 128 || !slices.Contains(stored.Methods, method) {
+	if stored == nil || !stored.Expires.After(time.Now()) || stored.Reader != blogProxyReader(c) || stored.Requests >= 128 {
 		blogProxyGrants.Unlock()
 		writeBlogProxyError(c, http.StatusForbidden, "blog reader access expired or this operation is not allowed")
 		return nil, false
@@ -244,7 +277,16 @@ func authorizeBlogProxy(c *gin.Context, method string, consume bool) (*blogProxy
 	}
 	blogProxyGrants.Unlock()
 	parsed, err := url.Parse(c.Query("url"))
-	if err != nil || parsed == nil || parsed.Scheme+"://"+strings.ToLower(parsed.Host) != grant.Origin || parsed.User != nil {
+	allowed := err == nil && parsed != nil && parsed.User == nil
+	if allowed {
+		origin := parsed.Scheme + "://" + strings.ToLower(parsed.Host)
+		if origin == grant.Origin {
+			allowed = slices.Contains(grant.Methods, method)
+		} else {
+			allowed = (method == http.MethodGet || method == http.MethodHead) && slices.Contains(grant.FrameOrigins, origin)
+		}
+	}
+	if !allowed {
 		writeBlogProxyError(c, http.StatusForbidden, "the target is outside this blog block")
 		return nil, false
 	}

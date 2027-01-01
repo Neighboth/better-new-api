@@ -200,6 +200,15 @@ func PaymentProviderQuote(ctx context.Context, config setting.PaymentGatewaySett
 			return info, ErrPaymentUnavailable
 		}
 	case setting.GatewayEPayVista:
+		// The hosted checkout supports buyer-selected rails. An omitted initial
+		// rail uses the provider's documented Base/USDC defaults.
+		network, currency := profile.Network, profile.PayCurrency
+		if network == "" {
+			network = "base"
+		}
+		if currency == "" {
+			currency = "USDC"
+		}
 		var result struct {
 			Rails []struct {
 				Chain, Currency string
@@ -211,7 +220,7 @@ func PaymentProviderQuote(ctx context.Context, config setting.PaymentGatewaySett
 		}
 		found := false
 		for _, rail := range result.Rails {
-			if !strings.EqualFold(rail.Chain, profile.Network) || !strings.EqualFold(rail.Currency, profile.PayCurrency) {
+			if !strings.EqualFold(rail.Chain, network) || !strings.EqualFold(rail.Currency, currency) {
 				continue
 			}
 			minimum, err := providerDecimal(rail.Minimum)
@@ -424,7 +433,13 @@ func createProviderPayment(ctx context.Context, config setting.PaymentGatewaySet
 		order.ProviderReference, order.PayAddress, order.PayAmount = order.ID, result.PlainAddress, order.AmountUSD
 		order.CheckoutURL = strings.TrimRight(p.CheckoutOrigin, "/") + "/process-payment.php?" + checkout.Encode()
 	case setting.GatewayEPayVista:
-		payload := map[string]interface{}{"customerID": order.ID, "amountInUSD": order.AmountUSD, "customerEmail": email, "blockchainCode": p.Network, "currencyCode": p.PayCurrency, "returnUrl": strings.TrimRight(p.CallbackOrigin, "/") + "/console/topup", "cancelUrl": strings.TrimRight(p.CallbackOrigin, "/") + "/console/topup"}
+		payload := map[string]interface{}{"customerID": order.ID, "amountInUSD": order.AmountUSD, "customerEmail": email, "returnUrl": strings.TrimRight(p.CallbackOrigin, "/") + "/console/topup", "cancelUrl": strings.TrimRight(p.CallbackOrigin, "/") + "/console/topup"}
+		if p.Network != "" {
+			payload["blockchainCode"] = p.Network
+		}
+		if p.PayCurrency != "" {
+			payload["currencyCode"] = p.PayCurrency
+		}
 		var result struct {
 			URL       string `json:"url"`
 			Reference string `json:"reference_id"`

@@ -70,6 +70,7 @@ const isValidJSON = (value: string | undefined) => {
 
 const createRateLimitSchema = (t: (key: string) => string) =>
   z.object({
+    ModelRequestConcurrency: z.number().int().min(0).max(100000).optional(),
     ModelRequestConcurrencyGroup: z
       .string()
       .optional()
@@ -271,6 +272,36 @@ export function RateLimitSection({ defaultValues }: RateLimitSectionProps) {
             />
           </div>
 
+          <FormField
+            control={form.control}
+            name='ModelRequestConcurrency'
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>
+                  {t('Concurrent requests per user (all groups)')}
+                </FormLabel>
+                <FormControl>
+                  <Input
+                    type='number'
+                    min={0}
+                    max={100000}
+                    step={1}
+                    {...field}
+                    value={field.value ?? 0}
+                    onChange={(event) =>
+                      field.onChange(Number(event.target.value))
+                    }
+                  />
+                </FormControl>
+                <FormDescription>
+                  {t(
+                    'Maximum active requests per user across all groups, including streams. Zero means unlimited. Group limits also apply.'
+                  )}
+                </FormDescription>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
           <FormField
             control={form.control}
             name='ModelRequestConcurrencyGroup'

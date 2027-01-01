@@ -210,6 +210,11 @@ test('comparison charts contain wide model rows in a keyboard focusable scroll r
   })
   expect(chart).toHaveClass('overflow-x-auto', 'overscroll-x-contain')
   expect(chart).toHaveAttribute('tabindex', '0')
+	const selectors = screen.getByRole('group', { name: 'Comparison metric' })
+	expect(selectors).toHaveClass('max-w-full', 'min-w-0', 'flex-wrap')
+	for (const button of within(selectors).getAllByRole('button')) {
+		expect(button).toHaveClass('max-w-full', 'min-w-0', 'whitespace-normal')
+	}
   expect(within(chart).getByText(longName)).toHaveClass('wrap-anywhere')
   chart.focus()
   expect(chart).toHaveFocus()
@@ -338,6 +343,8 @@ test('official input price is distinct from the actual site token price', async 
   expect(card).toHaveTextContent('$1.25')
   expect(card).toHaveTextContent(/\$0[.,]35/)
   expect(card).toHaveTextContent('(this site)')
+	const footer = within(card as HTMLElement).getByText('(this site)', { exact: false })
+	expect(footer).toHaveClass('border-t')
   const speedCard = screen.getByText(
     'Median output speed (Official API)'
   ).parentElement
@@ -378,6 +385,7 @@ test('P95 speed and first-token time appear beside the official metrics and only
   const speed = (await screen.findByText('Median output speed (Official API)'))
     .parentElement
   expect(speed).toHaveTextContent(/120.*35.0 t\/s.*P95/)
+	expect(screen.queryByText(/Local measurements/)).not.toBeInTheDocument()
   expect(
     screen.getByText('Time to first token (Official API)').parentElement
   ).toHaveTextContent(/400ms.*P95/)

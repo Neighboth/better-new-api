@@ -409,6 +409,9 @@ export function buildToolAvailabilityPrompt(
     available.push(
       '`execute_code` - runs code in the isolated server sandbox (python with pip install, javascript/typescript with fetch(), php, go, ruby, lua, sql, shell with curl/pip, wasm) with access to uploaded /workspace files and artifact env vars. It includes the same built-in `webread(url)` library as `fetch_webpage` for reading web pages as Markdown: JavaScript `webread(url)`, Python `from webread import read; read(url)`, PHP `webread($url)`, Ruby `webread(url)`, Shell `webread URL`.'
     )
+    available.push(
+      'Sandbox capabilities: public HTTP/HTTPS access on ports 80/443 is available through the preconfigured HTTP_PROXY/HTTPS_PROXY; preserve these variables. Test the requested URL with urllib, fetch, curl or webread before claiming that networking is unavailable. Install packages into /workspace, not the read-only system directories. CPU percentage is a time quota: 100% equals one core and 50% equals half a core; os.cpu_count() is topology, not the quota. Only /workspace is writable and storage-limited. This is an isolated code runtime, not an administrative host shell.'
+    )
   }
   if (toolsEnabled.artifacts) {
     available.push(

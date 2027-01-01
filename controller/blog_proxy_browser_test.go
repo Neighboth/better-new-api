@@ -76,7 +76,7 @@ func TestBlogProxyBrowserIntegration(t *testing.T) {
 	})
 	site := httptest.NewTLSServer(router)
 	defer site.Close()
-	f.post.Content = "```interactive-html " + blogFixtureOrigin + " server methods=GET,POST\n" + strings.ReplaceAll(`<button id="request">Run request</button><p id="result">Waiting</p><p id="isolation"></p><iframe title="Remote fixture" src="https://upstream.example/embed"></iframe><iframe title="Policy fixture" src="https://upstream.example/protected"></iframe><script>
+	f.post.Content = "```interactive-html " + blogFixtureOrigin + " server methods=GET,POST\n" + strings.ReplaceAll(`<button id="request">Run request</button><p id="result">Waiting</p><p id="isolation"></p><iframe title="Remote fixture" src="https://frames.example/embed"></iframe><iframe title="Policy fixture" src="https://frames.example/protected"></iframe><script>
 let isolated=true;try{void parent.document.body;isolated=false}catch{};try{void document.cookie;isolated=false}catch{};document.querySelector('#isolation').textContent=isolated?'Opaque origin isolated':'ISOLATION FAILED';
 document.querySelector('#request').onclick=async()=>{try{const r=await fetch(new Request('https://upstream.example/echo',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json','Authorization':'Bearer synthetic-reader-key'},body:'{"hello":"world"}'}));const data=await r.json();document.querySelector('#result').textContent=r.status===200&&data.ok?'Server POST succeeded':'REQUEST FAILED'}catch(e){document.querySelector('#result').textContent=String(e)}};
 </script>`, "\r", "") + "\n```"

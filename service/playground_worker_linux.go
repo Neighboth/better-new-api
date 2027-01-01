@@ -1,6 +1,7 @@
 package service
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"time"
@@ -9,7 +10,14 @@ import (
 )
 
 func createSandboxHTTPBrokerPipes() (string, error) {
-	dir, err := os.MkdirTemp("", "playground-broker-")
+	// Broker FIFOs/sockets must keep their inode identity (overlay copy-up
+	// would disconnect them). Keep them on tmpfs so their read-only bind mount
+	// cannot reveal the API host's disk statistics or storage paths.
+	var filesystem unix.Statfs_t
+	if err := unix.Statfs("/dev/shm", &filesystem); err != nil || filesystem.Type != unix.TMPFS_MAGIC {
+		return "", fmt.Errorf("%w: a tmpfs broker directory is required", ErrSandboxUnavailable)
+	}
+	dir, err := os.MkdirTemp("/dev/shm", "playground-broker-")
 	if err != nil {
 		return "", err
 	}

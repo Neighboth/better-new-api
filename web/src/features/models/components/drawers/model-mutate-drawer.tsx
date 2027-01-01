@@ -2601,13 +2601,15 @@ export function ModelMutateDrawer({
                 )}
               />
 
-              <div className='mt-4'>
+              <div>
                 <FormField
                   control={form.control}
                   name='is_pinned'
                   render={({ field }) => (
                     <FormItem
-                      className={sideDrawerSwitchItemClassName('border-y-0')}
+                      className={sideDrawerSwitchItemClassName(
+                        'min-h-0 border-y-0 py-2'
+                      )}
                     >
                       <div className='flex flex-col gap-0.5'>
                         <FormLabel className='text-base'>

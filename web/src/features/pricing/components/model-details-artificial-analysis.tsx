@@ -51,7 +51,11 @@ import {
   type MetricHighlight,
   type MetricRow,
 } from '../lib/artificial-analysis'
-import { isDynamicPricingModel } from '../lib/dynamic-price'
+import {
+  getDynamicPricingSummary,
+  isDynamicPricingModel,
+} from '../lib/dynamic-price'
+import { getDisplayGroupRatio } from '../lib/model-helpers'
 import {
   percentileValue,
   type Percentile,
@@ -281,12 +285,49 @@ export function ModelDetailsArtificialAnalysis(props: {
     props.model.quota_type === 0 &&
     !isDynamicPricingModel(props.model) &&
     !props.model.auto_model
-  const siteInput = tokenPricing
-    ? formatPrice(props.model, 'input', 'M', false, 1, 1, props.selectedGroup)
-    : undefined
-  const siteOutput = tokenPricing
-    ? formatPrice(props.model, 'output', 'M', false, 1, 1, props.selectedGroup)
-    : undefined
+  const dynamicPricing = !props.model.auto_model
+    ? getDynamicPricingSummary(props.model, {
+        tokenUnit: 'M',
+        groupRatioMultiplier: getDisplayGroupRatio(
+          props.model,
+          props.selectedGroup
+        ),
+      })
+    : null
+  const dynamicInput = dynamicPricing?.primaryEntries.find(
+    (item) => item.field === 'inputPrice'
+  )?.formatted
+  const dynamicOutput = dynamicPricing?.primaryEntries.find(
+    (item) => item.field === 'outputPrice'
+  )?.formatted
+  const tierSuffix =
+    dynamicPricing && dynamicPricing.tierCount > 1
+      ? ` · ${t('First pricing tier')}`
+      : ''
+  let siteInput: string | undefined
+  let siteOutput: string | undefined
+  if (tokenPricing) {
+    siteInput = formatPrice(
+      props.model,
+      'input',
+      'M',
+      false,
+      1,
+      1,
+      props.selectedGroup
+    )
+    siteOutput = formatPrice(
+      props.model,
+      'output',
+      'M',
+      false,
+      1,
+      1,
+      props.selectedGroup
+    )
+  }
+  if (dynamicInput) siteInput = dynamicInput + tierSuffix
+  if (dynamicOutput) siteOutput = dynamicOutput + tierSuffix
   const percentile = props.percentile ?? '50'
   const throughput = percentileValue(
     props.localMetrics,
@@ -393,24 +434,6 @@ export function ModelDetailsArtificialAnalysis(props: {
               </div>
             </div>
           )}
-          {props.localMetrics &&
-            (!report.efficiencyHighlights.some(
-              (item) => item.kind === 'speed'
-            ) ||
-              !report.efficiencyHighlights.some(
-                (item) => item.labelKey === 'Time to first token'
-              )) && (
-              <div className='bg-muted/20 rounded-lg border p-3 text-xs'>
-                <h4 className='mb-1 font-semibold'>
-                  {siteName} ({t('Local measurements')}) · P{percentile}
-                </h4>
-                <p>
-                  {t('Throughput')}: {formatThroughput(throughput)} ·{' '}
-                  {t('Time to first token')}: {formatLatency(ttft)}
-                </p>
-              </div>
-            )}
-
           {contextRows.length > 0 && (
             <section
               aria-label={t('Context & capabilities')}

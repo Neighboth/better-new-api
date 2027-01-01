@@ -49,7 +49,7 @@ func IsLegacyDonationProvider(provider string) bool {
 		return len(slug) == 32 && legacyEPayMethodPattern.MatchString(slug)
 	}
 	method, ok := strings.CutPrefix(provider, LegacyEPayPrefix)
-	return ok && legacyEPayMethodPattern.MatchString(method) && !legacyReservedDonationMethods[method]
+	return ok && legacyEPayMethodPattern.MatchString(method) && (method == "epay" || !legacyReservedDonationMethods[method])
 }
 
 func IsAllowedDonationProviderID(provider string) bool {

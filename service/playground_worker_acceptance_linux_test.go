@@ -128,6 +128,13 @@ assert [line.split()[0] for line in open('/proc/stat')] == ['cpu','cpu0','intr']
 for path in ('diskstats','cmdline','version','uptime','loadavg','swaps','modules','partitions'):
     with open('/proc/'+path,'rb') as src:
         assert not src.read(1), path
+mounts = open('/proc/self/mountinfo').read()
+assert '/var/lib/' not in mounts and '/DATA/' not in mounts, mounts
+for path in ('/', '/sandbox-worker', '/run/workspace-seed', '/run/sandbox-broker', '/proc/cpuinfo'):
+    # None of these may expose the host's block/overlay filesystem statistics.
+    import subprocess
+    result = subprocess.check_output(['stat', '-f', '-c', '%T', path], text=True).strip()
+    assert result in ('overlayfs', 'tmpfs'), (path, result)
 print('private guest')`,
 	}, t.TempDir(), 16*1024*1024, setting)
 	require.NoError(t, err)

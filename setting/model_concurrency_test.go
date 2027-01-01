@@ -1,6 +1,7 @@
 package setting
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 
@@ -8,6 +9,19 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestGlobalModelConcurrencyConfigValidation(t *testing.T) {
+	original := GetModelRequestConcurrency()
+	t.Cleanup(func() { require.NoError(t, UpdateModelRequestConcurrency(strconv.Itoa(original))) })
+	for _, limit := range []int{0, 1, 100000} {
+		require.NoError(t, UpdateModelRequestConcurrency(strconv.Itoa(limit)))
+		assert.Equal(t, limit, GetModelRequestConcurrency())
+	}
+	for _, raw := range []string{"", "-1", "100001", "1.5", "null", "true", "9999999999999999999999999"} {
+		assert.Error(t, UpdateModelRequestConcurrency(raw))
+		assert.Equal(t, 100000, GetModelRequestConcurrency(), "invalid updates preserve the active limit")
+	}
+}
 
 func TestModelConcurrencyConfigValidation(t *testing.T) {
 	original := ModelRequestConcurrencyGroup2JSONString()

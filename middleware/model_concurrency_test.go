@@ -23,15 +23,46 @@ func modelConcurrencyFixture(t *testing.T, useRedis bool) {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	previousLimits := setting.ModelRequestConcurrencyGroup2JSONString()
+	previousGlobal := setting.GetModelRequestConcurrency()
 	previousRedisEnabled := common.RedisEnabled
 	t.Cleanup(func() {
 		require.NoError(t, setting.UpdateModelRequestConcurrencyGroup(previousLimits))
+		require.NoError(t, setting.UpdateModelRequestConcurrency(strconv.Itoa(previousGlobal)))
 		common.RedisEnabled = previousRedisEnabled
 	})
 	require.NoError(t, setting.UpdateModelRequestConcurrencyGroup(`{"limited":1,"other":1,"zero":0}`))
+	require.NoError(t, setting.UpdateModelRequestConcurrency("0"))
 	common.RedisEnabled = false
 	if useRedis {
 		useRateLimitMiniRedis(t)
+	}
+}
+
+func TestModelConcurrencyGlobalSpansGroupsAndGroupDenialReleasesGlobalSlot(t *testing.T) {
+	for _, backend := range []string{"memory", "redis"} {
+		t.Run(backend, func(t *testing.T) {
+			modelConcurrencyFixture(t, backend == "redis")
+			require.NoError(t, setting.UpdateModelRequestConcurrency("2"))
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			globalRelease, allowed, err := takeModelConcurrency(ctx, cancel, "model-concurrency-global:61", 2)
+			require.NoError(t, err)
+			require.True(t, allowed)
+			var releaseOnce sync.Once
+			defer releaseOnce.Do(globalRelease)
+			groupRelease, allowed, err := takeModelConcurrency(ctx, cancel, "model-concurrency:61:limited", 1)
+			require.NoError(t, err)
+			require.True(t, allowed)
+			defer groupRelease()
+			router := modelConcurrencyRouter(func(c *gin.Context) { c.Status(http.StatusNoContent) })
+			assert.Equal(t, http.StatusTooManyRequests, performRateLimitRequest(router, "/limited/61", "192.0.2.1:1234").Code)
+			assert.Equal(t, http.StatusNoContent, performRateLimitRequest(router, "/other/61", "192.0.2.1:1234").Code, "the group rejection must release its global allowance")
+			require.NoError(t, setting.UpdateModelRequestConcurrency("1"))
+			assert.Equal(t, http.StatusTooManyRequests, performRateLimitRequest(router, "/zero/61", "192.0.2.1:1234").Code, "global limits apply even to groups without a group limit")
+			assert.Equal(t, http.StatusNoContent, performRateLimitRequest(router, "/other/62", "192.0.2.1:1234").Code, "another user has an independent global allowance")
+			releaseOnce.Do(globalRelease)
+			assert.Equal(t, http.StatusNoContent, performRateLimitRequest(router, "/zero/61", "192.0.2.1:1234").Code)
+		})
 	}
 }
 

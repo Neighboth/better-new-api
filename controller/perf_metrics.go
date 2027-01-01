@@ -2,6 +2,7 @@ package controller
 
 import (
 	"net/http"
+	"slices"
 	"strconv"
 
 	"github.com/QuantumNous/new-api/model"
@@ -21,6 +22,13 @@ func GetPerfMetricsSummary(c *gin.Context) {
 	}
 
 	activeGroups := append(lo.Keys(ratio_setting.GetGroupRatioCopy()), "auto")
+	if group := c.Query("group"); group != "" && group != "all" {
+		if !slices.Contains(activeGroups, group) {
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "invalid group"})
+			return
+		}
+		activeGroups = []string{group}
+	}
 	result, err := perfmetrics.QuerySummaryAll(hours, activeGroups)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{

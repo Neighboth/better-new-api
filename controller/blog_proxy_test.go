@@ -176,6 +176,52 @@ func TestBlogProxyGrantRejectsCSRFAndUnpublishedOrInventedBlocks(t *testing.T) {
 	}
 }
 
+func TestBlogProxyFrameOriginsComeFromPublishedHTMLAndStayReadOnly(t *testing.T) {
+	called := 0
+	f := newBlogProxyFixture(t, func(*http.Request) (*http.Response, error) {
+		called++
+		return blogFixtureResponse(200, "text/html", "frame"), nil
+	})
+	source := `<iframe src="https://frames.example/embed"></iframe><iframe src="http://plain.example/"></iframe><iframe src="https://user:pass@secret.example/"></iframe>`
+	f.post.Content = "```interactive-html " + blogFixtureOrigin + " server methods=GET,POST\n" + source + "\n```"
+	request, err := common.Marshal(gin.H{"post_id": 21, "locale": "en", "html": source, "origin": blogFixtureOrigin})
+	require.NoError(t, err)
+	r := f.call(http.MethodPost, url.Values{"grant": {"1"}}, string(request), map[string]string{"Origin": "http://example.com", "X-Blog-Reader": "1", "Content-Type": "application/json"})
+	require.Equal(t, http.StatusOK, r.Code, r.Body.String())
+	var response struct {
+		Data struct {
+			Token        string   `json:"token"`
+			FrameOrigins []string `json:"frame_origins"`
+		} `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(r.Body.Bytes(), &response))
+	f.token = response.Data.Token
+	assert.ElementsMatch(t, []string{blogFixtureOrigin, "https://frames.example"}, response.Data.FrameOrigins)
+	for _, tc := range []struct {
+		method, target string
+		status         int
+	}{
+		{"GET", "https://frames.example/embed", 200},
+		{"GET", "https://frames.example/data", 200},
+		{"POST", "https://frames.example/data", 403},
+		{"GET", "https://unlisted.example/embed", 403},
+		{"GET", "http://plain.example/", 403},
+		{"GET", "https://secret.example/", 403},
+	} {
+		r := f.call(tc.method, url.Values{"cap": {f.token}, "url": {tc.target}}, "", nil)
+		assert.Equal(t, tc.status, r.Code, "%s %s: %s", tc.method, tc.target, r.Body.String())
+	}
+	assert.Equal(t, 2, called)
+	blogProxyGrants.Lock()
+	for _, grant := range blogProxyGrants.items {
+		grant.Methods = []string{"POST"}
+	}
+	blogProxyGrants.Unlock()
+	assert.Equal(t, 200, f.call("GET", url.Values{"cap": {f.token}, "url": {"https://frames.example/embed"}}, "", nil).Code,
+		"read-only frames remain available when the API permits only POST")
+	assert.Equal(t, 403, f.proxy("GET", "/api", "", false, nil).Code, "the API method restriction remains enforced")
+}
+
 func TestBlogProxyGrantBindsTargetMethodReaderExpiryAndPublishedRevision(t *testing.T) {
 	called := false
 	f := newBlogProxyFixture(t, func(*http.Request) (*http.Response, error) {

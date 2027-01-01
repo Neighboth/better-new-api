@@ -65,3 +65,13 @@ func TestCryptoNowConfigurationUsesDocumentedTokenNetworkPairs(t *testing.T) {
 		})
 	}
 }
+
+func TestEPayVistaConfigurationAllowsHostedCheckoutDefaults(t *testing.T) {
+	config := DefaultPaymentGateway(GatewayEPayVista)
+	config.Enabled = true
+	config.Production = PaymentGatewayProfile{APIKey: "fixture-key", CallbackSecret: "fixture-callback-secret", CallbackOrigin: "https://merchant.example"}
+	assert.True(t, config.Configured())
+	assert.NoError(t, config.Validate())
+	config.Production.Network = "../../invalid"
+	assert.Error(t, config.Validate())
+}

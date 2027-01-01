@@ -131,7 +131,7 @@ func channelCanAggregateStream(channel *Channel, requestPath string) bool {
 	}
 	apiType, _ := common.ChannelType2APIType(channel.Type)
 	switch apiType {
-	case constant.APITypeOpenAI, constant.APITypeAnthropic:
+	case constant.APITypeOpenAI, constant.APITypeNewAPI, constant.APITypeSub2API, constant.APITypeAnthropic:
 		return IsChatCompletionsRequestPath(requestPath)
 	case constant.APITypeGemini:
 		return IsChatCompletionsRequestPath(requestPath) ||
@@ -179,7 +179,8 @@ func ChannelSupportsSelection(channel *Channel, opts ChannelSelectionOptions) bo
 			}
 		case dto.ChannelEndpointModeResponsesOnly:
 			apiType, _ := common.ChannelType2APIType(channel.Type)
-			canConvert := opts.AllowChatToResponses && apiType == constant.APITypeOpenAI && !channel.GetSetting().PassThroughBodyEnabled && !model_setting.GetGlobalSettings().PassThroughRequestEnabled
+			compatibleResponses := apiType == constant.APITypeOpenAI || apiType == constant.APITypeNewAPI || apiType == constant.APITypeSub2API
+			canConvert := opts.AllowChatToResponses && compatibleResponses && !channel.GetSetting().PassThroughBodyEnabled && !model_setting.GetGlobalSettings().PassThroughRequestEnabled
 			if !IsResponsesRequestPath(opts.RequestPath) && !(canConvert && IsChatCompletionsRequestPath(opts.RequestPath)) {
 				return false
 			}

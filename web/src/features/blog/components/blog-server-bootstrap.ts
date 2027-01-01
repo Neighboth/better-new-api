@@ -3,16 +3,18 @@
 export function blogServerBootstrap(
   site: string,
   origin: string,
-  token: string
+  token: string,
+  frameOrigins: string[] = [origin]
 ): string {
   const proxy = JSON.stringify(`${site}/api/blog/proxy?cap=${token}&url=`)
   return `(function () {
     const allowed = ${JSON.stringify(origin)};
+    const frames = ${JSON.stringify(frameOrigins)};
     const proxy = ${proxy};
-    function target(href) {
+    function target(href, frame) {
       try {
         const url = new URL(String(href), allowed + '/');
-        return url.origin === allowed && !url.username && !url.password ? proxy + encodeURIComponent(url.href) : null;
+        return (url.origin === allowed || (frame && frames.includes(url.origin))) && !url.username && !url.password ? proxy + encodeURIComponent(url.href) : null;
       } catch { return null; }
     }
     if (window.fetch) {
@@ -48,7 +50,7 @@ export function blogServerBootstrap(
       for (const frame of document.querySelectorAll('iframe[src]')) {
         const href = frame.getAttribute('src');
         if (href && href.startsWith(proxy)) continue;
-        const url = target(href);
+        const url = target(href, true);
         if (url) frame.setAttribute('src', url + '&render=1');
       }
     }

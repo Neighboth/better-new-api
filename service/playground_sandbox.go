@@ -137,7 +137,10 @@ func detectDockerRuntime() string {
 //     max_user_namespaces sysctl inside Docker's read-only /proc/sys and
 //     exits, and bwrap 0.8 shipped by Debian bookworm rejects the flags as
 //     unknown options),
-//  2. baseline namespace set that every bwrap >= 0.5 accepts.
+//  2. baseline namespace set without the optional userns sysctl hardening.
+//
+// Both sets require overlay support (bubblewrap >= 0.11 and an overlay-capable
+// kernel). The shipped image includes a pinned bubblewrap 0.12 build.
 //
 // The baseline still runs the worker with --unshare-all, a user namespace
 // mapping uid/gid 0 only inside the sandbox, --new-session, --die-with-parent
@@ -166,10 +169,11 @@ func detectBwrapBinary() string {
 		sandboxBwrapProbeError = "bwrap binary not found in PATH"
 		return ""
 	}
+	// Overlay support is mandatory: plain binds reveal host disk metadata.
 	probe := []string{
-		"--ro-bind", "/usr", "/usr",
-		"--ro-bind", "/bin", "/bin",
-		"--ro-bind-try", "/lib", "/lib",
+		"--overlay-src", "/usr", "--tmp-overlay", "/usr",
+		"--symlink", "usr/bin", "/bin",
+		"--symlink", "usr/lib", "/lib",
 		"--ro-bind-try", "/lib64", "/lib64",
 		"--", "/bin/true",
 	}

@@ -214,7 +214,7 @@ func QuerySummaryAll(hours int, groups []string) (SummaryAllResult, error) {
 		hours = 24 * 30
 	}
 	endTs := time.Now().Unix()
-	startTs := endTs - int64(hours)*3600
+	startTs := endTs/3600*3600 - int64(hours-1)*3600
 	allowedGroups := allowedGroupSet(groups)
 
 	rows, err := model.GetPerfMetricsSummaryBucketsAll(startTs, endTs, groups)

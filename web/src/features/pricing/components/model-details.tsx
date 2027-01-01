@@ -214,7 +214,7 @@ function OverviewSummaryGrid(props: {
 }) {
   const { t } = useTranslation()
   const total = props.telemetry?.total
-  const successRate = total?.availability ?? 100
+  const successRate = total?.availability ?? Number.NaN
 
   return (
     <div className='bg-muted/20 grid overflow-hidden rounded-lg border sm:grid-cols-3 sm:divide-x'>
@@ -695,9 +695,12 @@ export function ModelProvidersTable(props: {
           </thead>
           <tbody className='divide-border/40 divide-y font-mono'>
             {channels.map((ch) => {
-              const measured = props.telemetry?.providers.find(
+              const measured = (
+                props.telemetry?.provider_totals ?? props.telemetry?.providers
+              )?.find(
                 (provider) =>
-                  provider.channel_id === ch.id && provider.group === ch.group
+                  provider.channel_id === ch.id &&
+                  (provider.group === 'all' || provider.group === ch.group)
               )
               const rate =
                 measured &&
@@ -1439,7 +1442,8 @@ export function ModelDetailsContent(props: ModelDetailsContentProps) {
     ],
     queryFn: () =>
       getModelTelemetry(props.model.model_name, props.selectedGroup),
-    staleTime: 60_000,
+    staleTime: 30_000,
+    refetchInterval: 30_000,
     retry: false,
   })
   const telemetry = telemetryQuery.data

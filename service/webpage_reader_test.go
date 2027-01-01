@@ -15,6 +15,17 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestReadWebpageNegotiatesHTMLInsteadOfAnOptionalMarkdownEndpoint(t *testing.T) {
+	result, err := readWebpageMarkdown(t.Context(), "https://93.184.216.34/", func(req *http.Request) (*http.Response, error) {
+		assert.Contains(t, req.Header.Get("Accept"), "text/html")
+		assert.NotContains(t, req.Header.Get("Accept"), "text/markdown", "React.dev routes markdown negotiation to an unavailable endpoint")
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"text/html"}}, Body: io.NopCloser(strings.NewReader("<title>React</title><p>Learn React</p>"))}, nil
+	}, false, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "React", result.Title)
+	assert.Contains(t, result.Markdown, "Learn React")
+}
+
 func TestReadWebpageJavaScriptShellRequiresActualRenderedContent(t *testing.T) {
 	shell := `<title>Metadata only</title><meta name="description" content="not the DOM"><div id="root"></div><script src="/app.js"></script>`
 	for _, tc := range []struct {

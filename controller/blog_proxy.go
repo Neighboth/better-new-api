@@ -140,9 +140,8 @@ func injectBlogProxyBase(payload []byte, target string) []byte {
 	return append(out, payload...)
 }
 
-// Our own document is opaque-origin sandboxed. This policy is only used after
-// the upstream's embedding policy has been checked; it must never override an
-// upstream XFO/frame-ancestors refusal. Ordinary assets remain target-only.
+// Proxied documents execute only inside an opaque-origin sandbox. Upstream
+// framing headers do not apply to this isolated copy. Assets remain target-only.
 const blogProxyRenderCSP = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' %s; style-src 'unsafe-inline' %s; img-src data: blob: %s; media-src data: blob: %s; font-src data: %s; connect-src %s; frame-src %s; worker-src 'none'; object-src 'none'; form-action 'none'; base-uri %s"
 
 var blogProxyPooledClient = service.NewPublicWebpageHTTPClient()
@@ -171,8 +170,7 @@ func blogProxySiteOrigin(c *gin.Context) string {
 }
 
 // injectBlogProxyBootstrap rewrites same-origin fetches, XHR and nested frames
-// inside an embeddable document to this site's scoped proxy. Framing policy is
-// checked separately and is never bypassed by this bootstrap.
+// inside an isolated document to this site's scoped proxy.
 func injectBlogProxyBootstrap(payload []byte, siteOrigin, targetOrigin, token string) []byte {
 	if siteOrigin == "" || targetOrigin == "" {
 		return payload
@@ -328,6 +326,12 @@ func BlogProxyOptions(c *gin.Context) {
 // CORS is not authentication. Server-mode documents are served only inside
 // our credentialless, opaque-origin sandbox under the published block grant.
 func BlogProxy(c *gin.Context) {
+	if c.Query("render") == "1" {
+		// Also let the opaque reader display errors instead of an opaque browser
+		// framing failure. Successful HTML replaces this restrictive policy below.
+		c.Writer.Header().Del("X-Frame-Options")
+		c.Header("Content-Security-Policy", "sandbox; default-src 'none'")
+	}
 	if c.Query("grant") == "1" {
 		BlogProxyGrant(c)
 		return
@@ -336,7 +340,7 @@ func BlogProxy(c *gin.Context) {
 	c.Header("Access-Control-Expose-Headers", "Content-Type, Retry-After, X-Blog-Proxy-Truncated")
 	c.Header("Cache-Control", "no-store")
 	method := strings.ToUpper(strings.TrimSpace(c.Request.Method))
-	grant, ok := authorizeBlogProxy(c, method, true)
+	_, ok := authorizeBlogProxy(c, method, true)
 	if !ok {
 		return
 	}
@@ -413,7 +417,13 @@ func BlogProxy(c *gin.Context) {
 
 	client := blogProxyHTTPClient()
 	client.Timeout = timeout
-	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if !render || len(via) >= 6 || req.URL.Scheme != upstream.URL.Scheme || !strings.EqualFold(req.URL.Host, upstream.URL.Host) {
+			return http.ErrUseLastResponse
+		}
+		_, err := validateBlogProxyTarget(req.URL.String())
+		return err
+	}
 	resp, err := client.Do(upstream)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
@@ -456,6 +466,9 @@ func BlogProxy(c *gin.Context) {
 	// the original page, and the bootstrap routes same-origin calls back here.
 	if render && blogProxyIsHTML(upstreamType) {
 		renderTarget := target
+		if resp.Request != nil && resp.Request.URL != nil {
+			renderTarget = resp.Request.URL.String()
+		}
 		parsed, err := url.Parse(renderTarget)
 		if err == nil {
 			origin := parsed.Scheme + "://" + parsed.Host
@@ -465,7 +478,7 @@ func BlogProxy(c *gin.Context) {
 			c.Header("Referrer-Policy", "no-referrer")
 			c.Writer.Header().Del("X-Frame-Options")
 			document := injectBlogProxyBase(payload, renderTarget)
-			document = injectBlogProxyBootstrap(document, site, grant.Origin, c.Query("cap"))
+			document = injectBlogProxyBootstrap(document, site, origin, c.Query("cap"))
 			c.Data(resp.StatusCode, "text/html; charset=utf-8", document)
 			return
 		}

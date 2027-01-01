@@ -2686,6 +2686,11 @@ export function PlaygroundSettingsSection({
                               }
                               aria-invalid={sandboxLimitErrors.cpu}
                             />
+                            <p className='text-muted-foreground text-xs'>
+                              {t(
+                                '100% equals one CPU core; 50% is half a core, 400% is four cores. This is a CPU time limit, not a percentage of the host CPU count.'
+                              )}
+                            </p>
                             {codeExecPerCPU > codeExecGlobalCPU && (
                               <p className='text-destructive text-xs'>
                                 {t('Cannot exceed Global Max CPU')}

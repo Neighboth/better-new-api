@@ -61,13 +61,14 @@ type TelemetryProvider struct {
 }
 
 type TelemetryResult struct {
-	Model      string              `json:"model"`
-	Method     string              `json:"percentile_method"`
-	Total      TelemetryStats      `json:"total"`
-	Series     []TelemetryPoint    `json:"series"`
-	Providers  []TelemetryProvider `json:"providers"`
-	Incomplete bool                `json:"incomplete"`
-	Scope      string              `json:"collection_scope"`
+	Model          string              `json:"model"`
+	Method         string              `json:"percentile_method"`
+	Total          TelemetryStats      `json:"total"`
+	Series         []TelemetryPoint    `json:"series"`
+	Providers      []TelemetryProvider `json:"providers"`
+	ProviderTotals []TelemetryProvider `json:"provider_totals"`
+	Incomplete     bool                `json:"incomplete"`
+	Scope          string              `json:"collection_scope"`
 }
 
 func recordTelemetry(sample Sample) {
@@ -238,21 +239,24 @@ func QueryTelemetry(name string, groups []string, hours int) (TelemetryResult, e
 		point.Add(row.Counters)
 		byTs[row.BucketTs] = point
 		if row.Channel > 0 {
-			key := telemetryKey{channel: row.Channel, group: row.Group}
-			provider := byProvider[key]
-			provider.Add(row.Counters)
-			byProvider[key] = provider
-			if providerHours[key] == nil {
-				providerHours[key] = map[int64]model.TelemetryCounters{}
+			// Merge histograms before calculating channel percentiles across groups.
+			for _, key := range []telemetryKey{{channel: row.Channel, group: row.Group}, {channel: row.Channel, group: "all", ts: -1}} {
+				provider := byProvider[key]
+				provider.Add(row.Counters)
+				byProvider[key] = provider
+				if providerHours[key] == nil {
+					providerHours[key] = map[int64]model.TelemetryCounters{}
+				}
+				hour := providerHours[key][row.BucketTs]
+				hour.Add(row.Counters)
+				providerHours[key][row.BucketTs] = hour
 			}
-			hour := providerHours[key][row.BucketTs]
-			hour.Add(row.Counters)
-			providerHours[key][row.BucketTs] = hour
 		}
 	}
 	result := TelemetryResult{Model: name, Method: "histogram_upper_bound_20pct", Total: telemetryStats(total),
 		Series: []TelemetryPoint{}, Providers: []TelemetryProvider{}, Incomplete: incomplete,
 		Scope: "persisted_completed_hours_plus_current_process"}
+	result.ProviderTotals = []TelemetryProvider{}
 	for ts, value := range byTs {
 		result.Series = append(result.Series, TelemetryPoint{ts, telemetryStats(value)})
 	}
@@ -263,13 +267,20 @@ func QueryTelemetry(name string, groups []string, hours int) (TelemetryResult, e
 			provider.Series = append(provider.Series, TelemetryPoint{ts, telemetryStats(counters)})
 		}
 		sort.Slice(provider.Series, func(i, j int) bool { return provider.Series[i].Ts < provider.Series[j].Ts })
-		result.Providers = append(result.Providers, provider)
+		if key.ts == -1 {
+			result.ProviderTotals = append(result.ProviderTotals, provider)
+		} else {
+			result.Providers = append(result.Providers, provider)
+		}
 	}
 	sort.Slice(result.Providers, func(i, j int) bool {
 		if result.Providers[i].ChannelID == result.Providers[j].ChannelID {
 			return result.Providers[i].Group < result.Providers[j].Group
 		}
 		return result.Providers[i].ChannelID < result.Providers[j].ChannelID
+	})
+	sort.Slice(result.ProviderTotals, func(i, j int) bool {
+		return result.ProviderTotals[i].ChannelID < result.ProviderTotals[j].ChannelID
 	})
 	return result, nil
 }

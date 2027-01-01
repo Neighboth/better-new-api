@@ -2,6 +2,7 @@ package setting
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -11,7 +12,33 @@ import (
 var modelConcurrency = struct {
 	sync.RWMutex
 	groups map[string]int
+	global int
 }{groups: map[string]int{}}
+
+func CheckModelRequestConcurrency(raw string) error {
+	limit, err := strconv.Atoi(raw)
+	if err != nil || limit < 0 || limit > 100000 {
+		return fmt.Errorf("concurrency limit must be an integer from 0 to 100000")
+	}
+	return nil
+}
+
+func UpdateModelRequestConcurrency(raw string) error {
+	if err := CheckModelRequestConcurrency(raw); err != nil {
+		return err
+	}
+	limit, _ := strconv.Atoi(raw)
+	modelConcurrency.Lock()
+	modelConcurrency.global = limit
+	modelConcurrency.Unlock()
+	return nil
+}
+
+func GetModelRequestConcurrency() int {
+	modelConcurrency.RLock()
+	defer modelConcurrency.RUnlock()
+	return modelConcurrency.global
+}
 
 func CheckModelRequestConcurrencyGroup(raw string) error {
 	var groups map[string]*int

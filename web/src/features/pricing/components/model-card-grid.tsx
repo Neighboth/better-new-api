@@ -49,9 +49,10 @@ export function ModelCardGrid(props: ModelCardGridProps) {
   const currentPage = Math.min(page, totalPages)
 
   const perfQuery = useQuery({
-    queryKey: ['perf-metrics-summary', 24],
-    queryFn: () => getPerfMetricsSummary(24),
-    staleTime: 60 * 1000,
+    queryKey: ['perf-metrics-summary', 24, props.selectedGroup || 'all'],
+    queryFn: () => getPerfMetricsSummary(24, props.selectedGroup || 'all'),
+    staleTime: 30_000,
+    refetchInterval: 30_000,
     retry: false,
   })
 

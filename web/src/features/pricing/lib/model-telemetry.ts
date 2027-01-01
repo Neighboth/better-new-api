@@ -30,6 +30,7 @@ export type ModelTelemetry = {
     group: string
     series?: TelemetryPoint[]
   })[]
+  provider_totals?: ModelTelemetry['providers']
   incomplete: boolean
   percentile_method: string
   collection_scope: string

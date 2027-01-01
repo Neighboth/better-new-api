@@ -82,7 +82,7 @@ func TextHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types
 		!passThroughGlobal &&
 		!info.ChannelSetting.PassThroughBodyEnabled &&
 		(service.ShouldChatCompletionsUseResponsesGlobal(info.ChannelId, info.ChannelType, info.OriginModelName) ||
-			(c.GetBool("playground_agent_request") && info.ChannelSetting.Capabilities != nil && info.ChannelSetting.Capabilities.NormalizedEndpointMode() == "responses_only")) {
+			(c.Request.URL.Path == "/pg/chat/completions" && info.ChannelSetting.Capabilities != nil && info.ChannelSetting.Capabilities.NormalizedEndpointMode() == "responses_only")) {
 		applySystemPromptIfNeeded(c, info, request)
 		usage, newApiErr := chatCompletionsViaResponses(c, info, adaptor, request)
 		if newApiErr != nil {

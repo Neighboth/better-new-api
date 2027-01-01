@@ -678,6 +678,12 @@ func runSandboxWorker(ctx context.Context, req SandboxExecRequest, workspace str
 	if err != nil {
 		return "", "", 1, err
 	}
+	var guestFiles []*os.File
+	defer func() {
+		for _, file := range guestFiles {
+			_ = file.Close()
+		}
+	}()
 	// Only a validated, quota-bounded snapshot can return to persistent storage.
 	// The guest never gets a writable bind mount into any host filesystem.
 	isolated, err := os.MkdirTemp("", "playground-isolated-")
@@ -734,8 +740,11 @@ func runSandboxWorker(ctx context.Context, req SandboxExecRequest, workspace str
 	}
 	defer stopTunnelBroker()
 	args := append(append([]string{}, sandboxNamespaceArgs()...),
-		"--ro-bind", runtimeRoot, "/",
+		"--overlay-src", runtimeRoot, "--tmp-overlay", "/",
 		"--hostname", "sandbox", "--proc", "/proc", "--dev", "/dev", "--remount-ro", "/dev")
+	// A bind mount exposes its backing filesystem through statfs/mountinfo.
+	// Overlay lower directories stay behind fd references, and the guest sees
+	// only disposable filesystems. Broker endpoints use a dedicated tmpfs.
 	// A PID namespace limits process visibility, but several procfs files
 	// still report host-wide data. Keep /proc/self and the guest's PIDs for
 	// runtimes; hide global counters, boot parameters and device topology.
@@ -763,7 +772,12 @@ func runSandboxWorker(ctx context.Context, req SandboxExecRequest, workspace str
 		if err := os.WriteFile(file, []byte(content), 0400); err != nil {
 			return "", "", 1, fmt.Errorf("%w: guest topology unavailable", ErrSandboxUnavailable)
 		}
-		args = append(args, "--ro-bind", file, "/proc/"+name)
+		opened, err := os.Open(file)
+		if err != nil {
+			return "", "", 1, err
+		}
+		guestFiles = append(guestFiles, opened)
+		args = append(args, "--ro-bind-data", strconv.Itoa(2+len(guestFiles)), "/proc/"+name)
 	}
 	for _, name := range []string{
 		"diskstats", "cmdline", "version", "uptime",
@@ -774,17 +788,36 @@ func runSandboxWorker(ctx context.Context, req SandboxExecRequest, workspace str
 		if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
 			continue // Some kernel configurations omit optional entries.
 		}
-		args = append(args, "--ro-bind", mask, path)
+		empty, err := os.Open(mask)
+		if err != nil {
+			return "", "", 1, err
+		}
+		guestFiles = append(guestFiles, empty)
+		args = append(args, "--ro-bind-data", strconv.Itoa(2+len(guestFiles)), path)
 	}
 	args = append(args,
 		"--dir", "/run", "--ro-bind", brokerDir, defaultSandboxHTTPBrokerDir,
-		"--ro-bind", seedPath, "/run/workspace-seed",
-		"--size", strconv.FormatInt(maxBytes, 10), "--tmpfs", "/workspace",
-		"--ro-bind", executable, "/sandbox-worker",
+		"--overlay-src", seedPath, "--tmp-overlay", "/run/workspace-seed",
+		"--remount-ro", "/run/workspace-seed",
+		"--size", strconv.FormatInt(maxBytes, 10), "--tmpfs", "/workspace")
+	// The shipped image hard-links its worker into the immutable runtime root.
+	// Development/test executables use a data copy, never a host bind mount.
+	workerInfo, workerErr := os.Stat(filepath.Join(runtimeRoot, "sandbox-worker"))
+	executableInfo, executableErr := os.Stat(executable)
+	if workerErr != nil || executableErr != nil || !os.SameFile(workerInfo, executableInfo) {
+		worker, err := os.Open(executable)
+		if err != nil {
+			return "", "", 1, err
+		}
+		guestFiles = append(guestFiles, worker)
+		args = append(args, "--perms", "0500", "--ro-bind-data", strconv.Itoa(2+len(guestFiles)), "/sandbox-worker")
+	}
+	args = append(args,
 		"--chdir", "/workspace", "--clearenv",
 		"--setenv", "HOME", "/workspace", "--setenv", "PATH", "/usr/local/bin:/usr/bin:/bin",
 		"--setenv", "PLAYGROUND_ISOLATED_WORKER", "1", "--remount-ro", "/", "--", "/sandbox-worker", sandboxWorkerFlag)
 	cmd := sandboxBwrapCommand(ctx, bwrap, args...)
+	cmd.ExtraFiles = guestFiles
 	cmd.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin"}
 	group.configure(cmd)
 	cmd.Stdin = bytes.NewReader(payload)

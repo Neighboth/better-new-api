@@ -104,9 +104,9 @@ export function ModelComparisonChart(props: {
     0
   )
   return (
-    <div className='min-w-0 space-y-5'>
+    <div className='max-w-full min-w-0 space-y-5'>
       <div
-        className='bg-muted/70 flex w-fit max-w-full flex-wrap gap-1 rounded-full p-1'
+        className='bg-muted/70 flex max-w-full min-w-0 flex-wrap gap-1 rounded-2xl p-1'
         role='group'
         aria-label={t('Comparison metric')}
       >
@@ -119,7 +119,7 @@ export function ModelComparisonChart(props: {
               aria-pressed={selected}
               onClick={() => props.onSelect(option.id)}
               className={cn(
-                'focus-visible:ring-ring rounded-full px-3 py-2 text-xs transition-colors outline-none focus-visible:ring-2',
+                'focus-visible:ring-ring min-w-0 max-w-full rounded-xl px-3 py-2 text-xs whitespace-normal wrap-anywhere transition-colors outline-none focus-visible:ring-2',
                 selected
                   ? 'bg-foreground text-background font-medium shadow-sm'
                   : 'text-muted-foreground hover:text-foreground'
@@ -137,7 +137,7 @@ export function ModelComparisonChart(props: {
         </span>
       </div>
       <div
-        className='focus-visible:ring-ring max-w-full overflow-x-auto overscroll-x-contain rounded-lg pb-2 outline-none focus-visible:ring-2'
+        className='focus-visible:ring-ring w-full max-w-full min-w-0 overflow-x-auto overscroll-x-contain rounded-lg pb-2 outline-none focus-visible:ring-2'
         tabIndex={0}
         role='region'
         aria-label={t('Scrollable model comparison')}

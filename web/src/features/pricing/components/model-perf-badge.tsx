@@ -28,7 +28,6 @@ import { cn } from '@/lib/utils'
 import {
   bucketLevel,
   fillBuckets,
-  modelAvailabilityFromChannels,
   uptimePercent,
   type PerfBar,
   type UptimeLevel,
@@ -120,10 +119,7 @@ function buildPerfBars(
   }))
 }
 
-function useModelPerfData(
-  perf: ModelPerfBadgeData | undefined,
-  channels?: PricingChannel[]
-) {
+function useModelPerfData(perf: ModelPerfBadgeData | undefined) {
   return useMemo(() => {
     let lat = '-'
     let tps = '-'
@@ -135,17 +131,16 @@ function useModelPerfData(
 
     // Shared-channel probes cannot establish this model's measurements.
     const measuredRate = uptimePercent(perf?.uptime_buckets)
-    const channelAvailability = modelAvailabilityFromChannels(channels)
-    const rate = measuredRate ?? channelAvailability.rate
+    const rate = measuredRate ?? null
 
-    const bars = perf ? buildPerfBars(perf) : channelAvailability.bars
+    const bars = buildPerfBars(perf)
     return {
       statusRate: rate,
       latencyText: lat,
       tpsText: tps,
       bars,
     }
-  }, [perf, channels])
+  }, [perf])
 }
 
 function statusClass(rate: number | null): string {
@@ -165,10 +160,7 @@ export const ModelPerfStatsRow = memo(function ModelPerfStatsRow(props: {
   className?: string
 }) {
   const { t } = useTranslation()
-  const { statusRate, latencyText, tpsText } = useModelPerfData(
-    props.perf,
-    props.channels
-  )
+  const { statusRate, latencyText, tpsText } = useModelPerfData(props.perf)
 
   return (
     <div
@@ -212,7 +204,7 @@ export const ModelPerfSparkline = memo(function ModelPerfSparkline(props: {
   className?: string
 }) {
   const { t } = useTranslation()
-  const { bars } = useModelPerfData(props.perf, props.channels)
+  const { bars } = useModelPerfData(props.perf)
 
   return (
     <div
@@ -259,8 +251,7 @@ export const ModelCardTelemetry = memo(function ModelCardTelemetry(props: {
 }) {
   const { t } = useTranslation()
   const { statusRate, latencyText, tpsText, bars } = useModelPerfData(
-    props.perf,
-    props.channels
+    props.perf
   )
 
   return (

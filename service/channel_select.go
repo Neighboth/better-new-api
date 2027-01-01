@@ -50,8 +50,8 @@ func (p *RetryParam) SelectionOptions() model.ChannelSelectionOptions {
 		RequiredContextTokens: p.RequiredContextTokens,
 	}
 	if p.Ctx != nil {
-		opts.AllowChatToResponses = p.Ctx.GetBool("playground_agent_request")
-		opts.IsAgentClient = opts.IsAgentClient || opts.AllowChatToResponses
+		opts.AllowChatToResponses = p.RequestPath == "/pg/chat/completions"
+		opts.IsAgentClient = opts.IsAgentClient || p.Ctx.GetBool("playground_agent_request")
 		if p.Ctx.Request != nil && !opts.IsAgentClient {
 			opts.IsAgentClient = model.IsAgentRequest(p.Ctx.Request)
 		}

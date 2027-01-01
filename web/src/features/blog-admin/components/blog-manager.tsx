@@ -1796,7 +1796,7 @@ CRITICAL RULES:
         )}
 
         <Tabs value={activeLanguage} onValueChange={setActiveLanguage}>
-          <TabsList className='flex w-full flex-wrap gap-1'>
+          <TabsList className='flex w-full min-w-0 justify-start gap-1 overflow-x-auto whitespace-nowrap [&>button]:shrink-0'>
             {INTERFACE_LANGUAGE_OPTIONS.map((lang) => (
               <TabsTrigger
                 key={lang.code}

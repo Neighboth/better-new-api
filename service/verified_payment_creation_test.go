@@ -173,6 +173,25 @@ func TestVerifiedPaymentNOWCreateRejectsFractionalCentQuote(t *testing.T) {
 	assert.Error(t, createProviderPayment(context.Background(), config, order, ""), "10.004 is not the exact immutable 10.00 quote")
 }
 
+func TestVerifiedPaymentEPayVistaUsesHostedCheckoutDefaults(t *testing.T) {
+	config := setting.DefaultPaymentGateway(setting.GatewayEPayVista)
+	config.Production = setting.PaymentGatewayProfile{APIKey: "local-api-key", CallbackSecret: "local-secret", CallbackOrigin: "https://merchant.example"}
+	mockVerifiedPaymentHTTP(t, func(r *http.Request) (*http.Response, error) {
+		assert.Equal(t, "https://pay.epayvista.com/api/v1/payment", r.URL.String())
+		assert.Equal(t, "local-api-key", r.Header.Get("API-Key"))
+		var payload map[string]interface{}
+		require.NoError(t, common.DecodeJson(r.Body, &payload))
+		assert.Equal(t, "local-order", payload["customerID"])
+		assert.Equal(t, "10.00", payload["amountInUSD"])
+		assert.NotContains(t, payload, "blockchainCode")
+		assert.NotContains(t, payload, "currencyCode")
+		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"url":"https://pay.epayvista.com/pay/11111111-2222-4333-8444-555555555555","reference_id":"11111111-2222-4333-8444-555555555555"}`))}, nil
+	})
+	order := &model.PaymentOrder{ID: "local-order", UserID: 1, AmountUSD: "10.00", Purpose: model.PaymentPurposeWallet}
+	require.NoError(t, createProviderPayment(context.Background(), config, order, ""))
+	assert.NotEmpty(t, order.CheckoutURL)
+}
+
 func TestVerifiedPaymentProviderCreationContractsAndEnvironmentIsolation(t *testing.T) {
 	for _, provider := range []string{setting.GatewayNOWPayments, setting.GatewayEPayVista, setting.GatewayPayGate} {
 		t.Run(provider, func(t *testing.T) {
