@@ -210,11 +210,11 @@ test('comparison charts contain wide model rows in a keyboard focusable scroll r
   })
   expect(chart).toHaveClass('overflow-x-auto', 'overscroll-x-contain')
   expect(chart).toHaveAttribute('tabindex', '0')
-	const selectors = screen.getByRole('group', { name: 'Comparison metric' })
-	expect(selectors).toHaveClass('max-w-full', 'min-w-0', 'flex-wrap')
-	for (const button of within(selectors).getAllByRole('button')) {
-		expect(button).toHaveClass('max-w-full', 'min-w-0', 'whitespace-normal')
-	}
+  const selectors = screen.getByRole('group', { name: 'Comparison metric' })
+  expect(selectors).toHaveClass('max-w-full', 'min-w-0', 'flex-wrap')
+  for (const button of within(selectors).getAllByRole('button')) {
+    expect(button).toHaveClass('max-w-full', 'min-w-0', 'whitespace-normal')
+  }
   expect(within(chart).getByText(longName)).toHaveClass('wrap-anywhere')
   chart.focus()
   expect(chart).toHaveFocus()
@@ -343,13 +343,29 @@ test('official input price is distinct from the actual site token price', async 
   expect(card).toHaveTextContent('$1.25')
   expect(card).toHaveTextContent(/\$0[.,]35/)
   expect(card).toHaveTextContent('(this site)')
-	const footer = within(card as HTMLElement).getByText('(this site)', { exact: false })
-	expect(footer).toHaveClass('border-t')
+  const footer = within(card as HTMLElement).getByText('(this site)', {
+    exact: false,
+  })
+  expect(footer).toHaveClass('border-t')
   const speedCard = screen.getByText(
     'Median output speed (Official API)'
   ).parentElement
   expect(speedCard).toHaveTextContent('120')
   expect(speedCard).not.toHaveTextContent('(this site)')
+})
+
+test('free request-priced models show the site price with its actual billing unit', async () => {
+  mockEntry(entry)
+  renderComponent({ ...model, quota_type: 1, model_price: 0 })
+  await screen.findByRole('heading', { name: 'Artificial Analysis' })
+  for (const label of [
+    'Input price (per 1M tokens)',
+    'Output price (per 1M tokens)',
+  ]) {
+    const card = screen.getByRole('group', { name: label })
+    expect(card).toHaveTextContent(/\$0.*Per request/)
+    expect(card).toHaveTextContent('(this site)')
+  }
 })
 
 test('P95 speed and first-token time appear beside the official metrics and only on the selected comparison row', async () => {
@@ -385,7 +401,7 @@ test('P95 speed and first-token time appear beside the official metrics and only
   const speed = (await screen.findByText('Median output speed (Official API)'))
     .parentElement
   expect(speed).toHaveTextContent(/120.*35.0 t\/s.*P95/)
-	expect(screen.queryByText(/Local measurements/)).not.toBeInTheDocument()
+  expect(screen.queryByText(/Local measurements/)).not.toBeInTheDocument()
   expect(
     screen.getByText('Time to first token (Official API)').parentElement
   ).toHaveTextContent(/400ms.*P95/)

@@ -120,6 +120,20 @@ func TestExtractWebpageMarkdownFlagsJavaScriptShells(t *testing.T) {
 	assert.Contains(t, markdown, "JavaScript")
 }
 
+func TestExtractWebpageMarkdownOmitsScriptsContainingHTMLTemplates(t *testing.T) {
+	page := `<h1>Public homepage</h1><p>Visible product description.</p>
+<script>const icon = '<svg><path /></svg>'; document.addEventListener('click', privateHandler);</script>
+<script>const panel = '<template>Hidden template</template>'; privateExecutable();</script>
+<p>Public footer</p>`
+	markdown, _, _ := ExtractWebpageMarkdown(page)
+	assert.Contains(t, markdown, "Public homepage")
+	assert.Contains(t, markdown, "Visible product description.")
+	assert.Contains(t, markdown, "Public footer")
+	assert.NotContains(t, markdown, "privateHandler")
+	assert.NotContains(t, markdown, "privateExecutable")
+	assert.NotContains(t, markdown, "Hidden template")
+}
+
 func TestEnsureSandboxWebreadHelpersWritesEveryLanguageLibrary(t *testing.T) {
 	dir := t.TempDir()
 	ensureSandboxWebreadHelpers(dir)

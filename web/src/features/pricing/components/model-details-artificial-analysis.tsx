@@ -61,7 +61,7 @@ import {
   type Percentile,
   type TelemetryStats,
 } from '../lib/model-telemetry'
-import { formatPrice } from '../lib/price'
+import { formatPrice, formatRequestPrice } from '../lib/price'
 import type { PricingModel } from '../types'
 import {
   BenchmarkBars,
@@ -325,6 +325,15 @@ export function ModelDetailsArtificialAnalysis(props: {
       1,
       props.selectedGroup
     )
+  }
+  if (
+    props.model.quota_type === 1 &&
+    !isDynamicPricingModel(props.model) &&
+    !props.model.auto_model
+  ) {
+    const requestPrice = `${formatRequestPrice(props.model, false, 1, 1, props.selectedGroup)} · ${t('Per request')}`
+    siteInput = requestPrice
+    siteOutput = requestPrice
   }
   if (dynamicInput) siteInput = dynamicInput + tierSuffix
   if (dynamicOutput) siteOutput = dynamicOutput + tierSuffix

@@ -39,7 +39,8 @@ const fetchWebpageTimeout = 40 * time.Second
 const fetchWebpageTextTimeout = 12 * time.Second
 
 var (
-	fetchScriptStyleRe = regexp.MustCompile(`(?is)<(script|style|noscript|template|svg)[^>]*>.*?</(script|style|noscript|template|svg)>`)
+	// SVG strings inside JavaScript must not terminate script removal early.
+	fetchScriptStyleRe = regexp.MustCompile(`(?is)<script\b[^>]*>.*?</script\s*>|<style\b[^>]*>.*?</style\s*>|<noscript\b[^>]*>.*?</noscript\s*>|<template\b[^>]*>.*?</template\s*>|<svg\b[^>]*>.*?</svg\s*>`)
 	fetchBlockBreakRe  = regexp.MustCompile(`(?is)</?(p|div|br|hr|li|ul|ol|dl|table|tr|td|th|h1|h2|h3|h4|h5|h6|section|article|header|footer|nav|aside|blockquote|pre|figure|figcaption)[^>]*>`)
 	fetchListItemRe    = regexp.MustCompile(`(?is)<li(?:\s[^>]*)?>`)
 	fetchTagRe         = regexp.MustCompile(`(?is)<[^>]+>`)

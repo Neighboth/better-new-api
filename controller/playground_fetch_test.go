@@ -120,7 +120,7 @@ func TestExtractWebpageContentUsesMetadataFallbackForJavaScriptShell(t *testing.
 func TestExtractWebpageContentKeepsServerRenderedBodyWithoutShellWarning(t *testing.T) {
 	page := `<!doctype html><html><head><title>Docs</title></head>` +
 		`<body><h1>Heading</h1><p>Body text that is readable without JavaScript rendering.</p>` +
-		`<script>analytics()</script></body></html>`
+		`<script>const icon = '<svg><path /></svg>'; analytics()</script></body></html>`
 
 	extracted := extractWebpageContent(page)
 

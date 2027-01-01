@@ -48,7 +48,7 @@ func TestHomeSnapshotIncludesPublicIframeText(t *testing.T) {
 		assert.Equal(t, "1", req.Header.Get("X-New-API-Homepage-Snapshot"))
 		_, hasDeadline := req.Context().Deadline()
 		require.True(t, hasDeadline)
-		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`<h1>Embedded product</h1><p>Available to plain HTML readers.</p><script>secretScript()</script>`))}, nil
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`<h1>Embedded product</h1><p>Available to plain HTML readers.</p><script>const icon = '<svg><path /></svg>'; secretScript()</script>`))}, nil
 	})
 	assert.Contains(t, text, "Embedded product")
 	assert.Contains(t, text, "Available to plain HTML readers.")

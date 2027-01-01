@@ -24,7 +24,9 @@ const (
 )
 
 var (
-	webReadScriptStyleRe = regexp.MustCompile(`(?is)<(script|style|noscript|template|svg)[^>]*>.*?</(script|style|noscript|template|svg)>`)
+	// Match each element's own closing tag: an SVG string inside JavaScript
+	// must not leave the remainder of that script in the readable page text.
+	webReadScriptStyleRe = regexp.MustCompile(`(?is)<script\b[^>]*>.*?</script\s*>|<style\b[^>]*>.*?</style\s*>|<noscript\b[^>]*>.*?</noscript\s*>|<template\b[^>]*>.*?</template\s*>|<svg\b[^>]*>.*?</svg\s*>`)
 	webReadBlockBreakRe  = regexp.MustCompile(`(?is)</?(p|div|br|hr|li|ul|ol|dl|table|tr|td|th|h1|h2|h3|h4|h5|h6|section|article|header|footer|nav|aside|blockquote|pre|figure|figcaption)[^>]*>`)
 	webReadListItemRe    = regexp.MustCompile(`(?is)<li(?:\s[^>]*)?>`)
 	webReadTagRe         = regexp.MustCompile(`(?is)<[^>]+>`)
