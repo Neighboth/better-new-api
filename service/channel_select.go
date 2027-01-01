@@ -10,6 +10,8 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+var ErrAgentClientRequired = errors.New("the available channel requires an agent client; enable agent tools in Playground or use a supported coding agent")
+
 type RetryParam struct {
 	Ctx               *gin.Context
 	TokenGroup        string
@@ -200,6 +202,23 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, 
 		channel, err = model.GetRandomSatisfiedChannelWithOptions(param.TokenGroup, param.ModelName, param.ignoredChannelIds(), param.SelectionOptions())
 		if err != nil {
 			return nil, param.TokenGroup, err
+		}
+	}
+	if channel == nil && !param.SelectionOptions().IsAgentClient {
+		groups := []string{param.TokenGroup}
+		if param.TokenGroup == "auto" {
+			groups = GetRequestAutoGroups(param.Ctx, userGroup)
+		}
+		opts := param.SelectionOptions()
+		opts.IsAgentClient = true
+		for _, group := range groups {
+			candidate, checkErr := model.GetRandomSatisfiedChannelWithOptions(group, param.ModelName, param.ignoredChannelIds(), opts)
+			if checkErr != nil {
+				return nil, selectGroup, checkErr
+			}
+			if candidate != nil {
+				return nil, group, ErrAgentClientRequired
+			}
 		}
 	}
 	return channel, selectGroup, nil

@@ -99,7 +99,7 @@ func TestPlaygroundFetchRejectsOversizedInputBeforeFetching(t *testing.T) {
 
 func TestExtractWebpageContentUsesMetadataFallbackForJavaScriptShell(t *testing.T) {
 	page := `<!doctype html><html><head>` +
-		`<title>PixRouter &amp; API</title>` +
+		`<title>NewAPI &amp; API</title>` +
 		`<meta content="Unlock powerful AI API keys." name="description">` +
 		`<meta property="og:description" content="Social description">` +
 		`</head><body><div id="root"></div>` +
@@ -108,8 +108,8 @@ func TestExtractWebpageContentUsesMetadataFallbackForJavaScriptShell(t *testing.
 	extracted := extractWebpageContent(page)
 
 	assert.True(t, extracted.JavaScriptShell)
-	assert.Equal(t, "PixRouter & API", extracted.Title)
-	assert.Contains(t, extracted.Markdown, "# PixRouter & API")
+	assert.Equal(t, "NewAPI & API", extracted.Title)
+	assert.Contains(t, extracted.Markdown, "# NewAPI & API")
 	assert.Contains(t, extracted.Markdown, "Unlock powerful AI API keys.")
 	assert.Contains(t, extracted.Markdown, "JavaScript")
 	assert.Contains(t, extracted.Markdown, "not a complete page read")

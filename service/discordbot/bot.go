@@ -482,7 +482,12 @@ func (b *Bot) messageCreate(s *discordgo.Session, m *discordgo.MessageCreate) {
 	}
 
 	if mentionsBot(content, botID) && stripBotMention(content, botID) == "" && len(m.Attachments) == 0 {
-		_, _ = sendPanelReply(s, m.ChannelID, m.Reference(), textDisplay(botText(lang, "chat.greeting")))
+		b.historyMu.RLock()
+		epoch := b.historyEpoch[m.Author.ID+"@"+m.ChannelID]
+		b.historyMu.RUnlock()
+		if sent, err := sendPanelReply(s, m.ChannelID, m.Reference(), textDisplay(botText(lang, "chat.greeting"))); err == nil && sent != nil && sent.ID != "" {
+			b.rememberChatReply(sent.ID, m.Message, nil, epoch)
+		}
 		return
 	}
 	// Video and image channels: any direct message is a generation prompt.

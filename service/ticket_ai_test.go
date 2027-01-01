@@ -1,13 +1,74 @@
 package service
 
 import (
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
+	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
+
+func TestTicketAssistantPersistsModelForDirectAndToolReplies(t *testing.T) {
+	for _, withTools := range []bool{false, true} {
+		name := "direct"
+		if withTools {
+			name = "after_tool_call"
+		}
+		t.Run(name, func(t *testing.T) {
+			db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+			require.NoError(t, err)
+			originalDB := model.DB
+			model.DB = db
+			t.Cleanup(func() { model.DB = originalDB })
+			require.NoError(t, db.AutoMigrate(&model.User{}, &model.Ticket{}, &model.TicketMessage{}, &model.Model{}))
+			ticket := &model.Ticket{Title: "Assistant audit", UserId: 0, IsGuest: true}
+			require.NoError(t, model.CreateTicket(ticket, "Help me", ""))
+			calls := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls++
+				var request aiRequest
+				if !assert.NoError(t, common.DecodeJson(r.Body, &request)) {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				assert.Equal(t, "/v1/chat/completions", r.URL.Path)
+				assert.Equal(t, "ticket-audit-model", request.Model)
+				w.Header().Set("Content-Type", "application/json")
+				if withTools && calls == 1 {
+					_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"","tool_calls":[{"id":"tool-1","type":"function","function":{"name":"get_platform_status","arguments":"{}"}}]}}]}`))
+					return
+				}
+				_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"<think>Private</think>Helpful answer"}}]}`))
+			}))
+			t.Cleanup(server.Close)
+			_, port, err := net.SplitHostPort(server.Listener.Addr().String())
+			require.NoError(t, err)
+			t.Setenv("PORT", port)
+
+			invokeTicketAssistant(ticket.Id, operation_setting.TicketSetting{AiAssistantModel: "ticket-audit-model"})
+
+			messages, err := model.GetTicketMessages(ticket.Id)
+			require.NoError(t, err)
+			require.Len(t, messages, 2)
+			assert.Equal(t, "ticket-audit-model", messages[1].AIModel)
+			assert.Equal(t, "Helpful answer", messages[1].Content)
+			assert.True(t, messages[1].IsAdmin)
+			assert.Zero(t, messages[1].UserId)
+			expectedCalls := 1
+			if withTools {
+				expectedCalls = 2
+			}
+			assert.Equal(t, expectedCalls, calls)
+		})
+	}
+}
 
 func TestLiveSupportToolsIsolationAndBudget(t *testing.T) {
 	assert.Equal(t, 30, liveSupportMaxToolCallsPerMessage)

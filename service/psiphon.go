@@ -341,87 +341,7 @@ func startPsiphonInstanceLocked(channelID int, regionIdx int, binPath string) (*
 				psiphonMu.Unlock()
 				continue
 			}
-			switch notice.NoticeType {
-			case "ListeningSocksProxyPort":
-				if p, ok := notice.Data["port"].(float64); ok && int(p) > 0 {
-					psiphonMu.Lock()
-					inst.socksPort = int(p)
-					psiphonMu.Unlock()
-				}
-			case "Tunnels":
-				if cnt, ok := notice.Data["count"].(float64); ok && cnt >= 0 && cnt <= psiphonTunnelPoolSize && cnt == float64(int(cnt)) {
-					psiphonMu.Lock()
-					if psiphonInstances[channelID] != inst {
-						psiphonMu.Unlock()
-						return
-					}
-					inst.tunnelCount = int(cnt)
-					curRegion := inst.region
-					if int(cnt) >= 1 {
-						if len(inst.egressIPs) > int(cnt) {
-							inst.egressIPs = inst.egressIPs[:int(cnt)]
-						}
-						if len(inst.egressIPs) > 0 {
-							inst.egressIP = inst.egressIPs[0]
-						}
-						firstIP := inst.egressIP
-						if len(inst.egressIPs) > 0 {
-							firstIP = inst.egressIPs[0]
-							inst.egressIP = firstIP
-						}
-						inst.status = "connected"
-						inst.lastError = ""
-						delete(psiphonWarmRetryAfter, channelID)
-						psiphonRecoveryMu.Lock()
-						delete(psiphonRecoveryAttempts, channelID)
-						psiphonRecoveryMu.Unlock()
-						proxyURL := fmt.Sprintf("socks5://127.0.0.1:%d", inst.socksPort)
-						psiphonMu.Unlock()
-						inst.onceReady.Do(func() { close(inst.connectedCh) })
-						_ = model.SetChannelPsiphon(channelID, true, curRegion, "connected", firstIP, "")
-						go probePsiphonEgressIP(channelID, inst, proxyURL)
-						break
-					}
-					// All tunnels dropped. Keep the process alive: the core
-					// re-establishes the pool by itself, and requests should
-					// fall through to VPNGate while that happens.
-					inst.status = "reconnecting"
-					inst.egressIP = ""
-					inst.egressIPs = nil
-					if inst.lastError == "" {
-						inst.lastError = "psiphon tunnel pool is empty; reconnecting"
-					}
-					errStr := inst.lastError
-					psiphonMu.Unlock()
-					_ = model.SetChannelPsiphon(channelID, true, curRegion, "reconnecting", "", errStr)
-				}
-			case "ClientRegion":
-				if reg, ok := notice.Data["region"].(string); ok && reg != "" {
-					psiphonMu.Lock()
-					if inst.region == "" {
-						inst.region = reg
-					}
-					psiphonMu.Unlock()
-				}
-			case "EstablishTunnelTimeout":
-				psiphonMu.Lock()
-				inst.status = "error"
-				if inst.lastError == "" {
-					inst.lastError = "psiphon tunnel timed out before connecting"
-				}
-				curRegion := inst.region
-				errStr := inst.lastError
-				psiphonMu.Unlock()
-				inst.onceReady.Do(func() { close(inst.connectedCh) })
-				_ = model.SetChannelPsiphon(channelID, true, curRegion, "error", "", errStr)
-				go schedulePsiphonAutoRecovery(channelID, inst)
-			case "Alert":
-				if msg, ok := notice.Data["message"].(string); ok && msg != "" {
-					psiphonMu.Lock()
-					inst.lastError = truncatePsiphonErr(msg)
-					psiphonMu.Unlock()
-				}
-			}
+			inst.handleNotice(notice.NoticeType, notice.Data)
 		}
 	}
 
@@ -452,6 +372,78 @@ func startPsiphonInstanceLocked(channelID int, regionIdx int, binPath string) (*
 	return inst, nil
 }
 
+// handleNotice serializes core telemetry with stop and replacement. Notices
+// drained from an old process must never recreate its deleted assignment or
+// overwrite the status of the replacement process.
+func (inst *psiphonTunnelInstance) handleNotice(noticeType string, data map[string]any) {
+	psiphonMu.Lock()
+	defer psiphonMu.Unlock()
+	channelID := inst.channelID
+	if psiphonInstances[channelID] != inst {
+		return
+	}
+	switch noticeType {
+	case "ListeningSocksProxyPort":
+		if port, ok := data["port"].(float64); ok && port > 0 && port <= 65535 && port == float64(int(port)) {
+			inst.socksPort = int(port)
+		}
+	case "Tunnels":
+		count, ok := data["count"].(float64)
+		if !ok || count < 0 || count > psiphonTunnelPoolSize || count != float64(int(count)) {
+			return
+		}
+		inst.tunnelCount = int(count)
+		if inst.tunnelCount > 0 {
+			if len(inst.egressIPs) > inst.tunnelCount {
+				inst.egressIPs = inst.egressIPs[:inst.tunnelCount]
+			}
+			if len(inst.egressIPs) > 0 {
+				inst.egressIP = inst.egressIPs[0]
+			}
+			inst.status = "connected"
+			inst.lastError = ""
+			inst.recoveryQueued = false
+			delete(psiphonWarmRetryAfter, channelID)
+			psiphonRecoveryMu.Lock()
+			delete(psiphonRecoveryAttempts, channelID)
+			psiphonRecoveryMu.Unlock()
+			_ = model.SetChannelPsiphon(channelID, true, inst.region, inst.status, inst.egressIP, "")
+			inst.onceReady.Do(func() { close(inst.connectedCh) })
+			go probePsiphonEgressIP(channelID, inst, fmt.Sprintf("socks5://127.0.0.1:%d", inst.socksPort))
+			return
+		}
+		// The core reconnects its own empty pool; preserve the running process.
+		inst.status = "reconnecting"
+		inst.egressIP = ""
+		inst.egressIPs = nil
+		inst.egressLatency = nil
+		inst.lastError = "psiphon tunnel pool is empty; reconnecting"
+		_ = model.SetChannelPsiphon(channelID, true, inst.region, inst.status, "", inst.lastError)
+	case "ClientRegion":
+		if region, ok := data["region"].(string); ok && region != "" && inst.region == "" {
+			inst.region = region
+		}
+	case "EstablishTunnelTimeout":
+		// A delayed timeout cannot invalidate tunnels established meanwhile.
+		if inst.tunnelCount > 0 {
+			return
+		}
+		inst.status = "error"
+		inst.egressIP = ""
+		inst.egressIPs = nil
+		if inst.lastError == "" {
+			inst.lastError = "psiphon tunnel timed out before connecting"
+		}
+		_ = model.SetChannelPsiphon(channelID, true, inst.region, inst.status, "", inst.lastError)
+		inst.onceReady.Do(func() { close(inst.connectedCh) })
+		go schedulePsiphonAutoRecovery(channelID, inst)
+	case "Alert":
+		if message, ok := data["message"].(string); ok && message != "" {
+			inst.lastError = truncatePsiphonErr(message)
+		}
+	}
+}
+
 var (
 	psiphonRecoveryMu       sync.Mutex
 	psiphonRecoveryAttempts = map[int]int{}
@@ -464,7 +456,7 @@ var (
 func schedulePsiphonAutoRecovery(channelID int, failedInst *psiphonTunnelInstance) {
 	psiphonMu.Lock()
 	defer psiphonMu.Unlock()
-	if psiphonInstances[channelID] != failedInst || failedInst == nil || failedInst.recoveryQueued {
+	if psiphonInstances[channelID] != failedInst || failedInst == nil || failedInst.recoveryQueued || failedInst.tunnelCount > 0 || failedInst.status == "connected" {
 		return
 	}
 	failedInst.recoveryQueued = true
@@ -727,18 +719,14 @@ func probePsiphonEgressIPSync(channelID int, inst *psiphonTunnelInstance, proxyU
 		return ""
 	}
 	psiphonMu.Lock()
+	defer psiphonMu.Unlock()
 	if psiphonInstances[channelID] == inst {
 		recordPsiphonExitLocked(inst, ip, latencyMs)
-		reg := inst.region
-		st := inst.status
-		lastErr := inst.lastError
-		psiphonMu.Unlock()
-		if st == "connected" {
-			_ = model.SetChannelPsiphon(channelID, true, reg, st, ip, lastErr)
+		if inst.status == "connected" {
+			_ = model.SetChannelPsiphon(channelID, true, inst.region, inst.status, inst.egressIP, inst.lastError)
 		}
 		return ip
 	}
-	psiphonMu.Unlock()
 	return ""
 }
 
@@ -811,13 +799,19 @@ func probePsiphonEgressIP(channelID int, inst *psiphonTunnelInstance, proxyURL s
 	wg.Wait()
 
 	psiphonMu.Lock()
+	if psiphonInstances[channelID] != inst {
+		psiphonMu.Unlock()
+		return
+	}
 	first, region, status, lastErr := "", inst.region, inst.status, inst.lastError
 	if len(inst.egressIPs) > 0 {
 		first = inst.egressIPs[0]
 	}
-	psiphonMu.Unlock()
 	if first != "" && status == "connected" {
 		_ = model.SetChannelPsiphon(channelID, true, region, status, first, lastErr)
+	}
+	psiphonMu.Unlock()
+	if first != "" && status == "connected" {
 		probeCtx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		channelID429, deadline := probeChannelsByIDs429(probeCtx, proxyURL, []int{channelID})
 		cancel()
@@ -1002,8 +996,8 @@ func StopPsiphonForChannel(channelID int) {
 // RotatePsiphonForChannel reconnects psiphon-tunnel-core to a fresh egress region/IP.
 // A per-channel mutex prevents concurrent 429 retries from tearing down each
 // other's tunnel mid-handshake. When failedProxyURL is provided and another
-// goroutine already rotated the channel to a different connected proxy within
-// the last 10 seconds, that fresh proxy is reused directly instead of churning.
+// goroutine already rotated the channel to a different connected proxy, that
+// proxy is reused; a late failure from the old process must not rotate it again.
 func RotatePsiphonForChannel(channelID int, failedProxyURL ...string) (string, error) {
 	unlock := lockPsiphonChannelRotate(channelID)
 	defer unlock()
@@ -1034,7 +1028,7 @@ func RotatePsiphonForChannel(channelID int, failedProxyURL ...string) (string, e
 	nextRegionIdx := 1
 	if cur, ok := psiphonInstances[channelID]; ok && cur != nil {
 		curProxy := fmt.Sprintf("socks5://127.0.0.1:%d", cur.socksPort)
-		if failed != "" && curProxy != failed && cur.status == "connected" && !cur.rotatedAt.IsZero() && time.Since(cur.rotatedAt) < 10*time.Second {
+		if failed != "" && curProxy != failed && cur.status == "connected" {
 			psiphonMu.Unlock()
 			return curProxy, nil
 		}

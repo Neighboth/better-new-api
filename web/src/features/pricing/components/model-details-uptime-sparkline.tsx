@@ -74,9 +74,7 @@ export function UptimeSparkline(props: UptimeSparklineProps) {
     )
   }
 
-  // Only the days that really served requests are measured. A day without
-  // traffic is drawn green and carries no rate, it is neither a success that a
-  // request proved nor a failure that nobody measured.
+  // Only days with requests have measurements; empty days remain neutral.
   const measured = props.series.filter((day) => (day.requests ?? 0) > 0)
   const overall = aggregateDailyUptime(props.series).uptime_pct
 
@@ -89,13 +87,19 @@ export function UptimeSparkline(props: UptimeSparklineProps) {
       <div
         className={cn('flex items-end', containerHeight, gap)}
         role='img'
-        aria-label={`30 day uptime ${overall.toFixed(2)}%`}
+        aria-label={
+          measured.length === 0
+            ? t('No requests were served in the last 30 days')
+            : `${t('Last 30 days uptime')} ${overall.toFixed(2)}%`
+        }
       >
         {props.series.map((day) => {
           const unknown = (day.requests ?? 0) <= 0
-          // Two states: a day is green when nothing failed in it, red when a
-          // request of the day failed. A day without requests is green.
-          const ok = unknown || day.uptime_pct >= DAY_OK_MIN
+          const ok = day.uptime_pct >= DAY_OK_MIN
+          let barClass = 'bg-muted-foreground/25 h-full'
+          if (!unknown) {
+            barClass = ok ? 'bg-emerald-500 h-full' : 'bg-destructive h-[55%]'
+          }
           return (
             <Tooltip key={day.date}>
               <TooltipTrigger
@@ -111,10 +115,7 @@ export function UptimeSparkline(props: UptimeSparklineProps) {
                 }
               >
                 <div
-                  className={cn(
-                    'w-full rounded-sm',
-                    ok ? 'bg-emerald-500 h-full' : 'bg-destructive h-[55%]'
-                  )}
+                  className={cn('w-full rounded-sm', barClass)}
                   aria-hidden
                 />
               </TooltipTrigger>
@@ -127,7 +128,9 @@ export function UptimeSparkline(props: UptimeSparklineProps) {
                 ) : (
                   <>
                     <div>{day.uptime_pct.toFixed(2)}%</div>
-                    <div className='text-muted-foreground'>{day.requests} requests</div>
+                    <div className='text-muted-foreground'>
+                      {day.requests} requests
+                    </div>
                     {day.outage_minutes > 0 && (
                       <div className='text-muted-foreground'>
                         {day.outage_minutes} min outage
@@ -149,7 +152,7 @@ export function UptimeSparkline(props: UptimeSparklineProps) {
               : getSuccessRateTextClass(overall)
           )}
         >
-          {measured.length === 0 ? '-' : `${overall.toFixed(1)}%`}
+          {measured.length === 0 ? '-' : `${overall.toFixed(2)}%`}
         </span>
       )}
     </div>
@@ -165,7 +168,10 @@ export function UptimeStatusRow(props: {
   className?: string
 }) {
   const { t } = useTranslation()
-  const summary = useMemo(() => aggregateDailyUptime(props.series), [props.series])
+  const summary = useMemo(
+    () => aggregateDailyUptime(props.series),
+    [props.series]
+  )
   // Two states, the same rule as the bars: the window is operational when none
   // of its requests failed and it carries an outage when one of them did.
   const status = useMemo(() => {
@@ -173,26 +179,18 @@ export function UptimeStatusRow(props: {
     return summary.uptime_pct >= DAY_OK_MIN ? 'operational' : 'outage'
   }, [summary.uptime_pct, summary.days])
 
-  const StatusIcon =
-    status === 'unknown'
-      ? Activity
-      : status === 'operational'
-        ? CheckCircle2
-        : AlertCircle
-
-  const statusColour =
-    status === 'unknown'
-      ? 'text-muted-foreground'
-      : status === 'operational'
-        ? 'text-emerald-600 dark:text-emerald-400'
-        : 'text-rose-600 dark:text-rose-400'
-
-  const statusLabel =
-    status === 'unknown'
-      ? t('No requests were served in the last 30 days')
-      : status === 'operational'
-        ? t('All systems operational')
-        : t('Requests failed in the last 30 days')
+  let StatusIcon = Activity
+  let statusColour = 'text-muted-foreground'
+  let statusLabel = t('No requests were served in the last 30 days')
+  if (status === 'operational') {
+    StatusIcon = CheckCircle2
+    statusColour = 'text-emerald-600 dark:text-emerald-400'
+    statusLabel = t('All systems operational')
+  } else if (status === 'outage') {
+    StatusIcon = AlertCircle
+    statusColour = 'text-rose-600 dark:text-rose-400'
+    statusLabel = t('Requests failed in the last 30 days')
+  }
 
   return (
     <div

@@ -3,11 +3,57 @@ package model
 import (
 	"testing"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
+
+func TestAITicketMessagePreservesModelIdentity(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	originalDB := DB
+	DB = db
+	t.Cleanup(func() { DB = originalDB })
+	require.NoError(t, db.AutoMigrate(&User{}, &Ticket{}, &TicketMessage{}, &Model{}))
+	const modelID = "ticket-assistant-display-test"
+	modelDisplayNameCache.Delete(modelID)
+	t.Cleanup(func() { modelDisplayNameCache.Delete(modelID) })
+	require.NoError(t, db.Create(&Model{ModelName: modelID, DisplayName: "Support Assistant"}).Error)
+	ticket := &Ticket{UserId: 4, Title: "Assistant model history"}
+	require.NoError(t, CreateTicket(ticket, "Can you help?", ""))
+
+	for _, id := range []string{modelID, "ticket-assistant-without-name"} {
+		msg, err := AddAITicketMessage(ticket.Id, " "+id+" ", "Helpful answer")
+		require.NoError(t, err)
+		assert.Equal(t, id, msg.AIModel)
+		assert.True(t, msg.IsAdmin)
+		assert.Zero(t, msg.UserId)
+		encoded, err := common.Marshal(msg)
+		require.NoError(t, err)
+		var payload map[string]interface{}
+		require.NoError(t, common.Unmarshal(encoded, &payload))
+		expectedDisplayName := id
+		if id == modelID {
+			expectedDisplayName = "Support Assistant"
+		}
+		assert.Equal(t, expectedDisplayName, payload["ai_model_display_name"])
+	}
+
+	messages, err := GetTicketMessages(ticket.Id)
+	require.NoError(t, err)
+	require.Len(t, messages, 3)
+	assert.Empty(t, messages[0].AIModel, "human messages must not inherit the current assistant setting")
+	assert.Equal(t, modelID, messages[1].AIModel)
+	assert.Equal(t, "ticket-assistant-without-name", messages[2].AIModel)
+	encoded, err := common.Marshal(messages[1])
+	require.NoError(t, err)
+	var reloaded map[string]interface{}
+	require.NoError(t, common.Unmarshal(encoded, &reloaded))
+	assert.Equal(t, "Support Assistant", reloaded["ai_model_display_name"])
+	modelDisplayNameCache.Delete("ticket-assistant-without-name")
+}
 
 func TestTicketLifecycle(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})

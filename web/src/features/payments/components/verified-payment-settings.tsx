@@ -1,6 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useId } from 'react'
+import { useEffect, useId } from 'react'
 import { useForm, type UseFormReturn } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { z } from 'zod'
@@ -8,9 +8,18 @@ import { z } from 'zod'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 
 import { getPaymentGatewayConfigs, savePaymentGatewayConfig } from '../api'
+import type { RegisterPaymentGatewaySave } from '../hooks/use-verified-payment-settings-save'
 import { paymentCents } from '../lib/payment-validation'
 import {
   paymentProviderNames,
@@ -141,9 +150,15 @@ function GatewayProfileFields(props: {
       </div>
       {props.provider !== 'paygate' && (
         <label className='flex items-center gap-2 text-sm'>
-          <input
-            type='checkbox'
-            {...props.form.register(`${props.environment}.clear_credentials`)}
+          <Switch
+            checked={profile.clear_credentials ?? false}
+            onCheckedChange={(checked) =>
+              props.form.setValue(
+                `${props.environment}.clear_credentials`,
+                checked,
+                { shouldDirty: true }
+              )
+            }
           />
           {t('Clear credentials for this environment')}
         </label>
@@ -151,17 +166,27 @@ function GatewayProfileFields(props: {
       {props.environment === 'test' && props.provider === 'nowpayments' && (
         <div className='space-y-1.5'>
           <Label htmlFor={`${id}-case`}>{t('Sandbox test case')}</Label>
-          <select
-            id={`${id}-case`}
-            className='bg-background rounded-md border p-2 text-sm'
-            {...props.form.register('test.test_case')}
+          <Select
+            value={profile.test_case}
+            onValueChange={(value) =>
+              props.form.setValue('test.test_case', value ?? '', {
+                shouldDirty: true,
+              })
+            }
           >
-            <option value=''>{t('Select')}</option>
-            <option value='success'>success</option>
-            <option value='common'>common</option>
-            <option value='failed'>failed</option>
-            <option value='partially_paid'>partially_paid</option>
-          </select>
+            <SelectTrigger id={`${id}-case`}>
+              <SelectValue placeholder={t('Select')} />
+            </SelectTrigger>
+            <SelectContent>
+              {['success', 'common', 'failed', 'partially_paid'].map(
+                (value) => (
+                  <SelectItem key={value} value={value}>
+                    {value}
+                  </SelectItem>
+                )
+              )}
+            </SelectContent>
+          </Select>
         </div>
       )}
     </div>
@@ -171,6 +196,7 @@ function GatewayProfileFields(props: {
 function GatewayConfigForm(props: {
   config: PaymentGatewayConfig
   disabled?: boolean
+  registerSave: RegisterPaymentGatewaySave
 }) {
   const { t } = useTranslation()
   const id = useId()
@@ -183,15 +209,15 @@ function GatewayConfigForm(props: {
     mutationFn: savePaymentGatewayConfig,
     retry: false,
     onSuccess: async () => {
-      const value = form.getValues()
+      const value = structuredClone(form.getValues())
       for (const environment of ['production', 'test'] as const) {
         const profile = value[environment]
         profile.api_key_set =
-          !profile.clear_credentials &&
-          (!!profile.api_key || profile.api_key_set)
+          !!profile.api_key ||
+          (!profile.clear_credentials && profile.api_key_set)
         profile.callback_secret_set =
-          !profile.clear_credentials &&
-          (!!profile.callback_secret || profile.callback_secret_set)
+          !!profile.callback_secret ||
+          (!profile.clear_credentials && profile.callback_secret_set)
         profile.api_key = ''
         profile.callback_secret = ''
         profile.clear_credentials = false
@@ -200,26 +226,40 @@ function GatewayConfigForm(props: {
       await client.invalidateQueries({ queryKey: ['payments'] })
     },
   })
+  const { isDirty } = form.formState
+  const save = mutation.mutateAsync
+  const registerSave = props.registerSave
+  const provider = props.config.provider
+  useEffect(
+    () =>
+      registerSave(provider, {
+        isDirty,
+        validate: () => form.trigger(),
+        save: () => save(form.getValues()),
+      }),
+    [form, isDirty, provider, registerSave, save]
+  )
   const supportsSandbox =
     props.config.provider === 'nowpayments' ||
     props.config.provider === 'epayvista'
 
   return (
-    <div className='space-y-4 rounded-lg border p-4' data-no-autosubmit='true'>
-      <h4 className='font-medium'>
+    <section className='space-y-4' data-no-autosubmit='true'>
+      <h3 className='text-lg font-medium'>
         {paymentProviderNames[props.config.provider]}
-      </h4>
+      </h3>
       <fieldset
         disabled={props.disabled || mutation.isPending}
         className='space-y-4'
       >
-        <label className='flex items-center gap-2 text-sm'>
-          <input type='checkbox' {...form.register('enabled')} />
-          {t('Enable provider')}
-        </label>
         {supportsSandbox ? (
           <label className='flex items-center gap-2 text-sm'>
-            <input type='checkbox' {...form.register('sandbox')} />
+            <Switch
+              checked={form.watch('sandbox')}
+              onCheckedChange={(checked) =>
+                form.setValue('sandbox', checked, { shouldDirty: true })
+              }
+            />
             {t('Use sandbox environment')}
           </label>
         ) : (
@@ -292,11 +332,13 @@ function GatewayConfigForm(props: {
         {props.config.provider === 'cryptonow' && (
           <p className='text-muted-foreground text-xs break-all'>{`${form.watch('production.callback_origin').replace(/\/$/, '')}/api/payments/webhook/cryptonow/production`}</p>
         )}
-        <p className='text-muted-foreground text-xs'>
-          {t(
-            'Use separate production and sandbox credentials. Provider minimums are checked again when an order is created.'
-          )}
-        </p>
+        {supportsSandbox && (
+          <p className='text-muted-foreground text-xs'>
+            {t(
+              'Use separate production and sandbox credentials. Provider minimums are checked again when an order is created.'
+            )}
+          </p>
+        )}
         {form.formState.errors.minimum_usd && (
           <p role='alert'>
             {t('Enter an exact USD amount within the provider limits')}
@@ -312,21 +354,15 @@ function GatewayConfigForm(props: {
         {mutation.isSuccess && (
           <p role='status'>{t('Payment settings saved')}</p>
         )}
-        <Button
-          type='button'
-          onClick={form.handleSubmit((value) => mutation.mutate(value))}
-          disabled={mutation.isPending || props.disabled}
-        >
-          {t('Save provider settings')}
-        </Button>
       </fieldset>
-    </div>
+    </section>
   )
 }
 
 export function VerifiedPaymentSettings(props: {
   disabled?: boolean
   provider?: PaymentGatewayConfig['provider']
+  registerSave: RegisterPaymentGatewaySave
 }) {
   const { t } = useTranslation()
   const query = useQuery({
@@ -335,15 +371,7 @@ export function VerifiedPaymentSettings(props: {
     retry: false,
   })
   return (
-    <section className='space-y-4'>
-      <h3 className='text-lg font-medium'>
-        {t('Additional payment providers')}
-      </h3>
-      <p className='text-muted-foreground text-sm'>
-        {t(
-          'These providers use encrypted credentials and separate wallet or model-donation orders. Save each provider separately.'
-        )}
-      </p>
+    <div className='space-y-4'>
       {query.isPending && (
         <p role='status'>{t('Loading payment providers...')}</p>
       )}
@@ -364,8 +392,9 @@ export function VerifiedPaymentSettings(props: {
             key={config.provider}
             config={config}
             disabled={props.disabled}
+            registerSave={props.registerSave}
           />
         ))}
-    </section>
+    </div>
   )
 }

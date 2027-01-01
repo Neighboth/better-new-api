@@ -35,7 +35,7 @@ func (b *Bot) rememberChatReply(id string, message *discordgo.Message, history [
 	defer b.historyMu.Unlock()
 	userKey := message.Author.ID + "@" + message.ChannelID
 	if b.historyEpoch[userKey] != epoch {
-		return // A reset during the relay request also invalidates its reply.
+		return // A reset before delivery completes also invalidates the reply.
 	}
 	if b.chatBranches == nil {
 		b.chatBranches = make(map[string]chatBranch)

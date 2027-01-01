@@ -59,7 +59,13 @@ export function ModelStatusFields(props: {
             className='w-full'
             aria-label={t('Official status provider')}
           >
-            <SelectValue />
+            <SelectValue>
+              {props.provider
+                ? (providersQuery.data?.find(
+                    (provider) => provider.id === props.provider
+                  )?.name ?? props.provider)
+                : t('No official status')}
+            </SelectValue>
           </SelectTrigger>
           <SelectContent>
             <SelectItem value='__none'>{t('No official status')}</SelectItem>
@@ -90,7 +96,13 @@ export function ModelStatusFields(props: {
             className='w-full'
             aria-label={t('Published component')}
           >
-            <SelectValue />
+            <SelectValue>
+              {props.component
+                ? (componentsQuery.data?.find(
+                    (component) => component.id === props.component
+                  )?.name ?? props.component)
+                : t('Select a component')}
+            </SelectValue>
           </SelectTrigger>
           <SelectContent>
             <SelectItem value='__none'>

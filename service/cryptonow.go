@@ -24,7 +24,7 @@ func cryptoNowSignature(body []byte, secret string) (string, error) {
 	if secret == "" {
 		return "", ErrPaymentSignature
 	}
-	canonical, err := canonicalNOWJSON(body, 0)
+	canonical, err := canonicalCryptoNowJSON(body, 0)
 	if err != nil {
 		return "", err
 	}
@@ -66,7 +66,7 @@ func createCryptoNowInvoice(ctx context.Context, config setting.PaymentGatewaySe
 		return ErrPaymentInvalid
 	}
 	order.ProviderReference, order.CheckoutURL = id, u.String()
-	// The hosted invoice selects the asset. Its USD final_amount is not a coin amount.
+	// The hosted invoice selects the asset; show its USD quote until checkout.
 	order.PayCurrency, order.Network, order.PayAmount = "USD", "", order.AmountUSD
 	return nil
 }

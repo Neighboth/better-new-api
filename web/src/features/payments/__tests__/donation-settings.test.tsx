@@ -9,7 +9,7 @@ import { useAuthStore } from '@/stores/auth-store'
 import { ModelDonationBanner } from '../components/model-donation-banner'
 import { ModelDonationSettings } from '../components/model-donation-settings'
 import type { ModelDonationValue } from '../types'
-import { cryptoProvider, paymentTestClient, provider } from './fixtures'
+import { paymentTestClient, provider } from './fixtures'
 import { PaymentTestProvider } from './payment-test-provider'
 
 afterEach(() => {
@@ -26,10 +26,18 @@ function DonationEditor() {
   return <ModelDonationSettings value={value} onChange={setValue} />
 }
 
-test('active providers permit multiple selections while inactive history stays visibly identified and removable', async () => {
+test('donation multiselect keeps separate EPay and direct link instances selectable together and permits removing inactive history', async () => {
   const client = paymentTestClient()
   vi.spyOn(api, 'get').mockResolvedValue({
-    data: { success: true, data: [provider, cryptoProvider] },
+    data: {
+      success: true,
+      data: [
+        { ...provider, id: 'epay:first', name: 'First EPay' },
+        { ...provider, id: 'epay:second', name: 'Second EPay' },
+        { ...provider, id: 'direct:first', name: 'First link' },
+        { ...provider, id: 'direct:second', name: 'Second link' },
+      ],
+    },
   })
   render(
     <PaymentTestProvider client={client}>
@@ -37,23 +45,35 @@ test('active providers permit multiple selections while inactive history stays v
     </PaymentTestProvider>
   )
   const user = userEvent.setup()
-  const epayvista = await screen.findByRole('checkbox', { name: 'ePayVista' })
-  const nowpayments = screen.getByRole('checkbox', { name: 'NOWPayments' })
-  const historical = screen.getByRole('checkbox', {
+  const methods = await screen.findByRole('combobox', {
+    name: 'Donation payment methods',
+  })
+  expect(
+    screen.getByText(/PayGate.to.*Inactive historical selection/)
+  ).toBeInTheDocument()
+  await user.click(methods)
+  for (const name of [
+    'First EPay',
+    'Second EPay',
+    'First link',
+    'Second link',
+  ]) {
+    const option = await screen.findByRole('option', { name })
+    await user.click(option)
+    expect(option).toHaveAttribute('aria-selected', 'true')
+  }
+  const historical = screen.getByRole('option', {
     name: /PayGate.to.*Inactive historical selection/,
   })
-  expect(historical).toBeChecked()
-  await user.click(epayvista)
-  await user.click(nowpayments)
-  expect(epayvista).toBeChecked()
-  expect(nowpayments).toBeChecked()
+  expect(historical).toHaveAttribute('aria-selected', 'true')
   await user.click(historical)
   expect(
-    screen.queryByRole('checkbox', { name: /PayGate.to/ })
+    screen.queryByRole('option', { name: /PayGate.to/ })
   ).not.toBeInTheDocument()
-  await user.click(screen.getByRole('checkbox', { name: 'Request donations' }))
+  await user.keyboard('{Escape}')
+  await user.click(screen.getByRole('switch', { name: 'Request donations' }))
   expect(
-    screen.queryByRole('checkbox', { name: 'ePayVista' })
+    screen.queryByRole('combobox', { name: 'Donation payment methods' })
   ).not.toBeInTheDocument()
   client.clear()
 })
@@ -70,8 +90,8 @@ test('provider loading failure shows retry rather than presenting historical sel
     'Payment providers could not be loaded'
   )
   expect(
-    screen.getByRole('checkbox', { name: /Inactive historical selection/ })
-  ).toBeChecked()
+    screen.getByText(/PayGate.to.*Inactive historical selection/)
+  ).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
   client.clear()
 })

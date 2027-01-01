@@ -30,7 +30,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -86,6 +86,7 @@ export function AdminTicketsPage() {
   const [categoryFilter, setCategoryFilter] = useState<string>('all')
   const [priorityFilter, setPriorityFilter] = useState<string>('all')
   const [search, setSearch] = useState('')
+  const [submittedSearch, setSubmittedSearch] = useState('')
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(20)
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set())
@@ -96,6 +97,7 @@ export function AdminTicketsPage() {
     ids?: number[]
   } | null>(null)
   const [confirmLoading, setConfirmLoading] = useState(false)
+  const listRequestRef = useRef<AbortController | null>(null)
 
   const isLiveActive = (tk: {
     is_live_support?: boolean
@@ -108,49 +110,93 @@ export function AdminTicketsPage() {
     return now - lastTime <= 600
   }
 
-  const fetchTickets = async (targetPage = page, targetPageSize = pageSize) => {
-    try {
-      setLoading(true)
-      const res = await adminGetAllTickets({
-        status: statusFilter === 'all' ? undefined : statusFilter,
-        category: categoryFilter === 'all' ? undefined : categoryFilter,
-        priority: priorityFilter === 'all' ? undefined : priorityFilter,
-        search: search.trim() || undefined,
-        page: targetPage,
-        pageSize: targetPageSize,
-      })
-      if (res.success && res.data) {
-        const sorted = [...(res.data.items || [])].sort((a, b) => {
-          const aLive = isLiveActive(a)
-          const bLive = isLiveActive(b)
-          if (aLive && !bLive) return -1
-          if (!aLive && bLive) return 1
-          return (
-            (b.last_reply_at || b.created_at || 0) -
-            (a.last_reply_at || a.created_at || 0)
-          )
-        })
-        setTickets(sorted)
-        setTotal(res.data.total || 0)
-        setSelectedIds(new Set())
-      } else {
-        toast.error(res.message || t('Failed to load tickets'))
+  const fetchTickets = useCallback(
+    async (
+      targetPage = page,
+      targetPageSize = pageSize,
+      options?: { silent?: boolean }
+    ) => {
+      const silent = Boolean(options?.silent)
+      if (silent && listRequestRef.current) return
+      listRequestRef.current?.abort()
+      const controller = new AbortController()
+      listRequestRef.current = controller
+      try {
+        if (!silent) setLoading(true)
+        const res = await adminGetAllTickets(
+          {
+            status: statusFilter === 'all' ? undefined : statusFilter,
+            category: categoryFilter === 'all' ? undefined : categoryFilter,
+            priority: priorityFilter === 'all' ? undefined : priorityFilter,
+            search: submittedSearch || undefined,
+            page: targetPage,
+            pageSize: targetPageSize,
+          },
+          { silent, signal: controller.signal }
+        )
+        if (listRequestRef.current !== controller || controller.signal.aborted) {
+          return
+        }
+        if (res.success && res.data) {
+          const sorted = [...(res.data.items || [])].sort((a, b) => {
+            const aLive = isLiveActive(a)
+            const bLive = isLiveActive(b)
+            if (aLive && !bLive) return -1
+            if (!aLive && bLive) return 1
+            return (
+              (b.last_reply_at || b.created_at || 0) -
+              (a.last_reply_at || a.created_at || 0)
+            )
+          })
+          setTickets(sorted)
+          setTotal(res.data.total || 0)
+        } else if (!silent) {
+          toast.error(res.message || t('Failed to load tickets'))
+        }
+      } catch {
+        if (!silent && !controller.signal.aborted) {
+          toast.error(t('Failed to load tickets'))
+        }
+      } finally {
+        if (listRequestRef.current === controller) {
+          listRequestRef.current = null
+          setLoading(false)
+        }
       }
-    } catch {
-      toast.error(t('Failed to load tickets'))
-    } finally {
-      setLoading(false)
-    }
-  }
+    },
+    [
+      categoryFilter,
+      page,
+      pageSize,
+      priorityFilter,
+      statusFilter,
+      submittedSearch,
+      t,
+    ]
+  )
 
   useEffect(() => {
+    setSelectedIds(new Set())
     void fetchTickets(page, pageSize)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [statusFilter, categoryFilter, priorityFilter, page, pageSize])
+    return () => {
+      listRequestRef.current?.abort()
+      listRequestRef.current = null
+    }
+  }, [fetchTickets, page, pageSize])
+
+  useEffect(() => {
+    if (selectedTicketId !== null) return
+    const timer = setInterval(() => {
+      void fetchTickets(page, pageSize, { silent: true })
+    }, 3000)
+    return () => clearInterval(timer)
+  }, [fetchTickets, page, pageSize, selectedTicketId])
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault()
-    if (page === 1) {
+    const nextSearch = search.trim()
+    setSubmittedSearch(nextSearch)
+    if (page === 1 && nextSearch === submittedSearch) {
       void fetchTickets(1, pageSize)
     } else {
       setPage(1)

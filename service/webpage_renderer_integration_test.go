@@ -89,7 +89,7 @@ func TestWebpageRenderLiveEgressLinux(t *testing.T) {
 	require.Equal(t, "linux", runtime.GOOS)
 	target := os.Getenv("WEBPAGE_RENDERER_LIVE_URL")
 	if target == "" {
-		target = "https://pixrouter.com/"
+		target = "https://new-api.com/"
 	}
 	image := strings.TrimSpace(os.Getenv("WEBPAGE_RENDERER_IMAGE"))
 	profile := strings.TrimSpace(os.Getenv("WEBPAGE_RENDERER_SECCOMP"))

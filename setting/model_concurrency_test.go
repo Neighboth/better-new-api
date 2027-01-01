@@ -1,0 +1,39 @@
+package setting
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestModelConcurrencyConfigValidation(t *testing.T) {
+	original := ModelRequestConcurrencyGroup2JSONString()
+	t.Cleanup(func() { require.NoError(t, UpdateModelRequestConcurrencyGroup(original)) })
+	require.NoError(t, UpdateModelRequestConcurrencyGroup(`{"default":2,"unlimited":0,"maximum":100000}`))
+	assert.Equal(t, 2, GetGroupConcurrencyLimit("default"))
+	assert.Zero(t, GetGroupConcurrencyLimit("unlimited"))
+	assert.Zero(t, GetGroupConcurrencyLimit("missing"))
+	assert.Equal(t, 100000, GetGroupConcurrencyLimit("maximum"))
+
+	for _, raw := range []string{
+		`null`, `[]`, ``, `{"default":null}`, `{"default":-1}`,
+		`{"default":100001}`, `{"default":1.5}`, `{"default":"2"}`,
+		`{"default":true}`, `{"":1}`, `{"   ":1}`,
+		`{"` + strings.Repeat("a", 192) + `":1}`,
+	} {
+		t.Run(raw, func(t *testing.T) {
+			assert.Error(t, CheckModelRequestConcurrencyGroup(raw))
+			assert.Error(t, UpdateModelRequestConcurrencyGroup(raw))
+			assert.Equal(t, 2, GetGroupConcurrencyLimit("default"), "an invalid update must preserve existing limits")
+		})
+	}
+
+	var stored map[string]int
+	require.NoError(t, common.UnmarshalJsonStr(ModelRequestConcurrencyGroup2JSONString(), &stored))
+	assert.Equal(t, map[string]int{"default": 2, "unlimited": 0, "maximum": 100000}, stored)
+	require.NoError(t, UpdateModelRequestConcurrencyGroup(`{}`))
+	assert.Zero(t, GetGroupConcurrencyLimit("default"), "removing a group restores its unlimited default")
+}

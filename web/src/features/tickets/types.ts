@@ -61,6 +61,8 @@ export interface TicketMessage {
   user_id: number
   is_admin: boolean
   is_system?: boolean
+  ai_model?: string
+  ai_model_display_name?: string
   content: string
   attachments?: string
   created_at: number

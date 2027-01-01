@@ -93,10 +93,11 @@ type SiteStatsTopUser struct {
 
 // SiteStatsTopModel is one line of the ranking of the models.
 type SiteStatsTopModel struct {
-	ModelName string `gorm:"column:model_name" json:"model_name"`
-	Requests  int64  `gorm:"column:requests" json:"requests"`
-	Tokens    int64  `gorm:"column:tokens" json:"tokens"`
-	Quota     int64  `gorm:"column:quota" json:"quota"`
+	ModelName   string `gorm:"column:model_name" json:"model_name"`
+	DisplayName string `gorm:"-" json:"display_name"`
+	Requests    int64  `gorm:"column:requests" json:"requests"`
+	Tokens      int64  `gorm:"column:tokens" json:"tokens"`
+	Quota       int64  `gorm:"column:quota" json:"quota"`
 }
 
 // SiteStatsTopChannel is one line of the ranking of the channels.

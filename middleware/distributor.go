@@ -16,7 +16,6 @@ import (
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
-	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/service/byog"
@@ -33,7 +32,7 @@ type ModelRequest struct {
 }
 
 func Distribute() func(c *gin.Context) {
-	return func(c *gin.Context) {
+	return modelRequestConcurrencyHandler(func(c *gin.Context) {
 		// A resumed SSE replay does not make a new upstream request, so it must
 		// not re-run channel selection (which could fail if the original
 		// channel is temporarily unavailable).
@@ -115,23 +114,6 @@ func Distribute() func(c *gin.Context) {
 				}
 				var selectGroup string
 				usingGroup := common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
-				// check path is a playground relay path
-				if isPlaygroundPath(c.Request.URL.Path) {
-					playgroundRequest := &dto.PlayGroundRequest{}
-					err = common.UnmarshalBodyReusable(c, playgroundRequest)
-					if err != nil {
-						abortWithOpenAiMessage(c, http.StatusBadRequest, i18n.T(c, i18n.MsgDistributorInvalidPlayground, map[string]any{"Error": err.Error()}))
-						return
-					}
-					if playgroundRequest.Group != "" {
-						if !service.GroupInUserUsableGroups(usingGroup, playgroundRequest.Group) && playgroundRequest.Group != usingGroup {
-							abortWithOpenAiMessage(c, http.StatusForbidden, i18n.T(c, i18n.MsgDistributorGroupAccessDenied))
-							return
-						}
-						usingGroup = playgroundRequest.Group
-						common.SetContextKey(c, constant.ContextKeyUsingGroup, usingGroup)
-					}
-				}
 
 				// Resolve per-user private Auto Model alias (e.g. "auto-myapp" -> "opus-5.5")
 				// and inject its optional system prompt BEFORE relay token counting & billing
@@ -239,6 +221,10 @@ func Distribute() func(c *gin.Context) {
 							RequestPath: c.Request.URL.Path, Retry: common.GetPointer(0), BlockedChannelIds: blockedChannels,
 						})
 					}
+					if errors.Is(err, service.ErrAgentClientRequired) {
+						abortWithOpenAiMessage(c, http.StatusBadRequest, err.Error(), "agent_client_required")
+						return
+					}
 					if err != nil {
 						if !isPromptModel && service.TryHandleDeploymentRelay(c, modelRequest.Model, usingGroup) {
 							c.Abort()
@@ -274,7 +260,7 @@ func Distribute() func(c *gin.Context) {
 		if channel != nil && c.Writer != nil && c.Writer.Status() < http.StatusBadRequest {
 			service.RecordChannelAffinity(c, channel.Id)
 		}
-	}
+	})
 }
 
 // isPlaygroundPath reports whether the request targets a playground relay route,

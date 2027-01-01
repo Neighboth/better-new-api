@@ -55,6 +55,7 @@ import {
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { VerifiedPaymentSettings } from '@/features/payments/components/verified-payment-settings'
+import { useVerifiedPaymentSettingsSave } from '@/features/payments/hooks/use-verified-payment-settings-save'
 import { cn } from '@/lib/utils'
 
 import { confirmPaymentCompliance } from '../api'
@@ -278,6 +279,7 @@ export function PaymentSettingsSection({
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const updateOption = useUpdateOption()
+  const verifiedPaymentSettings = useVerifiedPaymentSettingsSave()
   const initialFormValues = React.useMemo<PaymentFormValues>(
     () => ({
       ...defaultValues,
@@ -1134,8 +1136,11 @@ export function PaymentSettingsSection({
       waffoPancakeSelection.storeID !== waffoPancakeSavedBinding.storeID ||
       waffoPancakeSelection.productID !== waffoPancakeSavedBinding.productID
 
+    const verifiedResult = await verifiedPaymentSettings.save()
+    if (!verifiedResult.success) return
+
     if (updates.length === 0 && !hasWaffoPancakeChanges) {
-      toast.info(t('No changes to save'))
+      if (!verifiedResult.changed) toast.info(t('No changes to save'))
       return
     }
 
@@ -1297,7 +1302,11 @@ export function PaymentSettingsSection({
         >
           <SettingsPageFormActions
             onSave={form.handleSubmit(onSubmit)}
-            isSaving={updateOption.isPending || isSubmitting}
+            isSaving={
+              updateOption.isPending ||
+              isSubmitting ||
+              verifiedPaymentSettings.isSaving
+            }
             saveLabel={t('Save all settings')}
           />
           <Tabs defaultValue='general' className='min-w-0'>
@@ -3159,10 +3168,16 @@ export function PaymentSettingsSection({
             {(
               ['paygate', 'cryptonow', 'nowpayments', 'epayvista'] as const
             ).map((provider) => (
-              <TabsContent key={provider} value={provider}>
+              <TabsContent
+                key={provider}
+                value={provider}
+                keepMounted
+                className={paymentTabContentClassName}
+              >
                 <VerifiedPaymentSettings
                   provider={provider}
                   disabled={!complianceConfirmed}
+                  registerSave={verifiedPaymentSettings.register}
                 />
               </TabsContent>
             ))}

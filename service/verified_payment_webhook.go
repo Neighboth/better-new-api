@@ -132,7 +132,7 @@ func epayVistaPaymentEvent(order *model.PaymentOrder, p map[string]json.RawMessa
 		return event, ErrPaymentInvalid
 	}
 	status := paymentScalar(p["status"])
-	if status != "CLOSED" && status != "UNDERPAID" && status != "EXPIRED" {
+	if status != "CLOSED" && status != "UNDERPAID" && status != "UNDERPAID_RELEASED" && status != "EXPIRED" {
 		return event, ErrPaymentInvalid
 	}
 	if status == "CLOSED" {
@@ -163,6 +163,8 @@ func epayVistaPaymentEvent(order *model.PaymentOrder, p map[string]json.RawMessa
 	if !allowed || !strings.EqualFold(paymentScalar(p["blockchain_code"]), network) {
 		return event, ErrPaymentInvalid
 	}
+	// UNDERPAID_RELEASED reports that a short deposit was paid out, while the
+	// order is still incomplete. Only CLOSED can advance accounted credit.
 	event.Status, event.Final, event.ReceivedUSD = status, status == "CLOSED", received.String()
 	return event, nil
 }

@@ -45,7 +45,7 @@ func TestBlogProxyBrowserIntegration(t *testing.T) {
 		case "/protected":
 			w.Header().Set("X-Frame-Options", "DENY")
 			w.Header().Set("Content-Type", "text/html")
-			_, _ = w.Write([]byte(`<p>Protected content must not display</p>`))
+			_, _ = w.Write([]byte(`<p>Server-mode content loaded in isolation</p>`))
 		default:
 			http.NotFound(w, r)
 		}

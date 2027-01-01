@@ -109,7 +109,7 @@ func TestVerifiedPaymentNOWReceiptRatioNeverRoundsUp(t *testing.T) {
 	assert.Equal(t, "9.99999999", event.ReceivedUSD)
 }
 
-func TestVerifiedPaymentEPVClosedAccountsReceivedNotNominalAndRejectsUnderpaidRelease(t *testing.T) {
+func TestVerifiedPaymentEPVClosedAccountsReceivedNotNominalAndRecordsUnderpaidRelease(t *testing.T) {
 	db := setupVerifiedServiceDB(t)
 	order, config := seedVerifiedServiceOrder(t, setting.GatewayEPayVista)
 	payload := map[string]string{"reference_id": order.ProviderReference, "amount_requested_usd": "10", "amount_in_usd": "10", "amount_received_usd": "9.80", "card_fee_absorbed_usd": "0.10", "status": "CLOSED", "network": "polygon", "token": "USDC", "blockchain_code": "polygon"}
@@ -123,5 +123,7 @@ func TestVerifiedPaymentEPVClosedAccountsReceivedNotNominalAndRejectsUnderpaidRe
 	assert.Equal(t, "9.90", row.AccountedUSD)
 	assert.True(t, row.ReviewRequired)
 	payload["status"] = "UNDERPAID_RELEASED"
-	assert.Error(t, deliverVerifiedWebhook(t, order.Provider, order.Environment, config.Profile().CallbackSecret, payload))
+	require.NoError(t, deliverVerifiedWebhook(t, order.Provider, order.Environment, config.Profile().CallbackSecret, payload))
+	require.NoError(t, db.First(&user, 1).Error)
+	assert.Equal(t, 1090, user.Quota)
 }

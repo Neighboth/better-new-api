@@ -16,21 +16,21 @@ function channel(overrides: Partial<PricingChannel> = {}): PricingChannel {
   }
 }
 
-it('removes exact duplicate provider rows while preserving the first row', () => {
+it('shows one provider for the same channel across five group and price rows', () => {
   const first = channel({ id: 1 })
-  const duplicate = channel({ id: 2, name: 'openai' })
-
-  expect(deduplicatePricingChannels([first, duplicate])).toEqual([first])
+  const rows = ['vip', 'premium', 'pro', 'staff'].map((group, index) =>
+    channel({ id: 1, group, input_price: index + 2 })
+  )
+  expect(deduplicatePricingChannels([first, ...rows])).toEqual([first])
 })
 
-it('keeps same-name providers when their prices or groups differ', () => {
-  const cheaper = channel({ id: 1, input_price: 0.5 })
+it('keeps different channels even when every visible provider field matches', () => {
+  const cheaper = channel({ id: 1 })
   const defaultPrice = channel({ id: 2 })
-  const alternateGroup = channel({ id: 3, group: 'vip' })
-
-  expect(
-    deduplicatePricingChannels([cheaper, defaultPrice, alternateGroup])
-  ).toEqual([cheaper, defaultPrice, alternateGroup])
+  expect(deduplicatePricingChannels([cheaper, defaultPrice])).toEqual([
+    cheaper,
+    defaultPrice,
+  ])
 })
 
 it('keeps providers with different channel types even when names match', () => {

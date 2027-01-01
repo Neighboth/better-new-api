@@ -1,5 +1,5 @@
 [Unit]
-Description=Pixrouter isolated webpage renderer broker
+Description=NewAPI isolated webpage renderer broker
 After=docker.service
 Requires=docker.service
 
@@ -8,11 +8,11 @@ Type=simple
 User=root
 Group=root
 UMask=0077
-RuntimeDirectory=pixrouter-renderer
+RuntimeDirectory=new-api-renderer
 RuntimeDirectoryMode=0750
-EnvironmentFile=/etc/pixrouter-renderer.env
-ExecStartPre=/usr/bin/rm -f /run/pixrouter-renderer/render.sock
-ExecStart=/usr/bin/python3 /opt/pixrouter-renderer/broker.py
+EnvironmentFile=/etc/new-api-renderer.env
+ExecStartPre=/usr/bin/rm -f /run/new-api-renderer/render.sock
+ExecStart=/usr/bin/python3 /opt/new-api-renderer/broker.py
 Restart=on-failure
 RestartSec=3
 TimeoutStopSec=15
@@ -20,7 +20,7 @@ KillMode=control-group
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
-ReadWritePaths=/run/pixrouter-renderer
+ReadWritePaths=/run/new-api-renderer
 PrivateTmp=yes
 RestrictAddressFamilies=AF_UNIX AF_NETLINK
 

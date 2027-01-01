@@ -78,6 +78,7 @@ import { getAvailableGroups, isTokenBasedModel } from '../lib/model-helpers'
 import { withSelectedModel } from '../lib/model-navigation'
 import {
   getModelTelemetry,
+  hourlyTelemetrySeries,
   PERCENTILES,
   percentileValue,
   type ModelTelemetry,
@@ -647,12 +648,12 @@ export function ModelProvidersTable(props: {
 }) {
   const { t } = useTranslation()
   const channels = deduplicatePricingChannels(
-    props.model.channels || []
-  ).filter(
-    (channel) =>
-      !props.selectedGroup ||
-      props.selectedGroup === 'all' ||
-      channel.group === props.selectedGroup
+    (props.model.channels || []).filter(
+      (channel) =>
+        !props.selectedGroup ||
+        props.selectedGroup === 'all' ||
+        channel.group === props.selectedGroup
+    )
   )
   const percentile = props.percentile ?? '50'
   if (channels.length === 0) {
@@ -698,7 +699,14 @@ export function ModelProvidersTable(props: {
                 (provider) =>
                   provider.channel_id === ch.id && provider.group === ch.group
               )
-              const rate = measured?.availability ?? ch.uptime
+              const rate =
+                measured &&
+                measured.requests > 0 &&
+                measured.availability != null &&
+                Number.isFinite(measured.availability)
+                  ? measured.availability
+                  : null
+              const hours = hourlyTelemetrySeries(measured?.series ?? [])
               const iconName = getChannelTypeIcon(ch.type)
               const icon =
                 getLobeIcon(`${iconName}.Color`, 18) ||
@@ -732,14 +740,12 @@ export function ModelProvidersTable(props: {
                   </td>
                   <td className='text-muted-foreground p-2.5'>
                     {formatLatency(
-                      percentileValue(measured, 'ttft_ms', percentile) ??
-                        ((ch.ttft ?? 0) > 0 ? (ch.ttft ?? 0) * 1000 : undefined)
+                      percentileValue(measured, 'ttft_ms', percentile)
                     )}
                   </td>
                   <td className='text-foreground p-2.5 font-medium whitespace-nowrap tabular-nums'>
                     {formatThroughput(
-                      percentileValue(measured, 'throughput_tps', percentile) ??
-                        ((ch.tps ?? 0) > 0 ? ch.tps : undefined)
+                      percentileValue(measured, 'throughput_tps', percentile)
                     )}
                   </td>
                   <td className='p-2.5'>
@@ -749,12 +755,44 @@ export function ModelProvidersTable(props: {
                       </span>
                     ) : (
                       <span
-                        className={getSuccessRateTextClass(100)}
+                        className='text-muted-foreground'
                         title={t('No measured requests for this provider')}
                       >
-                        100%
+                        -
                       </span>
                     )}
+                    <div className='mt-1.5 flex h-3 gap-px'>
+                      {hours.map((hour) => {
+                        const availability =
+                          'requests' in hour &&
+                          hour.requests > 0 &&
+                          hour.availability != null &&
+                          Number.isFinite(hour.availability)
+                            ? hour.availability
+                            : null
+                        let barClass = 'bg-muted-foreground/25'
+                        if (availability !== null) {
+                          barClass =
+                            availability >= 99.9
+                              ? 'bg-emerald-500'
+                              : 'bg-destructive'
+                        }
+                        return (
+                          <span
+                            key={hour.ts}
+                            className={cn(
+                              'h-full min-w-px flex-1 rounded-[1px]',
+                              barClass
+                            )}
+                            title={`${new Date(hour.ts * 1000).toLocaleString()} · ${
+                              availability === null
+                                ? t('No requests in this hour')
+                                : formatUptimePct(availability)
+                            }`}
+                          />
+                        )
+                      })}
+                    </div>
                   </td>
                 </tr>
               )

@@ -566,8 +566,9 @@ func (b *Bot) roleAllowedFor(s *discordgo.Session, guildID, userID, kind string,
 func (b *Bot) rejectMedia(s *discordgo.Session, m mediaCommand, settings Settings, err error) {
 	lang := m.language(settings)
 	text := localizedError(lang, err)
+	components := failurePanel(textDisplay(text), separator(), languageRow(registerMessageEmbed("error.friendly", nil, map[string]string{"header": text}), lang))
 	if m.interaction != nil {
-		_ = respondPanel(s, m.interaction, textDisplay(text), separator(), languageRow(registerMessageEmbed("error.friendly", nil, map[string]string{"header": text}), lang))
+		_ = respondPanel(s, m.interaction, components...)
 		return
 	}
 	// Keep the media channel clean: the rejected triggering message is removed
@@ -575,7 +576,7 @@ func (b *Bot) rejectMedia(s *discordgo.Session, m mediaCommand, settings Setting
 	if m.messageID != "" {
 		_ = s.ChannelMessageDelete(m.channel, m.messageID)
 	}
-	_, _ = sendPanelReply(s, m.channel, m.reference, textDisplay(text), separator(), languageRow(registerMessageEmbed("error.friendly", nil, map[string]string{"header": text}), lang))
+	_, _ = sendPanelReply(s, m.channel, m.reference, components...)
 }
 
 func (b *Bot) generateMedia(s *discordgo.Session, m mediaCommand, settings Settings) {
@@ -679,11 +680,21 @@ func (b *Bot) generateMedia(s *discordgo.Session, m mediaCommand, settings Setti
 			return
 		}
 	}
+	keepProgress := false
 	if progress != nil {
-		defer func() { _ = s.ChannelMessageDelete(m.channel, progress.ID) }()
+		defer func() {
+			if !keepProgress {
+				_ = s.ChannelMessageDelete(m.channel, progress.ID)
+			}
+		}()
 	}
+	keepInteraction := false
 	if m.interaction != nil {
-		defer func() { _ = s.InteractionResponseDelete(m.interaction.Interaction) }()
+		defer func() {
+			if !keepInteraction {
+				_ = s.InteractionResponseDelete(m.interaction.Interaction)
+			}
+		}()
 	}
 	output, err := b.runMedia(m, settings)
 	if b.ctx.Err() != nil {
@@ -710,8 +721,32 @@ func (b *Bot) generateMedia(s *discordgo.Session, m mediaCommand, settings Setti
 		data["size"] = fmt.Sprintf("%.2f MiB", float64(output.size())/(1024*1024))
 	}
 	key := registerEmbed(kind, data)
-	components := []discordgo.MessageComponent{container(renderEmbed(key, embedDescriptor{Kind: kind, Data: data}, lang)...)}
+	panel := renderEmbed(key, embedDescriptor{Kind: kind, Data: data}, lang)
+	components := []discordgo.MessageComponent{container(panel...)}
 	mentions := &discordgo.MessageAllowedMentions{Parse: []discordgo.AllowedMentionType{}}
+	if kind == "image_failed" {
+		if progress != nil && editPanelMessage(s, m.channel, progress.ID, panel...) == nil {
+			keepProgress = true
+			return
+		}
+		if m.interaction != nil {
+			// The deferred interaction is a legacy message; the SDK cannot set
+			// Components V2 flags on webhook edits, so retain its embed format.
+			embed, rows := extractV1(panel)
+			if _, editErr := s.InteractionResponseEdit(m.interaction.Interaction, &discordgo.WebhookEdit{
+				Embeds: &[]*discordgo.MessageEmbed{embed}, Components: &rows, AllowedMentions: mentions,
+			}); editErr == nil {
+				keepInteraction = true
+				return
+			}
+			_, _ = s.FollowupMessageCreate(m.interaction.Interaction, true, &discordgo.WebhookParams{
+				Components: components, Flags: discordgo.MessageFlagsIsComponentsV2, AllowedMentions: mentions,
+			})
+		} else {
+			_, _ = sendPanelReply(s, m.channel, m.reference, panel...)
+		}
+		return
+	}
 	if m.interaction != nil {
 		_, err = s.FollowupMessageCreate(m.interaction.Interaction, true, &discordgo.WebhookParams{
 			Components: components, Flags: discordgo.MessageFlagsIsComponentsV2, Files: files, AllowedMentions: mentions,
@@ -788,7 +823,11 @@ func (b *Bot) generateVideoPanel(s *discordgo.Session, m mediaCommand, settings 
 		log.Printf("Discord video generation failed: %v", runErr)
 		failData := map[string]string{"owner": m.user, "prompt": m.prompt, "model": modelName, "error": mediaFailureKey(runErr)}
 		failKey := registerEmbed("video_failed", failData)
-		_ = editPanelMessage(s, panel.ChannelID, panel.ID, renderEmbed(failKey, embedDescriptor{Kind: "video_failed", Data: failData}, lang)...)
+		components := renderEmbed(failKey, embedDescriptor{Kind: "video_failed", Data: failData}, lang)
+		if err := editPanelMessage(s, panel.ChannelID, panel.ID, components...); err != nil {
+			_, _ = sendPanelReply(s, m.channel, m.reference, components...)
+			_ = s.ChannelMessageDelete(panel.ChannelID, panel.ID)
+		}
 		return
 	}
 	itemID := ""

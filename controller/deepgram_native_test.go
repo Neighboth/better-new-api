@@ -470,7 +470,9 @@ func TestDeepgramNativeGatewayCallbackJobLifecycle(t *testing.T) {
 	require.NoError(t, setNativeDeepgramTestPrice())
 	server := httptest.NewServer(r)
 	defer server.Close()
-	t.Setenv("DEEPGRAM_CALLBACK_BASE_URL", server.URL)
+	previousAddress := system_setting.ServerAddress
+	system_setting.ServerAddress = server.URL
+	t.Cleanup(func() { system_setting.ServerAddress = previousAddress })
 
 	resp, err := http.Post(
 		server.URL+"/deepgram/v1/listen?model=window-chat&async=true",
@@ -577,7 +579,9 @@ func TestDeepgramAsyncInvalidSubmissionDoesNotCharge(t *testing.T) {
 				}
 			})
 			require.NoError(t, setNativeDeepgramTestPrice())
-			t.Setenv("DEEPGRAM_CALLBACK_BASE_URL", tc.base)
+			previousAddress := system_setting.ServerAddress
+			system_setting.ServerAddress = tc.base
+			t.Cleanup(func() { system_setting.ServerAddress = previousAddress })
 			req := httptest.NewRequest("POST", "/deepgram/v1/listen?model=window-chat&async=true", strings.NewReader("audio"))
 			req.Header.Set("Content-Type", "audio/wav")
 			w := httptest.NewRecorder()

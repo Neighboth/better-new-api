@@ -237,3 +237,18 @@ func TestLogPayloadPersistenceFailureDiscardsUnreferencedPrivateAssets(t *testin
 	_, err := OpenLogPayloadMedia("failed-persist", capture.Media[0])
 	assert.Error(t, err, "a failed manifest save must not leave an unreachable binary asset")
 }
+
+func TestPromptModelLogPayloadKeepsOnlyRedactedConfiguredPromptMarker(t *testing.T) {
+	setupPayloadCaptureTest(t)
+	capture := CaptureRelayLogRequest("prompt-model-hidden", 42, "application/json", strings.NewReader(`{"messages":[{"role":"system","content":"client system"},{"role":"user","content":"question"}]}`))
+	capture.HiddenModelPrompt = true
+	SaveCapturedRelayLogPayload("prompt-model-hidden", "prompt-model", capture, []byte(`{"choices":[{"message":{"role":"assistant","content":"answer"}}]}`), "application/json", false, 200)
+	payload, err := LoadRelayLogPayload("prompt-model-hidden")
+	require.NoError(t, err)
+	assert.Equal(t, RedactedFallbackMarker+"\n\nclient system", payload.SystemPrompt)
+	require.Len(t, payload.Messages, 2)
+	assert.Equal(t, "question", payload.Messages[1].Content)
+	persisted, err := os.ReadFile(ResolveLogPayloadFilePath("prompt-model-hidden"))
+	require.NoError(t, err)
+	assert.Contains(t, string(persisted), RedactedFallbackMarker)
+}

@@ -70,6 +70,7 @@ func IsGeminiGenerateContentRequestPath(path string) bool {
 }
 
 var agentClientUserAgentTokens = []string{
+	"deepseek-harness/",
 	"codex",
 	"claude-code",
 	"claude code",

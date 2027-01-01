@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -74,7 +75,7 @@ func TestVerifiedPaymentConcurrentCreationReturnsOneDurableOrder(t *testing.T) {
 	assert.Error(t, err)
 }
 
-func TestVerifiedPaymentCreationEnforcesDynamicMinimumDisabledProviderAndIdempotency(t *testing.T) {
+func TestVerifiedPaymentCreationEnforcesDynamicMinimumUnconfiguredProviderAndIdempotency(t *testing.T) {
 	db := setupVerifiedServiceDB(t)
 	compliance := operation_setting.GetPaymentSetting()
 	previous := *compliance
@@ -108,7 +109,8 @@ func TestVerifiedPaymentCreationEnforcesDynamicMinimumDisabledProviderAndIdempot
 	_, err = CreateVerifiedPayment(context.Background(), 1, input)
 	assert.Error(t, err, "the same request ID cannot change its quote")
 	input.RequestID = uuid.NewString()
-	config.Enabled = false
+	config = config.Redacted()
+	config.Production.ClearCredentials = true
 	require.NoError(t, model.SavePaymentGatewaySettings(config))
 	_, err = CreateVerifiedPayment(context.Background(), 1, input)
 	assert.Error(t, err)
@@ -209,7 +211,7 @@ func TestVerifiedPaymentProviderCreationContractsAndEnvironmentIsolation(t *test
 				case setting.GatewayPayGate:
 					assert.Equal(t, "dedicated.example", r.URL.Host)
 					assert.Equal(t, "/control/wallet.php", r.URL.Path)
-					encoded, err := common.Marshal(map[string]string{"address_in": "encrypted-checkout-token", "polygon_address_in": "0x2222222222222222222222222222222222222222", "callback_url": r.URL.Query().Get("callback")})
+					encoded, err := common.Marshal(map[string]string{"address_in": "encrypted-checkout-token%2F%2B%3D%3D", "polygon_address_in": "0x2222222222222222222222222222222222222222", "callback_url": r.URL.Query().Get("callback")})
 					require.NoError(t, err)
 					response = string(encoded)
 				}
@@ -223,6 +225,12 @@ func TestVerifiedPaymentProviderCreationContractsAndEnvironmentIsolation(t *test
 				assert.Empty(t, order.CheckoutURL)
 			} else {
 				assert.NotEmpty(t, order.CheckoutURL)
+				if provider == setting.GatewayPayGate {
+					checkout, err := url.Parse(order.CheckoutURL)
+					require.NoError(t, err)
+					assert.Equal(t, "encrypted-checkout-token/+==", checkout.Query().Get("address"))
+					assert.NotContains(t, checkout.RawQuery, "%25")
+				}
 			}
 		})
 	}

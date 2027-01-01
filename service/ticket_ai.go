@@ -348,7 +348,7 @@ func invokeTicketAssistant(ticketId int, setting operation_setting.TicketSetting
 	}
 
 	// Add AI reply to ticket (acting as admin)
-	msg, err := model.AddTicketMessage(ticketId, 0, true, replyContent, "")
+	msg, err := model.AddAITicketMessage(ticketId, setting.AiAssistantModel, replyContent)
 	if err != nil {
 		common.SysError("failed to add AI message: " + err.Error())
 		return

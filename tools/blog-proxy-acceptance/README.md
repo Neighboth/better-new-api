@@ -24,5 +24,5 @@ go test ./controller -run '^TestBlogProxyBrowserIntegration$' -count=1 -timeout=
 
 This is local handler/component acceptance, not the main router middleware chain,
 production DNS, a deployment test, a multi-instance grant test, or OS isolation.
-The central router must pass OPTIONS through to `BlogProxyOptions`; see
-`docs/round6-sandbox-integration.md` for the exact integration requirement.
+The central router must pass OPTIONS through to `BlogProxyOptions` so opaque
+iframe origins can complete the reader-grant preflight.

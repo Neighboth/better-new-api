@@ -113,7 +113,7 @@ func currentTrustedProxyConfig() *trustedProxyConfig {
 	case strings.EqualFold(raw, "none"):
 		config.none = true
 	case raw == "":
-		config.ranges = parseIPRangeSet(defaultTrustedProxyCIDRs)
+		config.ranges = parseIPRangeSet(append(append([]string(nil), defaultTrustedProxyCIDRs...), cloudflareEdgeCIDRs...))
 	default:
 		config.ranges = parseIPRangeSet(strings.Split(raw, ","))
 	}

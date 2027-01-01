@@ -30,7 +30,7 @@ def main() -> None:
         embed = author.frame_locator('iframe[title="Remote fixture"]')
         expect(embed.locator("#embedded")).to_have_text("Remote embed loaded with proxied fetch")
         policy = author.frame_locator('iframe[title="Policy fixture"]')
-        expect(policy.locator("body")).to_contain_text("does not permit embedding")
+        expect(policy.locator("body")).to_contain_text("Server-mode content loaded in isolation")
         assert len(grants) == 1, "The component must issue one grant without automatic replay"
         token = grants[0].json()["data"]["token"]
         user_agent = page.evaluate("navigator.userAgent")
@@ -56,7 +56,7 @@ def main() -> None:
         assert not errors, errors
         if screenshot:
             page.screenshot(path=screenshot, full_page=True)
-        print(json.dumps({"checks": ["real React grant", "opaque origin", "credentialless", "POST with preflight", "nested embed fetch", "upstream embed-policy refusal", "foreign origin denied", "CSRF denied", "no-grant denied"], "page_errors": errors}))
+        print(json.dumps({"checks": ["real React grant", "opaque origin", "credentialless", "POST with preflight", "nested embed fetch", "isolated server-mode document", "foreign origin denied", "CSRF denied", "no-grant denied"], "page_errors": errors}))
         context.close()
         browser.close()
 

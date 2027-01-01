@@ -105,7 +105,7 @@ func SetChannelPsiphon(channelID int, enabled bool, region, status, egressIP, la
 	now := time.Now().Unix()
 	var existing ProxyPoolChannelPsiphon
 	err := DB.Where("channel_id = ?", channelID).First(&existing).Error
-	if err != nil {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
 		rec := ProxyPoolChannelPsiphon{
 			ChannelId: channelID,
 			Enabled:   enabled,
@@ -117,15 +117,18 @@ func SetChannelPsiphon(channelID int, enabled bool, region, status, egressIP, la
 		}
 		return DB.Create(&rec).Error
 	}
+	if err != nil {
+		return err
+	}
 	existing.Enabled = enabled
 	existing.Region = region
-	if egressIP != "" || status == "stopped" {
-		existing.EgressIP = egressIP
-	}
+	existing.EgressIP = egressIP
 	existing.Status = status
 	existing.LastError = lastErr
 	existing.UpdatedAt = now
-	return DB.Save(&existing).Error
+	// Updates never recreates a record removed during this status write.
+	return DB.Model(&ProxyPoolChannelPsiphon{}).Where("id = ?", existing.Id).
+		Select("enabled", "region", "egress_ip", "status", "last_error", "updated_at").Updates(&existing).Error
 }
 
 func DeleteChannelPsiphon(channelID int) error {
@@ -257,13 +260,15 @@ func ImportProxySourceBatch(ctx context.Context, sweep string, proxies []ProxyPo
 		urls = append(urls, p.URL)
 	}
 	var existing []ProxyPoolProxy
-	if err := tx.Distinct("url", "source_sweep").Where("url IN ?", urls).Find(&existing).Error; err != nil {
+	if err := tx.Select("id", "url", "source_sweep").Where("url IN ?", urls).Find(&existing).Error; err != nil {
 		return 0, 0, err
 	}
 	seen := make(map[string]bool, len(urls))
+	existingIDs := make(map[string][]int, len(urls))
 	counted := make(map[string]bool, len(urls))
 	for _, p := range existing {
 		seen[p.URL] = true
+		existingIDs[p.URL] = append(existingIDs[p.URL], p.Id)
 		counted[p.URL] = sweep != "" && p.SourceSweep == sweep
 	}
 	now := common.GetTimestamp()
@@ -284,7 +289,7 @@ func ImportProxySourceBatch(ctx context.Context, sweep string, proxies []ProxyPo
 			if p.ProxyProtocol != "" {
 				updates["proxy_protocol"] = p.ProxyProtocol
 			}
-			if err := tx.Model(&ProxyPoolProxy{}).Where("url = ?", p.URL).Updates(updates).Error; err != nil {
+			if err := tx.Model(&ProxyPoolProxy{}).Where("id IN ?", existingIDs[p.URL]).Updates(updates).Error; err != nil {
 				return 0, 0, err
 			}
 		}
@@ -614,23 +619,40 @@ func UpdateProxyPoolProxy(proxy *ProxyPoolProxy) error {
 // Commit only health fields, and only to the endpoint actually tested. Never
 // recreate a removed row or undo an operator's mid-test disable or URL edit.
 func SaveProxyHealth(p *ProxyPoolProxy, autoDisable bool) error {
-	return DB.Transaction(func(tx *gorm.DB) error {
-		var current ProxyPoolProxy
-		if err := lockForUpdate(tx).First(&current, p.Id).Error; err != nil {
-			return err
+	previousTestedAt, previousEnabled, previousAutoDisabled := p.LastTestedAt, p.Enabled, p.AutoDisabled
+	p.LastTestedAt = common.GetTimestamp()
+	if p.LastTestStatus == "ok" && p.AutoDisabled {
+		p.Enabled, p.AutoDisabled = true, false
+	}
+	if p.LastTestStatus == "fail" && autoDisable && p.Enabled {
+		p.Enabled, p.AutoDisabled = false, true
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	// Compare-and-swap keeps health writes atomic without holding a row lock
+	// while waiting for a competing source import or an administrator edit.
+	result := DB.WithContext(ctx).Model(&ProxyPoolProxy{}).
+		Where("id = ? AND url = ? AND proxy_type = ? AND last_tested_at = ? AND enabled = ? AND auto_disabled = ?",
+			p.Id, p.URL, p.ProxyType, previousTestedAt, previousEnabled, previousAutoDisabled).
+		Select("last_tested_at", "last_test_status", "last_test_error", "latency_ms", "egress_ip", "country_name", "country_code", "city", "isp", "enabled", "auto_disabled").Updates(p)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		// MySQL reports changed rows by default. An identical result within the
+		// same timestamp second is still a successful, idempotent health write.
+		var stored ProxyPoolProxy
+		if err := DB.WithContext(ctx).First(&stored, p.Id).Error; err == nil &&
+			stored.URL == p.URL && stored.ProxyType == p.ProxyType && stored.LastTestedAt == p.LastTestedAt &&
+			stored.Enabled == p.Enabled && stored.AutoDisabled == p.AutoDisabled &&
+			stored.LastTestStatus == p.LastTestStatus && stored.LastTestError == p.LastTestError &&
+			stored.LatencyMs == p.LatencyMs && stored.EgressIP == p.EgressIP &&
+			stored.CountryName == p.CountryName && stored.CountryCode == p.CountryCode && stored.City == p.City && stored.ISP == p.ISP {
+			return nil
 		}
-		if current.URL != p.URL || current.ProxyType != p.ProxyType || current.LastTestedAt != p.LastTestedAt || current.Enabled != p.Enabled || current.AutoDisabled != p.AutoDisabled {
-			return errors.New("proxy changed during health check")
-		}
-		p.LastTestedAt = common.GetTimestamp()
-		if p.LastTestStatus == "ok" && p.AutoDisabled {
-			p.Enabled, p.AutoDisabled = true, false
-		}
-		if p.LastTestStatus == "fail" && autoDisable && p.Enabled {
-			p.Enabled, p.AutoDisabled = false, true
-		}
-		return tx.Model(p).Select("last_tested_at", "last_test_status", "last_test_error", "latency_ms", "egress_ip", "country_name", "country_code", "city", "isp", "enabled", "auto_disabled").Updates(p).Error
-	})
+		return errors.New("proxy changed during health check")
+	}
+	return nil
 }
 
 func DeleteProxyPoolProxy(id int) error {

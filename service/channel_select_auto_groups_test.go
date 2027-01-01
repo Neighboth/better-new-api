@@ -128,3 +128,33 @@ func TestCacheGetRandomSatisfiedChannelUsesTokenAutoGroupsWhenGlobalAutoIsEmpty(
 	assert.Equal(t, "default", selectedGroup)
 	assert.Equal(t, "default", common.GetContextKeyString(ctx, constant.ContextKeyAutoGroup))
 }
+
+func TestChannelSelectionDistinguishesAgentOnlyAvailability(t *testing.T) {
+	for _, group := range []string{"default", "auto"} {
+		t.Run(group, func(t *testing.T) {
+			db := setupChannelSelectAutoGroupsTest(t)
+			createChannelSelectAutoGroupsChannel(t, db, 2201, "default", "agent-model")
+			require.NoError(t, db.Model(&model.Channel{}).Where("id = ?", 2201).Update("setting", `{"capabilities":{"agent_only":true}}`).Error)
+			model.InitChannelCache()
+			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+			common.SetContextKey(ctx, constant.ContextKeyUserGroup, "default")
+			common.SetContextKey(ctx, constant.ContextKeyTokenAutoGroups, []string{"default"})
+			param := &RetryParam{Ctx: ctx, TokenGroup: group, ModelName: "agent-model", RequestPath: "/v1/chat/completions"}
+			selected, _, err := CacheGetRandomSatisfiedChannel(param)
+			require.ErrorIs(t, err, ErrAgentClientRequired)
+			assert.Nil(t, selected)
+			param.IsAgentClient = true
+			common.SetContextKey(ctx, constant.ContextKeyAutoGroupIndex, 0)
+			selected, _, err = CacheGetRandomSatisfiedChannel(param)
+			require.NoError(t, err)
+			require.NotNil(t, selected)
+			assert.Equal(t, 2201, selected.Id)
+			param.IsAgentClient = false
+			param.BlockedChannelIds = []int{2201}
+			common.SetContextKey(ctx, constant.ContextKeyAutoGroupIndex, 0)
+			selected, _, err = CacheGetRandomSatisfiedChannel(param)
+			require.NoError(t, err, "blocked channels must not disclose agent-only availability")
+			assert.Nil(t, selected)
+		})
+	}
+}

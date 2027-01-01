@@ -247,6 +247,46 @@ func TestVerifiedPaymentEncryptedSettingsPreserveSeparateCredentials(t *testing.
 	assert.Error(t, err, "ciphertext must be bound to its provider row")
 }
 
+func TestVerifiedPaymentAvailabilityFollowsConfiguredEnvironmentWithoutEnableToggle(t *testing.T) {
+	setupVerifiedPaymentDB(t)
+	config := setting.DefaultPaymentGateway(setting.GatewayNOWPayments)
+	config.Production = setting.PaymentGatewayProfile{
+		APIKey: "production-key", CallbackSecret: "production-webhook-secret",
+		CallbackOrigin: "https://merchant.example", PayCurrency: "usdttrc20", OutcomeCurrency: "usdttrc20",
+	}
+	// The legacy enabled field cannot keep a complete configuration unavailable.
+	require.NoError(t, SavePaymentGatewaySettings(config))
+	loaded, err := GetPaymentGatewaySettings(config.Provider)
+	require.NoError(t, err)
+	assert.True(t, loaded.Enabled)
+
+	// Switching to an incomplete sandbox saves a draft without using live keys.
+	loaded.Sandbox = true
+	require.NoError(t, SavePaymentGatewaySettings(loaded.Redacted()))
+	loaded, err = GetPaymentGatewaySettings(config.Provider)
+	require.NoError(t, err)
+	assert.False(t, loaded.Enabled)
+	assert.Equal(t, "production-key", loaded.Production.APIKey)
+
+	loaded.Test = setting.PaymentGatewayProfile{
+		APIKey: "sandbox-key", CallbackSecret: "sandbox-webhook-secret",
+		CallbackOrigin: "https://sandbox.example", PayCurrency: "usdttrc20", OutcomeCurrency: "usdttrc20", TestCase: "success",
+	}
+	require.NoError(t, SavePaymentGatewaySettings(loaded))
+	loaded, err = GetPaymentGatewaySettings(config.Provider)
+	require.NoError(t, err)
+	assert.True(t, loaded.Enabled)
+
+	redacted := loaded.Redacted()
+	redacted.Test.ClearCredentials = true
+	require.NoError(t, SavePaymentGatewaySettings(redacted))
+	loaded, err = GetPaymentGatewaySettings(config.Provider)
+	require.NoError(t, err)
+	assert.False(t, loaded.Enabled)
+	assert.Empty(t, loaded.Test.APIKey)
+	assert.Equal(t, "production-key", loaded.Production.APIKey)
+}
+
 func TestVerifiedPaymentDonationRejectsFakeModelAndUnselectedProvider(t *testing.T) {
 	db := setupVerifiedPaymentDB(t)
 	require.NoError(t, db.Create(&Model{Id: 42, ModelName: "donation-fixture", Status: 1}).Error)

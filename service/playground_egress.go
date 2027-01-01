@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/setting/system_setting"
 )
 
 // One policy is shared by HTTP, HTTPS CONNECT and the sandbox webpage reader.
@@ -25,11 +24,9 @@ type sandboxEgressDialer struct {
 
 func newSandboxEgressDialer() *sandboxEgressDialer {
 	d := &sandboxEgressDialer{resolver: net.DefaultResolver, dial: (&net.Dialer{Timeout: 8 * time.Second}).DialContext}
-	if site, err := url.Parse(system_setting.ServerAddress); err == nil && site.Hostname() != "" {
-		d.sites = append(d.sites, site.Hostname())
-	}
-	// Extra public aliases/IPs must be supplied when the application is reachable
-	// through additional origins, load balancers or NAT addresses.
+	// Public application pages use the same public-IP policy as any other site.
+	// Do not deny its CDN addresses: they are shared by unrelated websites.
+	// Operators can explicitly deny public hosts and aliases when needed.
 	for _, host := range strings.Split(os.Getenv("PLAYGROUND_SANDBOX_DENY_HOSTS"), ",") {
 		if host = strings.TrimSpace(host); host != "" {
 			d.sites = append(d.sites, host)

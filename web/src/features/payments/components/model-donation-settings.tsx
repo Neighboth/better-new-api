@@ -2,7 +2,9 @@ import { useQuery } from '@tanstack/react-query'
 import { useId } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { MultiSelect } from '@/components/multi-select'
 import { Button } from '@/components/ui/button'
+import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 
 import { getPaymentProviders } from '../api'
@@ -33,12 +35,23 @@ export function ModelDonationSettings(props: ModelDonationSettingsProps) {
       ...props.value.providers,
     ]),
   ]
+  const options = providerIDs.map((providerID) => {
+    const available = active.find((provider) => provider.id === providerID)
+    let label = available?.name || paymentProviderLabel(providerID)
+    if (!available) {
+      label = `${label} (${t('Inactive historical selection')})`
+    } else if (
+      active.some(
+        (provider) => provider.id !== providerID && provider.name === label
+      )
+    ) {
+      label = `${label} · ${providerID}`
+    }
+    return { value: providerID, label }
+  })
 
   return (
-    <fieldset
-      className='space-y-3 rounded-lg border p-4'
-      disabled={props.disabled}
-    >
+    <fieldset className='space-y-3' disabled={props.disabled}>
       <label
         className='flex items-center gap-2 font-medium'
         htmlFor={`${id}-enabled`}
@@ -74,39 +87,28 @@ export function ModelDonationSettings(props: ModelDonationSettingsProps) {
               </Button>
             </div>
           )}
-          {providerIDs.map((providerID) => {
-            const available = active.find(
-              (provider) => provider.id === providerID
-            )
-            const checked = props.value.providers.includes(providerID)
-            return (
-              <label
-                key={providerID}
-                className='flex items-center gap-2 text-sm'
-              >
-                <Switch
-                  checked={checked}
-                  disabled={!available && !checked}
-                  onCheckedChange={(selected) =>
-                    props.onChange({
-                      ...props.value,
-                      providers: selected
-                        ? [...props.value.providers, providerID]
-                        : props.value.providers.filter(
-                            (value) => value !== providerID
-                          ),
-                    })
-                  }
-                />
-                {available?.name || paymentProviderLabel(providerID)}{' '}
-                {!available && (
-                  <span className='text-muted-foreground'>
-                    ({t('Inactive historical selection')})
-                  </span>
-                )}
-              </label>
-            )
-          })}
+          <div className='space-y-1.5'>
+            <Label id={`${id}-providers-label`} htmlFor={`${id}-providers`}>
+              {t('Donation payment methods')}
+            </Label>
+            <MultiSelect
+              id={`${id}-providers`}
+              aria-labelledby={`${id}-providers-label`}
+              options={options}
+              selected={props.value.providers}
+              onChange={(providers) =>
+                props.onChange({
+                  ...props.value,
+                  providers: providers.filter(
+                    (value): value is PaymentProviderID =>
+                      providerIDs.includes(value as PaymentProviderID)
+                  ),
+                })
+              }
+              disabled={props.disabled || query.isPending}
+              placeholder={t('Select payment methods')}
+            />
+          </div>
           {!query.isPending && active.length === 0 && (
             <p className='text-muted-foreground text-sm'>
               {t('No active payment provider is available')}

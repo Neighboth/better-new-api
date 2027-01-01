@@ -19,6 +19,9 @@ For commercial licensing, please contact support@quantumnous.com
 // Static translation keys that don't get picked up by the t('...') regex.
 // These cover dynamic labels (e.g. constants, configs) that are passed into t at runtime.
 export const STATIC_I18N_KEYS = [
+  'Resolution is required',
+  'Enter a price from 0 to 1000.',
+  'Each resolution must be unique.',
   'Use unique model IDs without spaces or commas, 1–16 distinct non-alias variants, and context limits from 0 to 2147483647. Up to 64 combined models are allowed; aliases cannot overlap model mapping.',
   'Read retained user logs',
   'Download retained usage logs and request payloads in user archives.',

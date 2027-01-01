@@ -589,6 +589,9 @@ func renderIndexPageForLocale(indexPage []byte, lang string, baseURL string, cur
 		page = page[:idx] + seoAlternateLinks(baseURL, currentPath, locale.interfaceLang, explicitLang) + page[idx:]
 	}
 
+	if currentPath == "/" {
+		page = renderHomeSnapshot(page, getLocalizedMiscOption("HomePageContent", locale.interfaceLang), baseURL)
+	}
 	return []byte(page)
 }
 
@@ -661,7 +664,11 @@ func ServeIndex(c *gin.Context, indexPage []byte) {
 	c.Header("Cache-Control", "no-cache")
 	lang := resolveRequestLanguage(c)
 	explicitLang := strings.TrimSpace(c.Query("lang")) != ""
-	c.Data(http.StatusOK, "text/html; charset=utf-8", renderIndexPageForLocale(indexPage, lang, siteBaseURL(c), c.Request.URL.Path, explicitLang))
+	path := c.Request.URL.Path
+	if c.GetHeader("X-New-API-Homepage-Snapshot") == "1" && path == "/" {
+		path = "/index.html"
+	}
+	c.Data(http.StatusOK, "text/html; charset=utf-8", renderIndexPageForLocale(indexPage, lang, siteBaseURL(c), path, explicitLang))
 }
 
 // BlogPostIndex renders the SPA shell with post-specific SEO meta for the

@@ -263,7 +263,7 @@ func TestBlogProxyDocumentRemovesOnlyOurOwnFrameHeaderAndKeepsOpaqueSandbox(t *t
 	assert.Equal(t, "text/plain; charset=utf-8", plain.Header().Get("Content-Type"))
 }
 
-func TestBlogProxyDocumentReportsUpstreamEmbedPolicyRatherThanBypassingIt(t *testing.T) {
+func TestBlogProxyServerDocumentUsesIsolatedFramingPolicy(t *testing.T) {
 	for _, header := range []string{"X-Frame-Options", "Content-Security-Policy"} {
 		t.Run(header, func(t *testing.T) {
 			f := newBlogProxyFixture(t, func(*http.Request) (*http.Response, error) {
@@ -276,10 +276,11 @@ func TestBlogProxyDocumentReportsUpstreamEmbedPolicyRatherThanBypassingIt(t *tes
 				return r, nil
 			})
 			r := f.proxy("GET", "/protected", "", true, nil)
-			assert.Equal(t, 403, r.Code)
-			assert.Equal(t, "upstream_embed_policy", r.Header().Get("X-Blog-Proxy-Error"))
-			assert.NotContains(t, r.Body.String(), "<script>")
-			assert.Contains(t, r.Body.String(), "does not permit embedding")
+			assert.Equal(t, http.StatusOK, r.Code)
+			assert.Empty(t, r.Header().Get("X-Frame-Options"))
+			assert.Contains(t, r.Header().Get("Content-Security-Policy"), "sandbox allow-scripts")
+			assert.NotContains(t, r.Header().Get("Content-Security-Policy"), "allow-same-origin")
+			assert.Contains(t, r.Body.String(), "protected page")
 		})
 	}
 }

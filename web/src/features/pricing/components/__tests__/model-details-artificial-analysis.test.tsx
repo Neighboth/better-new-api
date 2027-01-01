@@ -196,6 +196,47 @@ test('comparison metric buttons re-sort rows and mark the selected metric as pre
   expect(rows[2]).toHaveTextContent('Claude Opus 5')
 })
 
+test('comparison charts contain wide model rows in a keyboard focusable scroll region', async () => {
+  const longName =
+    'A model name long enough to wrap without hiding its identity'
+  mockEntry({
+    ...entry,
+    comparisons: [{ ...entry.comparisons[0], name: longName }],
+  })
+  renderComponent()
+
+  const chart = await screen.findByRole('region', {
+    name: 'Scrollable model comparison',
+  })
+  expect(chart).toHaveClass('overflow-x-auto', 'overscroll-x-contain')
+  expect(chart).toHaveAttribute('tabindex', '0')
+  expect(within(chart).getByText(longName)).toHaveClass('wrap-anywhere')
+  chart.focus()
+  expect(chart).toHaveFocus()
+})
+
+test('keyboard activation changes the comparison metric and category selection', async () => {
+  mockEntry(entry)
+  renderComponent()
+  const priceButton = await screen.findByRole('button', {
+    name: 'Input price (per 1M tokens)',
+  })
+  priceButton.focus()
+  await userEvent.keyboard(' ')
+  expect(priceButton).toHaveAttribute('aria-pressed', 'true')
+  expect(
+    screen.getByRole('button', { name: 'Intelligence Index' })
+  ).toHaveAttribute('aria-pressed', 'false')
+
+  const knowledgeButton = screen.getByRole('button', {
+    name: /Knowledge & reasoning/,
+  })
+  knowledgeButton.focus()
+  await userEvent.keyboard('{Enter}')
+  expect(knowledgeButton).toHaveAttribute('aria-pressed', 'true')
+  expect(within(screen.getByRole('table')).getByText('MMLU-Pro')).toBeVisible()
+})
+
 test('category table expands and collapses metrics beyond twelve rows', async () => {
   const evaluations: Record<string, number> = {}
   for (let index = 1; index <= 13; index++) {

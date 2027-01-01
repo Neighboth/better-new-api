@@ -9,7 +9,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"regexp"
 	"strings"
 
@@ -20,6 +19,7 @@ import (
 	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/system_setting"
 
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
@@ -171,7 +171,7 @@ func GetDeepgramAsyncJob(c *gin.Context) {
 }
 
 func deepgramNativeCallbackBaseURL() *url.URL {
-	base, err := url.Parse(strings.TrimSpace(os.Getenv("DEEPGRAM_CALLBACK_BASE_URL")))
+	base, err := url.Parse(strings.TrimSpace(system_setting.ServerAddress))
 	if err != nil || base.Hostname() == "" || base.User != nil || base.RawQuery != "" || base.ForceQuery || base.Fragment != "" || base.RawPath != "" {
 		return nil
 	}
@@ -190,7 +190,7 @@ func deepgramNativeSubmitAsync(
 	baseURL := deepgramNativeCallbackBaseURL()
 	if baseURL == nil {
 		return types.NewErrorWithStatusCode(
-			errors.New("async Deepgram callbacks require DEEPGRAM_CALLBACK_BASE_URL"),
+			errors.New("async Deepgram callbacks require a valid public server address in system settings"),
 			types.ErrorCodeInvalidRequest,
 			http.StatusNotImplemented,
 			types.ErrOptionWithSkipRetry(),

@@ -54,8 +54,9 @@ type TelemetryPoint struct {
 }
 
 type TelemetryProvider struct {
-	ChannelID int    `json:"channel_id"`
-	Group     string `json:"group"`
+	Series    []TelemetryPoint `json:"series"`
+	ChannelID int              `json:"channel_id"`
+	Group     string           `json:"group"`
 	TelemetryStats
 }
 
@@ -226,6 +227,7 @@ func QueryTelemetry(name string, groups []string, hours int) (TelemetryResult, e
 	total := model.TelemetryCounters{}
 	byTs := map[int64]model.TelemetryCounters{}
 	byProvider := map[telemetryKey]model.TelemetryCounters{}
+	providerHours := map[telemetryKey]map[int64]model.TelemetryCounters{}
 	for _, row := range rows {
 		if row.HasOmissions {
 			incomplete = true
@@ -240,6 +242,12 @@ func QueryTelemetry(name string, groups []string, hours int) (TelemetryResult, e
 			provider := byProvider[key]
 			provider.Add(row.Counters)
 			byProvider[key] = provider
+			if providerHours[key] == nil {
+				providerHours[key] = map[int64]model.TelemetryCounters{}
+			}
+			hour := providerHours[key][row.BucketTs]
+			hour.Add(row.Counters)
+			providerHours[key][row.BucketTs] = hour
 		}
 	}
 	result := TelemetryResult{Model: name, Method: "histogram_upper_bound_20pct", Total: telemetryStats(total),
@@ -250,7 +258,12 @@ func QueryTelemetry(name string, groups []string, hours int) (TelemetryResult, e
 	}
 	sort.Slice(result.Series, func(i, j int) bool { return result.Series[i].Ts < result.Series[j].Ts })
 	for key, value := range byProvider {
-		result.Providers = append(result.Providers, TelemetryProvider{key.channel, key.group, telemetryStats(value)})
+		provider := TelemetryProvider{ChannelID: key.channel, Group: key.group, TelemetryStats: telemetryStats(value), Series: []TelemetryPoint{}}
+		for ts, counters := range providerHours[key] {
+			provider.Series = append(provider.Series, TelemetryPoint{ts, telemetryStats(counters)})
+		}
+		sort.Slice(provider.Series, func(i, j int) bool { return provider.Series[i].Ts < provider.Series[j].Ts })
+		result.Providers = append(result.Providers, provider)
 	}
 	sort.Slice(result.Providers, func(i, j int) bool {
 		if result.Providers[i].ChannelID == result.Providers[j].ChannelID {

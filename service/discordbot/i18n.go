@@ -109,7 +109,12 @@ var botCatalog = map[string]map[string]string{
 		"en": "Reset Memory", "tr": "Hafızayı Sıfırla", "zh": "重置记忆", "zh-TW": "重設記憶",
 		"fr": "Réinitialiser la mémoire", "ru": "Сбросить память", "ja": "記憶をリセット", "vi": "Xóa bộ nhớ",
 	},
-	"chat.greeting": {"en": "How can I help you?", "tr": "Size nasıl yardımcı olabilirim?", "fr": "Comment puis-je vous aider ?", "ru": "Чем я могу помочь?", "zh": "有什么可以帮您？", "zh-TW": "有什麼可以幫您？", "ja": "どのようにお手伝いできますか？", "vi": "Tôi có thể giúp gì cho bạn?"},
+	"chat.greeting": {
+		"en": "Hello 🙂 How can I help you?", "tr": "Merhaba 🙂 Sana nasıl yardımcı olabilirim?",
+		"fr": "Bonjour 🙂 Comment puis-je vous aider ?", "ru": "Здравствуйте 🙂 Чем я могу вам помочь?",
+		"zh": "您好 🙂 有什么可以帮您？", "zh-TW": "您好 🙂 有什麼可以幫您？",
+		"ja": "こんにちは 🙂 どのようにお手伝いできますか？", "vi": "Xin chào 🙂 Tôi có thể giúp gì cho bạn?",
+	},
 	"btn.change_language": {
 		"en": "Change Language", "tr": "Dili Değiştir", "zh": "更改语言", "zh-TW": "變更語言",
 		"fr": "Changer la langue", "ru": "Изменить язык", "ja": "言語を変更", "vi": "Đổi ngôn ngữ",

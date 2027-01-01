@@ -36,5 +36,10 @@ jobs:
         with:
           context: .
           push: true
-          tags: ghcr.io/${{ steps.string.outputs.repo_lower }}:latest
+          tags: |
+            ghcr.io/${{ steps.string.outputs.repo_lower }}:latest
+            ghcr.io/${{ steps.string.outputs.repo_lower }}:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
           

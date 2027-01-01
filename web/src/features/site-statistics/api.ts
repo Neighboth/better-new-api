@@ -148,6 +148,7 @@ export interface SiteStatsTopUser {
 }
 
 export interface SiteStatsTopModel {
+  display_name?: string
   model_name: string
   requests: number
   tokens: number

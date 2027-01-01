@@ -147,7 +147,9 @@ type vpngateFeedFetcher func(ctx context.Context) ([]VPNGateServer, error)
 type VPNGateManager struct {
 	mu                   sync.Mutex
 	running              bool
+	stopped              bool
 	stopCh               chan struct{}
+	runCancel            context.CancelFunc
 	activeChannels       map[int]bool
 	targetSlots          int
 	maxLatencyMs         int64
@@ -647,11 +649,14 @@ func (m *VPNGateManager) Start(channelID int) {
 		return
 	}
 	m.running = true
+	m.stopped = false
 	stopCh := make(chan struct{})
 	m.stopCh = stopCh
+	ctx, cancel := context.WithCancel(context.Background())
+	m.runCancel = cancel
 	m.mu.Unlock()
 
-	go m.runLoop(stopCh)
+	go m.runLoop(ctx, stopCh)
 }
 
 // StopChannel removes channelID from active consumers and stops the shared pool
@@ -664,6 +669,11 @@ func (m *VPNGateManager) StopChannel(channelID int) {
 		return
 	}
 	m.running = false
+	m.stopped = true
+	if m.runCancel != nil {
+		m.runCancel()
+		m.runCancel = nil
+	}
 	stopCh := m.stopCh
 	m.stopCh = nil
 	slotsCopy := make([]*vpngateTunnelSlot, 0, len(m.slots))
@@ -699,8 +709,11 @@ func stopVPNGateSlot(s *vpngateTunnelSlot) {
 	}
 }
 
-func (m *VPNGateManager) runLoop(stopCh chan struct{}) {
-	_ = m.RefreshServerList(context.Background())
+func (m *VPNGateManager) runLoop(ctx context.Context, stopCh chan struct{}) {
+	_ = m.RefreshServerList(ctx)
+	if ctx.Err() != nil {
+		return
+	}
 	m.EnsureWarmSlots()
 
 	refreshTicker := time.NewTicker(vpngateRefreshInterval)
@@ -713,10 +726,13 @@ func (m *VPNGateManager) runLoop(stopCh chan struct{}) {
 		case <-stopCh:
 			return
 		case <-refreshTicker.C:
-			_ = m.RefreshServerList(context.Background())
+			_ = m.RefreshServerList(ctx)
+			if ctx.Err() != nil {
+				return
+			}
 			m.EnsureWarmSlots()
 		case <-watchdogTicker.C:
-			m.RunHealthWatchdog(context.Background())
+			m.RunHealthWatchdog(ctx)
 		}
 	}
 }
@@ -731,6 +747,9 @@ func (m *VPNGateManager) RefreshServerList(ctx context.Context) error {
 	servers, err := fetcher(ctx)
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	if err != nil {
 		m.lastError = err.Error()
 		return err
@@ -755,6 +774,10 @@ func (m *VPNGateManager) RefreshServerList(ctx context.Context) error {
 // EnsureWarmSlots launches concurrent slots up to targetSlots without disturbing healthy ones.
 func (m *VPNGateManager) EnsureWarmSlots() {
 	m.mu.Lock()
+	if m.stopped {
+		m.mu.Unlock()
+		return
+	}
 	target := m.targetSlots
 	usedIPs := m.currentSlotIPsLocked()
 	missingIndices := make([]int, 0, target)
@@ -822,8 +845,8 @@ func (m *VPNGateManager) EnsureWarmSlots() {
 	}
 	// Launch missing slots asynchronously so all ports warm up in parallel.
 	assignments := make([]struct {
-		idx int
-		srv VPNGateServer
+		ctx       context.Context
+		slot, old *vpngateTunnelSlot
 	}, 0, len(missingIndices))
 	for i, idx := range missingIndices {
 		if i >= len(candidates) {
@@ -831,15 +854,16 @@ func (m *VPNGateManager) EnsureWarmSlots() {
 		}
 		srv := candidates[i]
 		m.triedIPs[srv.IP] = time.Now()
+		ctx, slot, old := m.reserveSlotLocked(idx, srv)
 		assignments = append(assignments, struct {
-			idx int
-			srv VPNGateServer
-		}{idx: idx, srv: srv})
+			ctx       context.Context
+			slot, old *vpngateTunnelSlot
+		}{ctx: ctx, slot: slot, old: old})
 	}
 	m.mu.Unlock()
 
 	for _, a := range assignments {
-		go m.startSlot(a.idx, a.srv)
+		go m.launchSlot(a.ctx, a.slot, a.old)
 	}
 }
 
@@ -854,6 +878,15 @@ func (m *VPNGateManager) currentSlotIPsLocked() map[string]bool {
 }
 
 func (m *VPNGateManager) startSlot(slotIdx int, srv VPNGateServer) *vpngateTunnelSlot {
+	m.mu.Lock()
+	ctx, slot, old := m.reserveSlotLocked(slotIdx, srv)
+	m.mu.Unlock()
+	return m.launchSlot(ctx, slot, old)
+}
+
+// reserveSlotLocked publishes warming state before asynchronous launch, so
+// concurrent refill and replacement requests cannot start the same index twice.
+func (m *VPNGateManager) reserveSlotLocked(slotIdx int, srv VPNGateServer) (context.Context, *vpngateTunnelSlot, *vpngateTunnelSlot) {
 	ctx, cancel := context.WithCancel(context.Background())
 	slot := &vpngateTunnelSlot{
 		index:     slotIdx,
@@ -865,13 +898,28 @@ func (m *VPNGateManager) startSlot(slotIdx int, srv VPNGateServer) *vpngateTunne
 		readyCh:   make(chan struct{}),
 	}
 
-	m.mu.Lock()
+	if m.stopped {
+		cancel()
+		return ctx, slot, nil
+	}
 	old := m.slots[slotIdx]
 	m.slots[slotIdx] = slot
+	return ctx, slot, old
+}
+
+func (m *VPNGateManager) launchSlot(ctx context.Context, slot, old *vpngateTunnelSlot) *vpngateTunnelSlot {
+	slotIdx, srv, cancel := slot.index, slot.server, slot.cancel
+	m.mu.Lock()
+	current := m.slots[slotIdx] == slot
 	launcher := m.launcher
 	m.mu.Unlock()
 	if old != nil {
 		stopVPNGateSlot(old)
+	}
+	if !current || ctx.Err() != nil {
+		cancel()
+		slot.onceReady.Do(func() { close(slot.readyCh) })
+		return slot
 	}
 
 	var (
@@ -1017,6 +1065,10 @@ func (m *VPNGateManager) startSlot(slotIdx int, srv VPNGateServer) *vpngateTunne
 // ports with fresh servers from the latest 10-minute server list.
 func (m *VPNGateManager) RunHealthWatchdog(ctx context.Context) {
 	m.mu.Lock()
+	if m.stopped || ctx.Err() != nil {
+		m.mu.Unlock()
+		return
+	}
 	prober := m.prober
 	maxLatency := m.maxLatencyMs
 	noServers := len(m.servers) == 0
@@ -1052,7 +1104,7 @@ func (m *VPNGateManager) RunHealthWatchdog(ctx context.Context) {
 
 	var replaceMu sync.Mutex
 	replacements := 0
-	tryReplace := func(slotIdx int, reason string) {
+	tryReplace := func(slot *vpngateTunnelSlot, reason string) {
 		replaceMu.Lock()
 		if replacements >= vpngateMaxReplacementsPerWatchdog {
 			replaceMu.Unlock()
@@ -1060,7 +1112,7 @@ func (m *VPNGateManager) RunHealthWatchdog(ctx context.Context) {
 		}
 		replacements++
 		replaceMu.Unlock()
-		m.ReplaceSlot(slotIdx, reason)
+		m.replaceSlot(slot.index, reason, slot)
 	}
 	for start := 0; start < len(snapshot); start += vpngateMaxConcurrentProbes {
 		end := start + vpngateMaxConcurrentProbes
@@ -1101,7 +1153,7 @@ func (m *VPNGateManager) RunHealthWatchdog(ctx context.Context) {
 					}
 					m.mu.Unlock()
 					if replace {
-						tryReplace(slot.index, err.Error())
+						tryReplace(slot, err.Error())
 					}
 					return
 				}
@@ -1117,7 +1169,7 @@ func (m *VPNGateManager) RunHealthWatchdog(ctx context.Context) {
 					}
 					m.mu.Unlock()
 					if replace {
-						tryReplace(slot.index, "latency threshold exceeded")
+						tryReplace(slot, "latency threshold exceeded")
 					}
 					return
 				}
@@ -1141,7 +1193,7 @@ func (m *VPNGateManager) RunHealthWatchdog(ctx context.Context) {
 				}
 				m.mu.Unlock()
 				if duplicateEgress {
-					tryReplace(slot.index, "duplicate observed egress IP")
+					tryReplace(slot, "duplicate observed egress IP")
 					return
 				}
 				probe429Ctx, cancel429 := context.WithTimeout(ctx, 8*time.Second)
@@ -1154,7 +1206,7 @@ func (m *VPNGateManager) RunHealthWatchdog(ctx context.Context) {
 						slot.lastError = fmt.Sprintf("Anonymous channel #%d probe returned HTTP 429", channelID)
 					}
 					m.mu.Unlock()
-					tryReplace(slot.index, "upstream 429")
+					tryReplace(slot, "upstream 429")
 				}
 			}(s)
 		}
@@ -1165,9 +1217,14 @@ func (m *VPNGateManager) RunHealthWatchdog(ctx context.Context) {
 // ReplaceSlot replaces ONLY the single degraded/dead slot index with a fresh
 // server from the current server list without disturbing other healthy slots.
 func (m *VPNGateManager) ReplaceSlot(slotIdx int, reason string) *vpngateTunnelSlot {
+	return m.replaceSlot(slotIdx, reason, nil)
+}
+
+// replaceSlot ignores failures from a previous occupant of this slot index.
+func (m *VPNGateManager) replaceSlot(slotIdx int, reason string, expected *vpngateTunnelSlot) *vpngateTunnelSlot {
 	m.mu.Lock()
 	cur := m.slots[slotIdx]
-	if cur != nil && cur.replacing {
+	if m.stopped || (expected != nil && cur != expected) || (cur != nil && (cur.replacing || (cur.status == "warming" && time.Since(cur.startedAt) < 50*time.Second))) {
 		m.mu.Unlock()
 		return cur
 	}
@@ -1213,9 +1270,10 @@ func (m *VPNGateManager) ReplaceSlot(slotIdx int, reason string) *vpngateTunnelS
 	}
 	nextSrv := candidates[0]
 	m.triedIPs[nextSrv.IP] = time.Now()
+	ctx, slot, old := m.reserveSlotLocked(slotIdx, nextSrv)
 	m.mu.Unlock()
 
-	return m.startSlot(slotIdx, nextSrv)
+	return m.launchSlot(ctx, slot, old)
 }
 
 // AcquireTunnel selects the best healthy warm VPNGate port using weighted
@@ -1300,6 +1358,10 @@ func (m *VPNGateManager) HasUntestedServers() bool {
 // in the latest list (used when Psiphon fails and untested VPNGate servers remain).
 func (m *VPNGateManager) SpinUpFreshUntestedTunnel(excludeProxies map[string]bool) (*UnifiedTunnelSelection, bool) {
 	m.mu.Lock()
+	if m.stopped {
+		m.mu.Unlock()
+		return nil, false
+	}
 	excludeIPs := m.currentSlotIPsLocked()
 	for ip := range m.triedIPs {
 		excludeIPs[ip] = true
@@ -1316,7 +1378,7 @@ func (m *VPNGateManager) SpinUpFreshUntestedTunnel(excludeProxies map[string]boo
 	slotIdx := -1
 	for i := 0; i < m.targetSlots; i++ {
 		s := m.slots[i]
-		if s == nil || (s.inflight == 0 && (s.status != "connected" || IsProxyRateLimited(s.proxyURL) || (excludeProxies != nil && excludeProxies[s.proxyURL]))) {
+		if s == nil || (s.inflight == 0 && s.status != "warming" && (s.status != "connected" || IsProxyRateLimited(s.proxyURL) || (excludeProxies != nil && excludeProxies[s.proxyURL]))) {
 			slotIdx = i
 			break
 		}
@@ -1326,9 +1388,10 @@ func (m *VPNGateManager) SpinUpFreshUntestedTunnel(excludeProxies map[string]boo
 		return nil, false
 	}
 	m.triedIPs[srv.IP] = time.Now()
+	ctx, slot, old := m.reserveSlotLocked(slotIdx, srv)
 	m.mu.Unlock()
 
-	slot := m.startSlot(slotIdx, srv)
+	m.launchSlot(ctx, slot, old)
 	select {
 	case <-slot.readyCh:
 	case <-time.After(vpngateSlotConnectTimeout):
@@ -1336,7 +1399,7 @@ func (m *VPNGateManager) SpinUpFreshUntestedTunnel(excludeProxies map[string]boo
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if slot.status != "connected" || slot.proxyURL == "" || (excludeProxies != nil && excludeProxies[slot.proxyURL]) {
+	if m.slots[slot.index] != slot || slot.status != "connected" || slot.proxyURL == "" || (excludeProxies != nil && excludeProxies[slot.proxyURL]) {
 		return nil, false
 	}
 	if slot.lastProbed.IsZero() || slot.egressIP == "" || slot.inflight >= vpngateMaxInflightPerSlot {
@@ -1374,10 +1437,10 @@ func (m *VPNGateManager) ReportFailure(proxyURL string, reason string) {
 		return
 	}
 	m.mu.Lock()
-	targetIdx := -1
+	var target *vpngateTunnelSlot
 	shouldReplace := false
 	now := time.Now()
-	for idx, s := range m.slots {
+	for _, s := range m.slots {
 		if s == nil || s.proxyURL != trimmed || s.replacing {
 			continue
 		}
@@ -1386,13 +1449,13 @@ func (m *VPNGateManager) ReportFailure(proxyURL string, reason string) {
 		}
 		s.reportFails++
 		s.lastFailedAt = now
-		targetIdx = idx
+		target = s
 		shouldReplace = s.reportFails >= vpngateSlotFailureThreshold
 		break
 	}
 	m.mu.Unlock()
 	if shouldReplace {
-		go m.ReplaceSlot(targetIdx, reason)
+		go m.replaceSlot(target.index, reason, target)
 	}
 }
 

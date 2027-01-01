@@ -13,10 +13,11 @@ import (
 )
 
 type relayPayloadCapture struct {
-	ctx       context.Context
-	requestID string
-	request   *service.RelayLogPayloadCapture
-	response  *service.LogPayloadResponseWriter
+	ctx            context.Context
+	requestContext *gin.Context
+	requestID      string
+	request        *service.RelayLogPayloadCapture
+	response       *service.LogPayloadResponseWriter
 }
 
 // Snapshot the original submission once, before mapping, prompt injection or
@@ -56,10 +57,11 @@ func beginRelayPayloadCapture(c *gin.Context, observeConversation bool) *relayPa
 		return nil
 	}
 	capture := &relayPayloadCapture{
-		ctx:       c.Request.Context(),
-		requestID: id,
-		request:   service.CaptureRelayLogRequest(id, uid, c.GetHeader("Content-Type"), reader),
-		response:  service.NewLogPayloadResponseWriter(c.Writer),
+		ctx:            c.Request.Context(),
+		requestContext: c,
+		requestID:      id,
+		request:        service.CaptureRelayLogRequest(id, uid, c.GetHeader("Content-Type"), reader),
+		response:       service.NewLogPayloadResponseWriter(c.Writer),
 	}
 	c.Writer = capture.response
 	return capture
@@ -71,6 +73,9 @@ func (capture *relayPayloadCapture) finish(modelName string) {
 	if capture.ctx.Err() != nil && len(data) == 0 {
 		service.DiscardRelayLogPayloadCapture(capture.request)
 		return
+	}
+	if capture.request != nil && capture.requestContext != nil && capture.requestContext.GetBool("prompt_model_prompt_applied") {
+		capture.request.HiddenModelPrompt = true
 	}
 	service.EnqueueSaveCapturedRelayLogPayload(capture.requestID, modelName, capture.request,
 		data, response.Header().Get("Content-Type"), truncated, response.Status())

@@ -24,23 +24,23 @@ upstream HTTP, empty DOM or access-challenge errors. Metadata is not rendered DO
 
 Run `broker.py` as a host service. The API container needs neither Docker CLI
 nor the Docker socket. Copy `broker.py`, `seccomp.json` and the supplied systemd
-unit to a root-owned `/opt/pixrouter-renderer` installation. Build the image,
+unit to a root-owned `/opt/new-api-renderer` installation. Build the image,
 record an approved `@sha256:` digest, and fill in `broker.env.example` as
-`/etc/pixrouter-renderer.env` (root-owned, mode 0600). Install
-`pixrouter-renderer.service` in `/etc/systemd/system`, then run:
+`/etc/new-api-renderer.env` (root-owned, mode 0600). Install
+`new-api-renderer.service` in `/etc/systemd/system`, then run:
 
 ```sh
 systemctl daemon-reload
-systemctl enable --now pixrouter-renderer.service
+systemctl enable --now new-api-renderer.service
 ```
 
 `WEBPAGE_RENDERER_CLIENT_UID` must match the API's runtime UID and GID, normally
 10001. The broker creates a root-owned 0750 directory with that group and a 0600
-socket owned by that UID. Mount `/run/pixrouter-renderer` read-only into the API
+socket owned by that UID. Mount `/run/new-api-renderer` read-only into the API
 at the same path, and configure:
 
 ```sh
-WEBPAGE_RENDERER_SOCKET=/run/pixrouter-renderer/render.sock
+WEBPAGE_RENDERER_SOCKET=/run/new-api-renderer/render.sock
 ```
 
 Mount the directory, rather than the socket inode, so a broker restart can
@@ -51,9 +51,9 @@ protocol; the image, security profile and Docker arguments are fixed by the
 operator. At most two workers run, with a 30-second launcher deadline and bounded
 traffic/buffers. The API continues to enforce SSRF and resource-response limits.
 
-The supplied `pixrouter-bwrap-userns.apparmor` profile is for the separate code
+The supplied `new-api-bwrap-userns.apparmor` profile is for the separate code
 sandbox on Ubuntu restricted-userns hosts. Install/load it on the host and set
-`PLAYGROUND_SANDBOX_APPARMOR_PROFILE=pixrouter-bwrap` in the API. This does not
+`PLAYGROUND_SANDBOX_APPARMOR_PROFILE=new-api-bwrap` in the API. This does not
 replace the browser seccomp profile, delegate cgroups, or disable global AppArmor
 policy. See `.env.example` for the private-container cgroup bootstrap contract.
 

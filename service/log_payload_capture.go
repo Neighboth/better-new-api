@@ -42,14 +42,15 @@ type logPayloadRemoteMedia struct {
 // RelayLogPayloadCapture owns an independent snapshot, never a relay body reader.
 // Raw credentials and remote URLs are not serialized into the payload record.
 type RelayLogPayloadCapture struct {
-	VideoTaskID string
-	Body        []byte
-	Media       []LogPayloadMedia
-	Notices     []string
-	requestID   string
-	userID      int
-	mediaBytes  int64
-	remote      []logPayloadRemoteMedia
+	VideoTaskID       string
+	HiddenModelPrompt bool
+	Body              []byte
+	Media             []LogPayloadMedia
+	Notices           []string
+	requestID         string
+	userID            int
+	mediaBytes        int64
+	remote            []logPayloadRemoteMedia
 }
 
 func (capture *RelayLogPayloadCapture) notice(value string) {
@@ -428,6 +429,9 @@ func SaveCapturedRelayLogPayload(requestID, modelName string, capture *RelayLogP
 		payload.Response = "[retained media]"
 	}
 	payload.Media, payload.Notices, payload.CaptureVersion = capture.Media, capture.Notices, 2
+	if capture.HiddenModelPrompt {
+		payload.SystemPrompt = RedactedFallbackMarker + "\n\n" + payload.SystemPrompt
+	}
 	payload.VideoTaskID = capture.VideoTaskID
 	if !persistRelayLogPayload(payload) {
 		discardLogPayloadCapture(capture)

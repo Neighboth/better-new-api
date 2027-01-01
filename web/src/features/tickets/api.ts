@@ -201,17 +201,24 @@ export async function adminSetTicketTyping(
   return res.data
 }
 
-export async function adminGetAllTickets(params: {
-  page?: number
-  pageSize?: number
-  status?: string
-  category?: string
-  priority?: string
-  search?: string
-}): Promise<ApiResponse<TicketListResponse>> {
+export async function adminGetAllTickets(
+  params: {
+    page?: number
+    pageSize?: number
+    status?: string
+    category?: string
+    priority?: string
+    search?: string
+  },
+  options?: { silent?: boolean; signal?: AbortSignal }
+): Promise<ApiResponse<TicketListResponse>> {
   const res = await api.get<ApiResponse<TicketListResponse>>(
     '/api/admin/ticket',
     {
+      ...(options?.signal ? { signal: options.signal } : {}),
+      ...(options?.silent
+        ? { skipErrorHandler: true, skipBusinessError: true }
+        : {}),
       params: {
         page: params.page ?? 1,
         page_size: params.pageSize ?? 20,

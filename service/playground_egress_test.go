@@ -143,12 +143,37 @@ func TestSandboxCONNECTRejectsNonWebPort(t *testing.T) {
 	<-done
 }
 
-func TestSandboxReaderRejectsApplicationOriginBeforeNetwork(t *testing.T) {
+func TestSandboxReaderHonorsExplicitApplicationDenyBeforeNetwork(t *testing.T) {
 	previous := system_setting.ServerAddress
 	system_setting.ServerAddress = "https://8.8.8.8"
+	t.Setenv("PLAYGROUND_SANDBOX_DENY_HOSTS", "8.8.8.8")
 	t.Cleanup(func() { system_setting.ServerAddress = previous })
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	_, _, _, err := sandboxReadPageResponse(ctx, "https://8.8.8.8/article")
 	require.ErrorContains(t, err, "application site")
+}
+
+func TestSandboxEgressAllowsPublicApplicationAndSharedCDNByDefault(t *testing.T) {
+	configureSSRFTestFetchSetting(t)
+	previous := system_setting.ServerAddress
+	system_setting.ServerAddress = "https://gateway.example"
+	t.Cleanup(func() { system_setting.ServerAddress = previous })
+	t.Setenv("PLAYGROUND_SANDBOX_DENY_HOSTS", "")
+	d := newSandboxEgressDialer()
+	d.resolver = staticSSRFResolver{
+		"gateway.example":    {{IP: net.ParseIP("1.1.1.1")}},
+		"other-site.example": {{IP: net.ParseIP("1.1.1.1")}},
+	}
+	var dialed []string
+	d.dial = func(_ context.Context, _, address string) (net.Conn, error) {
+		dialed = append(dialed, address)
+		return testConn(t), nil
+	}
+	for _, host := range []string{"gateway.example:443", "other-site.example:443"} {
+		conn, err := d.DialContext(context.Background(), "tcp", host)
+		require.NoError(t, err)
+		require.NoError(t, conn.Close())
+	}
+	assert.Equal(t, []string{"1.1.1.1:443", "1.1.1.1:443"}, dialed)
 }

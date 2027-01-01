@@ -701,6 +701,9 @@ func computeSiteStatisticsPayload(
 		}
 	}
 
+	for i := range topModels {
+		topModels[i].DisplayName = model.GetModelDisplayName(topModels[i].ModelName)
+	}
 	rankings := siteStatsRankings{
 		Users:    topUsers,
 		Models:   topModels,

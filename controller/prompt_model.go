@@ -60,6 +60,7 @@ func preparePromptModel(c *gin.Context, info *relaycommon.RelayInfo) (*promptMod
 	if err := injectPromptModelSystemPrompt(c, info, cfg.SystemPrompt); err != nil {
 		return nil, err
 	}
+	c.Set("prompt_model_prompt_applied", true)
 	return rt, nil
 }
 

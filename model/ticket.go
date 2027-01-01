@@ -67,14 +67,16 @@ type TicketOAuthIdentity struct {
 }
 
 type TicketMessage struct {
-	Id          int    `json:"id" gorm:"primaryKey"`
-	TicketId    int    `json:"ticket_id" gorm:"index;not null"`
-	UserId      int    `json:"user_id" gorm:"index;not null"`
-	IsAdmin     bool   `json:"is_admin" gorm:"default:false"`
-	IsSystem    bool   `json:"is_system" gorm:"default:false;index"`
-	Content     string `json:"content" gorm:"type:text;not null"`
-	Attachments string `json:"attachments" gorm:"type:text"`
-	CreatedAt   int64  `json:"created_at" gorm:"bigint"`
+	Id                 int    `json:"id" gorm:"primaryKey"`
+	TicketId           int    `json:"ticket_id" gorm:"index;not null"`
+	UserId             int    `json:"user_id" gorm:"index;not null"`
+	IsAdmin            bool   `json:"is_admin" gorm:"default:false"`
+	IsSystem           bool   `json:"is_system" gorm:"default:false;index"`
+	AIModel            string `json:"ai_model,omitempty" gorm:"type:varchar(255)"`
+	AIModelDisplayName string `json:"ai_model_display_name,omitempty" gorm:"-"`
+	Content            string `json:"content" gorm:"type:text;not null"`
+	Attachments        string `json:"attachments" gorm:"type:text"`
+	CreatedAt          int64  `json:"created_at" gorm:"bigint"`
 
 	// Virtual fields for display
 	UserName  string `json:"user_name,omitempty" gorm:"-"`
@@ -252,6 +254,9 @@ func GetTicketMessages(ticketId int) ([]*TicketMessage, error) {
 	}
 
 	for _, msg := range messages {
+		if msg.AIModel != "" {
+			msg.AIModelDisplayName = GetModelDisplayName(msg.AIModel)
+		}
 		if msg.UserId == 0 {
 			if msg.IsSystem {
 				msg.UserName = "System"
@@ -470,6 +475,15 @@ func AddGuestTicketMessage(sessionKey string, content string, attachments string
 }
 
 func AddTicketMessage(ticketId int, userId int, isAdmin bool, content string, attachments string) (*TicketMessage, error) {
+	return addTicketMessage(ticketId, userId, isAdmin, content, attachments, "")
+}
+
+// AddAITicketMessage stores the model used for an assistant reply with the message.
+func AddAITicketMessage(ticketId int, modelID string, content string) (*TicketMessage, error) {
+	return addTicketMessage(ticketId, 0, true, content, "", strings.TrimSpace(modelID))
+}
+
+func addTicketMessage(ticketId int, userId int, isAdmin bool, content string, attachments string, aiModel string) (*TicketMessage, error) {
 	if strings.TrimSpace(content) == "" && strings.TrimSpace(attachments) == "" {
 		return nil, errors.New("content cannot be empty")
 	}
@@ -479,6 +493,7 @@ func AddTicketMessage(ticketId int, userId int, isAdmin bool, content string, at
 		TicketId:    ticketId,
 		UserId:      userId,
 		IsAdmin:     isAdmin,
+		AIModel:     aiModel,
 		Content:     content,
 		Attachments: attachments,
 		CreatedAt:   now,
@@ -520,6 +535,9 @@ func AddTicketMessage(ticketId int, userId int, isAdmin bool, content string, at
 		}
 	}
 
+	if msg.AIModel != "" {
+		msg.AIModelDisplayName = GetModelDisplayName(msg.AIModel)
+	}
 	return msg, nil
 }
 

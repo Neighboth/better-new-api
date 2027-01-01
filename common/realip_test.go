@@ -34,9 +34,9 @@ func requestContext(remoteAddr string, headers map[string]string) *gin.Context {
 func TestRealClientIPIgnoresForwardedHeadersFromPublicPeer(t *testing.T) {
 	withTrustedProxiesEnv(t, "")
 	ctx := requestContext("203.0.113.5:1234", map[string]string{
-		"X-Forwarded-For": "10.0.0.9",
+		"X-Forwarded-For":  "10.0.0.9",
 		"CF-Connecting-IP": "10.0.0.10",
-		"X-Real-IP":       "10.0.0.11",
+		"X-Real-IP":        "10.0.0.11",
 	})
 	assert.Equal(t, "203.0.113.5", RealClientIP(ctx))
 }
@@ -50,7 +50,7 @@ func TestRealClientIPWalksForwardedChainFromRightToLeft(t *testing.T) {
 }
 
 func TestRealClientIPPrefersCloudflareConnectingIPDirectFromEdge(t *testing.T) {
-	withTrustedProxiesEnv(t, "173.245.48.0/20,104.16.0.0/13")
+	withTrustedProxiesEnv(t, "")
 	ctx := requestContext("173.245.48.10:443", map[string]string{
 		"X-Forwarded-For":  "173.245.48.10",
 		"CF-Connecting-IP": "203.0.113.77",
@@ -86,8 +86,8 @@ func TestClientSiteDomainReportsOnlyThirdPartySites(t *testing.T) {
 		{name: "same origin", headers: map[string]string{"Origin": "https://gateway.example.com"}, want: ""},
 		{name: "same host referer", headers: map[string]string{"Referer": "https://gateway.example.com/playground"}, want: ""},
 		{name: "same site fetch metadata", headers: map[string]string{
-			"Origin":          "https://other.example.org",
-			"Sec-Fetch-Site":  "same-origin",
+			"Origin":         "https://other.example.org",
+			"Sec-Fetch-Site": "same-origin",
 		}, want: ""},
 		{name: "third party origin", headers: map[string]string{"Origin": "https://customer.example.org"}, want: "customer.example.org"},
 		{name: "third party referer", headers: map[string]string{"Referer": "https://customer.example.org/docs/page?x=1"}, want: "customer.example.org"},

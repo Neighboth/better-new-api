@@ -47,24 +47,24 @@ export function BenchmarkBars(props: {
   if (numeric.length === 0) return null
   const limit = props.limit ?? 12
   return (
-    <div className='space-y-2 rounded-lg border p-3' aria-label={props.label}>
+    <div className='space-y-4' aria-label={props.label}>
       {numeric.slice(0, limit).map((row) => (
         <div
           key={row.key}
-          className='grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 text-[11px]'
+          className='grid grid-cols-[minmax(0,1fr)_auto] items-center gap-4 text-xs'
         >
           <div className='min-w-0'>
-            <div className='text-muted-foreground truncate'>
+            <div className='text-foreground wrap-anywhere'>
               {t(row.labelKey)}
             </div>
-            <div className='bg-muted mt-1 h-1.5 overflow-hidden rounded-full'>
+            <div className='bg-muted/70 mt-2 h-2 overflow-hidden rounded-sm'>
               <div
-                className='bg-primary h-full rounded-full'
+                className='h-full rounded-sm bg-emerald-500'
                 style={{
                   width: `${
                     maxNumeric > 0
                       ? Math.max(
-                          2,
+                          0,
                           Math.round((Math.abs(row.value) / maxNumeric) * 100)
                         )
                       : 0
@@ -104,9 +104,9 @@ export function ModelComparisonChart(props: {
     0
   )
   return (
-    <div className='space-y-3'>
+    <div className='min-w-0 space-y-5'>
       <div
-        className='flex flex-wrap gap-1.5'
+        className='bg-muted/70 flex w-fit max-w-full flex-wrap gap-1 rounded-full p-1'
         role='group'
         aria-label={t('Comparison metric')}
       >
@@ -119,10 +119,10 @@ export function ModelComparisonChart(props: {
               aria-pressed={selected}
               onClick={() => props.onSelect(option.id)}
               className={cn(
-                'rounded-md border px-2 py-1 text-[11px] transition-colors',
+                'focus-visible:ring-ring rounded-full px-3 py-2 text-xs transition-colors outline-none focus-visible:ring-2',
                 selected
-                  ? 'border-primary/50 bg-primary/10 text-foreground font-medium'
-                  : 'text-muted-foreground hover:bg-muted/60'
+                  ? 'bg-foreground text-background font-medium shadow-sm'
+                  : 'text-muted-foreground hover:text-foreground'
               )}
             >
               {t(option.labelKey)}
@@ -130,80 +130,103 @@ export function ModelComparisonChart(props: {
           )
         })}
       </div>
-      <ul className='space-y-1.5' aria-label={t('Model comparison chart')}>
-        {active.rows.map((row) => {
-          const width =
-            maxValue > 0
-              ? Math.max(2, Math.round((Math.abs(row.value) / maxValue) * 100))
-              : 0
-          const siteValue = row.isCurrent
-            ? props.siteValues[active.id]
-            : undefined
-          return (
-            <li
-              key={row.id}
-              className={cn(
-                'grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 rounded-lg border px-2 py-1.5 text-[11px]',
-                row.isCurrent
-                  ? 'border-primary/40 bg-primary/5'
-                  : 'border-transparent'
-              )}
-            >
-              <span className='shrink-0' aria-hidden='true'>
-                {getLobeIcon(`${row.iconName}.Avatar`, 18)}
-              </span>
-              <div className='min-w-0'>
-                <div className='flex min-w-0 items-center gap-1.5'>
-                  <span
-                    className='text-foreground truncate font-medium'
-                    title={
-                      row.creator ? `${row.name} · ${row.creator}` : row.name
-                    }
-                  >
-                    {row.name}
+      <div className='text-muted-foreground flex flex-wrap items-center justify-between gap-2 text-[11px]'>
+        <span>{t(active.labelKey)}</span>
+        <span>
+          {active.lowerIsBetter ? t('Lower is better') : t('Higher is better')}
+        </span>
+      </div>
+      <div
+        className='focus-visible:ring-ring max-w-full overflow-x-auto overscroll-x-contain rounded-lg pb-2 outline-none focus-visible:ring-2'
+        tabIndex={0}
+        role='region'
+        aria-label={t('Scrollable model comparison')}
+      >
+        <ul
+          className='grid min-w-full gap-3'
+          style={{
+            gridTemplateColumns: `repeat(${active.rows.length}, minmax(7rem, 1fr))`,
+          }}
+          aria-label={t('Model comparison chart')}
+        >
+          {active.rows.map((row) => {
+            const width =
+              maxValue > 0
+                ? Math.round((Math.abs(row.value) / maxValue) * 100)
+                : 0
+            const siteValue = row.isCurrent
+              ? props.siteValues[active.id]
+              : undefined
+            return (
+              <li
+                key={row.id}
+                className={cn(
+                  'flex min-w-0 flex-col rounded-lg px-2 pb-3 text-center text-[11px]',
+                  row.isCurrent ? 'bg-emerald-500/5' : ''
+                )}
+              >
+                <div className='relative mb-3 flex h-48 w-full flex-col justify-end border-b border-dashed pt-6'>
+                  <div
+                    className='absolute inset-x-0 top-0 border-t border-dashed'
+                    aria-hidden='true'
+                  />
+                  <div
+                    className='absolute inset-x-0 top-1/2 border-t border-dashed'
+                    aria-hidden='true'
+                  />
+                  <span className='text-foreground relative z-10 mb-2 font-mono text-sm font-semibold tabular-nums'>
+                    {formatMetricValue(row.value, active.id, {
+                      t,
+                      locale,
+                      kind: active.kind,
+                    })}
                   </span>
-                  {row.isCurrent && (
-                    <span className='bg-primary/15 text-primary shrink-0 rounded px-1 py-0.5 text-[9px] font-medium'>
-                      {t('This model')}
-                    </span>
-                  )}
-                </div>
-                <div
-                  className='bg-muted mt-1 h-1.5 overflow-hidden rounded-full'
-                  aria-hidden='true'
-                >
                   <div
                     className={cn(
-                      'h-full rounded-full',
-                      row.isCurrent ? 'bg-primary' : 'bg-muted-foreground/40'
+                      'relative mx-auto w-full max-w-16 rounded-t-sm',
+                      row.isCurrent ? 'bg-emerald-500' : 'bg-foreground/75'
                     )}
-                    style={{ width: `${width}%` }}
+                    style={{ height: `${width}%` }}
+                    aria-hidden='true'
                   />
                 </div>
-              </div>
-              <div className='text-right'>
-                <span className='text-foreground font-mono tabular-nums'>
-                  {formatMetricValue(row.value, active.id, {
-                    t,
-                    locale,
-                    kind: active.kind,
-                  })}
-                </span>
-                {['price', 'speed', 'latency'].includes(active.kind) && (
-                  <span className='text-muted-foreground ml-1'>
-                    ({t('Official API')})
+                <div className='flex min-h-16 w-full min-w-0 flex-col items-center gap-1.5'>
+                  <span className='shrink-0' aria-hidden='true'>
+                    {getLobeIcon(`${row.iconName}.Avatar`, 18)}
                   </span>
-                )}
-                {siteValue && (
-                  <div className='text-muted-foreground max-w-40 text-[10px] wrap-anywhere'>
-                    {siteValue} · {props.siteName} ({t('this site')})
+                  <div className='flex min-w-0 flex-col items-center gap-1'>
+                    <span
+                      className='text-foreground line-clamp-2 font-medium wrap-anywhere'
+                      title={
+                        row.creator ? `${row.name} · ${row.creator}` : row.name
+                      }
+                    >
+                      {row.name}
+                    </span>
+                    {row.isCurrent && (
+                      <span className='rounded-full bg-emerald-500/10 px-2 py-0.5 text-[9px] font-medium text-emerald-700 dark:text-emerald-300'>
+                        {t('This model')}
+                      </span>
+                    )}
                   </div>
-                )}
-              </div>
-            </li>
-          )
-        })}
-      </ul>
+                </div>
+                <div className='mt-2'>
+                  {['price', 'speed', 'latency'].includes(active.kind) && (
+                    <span className='text-muted-foreground'>
+                      ({t('Official API')})
+                    </span>
+                  )}
+                  {siteValue && (
+                    <div className='text-muted-foreground mt-1 max-w-40 text-[10px] wrap-anywhere'>
+                      {siteValue} · {props.siteName} ({t('this site')})
+                    </div>
+                  )}
+                </div>
+              </li>
+            )
+          })}
+        </ul>
+      </div>
     </div>
   )
 }
@@ -299,7 +322,7 @@ export function CapabilityRadarChart(props: {
           )}
           <polygon
             points={modelPolygon}
-            className='fill-primary/20 stroke-primary'
+            className='fill-emerald-500/15 stroke-emerald-500'
             strokeWidth={2}
           />
           {axes.map((axis, index) => {
@@ -310,7 +333,7 @@ export function CapabilityRadarChart(props: {
                 cx={x}
                 cy={y}
                 r={3}
-                className='fill-primary'
+                className='fill-emerald-500'
               />
             )
           })}
@@ -342,7 +365,10 @@ export function CapabilityRadarChart(props: {
       </div>
       <div className='flex flex-wrap items-center justify-center gap-3 text-[10px]'>
         <span className='text-muted-foreground inline-flex items-center gap-1'>
-          <span className='bg-primary size-2 rounded-full' aria-hidden='true' />
+          <span
+            className='size-2 rounded-full bg-emerald-500'
+            aria-hidden='true'
+          />
           {t('This model')}
         </span>
         {comparisonPolygon && (

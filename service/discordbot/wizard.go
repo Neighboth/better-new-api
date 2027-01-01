@@ -324,9 +324,11 @@ func (b *Bot) handleMediaWizard(s *discordgo.Session, i *discordgo.InteractionCr
 		input := w.input
 		input.wizardConfirmed = true
 		input.interaction = nil
+		messageID := w.message
 		delete(b.mediaWizards, w.key) // consume before releasing the lock or calling a provider
 		b.wizardMu.Unlock()
 		_ = replyPanel(s, i, textDisplay(botText(lang, "media.processing")))
+		defer func() { _ = s.ChannelMessageDelete(input.channel, messageID) }()
 		b.generateMedia(s, input, settings)
 		return
 	default:

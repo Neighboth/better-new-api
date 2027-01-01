@@ -25,7 +25,11 @@ export type ModelTelemetry = {
   model: string
   total: TelemetryStats
   series: TelemetryPoint[]
-  providers: (TelemetryStats & { channel_id: number; group: string })[]
+  providers: (TelemetryStats & {
+    channel_id: number
+    group: string
+    series?: TelemetryPoint[]
+  })[]
   incomplete: boolean
   percentile_method: string
   collection_scope: string

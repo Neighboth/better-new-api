@@ -242,6 +242,7 @@ func TestChannelSupportsSelectionHonorsCapabilities(t *testing.T) {
 }
 
 func TestIsAgentClientUserAgent(t *testing.T) {
+	assert.True(t, IsAgentClientUserAgent("deepseek-harness/0.4.1-alpha.1 (+https://github.com/deepseek-ai/deepseek-harness)"))
 	assert.True(t, IsAgentClientUserAgent("codex_cli_rs/0.44.0"))
 	assert.True(t, IsAgentClientUserAgent("claude-code/1.2.3"))
 	assert.True(t, IsAgentClientUserAgent("opencode/0.10"))

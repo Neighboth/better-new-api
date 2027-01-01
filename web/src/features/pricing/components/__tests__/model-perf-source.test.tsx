@@ -1,7 +1,7 @@
 import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, expect, test } from 'vitest'
 
-import { ModelPerfStatsRow } from '../model-perf-badge'
+import { ModelPerfSparkline, ModelPerfStatsRow } from '../model-perf-badge'
 
 const channels = [
   {
@@ -35,4 +35,16 @@ test('channel-only speed measurements leave an unmeasured model unknown', () => 
   expect(screen.getByText('Lat.').parentElement).toHaveTextContent('Lat.-')
   expect(screen.getByText('TPS').parentElement).toHaveTextContent('TPS-')
   expect(screen.queryByText('999.0t/s')).not.toBeInTheDocument()
+  expect(screen.getByText('Status').parentElement).toHaveTextContent('Status-')
+  expect(screen.queryByText('100%')).not.toBeInTheDocument()
+})
+
+test('unmeasured model hours retain neutral uptime bars', () => {
+  const view = render(<ModelPerfSparkline perf={undefined} />)
+  const bars = view.container.querySelectorAll('[title]')
+  expect(bars).toHaveLength(24)
+  for (const bar of bars) {
+    expect(bar).toHaveClass('bg-muted-foreground/25')
+    expect(bar).not.toHaveClass('bg-emerald-500')
+  }
 })

@@ -947,6 +947,7 @@ export type SecuritySettings = {
   ModelRequestRateLimitCount: number
   ModelRequestRateLimitSuccessCount: number
   ModelRequestRateLimitDurationMinutes: number
+  ModelRequestConcurrencyGroup?: string
   ModelRequestRateLimitGroup: string
   ModelWindowRules: string
   CheckSensitiveEnabled: boolean

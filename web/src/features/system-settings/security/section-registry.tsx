@@ -37,6 +37,8 @@ const SECURITY_SECTIONS = [
           ModelRequestRateLimitDurationMinutes:
             settings.ModelRequestRateLimitDurationMinutes,
           ModelRequestRateLimitGroup: settings.ModelRequestRateLimitGroup,
+          ModelRequestConcurrencyGroup:
+            settings.ModelRequestConcurrencyGroup ?? '{}',
           ModelWindowRules: settings.ModelWindowRules,
         }}
       />

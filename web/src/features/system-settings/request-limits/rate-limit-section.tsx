@@ -70,6 +70,32 @@ const isValidJSON = (value: string | undefined) => {
 
 const createRateLimitSchema = (t: (key: string) => string) =>
   z.object({
+    ModelRequestConcurrencyGroup: z
+      .string()
+      .optional()
+      .refine(
+        (raw) => {
+          try {
+            const groups: unknown = JSON.parse(raw || '{}')
+            return (
+              !!groups &&
+              typeof groups === 'object' &&
+              !Array.isArray(groups) &&
+              Object.entries(groups).every(
+                ([name, value]) =>
+                  name.trim().length > 0 &&
+                  name.length <= 191 &&
+                  Number.isInteger(value) &&
+                  Number(value) >= 0 &&
+                  Number(value) <= 100000
+              )
+            )
+          } catch {
+            return false
+          }
+        },
+        { message: t('Invalid JSON format or values out of allowed range') }
+      ),
     ModelRequestRateLimitEnabled: z.boolean(),
     ModelRequestRateLimitDurationMinutes: z.number().min(0),
     ModelRequestRateLimitCount: z.number().min(0).max(100000000),
@@ -244,6 +270,32 @@ export function RateLimitSection({ defaultValues }: RateLimitSectionProps) {
               )}
             />
           </div>
+
+          <FormField
+            control={form.control}
+            name='ModelRequestConcurrencyGroup'
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>{t('Concurrent requests by group')}</FormLabel>
+                <FormControl>
+                  <JsonCodeEditor
+                    value={field.value || '{}'}
+                    onChange={field.onChange}
+                    name={field.name}
+                    onBlur={field.onBlur}
+                    textareaRef={field.ref}
+                    placeholder={'{ "default": 5, "vip": 20 }'}
+                  />
+                </FormControl>
+                <FormDescription>
+                  {t(
+                    'Maximum active requests per user in each group, including streams. Zero or an omitted group means unlimited.'
+                  )}
+                </FormDescription>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
 
           <FormField
             control={form.control}

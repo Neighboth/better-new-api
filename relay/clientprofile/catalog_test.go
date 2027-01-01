@@ -136,3 +136,17 @@ func TestValidateRejectsUnsafeHeaders(t *testing.T) {
 	require.NoError(t, Validate(CustomProfileID, map[string]string{"X-Title": "ok"}))
 	require.NoError(t, Validate("claude-code-v2.0.30", nil))
 }
+
+func TestDeepSeekHarnessProfileUsesOfficialUserAgent(t *testing.T) {
+	header := http.Header{}
+	require.NoError(t, Apply("deepseek-harness-v0.4.1-alpha.1", nil, header, nil))
+	assert.Equal(t, "deepseek-harness/0.4.1-alpha.1 (+https://github.com/deepseek-ai/deepseek-harness)", header.Get("User-Agent"))
+	var available bool
+	for _, profile := range Summaries() {
+		if profile.ID == "deepseek-harness-v0.4.1-alpha.1" {
+			available = true
+			assert.Equal(t, "DeepSeek Harness", profile.Name)
+		}
+	}
+	assert.True(t, available, "channel client selector must expose the profile")
+}

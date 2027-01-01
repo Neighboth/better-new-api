@@ -17,7 +17,15 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
-import { AlertTriangle, ExternalLink, RefreshCw } from 'lucide-react'
+import {
+  AlertTriangle,
+  CircleDollarSign,
+  Clock3,
+  ExternalLink,
+  Gauge,
+  GraduationCap,
+  RefreshCw,
+} from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -78,17 +86,41 @@ function HighlightCard(props: {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.language)
   const official = ['price', 'speed', 'latency'].includes(props.item.kind)
+  let Icon = GraduationCap
+  if (props.item.kind === 'price') Icon = CircleDollarSign
+  if (props.item.kind === 'speed') Icon = Gauge
+  if (props.item.kind === 'latency') Icon = Clock3
   return (
     <div
       role='group'
       aria-label={t(props.item.labelKey)}
-      className='min-w-0 py-3'
+      className='bg-card relative flex min-h-48 min-w-0 flex-col rounded-xl p-4 sm:min-h-52'
     >
-      <div className='text-muted-foreground text-[11px] wrap-anywhere'>
+      <div className='bg-muted/80 text-foreground w-fit max-w-full rounded-full px-2.5 py-1 text-xs leading-4 wrap-anywhere'>
         {t(props.item.labelKey)}
         {official ? ` (${t('Official API')})` : ''}
       </div>
-      <div className='font-mono text-base font-semibold tabular-nums'>
+      <div
+        className='flex min-h-16 flex-1 items-center justify-center py-4'
+        aria-hidden='true'
+      >
+        <Icon
+          className={cn(
+            'size-7 stroke-[1.5]',
+            official
+              ? 'text-amber-600 dark:text-amber-400'
+              : 'text-emerald-600 dark:text-emerald-400'
+          )}
+        />
+      </div>
+      <div
+        className={cn(
+          'text-3xl leading-none tracking-tight tabular-nums sm:text-4xl',
+          official
+            ? 'text-amber-600 dark:text-amber-400'
+            : 'text-emerald-600 dark:text-emerald-400'
+        )}
+      >
         {formatMetricValue(props.item.value, props.item.key, {
           t,
           locale,
@@ -96,13 +128,15 @@ function HighlightCard(props: {
         })}
       </div>
       {props.siteValue && (
-        <div className='text-muted-foreground mt-1 text-[11px] wrap-anywhere'>
-          <span className='font-mono tabular-nums'>{props.siteValue}</span>{' '}
+        <div className='text-muted-foreground mt-3 border-t pt-2 text-[11px] leading-relaxed wrap-anywhere'>
+          <span className='text-foreground font-mono font-medium tabular-nums'>
+            {props.siteValue}
+          </span>{' '}
           {props.siteName} ({t('this site')})
         </div>
       )}
       {props.hint && (
-        <div className='text-muted-foreground truncate text-[10px]'>
+        <div className='text-muted-foreground mt-2 text-[11px] tabular-nums'>
           {props.hint}
         </div>
       )}
@@ -272,32 +306,31 @@ export function ModelDetailsArtificialAnalysis(props: {
   return (
     <section
       aria-label={t('Artificial Analysis')}
-      className='bg-card/60 space-y-4 rounded-xl border p-4 shadow-sm'
+      className='dark:bg-muted/30 min-w-0 space-y-8 rounded-2xl bg-[#f1f2f4] p-4 sm:space-y-10 sm:p-6'
     >
-      <div className='flex flex-wrap items-start justify-between gap-2'>
-        <div className='flex items-center gap-2'>
-          <span className='shrink-0' aria-hidden='true'>
+      <header className='flex flex-wrap items-start justify-between gap-4'>
+        <div className='flex min-w-0 items-start gap-3'>
+          <span
+            className='bg-card mt-1 flex size-11 shrink-0 items-center justify-center rounded-xl'
+            aria-hidden='true'
+          >
             {getLobeIcon(`${creatorIcon}.Avatar`, 28)}
           </span>
-          <div>
-            <h3 className='text-sm font-semibold'>
+          <div className='min-w-0'>
+            <h3 className='font-serif text-2xl leading-tight tracking-tight sm:text-3xl'>
               {t('Artificial Analysis')}
             </h3>
-            <p className='text-muted-foreground text-xs'>
-              {[entry.creator, entry.name].filter(Boolean).join(' · ')}
+            <p className='mt-2 text-sm leading-relaxed wrap-anywhere'>
+              <span className='font-medium'>{entry.name}</span>
+              {entry.creator ? ` · ${entry.creator}` : ''}
               {entry.updated_at
                 ? ` · ${t('Updated')} ${formatTimestampRelative(entry.updated_at)}`
                 : ''}
             </p>
-            <p className='text-muted-foreground mt-1 text-[11px]'>
-              {t(
-                'Official API prices and performance from Artificial Analysis. Site prices and local measurements are labeled separately.'
-              )}
-            </p>
           </div>
         </div>
         <a
-          className='text-primary inline-flex items-center gap-1 text-xs hover:underline'
+          className='bg-card hover:bg-card/80 focus-visible:ring-ring inline-flex shrink-0 items-center gap-2 rounded-lg border border-black/5 px-3 py-2 text-xs font-medium outline-none focus-visible:ring-2 dark:border-white/10'
           href={`https://artificialanalysis.ai/models/${encodeURIComponent(modelSlug)}`}
           target='_blank'
           rel='noreferrer noopener'
@@ -305,7 +338,7 @@ export function ModelDetailsArtificialAnalysis(props: {
           {t('View on Artificial Analysis')}
           <ExternalLink className='h-3 w-3' aria-hidden='true' />
         </a>
-      </div>
+      </header>
 
       {!report.hasData ? (
         <p className='text-muted-foreground text-xs'>
@@ -314,11 +347,9 @@ export function ModelDetailsArtificialAnalysis(props: {
       ) : (
         <>
           {report.scoreHighlights.length > 0 && (
-            <div className='space-y-2'>
-              <h4 className='text-muted-foreground text-xs font-semibold tracking-wide uppercase'>
-                {t('Index scores')}
-              </h4>
-              <div className='grid grid-cols-2 gap-x-6 rounded-lg border px-4 sm:grid-cols-4'>
+            <div className='space-y-4'>
+              <h4 className='text-sm font-semibold'>{t('Index scores')}</h4>
+              <div className='grid grid-cols-1 gap-3 min-[400px]:grid-cols-2 xl:grid-cols-4'>
                 {report.scoreHighlights.map((item) => (
                   <HighlightCard
                     key={item.key}
@@ -335,11 +366,9 @@ export function ModelDetailsArtificialAnalysis(props: {
           )}
 
           {report.efficiencyHighlights.length > 0 && (
-            <div className='space-y-2'>
-              <h4 className='text-muted-foreground text-xs font-semibold tracking-wide uppercase'>
-                {t('Price & speed')}
-              </h4>
-              <div className='grid grid-cols-1 gap-x-6 rounded-lg border px-4 sm:grid-cols-2 xl:grid-cols-4'>
+            <div className='space-y-4'>
+              <h4 className='text-sm font-semibold'>{t('Price & speed')}</h4>
+              <div className='grid grid-cols-1 gap-3 min-[400px]:grid-cols-2 xl:grid-cols-4'>
                 {report.efficiencyHighlights.map((item) => {
                   let siteValue: string | undefined
                   if (item.labelKey === 'Input price (per 1M tokens)') {
@@ -385,15 +414,12 @@ export function ModelDetailsArtificialAnalysis(props: {
           {contextRows.length > 0 && (
             <section
               aria-label={t('Context & capabilities')}
-              className='grid grid-cols-2 gap-2 sm:grid-cols-3'
+              className='border-border/70 grid grid-cols-2 gap-x-5 gap-y-5 border-y py-5 sm:grid-cols-3'
             >
               {contextRows
                 .filter((row) => row.definitionId !== 'context_window')
                 .map((row) => (
-                  <div
-                    key={row.key}
-                    className='bg-background/60 rounded-lg border p-2.5'
-                  >
+                  <div key={row.key} className='min-w-0'>
                     <div className='text-muted-foreground text-[11px]'>
                       {t(row.labelKey)}
                     </div>
@@ -410,10 +436,10 @@ export function ModelDetailsArtificialAnalysis(props: {
           )}
 
           {(overviewRows.length > 0 || radar) && (
-            <div className='grid gap-4 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]'>
+            <div className='grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]'>
               {overviewRows.length > 0 && (
-                <div className='space-y-2'>
-                  <h4 className='text-muted-foreground text-xs font-semibold tracking-wide uppercase'>
+                <div className='bg-card min-w-0 space-y-5 rounded-xl p-4 sm:p-5'>
+                  <h4 className='font-serif text-xl tracking-tight'>
                     {t('Benchmark overview')}
                   </h4>
                   <BenchmarkBars
@@ -424,11 +450,11 @@ export function ModelDetailsArtificialAnalysis(props: {
                 </div>
               )}
               {radar && (
-                <div className='space-y-2'>
-                  <h4 className='text-muted-foreground text-xs font-semibold tracking-wide uppercase'>
+                <div className='bg-card min-w-0 space-y-3 rounded-xl p-4 sm:p-5'>
+                  <h4 className='font-serif text-xl tracking-tight'>
                     {t('Capability profile')}
                   </h4>
-                  <div className='rounded-lg border p-3'>
+                  <div className='py-2'>
                     <CapabilityRadarChart radar={radar} />
                   </div>
                 </div>
@@ -436,8 +462,8 @@ export function ModelDetailsArtificialAnalysis(props: {
             </div>
           )}
 
-          <div className='space-y-2'>
-            <h4 className='text-muted-foreground text-xs font-semibold tracking-wide uppercase'>
+          <div className='bg-card min-w-0 space-y-5 rounded-xl p-4 sm:p-5'>
+            <h4 className='font-serif text-xl tracking-tight'>
               {t('Compare with other models')}
             </h4>
             {comparisonOptions.length > 0 && activeComparisonId ? (
@@ -460,12 +486,12 @@ export function ModelDetailsArtificialAnalysis(props: {
             )}
           </div>
 
-          <div className='space-y-2'>
-            <h4 className='text-muted-foreground text-xs font-semibold tracking-wide uppercase'>
+          <div className='min-w-0 space-y-4'>
+            <h4 className='font-serif text-xl tracking-tight'>
               {t('Benchmarks by category')}
             </h4>
             <div
-              className='flex flex-wrap gap-1.5'
+              className='bg-background/70 flex w-fit max-w-full flex-wrap gap-1 rounded-2xl p-1'
               role='group'
               aria-label={t('Benchmark categories')}
             >
@@ -481,14 +507,14 @@ export function ModelDetailsArtificialAnalysis(props: {
                       setShowAllRows(false)
                     }}
                     className={cn(
-                      'rounded-md border px-2 py-1 text-[11px] transition-colors',
+                      'focus-visible:ring-ring rounded-xl px-3 py-2 text-xs transition-colors outline-none focus-visible:ring-2',
                       selected
-                        ? 'border-primary/50 bg-primary/10 text-foreground font-medium'
-                        : 'text-muted-foreground hover:bg-muted/60'
+                        ? 'bg-foreground text-background font-medium shadow-sm'
+                        : 'text-muted-foreground hover:text-foreground'
                     )}
                   >
                     {t(category.titleKey)}
-                    <span className='text-muted-foreground ml-1'>
+                    <span className='ml-1 opacity-60'>
                       ({category.rows.length})
                     </span>
                   </button>
@@ -496,15 +522,15 @@ export function ModelDetailsArtificialAnalysis(props: {
               })}
             </div>
             {activeCategory && (
-              <div className='overflow-x-auto rounded-lg border'>
-                <table className='w-full text-xs'>
+              <div className='bg-card overflow-x-auto rounded-xl'>
+                <table className='w-full text-xs sm:text-sm'>
                   <caption className='sr-only'>
                     {t(activeCategory.titleKey)}
                   </caption>
-                  <thead className='bg-muted/40 text-muted-foreground border-b text-left'>
+                  <thead className='text-muted-foreground border-b text-left'>
                     <tr>
-                      <th className='p-2 font-medium'>{t('Metric')}</th>
-                      <th className='p-2 text-right font-medium'>
+                      <th className='px-4 py-3 font-medium'>{t('Metric')}</th>
+                      <th className='px-4 py-3 text-right font-medium'>
                         {t('Value')}
                       </th>
                     </tr>
@@ -515,10 +541,10 @@ export function ModelDetailsArtificialAnalysis(props: {
                       : activeCategory.rows.slice(0, 12)
                     ).map((row) => (
                       <tr key={row.key}>
-                        <td className='text-muted-foreground p-2'>
+                        <td className='text-muted-foreground px-4 py-3'>
                           {t(row.labelKey)}
                         </td>
-                        <td className='text-foreground p-2 text-right font-mono tabular-nums'>
+                        <td className='text-foreground px-4 py-3 text-right font-mono tabular-nums'>
                           {formatMetricValue(row.value, row.key, {
                             t,
                             locale,
@@ -534,13 +560,22 @@ export function ModelDetailsArtificialAnalysis(props: {
             {activeCategory && activeCategory.rows.length > 12 && (
               <button
                 type='button'
-                className='text-primary text-xs hover:underline'
+                className='text-foreground focus-visible:ring-ring hover:bg-muted rounded-full border px-3 py-2 text-xs font-medium outline-none focus-visible:ring-2'
                 onClick={() => setShowAllRows((previous) => !previous)}
               >
                 {showAllRows ? t('Show fewer metrics') : t('Show all metrics')}
               </button>
             )}
           </div>
+          <footer className='text-muted-foreground flex items-start gap-2 border-t pt-4 text-[11px] leading-relaxed'>
+            <span
+              className='mt-1 size-1.5 shrink-0 rounded-full bg-emerald-500'
+              aria-hidden='true'
+            />
+            {t(
+              'Official API prices and performance from Artificial Analysis. Site prices and local measurements are labeled separately.'
+            )}
+          </footer>
         </>
       )}
     </section>

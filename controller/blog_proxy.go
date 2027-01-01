@@ -145,7 +145,12 @@ func injectBlogProxyBase(payload []byte, target string) []byte {
 // upstream XFO/frame-ancestors refusal. Ordinary assets remain target-only.
 const blogProxyRenderCSP = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' %s; style-src 'unsafe-inline' %s; img-src data: blob: %s; media-src data: blob: %s; font-src data: %s; connect-src %s; frame-src %s; worker-src 'none'; object-src 'none'; form-action 'none'; base-uri %s"
 
-var blogProxyHTTPClient = service.NewPublicWebpageHTTPClient
+var blogProxyPooledClient = service.NewPublicWebpageHTTPClient()
+
+var blogProxyHTTPClient = func() *http.Client {
+	client := *blogProxyPooledClient
+	return &client
+}
 
 var blogProxySafeOriginRe = regexp.MustCompile(`^[a-zA-Z0-9.-]+(:[0-9]{1,5})?$`)
 
@@ -320,7 +325,8 @@ func BlogProxyOptions(c *gin.Context) {
 // blocks marked client (the default) talk to the target directly from the
 // reader's browser, where third-party CORS and framing rules apply. Going
 // through this endpoint requires a short-lived published-block/reader grant.
-// CORS is not authentication. Upstream framing policy is never bypassed.
+// CORS is not authentication. Server-mode documents are served only inside
+// our credentialless, opaque-origin sandbox under the published block grant.
 func BlogProxy(c *gin.Context) {
 	if c.Query("grant") == "1" {
 		BlogProxyGrant(c)
@@ -406,7 +412,6 @@ func BlogProxy(c *gin.Context) {
 	}
 
 	client := blogProxyHTTPClient()
-	defer client.CloseIdleConnections()
 	client.Timeout = timeout
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	resp, err := client.Do(upstream)
@@ -423,14 +428,6 @@ func BlogProxy(c *gin.Context) {
 	// This prevents a valid block from laundering credentials or capabilities.
 	if resp.StatusCode >= 300 && resp.StatusCode <= 399 && resp.StatusCode != http.StatusNotModified {
 		writeBlogProxyError(c, http.StatusBadGateway, "blog target redirects are not followed; use the final published target URL")
-		return
-	}
-	if render && (resp.Header.Get("X-Frame-Options") != "" || blogProxyFrameAncestors(resp.Header.Get("Content-Security-Policy"))) {
-		c.Header("X-Blog-Proxy-Error", "upstream_embed_policy")
-		// The error document itself is inert and may display in our opaque frame.
-		c.Header("Content-Security-Policy", "sandbox; default-src 'none'")
-		c.Writer.Header().Del("X-Frame-Options")
-		c.Data(http.StatusForbidden, "text/plain; charset=utf-8", []byte("This target does not permit embedding. Open the original site instead; server mode does not bypass its framing policy."))
 		return
 	}
 
@@ -474,16 +471,4 @@ func BlogProxy(c *gin.Context) {
 		}
 	}
 	c.Data(resp.StatusCode, blogProxyPassiveContentType(upstreamType), payload)
-}
-
-func blogProxyFrameAncestors(policy string) bool {
-	for _, directive := range strings.Split(strings.ToLower(policy), ";") {
-		fields := strings.Fields(directive)
-		if len(fields) > 0 && fields[0] == "frame-ancestors" {
-			// An opaque srcdoc ancestor cannot match a network source list, even
-			// '*'. Fail visibly instead of silently weakening the remote policy.
-			return true
-		}
-	}
-	return false
 }

@@ -33,6 +33,7 @@ func GetPaymentGatewaySettings(provider string) (setting.PaymentGatewaySettings,
 	if config.Provider != provider {
 		return config, errors.New("payment configuration mismatch")
 	}
+	config.Enabled = config.Configured()
 	return config, err
 }
 
@@ -43,6 +44,7 @@ func SavePaymentGatewaySettings(config setting.PaymentGatewaySettings) error {
 	}
 	config.Production = preservePaymentCredentials(config.Production, previous.Production)
 	config.Test = preservePaymentCredentials(config.Test, previous.Test)
+	config.Enabled = config.Configured()
 	if err := config.Validate(); err != nil {
 		return err
 	}

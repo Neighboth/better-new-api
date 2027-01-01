@@ -215,11 +215,11 @@ func renderEmbed(key string, desc embedDescriptor, lang string) []discordgo.Mess
 			"",
 			mediaFailureText(lang, data),
 		}
-		return []discordgo.MessageComponent{
+		return failurePanel(
 			textDisplay(strings.Join(lines, "\n")),
 			separator(),
 			languageRow(key, lang),
-		}
+		)
 
 	case "image_ready", "image_failed":
 		titleKey := "image.ready_title"
@@ -245,11 +245,15 @@ func renderEmbed(key string, desc embedDescriptor, lang string) []discordgo.Mess
 		if data["anonymous"] == "1" {
 			lines = append(lines, "-# "+botText(lang, "media.retention"))
 		}
-		return []discordgo.MessageComponent{
+		components := []discordgo.MessageComponent{
 			textDisplay(strings.Join(lines, "\n")),
 			separator(),
 			languageRow(key, lang),
 		}
+		if desc.Kind == "image_failed" {
+			return failurePanel(components...)
+		}
+		return components
 
 	case "instructions":
 		titleKey := "guide.chat.title"
@@ -320,9 +324,12 @@ func renderEmbed(key string, desc embedDescriptor, lang string) []discordgo.Mess
 				languageButton(key, lang),
 			)
 		}
+		if strings.HasPrefix(data["msg"], "error.") {
+			return failurePanel(components...)
+		}
 		return components
 	}
-	return []discordgo.MessageComponent{textDisplay(botText(lang, "error.friendly")), separator(), languageRow(key, lang)}
+	return failurePanel(textDisplay(botText(lang, "error.friendly")), separator(), languageRow(key, lang))
 }
 
 // registerMessageEmbed registers a "msg" descriptor for a localized system

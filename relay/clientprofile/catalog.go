@@ -95,6 +95,8 @@ type clientSpec struct {
 }
 
 var agentClients = []clientSpec{
+	// Official dsh-llm attribution.ts and package metadata, developer preview.
+	{slug: "deepseek-harness", name: "DeepSeek Harness", category: "Coding agents", template: "deepseek-harness/{version} (+https://github.com/deepseek-ai/deepseek-harness)", versions: []string{"0.4.1-alpha.1"}},
 	{slug: "codex", name: "Codex", category: "Coding agents", template: "codex_cli_rs/{version} ({platform})", versions: []string{"0.55.0", "0.50.0"}, perPlatform: true},
 	{slug: "claude-code", name: "Claude Code", category: "Coding agents", template: "claude-cli/{version} (external, cli)", versions: []string{"2.0.30", "1.0.60"}},
 	{slug: "cursor", name: "Cursor", category: "Coding agents", template: "cursor/{version} ({platform})", versions: []string{"2.1.0", "1.7.0"}, perPlatform: true},

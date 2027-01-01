@@ -16,6 +16,9 @@ func NormalizeVideoResolution(value string) string {
 	if value == "4k" {
 		return "2160p"
 	}
+	if value == "8k" {
+		return "4320p"
+	}
 	if value == "2k" {
 		return "1440p"
 	}
@@ -31,12 +34,19 @@ func NormalizeVideoResolution(value string) string {
 }
 
 func validateVideoSecondPrices(prices map[string]float64) error {
-	if len(prices) > 5 {
+	if len(prices) > 32 {
 		return errors.New("too many video resolution prices")
 	}
 	for resolution, price := range prices {
-		if resolution != "480p" && resolution != "720p" && resolution != "1080p" && resolution != "1440p" && resolution != "2160p" {
+		normalized := NormalizeVideoResolution(resolution)
+		pixels, err := strconv.Atoi(strings.TrimSuffix(normalized, "p"))
+		if err != nil || !strings.HasSuffix(normalized, "p") || pixels < 144 || pixels > 16384 {
 			return errors.New("unsupported video price resolution")
+		}
+		for other := range prices {
+			if other != resolution && NormalizeVideoResolution(other) == normalized {
+				return errors.New("duplicate video price resolution")
+			}
 		}
 		if math.IsNaN(price) || math.IsInf(price, 0) || price < 0 || price > 1000 {
 			return errors.New("invalid video per-second price")
@@ -57,5 +67,12 @@ func GetVideoSecondPrices(name string) (map[string]float64, error) {
 	if err != nil {
 		return nil, err
 	}
-	return row.VideoSecondPrices, validateVideoSecondPrices(row.VideoSecondPrices)
+	if err := validateVideoSecondPrices(row.VideoSecondPrices); err != nil {
+		return nil, err
+	}
+	normalized := make(map[string]float64, len(row.VideoSecondPrices))
+	for resolution, price := range row.VideoSecondPrices {
+		normalized[NormalizeVideoResolution(resolution)] = price
+	}
+	return normalized, nil
 }

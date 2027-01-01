@@ -211,8 +211,23 @@ func (limits *webRequestLimits) get(client *http.Client, req *http.Request) (*ht
 	return res, err
 }
 
+var publicWebpageReaderClient = func() *http.Client {
+	client := NewPublicWebpageHTTPClient()
+	client.Timeout = 15 * time.Second
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 6 {
+			return errors.New("page redirect limit exceeded")
+		}
+		return ValidatePublicWebpageURL(req.URL.String())
+	}
+	return client
+}()
+
 func FetchWebpageText(req *http.Request) (*http.Response, error) {
-	return webpageLimits.get(GetSSRFProtectedHTTPClient(), req)
+	if err := ValidatePublicWebpageURL(req.URL.String()); err != nil {
+		return nil, err
+	}
+	return webpageLimits.get(publicWebpageReaderClient, req)
 }
 
 // Shared by non-relay system fetches (proxy health, currency rates, proxy

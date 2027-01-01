@@ -96,6 +96,15 @@ func verifyPaymentHMAC(provider string, body []byte, secret, signature string) e
 // IEEE754 normalization is ONLY for signature interoperability; money always
 // takes the separate bounded decimal path. JSON strings are not HTML-escaped.
 func canonicalNOWJSON(raw []byte, depth int) ([]byte, error) {
+	return canonicalPaymentJSON(raw, depth, true)
+}
+
+// CryptoNow preserves arrays while sorting the keys of every nested object.
+func canonicalCryptoNowJSON(raw []byte, depth int) ([]byte, error) {
+	return canonicalPaymentJSON(raw, depth, false)
+}
+
+func canonicalPaymentJSON(raw []byte, depth int, arraysAsObjects bool) ([]byte, error) {
 	if depth > 32 {
 		return nil, ErrPaymentSignature
 	}
@@ -140,10 +149,10 @@ func canonicalNOWJSON(raw []byte, depth int) ([]byte, error) {
 				out.WriteByte(',')
 			}
 			key, _ := common.Marshal(k)
-			key, _ = canonicalNOWJSON(key, depth+1)
+			key, _ = canonicalPaymentJSON(key, depth+1, arraysAsObjects)
 			out.Write(key)
 			out.WriteByte(':')
-			value, err := canonicalNOWJSON(values[k], depth+1)
+			value, err := canonicalPaymentJSON(values[k], depth+1, arraysAsObjects)
 			if err != nil {
 				return nil, err
 			}
@@ -159,19 +168,29 @@ func canonicalNOWJSON(raw []byte, depth int) ([]byte, error) {
 		var out bytes.Buffer
 		// The published JS sortObject reduces every object, including arrays,
 		// into {}. JSON.stringify then enumerates numeric array-index keys.
-		out.WriteByte('{')
+		if arraysAsObjects {
+			out.WriteByte('{')
+		} else {
+			out.WriteByte('[')
+		}
 		for i, v := range values {
 			if i > 0 {
 				out.WriteByte(',')
 			}
-			out.WriteString(`"` + strconv.Itoa(i) + `":`)
-			value, err := canonicalNOWJSON(v, depth+1)
+			if arraysAsObjects {
+				out.WriteString(`"` + strconv.Itoa(i) + `":`)
+			}
+			value, err := canonicalPaymentJSON(v, depth+1, arraysAsObjects)
 			if err != nil {
 				return nil, err
 			}
 			out.Write(value)
 		}
-		out.WriteByte('}')
+		if arraysAsObjects {
+			out.WriteByte('}')
+		} else {
+			out.WriteByte(']')
+		}
 		return out.Bytes(), nil
 	case "string":
 		var text string

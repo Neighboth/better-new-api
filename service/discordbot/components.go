@@ -11,8 +11,8 @@ import (
 
 // Every bot message is rendered with Components V2: a coloured container that
 // behaves like an embed, filled with text displays, separators and action rows.
-// Components V2 forbids `content` and `embeds` on the same message, so nothing
-// in this package may fall back to those fields.
+// Components V2 forbids `content` and `embeds` on the same message. Unsupported
+// clients receive a separate legacy embed payload instead.
 
 const (
 	// textDisplayLimit is Discord's maximum length for one TextDisplay block.
@@ -51,7 +51,17 @@ func separator() discordgo.Separator {
 }
 
 func container(components ...discordgo.MessageComponent) discordgo.Container {
+	if len(components) == 1 {
+		if panel, ok := components[0].(discordgo.Container); ok {
+			return panel
+		}
+	}
 	return discordgo.Container{AccentColor: accentColor(), Components: components}
+}
+
+func failurePanel(components ...discordgo.MessageComponent) []discordgo.MessageComponent {
+	color := 0xED4245
+	return []discordgo.MessageComponent{discordgo.Container{AccentColor: &color, Components: components}}
 }
 
 func actionRow(components ...discordgo.MessageComponent) discordgo.ActionsRow {

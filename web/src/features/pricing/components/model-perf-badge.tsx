@@ -139,28 +139,21 @@ function useModelPerfData(
     const rate = measuredRate ?? channelAvailability.rate
 
     const bars = perf ? buildPerfBars(perf) : channelAvailability.bars
-    const neverUsed =
-      rate == null &&
-      bars.every((bar) => bar.level === 'unknown' || bar.requests === 0)
     return {
       statusRate: rate,
       latencyText: lat,
       tpsText: tps,
-      bars: neverUsed
-        ? bars.map((bar) => ({ ...bar, level: 'ok' as UptimeLevel, rate: 100 }))
-        : bars,
+      bars,
     }
   }, [perf, channels])
 }
 
 function statusClass(rate: number | null): string {
-  return getSuccessRateTextClass(rate ?? 100)
+  return getSuccessRateTextClass(rate ?? Number.NaN)
 }
 
 function statusText(rate: number | null): string {
-  return rate === null || !Number.isFinite(rate)
-    ? '100%'
-    : `${rate.toFixed(2)}%`
+  return rate === null || !Number.isFinite(rate) ? '-' : `${rate.toFixed(2)}%`
 }
 
 /**

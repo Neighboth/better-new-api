@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/shopspring/decimal"
@@ -66,6 +67,30 @@ func (s PaymentGatewaySettings) Profile() PaymentGatewayProfile {
 		return s.Test
 	}
 	return s.Production
+}
+
+// Configured reports whether the selected environment has all required inputs.
+// Draft profiles remain unavailable until they can pass full validation.
+func (s PaymentGatewaySettings) Configured() bool {
+	p := s.Profile()
+	if strings.TrimSpace(p.CallbackOrigin) == "" {
+		return false
+	}
+	if s.Provider == GatewayPayGate {
+		return p.APIOrigin != "" && p.CheckoutOrigin != "" && p.PayoutAddress != "" && p.PayGateProvider != "" && p.PayCurrency != ""
+	}
+	if strings.TrimSpace(p.APIKey) == "" || strings.TrimSpace(p.CallbackSecret) == "" {
+		return false
+	}
+	switch s.Provider {
+	case GatewayCryptoNow:
+		return true
+	case GatewayNOWPayments:
+		return p.PayCurrency != "" && p.OutcomeCurrency != "" && (!s.Sandbox || p.TestCase != "")
+	case GatewayEPayVista:
+		return p.PayCurrency != "" && p.Network != ""
+	}
+	return false
 }
 
 func (s PaymentGatewaySettings) Redacted() PaymentGatewaySettings {
@@ -142,9 +167,15 @@ func (s PaymentGatewaySettings) Validate() error {
 		if ValidatePaymentOrigin(p.APIOrigin) != nil || ValidatePaymentOrigin(p.CheckoutOrigin) != nil || !evmPaymentAddress.MatchString(p.PayoutAddress) || !paymentCodePattern.MatchString(p.PayGateProvider) {
 			return errors.New("PayGate dedicated API, own checkout, payout wallet and provider are required")
 		}
-		u, _ := url.Parse(p.APIOrigin)
-		if u.Hostname() == "api.paygate.to" || u.Hostname() == "api.paygate.sbs" || strings.EqualFold(p.CheckoutOrigin, "https://checkout.paygate.to") {
+		apiURL, _ := url.Parse(p.APIOrigin)
+		checkoutURL, _ := url.Parse(p.CheckoutOrigin)
+		apiHost := strings.TrimSuffix(strings.ToLower(apiURL.Hostname()), ".")
+		checkoutHost := strings.TrimSuffix(strings.ToLower(checkoutURL.Hostname()), ".")
+		if apiHost == "api.paygate.to" || apiHost == "api.paygate.sbs" || apiHost == "checkout.paygate.to" {
 			return errors.New("retired shared PayGate domains are not supported")
+		}
+		if checkoutHost == "paygate.to" || strings.HasSuffix(checkoutHost, ".paygate.to") || checkoutHost == "paygate.sbs" || strings.HasSuffix(checkoutHost, ".paygate.sbs") {
+			return errors.New("PayGate checkout must use your own domain or workers.dev address")
 		}
 		if p.PayCurrency != "polygon_usdc" {
 			return errors.New("PayGate settlement currency must be polygon_usdc")
@@ -156,8 +187,21 @@ func (s PaymentGatewaySettings) Validate() error {
 		if p.APIOrigin != "" || p.CheckoutOrigin != "" {
 			return errors.New("provider API URLs are fixed per environment")
 		}
-		if (p.PayCurrency == "") != (p.Network == "") || (p.PayCurrency != "" && (!paymentCodePattern.MatchString(p.PayCurrency) || !paymentCodePattern.MatchString(p.Network))) {
+		if (p.PayCurrency == "") != (p.Network == "") {
 			return errors.New("CryptoNow optional token and network must be configured together")
+		}
+		if p.PayCurrency != "" {
+			// API v2 uses uppercase tokens and lowercase network identifiers.
+			assets := map[string][]string{
+				"USDT": {"bsc", "ton", "solana", "aptos", "avalanche", "arbitrum", "polygon"},
+				"USDC": {"bsc", "solana", "aptos", "base", "optimism", "unichain", "avalanche", "arbitrum", "polygon"},
+				"SOL":  {"solana"}, "APT": {"aptos"}, "GRAM": {"ton"},
+				"ETH": {"base", "optimism", "unichain", "arbitrum"},
+				"OP":  {"optimism"}, "ARB": {"arbitrum"}, "AVAX": {"avalanche"}, "BNB": {"bsc"}, "POL": {"polygon"},
+			}
+			if !slices.Contains(assets[p.PayCurrency], p.Network) {
+				return errors.New("unsupported CryptoNow token and network combination")
+			}
 		}
 	case GatewayNOWPayments, GatewayEPayVista:
 		if strings.TrimSpace(p.APIKey) == "" || len(p.CallbackSecret) < 16 {

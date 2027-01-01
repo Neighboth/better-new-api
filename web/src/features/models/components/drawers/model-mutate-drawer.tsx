@@ -20,7 +20,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, ChevronDown, Loader2, Trash2 } from 'lucide-react'
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react'
-import { useForm } from 'react-hook-form'
+import { useFieldArray, useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import * as z from 'zod'
@@ -133,9 +133,31 @@ const extendedModelFormSchema = z.object({
   ),
   official_status_provider: z.string().optional(),
   official_status_component: z.string().optional(),
-  video_second_prices: z
-    .record(z.string(), z.number().finite().min(0).max(1000))
-    .optional(),
+  video_second_price_rows: z
+    .array(
+      z.object({
+        resolution: z.string().trim().min(1, 'Resolution is required'),
+        price: z
+          .number({ error: 'Enter a price from 0 to 1000.' })
+          .finite('Enter a price from 0 to 1000.')
+          .min(0, 'Enter a price from 0 to 1000.')
+          .max(1000, 'Enter a price from 0 to 1000.'),
+      })
+    )
+    .superRefine((rows, context) => {
+      const resolutions = new Set<string>()
+      rows.forEach((row, index) => {
+        const resolution = row.resolution.trim().toLowerCase()
+        if (resolutions.has(resolution)) {
+          context.addIssue({
+            code: 'custom',
+            message: 'Each resolution must be unique.',
+            path: [index, 'resolution'],
+          })
+        }
+        resolutions.add(resolution)
+      })
+    }),
   prompt_model_enabled: z.boolean().optional(),
   prompt_model_backend: z.string().optional(),
   prompt_model_system_prompt: z.string().optional(),
@@ -526,7 +548,7 @@ export function ModelMutateDrawer({
       output_modalities: [],
       official_status_provider: '',
       official_status_component: '',
-      video_second_prices: {},
+      video_second_price_rows: [],
       prompt_model_enabled: false,
       prompt_model_backend: '',
       prompt_model_system_prompt: '',
@@ -538,6 +560,10 @@ export function ModelMutateDrawer({
       audioRatio: '',
       audioCompletionRatio: '',
     },
+  })
+  const videoPriceRows = useFieldArray({
+    control: form.control,
+    name: 'video_second_price_rows',
   })
 
   // The virtual "auto" model has no price of its own: the request is billed
@@ -699,7 +725,9 @@ export function ModelMutateDrawer({
         output_modalities: model.output_modalities || [],
         official_status_provider: model.official_status_provider || '',
         official_status_component: model.official_status_component || '',
-        video_second_prices: model.video_second_prices ?? {},
+        video_second_price_rows: Object.entries(
+          model.video_second_prices ?? {}
+        ).map(([resolution, price]) => ({ resolution, price })),
         prompt_model_enabled: Boolean(model.prompt_model_enabled),
         prompt_model_backend: model.prompt_model_backend || '',
         prompt_model_system_prompt: model.prompt_model_system_prompt || '',
@@ -750,7 +778,7 @@ export function ModelMutateDrawer({
         output_modalities: [],
         official_status_provider: '',
         official_status_component: '',
-        video_second_prices: {},
+        video_second_price_rows: [],
         prompt_model_enabled: false,
         prompt_model_backend: '',
         prompt_model_system_prompt: '',
@@ -803,8 +831,9 @@ export function ModelMutateDrawer({
       }
       setIsSubmitting(true)
       try {
+        const { video_second_price_rows, ...modelValues } = values
         const submitData = {
-          ...values,
+          ...modelValues,
           localizations: JSON.stringify(localizedData),
           id: isEditing ? currentModelId : undefined,
           tags: Array.isArray(values.tags) ? values.tags.join(',') : '',
@@ -812,7 +841,12 @@ export function ModelMutateDrawer({
           sync_official: values.sync_official ? 1 : 0,
           video_second_prices:
             pricingMode === 'duration_second'
-              ? (values.video_second_prices ?? {})
+              ? Object.fromEntries(
+                  video_second_price_rows.map((row) => [
+                    row.resolution.trim(),
+                    row.price,
+                  ])
+                )
               : {},
           prompt_model_enabled: promptEnabled,
           prompt_model_backend: promptEnabled ? promptBackend : '',
@@ -2019,47 +2053,75 @@ export function ModelMutateDrawer({
                         'Optional. When configured, only priced resolutions can be used. These prices replace automatic resolution multipliers.'
                       )}
                     </p>
-                    <div className='grid grid-cols-2 gap-3 sm:grid-cols-3'>
-                      {['480p', '720p', '1080p', '1440p', '2160p'].map(
-                        (resolution) => (
-                          <div className='space-y-1' key={resolution}>
-                            <Label htmlFor={`video-price-${resolution}`}>
-                              {resolution === '2160p'
-                                ? '4K / 2160p'
-                                : resolution}
-                            </Label>
-                            <Input
-                              id={`video-price-${resolution}`}
-                              type='number'
-                              min='0'
-                              max='1000'
-                              step='0.000001'
-                              value={
-                                form.watch('video_second_prices')?.[
-                                  resolution
-                                ] ?? ''
-                              }
-                              onChange={(event) => {
-                                const prices = {
-                                  ...form.getValues('video_second_prices'),
-                                }
-                                if (event.target.value === '') {
-                                  delete prices[resolution]
-                                } else {
-                                  prices[resolution] = Number(
-                                    event.target.value
-                                  )
-                                }
-                                form.setValue('video_second_prices', prices, {
-                                  shouldDirty: true,
-                                  shouldValidate: true,
-                                })
-                              }}
-                            />
-                          </div>
-                        )
-                      )}
+                    <div className='space-y-3'>
+                      {videoPriceRows.fields.map((row, index) => (
+                        <div
+                          className='grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-start gap-2'
+                          key={row.id}
+                        >
+                          <FormField
+                            control={form.control}
+                            name={`video_second_price_rows.${index}.resolution`}
+                            render={({ field }) => (
+                              <FormItem>
+                                <FormLabel>{t('Resolution')}</FormLabel>
+                                <FormControl>
+                                  <Input {...field} placeholder='480p, 4k' />
+                                </FormControl>
+                                <FormMessage />
+                              </FormItem>
+                            )}
+                          />
+                          <FormField
+                            control={form.control}
+                            name={`video_second_price_rows.${index}.price`}
+                            render={({ field }) => (
+                              <FormItem>
+                                <FormLabel>{t('Price (USD/s)')}</FormLabel>
+                                <FormControl>
+                                  <Input
+                                    {...field}
+                                    type='number'
+                                    min='0'
+                                    max='1000'
+                                    step='0.000001'
+                                    value={
+                                      Number.isFinite(field.value)
+                                        ? field.value
+                                        : ''
+                                    }
+                                    onChange={(event) =>
+                                      field.onChange(event.target.valueAsNumber)
+                                    }
+                                  />
+                                </FormControl>
+                                <FormMessage />
+                              </FormItem>
+                            )}
+                          />
+                          <Button
+                            type='button'
+                            variant='ghost'
+                            size='icon'
+                            className='mt-6'
+                            aria-label={t('Remove resolution price')}
+                            onClick={() => videoPriceRows.remove(index)}
+                          >
+                            <Trash2 className='size-4' aria-hidden='true' />
+                          </Button>
+                        </div>
+                      ))}
                     </div>
+                    <Button
+                      type='button'
+                      variant='outline'
+                      size='sm'
+                      onClick={() =>
+                        videoPriceRows.append({ resolution: '', price: 0 })
+                      }
+                    >
+                      {t('Add resolution price')}
+                    </Button>
                   </section>
                 )}
 
@@ -2544,7 +2606,9 @@ export function ModelMutateDrawer({
                   control={form.control}
                   name='is_pinned'
                   render={({ field }) => (
-                    <FormItem className={sideDrawerSwitchItemClassName()}>
+                    <FormItem
+                      className={sideDrawerSwitchItemClassName('border-y-0')}
+                    >
                       <div className='flex flex-col gap-0.5'>
                         <FormLabel className='text-base'>
                           {t('Pin in Model Square')}

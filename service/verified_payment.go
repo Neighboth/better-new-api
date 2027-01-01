@@ -414,7 +414,13 @@ func createProviderPayment(ctx context.Context, config setting.PaymentGatewaySet
 		if len(result.Address) < 16 || result.Callback != callback || !regexp.MustCompile(`^0x[0-9a-fA-F]{40}$`).MatchString(result.PlainAddress) {
 			return ErrPaymentUnavailable
 		}
-		checkout := url.Values{"address": {result.Address}, "amount": {order.AmountUSD}, "provider": {p.PayGateProvider}, "email": {email}, "currency": {"USD"}}
+		// PayGate returns address_in already URL-encoded. Decode that transport
+		// encoding once before url.Values adds the checkout query encoding.
+		address, err := url.QueryUnescape(result.Address)
+		if err != nil {
+			return ErrPaymentUnavailable
+		}
+		checkout := url.Values{"address": {address}, "amount": {order.AmountUSD}, "provider": {p.PayGateProvider}, "email": {email}, "currency": {"USD"}}
 		order.ProviderReference, order.PayAddress, order.PayAmount = order.ID, result.PlainAddress, order.AmountUSD
 		order.CheckoutURL = strings.TrimRight(p.CheckoutOrigin, "/") + "/process-payment.php?" + checkout.Encode()
 	case setting.GatewayEPayVista:
