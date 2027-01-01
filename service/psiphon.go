@@ -74,6 +74,7 @@ type psiphonTunnelInstance struct {
 	lastProbeAt      time.Time
 	exitProbeRunning bool
 	recoveryQueued   bool
+	processExited    bool
 	connectedCh      chan struct{}
 	onceReady        sync.Once
 }
@@ -335,7 +336,7 @@ func startPsiphonInstanceLocked(channelID int, regionIdx int, binPath string) (*
 			}
 			if common.UnmarshalJsonStr(line, &notice) != nil {
 				psiphonMu.Lock()
-				if inst.status != "connected" && inst.lastError == "" {
+				if psiphonInstances[channelID] == inst && !inst.processExited && inst.status != "connected" && inst.lastError == "" {
 					inst.lastError = truncatePsiphonErr(line)
 				}
 				psiphonMu.Unlock()
@@ -348,28 +349,32 @@ func startPsiphonInstanceLocked(channelID int, regionIdx int, binPath string) (*
 	go readNotices(stderr)
 	go readNotices(stdout)
 	go func() {
-		waitErr := cmd.Wait()
-		shouldRecover := false
-		psiphonMu.Lock()
-		current := psiphonInstances[channelID]
-		if current == inst {
-			if ctx.Err() == nil {
-				inst.status = "error"
-				if waitErr != nil && inst.lastError == "" {
-					inst.lastError = truncatePsiphonErr(waitErr.Error())
-				}
-				_ = model.SetChannelPsiphon(channelID, true, inst.region, "error", inst.egressIP, inst.lastError)
-				shouldRecover = true
-			}
-		}
-		psiphonMu.Unlock()
-		inst.onceReady.Do(func() { close(inst.connectedCh) })
-		if shouldRecover {
-			go schedulePsiphonAutoRecovery(channelID, inst)
-		}
+		inst.handleProcessExit(ctx, cmd.Wait())
 	}()
 
 	return inst, nil
+}
+
+func (inst *psiphonTunnelInstance) handleProcessExit(ctx context.Context, waitErr error) {
+	psiphonMu.Lock()
+	inst.processExited = true
+	shouldRecover := psiphonInstances[inst.channelID] == inst && ctx.Err() == nil
+	if shouldRecover {
+		inst.status = "error"
+		inst.tunnelCount = 0
+		inst.egressIP = ""
+		inst.egressIPs = nil
+		inst.egressLatency = nil
+		if waitErr != nil && inst.lastError == "" {
+			inst.lastError = truncatePsiphonErr(waitErr.Error())
+		}
+		_ = model.SetChannelPsiphon(inst.channelID, true, inst.region, inst.status, inst.egressIP, inst.lastError)
+	}
+	psiphonMu.Unlock()
+	inst.onceReady.Do(func() { close(inst.connectedCh) })
+	if shouldRecover {
+		schedulePsiphonAutoRecovery(inst.channelID, inst)
+	}
 }
 
 // handleNotice serializes core telemetry with stop and replacement. Notices
@@ -379,7 +384,7 @@ func (inst *psiphonTunnelInstance) handleNotice(noticeType string, data map[stri
 	psiphonMu.Lock()
 	defer psiphonMu.Unlock()
 	channelID := inst.channelID
-	if psiphonInstances[channelID] != inst {
+	if psiphonInstances[channelID] != inst || inst.processExited {
 		return
 	}
 	switch noticeType {

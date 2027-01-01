@@ -2,9 +2,15 @@ package service
 
 import (
 	"context"
+	"errors"
 	"os/exec"
 	"testing"
+	"testing/synctest"
+	"time"
 
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -120,5 +126,108 @@ func TestPsiphonObsoleteNoticesCannotMutateReplacedInstance(t *testing.T) {
 	case <-old.connectedCh:
 		require.Fail(t, "obsolete instance signaled readiness")
 	default:
+	}
+}
+
+func TestPsiphonUnexpectedProcessExitClearsTunnelStateAndBacksOffRecovery(t *testing.T) {
+	db := healthTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.ProxyPoolChannelPsiphon{}))
+	const channelID = 98706
+	require.NoError(t, db.Create(&model.Channel{Id: channelID, Type: constant.ChannelTypeKiloCodeAnon, Status: common.ChannelStatusEnabled}).Error)
+	require.NoError(t, model.SetChannelPsiphon(channelID, true, "US", "connected", "198.51.100.6", ""))
+	inst := &psiphonTunnelInstance{
+		channelID: channelID, region: "US", status: "connected", tunnelCount: 2,
+		egressIP: "198.51.100.6", egressIPs: []string{"198.51.100.6", "198.51.100.7"},
+		egressLatency: map[string]int64{"198.51.100.6": 10}, connectedCh: make(chan struct{}),
+	}
+	psiphonMu.Lock()
+	psiphonInstances[channelID] = inst
+	psiphonMu.Unlock()
+	t.Cleanup(func() {
+		PauseUnifiedTunnelForChannel(channelID)
+		psiphonRecoveryMu.Lock()
+		delete(psiphonRecoveryAttempts, channelID)
+		psiphonRecoveryMu.Unlock()
+	})
+	priorProvision := provisionPsiphonRuntime
+	t.Cleanup(func() { provisionPsiphonRuntime = priorProvision })
+	synctest.Test(t, func(t *testing.T) {
+		calls := 0
+		provisionPsiphonRuntime = func(context.Context) (string, error) {
+			calls++
+			return "", errors.New("fixture unavailable")
+		}
+		inst.handleProcessExit(t.Context(), errors.New("fixture process exited"))
+		// Buffered telemetry can arrive after Wait returns for this same process.
+		inst.handleNotice("Tunnels", map[string]any{"count": float64(2)})
+		status := GetPsiphonStatus(channelID)
+		assert.Equal(t, "error", status.Status)
+		assert.Zero(t, status.TunnelCount)
+		assert.Empty(t, status.EgressIP)
+		assert.Empty(t, status.Exits)
+		assert.Zero(t, inst.tunnelCount)
+		assert.Empty(t, inst.egressIP)
+		assert.Empty(t, inst.egressIPs)
+		assert.Empty(t, inst.egressLatency)
+		stored, err := model.GetChannelPsiphon(channelID)
+		require.NoError(t, err)
+		require.NotNil(t, stored)
+		assert.Equal(t, "error", stored.Status)
+		assert.Empty(t, stored.EgressIP)
+		warmPsiphonForChannel(channelID)
+		synctest.Wait()
+		assert.Zero(t, calls, "an exited connected process must enter recovery backoff before maintenance retries")
+		time.Sleep(5 * time.Second)
+		warmPsiphonForChannel(channelID)
+		synctest.Wait()
+		assert.Equal(t, 1, calls, "the assigned channel must recover after its retry delay")
+	})
+}
+
+func TestPsiphonExpectedOrObsoleteProcessExitPreservesCurrentTunnel(t *testing.T) {
+	for _, scenario := range []string{"cancelled", "replaced", "removed"} {
+		t.Run(scenario, func(t *testing.T) {
+			const channelID = -91235
+			inst := &psiphonTunnelInstance{
+				channelID: channelID, status: "connected", tunnelCount: 2,
+				egressIP: "198.51.100.8", egressIPs: []string{"198.51.100.8"},
+				connectedCh: make(chan struct{}),
+			}
+			current := inst
+			ctx, cancel := context.WithCancel(t.Context())
+			t.Cleanup(cancel)
+			switch scenario {
+			case "cancelled":
+				cancel()
+			case "replaced":
+				current = &psiphonTunnelInstance{channelID: channelID, status: "connected", tunnelCount: 1, egressIP: "198.51.100.9"}
+			case "removed":
+				current = nil
+			}
+			psiphonMu.Lock()
+			prior := psiphonInstances[channelID]
+			psiphonInstances[channelID] = current
+			psiphonMu.Unlock()
+			t.Cleanup(func() {
+				psiphonMu.Lock()
+				if prior == nil {
+					delete(psiphonInstances, channelID)
+				} else {
+					psiphonInstances[channelID] = prior
+				}
+				psiphonMu.Unlock()
+			})
+			inst.handleProcessExit(ctx, errors.New("fixture process exited"))
+			assert.Equal(t, "connected", inst.status)
+			assert.Equal(t, 2, inst.tunnelCount)
+			assert.Equal(t, "198.51.100.8", inst.egressIP)
+			assert.False(t, inst.recoveryQueued)
+			if current != nil && current != inst {
+				assert.Equal(t, "connected", current.status)
+				assert.Equal(t, 1, current.tunnelCount)
+				assert.Equal(t, "198.51.100.9", current.egressIP)
+				assert.False(t, current.recoveryQueued)
+			}
+		})
 	}
 }

@@ -135,6 +135,11 @@ test('PayGate and CryptoNow have their own headings without sandbox, enable, or 
   ).not.toBeInTheDocument()
   expect(screen.queryByLabelText('Enable provider')).not.toBeInTheDocument()
   expect(
+    screen.queryAllByText(
+      /does not document a sandbox|No sandbox is documented/
+    )
+  ).toHaveLength(0)
+  expect(
     screen.queryByRole('button', { name: 'Save provider settings' })
   ).not.toBeInTheDocument()
   client.clear()

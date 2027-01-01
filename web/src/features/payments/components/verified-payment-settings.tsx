@@ -252,7 +252,7 @@ function GatewayConfigForm(props: {
         disabled={props.disabled || mutation.isPending}
         className='space-y-4'
       >
-        {supportsSandbox ? (
+        {supportsSandbox && (
           <label className='flex items-center gap-2 text-sm'>
             <Switch
               checked={form.watch('sandbox')}
@@ -262,14 +262,6 @@ function GatewayConfigForm(props: {
             />
             {t('Use sandbox environment')}
           </label>
-        ) : (
-          <p className='text-muted-foreground text-sm'>
-            {t(
-              props.config.provider === 'cryptonow'
-                ? 'CryptoNow uses cryptnow.io API v2 project keys. Configure the v2 webhook URL and wallets in the merchant dashboard. No sandbox is documented.'
-                : 'PayGate does not document a sandbox. Only a provisioned dedicated API and your own checkout domain are supported.'
-            )}
-          </p>
         )}
         <div className='grid gap-4 sm:grid-cols-2'>
           <div className='space-y-1.5'>
