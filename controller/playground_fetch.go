@@ -126,7 +126,7 @@ func fetchPublicWebpage(
 		if err != nil {
 			return nil, err
 		}
-		httpRequest.Header.Set("Accept", "text/html,application/xhtml+xml,text/plain,text/markdown;q=0.9,*/*;q=0.8")
+		httpRequest.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
 		httpRequest.Header.Set("Accept-Language", "en-US,en;q=0.9")
 		httpRequest.Header.Set("Cache-Control", "no-cache")
 		httpRequest.Header.Set("User-Agent", fetchWebpageUserAgent)

@@ -93,7 +93,7 @@ func TestRenderBlogPostIndexPageReplacesMetadataWithoutDuplicates(t *testing.T) 
 	assert.Contains(t, page, `hreflang="tr" href="https://example.com/blog/42?lang=tr"`)
 }
 
-func TestSitemapBlogPostsIncludeAllLanguageAlternates(t *testing.T) {
+func TestSitemapBlogPostsIncludeLocalizedURLsWithoutDisablingXMLTree(t *testing.T) {
 	previousDB := model.DB
 	previousAddress := system_setting.ServerAddress
 	common.OptionMapRWMutex.Lock()
@@ -140,10 +140,11 @@ func TestSitemapBlogPostsIncludeAllLanguageAlternates(t *testing.T) {
 	body := recorder.Body.String()
 	postURL := fmt.Sprintf("https://example.com/blog/%d", post.Id)
 	assert.Equal(t, "application/xml; charset=utf-8", recorder.Header().Get("Content-Type"))
-	assert.Contains(t, body, `<?xml-stylesheet type="text/xsl" href="/sitemap.xsl"?>`)
+	assert.NotContains(t, body, "xml-stylesheet")
+	assert.NotContains(t, body, "http://www.w3.org/1999/xhtml")
 	assert.Contains(t, body, "<loc>"+postURL+"</loc>")
-	assert.Contains(t, body, fmt.Sprintf(`hreflang="zh-CN" href="%s?lang=zh_CN"`, postURL))
-	assert.Contains(t, body, fmt.Sprintf(`hreflang="zh-TW" href="%s?lang=zh_TW"`, postURL))
-	assert.Contains(t, body, fmt.Sprintf(`hreflang="x-default" href="%s"`, postURL))
+	assert.Contains(t, body, "<loc>"+postURL+"?lang=zh_CN</loc>")
+	assert.Contains(t, body, "<loc>"+postURL+"?lang=zh_TW</loc>")
+	assert.Contains(t, body, "<loc>"+postURL+"?lang=tr</loc>")
 	assert.Contains(t, body, "<lastmod>2026-12-24</lastmod>")
 }

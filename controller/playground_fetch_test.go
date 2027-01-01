@@ -135,7 +135,9 @@ func TestExtractWebpageContentKeepsServerRenderedBodyWithoutShellWarning(t *test
 
 func TestFetchPublicWebpageRetriesTransientNetworkErrorOnce(t *testing.T) {
 	attempts := 0
-	fetch := func(*http.Request) (*http.Response, error) {
+	fetch := func(request *http.Request) (*http.Response, error) {
+		assert.Contains(t, request.Header.Get("Accept"), "text/html")
+		assert.NotContains(t, request.Header.Get("Accept"), "text/markdown", "optional markdown negotiation can route normal pages to a missing endpoint")
 		attempts++
 		if attempts == 1 {
 			return nil, errors.New("connection reset by peer")

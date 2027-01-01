@@ -191,22 +191,19 @@ func GetLLMSFullTxt(c *gin.Context) {
 }
 
 // GetSitemapXML lists the public pages plus every published blog post and any
-// custom URLs the administrator added, complete with multi-language xhtml:link alternates.
+// custom URLs the administrator added, including every public locale URL.
 func GetSitemapXML(c *gin.Context) {
 	base := siteBaseURL(c)
 	var b strings.Builder
 	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?>` + "\n")
-	b.WriteString(`<?xml-stylesheet type="text/xsl" href="/sitemap.xsl"?>` + "\n")
-	b.WriteString(`<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">` + "\n")
+	// XHTML nodes disable the browser's native XML tree. XSLT is no longer
+	// supported by current Chromium, so list localized URLs as ordinary entries;
+	// the corresponding HTML pages publish their hreflang relationships.
+	b.WriteString(`<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">` + "\n")
 
 	seenURLs := make(map[string]bool)
 	writeURL := func(loc string, lastmod string, priority string, isMultilingual bool) {
-		if seenURLs[loc] {
-			return
-		}
-		seenURLs[loc] = true
-		b.WriteString("  <url>\n")
-		b.WriteString("    <loc>" + html.EscapeString(loc) + "</loc>\n")
+		locations := []string{loc}
 		if isMultilingual {
 			sep := "?"
 			if strings.Contains(loc, "?") {
@@ -214,15 +211,22 @@ func GetSitemapXML(c *gin.Context) {
 			}
 			for _, sl := range supportedSEOLocales {
 				href := loc + sep + "lang=" + sl.queryCode
-				b.WriteString(fmt.Sprintf(`    <xhtml:link rel="alternate" hreflang="%s" href="%s"/>`+"\n", sl.hreflang, html.EscapeString(href)))
+				locations = append(locations, href)
 			}
-			b.WriteString(fmt.Sprintf(`    <xhtml:link rel="alternate" hreflang="x-default" href="%s"/>`+"\n", html.EscapeString(loc)))
 		}
-		if lastmod != "" {
-			b.WriteString("    <lastmod>" + lastmod + "</lastmod>\n")
+		for _, location := range locations {
+			if seenURLs[location] {
+				continue
+			}
+			seenURLs[location] = true
+			b.WriteString("  <url>\n")
+			b.WriteString("    <loc>" + html.EscapeString(location) + "</loc>\n")
+			if lastmod != "" {
+				b.WriteString("    <lastmod>" + lastmod + "</lastmod>\n")
+			}
+			b.WriteString("    <priority>" + priority + "</priority>\n")
+			b.WriteString("  </url>\n")
 		}
-		b.WriteString("    <priority>" + priority + "</priority>\n")
-		b.WriteString("  </url>\n")
 	}
 
 	writeURL(base+"/", "", "1.0", true)
@@ -256,19 +260,6 @@ func GetSitemapXML(c *gin.Context) {
 	b.WriteString("</urlset>\n")
 	c.Header("Content-Type", "application/xml; charset=utf-8")
 	c.String(http.StatusOK, b.String())
-}
-
-// An XHTML alternate-link namespace disables Chromium's native XML tree view.
-// Serialize the XML as readable markup without changing the crawler payload.
-func GetSitemapStylesheet(c *gin.Context) {
-	c.Data(http.StatusOK, "application/xslt+xml; charset=utf-8", []byte(`<?xml version="1.0" encoding="UTF-8"?>
-<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
-<xsl:output method="html" encoding="UTF-8"/>
-<xsl:template match="/"><html><head><title>Sitemap XML</title><style>body{margin:24px}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.6 monospace}</style></head><body><pre><xsl:text>&lt;?xml version="1.0" encoding="UTF-8"?&gt;&#10;</xsl:text><xsl:apply-templates mode="xml"/></pre></body></html></xsl:template>
-<xsl:template match="*" mode="xml"><xsl:text>&lt;</xsl:text><xsl:value-of select="name()"/><xsl:if test="not(parent::*)"><xsl:for-each select="namespace::*[name() != 'xml']"><xsl:text> xmlns</xsl:text><xsl:if test="name() != ''"><xsl:text>:</xsl:text><xsl:value-of select="name()"/></xsl:if><xsl:text>="</xsl:text><xsl:value-of select="."/><xsl:text>"</xsl:text></xsl:for-each></xsl:if><xsl:for-each select="@*"><xsl:text> </xsl:text><xsl:value-of select="name()"/><xsl:text>="</xsl:text><xsl:value-of select="."/><xsl:text>"</xsl:text></xsl:for-each><xsl:choose><xsl:when test="node()"><xsl:text>&gt;</xsl:text><xsl:apply-templates mode="xml"/><xsl:text>&lt;/</xsl:text><xsl:value-of select="name()"/><xsl:text>&gt;</xsl:text></xsl:when><xsl:otherwise><xsl:text>/&gt;</xsl:text></xsl:otherwise></xsl:choose></xsl:template>
-<xsl:template match="text()" mode="xml"><xsl:value-of select="."/></xsl:template>
-<xsl:template match="processing-instruction()" mode="xml"/>
-</xsl:stylesheet>`))
 }
 
 // RenderIndexPage injects the configured SEO metadata into the SPA shell so
