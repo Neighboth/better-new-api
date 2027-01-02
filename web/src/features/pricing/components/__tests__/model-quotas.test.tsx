@@ -39,6 +39,56 @@ test('displays only active dimensions of every matching window for the signed-in
   expect(screen.getByText('Requests: 3')).toBeVisible()
   expect(screen.queryByText(/Input tokens/)).not.toBeInTheDocument()
   expect(api.get).toHaveBeenCalledWith('/api/user/rate_limit', {
-    params: { model: 'a/b' },
+    params: { model: 'a/b', group: 'free' },
   })
+})
+
+test('switching the selected group loads its own model quota instead of reusing another group', async () => {
+  useAuthStore
+    .getState()
+    .auth.setUser({ id: 1, username: 'demo', role: 1, group: 'free' })
+  vi.mocked(api.get).mockImplementation(async (_path, config) => ({
+    data: {
+      data: [
+        {
+          seconds: 60,
+          requests: config?.params.group === 'vip' ? 9 : 3,
+          input: 0,
+          output: 0,
+          total: 0,
+        },
+      ],
+    },
+  }))
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  const view = render(
+    <QueryClientProvider client={client}>
+      <ModelQuotas name='a/b' selectedGroup='free' />
+    </QueryClientProvider>
+  )
+  expect(await screen.findByText('Requests: 3')).toBeVisible()
+  view.rerender(
+    <QueryClientProvider client={client}>
+      <ModelQuotas name='a/b' selectedGroup='vip' />
+    </QueryClientProvider>
+  )
+  expect(await screen.findByText('Requests: 9')).toBeVisible()
+  expect(api.get).toHaveBeenLastCalledWith('/api/user/rate_limit', {
+    params: { model: 'a/b', group: 'vip' },
+  })
+  client.clear()
+})
+
+test('guests do not request account-specific model quotas', () => {
+  const client = new QueryClient()
+  render(
+    <QueryClientProvider client={client}>
+      <ModelQuotas name='a/b' />
+    </QueryClientProvider>
+  )
+  expect(api.get).not.toHaveBeenCalled()
+  expect(screen.queryByText('Model quotas')).not.toBeInTheDocument()
+  client.clear()
 })

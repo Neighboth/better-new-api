@@ -138,7 +138,7 @@ func TestDonationCatalogKeepsMethodsDistinctAndHonorsGlobalMinimum(t *testing.T)
 	})
 	operation_setting.MinTopUp = 8
 	operation_setting.PayAddress, operation_setting.EpayId, operation_setting.EpayKey = "https://default.invalid", "fixture", "fixture"
-	operation_setting.PayMethods = []map[string]string{{"type": "card"}, {"type": "CARD", "min_topup": "10.001"}, {"type": "custom"}, {"type": "crypto"}, {"type": "nowpayments"}, {"type": "cryptonow"}, {"type": "epayvista"}, {"type": "paygate"}}
+	operation_setting.PayMethods = []map[string]string{{"type": "card"}, {"type": "CARD", "min_topup": "10.001"}, {"type": "custom"}, {"type": "crypto"}}
 	common.OptionMap = map[string]string{"CryptoMinTopup": "3", "CryptoWallets": `[{"address":"incomplete"}]`, "DirectLinkProviders": `[{"id":"custom","url":"https://merchant.invalid/pay","min_topup":6}]`}
 	setting.CreemApiKey, setting.CreemWebhookSecret, setting.CreemProducts = "fixture", "fixture", `[{"productId":"paid","price":12.34,"currency":"USD"},{"productId":"low","price":7,"currency":"USD"},{"productId":"other","price":9,"currency":"EUR"}]`
 	active := map[string]string{}

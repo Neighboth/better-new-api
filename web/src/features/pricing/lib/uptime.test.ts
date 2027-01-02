@@ -69,8 +69,8 @@ describe('uptime of a model', () => {
   it('draws the slot of a model green or red and never a third colour', () => {
     // A slot without requests proves no failure: it is green, the tooltip of
     // the bar tells that the hour carried no request.
-    expect(bucketLevel(bucket(NOW, 0, 0))).toBe('unknown')
-    expect(bucketLevel(undefined)).toBe('unknown')
+    expect(bucketLevel(bucket(NOW, 0, 0))).toBe('ok')
+    expect(bucketLevel(undefined)).toBe('ok')
     expect(bucketLevel(bucket(NOW, 10, 0))).toBe('ok')
     // A slot that lost a request of a hundred is red, the strip has no yellow
     // state between a good hour and a failed one.
@@ -217,7 +217,7 @@ describe('barsFromHistory', () => {
     // their bar says that the hour carried no request.
     const bars = barsFromHistory([null, null, 100], NOW * 1000)
     expect(bars).toHaveLength(24)
-    expect(bars.slice(0, 21).every((bar) => bar.level === 'unknown')).toBe(true)
+    expect(bars.slice(0, 21).every((bar) => bar.level === 'ok')).toBe(true)
     expect(bars.slice(0, 21).every((bar) => bar.requests === 0)).toBe(true)
     expect(bars[23].level).toBe('ok')
     expect(bars[23].requests).toBeUndefined()
@@ -231,9 +231,9 @@ describe('barsFromHistory', () => {
     const bars = barsFromHistory(history, NOW * 1000)
     expect(bars[20].level).toBe('bad')
     expect(bars[20].requests).toBeUndefined()
-    expect(bars[21].level).toBe('unknown')
-    expect(bars[22].level).toBe('unknown')
-    expect(bars[23].level).toBe('unknown')
+    expect(bars[21].level).toBe('ok')
+    expect(bars[22].level).toBe('ok')
+    expect(bars[23].level).toBe('ok')
   })
 
   it('never reads a low rate as a fraction of a perfect hour', () => {
@@ -247,7 +247,7 @@ describe('barsFromHistory', () => {
   it('draws an empty history as a green day without a measurement', () => {
     const bars = barsFromHistory(undefined, NOW * 1000)
     expect(bars).toHaveLength(24)
-    expect(bars.every((bar) => bar.level === 'unknown')).toBe(true)
+    expect(bars.every((bar) => bar.level === 'ok')).toBe(true)
     expect(bars.every((bar) => bar.requests === 0)).toBe(true)
   })
 })

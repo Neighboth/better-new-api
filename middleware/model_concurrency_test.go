@@ -38,30 +38,24 @@ func modelConcurrencyFixture(t *testing.T, useRedis bool) {
 	}
 }
 
-func TestModelConcurrencyGlobalSpansGroupsAndGroupDenialReleasesGlobalSlot(t *testing.T) {
+func TestConcurrencyDefaultIsPerGroupAndOverridesReplaceIt(t *testing.T) {
 	for _, backend := range []string{"memory", "redis"} {
 		t.Run(backend, func(t *testing.T) {
 			modelConcurrencyFixture(t, backend == "redis")
-			require.NoError(t, setting.UpdateModelRequestConcurrency("2"))
+			require.NoError(t, setting.UpdateModelRequestConcurrency("1"))
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			globalRelease, allowed, err := takeModelConcurrency(ctx, cancel, "model-concurrency-global:61", 2)
+			release, allowed, err := takeModelConcurrency(ctx, cancel, "model-concurrency:61:inherited", 1)
 			require.NoError(t, err)
 			require.True(t, allowed)
-			var releaseOnce sync.Once
-			defer releaseOnce.Do(globalRelease)
-			groupRelease, allowed, err := takeModelConcurrency(ctx, cancel, "model-concurrency:61:limited", 1)
-			require.NoError(t, err)
-			require.True(t, allowed)
-			defer groupRelease()
+			defer release()
 			router := modelConcurrencyRouter(func(c *gin.Context) { c.Status(http.StatusNoContent) })
-			assert.Equal(t, http.StatusTooManyRequests, performRateLimitRequest(router, "/limited/61", "192.0.2.1:1234").Code)
-			assert.Equal(t, http.StatusNoContent, performRateLimitRequest(router, "/other/61", "192.0.2.1:1234").Code, "the group rejection must release its global allowance")
-			require.NoError(t, setting.UpdateModelRequestConcurrency("1"))
-			assert.Equal(t, http.StatusTooManyRequests, performRateLimitRequest(router, "/zero/61", "192.0.2.1:1234").Code, "global limits apply even to groups without a group limit")
-			assert.Equal(t, http.StatusNoContent, performRateLimitRequest(router, "/other/62", "192.0.2.1:1234").Code, "another user has an independent global allowance")
-			releaseOnce.Do(globalRelease)
-			assert.Equal(t, http.StatusNoContent, performRateLimitRequest(router, "/zero/61", "192.0.2.1:1234").Code)
+			assert.Equal(t, http.StatusTooManyRequests, performRateLimitRequest(router, "/inherited/61", "192.0.2.1:1234").Code)
+			assert.Equal(t, http.StatusNoContent, performRateLimitRequest(router, "/another/61", "192.0.2.1:1234").Code, "default limits are independent for each group")
+			assert.Equal(t, http.StatusNoContent, performRateLimitRequest(router, "/zero/61", "192.0.2.1:1234").Code, "explicit zero overrides the default")
+			assert.Equal(t, http.StatusNoContent, performRateLimitRequest(router, "/inherited/62", "192.0.2.1:1234").Code, "users have independent allowances")
+			require.NoError(t, setting.UpdateModelRequestConcurrencyGroup(`{"inherited":2}`))
+			assert.Equal(t, http.StatusNoContent, performRateLimitRequest(router, "/inherited/61", "192.0.2.1:1234").Code, "group override replaces the lower default")
 		})
 	}
 }

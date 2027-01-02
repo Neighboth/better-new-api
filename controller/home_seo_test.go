@@ -22,11 +22,11 @@ func TestHomeSnapshotExposesReadableTextWithoutExecutingMarkup(t *testing.T) {
 		t.Run(root, func(t *testing.T) {
 			page := `<html><body>` + root + `</div><script src="app.js"></script></body></html>`
 			result := renderHomeSnapshot(page, `<h1>Public home</h1><p>Readable without JavaScript &amp; iframe execution.</p><script>privateExecutable()</script>`, "https://gateway.example")
-			require.Contains(t, result, root+`<main data-homepage-snapshot>`)
+			require.Contains(t, result, root+`<noscript><main data-homepage-snapshot><pre style="white-space:pre-wrap;overflow-wrap:anywhere">`)
 			assert.Contains(t, result, "Public home")
 			assert.Contains(t, result, "Readable without JavaScript &amp; iframe execution.")
 			assert.NotContains(t, result, "privateExecutable")
-			assert.Contains(t, result, `</main></div><script src="app.js"></script>`)
+			assert.Contains(t, result, `</pre></main></noscript></div><script src="app.js"></script>`)
 			assert.Equal(t, 1, strings.Count(result, root))
 		})
 	}

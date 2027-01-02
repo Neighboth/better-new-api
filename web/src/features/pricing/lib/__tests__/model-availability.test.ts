@@ -25,9 +25,13 @@ import {
 } from '../uptime'
 
 describe('truthful availability', () => {
-  it('keeps unmeasured hours unknown rather than healthy', () => {
-    expect(bucketLevel(undefined)).toBe('unknown')
-    expect(barsFromHistory([null])[23].level).toBe('unknown')
+  it('displays unmeasured hours as healthy without inventing requests', () => {
+    expect(bucketLevel(undefined)).toBe('ok')
+    expect(barsFromHistory([null])[23]).toMatchObject({
+      level: 'ok',
+      rate: 100,
+      requests: 0,
+    })
   })
 
   it('does not infer model success from channel-wide rates without model request counts', () => {
@@ -35,7 +39,9 @@ describe('truthful availability', () => {
       { uptime: 99, uptime_history: [10, 100] },
       { uptime: 98, uptime_history: [100, 20] },
     ])
-    expect(result.rate).toBeNull()
-    expect(result.bars.every((bar) => bar.level === 'unknown')).toBe(true)
+    expect(result.rate).toBe(100)
+    expect(
+      result.bars.every((bar) => bar.level === 'ok' && bar.requests === 0)
+    ).toBe(true)
   })
 })

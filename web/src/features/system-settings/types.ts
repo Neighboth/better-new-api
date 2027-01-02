@@ -919,6 +919,9 @@ export type OperationsSettings = {
   'playground_setting.prompt_optimizer_model'?: string
   'playground_setting.prompt_optimizer_system_prompt'?: string
   'playground_setting.code_execution_enabled'?: boolean
+  'playground_setting.code_exec_use_server_ip'?: boolean
+  'playground_setting.code_exec_source_ip_pool'?: string
+  'playground_setting.code_exec_per_container_swap_mb'?: number
   'playground_setting.code_exec_per_container_ram_mb'?: number
   'playground_setting.code_exec_per_container_storage_mb'?: number
   'playground_setting.code_exec_per_container_cpu_percent'?: number

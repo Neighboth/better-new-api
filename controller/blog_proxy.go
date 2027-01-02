@@ -44,7 +44,7 @@ const (
 	blogProxyRenderMaxBytes   = 2 << 20
 	blogProxyTimeout          = 25 * time.Second
 	blogProxyRenderTimeout    = 30 * time.Second
-	blogProxyBrowserUserAgent = "NewAPI-BlogDocumentProxy/1.0"
+	blogProxyBrowserUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36"
 	blogProxyMaxHeaderCount   = 32
 	blogProxyMaxHeaderName    = 64
 	blogProxyMaxHeaderValue   = 2048
@@ -234,7 +234,7 @@ func blogProxyRequestHeaders(in http.Header) (http.Header, error) {
 		if _, forbidden := blogProxyForbiddenHeaders[lower]; forbidden {
 			continue
 		}
-		if strings.HasPrefix(lower, "proxy-") || strings.HasPrefix(lower, "x-forwarded-") || strings.HasPrefix(lower, "sec-") || strings.HasPrefix(lower, "x-blog-") || lower == "new-api-user" {
+		if strings.HasPrefix(lower, "proxy-") || strings.HasPrefix(lower, "x-forwarded-") || (strings.HasPrefix(lower, "sec-") && !strings.HasPrefix(lower, "sec-ch-ua")) || strings.HasPrefix(lower, "x-blog-") || lower == "new-api-user" {
 			continue
 		}
 		if name == "" || len(name) > blogProxyMaxHeaderName {
@@ -409,10 +409,15 @@ func BlogProxy(c *gin.Context) {
 	if upstream.Header.Get("Accept-Language") == "" {
 		upstream.Header.Set("Accept-Language", "en-US,en;q=0.9")
 	}
-	if render {
+	if upstream.Header.Get("User-Agent") == "" {
 		upstream.Header.Set("User-Agent", blogProxyBrowserUserAgent)
-	} else {
-		upstream.Header.Set("User-Agent", "NewAPI-BlogProxy/1.0")
+	}
+	if render {
+		upstream.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8")
+		upstream.Header.Set("Sec-Fetch-Dest", "iframe")
+		upstream.Header.Set("Sec-Fetch-Mode", "navigate")
+		upstream.Header.Set("Sec-Fetch-Site", "cross-site")
+		upstream.Header.Set("Upgrade-Insecure-Requests", "1")
 	}
 
 	client := blogProxyHTTPClient()

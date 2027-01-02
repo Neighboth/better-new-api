@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -308,33 +309,38 @@ func TestProxyHealthURLChangeInvalidatesMeasurements(t *testing.T) {
 	assert.Empty(t, saved.EgressIP)
 }
 
-func TestProxyPoolAssignmentRejectsNonAnonymousChannelsAndPreservesBindings(t *testing.T) {
+func TestMultiKeyAssignmentsUseOnlyManualProxies(t *testing.T) {
 	db := proxyTestDB(t)
 	ch := model.Channel{Id: 101, Type: constant.ChannelTypeOpenAI, Key: "fixture", ChannelInfo: model.ChannelInfo{IsMultiKey: true, MultiKeySize: 1}}
 	require.NoError(t, db.Create(&ch).Error)
-	p := model.ProxyPoolProxy{Enabled: true, URL: "http://192.0.2.8:8080", LastTestStatus: "ok", LastTestedAt: time.Now().Unix(), EgressIP: "203.0.113.8"}
-	require.NoError(t, db.Create(&p).Error)
-	require.NoError(t, model.ReplaceProxyPoolAssignments(ch.Id, map[int]int{0: p.Id}))
-	for _, handler := range []gin.HandlerFunc{AutoAssignProxyPool, AssignProxyPoolManual} {
+	manual := model.ProxyPoolProxy{Enabled: true, URL: "http://192.0.2.8:8080", LastTestStatus: "ok", LastTestedAt: time.Now().Unix(), EgressIP: "203.0.113.8"}
+	public := manual
+	public.URL = "http://192.0.2.9:8080"
+	public.SourceName = "public-feed"
+	require.NoError(t, db.Create(&manual).Error)
+	require.NoError(t, db.Create(&public).Error)
+	for _, selection := range []struct {
+		id      int
+		success bool
+	}{{manual.Id, true}, {public.Id, false}} {
 		w := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(w)
 		c.Params = gin.Params{{Key: "id", Value: "101"}}
-		c.Request = httptest.NewRequest(http.MethodPost, "/assign", strings.NewReader(`{"channel_id":101,"proxy_ids":[1]}`))
-		handler(c)
+		c.Request = httptest.NewRequest(http.MethodPost, "/assign", strings.NewReader(fmt.Sprintf(`{"channel_id":101,"proxy_ids":[%d]}`, selection.id)))
+		AssignProxyPoolManual(c)
 		var res struct {
 			Success bool `json:"success"`
 		}
 		require.NoError(t, common.Unmarshal(w.Body.Bytes(), &res))
-		assert.False(t, res.Success, w.Body.String())
-		assert.Contains(t, w.Body.String(), "Proxy pools are only available for anonymous channels")
-		assignments, err := model.ListProxyPoolAssignments(ch.Id)
+		assert.Equal(t, selection.success, res.Success, w.Body.String())
+		bindings, err := model.ListProxyPoolAssignments(ch.Id)
 		require.NoError(t, err)
-		require.Len(t, assignments, 1)
-		assert.Equal(t, p.Id, assignments[0].ProxyId)
+		require.Len(t, bindings, 1)
+		assert.Equal(t, manual.Id, bindings[0].ProxyId)
 	}
 	eligible, err := model.ListMultiKeyChannels()
 	require.NoError(t, err)
-	assert.Empty(t, eligible, "non-anonymous multi-key channels cannot be rebalanced into the pool")
+	require.Len(t, eligible, 1)
 }
 
 func TestBatchDeleteProxyPoolProxiesHandlerRemovesSelection(t *testing.T) {

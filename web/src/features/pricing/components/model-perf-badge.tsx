@@ -28,6 +28,7 @@ import { cn } from '@/lib/utils'
 import {
   bucketLevel,
   fillBuckets,
+  NO_REQUEST_RATE,
   uptimePercent,
   type PerfBar,
   type UptimeLevel,
@@ -64,7 +65,7 @@ export const PERF_BAR_COUNT = 24
 export type { PerfBar }
 const PERF_BAR_WIDTH_SECONDS = 3600
 
-/** Silence is unknown, never evidence of a successful request. */
+/** Idle hours are healthy in the display; counters and tooltips stay factual. */
 const BAR_CLASS: Record<UptimeLevel, string> = {
   ok: 'bg-emerald-500',
   bad: 'bg-destructive',
@@ -99,8 +100,8 @@ function buildPerfBars(
       nowMs
     ).map((bucket) => ({
       ts: bucket.ts,
-      level: 'unknown' as UptimeLevel,
-      rate: 0,
+      level: 'ok' as UptimeLevel,
+      rate: NO_REQUEST_RATE,
       requests: 0,
     }))
   }
@@ -114,7 +115,7 @@ function buildPerfBars(
   return buckets.map((bucket) => ({
     ts: bucket.ts,
     level: bucketLevel(bucket),
-    rate: bucket.request_count > 0 ? bucket.success_rate : 0,
+    rate: bucket.request_count > 0 ? bucket.success_rate : NO_REQUEST_RATE,
     requests: bucket.request_count,
   }))
 }
@@ -131,7 +132,7 @@ function useModelPerfData(perf: ModelPerfBadgeData | undefined) {
 
     // Shared-channel probes cannot establish this model's measurements.
     const measuredRate = uptimePercent(perf?.uptime_buckets)
-    const rate = measuredRate ?? null
+    const rate = measuredRate ?? NO_REQUEST_RATE
 
     const bars = buildPerfBars(perf)
     return {

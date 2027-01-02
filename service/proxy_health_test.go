@@ -326,7 +326,7 @@ func TestBatchProviderCooldownStopsBeforeLocalFallback(t *testing.T) {
 	assert.EqualValues(t, 1, calls.Load())
 }
 
-func TestProxyPoolLegacyNonAnonymousAssignmentFailsClosed(t *testing.T) {
+func TestMultiKeyProxyDispatchAcceptsManualAndRejectsPublic(t *testing.T) {
 	db := healthTestDB(t)
 	require.NoError(t, db.AutoMigrate(&model.ProxyPoolAssignment{}))
 	common.OptionMapRWMutex.Lock()
@@ -345,6 +345,13 @@ func TestProxyPoolLegacyNonAnonymousAssignmentFailsClosed(t *testing.T) {
 	if route.Release != nil {
 		route.Release()
 	}
+	require.NoError(t, err)
+	assert.Equal(t, p.URL, route.URL)
+	require.NoError(t, db.Model(&p).Update("source_name", "public-feed").Error)
+	route, err = AcquireRelayProxy(101, 0, false, "")
+	if route.Release != nil {
+		route.Release()
+	}
 	require.Error(t, err)
-	assert.Empty(t, route.URL, "a legacy binding must not leak traffic through the pool or direct egress")
+	assert.Empty(t, route.URL, "public feed assignments must fail closed for ordinary channels")
 }

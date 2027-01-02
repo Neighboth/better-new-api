@@ -80,5 +80,8 @@ func ModelRequestConcurrencyGroup2JSONString() string {
 func GetGroupConcurrencyLimit(group string) int {
 	modelConcurrency.RLock()
 	defer modelConcurrency.RUnlock()
-	return modelConcurrency.groups[group]
+	if limit, overridden := modelConcurrency.groups[group]; overridden {
+		return limit
+	}
+	return modelConcurrency.global
 }

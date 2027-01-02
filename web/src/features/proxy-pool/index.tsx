@@ -220,9 +220,7 @@ export function ProxyPool() {
       for (const id of selectedProxyIds) {
         const res = await testProxy(id)
         if (!res.success || !res.data) {
-          toast.error(
-            res.message || t('Proxy could not be tested')
-          )
+          toast.error(res.message || t('Proxy could not be tested'))
           return
         }
         if (res.data.skipped) {
@@ -880,9 +878,7 @@ export function ProxyPool() {
         return
       }
       if (data.rate_limited || data.status === 'rate_limited') {
-        toast.error(
-          data.error?.trim() || t('Rate limited (429)')
-        )
+        toast.error(data.error?.trim() || t('Rate limited (429)'))
       } else if (data.ok) {
         toast.success(
           t('Proxy reachable - egress IP {{ip}} ({{latency}} ms)', {
@@ -1192,7 +1188,8 @@ export function ProxyPool() {
                                     <span
                                       className='text-destructive text-xs'
                                       title={
-                                        proxy.last_test_error || t('Test failed')
+                                        proxy.last_test_error ||
+                                        t('Test failed')
                                       }
                                     >
                                       {t('Fail')} ·{' '}
@@ -1402,449 +1399,474 @@ export function ProxyPool() {
               </CardContent>
             </Card>
 
-            <Card>
-              <CardHeader className='flex flex-row flex-wrap items-center justify-between gap-3'>
-                <div>
-                  <CardTitle>{t('Anonymous channel assignments')}</CardTitle>
-                  <CardDescription className='mt-1.5'>
-                    {t(
-                      'Managed proxy pools are available only for anonymous channels. Assignments require a recent successful egress check; this does not confirm a successful response from the channel.'
-                    )}
-                  </CardDescription>
-                </div>
-                <Button
-                  variant='outline'
-                  size='sm'
-                  disabled={rebalanceMutation.isPending || enabledCount === 0}
-                  onClick={() => rebalanceMutation.mutate()}
-                  className='shrink-0'
-                >
-                  {rebalanceMutation.isPending ? (
-                    <Loader2 className='mr-1.5 h-3.5 w-3.5 animate-spin' />
-                  ) : (
-                    <RefreshCw className='mr-1.5 h-3.5 w-3.5' />
-                  )}
-                  {t('Rebalance All')}
-                </Button>
-              </CardHeader>
-              <CardContent>
-                {(() => {
-                  if (channelsQuery.isLoading) {
-                    return (
-                      <div className='text-muted-foreground flex h-24 items-center justify-center text-sm'>
-                        <Loader2 className='mr-2 h-4 w-4 animate-spin' />
-                        {t('Loading')}
-                      </div>
-                    )
-                  }
-                  if (channelsQuery.isError) {
-                    return (
-                      <div className='border-destructive/40 bg-destructive/5 rounded-lg border p-4 text-sm'>
-                        {t('Channels could not be loaded')}
-                      </div>
-                    )
-                  }
-                  if ((channelsQuery.data ?? []).length === 0) {
-                    return (
-                      <p className='text-muted-foreground text-sm'>
-                        {t(
-                          'No anonymous channels found. Create one from the Channels page first.'
-                        )}
-                      </p>
-                    )
-                  }
-                  return (
-                    <Table>
-                      <TableHeader>
-                        <TableRow>
-                          <TableHead>{t('Channel')}</TableHead>
-                          <TableHead>{t('Keys')}</TableHead>
-                          <TableHead>{t('Assigned')}</TableHead>
-                          <TableHead className='w-[180px] text-right'>
-                            {t('Actions')}
-                          </TableHead>
-                        </TableRow>
-                      </TableHeader>
-                      <TableBody>
-                        {(channelsQuery.data ?? []).map((channel) => {
-                          const isAnon =
-                            channel.type === 65 ||
-                            channel.type === 68 ||
-                            channel.type === 69
-                          const isPsiphon =
-                            isAnon && Boolean(channel.psiphon_enabled)
-                          const channelDisabled = channel.status !== 1
-                          const hasProxies = channel.assigned_keys > 0
-                          const liveDetail =
-                            channelDetailData?.channel.id === channel.id
-                              ? channelDetailData
-                              : null
-                          const vgActive =
-                            liveDetail?.vpngate?.active_slots ??
-                            channel.vpngate_active_slots ??
-                            0
-                          const vgTargetRaw =
-                            liveDetail?.vpngate?.target_slots ??
-                            channel.vpngate_target_slots
-                          const vgTarget =
-                            typeof vgTargetRaw === 'number' && vgTargetRaw > 0
-                              ? vgTargetRaw
-                              : 24
-                          const psiphonTargetRaw =
-                            liveDetail?.psiphon?.target_tunnels ??
-                            channel.psiphon_target_tunnels
-                          const psiphonTarget =
-                            typeof psiphonTargetRaw === 'number' &&
-                            psiphonTargetRaw > 0
-                              ? psiphonTargetRaw
-                              : 24
-                          const psiphonStatus =
-                            liveDetail?.psiphon?.status ??
-                            channel.psiphon_status
-                          const psiphonError =
-                            liveDetail?.psiphon?.last_error ||
-                            channel.psiphon_error ||
-                            ''
-                          const psiphonEgressIP =
-                            liveDetail?.psiphon?.egress_ip ||
-                            channel.psiphon_egress_ip ||
-                            ''
-                          let psCount = connectedPsiphonTunnels(
-                            channel.psiphon_status,
-                            channel.psiphon_tunnel_count
-                          )
-                          if (liveDetail) {
-                            psCount = connectedPsiphonTunnels(
-                              liveDetail.psiphon?.status,
-                              liveDetail.psiphon?.tunnel_count
+            {([true, false] as const).map((anonymous) => {
+              const channels = (channelsQuery.data ?? []).filter(
+                (channel) => [65, 68, 69].includes(channel.type) === anonymous
+              )
+              return (
+                <Card key={String(anonymous)}>
+                  <CardHeader className='flex flex-row flex-wrap items-center justify-between gap-3'>
+                    <div>
+                      <CardTitle>
+                        {anonymous
+                          ? t('Anonymous channel assignments')
+                          : t('Multi-key channel assignments')}
+                      </CardTitle>
+                      <CardDescription className='mt-1.5'>
+                        {anonymous
+                          ? t(
+                              'Anonymous channels can use managed tunnels and proxy pools.'
                             )
-                          }
-                          const warpActive =
-                            (liveDetail?.warp?.status ??
-                              channel.warp_status) === 'connected'
-                              ? 1
-                              : 0
-                          const proxyListTotal =
-                            publicListsQuery.data?.total ??
-                            channel.proxy_list_total ??
-                            0
-                          const assignedSummary = [
-                            `Psiphon ${psCount}/${psiphonTarget}`,
-                            `VPNGate ${vgActive}/${vgTarget}`,
-                            `WARP ${warpActive}/1`,
-                            `${t('Proxy Lists')} ${proxyListTotal}`,
-                          ].join(' · ')
-                          let isComplete =
-                            channel.assigned_keys === channel.multi_key_size
-                          if (channelDisabled) {
-                            isComplete = false
-                          } else if (isPsiphon) {
-                            isComplete =
-                              psiphonStatus === 'connected' || vgActive > 0
-                          } else if (isAnon) {
-                            isComplete = hasProxies
-                          }
-                          const canRevert = hasProxies || isPsiphon
-                          let statusNode: ReactNode
-                          if (channelDisabled) {
-                            statusNode = (
-                              <Badge variant='secondary'>
-                                {t('Channel disabled')}
-                              </Badge>
-                            )
-                          } else if (isPsiphon) {
-                            const psConnected = psCount > 0
-                            const psError = psiphonStatus === 'error'
-                            const hasAnyHealthy = vgActive > 0 || psConnected
-                            let psShortLabel = t('Connecting...')
-                            if (psConnected && psiphonEgressIP) {
-                              psShortLabel = psiphonEgressIP
-                            } else if (psConnected) {
-                              psShortLabel = t('Connected')
-                            } else if (psiphonStatus === 'vpngate_only') {
-                              psShortLabel = t('Standby')
-                            } else if (psiphonStatus === 'reconnecting') {
-                              psShortLabel = t('Reconnecting...')
-                            } else if (psError) {
-                              psShortLabel = t('Unavailable')
-                            }
-                            let psBadgeClass =
-                              'border-amber-500/40 text-amber-600 dark:text-amber-400'
-                            if (hasAnyHealthy) {
-                              psBadgeClass =
-                                'border-emerald-500/40 bg-emerald-500/5 text-emerald-600 dark:text-emerald-400'
-                            } else if (psError) {
-                              psBadgeClass =
-                                'border-destructive/40 text-destructive'
-                            }
-                            statusNode = (
-                              <Badge
-                                variant='outline'
-                                className={cn(psBadgeClass)}
-                                title={
-                                  psiphonError ||
-                                  `${assignedSummary} · ${psShortLabel}`
-                                }
-                              >
-                                {assignedSummary}
-                              </Badge>
-                            )
-                          } else {
-                            statusNode = (
-                              <Badge
-                                variant={
-                                  channel.assigned_keys === 0
-                                    ? 'secondary'
-                                    : 'outline'
-                                }
-                                className={cn(
-                                  isComplete ? 'text-emerald-600' : undefined
-                                )}
-                              >
-                                {channel.assigned_keys} /{' '}
-                                {isAnon ? '∞' : channel.multi_key_size}
-                              </Badge>
-                            )
-                          }
-                          return (
-                            <TableRow
-                              key={channel.id}
-                              className={cn(channelDisabled && 'opacity-60')}
-                            >
-                              <TableCell>
-                                <div className='font-medium'>
-                                  {channel.name}
-                                </div>
-                                <div className='text-muted-foreground text-xs'>
-                                  #{channel.id}
-                                </div>
-                              </TableCell>
-                              <TableCell>
-                                {isAnon ? '∞' : channel.multi_key_size}
-                              </TableCell>
-                              <TableCell>{statusNode}</TableCell>
-                              <TableCell>
-                                <div className='flex justify-end gap-1'>
-                                  <TooltipProvider>
-                                    <Tooltip>
-                                      <TooltipTrigger
-                                        render={
-                                          <Button
-                                            size='icon'
-                                            variant='ghost'
-                                            onClick={() => {
-                                              setAssignmentsPage(1)
-                                              setDetailChannelId(channel.id)
-                                            }}
-                                            aria-label={t('Channel detail')}
-                                          >
-                                            <Info className='h-4 w-4' />
-                                          </Button>
-                                        }
-                                      />
-                                      <TooltipContent>
-                                        {t('Channel detail')}
-                                      </TooltipContent>
-                                    </Tooltip>
-
-                                    {/* Anonymous channels (OpenCode, Kilo Code, OHVCloud): Unified VPNGate + Psiphon button */}
-                                    {isAnon &&
-                                      !isPsiphon &&
-                                      !hasProxies &&
-                                      !channelDisabled && (
-                                        <Tooltip>
-                                          <TooltipTrigger
-                                            render={
-                                              <Button
-                                                size='icon'
-                                                variant='ghost'
-                                                disabled={
-                                                  psiphonAssignMutation.isPending &&
-                                                  psiphonAssignMutation.variables ===
-                                                    channel.id
-                                                }
-                                                onClick={() =>
-                                                  psiphonAssignMutation.mutate(
-                                                    channel.id
-                                                  )
-                                                }
-                                                aria-label={t(
-                                                  'Enable VPNGate + Psiphon'
-                                                )}
-                                              >
-                                                {psiphonAssignMutation.isPending &&
-                                                psiphonAssignMutation.variables ===
-                                                  channel.id ? (
-                                                  <Loader2 className='h-4 w-4 animate-spin' />
-                                                ) : (
-                                                  <Shield className='h-4 w-4' />
-                                                )}
-                                              </Button>
-                                            }
-                                          />
-                                          <TooltipContent className='max-w-xs'>
-                                            <div>
-                                              {t(
-                                                'Enable VPNGate + Psiphon (Multi-Tunnel Pool + Failover)'
-                                              )}
-                                            </div>
-                                            <div className='mt-1 text-[11px] opacity-80'>
-                                              {assignedSummary}
-                                            </div>
-                                          </TooltipContent>
-                                        </Tooltip>
-                                      )}
-
-                                    {/* Unified VPNGate + Psiphon active: Rotate IP button (Manual & Evenly hidden) */}
-                                    {isPsiphon && !channelDisabled && (
-                                      <Tooltip>
-                                        <TooltipTrigger
-                                          render={
-                                            <Button
-                                              size='icon'
-                                              variant='ghost'
-                                              disabled={
-                                                psiphonRotateMutation.isPending &&
-                                                psiphonRotateMutation.variables ===
-                                                  channel.id
-                                              }
-                                              onClick={() =>
-                                                psiphonRotateMutation.mutate(
-                                                  channel.id
-                                                )
-                                              }
-                                              aria-label={t(
-                                                'Rotate VPNGate + Psiphon IP'
-                                              )}
-                                            >
-                                              {psiphonRotateMutation.isPending &&
-                                              psiphonRotateMutation.variables ===
-                                                channel.id ? (
-                                                <Loader2 className='h-4 w-4 animate-spin' />
-                                              ) : (
-                                                <RefreshCw className='h-4 w-4' />
-                                              )}
-                                            </Button>
-                                          }
-                                        />
-                                        <TooltipContent>
-                                          {t('Rotate VPNGate + Psiphon IP')}
-                                        </TooltipContent>
-                                      </Tooltip>
-                                    )}
-
-                                    {/* Manual & Evenly assign hidden when Psiphon is bound or the channel is disabled */}
-                                    {!isPsiphon && !channelDisabled && (
-                                      <>
-                                        <Tooltip>
-                                          <TooltipTrigger
-                                            render={
-                                              <Button
-                                                size='icon'
-                                                variant='ghost'
-                                                disabled={
-                                                  manualAssignMutation.isPending
-                                                }
-                                                onClick={() => {
-                                                  setManualAssignTarget(
-                                                    channel.id
-                                                  )
-                                                }}
-                                                aria-label={t(
-                                                  'Assign manually'
-                                                )}
-                                              >
-                                                <ListChecks className='h-4 w-4' />
-                                              </Button>
-                                            }
-                                          />
-                                          <TooltipContent>
-                                            {t('Assign manually')}
-                                          </TooltipContent>
-                                        </Tooltip>
-                                        <Tooltip>
-                                          <TooltipTrigger
-                                            render={
-                                              <Button
-                                                size='icon'
-                                                variant='ghost'
-                                                disabled={
-                                                  (assignMutation.isPending &&
-                                                    assignMutation.variables ===
-                                                      channel.id) ||
-                                                  enabledCount === 0
-                                                }
-                                                onClick={() =>
-                                                  assignMutation.mutate(
-                                                    channel.id
-                                                  )
-                                                }
-                                                aria-label={t('Assign evenly')}
-                                              >
-                                                {assignMutation.isPending &&
-                                                  assignMutation.variables ===
-                                                    channel.id && (
-                                                    <Loader2 className='h-4 w-4 animate-spin' />
-                                                  )}
-                                                {(!assignMutation.isPending ||
-                                                  assignMutation.variables !==
-                                                    channel.id) &&
-                                                  isComplete && (
-                                                    <CheckCircle2 className='h-4 w-4 text-emerald-600' />
-                                                  )}
-                                                {(!assignMutation.isPending ||
-                                                  assignMutation.variables !==
-                                                    channel.id) &&
-                                                  !isComplete && (
-                                                    <Waypoints className='h-4 w-4' />
-                                                  )}
-                                              </Button>
-                                            }
-                                          />
-                                          <TooltipContent>
-                                            {t('Assign evenly')}
-                                          </TooltipContent>
-                                        </Tooltip>
-                                      </>
-                                    )}
-
-                                    <Tooltip>
-                                      <TooltipTrigger
-                                        render={
-                                          <Button
-                                            size='icon'
-                                            variant='ghost'
-                                            disabled={
-                                              clearMutation.isPending ||
-                                              !canRevert
-                                            }
-                                            onClick={() =>
-                                              setClearTarget(channel)
-                                            }
-                                            aria-label={t(
-                                              'Revert Distribution'
-                                            )}
-                                          >
-                                            <Undo2 className='h-4 w-4' />
-                                          </Button>
-                                        }
-                                      />
-                                      <TooltipContent>
-                                        {t('Revert Distribution')}
-                                      </TooltipContent>
-                                    </Tooltip>
-                                  </TooltipProvider>
-                                </div>
-                              </TableCell>
+                          : t(
+                              'Multi-key channels use only manually added proxies. Public proxy lists and managed tunnels are excluded.'
+                            )}
+                      </CardDescription>
+                    </div>
+                    <Button
+                      variant='outline'
+                      size='sm'
+                      disabled={
+                        rebalanceMutation.isPending || enabledCount === 0
+                      }
+                      onClick={() => rebalanceMutation.mutate()}
+                      className='shrink-0'
+                    >
+                      {rebalanceMutation.isPending ? (
+                        <Loader2 className='mr-1.5 h-3.5 w-3.5 animate-spin' />
+                      ) : (
+                        <RefreshCw className='mr-1.5 h-3.5 w-3.5' />
+                      )}
+                      {t('Rebalance All')}
+                    </Button>
+                  </CardHeader>
+                  <CardContent>
+                    {(() => {
+                      if (channelsQuery.isLoading) {
+                        return (
+                          <div className='text-muted-foreground flex h-24 items-center justify-center text-sm'>
+                            <Loader2 className='mr-2 h-4 w-4 animate-spin' />
+                            {t('Loading')}
+                          </div>
+                        )
+                      }
+                      if (channelsQuery.isError) {
+                        return (
+                          <div className='border-destructive/40 bg-destructive/5 rounded-lg border p-4 text-sm'>
+                            {t('Channels could not be loaded')}
+                          </div>
+                        )
+                      }
+                      if (channels.length === 0) {
+                        return (
+                          <p className='text-muted-foreground text-sm'>
+                            {t(
+                              'No eligible channels found. Create one from the Channels page first.'
+                            )}
+                          </p>
+                        )
+                      }
+                      return (
+                        <Table>
+                          <TableHeader>
+                            <TableRow>
+                              <TableHead>{t('Channel')}</TableHead>
+                              <TableHead>{t('Keys')}</TableHead>
+                              <TableHead>{t('Assigned')}</TableHead>
+                              <TableHead className='w-[180px] text-right'>
+                                {t('Actions')}
+                              </TableHead>
                             </TableRow>
-                          )
-                        })}
-                      </TableBody>
-                    </Table>
-                  )
-                })()}
-              </CardContent>
-            </Card>
+                          </TableHeader>
+                          <TableBody>
+                            {channels.map((channel) => {
+                              const isAnon =
+                                channel.type === 65 ||
+                                channel.type === 68 ||
+                                channel.type === 69
+                              const isPsiphon =
+                                isAnon && Boolean(channel.psiphon_enabled)
+                              const channelDisabled = channel.status !== 1
+                              const hasProxies = channel.assigned_keys > 0
+                              const liveDetail =
+                                channelDetailData?.channel.id === channel.id
+                                  ? channelDetailData
+                                  : null
+                              const vgActive =
+                                liveDetail?.vpngate?.active_slots ??
+                                channel.vpngate_active_slots ??
+                                0
+                              const vgTargetRaw =
+                                liveDetail?.vpngate?.target_slots ??
+                                channel.vpngate_target_slots
+                              const vgTarget =
+                                typeof vgTargetRaw === 'number' &&
+                                vgTargetRaw > 0
+                                  ? vgTargetRaw
+                                  : 24
+                              const psiphonTargetRaw =
+                                liveDetail?.psiphon?.target_tunnels ??
+                                channel.psiphon_target_tunnels
+                              const psiphonTarget =
+                                typeof psiphonTargetRaw === 'number' &&
+                                psiphonTargetRaw > 0
+                                  ? psiphonTargetRaw
+                                  : 24
+                              const psiphonStatus =
+                                liveDetail?.psiphon?.status ??
+                                channel.psiphon_status
+                              const psiphonError =
+                                liveDetail?.psiphon?.last_error ||
+                                channel.psiphon_error ||
+                                ''
+                              const psiphonEgressIP =
+                                liveDetail?.psiphon?.egress_ip ||
+                                channel.psiphon_egress_ip ||
+                                ''
+                              let psCount = connectedPsiphonTunnels(
+                                channel.psiphon_status,
+                                channel.psiphon_tunnel_count
+                              )
+                              if (liveDetail) {
+                                psCount = connectedPsiphonTunnels(
+                                  liveDetail.psiphon?.status,
+                                  liveDetail.psiphon?.tunnel_count
+                                )
+                              }
+                              const warpActive =
+                                (liveDetail?.warp?.status ??
+                                  channel.warp_status) === 'connected'
+                                  ? 1
+                                  : 0
+                              const proxyListTotal =
+                                publicListsQuery.data?.total ??
+                                channel.proxy_list_total ??
+                                0
+                              const assignedSummary = [
+                                `Psiphon ${psCount}/${psiphonTarget}`,
+                                `VPNGate ${vgActive}/${vgTarget}`,
+                                `WARP ${warpActive}/1`,
+                                `${t('Proxy Lists')} ${proxyListTotal}`,
+                              ].join(' · ')
+                              let isComplete =
+                                channel.assigned_keys === channel.multi_key_size
+                              if (channelDisabled) {
+                                isComplete = false
+                              } else if (isPsiphon) {
+                                isComplete =
+                                  psiphonStatus === 'connected' || vgActive > 0
+                              } else if (isAnon) {
+                                isComplete = hasProxies
+                              }
+                              const canRevert = hasProxies || isPsiphon
+                              let statusNode: ReactNode
+                              if (channelDisabled) {
+                                statusNode = (
+                                  <Badge variant='secondary'>
+                                    {t('Channel disabled')}
+                                  </Badge>
+                                )
+                              } else if (isPsiphon) {
+                                const psConnected = psCount > 0
+                                const psError = psiphonStatus === 'error'
+                                const hasAnyHealthy =
+                                  vgActive > 0 || psConnected
+                                let psShortLabel = t('Connecting...')
+                                if (psConnected && psiphonEgressIP) {
+                                  psShortLabel = psiphonEgressIP
+                                } else if (psConnected) {
+                                  psShortLabel = t('Connected')
+                                } else if (psiphonStatus === 'vpngate_only') {
+                                  psShortLabel = t('Standby')
+                                } else if (psiphonStatus === 'reconnecting') {
+                                  psShortLabel = t('Reconnecting...')
+                                } else if (psError) {
+                                  psShortLabel = t('Unavailable')
+                                }
+                                let psBadgeClass =
+                                  'border-amber-500/40 text-amber-600 dark:text-amber-400'
+                                if (hasAnyHealthy) {
+                                  psBadgeClass =
+                                    'border-emerald-500/40 bg-emerald-500/5 text-emerald-600 dark:text-emerald-400'
+                                } else if (psError) {
+                                  psBadgeClass =
+                                    'border-destructive/40 text-destructive'
+                                }
+                                statusNode = (
+                                  <Badge
+                                    variant='outline'
+                                    className={cn(psBadgeClass)}
+                                    title={
+                                      psiphonError ||
+                                      `${assignedSummary} · ${psShortLabel}`
+                                    }
+                                  >
+                                    {assignedSummary}
+                                  </Badge>
+                                )
+                              } else {
+                                statusNode = (
+                                  <Badge
+                                    variant={
+                                      channel.assigned_keys === 0
+                                        ? 'secondary'
+                                        : 'outline'
+                                    }
+                                    className={cn(
+                                      isComplete
+                                        ? 'text-emerald-600'
+                                        : undefined
+                                    )}
+                                  >
+                                    {channel.assigned_keys} /{' '}
+                                    {isAnon ? '∞' : channel.multi_key_size}
+                                  </Badge>
+                                )
+                              }
+                              return (
+                                <TableRow
+                                  key={channel.id}
+                                  className={cn(
+                                    channelDisabled && 'opacity-60'
+                                  )}
+                                >
+                                  <TableCell>
+                                    <div className='font-medium'>
+                                      {channel.name}
+                                    </div>
+                                    <div className='text-muted-foreground text-xs'>
+                                      #{channel.id}
+                                    </div>
+                                  </TableCell>
+                                  <TableCell>
+                                    {isAnon ? '∞' : channel.multi_key_size}
+                                  </TableCell>
+                                  <TableCell>{statusNode}</TableCell>
+                                  <TableCell>
+                                    <div className='flex justify-end gap-1'>
+                                      <TooltipProvider>
+                                        <Tooltip>
+                                          <TooltipTrigger
+                                            render={
+                                              <Button
+                                                size='icon'
+                                                variant='ghost'
+                                                onClick={() => {
+                                                  setAssignmentsPage(1)
+                                                  setDetailChannelId(channel.id)
+                                                }}
+                                                aria-label={t('Channel detail')}
+                                              >
+                                                <Info className='h-4 w-4' />
+                                              </Button>
+                                            }
+                                          />
+                                          <TooltipContent>
+                                            {t('Channel detail')}
+                                          </TooltipContent>
+                                        </Tooltip>
+
+                                        {/* Anonymous channels (OpenCode, Kilo Code, OHVCloud): Unified VPNGate + Psiphon button */}
+                                        {isAnon &&
+                                          !isPsiphon &&
+                                          !hasProxies &&
+                                          !channelDisabled && (
+                                            <Tooltip>
+                                              <TooltipTrigger
+                                                render={
+                                                  <Button
+                                                    size='icon'
+                                                    variant='ghost'
+                                                    disabled={
+                                                      psiphonAssignMutation.isPending &&
+                                                      psiphonAssignMutation.variables ===
+                                                        channel.id
+                                                    }
+                                                    onClick={() =>
+                                                      psiphonAssignMutation.mutate(
+                                                        channel.id
+                                                      )
+                                                    }
+                                                    aria-label={t(
+                                                      'Enable VPNGate + Psiphon'
+                                                    )}
+                                                  >
+                                                    {psiphonAssignMutation.isPending &&
+                                                    psiphonAssignMutation.variables ===
+                                                      channel.id ? (
+                                                      <Loader2 className='h-4 w-4 animate-spin' />
+                                                    ) : (
+                                                      <Shield className='h-4 w-4' />
+                                                    )}
+                                                  </Button>
+                                                }
+                                              />
+                                              <TooltipContent className='max-w-xs'>
+                                                <div>
+                                                  {t(
+                                                    'Enable VPNGate + Psiphon (Multi-Tunnel Pool + Failover)'
+                                                  )}
+                                                </div>
+                                                <div className='mt-1 text-[11px] opacity-80'>
+                                                  {assignedSummary}
+                                                </div>
+                                              </TooltipContent>
+                                            </Tooltip>
+                                          )}
+
+                                        {/* Unified VPNGate + Psiphon active: Rotate IP button (Manual & Evenly hidden) */}
+                                        {isPsiphon && !channelDisabled && (
+                                          <Tooltip>
+                                            <TooltipTrigger
+                                              render={
+                                                <Button
+                                                  size='icon'
+                                                  variant='ghost'
+                                                  disabled={
+                                                    psiphonRotateMutation.isPending &&
+                                                    psiphonRotateMutation.variables ===
+                                                      channel.id
+                                                  }
+                                                  onClick={() =>
+                                                    psiphonRotateMutation.mutate(
+                                                      channel.id
+                                                    )
+                                                  }
+                                                  aria-label={t(
+                                                    'Rotate VPNGate + Psiphon IP'
+                                                  )}
+                                                >
+                                                  {psiphonRotateMutation.isPending &&
+                                                  psiphonRotateMutation.variables ===
+                                                    channel.id ? (
+                                                    <Loader2 className='h-4 w-4 animate-spin' />
+                                                  ) : (
+                                                    <RefreshCw className='h-4 w-4' />
+                                                  )}
+                                                </Button>
+                                              }
+                                            />
+                                            <TooltipContent>
+                                              {t('Rotate VPNGate + Psiphon IP')}
+                                            </TooltipContent>
+                                          </Tooltip>
+                                        )}
+
+                                        {/* Manual & Evenly assign hidden when Psiphon is bound or the channel is disabled */}
+                                        {!isPsiphon && !channelDisabled && (
+                                          <>
+                                            <Tooltip>
+                                              <TooltipTrigger
+                                                render={
+                                                  <Button
+                                                    size='icon'
+                                                    variant='ghost'
+                                                    disabled={
+                                                      manualAssignMutation.isPending
+                                                    }
+                                                    onClick={() => {
+                                                      setManualAssignTarget(
+                                                        channel.id
+                                                      )
+                                                    }}
+                                                    aria-label={t(
+                                                      'Assign manually'
+                                                    )}
+                                                  >
+                                                    <ListChecks className='h-4 w-4' />
+                                                  </Button>
+                                                }
+                                              />
+                                              <TooltipContent>
+                                                {t('Assign manually')}
+                                              </TooltipContent>
+                                            </Tooltip>
+                                            <Tooltip>
+                                              <TooltipTrigger
+                                                render={
+                                                  <Button
+                                                    size='icon'
+                                                    variant='ghost'
+                                                    disabled={
+                                                      (assignMutation.isPending &&
+                                                        assignMutation.variables ===
+                                                          channel.id) ||
+                                                      enabledCount === 0
+                                                    }
+                                                    onClick={() =>
+                                                      assignMutation.mutate(
+                                                        channel.id
+                                                      )
+                                                    }
+                                                    aria-label={t(
+                                                      'Assign evenly'
+                                                    )}
+                                                  >
+                                                    {assignMutation.isPending &&
+                                                      assignMutation.variables ===
+                                                        channel.id && (
+                                                        <Loader2 className='h-4 w-4 animate-spin' />
+                                                      )}
+                                                    {(!assignMutation.isPending ||
+                                                      assignMutation.variables !==
+                                                        channel.id) &&
+                                                      isComplete && (
+                                                        <CheckCircle2 className='h-4 w-4 text-emerald-600' />
+                                                      )}
+                                                    {(!assignMutation.isPending ||
+                                                      assignMutation.variables !==
+                                                        channel.id) &&
+                                                      !isComplete && (
+                                                        <Waypoints className='h-4 w-4' />
+                                                      )}
+                                                  </Button>
+                                                }
+                                              />
+                                              <TooltipContent>
+                                                {t('Assign evenly')}
+                                              </TooltipContent>
+                                            </Tooltip>
+                                          </>
+                                        )}
+
+                                        <Tooltip>
+                                          <TooltipTrigger
+                                            render={
+                                              <Button
+                                                size='icon'
+                                                variant='ghost'
+                                                disabled={
+                                                  clearMutation.isPending ||
+                                                  !canRevert
+                                                }
+                                                onClick={() =>
+                                                  setClearTarget(channel)
+                                                }
+                                                aria-label={t(
+                                                  'Revert Distribution'
+                                                )}
+                                              >
+                                                <Undo2 className='h-4 w-4' />
+                                              </Button>
+                                            }
+                                          />
+                                          <TooltipContent>
+                                            {t('Revert Distribution')}
+                                          </TooltipContent>
+                                        </Tooltip>
+                                      </TooltipProvider>
+                                    </div>
+                                  </TableCell>
+                                </TableRow>
+                              )
+                            })}
+                          </TableBody>
+                        </Table>
+                      )
+                    })()}
+                  </CardContent>
+                </Card>
+              )
+            })}
           </div>
         </SectionPageLayout.Content>
       </SectionPageLayout>
@@ -2969,7 +2991,8 @@ export function ProxyPool() {
                                             '—'}
                                         </TableCell>
                                         <TableCell className='text-right font-mono text-xs'>
-                                          {exit.latency_ms && exit.latency_ms > 0
+                                          {exit.latency_ms &&
+                                          exit.latency_ms > 0
                                             ? `${exit.latency_ms} ms`
                                             : '—'}
                                         </TableCell>
@@ -3039,13 +3062,18 @@ export function ProxyPool() {
                           <span className='text-sm font-medium'>
                             {t('WARP Tunnel (Userspace WireGuard)')}
                           </span>
-                          <Badge variant='outline' className={cn(warpBadgeClass)}>
+                          <Badge
+                            variant='outline'
+                            className={cn(warpBadgeClass)}
+                          >
                             {warpStatusLabel}
                           </Badge>
                         </div>
                       </div>
                       <div className='bg-background/80 max-h-64 overflow-y-auto rounded-md border'>
-                        <Table aria-label={t('WARP Tunnel (Userspace WireGuard)')}>
+                        <Table
+                          aria-label={t('WARP Tunnel (Userspace WireGuard)')}
+                        >
                           <TableHeader>
                             <TableRow>
                               <TableHead className='w-14'>#</TableHead>
@@ -3059,7 +3087,9 @@ export function ProxyPool() {
                           </TableHeader>
                           <TableBody>
                             <TableRow>
-                              <TableCell className='font-mono text-xs'>#1</TableCell>
+                              <TableCell className='font-mono text-xs'>
+                                #1
+                              </TableCell>
                               <TableCell className='font-mono text-xs'>
                                 {channelDetailData.warp.egress_ip || '—'}
                               </TableCell>

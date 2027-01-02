@@ -11,7 +11,6 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
-	"github.com/QuantumNous/new-api/setting"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/google/uuid"
@@ -29,7 +28,7 @@ func setupVerifiedControllerDB(t *testing.T) *gorm.DB {
 	sqlDB, err := db.DB()
 	require.NoError(t, err)
 	sqlDB.SetMaxOpenConns(1)
-	require.NoError(t, db.AutoMigrate(&model.PaymentGatewayConfig{}, &model.PaymentOrder{}, &model.ModelDonation{}, &model.Model{}))
+	require.NoError(t, db.AutoMigrate(&model.PaymentOrder{}, &model.ModelDonation{}, &model.Model{}))
 	previous := model.DB
 	model.DB = db
 	t.Cleanup(func() { model.DB = previous; _ = sqlDB.Close() })
@@ -92,48 +91,13 @@ func TestVerifiedPaymentControllerRequestRecoveryIsOwnerScopedAndReadOnly(t *tes
 
 func TestVerifiedPaymentControllerConfigurationAndModelWritesRequirePermission(t *testing.T) {
 	setupVerifiedControllerDB(t)
-	for _, handler := range []gin.HandlerFunc{GetPaymentGatewayConfigs, SavePaymentGatewayConfig, GetModelDonationSettings, SaveModelDonationSettings} {
+	for _, handler := range []gin.HandlerFunc{GetModelDonationSettings, SaveModelDonationSettings} {
 		response := httptest.NewRecorder()
 		ctx, _ := gin.CreateTestContext(response)
 		ctx.Set("id", 42)
 		ctx.Set("role", common.RoleCommonUser)
-		ctx.Request = httptest.NewRequest("PUT", "/api/payments/config/nowpayments", strings.NewReader(`{}`))
+		ctx.Request = httptest.NewRequest("PUT", "/api/payments/config/stripe", strings.NewReader(`{}`))
 		handler(ctx)
 		assert.Equal(t, http.StatusForbidden, response.Code)
-	}
-}
-
-func TestVerifiedPaymentControllerRedactsSeparateCredentialsAndKeepsInactiveEditorMetadata(t *testing.T) {
-	db := setupVerifiedControllerDB(t)
-	config := setting.DefaultPaymentGateway(setting.GatewayNOWPayments)
-	config.Production.APIKey, config.Test.CallbackSecret = "local-production-key", "local-test-callback-secret"
-	require.NoError(t, model.SavePaymentGatewaySettings(config))
-	response := httptest.NewRecorder()
-	ctx, _ := gin.CreateTestContext(response)
-	ctx.Set("id", 1)
-	ctx.Set("role", common.RoleRootUser)
-	ctx.Request = httptest.NewRequest("GET", "/api/payments/config", nil)
-	GetPaymentGatewayConfigs(ctx)
-	assert.Equal(t, http.StatusOK, response.Code)
-	assert.NotContains(t, response.Body.String(), "local-production-key")
-	assert.NotContains(t, response.Body.String(), "local-test-callback-secret")
-	assert.Contains(t, response.Body.String(), `"api_key_set":true`)
-	require.NoError(t, db.Create(&model.Model{Id: 42, ModelName: "inactive-donation-model", Status: 0}).Error)
-	// Model.Status has a legacy default:1 tag; explicitly persist the disabled
-	// fixture instead of allowing GORM Create to substitute the active default.
-	require.NoError(t, db.Model(&model.Model{}).Where("id = ?", 42).Update("status", 0).Error)
-	require.NoError(t, db.Create(&model.ModelDonation{ModelID: 42, Enabled: true, Providers: `["nowpayments"]`}).Error)
-	for _, tc := range []struct {
-		handler gin.HandlerFunc
-		code    int
-	}{{GetModelDonationInfo, http.StatusNotFound}, {GetModelDonationSettings, http.StatusOK}} {
-		response = httptest.NewRecorder()
-		ctx, _ = gin.CreateTestContext(response)
-		ctx.Set("id", 1)
-		ctx.Set("role", common.RoleRootUser)
-		ctx.Params = gin.Params{{Key: "id", Value: "42"}}
-		ctx.Request = httptest.NewRequest("GET", "/api/payments/models/42", nil)
-		tc.handler(ctx)
-		assert.Equal(t, tc.code, response.Code)
 	}
 }

@@ -41,11 +41,12 @@ import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { GroupConcurrencyLimitCard } from '@/components/group-concurrency-limit-card'
+import { GroupRateLimitCard } from '@/components/group-rate-limit-card'
 import {
   CardStaggerContainer,
   CardStaggerItem,
 } from '@/components/page-transition'
-import { GroupRateLimitCard } from '@/components/group-rate-limit-card'
 import { Button } from '@/components/ui/button'
 import { IconBadge, type IconBadgeTone } from '@/components/ui/icon-badge'
 import { ConsoleAds } from '@/features/ads/components/console-ads'
@@ -759,7 +760,12 @@ export function OverviewDashboard() {
 
       <SummaryCards />
 
-      {showGroupRateLimitBox && <GroupRateLimitCard />}
+      {showGroupRateLimitBox && (
+        <div className='grid gap-4 xl:grid-cols-2'>
+          <GroupRateLimitCard />
+          <GroupConcurrencyLimitCard />
+        </div>
+      )}
 
       {showModelTagsBox && <ModelTagsPanel />}
 

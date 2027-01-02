@@ -145,6 +145,9 @@ export type PlaygroundSettingsDefaults = {
   studioDiscordGateInviteUrl?: string
   studioDiscordGateGuildId?: string
   codeExecutionEnabled?: boolean
+  codeExecUseServerIP?: boolean
+  codeExecSourceIPPool?: string
+  codeExecPerContainerSwapMB?: number
   codeExecPerContainerRAMMB?: number
   codeExecPerContainerStorageMB?: number
   codeExecPerContainerCPUPercent?: number
@@ -1485,6 +1488,15 @@ export function PlaygroundSettingsSection({
   const [codeExecutionEnabled, setCodeExecutionEnabled] = useState<boolean>(
     defaultValues.codeExecutionEnabled ?? true
   )
+  const [codeExecUseServerIP, setCodeExecUseServerIP] = useState(
+    defaultValues.codeExecUseServerIP ?? true
+  )
+  const [codeExecSourceIPPool, setCodeExecSourceIPPool] = useState(
+    defaultValues.codeExecSourceIPPool ?? ''
+  )
+  const [codeExecPerSwapText, setCodeExecPerSwapText] = useState(
+    String(defaultValues.codeExecPerContainerSwapMB ?? 0)
+  )
   const [codeExecPerRAMText, setCodeExecPerRAMText] = useState<string>(
     String(defaultValues.codeExecPerContainerRAMMB ?? 256)
   )
@@ -1557,6 +1569,7 @@ export function PlaygroundSettingsSection({
     return Number.isFinite(n) ? Math.round(n) : fallback
   }
 
+  const codeExecPerSwap = parseDraftInt(codeExecPerSwapText, 0)
   const codeExecPerRAM = parseDraftInt(codeExecPerRAMText, 256)
   const codeExecPerStorage = parseDraftInt(codeExecPerStorageText, 128)
   const codeExecPerCPU = parseDraftInt(codeExecPerCPUText, 50)
@@ -1632,6 +1645,9 @@ export function PlaygroundSettingsSection({
     image_model: imageModels[0]?.model ?? '',
     video_model: videoModels[0]?.model ?? '',
     code_execution_enabled: codeExecutionEnabled,
+    code_exec_use_server_ip: codeExecUseServerIP,
+    code_exec_source_ip_pool: codeExecSourceIPPool,
+    code_exec_per_container_swap_mb: codeExecPerSwap,
     code_exec_per_container_ram_mb: codeExecPerRAM,
     code_exec_per_container_storage_mb: codeExecPerStorage,
     code_exec_per_container_cpu_percent: codeExecPerCPU,
@@ -1755,6 +1771,10 @@ export function PlaygroundSettingsSection({
       return
     }
     if (codeExecutionEnabled) {
+      if (codeExecPerSwap < 0 || codeExecPerSwap > 65536) {
+        toast.error(t('Swap must be between 0 and 65536 MB'))
+        return
+      }
       if (codeExecPerRAM < 32 || codeExecGlobalRAM < 128) {
         toast.error(
           t(
@@ -1830,6 +1850,11 @@ export function PlaygroundSettingsSection({
         'playground_setting.video_model': videoModels[0]?.model ?? '',
         'playground_setting.code_execution_enabled':
           String(codeExecutionEnabled),
+        'playground_setting.code_exec_use_server_ip':
+          String(codeExecUseServerIP),
+        'playground_setting.code_exec_source_ip_pool': codeExecSourceIPPool,
+        'playground_setting.code_exec_per_container_swap_mb':
+          String(codeExecPerSwap),
         'playground_setting.code_exec_per_container_ram_mb':
           String(codeExecPerRAM),
         'playground_setting.code_exec_per_container_storage_mb':
@@ -2623,12 +2648,76 @@ export function PlaygroundSettingsSection({
                   </div>
 
                   {codeExecutionEnabled && (
+                    <div className='space-y-3'>
+                      <SettingsSwitchRow>
+                        <SettingsSwitchContent>
+                          <Label htmlFor='sandbox-server-ip'>
+                            {t('Use the server IP for sandbox addresses')}
+                          </Label>
+                          <SettingsDescription>
+                            {t(
+                              'Disable to bind sandbox traffic to your assigned public addresses or routed IPv4/IPv6 prefixes. Exhausted pools share addresses; large prefixes are allocated on demand.'
+                            )}
+                          </SettingsDescription>
+                        </SettingsSwitchContent>
+                        <Switch
+                          id='sandbox-server-ip'
+                          checked={codeExecUseServerIP}
+                          onCheckedChange={setCodeExecUseServerIP}
+                        />
+                      </SettingsSwitchRow>
+                      {!codeExecUseServerIP && (
+                        <div className='space-y-2'>
+                          <Label htmlFor='sandbox-ip-pool'>
+                            {t('Sandbox source IP pool')}
+                          </Label>
+                          <Textarea
+                            id='sandbox-ip-pool'
+                            value={codeExecSourceIPPool}
+                            onChange={(e) =>
+                              setCodeExecSourceIPPool(e.target.value)
+                            }
+                            rows={4}
+                          />
+                          <SettingsDescription>
+                            {t(
+                              'One assigned public IP or routed prefix per line. Configure routing on the server first; this setting does not obtain or announce addresses.'
+                            )}
+                          </SettingsDescription>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  {codeExecutionEnabled && (
                     <div className='grid gap-4 lg:grid-cols-2'>
                       <div className='bg-muted/20 space-y-3 rounded-xl border p-4'>
                         <Label className='text-muted-foreground text-xs font-semibold tracking-wide uppercase'>
                           {t('Per-container resource limits')}
                         </Label>
                         <div className='grid gap-3 sm:grid-cols-2'>
+                          <div className='space-y-1.5'>
+                            <Label htmlFor='sandbox-swap'>
+                              {t('Swap Limit per Container (MB)')}
+                            </Label>
+                            <Input
+                              id='sandbox-swap'
+                              type='number'
+                              min={0}
+                              max={65536}
+                              value={codeExecPerSwapText}
+                              onChange={(e) =>
+                                setCodeExecPerSwapText(e.target.value)
+                              }
+                              aria-invalid={
+                                codeExecPerSwap < 0 || codeExecPerSwap > 65536
+                              }
+                            />
+                            <p className='text-muted-foreground text-xs'>
+                              {t(
+                                'Maximum swap usage; requires swap configured on the server. Zero disables swap.'
+                              )}
+                            </p>
+                          </div>
                           <div className='space-y-1.5'>
                             <Label className='text-sm font-medium'>
                               {t('RAM Limit per Container (MB)')}

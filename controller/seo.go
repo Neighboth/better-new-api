@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"html"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -101,29 +102,10 @@ func seoPageURL(baseURL, currentPath string) string {
 	return base + path
 }
 
-func withLanguageQuery(targetURL, queryCode string) string {
-	sep := "?"
-	if strings.Contains(targetURL, "?") {
-		sep = "&"
-	}
-	return targetURL + sep + "lang=" + queryCode
-}
-
-func seoAlternateLinks(baseURL, currentPath, lang string, explicitLang bool) string {
-	locale := seoLocaleForLanguage(lang)
+func seoAlternateLinks(baseURL, currentPath, _ string, _ bool) string {
 	target := seoPageURL(baseURL, currentPath)
-	canonical := target
-	if explicitLang {
-		canonical = withLanguageQuery(target, locale.queryCode)
-	}
-	var b strings.Builder
-	b.WriteString(`    <link rel="canonical" href="` + html.EscapeString(canonical) + `" />` + "\n")
-	for _, alternate := range supportedSEOLocales {
-		href := withLanguageQuery(target, alternate.queryCode)
-		b.WriteString(fmt.Sprintf(`    <link rel="alternate" hreflang="%s" href="%s" />`+"\n", alternate.hreflang, html.EscapeString(href)))
-	}
-	b.WriteString(`    <link rel="alternate" hreflang="x-default" href="` + html.EscapeString(target) + `" />` + "\n")
-	return b.String()
+	// Language is a display preference, not a separately indexed document.
+	return `    <link rel="canonical" href="` + html.EscapeString(target) + `" />` + "\n"
 }
 
 // BuildRobotsTxt renders robots.txt from the configured policy:
@@ -191,42 +173,33 @@ func GetLLMSFullTxt(c *gin.Context) {
 }
 
 // GetSitemapXML lists the public pages plus every published blog post and any
-// custom URLs the administrator added, including every public locale URL.
+// custom URLs the administrator added. Interface language variants share a URL.
 func GetSitemapXML(c *gin.Context) {
 	base := siteBaseURL(c)
 	var b strings.Builder
 	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?>` + "\n")
-	// XHTML nodes disable the browser's native XML tree. XSLT is no longer
-	// supported by current Chromium, so list localized URLs as ordinary entries;
-	// the corresponding HTML pages publish their hreflang relationships.
+	// Keep the standard namespace so browsers use their native XML tree.
 	b.WriteString(`<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">` + "\n")
 
 	seenURLs := make(map[string]bool)
-	writeURL := func(loc string, lastmod string, priority string, isMultilingual bool) {
-		locations := []string{loc}
-		if isMultilingual {
-			sep := "?"
-			if strings.Contains(loc, "?") {
-				sep = "&"
-			}
-			for _, sl := range supportedSEOLocales {
-				href := loc + sep + "lang=" + sl.queryCode
-				locations = append(locations, href)
-			}
+	writeURL := func(loc string, lastmod string, priority string, _ bool) {
+		if parsed, err := url.Parse(loc); err == nil {
+			query := parsed.Query()
+			query.Del("lang")
+			parsed.RawQuery = query.Encode()
+			loc = parsed.String()
 		}
-		for _, location := range locations {
-			if seenURLs[location] {
-				continue
-			}
-			seenURLs[location] = true
-			b.WriteString("  <url>\n")
-			b.WriteString("    <loc>" + html.EscapeString(location) + "</loc>\n")
-			if lastmod != "" {
-				b.WriteString("    <lastmod>" + lastmod + "</lastmod>\n")
-			}
-			b.WriteString("    <priority>" + priority + "</priority>\n")
-			b.WriteString("  </url>\n")
+		if seenURLs[loc] {
+			return
 		}
+		seenURLs[loc] = true
+		b.WriteString("  <url>\n")
+		b.WriteString("    <loc>" + html.EscapeString(loc) + "</loc>\n")
+		if lastmod != "" {
+			b.WriteString("    <lastmod>" + lastmod + "</lastmod>\n")
+		}
+		b.WriteString("    <priority>" + priority + "</priority>\n")
+		b.WriteString("  </url>\n")
 	}
 
 	writeURL(base+"/", "", "1.0", true)

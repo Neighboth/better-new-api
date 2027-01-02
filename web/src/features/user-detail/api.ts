@@ -19,6 +19,8 @@ For commercial licensing, please contact support@quantumnous.com
 import type { RateLimitStatus } from '@/components/group-rate-limit-card'
 import { api } from '@/lib/api'
 
+import type { ApiKey } from '../keys/types'
+
 export interface UserDetailLog {
   id: number
   created_at: number
@@ -187,7 +189,7 @@ export async function getUserDetail(id: number): Promise<UserDetailResponse> {
   return res.data
 }
 
-export interface UserDetailToken {
+export interface UserDetailToken extends ApiKey {
   id: number
   user_id: number
   masked_key: string
@@ -209,9 +211,12 @@ export async function getUserDetailLogs(
   page: number,
   pageSize: number
 ): Promise<UserDetailLogsPageResponse> {
-  const res = await api.get<UserDetailLogsPageResponse>(`/api/user/${id}/logs`, {
-    params: { p: page, page_size: pageSize },
-  })
+  const res = await api.get<UserDetailLogsPageResponse>(
+    `/api/user/${id}/logs`,
+    {
+      params: { p: page, page_size: pageSize },
+    }
+  )
   return res.data
 }
 

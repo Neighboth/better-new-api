@@ -242,6 +242,9 @@ func acquireSandboxSlot(setting *operation_setting.PlaygroundSetting) (release f
 	if perRAM <= 0 {
 		perRAM = 256
 	}
+	if sandboxVMConfigured() {
+		perRAM += 128 // Reserve the same QEMU overhead enforced by the cgroup.
+	}
 	perCPU := setting.CodeExecPerContainerCPUPercent
 	if perCPU <= 0 {
 		perCPU = 50
@@ -383,6 +386,11 @@ func ExecutePlaygroundCode(ctx context.Context, req SandboxExecRequest) (*Sandbo
 		return nil, err
 	}
 	defer release()
+	ctx, releaseIPs, err := withSandboxSourceIPs(ctx, req.UserID, setting)
+	if err != nil {
+		return nil, err
+	}
+	defer releaseIPs()
 
 	workspaceDir := strings.TrimSpace(req.WorkspaceDir)
 	if workspaceDir == "" {
@@ -430,6 +438,9 @@ func ExecutePlaygroundCode(ctx context.Context, req SandboxExecRequest) (*Sandbo
 	)
 
 	var workerErr error
+	if sandboxVMConfigured() {
+		tier = "kvm"
+	}
 	stdout, stderr, exitCode, workerErr = runSandboxWorker(execCtx, req, workspaceDir, maxContainerBytes, setting)
 	if workerErr != nil {
 		return nil, workerErr
@@ -786,7 +797,7 @@ func runContainerizedCommand(ctx context.Context, image string, cmdArgs []string
 	args := []string{
 		"run", "--rm",
 		"--memory", fmt.Sprintf("%dm", ramMB),
-		"--memory-swap", fmt.Sprintf("%dm", ramMB),
+		"--memory-swap", fmt.Sprintf("%dm", ramMB+max(0, min(setting.CodeExecPerContainerSwapMB, 65536))),
 		"--cpus", cpus,
 		"--pids-limit", "128",
 		"--cap-drop", "ALL",

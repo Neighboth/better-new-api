@@ -5,7 +5,6 @@ import { api } from '@/lib/api'
 import type {
   ModelDonationInfo,
   ModelDonationValue,
-  PaymentGatewayConfig,
   PaymentOrder,
   PaymentOrderInput,
   PaymentProvider,
@@ -38,9 +37,6 @@ export const getPaymentProviders = (
     `/api/payments/providers${purpose ? `?purpose=${encodeURIComponent(purpose)}` : ''}`
   )
 
-export const getPaymentGatewayConfigs = (): Promise<PaymentGatewayConfig[]> =>
-  paymentGet('/api/payments/config')
-
 export const getPaymentOrder = (id: string): Promise<PaymentOrder> =>
   paymentGet(`/api/payments/orders/${encodeURIComponent(id)}`)
 
@@ -61,17 +57,6 @@ export async function saveModelDonationSettings(
 ): Promise<void> {
   const response = await api.put<PaymentResponse<null>>(
     `/api/payments/models/${id}/settings`,
-    value,
-    { skipErrorHandler: true }
-  )
-  if (!response.data.success) throw new PaymentRequestError()
-}
-
-export async function savePaymentGatewayConfig(
-  value: PaymentGatewayConfig
-): Promise<void> {
-  const response = await api.put<PaymentResponse<null>>(
-    `/api/payments/config/${value.provider}`,
     value,
     { skipErrorHandler: true }
   )

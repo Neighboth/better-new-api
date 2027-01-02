@@ -330,6 +330,7 @@ func ObserveRelayConversationForAbuse(userId int, username string, rawIP string,
 	if DB == nil || userId <= 0 || len(reqBody) == 0 {
 		return
 	}
+	RecordRepeatedModelRequest(userId, username, normalizeTrackingIP(rawIP), reqBody)
 	keys, snippet, turnCount := extractConversationFingerprintsFromJSON(reqBody)
 	if len(keys) == 0 {
 		return
@@ -929,7 +930,7 @@ func recordSuspiciousEventDedup(ev SuspiciousEvent, since int64) {
 		Order("id DESC").
 		First(&existing).Error
 	if err == nil && existing.Id > 0 {
-		if ev.RiskScore > existing.RiskScore {
+		if ev.RiskScore > existing.RiskScore || ev.EventType == "repeated_model_request" {
 			_ = DB.Model(&SuspiciousEvent{}).Where("id = ?", existing.Id).Updates(map[string]interface{}{
 				"severity":          ev.Severity,
 				"risk_score":        ev.RiskScore,
@@ -971,6 +972,26 @@ func ListSuspiciousEvents(f SuspiciousEventFilter) ([]*SuspiciousEvent, int64, S
 		f.PageSize = 20
 	}
 	q := DB.Model(&SuspiciousEvent{})
+	var observedIPs []string
+	if err := DB.Model(&SuspiciousEvent{}).Where("event_type IN ?", ipOnlySuspicionTypes).Distinct("ip").Pluck("ip", &observedIPs).Error; err != nil {
+		return nil, 0, SuspiciousEventSummary{}, err
+	}
+	exempt := make([]string, 0)
+	for _, ip := range observedIPs {
+		if IsVPNExemptIP(ip) {
+			exempt = append(exempt, ip)
+		}
+	}
+	for start := 0; start < len(exempt); start += 400 {
+		end := start + 400
+		if end > len(exempt) {
+			end = len(exempt)
+		}
+		q = q.Where("NOT (event_type IN ? AND ip IN ?)", ipOnlySuspicionTypes, exempt[start:end])
+	}
+	q = q.Where("event_type NOT IN ?", []string{"asn", "asn_risk", "datacenter_asn"})
+
+	summaryQuery := q.Session(&gorm.Session{})
 	if s := strings.TrimSpace(f.EventType); s != "" && s != "all" {
 		q = q.Where("event_type = ?", s)
 	}
@@ -1021,9 +1042,9 @@ func ListSuspiciousEvents(f SuspiciousEventFilter) ([]*SuspiciousEvent, int64, S
 	}
 
 	var summary SuspiciousEventSummary
-	_ = DB.Model(&SuspiciousEvent{}).Where("status = ?", SuspiciousStatusOpen).Count(&summary.OpenCount).Error
-	_ = DB.Model(&SuspiciousEvent{}).Where("status = ? AND severity IN ?", SuspiciousStatusOpen, []string{SuspiciousSeverityCritical, SuspiciousSeverityHigh}).Count(&summary.CriticalCount).Error
-	_ = DB.Model(&SuspiciousEvent{}).Where("status = ? AND event_type = ?", SuspiciousStatusOpen, SuspiciousEventBannedIPEvasion).Count(&summary.BannedEvasionCount).Error
+	_ = summaryQuery.Session(&gorm.Session{}).Where("status = ?", SuspiciousStatusOpen).Count(&summary.OpenCount).Error
+	_ = summaryQuery.Session(&gorm.Session{}).Where("status = ? AND severity IN ?", SuspiciousStatusOpen, []string{SuspiciousSeverityCritical, SuspiciousSeverityHigh}).Count(&summary.CriticalCount).Error
+	_ = summaryQuery.Session(&gorm.Session{}).Where("status = ? AND event_type = ?", SuspiciousStatusOpen, SuspiciousEventBannedIPEvasion).Count(&summary.BannedEvasionCount).Error
 	if DB.Migrator().HasTable(&IPBanAppeal{}) {
 		_ = DB.Model(&IPBanAppeal{}).Where("status = ?", IPBanAppealStatusPending).Count(&summary.PendingAppealsCount).Error
 	}
@@ -1109,7 +1130,7 @@ func buildUnifiedAccountIPClusters(search string) ([]SuspiciousIPCluster, int64,
 		if u, ok := userMap[a.UserId]; ok && u.Role >= common.RoleAdminUser {
 			continue
 		}
-		if adminIPSet[a.IP] {
+		if adminIPSet[a.IP] || IsVPNExemptIP(a.IP) {
 			continue
 		}
 		clusteringActs = append(clusteringActs, a)

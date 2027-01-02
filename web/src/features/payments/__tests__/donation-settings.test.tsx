@@ -21,7 +21,7 @@ afterEach(() => {
 function DonationEditor() {
   const [value, setValue] = useState<ModelDonationValue>({
     enabled: true,
-    providers: ['paygate'],
+    providers: ['stripe'],
   })
   return <ModelDonationSettings value={value} onChange={setValue} />
 }
@@ -49,7 +49,7 @@ test('donation multiselect keeps separate EPay and direct link instances selecta
     name: 'Donation payment methods',
   })
   expect(
-    screen.getByText(/PayGate.to.*Inactive historical selection/)
+    screen.getByText(/Stripe.*Inactive historical selection/)
   ).toBeInTheDocument()
   await user.click(methods)
   for (const name of [
@@ -63,12 +63,12 @@ test('donation multiselect keeps separate EPay and direct link instances selecta
     expect(option).toHaveAttribute('aria-selected', 'true')
   }
   const historical = screen.getByRole('option', {
-    name: /PayGate.to.*Inactive historical selection/,
+    name: /Stripe.*Inactive historical selection/,
   })
   expect(historical).toHaveAttribute('aria-selected', 'true')
   await user.click(historical)
   expect(
-    screen.queryByRole('option', { name: /PayGate.to/ })
+    screen.queryByRole('option', { name: /Stripe/ })
   ).not.toBeInTheDocument()
   await user.keyboard('{Escape}')
   await user.click(screen.getByRole('switch', { name: 'Request donations' }))
@@ -90,13 +90,13 @@ test('provider loading failure shows retry rather than presenting historical sel
     'Payment providers could not be loaded'
   )
   expect(
-    screen.getByText(/PayGate.to.*Inactive historical selection/)
+    screen.getByText(/Stripe.*Inactive historical selection/)
   ).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
   client.clear()
 })
 
-test('an anonymous donation uses the existing login callback without creating a payment', async () => {
+test('an anonymous donation opens the wallet amount and provider selector without requiring login', async () => {
   const client = paymentTestClient()
   vi.spyOn(api, 'get').mockResolvedValue({
     data: {
@@ -113,7 +113,10 @@ test('an anonymous donation uses the existing login callback without creating a 
   )
   await userEvent.click(await screen.findByRole('button', { name: 'Donate' }))
   expect(screen.getByText('Help us keep this model active')).toBeInTheDocument()
-  expect(login).toHaveBeenCalledOnce()
+  expect(login).not.toHaveBeenCalled()
+  expect(
+    screen.getByRole('spinbutton', { name: 'Custom Amount' })
+  ).toBeVisible()
   expect(post).not.toHaveBeenCalled()
   client.clear()
 })

@@ -12,18 +12,22 @@ type WindowLimits = {
   total: number
 }
 
-export function ModelQuotas(props: { name: string }) {
+export function ModelQuotas(props: { name: string; selectedGroup?: string }) {
   const { t } = useTranslation()
   const id = useAuthStore((s) => s.auth.user?.id)
   const group = useAuthStore((s) => s.auth.user?.group)
+  const effectiveGroup =
+    props.selectedGroup && props.selectedGroup !== 'all'
+      ? props.selectedGroup
+      : group
   const limits = useQuery({
-    queryKey: ['model-quotas', id, group, props.name],
+    queryKey: ['model-quotas', id, effectiveGroup, props.name],
     enabled: Boolean(id && props.name),
     retry: false,
     queryFn: async () => {
       const response = await api.get<{ data: WindowLimits[] }>(
         '/api/user/rate_limit',
-        { params: { model: props.name } }
+        { params: { model: props.name, group: effectiveGroup } }
       )
       return response.data.data
     },

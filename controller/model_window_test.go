@@ -30,7 +30,7 @@ func modelWindowRouter(t *testing.T, upstream http.HandlerFunc, before ...gin.Ha
 	initModelListColumnNames(t)
 	model.DB = previousDB
 	setupStudioGenerationDB(t)
-	require.NoError(t, model.DB.AutoMigrate(&model.ModelWindow{}, &model.User{}, &model.Channel{}, &model.Ability{}, &model.UserIPActivity{}, &model.Log{}, &model.UserModelAlias{}, &model.ByogSetting{}, &model.ByogModel{}, &model.NotebookDeployment{}))
+	require.NoError(t, model.DB.AutoMigrate(&model.ModelWindow{}, &model.Model{}, &model.User{}, &model.Channel{}, &model.Ability{}, &model.UserIPActivity{}, &model.Log{}, &model.UserModelAlias{}, &model.ByogSetting{}, &model.ByogModel{}, &model.NotebookDeployment{}))
 	oldLog, oldRedis, oldCache := model.LOG_DB, common.RedisEnabled, common.MemoryCacheEnabled
 	model.LOG_DB, common.RedisEnabled, common.MemoryCacheEnabled = model.DB, false, false
 	prices, err := common.Marshal(ratio_setting.GetModelPriceCopy())
@@ -90,6 +90,9 @@ func TestModelWindowPlaygroundAndAPIShareProviderUsage(t *testing.T) {
 	assert.Equal(t, int32(2), calls.Load())
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/user/rate_limit?model=window-chat&group=other", nil))
+	assert.Equal(t, http.StatusForbidden, w.Code)
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/user/rate_limit?model=window-chat&group=default", nil))
 	assert.JSONEq(t, `{"success":true,"data":[{"seconds":86400,"input":0,"output":5,"total":0,"requests":0}]}`, w.Body.String())
 }
 

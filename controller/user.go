@@ -2281,6 +2281,13 @@ func GetUserRateLimit(c *gin.Context) {
 				return
 			}
 		}
+		if requested := strings.TrimSpace(c.Query("group")); requested != "" && requested != group {
+			if !service.GroupInUserUsableGroups(group, requested) {
+				c.JSON(http.StatusForbidden, gin.H{"success": false})
+				return
+			}
+			group = requested
+		}
 		limits := []setting.WindowLimits{}
 		for _, rule := range setting.ModelWindowsFor(group, service.ParseModelTags(name).Base) {
 			limits = append(limits, rule.WindowLimits)
@@ -2297,6 +2304,16 @@ func GetUserRateLimit(c *gin.Context) {
 		if user, err := model.GetUserById(userId, false); err == nil && user != nil {
 			group = user.Group
 		}
+	}
+	if c.Query("kind") == "concurrency" {
+		status, err := middleware.GetUserConcurrencyStatus(c.Request.Context(), userId, group)
+		if err != nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"success": false})
+			return
+		}
+		c.Header("Cache-Control", "private, no-store")
+		c.JSON(http.StatusOK, gin.H{"success": true, "data": status})
+		return
 	}
 	status := middleware.GetUserRateLimitStatus(userId, group)
 	c.JSON(http.StatusOK, gin.H{

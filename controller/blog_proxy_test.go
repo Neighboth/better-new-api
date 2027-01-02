@@ -21,6 +21,24 @@ import (
 const blogFixtureHTML = `<p>Example</p>`
 const blogFixtureOrigin = "https://upstream.example"
 
+func TestBlogDocumentsPreserveBrowserIdentityAndNavigationHeaders(t *testing.T) {
+	var sent http.Header
+	f := newBlogProxyFixture(t, func(req *http.Request) (*http.Response, error) {
+		sent = req.Header.Clone()
+		return blogFixtureResponse(200, "text/html", "<html><body>Browser document</body></html>"), nil
+	})
+	response := f.proxy(http.MethodGet, "/", "", true, map[string]string{
+		"Sec-CH-UA": `"Chromium";v="143"`, "Accept-Language": "tr-TR,tr;q=0.9",
+	})
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	assert.Equal(t, "BlogFixtureBrowser", sent.Get("User-Agent"))
+	assert.Equal(t, `"Chromium";v="143"`, sent.Get("Sec-CH-UA"))
+	assert.Equal(t, "tr-TR,tr;q=0.9", sent.Get("Accept-Language"))
+	assert.Equal(t, "iframe", sent.Get("Sec-Fetch-Dest"))
+	assert.Equal(t, "navigate", sent.Get("Sec-Fetch-Mode"))
+	assert.Empty(t, sent.Get("Cookie"))
+}
+
 func TestBlogProxyDraftPreviewGrantRemainsReaderAndOriginBound(t *testing.T) {
 	f := newBlogProxyFixture(t, func(*http.Request) (*http.Response, error) {
 		return blogFixtureResponse(200, "application/json", `{"id":1}`), nil

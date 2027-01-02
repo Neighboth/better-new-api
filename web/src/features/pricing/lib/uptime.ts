@@ -27,7 +27,7 @@ import type { UptimeBucket } from '@/features/performance-metrics/types'
 // window together with the number of requests of the slot, therefore:
 //
 //   - the rate of a slot is the rate of the requests of that slot,
-//   - a slot without requests is unknown, never an assumed success,
+//   - an idle slot is displayed as healthy without adding measured successes,
 //   - a slot is never counted as a failure on the strength of the silence of the
 //     installation, red comes only from a request that the slot actually lost,
 //   - the position of a failing slot on the timeline follows from its timestamp,
@@ -62,7 +62,7 @@ const UPTIME_OK_MIN = 99.9
  * measurement that nobody made, the tooltip of the bar still names the hour as
  * empty and the tooltip of the status still says that the model served nothing.
  */
-export const NO_REQUEST_RATE = Number.NaN
+export const NO_REQUEST_RATE = 100
 
 export type UptimeDayPoint = {
   /** Local date of the day, `YYYY-MM-DD`. */
@@ -111,7 +111,7 @@ export function failedRequests(bucket: UptimeBucket): number {
  * installation for a measurement.
  */
 export function bucketLevel(bucket: UptimeBucket | undefined): UptimeLevel {
-  if (!bucket || bucket.request_count <= 0) return 'unknown'
+  if (!bucket || bucket.request_count <= 0) return 'ok'
   if (!Number.isFinite(bucket.success_rate)) return 'unknown'
   return bucket.success_rate >= UPTIME_OK_MIN ? 'ok' : 'bad'
 }
@@ -120,8 +120,7 @@ export function bucketLevel(bucket: UptimeBucket | undefined): UptimeLevel {
  * Uptime of the window, weighted with the requests of every slot.
  *
  * Returns null when the model did not serve a single request in the window:
- * a model without traffic has no measured uptime and the panel shows a dash
- * instead of a made up 100%.
+ * callers use NO_REQUEST_RATE for the idle display, independently of counters.
  */
 export function uptimePercent(
   buckets: UptimeBucket[] | undefined
@@ -145,7 +144,7 @@ export function uptimePercent(
  *
  * The last slot of the answer is the slot that is running now, the older slots
  * follow it to the left. The panel draws a bar per slot, a missing slot is a
- * slot without requests and it stays visibly unknown.
+ * slot without requests. It remains empty in the measurement data.
  */
 export function fillBuckets(
   buckets: UptimeBucket[] | undefined,
@@ -324,8 +323,8 @@ export function barsFromHistory(
     if (value === undefined || value === null || !Number.isFinite(value)) {
       return {
         ts: slot.ts,
-        level: 'unknown' as UptimeLevel,
-        rate: 0,
+        level: 'ok' as UptimeLevel,
+        rate: NO_REQUEST_RATE,
         requests: 0,
       }
     }
@@ -382,11 +381,11 @@ export function modelAvailabilityFromChannels(
   // Legacy pricing channel metrics aggregate every model of that channel and
   // lack the request counts needed to weight a model rate. Do not borrow them.
   return {
-    rate: null,
+    rate: NO_REQUEST_RATE,
     bars: slots.map((slot) => ({
       ts: slot.ts,
-      level: 'unknown',
-      rate: 0,
+      level: 'ok',
+      rate: NO_REQUEST_RATE,
       requests: 0,
     })),
   }

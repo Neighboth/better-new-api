@@ -18,6 +18,7 @@ import (
 	common2 "github.com/QuantumNous/new-api/common"
 	rootconstant "github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/logger"
+	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relay/clientprofile"
 	"github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/constant"
@@ -315,6 +316,36 @@ func applyClientProfile(c *gin.Context, info *common.RelayInfo, header http.Head
 	profileIDs := settings.ClientProfiles
 	if len(profileIDs) == 0 && strings.TrimSpace(settings.ClientProfile) != "" {
 		profileIDs = []string{settings.ClientProfile}
+	}
+	realAgent := c != nil && model.IsAgentRequest(c.Request)
+	if realAgent {
+		// Client profiles are compatibility defaults. Never replace a genuine
+		// caller's identity with an obsolete version or another selected client.
+		// Forward identity metadata only; channel credentials remain adaptor-owned.
+		for name, values := range c.Request.Header {
+			lower := strings.ToLower(name)
+			allowed := lower == "user-agent" || lower == "originator" || lower == "version" ||
+				lower == "session_id" || lower == "conversation_id" || lower == "x-title" ||
+				lower == "session-id" || lower == "thread-id" || lower == "conversation-id" || lower == "x-client-request-id" ||
+				lower == "x-client-name" || lower == "x-app-name" || lower == "x-app-version" ||
+				lower == "x-app" || lower == "x-session-id" || lower == "x-session-affinity" || lower == "x-goog-api-client" ||
+				lower == "anthropic-beta" || lower == "anthropic-version" || lower == "anthropic-dangerous-direct-browser-access" || lower == "openai-beta" ||
+				strings.HasPrefix(lower, "x-stainless-") || strings.HasPrefix(lower, "x-codex-") ||
+				strings.HasPrefix(lower, "x-claude-code-") || strings.HasPrefix(lower, "x-opencode-")
+			if !allowed || len(values) > 8 {
+				continue
+			}
+			header.Del(name)
+			for _, value := range values {
+				if len(value) <= 2048 && !strings.ContainsAny(value, "\r\n\x00") {
+					header.Add(name, value)
+				}
+			}
+		}
+		profileIDs = nil
+	} else if len(profileIDs) > 1 {
+		// Multiple incompatible User-Agents cannot describe one request.
+		profileIDs = profileIDs[:1]
 	}
 	if len(profileIDs) == 0 && len(settings.ClientHeaders) == 0 {
 		return nil

@@ -60,6 +60,7 @@ import type {
 import { CreemProductsSection } from './creem-products-section'
 
 interface RechargeFormCardProps {
+  donationMode?: boolean
   topupInfo: TopupInfo | null
   presetAmounts: PresetAmount[]
   selectedPreset: number | null
@@ -90,6 +91,7 @@ interface RechargeFormCardProps {
 }
 
 export function RechargeFormCard({
+  donationMode,
   topupInfo,
   presetAmounts,
   selectedPreset,
@@ -144,7 +146,10 @@ export function RechargeFormCard({
       ) {
         return prev
       }
-      return formatInputAmount(topupAmount)
+      const converted = topupAmount * activeDisplayRate
+      return Number.isFinite(converted)
+        ? Number(converted.toFixed(4)).toString()
+        : '0'
     })
   }, [topupAmount, activeDisplayRate])
 
@@ -224,7 +229,7 @@ export function RechargeFormCard({
 
   return (
     <TitledCard
-      title={t('Add Funds')}
+      title={donationMode ? t('Donate to this model') : t('Add Funds')}
       description={t('Choose an amount and payment method')}
       icon={<WalletCards className='h-4 w-4' />}
       iconTone='success'
@@ -260,16 +265,13 @@ export function RechargeFormCard({
                         preset.discount ||
                         topupInfo?.discount?.[preset.value] ||
                         1.0
-                      const {
-                        actualPrice,
-                        savedAmount,
-                        hasDiscount,
-                      } = calculatePresetPricing(
-                        preset.value,
-                        priceRatio,
-                        discount,
-                        usdExchangeRate
-                      )
+                      const { actualPrice, savedAmount, hasDiscount } =
+                        calculatePresetPricing(
+                          preset.value,
+                          priceRatio,
+                          discount,
+                          usdExchangeRate
+                        )
                       return (
                         <Button
                           key={preset.value}
@@ -335,7 +337,9 @@ export function RechargeFormCard({
                       value={localAmount}
                       onChange={(e) => handleAmountChange(e.target.value)}
                       min={Number((minTopup * activeDisplayRate).toFixed(4))}
-                      max={Number((MAX_SAFE_TOPUP_AMOUNT * activeDisplayRate).toFixed(2))}
+                      max={Number(
+                        (MAX_SAFE_TOPUP_AMOUNT * activeDisplayRate).toFixed(2)
+                      )}
                       placeholder={t('Minimum {{amount}}', {
                         amount: formatCurrencyFromUSD(minTopup),
                       })}
@@ -360,7 +364,9 @@ export function RechargeFormCard({
                 </div>
                 {topupAmount > MAX_SAFE_TOPUP_AMOUNT && (
                   <p className='text-destructive text-xs'>
-                    {t('Maximum single recharge amount is ${{max}}.', { max: MAX_SAFE_TOPUP_AMOUNT })}
+                    {t('Maximum single recharge amount is ${{max}}.', {
+                      max: MAX_SAFE_TOPUP_AMOUNT,
+                    })}
                   </p>
                 )}
               </div>
@@ -376,21 +382,32 @@ export function RechargeFormCard({
                       // link provider) keeps it; only fall back to the
                       // global minimum when the method does not define one.
                       const methodMin = Number(method.min_topup) || 0
-                      const minTopup = methodMin > 0 ? methodMin : getMinTopupAmount(topupInfo)
-                      const exceedsMax = topupAmount > MAX_SAFE_TOPUP_AMOUNT
-                      const disabled = minTopup > topupAmount || exceedsMax
-                      const disabledReason = exceedsMax
-                        ? t('Maximum single recharge amount is ${{max}}.', { max: MAX_SAFE_TOPUP_AMOUNT })
-                        : disabled
-                        ? t('Minimum topup amount: {{amount}}', {
-                            amount: minTopup,
-                          })
-                        : undefined
-                      const disabledLabel = exceedsMax
-                        ? `${t('Max:')} $${MAX_SAFE_TOPUP_AMOUNT}`
-                        : disabled
-                        ? `${t('Minimum:')} ${minTopup}`
-                        : undefined
+                      const minTopup =
+                        methodMin > 0 ? methodMin : getMinTopupAmount(topupInfo)
+                      const methodMax =
+                        method.max_topup ?? MAX_SAFE_TOPUP_AMOUNT
+                      const exceedsMax = topupAmount > methodMax
+                      const disabled =
+                        method.available === false ||
+                        (!method.fixed_amount &&
+                          (minTopup > topupAmount || exceedsMax))
+                      let disabledReason: string | undefined
+                      let disabledLabel: string | undefined
+                      if (method.available === false) {
+                        disabledReason = t('Unavailable')
+                        disabledLabel = disabledReason
+                      } else if (disabled && exceedsMax) {
+                        disabledReason = t(
+                          'Maximum single recharge amount is ${{max}}.',
+                          { max: methodMax }
+                        )
+                        disabledLabel = `${t('Max:')} ${formatCurrencyFromUSD(methodMax)}`
+                      } else if (disabled) {
+                        disabledReason = t('Minimum topup amount: {{amount}}', {
+                          amount: formatCurrencyFromUSD(minTopup),
+                        })
+                        disabledLabel = `${t('Minimum:')} ${formatCurrencyFromUSD(minTopup)}`
+                      }
 
                       const button = (
                         <Button
@@ -450,11 +467,12 @@ export function RechargeFormCard({
                     })}
                   </div>
                 ) : null}
-                {topupInfo?.direct_link_description && topupInfo.enable_direct_link_topup && (
-                  <div className='rounded-lg border border-muted bg-muted/30 px-3.5 py-2.5 text-xs text-muted-foreground leading-relaxed'>
-                    {topupInfo.direct_link_description}
-                  </div>
-                )}
+                {topupInfo?.direct_link_description &&
+                  topupInfo.enable_direct_link_topup && (
+                    <div className='border-muted bg-muted/30 text-muted-foreground rounded-lg border px-3.5 py-2.5 text-xs leading-relaxed'>
+                      {topupInfo.direct_link_description}
+                    </div>
+                  )}
                 {!hasStandardPaymentMethods && !hasWaffoPaymentMethods && (
                   <Alert>
                     <AlertDescription>
@@ -480,18 +498,25 @@ export function RechargeFormCard({
                         const waffoMin = waffoMinTopup || 0
                         const exceedsMax = topupAmount > MAX_SAFE_TOPUP_AMOUNT
                         const belowMin = waffoMin > topupAmount || exceedsMax
-                        const disabledReason = exceedsMax
-                          ? t('Maximum single recharge amount is ${{max}}.', { max: MAX_SAFE_TOPUP_AMOUNT })
-                          : belowMin
-                          ? t('Minimum topup amount: {{amount}}', {
+                        let disabledReason: string | undefined
+                        let disabledLabel: string | undefined
+                        if (exceedsMax) {
+                          disabledReason = t(
+                            'Maximum single recharge amount is ${{max}}.',
+                            {
+                              max: MAX_SAFE_TOPUP_AMOUNT,
+                            }
+                          )
+                          disabledLabel = `${t('Max:')} $${MAX_SAFE_TOPUP_AMOUNT}`
+                        } else if (belowMin) {
+                          disabledReason = t(
+                            'Minimum topup amount: {{amount}}',
+                            {
                               amount: waffoMin,
-                            })
-                          : undefined
-                        const disabledLabel = exceedsMax
-                          ? `${t('Max:')} $${MAX_SAFE_TOPUP_AMOUNT}`
-                          : belowMin
-                          ? `${t('Minimum:')} ${waffoMin}`
-                          : undefined
+                            }
+                          )
+                          disabledLabel = `${t('Minimum:')} ${waffoMin}`
+                        }
 
                         let methodIcon = getPaymentIcon('waffo')
                         if (paymentLoading === loadingKey) {
@@ -627,13 +652,15 @@ export function RechargeFormCard({
           )}
         </div>
       ) : (
-        <Alert className='border-t'>
-          <AlertDescription>
-            {t(
-              'Redemption codes are disabled until the administrator confirms compliance terms.'
-            )}
-          </AlertDescription>
-        </Alert>
+        !donationMode && (
+          <Alert className='border-t'>
+            <AlertDescription>
+              {t(
+                'Redemption codes are disabled until the administrator confirms compliance terms.'
+              )}
+            </AlertDescription>
+          </Alert>
+        )
       )}
     </TitledCard>
   )

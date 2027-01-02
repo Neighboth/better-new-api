@@ -77,13 +77,13 @@ test('provider table does not attribute channel-wide availability or probes to t
 
   expect(screen.queryByText('99.25%')).not.toBeInTheDocument()
   expect(screen.queryByText('0.50s')).not.toBeInTheDocument()
-  expect(screen.queryByText('100.00%')).not.toBeInTheDocument()
+  expect(screen.getAllByText('100.00%')).toHaveLength(2)
   expect(
     screen.getAllByTitle('No measured requests for this provider')
   ).toHaveLength(2)
   expect(
     screen.getAllByTitle('No measured requests for this provider')[0]
-  ).toHaveTextContent('-')
+  ).toHaveTextContent('100.00%')
 })
 
 test('provider selection filters groups before reducing the same channel to one row', () => {
@@ -193,7 +193,7 @@ test('provider uptime uses model observations with two decimals and preserves mi
   const unknownHours = provider.getAllByTitle(/No requests in this hour$/)
   expect(unknownHours).toHaveLength(23)
   for (const bar of unknownHours) {
-    expect(bar).toHaveClass('bg-muted-foreground/25')
+    expect(bar).toHaveClass('bg-emerald-500')
   }
   expect(provider.queryByText('100.00%')).not.toBeInTheDocument()
 })

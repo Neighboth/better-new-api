@@ -34,7 +34,6 @@ var legacyReservedDonationMethods = map[string]bool{
 	"waffo-pancake": true, "direct": true, "direct_link": true, "direct-link": true,
 	"crypto": true, "shopier": true, "paytr": true, "paypal": true, "iyzico": true,
 	"shopify": true, "creem": true, "balance": true, "redemption": true,
-	"paygate": true, "nowpayments": true, "epayvista": true, "cryptonow": true,
 }
 
 func IsLegacyDonationProvider(provider string) bool {
@@ -53,8 +52,7 @@ func IsLegacyDonationProvider(provider string) bool {
 }
 
 func IsAllowedDonationProviderID(provider string) bool {
-	return slices.Contains([]string{setting.GatewayPayGate, setting.GatewayNOWPayments, setting.GatewayEPayVista, setting.GatewayCryptoNow}, provider) ||
-		IsLegacyDonationProvider(provider)
+	return IsLegacyDonationProvider(provider)
 }
 
 func legacyEPayCredentialsConfigured(method string) bool {
@@ -255,13 +253,7 @@ func SaveModelDonation(modelID int, enabled bool, providers []string) error {
 			}
 			continue
 		}
-		config, err := GetPaymentGatewaySettings(provider)
-		if err != nil {
-			return err
-		}
-		if !config.Enabled || config.Validate() != nil {
-			inactive = append(inactive, provider)
-		}
+
 	}
 	body, err := common.Marshal(providers)
 	if err != nil {

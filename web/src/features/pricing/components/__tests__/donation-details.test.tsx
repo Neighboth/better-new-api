@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
 
+import { provider } from '@/features/payments/__tests__/fixtures'
 import { api } from '@/lib/api'
 
 import { ModelDetailsContent } from '../model-details'
@@ -26,7 +27,7 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
-test('a guest can sign in from the donation invitation above the tabs and return to the selected model', async () => {
+test('a guest opens wallet amount and provider choices directly from the donation invitation above the tabs', async () => {
   vi.mocked(api.get).mockImplementation(async (path) => ({
     data: {
       success: true,
@@ -35,7 +36,9 @@ test('a guest can sign in from the donation invitation above the tabs and return
           ? {
               model_id: 87,
               enabled: true,
-              providers: [{ id: 'nowpayments', available: true }],
+              providers: [provider],
+              minimum_usd: 10,
+              amount_options: [10, 25, 50],
             }
           : null,
     },
@@ -72,8 +75,10 @@ test('a guest can sign in from the donation invitation above the tabs and return
       Node.DOCUMENT_POSITION_FOLLOWING
   ).toBeTruthy()
   fireEvent.click(donate)
-  expect(navigate).toHaveBeenCalledWith({
-    to: '/sign-in',
-    search: { redirect: '/pricing/team%2Fchat' },
-  })
+  expect(
+    await screen.findByRole('dialog', { name: 'Donate to this model' })
+  ).toBeVisible()
+  expect(screen.getByRole('button', { name: /Stripe/ })).toBeVisible()
+  expect(screen.getByLabelText('Email for payment receipt')).toBeVisible()
+  expect(navigate).not.toHaveBeenCalled()
 })

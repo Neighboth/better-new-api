@@ -37,6 +37,7 @@ import { formatCurrency, getPaymentIcon } from '../../lib'
 import type { PaymentMethod } from '../../types'
 
 interface PaymentConfirmDialogProps {
+  donation?: boolean
   open: boolean
   onOpenChange: (open: boolean) => void
   onConfirm: () => void
@@ -50,6 +51,7 @@ interface PaymentConfirmDialogProps {
 }
 
 export function PaymentConfirmDialog({
+  donation,
   open,
   onOpenChange,
   onConfirm,
@@ -81,7 +83,7 @@ export function PaymentConfirmDialog({
         <div className='space-y-3 py-3 sm:space-y-4 sm:py-4'>
           <div className='flex items-center justify-between'>
             <span className='text-muted-foreground text-sm'>
-              {t('Topup Amount')}
+              {donation ? t('Donation amount') : t('Topup Amount')}
             </span>
             <span className='text-lg font-semibold'>
               {formatLocalCurrencyAmount(topupAmount * usdExchangeRate, {

@@ -225,20 +225,24 @@ func GetUserDetailLogs(c *gin.Context) {
 }
 
 type adminMaskedUserToken struct {
-	Id                 int    `json:"id"`
-	UserId             int    `json:"user_id"`
-	MaskedKey          string `json:"masked_key"`
-	Status             int    `json:"status"`
-	Name               string `json:"name"`
-	CreatedTime        int64  `json:"created_time"`
-	AccessedTime       int64  `json:"accessed_time"`
-	ExpiredTime        int64  `json:"expired_time"`
-	RemainQuota        int    `json:"remain_quota"`
-	UsedQuota          int    `json:"used_quota"`
-	UnlimitedQuota     bool   `json:"unlimited_quota"`
-	Group              string `json:"group"`
-	ModelLimitsEnabled bool   `json:"model_limits_enabled"`
-	ModelLimits        string `json:"model_limits"`
+	Key                string   `json:"key"`
+	AllowIPs           *string  `json:"allow_ips"`
+	AutoGroups         []string `json:"auto_groups"`
+	CrossGroupRetry    bool     `json:"cross_group_retry"`
+	Id                 int      `json:"id"`
+	UserId             int      `json:"user_id"`
+	MaskedKey          string   `json:"masked_key"`
+	Status             int      `json:"status"`
+	Name               string   `json:"name"`
+	CreatedTime        int64    `json:"created_time"`
+	AccessedTime       int64    `json:"accessed_time"`
+	ExpiredTime        int64    `json:"expired_time"`
+	RemainQuota        int      `json:"remain_quota"`
+	UsedQuota          int      `json:"used_quota"`
+	UnlimitedQuota     bool     `json:"unlimited_quota"`
+	Group              string   `json:"group"`
+	ModelLimitsEnabled bool     `json:"model_limits_enabled"`
+	ModelLimits        string   `json:"model_limits"`
 }
 
 func maskAdminUserToken(t *model.Token) adminMaskedUserToken {
@@ -246,7 +250,9 @@ func maskAdminUserToken(t *model.Token) adminMaskedUserToken {
 	if strings.HasPrefix(t.Key, "sk-") {
 		masked = model.MaskTokenKey(t.Key)
 	}
+	autoGroups, _ := t.GetAutoGroups()
 	return adminMaskedUserToken{
+		Key: t.GetMaskedKey(), AllowIPs: t.AllowIps, AutoGroups: autoGroups, CrossGroupRetry: t.CrossGroupRetry,
 		Id:                 t.Id,
 		UserId:             t.UserId,
 		MaskedKey:          masked,

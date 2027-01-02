@@ -55,7 +55,7 @@ func newSandboxProcessGroup(setting *operation_setting.PlaygroundSetting) (*sand
 		parent.Close()
 		return nil, err
 	}
-	for _, controller := range []string{"cpu", "memory", "pids"} {
+	for _, controller := range []string{"cpu", "memory", "pids", "cpuset"} {
 		if !strings.Contains(" "+strings.Join(strings.Fields(string(controllers)), " ")+" ", " "+controller+" ") {
 			parent.Close()
 			return nil, fmt.Errorf("%w: missing delegated %s controller", ErrSandboxUnavailable, controller)
@@ -82,7 +82,7 @@ func newSandboxProcessGroup(setting *operation_setting.PlaygroundSetting) (*sand
 	}
 	for name, value := range map[string]string{
 		"memory.max":       strconv.FormatInt(int64(ram)*1024*1024, 10),
-		"memory.swap.max":  "0",
+		"memory.swap.max":  strconv.FormatInt(int64(max(0, min(setting.CodeExecPerContainerSwapMB, 65536)))*1024*1024, 10),
 		"memory.oom.group": "1",
 		"pids.max":         "128",
 		"cpu.max":          fmt.Sprintf("%d 100000", int64(cpu)*1000),
@@ -91,6 +91,46 @@ func newSandboxProcessGroup(setting *operation_setting.PlaygroundSetting) (*sand
 			_ = group.Close()
 			return nil, fmt.Errorf("%w: cannot enforce %s", ErrSandboxUnavailable, name)
 		}
+	}
+
+	// Restrict the scheduler as well as procfs: affinity-aware runtimes must
+	// observe the allocated cores, never the entire host CPU set.
+	available, err := parent.ReadFile("cpuset.cpus.effective")
+	if err != nil {
+		_ = group.Close()
+		return nil, err
+	}
+	var selected []string
+	wanted := max(1, (cpu+99)/100)
+	for _, span := range strings.Split(strings.TrimSpace(string(available)), ",") {
+		bounds := strings.SplitN(span, "-", 2)
+		first, parseErr := strconv.Atoi(bounds[0])
+		if parseErr != nil {
+			_ = group.Close()
+			return nil, parseErr
+		}
+		last := first
+		if len(bounds) == 2 {
+			last, parseErr = strconv.Atoi(bounds[1])
+			if parseErr != nil {
+				_ = group.Close()
+				return nil, parseErr
+			}
+		}
+		for core := first; core <= last && len(selected) < wanted; core++ {
+			selected = append(selected, strconv.Itoa(core))
+		}
+		if len(selected) >= wanted {
+			break
+		}
+	}
+	if len(selected) == 0 {
+		_ = group.Close()
+		return nil, fmt.Errorf("%w: empty CPU allocation", ErrSandboxUnavailable)
+	}
+	if err := group.root.WriteFile("cpuset.cpus", []byte(strings.Join(selected, ",")), 0600); err != nil {
+		_ = group.Close()
+		return nil, err
 	}
 	// Kernels without cgroup.kill cannot provide the required descendant cleanup.
 	kill, err := group.root.OpenFile("cgroup.kill", os.O_WRONLY, 0)

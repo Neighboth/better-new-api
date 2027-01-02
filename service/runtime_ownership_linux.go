@@ -71,7 +71,14 @@ func PrepareRuntimeDataOwnership() error {
 	if err := prepareContainerSandboxCgroup(uid, gid); err != nil {
 		common.SysError("sandbox: private container cgroup delegation unavailable: " + err.Error())
 	}
-	if err := syscall.Setgroups([]int{}); err != nil {
+	var supplementaryGroups []int
+	if sandboxVMConfigured() {
+		var device syscall.Stat_t
+		if err := syscall.Stat("/dev/kvm", &device); err == nil && device.Mode&syscall.S_IFMT == syscall.S_IFCHR {
+			supplementaryGroups = append(supplementaryGroups, int(device.Gid))
+		}
+	}
+	if err := syscall.Setgroups(supplementaryGroups); err != nil {
 		return fmt.Errorf("drop supplementary groups: %w", err)
 	}
 	if err := syscall.Setgid(gid); err != nil {

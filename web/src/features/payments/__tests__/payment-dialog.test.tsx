@@ -1,6 +1,14 @@
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { AxiosError } from 'axios'
+import type { ComponentProps } from 'react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import { api } from '@/lib/api'
@@ -8,6 +16,7 @@ import { useAuthStore } from '@/stores/auth-store'
 
 import { VerifiedPaymentDialog } from '../components/verified-payment-dialog'
 import { paymentRecoveryKey } from '../lib/payment-recovery'
+import type { ModelDonationInfo, PaymentOrderInput } from '../types'
 import {
   cryptoProvider,
   paymentOrder,
@@ -16,539 +25,196 @@ import {
 } from './fixtures'
 import { PaymentTestProvider } from './payment-test-provider'
 
+const clients: ReturnType<typeof paymentTestClient>[] = []
+const info: ModelDonationInfo = {
+  model_id: 42,
+  enabled: true,
+  providers: [provider],
+  minimum_usd: 10,
+  amount_options: [10, 25, 50],
+}
+function setup(
+  overrides: Partial<ComponentProps<typeof VerifiedPaymentDialog>> = {}
+) {
+  const client = paymentTestClient()
+  clients.push(client)
+  const close = vi.fn()
+  const props = {
+    open: true,
+    onOpenChange: close,
+    providers: [provider],
+    purpose: 'model_donation' as const,
+    modelId: 42,
+    donationInfo: info,
+    ...overrides,
+  }
+  const content = (extra: Partial<typeof props> = {}) => (
+    <PaymentTestProvider client={client}>
+      <VerifiedPaymentDialog {...props} {...extra} />
+    </PaymentTestProvider>
+  )
+  const view = render(content())
+  return { close, user: userEvent.setup(), view, content }
+}
+async function confirmPayment(
+  user: ReturnType<typeof userEvent.setup>,
+  name = 'Stripe'
+) {
+  await user.click(await screen.findByRole('button', { name }))
+  const summary = await screen.findByRole('alertdialog')
+  await user.click(
+    within(summary).getByRole('button', { name: 'Confirm Payment' })
+  )
+}
 beforeEach(() => {
   localStorage.clear()
   useAuthStore.getState().auth.setUser({ id: 7, username: 'donor', role: 1 })
+  vi.spyOn(window, 'open').mockReturnValue(null)
 })
 afterEach(() => {
   cleanup()
-  localStorage.clear()
+  clients.splice(0).forEach((client) => client.clear())
   useAuthStore.getState().auth.reset()
   vi.restoreAllMocks()
+  localStorage.clear()
 })
 
-test('direct donation link opens the configured checkout without creating a payment order', async () => {
-  const client = paymentTestClient()
-  const post = vi.spyOn(api, 'post')
-  const open = vi.spyOn(window, 'open').mockReturnValue(null)
-  render(
-    <PaymentTestProvider client={client}>
-      <VerifiedPaymentDialog
-        open
-        onOpenChange={vi.fn()}
-        providers={[
-          {
-            ...provider,
-            id: 'direct_link',
-            name: 'Direct support',
-            checkout_url: 'https://merchant.example/support',
-          },
-        ]}
-        purpose='model_donation'
-        modelId={42}
-      />
-    </PaymentTestProvider>
+test('wallet presets lead through a confirmation summary to checkout and close the donation dialog', async () => {
+  const post = vi
+    .spyOn(api, 'post')
+    .mockResolvedValue({ data: { success: true, data: paymentOrder } })
+  const { user, close } = setup()
+  await user.click(screen.getByRole('button', { name: /\$25/ }))
+  expect(screen.getByRole('spinbutton', { name: 'Custom Amount' })).toHaveValue(
+    25
   )
-  await userEvent.click(screen.getByRole('button', { name: 'Direct support' }))
-  expect(open).toHaveBeenCalledWith(
-    'https://merchant.example/support',
+  await user.click(screen.getByRole('button', { name: 'Stripe' }))
+  expect(post).not.toHaveBeenCalled()
+  expect(screen.getByRole('alertdialog')).toHaveTextContent('Donation amount')
+  await user.click(
+    within(screen.getByRole('alertdialog')).getByRole('button', {
+      name: 'Confirm Payment',
+    })
+  )
+  await waitFor(() => expect(close).toHaveBeenCalledWith(false))
+  expect(post.mock.calls[0][1]).toMatchObject({
+    model_id: 42,
+    purpose: 'model_donation',
+    amount_usd: '25.00',
+  })
+  expect(window.open).toHaveBeenCalledWith(
+    paymentOrder.checkout_url,
     '_blank',
     'noopener,noreferrer'
   )
-  expect(post).not.toHaveBeenCalled()
   expect(localStorage.length).toBe(0)
-  client.clear()
+  expect(screen.queryByText('Refresh payment status')).not.toBeInTheDocument()
 })
-
-test('selecting providers applies exact minimums and cancel never creates an order', async () => {
-  const client = paymentTestClient()
+test('provider limits disable unavailable choices while fixed products use their own price and cancel creates nothing', async () => {
   const post = vi.spyOn(api, 'post')
-  const close = vi.fn()
-  render(
-    <PaymentTestProvider client={client}>
-      <VerifiedPaymentDialog
-        open
-        onOpenChange={close}
-        providers={[
-          provider,
-          cryptoProvider,
-          { ...provider, id: 'paygate', name: 'PayGate.to', available: false },
-        ]}
-        purpose='model_donation'
-        modelId={42}
-      />
-    </PaymentTestProvider>
-  )
-  const user = userEvent.setup()
-  expect(screen.getByRole('button', { name: /PayGate.to/ })).toBeDisabled()
-  await user.click(screen.getByRole('button', { name: 'NOWPayments' }))
-  const amount = screen.getByRole('textbox', { name: 'Amount (USD)' })
-  expect(amount).toHaveValue('20.00')
-  await user.clear(amount)
-  await user.type(amount, '19.999')
-  expect(
-    screen.getByRole('button', { name: 'Continue to payment' })
-  ).toBeDisabled()
-  await user.click(screen.getByRole('button', { name: 'Cancel' }))
-  expect(close).toHaveBeenCalledWith(false)
+  const { user } = setup({
+    providers: [
+      {
+        ...provider,
+        id: 'creem:fixed',
+        name: 'Fixed product',
+        minimum_usd: '15.00',
+        maximum_usd: '15.00',
+      },
+      { ...provider, id: 'epay:offline', name: 'Offline', available: false },
+    ],
+  })
+  expect(screen.getByRole('button', { name: /Offline/ })).toBeDisabled()
+  await user.click(screen.getByRole('button', { name: 'Fixed product' }))
+  const summary = screen.getByRole('alertdialog')
+  expect(summary).toHaveTextContent('Donation amount$15')
+  await user.click(within(summary).getByRole('button', { name: 'Cancel' }))
   expect(post).not.toHaveBeenCalled()
-  client.clear()
 })
-
-test('fixed-price donations lock the product amount and switching to an external link explains manual review', async () => {
-  const client = paymentTestClient()
-  render(
-    <PaymentTestProvider client={client}>
-      <VerifiedPaymentDialog
-        open
-        onOpenChange={vi.fn()}
-        providers={[
-          {
-            ...provider,
-            id: 'creem:fixed',
-            name: 'Creem · Example',
-            minimum_usd: '15.00',
-            maximum_usd: '15.00',
-          },
-          { ...provider, id: 'direct_link', name: 'External merchant' },
-        ]}
-        purpose='model_donation'
-        modelId={42}
-      />
-    </PaymentTestProvider>
-  )
-  const amount = screen.getByRole('textbox', { name: 'Amount (USD)' })
-  expect(amount).toHaveValue('15.00')
-  expect(amount).toHaveAttribute('readonly')
-  await userEvent
-    .setup()
-    .click(screen.getByRole('button', { name: 'External merchant' }))
-  expect(amount).not.toHaveAttribute('readonly')
-  expect(screen.getByText(/Keep your receipt/)).toBeVisible()
-  expect(screen.queryByText(/Only a verified provider callback/)).toBeNull()
-  client.clear()
-})
-
-test.each(['shopier', 'direct:custom'])(
-  'recovering a %s donation explains manual verification even with a different first provider',
-  async (id) => {
-    const client = paymentTestClient()
-    localStorage.setItem(
-      paymentRecoveryKey(7, 'model_donation', 42),
-      crypto.randomUUID()
-    )
-    vi.spyOn(api, 'get').mockResolvedValue({
-      data: {
-        success: true,
-        data: { ...paymentOrder, provider: id, review_required: true },
-      },
-    })
-    render(
-      <PaymentTestProvider client={client}>
-        <VerifiedPaymentDialog
-          open
-          onOpenChange={vi.fn()}
-          providers={[provider]}
-          purpose='model_donation'
-          modelId={42}
-        />
-      </PaymentTestProvider>
-    )
-    expect(await screen.findByText(paymentOrder.id)).toBeVisible()
-    expect(screen.getByText(/Keep your receipt/)).toBeVisible()
-    expect(screen.queryByText(/Only a verified provider callback/)).toBeNull()
-    client.clear()
-  }
-)
-
-test('manual donations show eligible wallets, submit once for review and keep donation history separate', async () => {
-  const client = paymentTestClient()
-  const get = vi
-    .spyOn(api, 'get')
-    .mockResolvedValueOnce({
-      data: {
-        success: true,
-        data: {
-          crypto_wallets: [
-            {
-              id: 'expensive',
-              network: 'Network A',
-              address: 'NOT-ELIGIBLE',
-              min_deposit: 11,
-            },
-            {
-              id: 'eligible',
-              network: 'Network B',
-              address: 'TEST-ONLY',
-              min_deposit: 9,
-            },
-          ],
-        },
-      },
-    })
-    .mockResolvedValue({ data: { success: true, data: { items: [] } } })
-  const post = vi
-    .spyOn(api, 'post')
-    .mockResolvedValueOnce({
-      data: { success: true, data: { id: 7, reference_code: 'CR-FAKE' } },
-    })
-    .mockResolvedValueOnce({ data: { success: true } })
-  render(
-    <PaymentTestProvider client={client}>
-      <VerifiedPaymentDialog
-        open
-        onOpenChange={vi.fn()}
-        providers={[{ ...provider, id: 'crypto', name: 'Crypto' }]}
-        purpose='model_donation'
-        modelId={42}
-      />
-    </PaymentTestProvider>
-  )
-  const user = userEvent.setup()
-  const proceed = screen.getByRole('button', { name: 'Continue to payment' })
-  await waitFor(() => expect(proceed).toBeEnabled())
-  await user.click(proceed)
-  expect(await screen.findByText('TEST-ONLY')).toBeVisible()
-  expect(screen.queryByText('NOT-ELIGIBLE')).not.toBeInTheDocument()
-  await user.type(
-    screen.getByRole('textbox', { name: /Transaction Hash/ }),
-    'fixture-txid'
-  )
-  await user.click(screen.getByRole('button', { name: 'Submit Payment' }))
-  expect(await screen.findByText('CR-FAKE')).toBeVisible()
-  expect(
-    screen.queryByText(/will be credited to your account/)
-  ).not.toBeInTheDocument()
-  expect(post.mock.calls[0][1]).toMatchObject({
-    wallet_id: 'eligible',
-    amount_usd: '10.00',
-    purpose: 'model_donation',
-    model_id: 42,
-    request_id: expect.any(String),
-  })
-  expect(post.mock.calls[1][1]).toMatchObject({
-    id: 7,
-    tx_hash: 'fixture-txid',
-  })
-  post
-    .mockResolvedValueOnce({
-      data: { success: true, data: { id: 8, reference_code: 'SECOND' } },
-    })
-    .mockResolvedValueOnce({ data: { success: true } })
-  await user.click(screen.getByRole('button', { name: 'Submit New Notice' }))
-  await user.type(
-    screen.getByRole('textbox', { name: /Transaction Hash/ }),
-    'second-txid'
-  )
-  await user.click(screen.getByRole('button', { name: 'Submit Payment' }))
-  expect(await screen.findByText('SECOND')).toBeVisible()
-  expect(post.mock.calls[2][1]).not.toEqual(post.mock.calls[0][1])
-  await user.click(screen.getByRole('tab', { name: 'My Payment History' }))
-  await waitFor(() =>
-    expect(get).toHaveBeenCalledWith(
-      expect.stringContaining('purpose=model_donation')
-    )
-  )
-  client.clear()
-})
-
-test('manual donation waits for wallets and refuses amounts below all network minima', async () => {
-  const client = paymentTestClient()
-  let resolveWallets!: (value: { data: unknown }) => void
-  const walletsResponse = new Promise<{ data: unknown }>((resolve) => {
-    resolveWallets = resolve
-  })
-  vi.spyOn(api, 'get').mockReturnValue(walletsResponse)
-  render(
-    <PaymentTestProvider client={client}>
-      <VerifiedPaymentDialog
-        open
-        onOpenChange={vi.fn()}
-        providers={[{ ...provider, id: 'crypto', name: 'Crypto' }]}
-        purpose='model_donation'
-        modelId={42}
-      />
-    </PaymentTestProvider>
-  )
-  const proceed = screen.getByRole('button', { name: 'Continue to payment' })
-  expect(proceed).toBeDisabled()
-  resolveWallets({
-    data: {
-      success: true,
-      data: {
-        crypto_wallets: [
-          { id: 'a', network: 'Network A', address: 'TEST', min_deposit: 12 },
-        ],
-      },
-    },
-  })
-  expect(await screen.findByRole('alert')).toHaveTextContent('12.00')
-  expect(proceed).toBeDisabled()
-  const user = userEvent.setup()
-  const amount = screen.getByRole('textbox', { name: 'Amount (USD)' })
-  await user.clear(amount)
-  await user.type(amount, '12.00')
-  expect(proceed).toBeEnabled()
-  expect(
-    screen.queryByText(/Only a verified provider callback/)
-  ).not.toBeInTheDocument()
-  client.clear()
-})
-
-test('manual donation retries a lost response with the original request identity', async () => {
-  const client = paymentTestClient()
-  vi.spyOn(api, 'get').mockResolvedValue({
-    data: {
-      success: true,
-      data: {
-        crypto_wallets: [{ id: 'a', network: 'Network A', address: 'TEST' }],
-      },
-    },
-  })
-  const post = vi
-    .spyOn(api, 'post')
-    .mockRejectedValueOnce(new AxiosError('lost'))
-    .mockResolvedValueOnce({
-      data: { success: true, data: { id: 7, reference_code: 'RETRY' } },
-    })
-    .mockResolvedValueOnce({ data: { success: true } })
-  render(
-    <PaymentTestProvider client={client}>
-      <VerifiedPaymentDialog
-        open
-        onOpenChange={vi.fn()}
-        providers={[{ ...provider, id: 'crypto', name: 'Crypto' }]}
-        purpose='model_donation'
-        modelId={42}
-      />
-    </PaymentTestProvider>
-  )
-  const user = userEvent.setup()
-  const proceed = screen.getByRole('button', { name: 'Continue to payment' })
-  await waitFor(() => expect(proceed).toBeEnabled())
-  await user.click(proceed)
-  await user.type(
-    await screen.findByRole('textbox', { name: /Transaction Hash/ }),
-    'fixture-txid'
-  )
-  await user.click(screen.getByRole('button', { name: 'Submit Payment' }))
-  await user.click(
-    await screen.findByRole('button', { name: 'Submit Payment' })
-  )
-  expect(await screen.findByText('RETRY')).toBeVisible()
-  expect(post.mock.calls[0][1]).toMatchObject({
-    request_id: expect.any(String),
-  })
-  expect(post.mock.calls[0][1]).toEqual(post.mock.calls[1][1])
-  client.clear()
-})
-
-test('an ambiguous failure freezes inputs and explicit retry sends exactly the same payment request', async () => {
-  const client = paymentTestClient()
+test('an ambiguous create failure freezes the form and retries the original request identity', async () => {
   const post = vi
     .spyOn(api, 'post')
     .mockRejectedValueOnce(new AxiosError('lost response'))
     .mockResolvedValueOnce({ data: { success: true, data: paymentOrder } })
-  vi.spyOn(api, 'get').mockResolvedValue({
-    data: { success: true, data: paymentOrder },
-  })
-  render(
-    <PaymentTestProvider client={client}>
-      <VerifiedPaymentDialog
-        open
-        onOpenChange={vi.fn()}
-        providers={[provider]}
-        purpose='model_donation'
-        modelId={42}
-      />
-    </PaymentTestProvider>
-  )
-  const user = userEvent.setup()
-  await user.click(screen.getByRole('button', { name: 'Continue to payment' }))
-  await screen.findByRole('button', { name: 'Retry same payment request' })
-  expect(screen.getByRole('textbox', { name: 'Amount (USD)' })).toBeDisabled()
-  const original = structuredClone(post.mock.calls[0][1])
-  await user.click(
-    screen.getByRole('button', { name: 'Retry same payment request' })
-  )
+  const { user, close } = setup()
+  await confirmPayment(user)
+  await screen.findByRole('button', { name: 'Check payment' })
   expect(
-    await screen.findByRole('link', { name: 'Go to Payment Page' })
-  ).toHaveAttribute('href', paymentOrder.checkout_url)
+    screen.getByRole('spinbutton', { name: 'Custom Amount' })
+  ).toBeDisabled()
+  const original = structuredClone(post.mock.calls[0][1])
+  await user.click(screen.getByRole('button', { name: 'Check payment' }))
+  await waitFor(() => expect(close).toHaveBeenCalledWith(false))
   expect(post).toHaveBeenCalledTimes(2)
   expect(post.mock.calls[1][1]).toEqual(original)
-  expect(original).toMatchObject({
-    purpose: 'model_donation',
-    model_id: 42,
-    amount_usd: '10.00',
-  })
-  client.clear()
 })
-
-test('an ambiguous payment recovers by owner-scoped GET after remount without another POST', async () => {
-  const client = paymentTestClient()
-  const post = vi
-    .spyOn(api, 'post')
-    .mockRejectedValue(new AxiosError('lost response'))
-  const content = (
-    <PaymentTestProvider client={client}>
-      <VerifiedPaymentDialog
-        open
-        onOpenChange={vi.fn()}
-        providers={[provider]}
-        purpose='model_donation'
-        modelId={42}
-      />
-    </PaymentTestProvider>
-  )
-  const view = render(content)
-  await userEvent.click(
-    screen.getByRole('button', { name: 'Continue to payment' })
-  )
-  await screen.findByRole('button', { name: 'Retry same payment request' })
-  const original = post.mock.calls[0][1] as { request_id: string }
+test('a stored request is recovered read-only and a failed lookup cannot create a replacement order', async () => {
+  const requestId = crypto.randomUUID()
+  localStorage.setItem(paymentRecoveryKey(7, 'model_donation', 42), requestId)
+  const post = vi.spyOn(api, 'post')
   const get = vi
     .spyOn(api, 'get')
-    .mockResolvedValue({ data: { success: true, data: paymentOrder } })
-  view.unmount()
-  render(content)
-  await screen.findByRole('link', { name: 'Go to Payment Page' })
-  expect(get).toHaveBeenCalledWith(
-    `/api/payments/requests/${original.request_id}`,
-    expect.anything()
-  )
-  expect(post).toHaveBeenCalledOnce()
-  client.clear()
-})
-
-test('switching account never displays the previous account payment instructions', async () => {
-  const client = paymentTestClient()
-  vi.spyOn(api, 'post').mockResolvedValue({
-    data: { success: true, data: paymentOrder },
-  })
-  vi.spyOn(api, 'get').mockResolvedValue({
-    data: { success: true, data: paymentOrder },
-  })
-  render(
-    <PaymentTestProvider client={client}>
-      <VerifiedPaymentDialog
-        open
-        onOpenChange={vi.fn()}
-        providers={[provider]}
-        purpose='model_donation'
-        modelId={42}
-      />
-    </PaymentTestProvider>
-  )
-  await userEvent.click(
-    screen.getByRole('button', { name: 'Continue to payment' })
-  )
-  await screen.findByRole('link', { name: 'Go to Payment Page' })
-  act(() =>
-    useAuthStore.getState().auth.setUser({ id: 8, username: 'other', role: 1 })
-  )
+    .mockRejectedValue(new AxiosError('unavailable'))
+  const { user } = setup()
   expect(
-    screen.queryByRole('link', { name: 'Go to Payment Page' })
-  ).not.toBeInTheDocument()
-  expect(
-    screen.getByRole('button', { name: 'Continue to payment' })
-  ).toBeEnabled()
-  client.clear()
-})
-
-test('secure crypto orders use callback status and never expose manual TxID submission', async () => {
-  const client = paymentTestClient()
-  const order = {
-    ...paymentOrder,
-    provider: 'nowpayments',
-    checkout_url: undefined,
-    pay_address: 'fixture-crypto-address',
-    pay_amount: '20.1',
-    pay_currency: 'usdttrc20',
-    network: 'trx',
-    amount_usd: '20.00',
-  } as const
-  const post = vi
-    .spyOn(api, 'post')
-    .mockResolvedValue({ data: { success: true, data: order } })
-  const get = vi
-    .spyOn(api, 'get')
-    .mockResolvedValue({ data: { success: true, data: order } })
-  const success = vi.fn()
-  render(
-    <PaymentTestProvider client={client}>
-      <VerifiedPaymentDialog
-        open
-        onOpenChange={vi.fn()}
-        providers={[cryptoProvider]}
-        purpose='model_donation'
-        modelId={42}
-        onSuccess={success}
-      />
-    </PaymentTestProvider>
-  )
-  await userEvent.click(
-    screen.getByRole('button', { name: 'Continue to payment' })
-  )
-  await screen.findByText(order.pay_address)
-  expect(
-    screen.queryByRole('textbox', { name: /TxID/ })
-  ).not.toBeInTheDocument()
-  expect(
-    screen.queryByRole('button', { name: 'Submit Payment' })
-  ).not.toBeInTheDocument()
-  expect(success).not.toHaveBeenCalled()
-  get.mockResolvedValue({
-    data: { success: true, data: { ...order, status: 'paid' } },
-  })
-  await userEvent.click(
-    screen.getByRole('button', { name: 'Refresh payment status' })
-  )
-  await screen.findByText('Payment confirmed')
-  expect(success).toHaveBeenCalledOnce()
-  expect(post).toHaveBeenCalledOnce()
-  expect(
-    get.mock.calls.every(([path]) =>
-      String(path).startsWith('/api/payments/orders/')
+    screen.getByRole('spinbutton', { name: 'Custom Amount' })
+  ).toBeDisabled()
+  await user.click(screen.getByRole('button', { name: 'Check payment' }))
+  await waitFor(() =>
+    expect(get).toHaveBeenCalledWith(
+      `/api/payments/requests/${requestId}`,
+      expect.anything()
     )
-  ).toBe(true)
-  client.clear()
-})
-
-test('a confirmed payment permits a separate new payment only after explicit user action', async () => {
-  const client = paymentTestClient()
-  const paid = { ...paymentOrder, status: 'paid' }
-  const post = vi
-    .spyOn(api, 'post')
-    .mockResolvedValue({ data: { success: true, data: paid } })
-  vi.spyOn(api, 'get').mockResolvedValue({
-    data: { success: true, data: paid },
-  })
-  render(
-    <PaymentTestProvider client={client}>
-      <VerifiedPaymentDialog
-        open
-        onOpenChange={vi.fn()}
-        providers={[provider]}
-        purpose='model_donation'
-        modelId={42}
-      />
-    </PaymentTestProvider>
   )
-  await userEvent.click(
-    screen.getByRole('button', { name: 'Continue to payment' })
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Check payment' })).toBeEnabled()
   )
-  await userEvent.click(
-    await screen.findByRole('button', { name: 'Start another payment' })
-  )
+  expect(post).not.toHaveBeenCalled()
   expect(
-    screen.getByRole('button', { name: 'Continue to payment' })
-  ).toBeEnabled()
-  expect(post).toHaveBeenCalledOnce()
-  client.clear()
+    localStorage.getItem(paymentRecoveryKey(7, 'model_donation', 42))
+  ).toBe(requestId)
 })
-
-test('a definite provider rejection allows correction without reusing the rejected request', async () => {
-  const client = paymentTestClient()
+test.each(['account', 'model'] as const)(
+  'changing %s scope prevents a pending response from opening the old checkout',
+  async (scope) => {
+    let resolve!: (value: { data: unknown }) => void
+    const response = new Promise<{ data: unknown }>((done) => {
+      resolve = done
+    })
+    vi.spyOn(api, 'post').mockReturnValue(response)
+    const { user, view, content, close } = setup()
+    await confirmPayment(user)
+    if (scope === 'account') {
+      act(() =>
+        useAuthStore
+          .getState()
+          .auth.setUser({ id: 8, username: 'other', role: 1 })
+      )
+    } else view.rerender(content({ modelId: 43 }))
+    await act(async () =>
+      resolve({ data: { success: true, data: paymentOrder } })
+    )
+    expect(window.open).not.toHaveBeenCalled()
+    expect(close).not.toHaveBeenCalled()
+    expect(
+      screen.getByRole('spinbutton', { name: 'Custom Amount' })
+    ).toBeEnabled()
+  }
+)
+test.each(['getItem', 'setItem'] as const)(
+  'unavailable %s recovery storage prevents payment creation',
+  async (method) => {
+    vi.spyOn(Storage.prototype, method).mockImplementation(() => {
+      throw new DOMException('blocked')
+    })
+    const post = vi.spyOn(api, 'post')
+    const { user } = setup()
+    if (method === 'setItem') await confirmPayment(user)
+    expect(await screen.findByRole('alert')).toBeVisible()
+    expect(post).not.toHaveBeenCalled()
+  }
+)
+test('a definite rejection permits correction with a fresh request ID', async () => {
   const rejection = new AxiosError(
     'rejected',
     'ERR_BAD_REQUEST',
@@ -560,149 +226,110 @@ test('a definite provider rejection allows correction without reusing the reject
     .spyOn(api, 'post')
     .mockRejectedValueOnce(rejection)
     .mockResolvedValueOnce({ data: { success: true, data: paymentOrder } })
-  vi.spyOn(api, 'get').mockResolvedValue({
-    data: { success: true, data: paymentOrder },
-  })
-  render(
-    <PaymentTestProvider client={client}>
-      <VerifiedPaymentDialog
-        open
-        onOpenChange={vi.fn()}
-        providers={[provider]}
-        purpose='model_donation'
-        modelId={42}
-      />
-    </PaymentTestProvider>
-  )
-  const user = userEvent.setup()
-  await user.click(screen.getByRole('button', { name: 'Continue to payment' }))
-  expect(await screen.findByRole('alert')).toHaveTextContent(
-    'Payment request could not be completed'
-  )
-  expect(screen.getByRole('textbox', { name: 'Amount (USD)' })).toBeEnabled()
-  await user.clear(screen.getByRole('textbox', { name: 'Amount (USD)' }))
-  await user.type(
-    screen.getByRole('textbox', { name: 'Amount (USD)' }),
-    '15.00'
-  )
-  await user.click(screen.getByRole('button', { name: 'Continue to payment' }))
-  await screen.findByRole('link', { name: 'Go to Payment Page' })
-  const first = post.mock.calls[0][1] as { request_id: string }
-  const next = post.mock.calls[1][1] as {
-    request_id: string
-    amount_usd: string
-  }
-  expect(next.request_id).not.toBe(first.request_id)
-  expect(next.amount_usd).toBe('15.00')
-  client.clear()
+  const { user, close } = setup()
+  await confirmPayment(user)
+  await screen.findByRole('alert')
+  const amount = screen.getByRole('spinbutton', { name: 'Custom Amount' })
+  expect(amount).toBeEnabled()
+  await user.clear(amount)
+  await user.type(amount, '15')
+  await confirmPayment(user)
+  await waitFor(() => expect(close).toHaveBeenCalledWith(false))
+  const first = post.mock.calls[0][1] as PaymentOrderInput
+  const second = post.mock.calls[1][1] as PaymentOrderInput
+  expect(first.request_id).not.toBe(second.request_id)
+  expect(second.amount_usd).toBe('15.00')
 })
-
-test('failed read-only recovery blocks creation instead of minting a replacement payment', async () => {
-  const client = paymentTestClient()
-  localStorage.setItem(
-    paymentRecoveryKey(7, 'model_donation', 42),
-    paymentOrder.id
+test('a guest can supply a receipt email and use the same confirmation flow without signing in', async () => {
+  useAuthStore.getState().auth.reset()
+  const post = vi
+    .spyOn(api, 'post')
+    .mockResolvedValue({ data: { success: true, data: paymentOrder } })
+  const { user, close } = setup()
+  await user.type(
+    screen.getByRole('textbox', { name: 'Email for payment receipt' }),
+    'guest@example.test'
   )
-  const post = vi.spyOn(api, 'post')
-  const get = vi
-    .spyOn(api, 'get')
-    .mockRejectedValue(new AxiosError('lookup unavailable'))
-  render(
-    <PaymentTestProvider client={client}>
-      <VerifiedPaymentDialog
-        open
-        onOpenChange={vi.fn()}
-        providers={[provider]}
-        purpose='model_donation'
-        modelId={42}
-      />
-    </PaymentTestProvider>
+  await confirmPayment(user)
+  await waitFor(() => expect(close).toHaveBeenCalledWith(false))
+  expect(post.mock.calls[0][1]).toMatchObject({
+    email: 'guest@example.test',
+    purpose: 'model_donation',
+  })
+})
+test('late model information initializes the same amount presets as the wallet settings', async () => {
+  let resolve!: (value: { data: unknown }) => void
+  vi.spyOn(api, 'get').mockReturnValue(
+    new Promise((done) => {
+      resolve = done
+    })
   )
-  expect(await screen.findByRole('alert')).toHaveTextContent(
-    'Recovering a previous payment request'
+  setup({ donationInfo: undefined })
+  expect(
+    screen.getByRole('spinbutton', { name: 'Custom Amount' })
+  ).toBeDisabled()
+  await act(async () =>
+    resolve({
+      data: { success: true, data: { ...info, amount_options: [25, 50] } },
+    })
   )
   await waitFor(() =>
     expect(
-      screen.getByRole('button', { name: 'Refresh payment status' })
-    ).toBeEnabled()
+      screen.getByRole('spinbutton', { name: 'Custom Amount' })
+    ).toHaveValue(25)
   )
-  expect(get).toHaveBeenCalledWith(
-    `/api/payments/requests/${paymentOrder.id}`,
-    expect.anything()
-  )
-  expect(
-    screen.queryByRole('button', { name: 'Continue to payment' })
-  ).not.toBeInTheDocument()
-  expect(post).not.toHaveBeenCalled()
-  client.clear()
+  expect(screen.getByRole('button', { name: 'Stripe' })).toBeEnabled()
 })
-
-test('unavailable recovery storage prevents any payment POST', async () => {
-  const client = paymentTestClient()
-  vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
-    throw new DOMException('blocked')
+test('manual crypto donations show only eligible networks and retry a lost response with the same request ID', async () => {
+  const post = vi
+    .spyOn(api, 'post')
+    .mockRejectedValueOnce(new AxiosError('lost'))
+    .mockResolvedValueOnce({
+      data: { success: true, data: { id: 7, reference_code: 'DONATION-7' } },
+    })
+    .mockResolvedValueOnce({ data: { success: true } })
+  const donationInfo = {
+    ...info,
+    crypto_wallets: [
+      {
+        id: 'expensive',
+        network: 'Network A',
+        address: 'NOT-ELIGIBLE',
+        min_deposit: 11,
+      },
+      {
+        id: 'eligible',
+        network: 'Network B',
+        address: 'TEST-ONLY',
+        min_deposit: 9,
+      },
+    ],
+  }
+  const { user } = setup({
+    providers: [{ ...cryptoProvider, minimum_usd: '10.00' }],
+    donationInfo,
   })
-  const post = vi.spyOn(api, 'post')
-  render(
-    <PaymentTestProvider client={client}>
-      <VerifiedPaymentDialog
-        open
-        onOpenChange={vi.fn()}
-        providers={[provider]}
-        purpose='model_donation'
-        modelId={42}
-      />
-    </PaymentTestProvider>
+  await confirmPayment(user, 'Crypto')
+  expect(await screen.findByText('TEST-ONLY')).toBeVisible()
+  expect(screen.queryByText('NOT-ELIGIBLE')).not.toBeInTheDocument()
+  await user.type(
+    screen.getByRole('textbox', { name: /Transaction Hash/ }),
+    'fixture-txid'
   )
-  expect(screen.getByRole('alert')).toHaveTextContent(
-    'Do not start another payment'
+  await user.click(screen.getByRole('button', { name: 'Submit Payment' }))
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Submit Payment' })).toBeEnabled()
   )
+  await user.click(screen.getByRole('button', { name: 'Submit Payment' }))
+  expect(await screen.findByText('DONATION-7')).toBeVisible()
+  expect(post.mock.calls[0][1]).toEqual(post.mock.calls[1][1])
+  expect(post.mock.calls[1][1]).toMatchObject({
+    wallet_id: 'eligible',
+    purpose: 'model_donation',
+    model_id: 42,
+    amount_usd: '10.00',
+  })
   expect(
-    screen.queryByRole('button', { name: 'Continue to payment' })
+    screen.queryByText(/will be credited to your account/)
   ).not.toBeInTheDocument()
-  expect(post).not.toHaveBeenCalled()
-  client.clear()
-})
-
-test('changing model scope never reuses another model payment instructions', async () => {
-  const client = paymentTestClient()
-  vi.spyOn(api, 'post').mockResolvedValue({
-    data: { success: true, data: paymentOrder },
-  })
-  vi.spyOn(api, 'get').mockResolvedValue({
-    data: { success: true, data: paymentOrder },
-  })
-  const view = render(
-    <PaymentTestProvider client={client}>
-      <VerifiedPaymentDialog
-        open
-        onOpenChange={vi.fn()}
-        providers={[provider]}
-        purpose='model_donation'
-        modelId={42}
-      />
-    </PaymentTestProvider>
-  )
-  await userEvent.click(
-    screen.getByRole('button', { name: 'Continue to payment' })
-  )
-  await screen.findByRole('link', { name: 'Go to Payment Page' })
-  view.rerender(
-    <PaymentTestProvider client={client}>
-      <VerifiedPaymentDialog
-        open
-        onOpenChange={vi.fn()}
-        providers={[provider]}
-        purpose='model_donation'
-        modelId={43}
-      />
-    </PaymentTestProvider>
-  )
-  expect(
-    screen.queryByRole('link', { name: 'Go to Payment Page' })
-  ).not.toBeInTheDocument()
-  expect(
-    screen.getByRole('button', { name: 'Continue to payment' })
-  ).toBeEnabled()
-  client.clear()
 })

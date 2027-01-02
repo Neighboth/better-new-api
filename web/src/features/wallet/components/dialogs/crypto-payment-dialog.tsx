@@ -255,6 +255,7 @@ function ManualCryptoPaymentDialog({
 
       // Step 2: Submit TxHash
       const submitRes = await submitCryptoTxHash({
+        purpose: donation ? 'model_donation' : undefined,
         id: depositId,
         tx_hash: cleanTx,
         sender_address: senderAddress.trim(),

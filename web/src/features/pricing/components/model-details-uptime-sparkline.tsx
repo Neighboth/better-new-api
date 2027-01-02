@@ -74,9 +74,11 @@ export function UptimeSparkline(props: UptimeSparklineProps) {
     )
   }
 
-  // Only days with requests have measurements; empty days remain neutral.
+  // Idle days display healthy without contributing fictitious request counts.
   const measured = props.series.filter((day) => (day.requests ?? 0) > 0)
-  const overall = aggregateDailyUptime(props.series).uptime_pct
+  const overall = measured.length
+    ? aggregateDailyUptime(props.series).uptime_pct
+    : 100
 
   const containerHeight = size === 'sm' ? 'h-3.5' : 'h-5'
   const barWidth = size === 'sm' ? 'w-[3px]' : 'w-1'
@@ -96,7 +98,7 @@ export function UptimeSparkline(props: UptimeSparklineProps) {
         {props.series.map((day) => {
           const unknown = (day.requests ?? 0) <= 0
           const ok = day.uptime_pct >= DAY_OK_MIN
-          let barClass = 'bg-muted-foreground/25 h-full'
+          let barClass = 'bg-emerald-500 h-full'
           if (!unknown) {
             barClass = ok ? 'bg-emerald-500 h-full' : 'bg-destructive h-[55%]'
           }
@@ -147,12 +149,10 @@ export function UptimeSparkline(props: UptimeSparklineProps) {
         <span
           className={cn(
             'font-mono text-sm font-semibold tabular-nums',
-            measured.length === 0
-              ? 'text-muted-foreground'
-              : getSuccessRateTextClass(overall)
+            getSuccessRateTextClass(overall)
           )}
         >
-          {measured.length === 0 ? '-' : `${overall.toFixed(2)}%`}
+          {`${overall.toFixed(2)}%`}
         </span>
       )}
     </div>
@@ -175,7 +175,7 @@ export function UptimeStatusRow(props: {
   // Two states, the same rule as the bars: the window is operational when none
   // of its requests failed and it carries an outage when one of them did.
   const status = useMemo(() => {
-    if (summary.days === 0) return 'unknown'
+    if (summary.days === 0) return 'operational'
     return summary.uptime_pct >= DAY_OK_MIN ? 'operational' : 'outage'
   }, [summary.uptime_pct, summary.days])
 

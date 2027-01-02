@@ -142,19 +142,30 @@ func validateLegacyDonationRequest(userID int, input service.PaymentOrderRequest
 	if err := model.ValidateDonationModel(input.ModelID, input.Provider); err != nil {
 		return decimal.Zero, provider, "", service.ErrPaymentInvalid
 	}
-	user, err := model.GetUserById(userID, false)
-	if err != nil || user == nil || user.Status != common.UserStatusEnabled {
-		return decimal.Zero, provider, "", service.ErrPaymentInvalid
+	var key string
+	if userID > 0 {
+		user, err := model.GetUserById(userID, false)
+		if err != nil || user == nil || user.Status != common.UserStatusEnabled {
+			return decimal.Zero, provider, "", service.ErrPaymentInvalid
+		}
+		key, err = legacyDonationCreatorKey(userID, input.RequestID)
+		if err != nil {
+			return decimal.Zero, provider, "", err
+		}
+	} else {
+		parsed, parseErr := uuid.Parse(input.RequestID)
+		if userID != 0 || len(input.GuestKey) != 64 || parseErr != nil {
+			return decimal.Zero, provider, "", service.ErrPaymentInvalid
+		}
+		key = common.Sha256([]byte("guest:" + input.GuestKey + ":" + parsed.String()))
 	}
-	key, err := legacyDonationCreatorKey(userID, input.RequestID)
-	if err != nil {
-		return decimal.Zero, provider, "", err
-	}
+
 	return amount, provider, key, nil
 }
 
 func createLegacyDonationOrder(c *gin.Context, input service.PaymentOrderRequest) (*model.PaymentOrder, error) {
 	userID := c.GetInt("id")
+	input.GuestKey = c.GetString("donation_guest_key")
 	amount, provider, key, err := validateLegacyDonationRequest(userID, input)
 	if err != nil {
 		return nil, err
@@ -224,7 +235,7 @@ func createEPayDonationOrder(userID int, input service.PaymentOrderRequest, amou
 		return nil, service.ErrPaymentUnavailable
 	}
 	order := &model.PaymentOrder{
-		ID: uuid.NewString(), CreatorKey: key, UserID: userID, Purpose: model.PaymentPurposeDonation,
+		ID: uuid.NewString(), CreatorKey: key, UserID: userID, GuestKey: input.GuestKey, Purpose: model.PaymentPurposeDonation,
 		ModelID: input.ModelID, Provider: input.Provider, Environment: provider.Environment,
 		AmountUSD: amount.StringFixed(2), QuotaPerUSD: decimal.NewFromFloat(common.QuotaPerUnit).String(),
 		// The EPay contract signs money but specifies no currency code.
@@ -265,10 +276,15 @@ func createEPayDonationOrder(userID int, input service.PaymentOrderRequest, amou
 }
 
 func createStripeDonationOrder(c *gin.Context, userID int, input service.PaymentOrderRequest, amount decimal.Decimal, provider service.PaymentProviderInfo, key string) (*model.PaymentOrder, error) {
-	user, err := model.GetUserById(userID, false)
-	if err != nil || user == nil {
-		return nil, service.ErrPaymentInvalid
+	user := &model.User{}
+	if userID > 0 {
+		var err error
+		user, err = model.GetUserById(userID, false)
+		if err != nil || user == nil {
+			return nil, service.ErrPaymentInvalid
+		}
 	}
+
 	tradeNo := "don_ref_" + common.Sha1([]byte(fmt.Sprintf("%d-%d-%s", userID, time.Now().UnixNano(), uuid.NewString())))
 	amountCents := amount.Mul(decimal.NewFromInt(100)).IntPart()
 	client := session.Client{B: stripe.GetBackend(stripe.APIBackend), Key: setting.StripeApiSecret}
@@ -294,7 +310,7 @@ func createStripeDonationOrder(c *gin.Context, userID int, input service.Payment
 		params.CustomerEmail = stripe.String(user.Email)
 	}
 	order := &model.PaymentOrder{
-		ID: uuid.NewString(), CreatorKey: key, UserID: userID, Purpose: model.PaymentPurposeDonation,
+		ID: uuid.NewString(), CreatorKey: key, UserID: userID, GuestKey: input.GuestKey, Purpose: model.PaymentPurposeDonation,
 		ModelID: input.ModelID, Provider: input.Provider, Environment: provider.Environment,
 		AmountUSD: amount.StringFixed(2), QuotaPerUSD: decimal.NewFromFloat(common.QuotaPerUnit).String(),
 		PayCurrency: "USD", Network: "Stripe", PayAmount: amount.StringFixed(2),

@@ -36,10 +36,10 @@ func prepareContainerSandboxCgroup(uid, gid int) error {
 	if err := os.WriteFile(base+"/api/cgroup.procs", []byte(strconv.Itoa(os.Getpid())), 0600); err != nil {
 		return err
 	}
-	if err := os.WriteFile(base+"/cgroup.subtree_control", []byte("+cpu +memory +pids"), 0600); err != nil {
+	if err := os.WriteFile(base+"/cgroup.subtree_control", []byte("+cpu +memory +pids +cpuset"), 0600); err != nil {
 		return err
 	}
-	if err := os.WriteFile(base+"/playground/cgroup.subtree_control", []byte("+cpu +memory +pids"), 0600); err != nil {
+	if err := os.WriteFile(base+"/playground/cgroup.subtree_control", []byte("+cpu +memory +pids +cpuset"), 0600); err != nil {
 		return err
 	}
 	// CLONE_INTO_CGROUP also checks the common ancestor's cgroup.procs.

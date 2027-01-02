@@ -88,8 +88,12 @@ completed application response of at least 64 KiB may supply passive throughput;
 it includes consumer delays, expires, and is not line capacity. Missing samples
 are represented as `null` (displayed as an em dash), never as an estimated speed.
 
-Managed pool assignments are restricted to anonymous channels. Ordinary explicitly
-configured channel proxies remain supported. **The requested per-channel/model
+Anonymous channels may use managed tunnels and public pools. Ordinary multi-key
+channels have a separate assignment card and may use only manually entered
+proxies (`SourceName == ""`); managed Psiphon, VPNGate and other tunnel entries
+are excluded from manual, automatic and rebalance assignments for those channels.
+Ordinary explicitly configured channel proxies remain supported.
+**The requested per-channel/model
 pre-admission probe is not implemented yet**: the existing assignment path still
 accepts generic egress health. The UI warning is not a replacement for that gate.
 
@@ -116,9 +120,33 @@ port, privileged setting, root mode, or Docker build-time dependency was added.
 VPNGate uses the existing embedded pure-Go client; that does not establish live
 diversity or channel compatibility.
 
-Tor, WARP and WireGuard have research notes in `network-client-libraries.md`, not
-working lifecycle/dialer integrations or live popup sections. WireGuard also needs
-authorized peer configuration and egress infrastructure; WARP registration and
-authorized server/redistribution use must be resolved. No arbitrary keys, invented
-peers, unmeasured exit rows, or disabled TLS/signature checks should stand in for
-those requirements.
+Tor, WARP and WireGuard have additional research notes in
+`network-client-libraries.md`. WireGuard needs authorized peer configuration and
+egress infrastructure. The current embedded WARP path uses WireGuard; its
+protocol investigation is recorded below. No arbitrary keys, invented peers,
+unmeasured exit rows, or disabled TLS/signature checks should stand in for
+working connectivity.
+
+## WARP protocol investigation
+
+A production-host investigation found that the embedded WireGuard client sent
+handshakes to several Cloudflare endpoints and UDP ports but received no replies.
+Changing the WireGuard destination to port 443 does not turn it into MASQUE.
+
+The official Cloudflare Linux client was then tested in a temporary, isolated
+Docker bridge container, without host networking, published ports or production
+mounts. Client `2026.9.3927.0` connected in proxy mode with tunnel protocol
+`MASQUE`; an HTTPS request through its local SOCKS proxy returned HTTP 200 and
+Cloudflare's trace reported `warp=on`. The client also reported an unstable
+network. This proves a working alternative protocol on that host, rather than
+proving that every tunnel will remain healthy.
+
+The application's embedded WARP integration still uses WireGuard. Adopting the
+official MASQUE proxy requires an explicit managed-client lifecycle and health
+integration; the successful investigation is not an in-application fix. The
+temporary research container is removed after collecting the result.
+
+Official references:
+
+- https://developers.cloudflare.com/warp-client/get-started/linux/
+- https://blog.cloudflare.com/faster-sase-proxy-mode-quic/

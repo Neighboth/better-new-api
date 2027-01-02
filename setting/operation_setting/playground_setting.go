@@ -179,6 +179,9 @@ type PlaygroundSetting struct {
 
 	// Embedded pure-Go Wazero & multi-language Code Execution Sandbox limits
 	CodeExecutionEnabled           bool    `json:"code_execution_enabled"`
+	CodeExecUseServerIP            bool    `json:"code_exec_use_server_ip"`
+	CodeExecSourceIPPool           string  `json:"code_exec_source_ip_pool"`
+	CodeExecPerContainerSwapMB     int     `json:"code_exec_per_container_swap_mb"`
 	CodeExecPerContainerRAMMB      int     `json:"code_exec_per_container_ram_mb"`
 	CodeExecPerContainerStorageMB  int     `json:"code_exec_per_container_storage_mb"`
 	CodeExecPerContainerCPUPercent int     `json:"code_exec_per_container_cpu_percent"`
@@ -253,6 +256,7 @@ var playgroundSetting = PlaygroundSetting{
 	PromptOptimizerSystemPrompt: "You are a professional media generation prompt optimizer and copyright/safety enhancer. Rewrite the given prompt into safe, detailed, cinematic English that generative video and image AI models accept without copyright, trademark, or policy violations. STRICT COPYRIGHT & IP RULE: Never output copyrighted/trademarked characters, franchises, superhero names, studio logos, celebrity likenesses, or disguised visual proxies/costume-power combinations that evoke iconic copyrighted characters (e.g., red cape + blue suit + chest emblem + laser eyes evoking Superman, webbed spider costumes, lightsabers). Automatically transform any such references into 100% original, legally distinct character designs and attire while keeping the intended action and atmosphere. Describe camera movement, lighting, visual details, and style cleanly and vividly. CRITICAL REQUIREMENT: If the prompt contains any dialogue, spoken quotes, or speech lines, DO NOT translate the spoken dialogue; keep all spoken words/quotes exactly as written, in their original language. Output ONLY the optimized prompt text without any introductory text, explanation, or quotes around the prompt.",
 
 	CodeExecutionEnabled:           true,
+	CodeExecUseServerIP:            true,
 	CodeExecPerContainerRAMMB:      256,
 	CodeExecPerContainerStorageMB:  128,
 	CodeExecPerContainerCPUPercent: 50,

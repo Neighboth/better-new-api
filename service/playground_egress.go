@@ -24,7 +24,7 @@ type sandboxEgressDialer struct {
 }
 
 func newSandboxEgressDialer() *sandboxEgressDialer {
-	d := &sandboxEgressDialer{resolver: net.DefaultResolver, dial: (&net.Dialer{Timeout: 8 * time.Second}).DialContext}
+	d := &sandboxEgressDialer{resolver: net.DefaultResolver, dial: dialSandboxSource}
 	// Public application pages use the same public-IP policy as any other site.
 	// Do not deny its CDN addresses: they are shared by unrelated websites.
 	// Operators can explicitly deny public hosts and aliases when needed.

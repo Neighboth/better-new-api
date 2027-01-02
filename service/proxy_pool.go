@@ -287,7 +287,7 @@ func AcquireRelayProxyExcluding(channelID, keyIndex int, anonymous bool, configu
 				return RelayProxy{}, ErrProxyUnavailable
 			}
 			if p.Id > 0 {
-				if !anonymous {
+				if p.SourceName != "" {
 					return RelayProxy{}, ErrProxyAnonymousOnly
 				}
 				if !proxyHealthy(p, time.Now(), interval) {

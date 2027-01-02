@@ -2601,16 +2601,12 @@ export function ModelMutateDrawer({
                 )}
               />
 
-              <div>
+              <>
                 <FormField
                   control={form.control}
                   name='is_pinned'
                   render={({ field }) => (
-                    <FormItem
-                      className={sideDrawerSwitchItemClassName(
-                        'min-h-0 border-y-0 py-2'
-                      )}
-                    >
+                    <FormItem className={sideDrawerSwitchItemClassName()}>
                       <div className='flex flex-col gap-0.5'>
                         <FormLabel className='text-base'>
                           {t('Pin in Model Square')}
@@ -2632,7 +2628,7 @@ export function ModelMutateDrawer({
                 />
 
                 {form.watch('is_pinned') && (
-                  <div className='mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2'>
+                  <div className='grid grid-cols-1 gap-3 sm:grid-cols-2'>
                     <FormField
                       control={form.control}
                       name='pin_order'
@@ -2787,7 +2783,7 @@ export function ModelMutateDrawer({
                     }
 
                     return (
-                      <div className='mt-4 space-y-3 border-t pt-3'>
+                      <div className='space-y-3'>
                         <div className='flex items-center justify-between'>
                           <FormLabel>
                             {t('Model Announcement Bar (Top Strip)')}
@@ -2898,7 +2894,7 @@ export function ModelMutateDrawer({
                     )
                   }}
                 />
-              </div>
+              </>
             </SideDrawerSection>
             <SideDrawerSection>
               {isEditing && donationSettings.isError && (

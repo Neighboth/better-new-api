@@ -34,6 +34,7 @@ import (
 
 type CryptoDeposit struct {
 	Id            int     `json:"id" gorm:"primaryKey;autoIncrement"`
+	GuestKey      string  `json:"-" gorm:"size:64;index"`
 	UserId        int     `json:"user_id" gorm:"index"`
 	Username      string  `json:"username" gorm:"type:varchar(100);index"`
 	Network       string  `json:"network" gorm:"type:varchar(50);index"`
@@ -91,19 +92,23 @@ func CreateCryptoDeposit(deposit *CryptoDeposit) error {
 	return deposit.Insert()
 }
 
-func SubmitCryptoTxHash(userId int, depositId int, txHash string, senderAddress string) (*CryptoDeposit, error) {
+func SubmitCryptoTxHash(userId int, depositId int, txHash string, senderAddress string, guestKeys ...string) (*CryptoDeposit, error) {
 	txHash = strings.TrimSpace(txHash)
 	senderAddress = strings.TrimSpace(senderAddress)
 	if txHash == "" {
 		return nil, errors.New("İşlem Özeti (TxID / Hash) boş bırakılamaz")
 	}
 
-	if len(txHash) > 255 || len(senderAddress) > 255 || userId <= 0 || depositId <= 0 {
+	if len(txHash) > 255 || len(senderAddress) > 255 || userId < 0 || (userId == 0 && (len(guestKeys) != 1 || len(guestKeys[0]) != 64)) || depositId <= 0 {
 		return nil, ErrPaymentConflict
 	}
 	deposit := &CryptoDeposit{}
 	err := DB.Transaction(func(tx *gorm.DB) error {
-		if err := lockForUpdate(tx).Where("id = ? AND user_id = ?", depositId, userId).First(deposit).Error; err != nil {
+		query := lockForUpdate(tx).Where("id = ? AND user_id = ?", depositId, userId)
+		if userId == 0 {
+			query = query.Where("guest_key = ? AND purpose = ?", guestKeys[0], PaymentPurposeDonation)
+		}
+		if err := query.First(deposit).Error; err != nil {
 			return errors.New("ödeme kaydı bulunamadı")
 		}
 		if deposit.Status != CryptoDepositStatusPending {

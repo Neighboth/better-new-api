@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/setting"
 	"github.com/glebarez/sqlite"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -23,7 +22,7 @@ func setupVerifiedPaymentDB(t *testing.T) *gorm.DB {
 	sqlDB, err := db.DB()
 	require.NoError(t, err)
 	sqlDB.SetMaxOpenConns(1)
-	require.NoError(t, db.AutoMigrate(&PaymentGatewayConfig{}, &PaymentOrder{}, &PaymentReceipt{}, &ModelDonation{}, &Model{}, &User{}))
+	require.NoError(t, db.AutoMigrate(&PaymentOrder{}, &PaymentReceipt{}, &ModelDonation{}, &Model{}, &User{}))
 	previous, redis := DB, common.RedisEnabled
 	DB, common.RedisEnabled = db, false
 	t.Cleanup(func() { DB, common.RedisEnabled = previous, redis; _ = sqlDB.Close() })
@@ -33,10 +32,8 @@ func setupVerifiedPaymentDB(t *testing.T) *gorm.DB {
 
 func seedVerifiedOrder(t *testing.T, purpose, environment string) *PaymentOrder {
 	t.Helper()
-	config := setting.DefaultPaymentGateway(setting.GatewayNOWPayments)
-	config.Sandbox = environment == "sandbox"
-	order := &PaymentOrder{ID: uuid.NewString(), CreatorKey: uuid.NewString(), UserID: 1, Purpose: purpose, ModelID: 42, Provider: config.Provider, Environment: environment, AmountUSD: "10.00", QuotaPerUSD: "100", ProviderReference: "1234", PayCurrency: "trx", PayAmount: "15", PayAddress: "local-address"}
-	require.NoError(t, InsertPaymentOrder(order, config))
+	order := &PaymentOrder{ID: uuid.NewString(), CreatorKey: uuid.NewString(), UserID: 1, Purpose: purpose, ModelID: 42, Provider: "test-payment", Environment: environment, AmountUSD: "10.00", QuotaPerUSD: "100", ProviderReference: "1234", PayCurrency: "trx", PayAmount: "15", PayAddress: "local-address", Status: "creating", ReceivedUSD: "0", AccountedUSD: "0"}
+	require.NoError(t, DB.Create(order).Error)
 	require.NoError(t, CompletePaymentOrderCreation(order))
 	return order
 }
@@ -209,7 +206,7 @@ func TestVerifiedPaymentBindingAndOwnerFailuresLeaveAccountingUnchanged(t *testi
 	db := setupVerifiedPaymentDB(t)
 	order := seedVerifiedOrder(t, PaymentPurposeWallet, "production")
 	base := PaymentEvent{OrderID: order.ID, Provider: order.Provider, Environment: order.Environment, Reference: order.ProviderReference, Status: "finished", ReceivedUSD: "10", Final: true}
-	for _, change := range []func(*PaymentEvent){func(e *PaymentEvent) { e.Provider = "epayvista" }, func(e *PaymentEvent) { e.Environment = "sandbox" }, func(e *PaymentEvent) { e.Reference = "other" }, func(e *PaymentEvent) { e.ReceivedUSD = "-1" }, func(e *PaymentEvent) { e.ReceivedUSD = "1e100" }} {
+	for _, change := range []func(*PaymentEvent){func(e *PaymentEvent) { e.Provider = "paytr" }, func(e *PaymentEvent) { e.Environment = "sandbox" }, func(e *PaymentEvent) { e.Reference = "other" }, func(e *PaymentEvent) { e.ReceivedUSD = "-1" }, func(e *PaymentEvent) { e.ReceivedUSD = "1e100" }} {
 		event := base
 		change(&event)
 		assert.Error(t, ApplyPaymentEvent(event))
@@ -221,95 +218,29 @@ func TestVerifiedPaymentBindingAndOwnerFailuresLeaveAccountingUnchanged(t *testi
 	assert.Equal(t, 100, user.Quota)
 }
 
-func TestVerifiedPaymentEncryptedSettingsPreserveSeparateCredentials(t *testing.T) {
-	db := setupVerifiedPaymentDB(t)
-	config := setting.DefaultPaymentGateway(setting.GatewayNOWPayments)
-	config.Production = setting.PaymentGatewayProfile{APIKey: "local-production-key", CallbackSecret: "local-production-secret"}
-	config.Test = setting.PaymentGatewayProfile{APIKey: "local-test-key", CallbackSecret: "local-test-secret"}
-	require.NoError(t, SavePaymentGatewaySettings(config))
-	var row PaymentGatewayConfig
-	require.NoError(t, db.First(&row).Error)
-	assert.NotContains(t, row.Envelope, "local-production")
-	assert.NotContains(t, row.Envelope, "local-test")
-	redacted := config.Redacted()
-	require.NoError(t, SavePaymentGatewaySettings(redacted))
-	loaded, err := GetPaymentGatewaySettings(config.Provider)
-	require.NoError(t, err)
-	assert.Equal(t, config.Production.APIKey, loaded.Production.APIKey)
-	assert.Equal(t, config.Test.CallbackSecret, loaded.Test.CallbackSecret)
-	redacted.Test.ClearCredentials = true
-	require.NoError(t, SavePaymentGatewaySettings(redacted))
-	loaded, err = GetPaymentGatewaySettings(config.Provider)
-	require.NoError(t, err)
-	assert.Empty(t, loaded.Test.APIKey)
-	assert.Equal(t, config.Production.APIKey, loaded.Production.APIKey)
-	_, err = common.OpenPaymentSecret("gateway:epayvista", row.Envelope)
-	assert.Error(t, err, "ciphertext must be bound to its provider row")
-}
-
-func TestVerifiedPaymentAvailabilityFollowsConfiguredEnvironmentWithoutEnableToggle(t *testing.T) {
-	setupVerifiedPaymentDB(t)
-	config := setting.DefaultPaymentGateway(setting.GatewayNOWPayments)
-	config.Production = setting.PaymentGatewayProfile{
-		APIKey: "production-key", CallbackSecret: "production-webhook-secret",
-		CallbackOrigin: "https://merchant.example", PayCurrency: "usdttrc20", OutcomeCurrency: "usdttrc20",
-	}
-	// The legacy enabled field cannot keep a complete configuration unavailable.
-	require.NoError(t, SavePaymentGatewaySettings(config))
-	loaded, err := GetPaymentGatewaySettings(config.Provider)
-	require.NoError(t, err)
-	assert.True(t, loaded.Enabled)
-
-	// Switching to an incomplete sandbox saves a draft without using live keys.
-	loaded.Sandbox = true
-	require.NoError(t, SavePaymentGatewaySettings(loaded.Redacted()))
-	loaded, err = GetPaymentGatewaySettings(config.Provider)
-	require.NoError(t, err)
-	assert.False(t, loaded.Enabled)
-	assert.Equal(t, "production-key", loaded.Production.APIKey)
-
-	loaded.Test = setting.PaymentGatewayProfile{
-		APIKey: "sandbox-key", CallbackSecret: "sandbox-webhook-secret",
-		CallbackOrigin: "https://sandbox.example", PayCurrency: "usdttrc20", OutcomeCurrency: "usdttrc20", TestCase: "success",
-	}
-	require.NoError(t, SavePaymentGatewaySettings(loaded))
-	loaded, err = GetPaymentGatewaySettings(config.Provider)
-	require.NoError(t, err)
-	assert.True(t, loaded.Enabled)
-
-	redacted := loaded.Redacted()
-	redacted.Test.ClearCredentials = true
-	require.NoError(t, SavePaymentGatewaySettings(redacted))
-	loaded, err = GetPaymentGatewaySettings(config.Provider)
-	require.NoError(t, err)
-	assert.False(t, loaded.Enabled)
-	assert.Empty(t, loaded.Test.APIKey)
-	assert.Equal(t, "production-key", loaded.Production.APIKey)
-}
-
 func TestVerifiedPaymentDonationRejectsFakeModelAndUnselectedProvider(t *testing.T) {
 	db := setupVerifiedPaymentDB(t)
 	require.NoError(t, db.Create(&Model{Id: 42, ModelName: "donation-fixture", Status: 1}).Error)
-	assert.Error(t, SaveModelDonation(999, true, []string{"nowpayments"}))
+	assert.Error(t, SaveModelDonation(999, true, []string{"stripe"}))
 	assert.Error(t, SaveModelDonation(42, true, nil))
-	assert.Error(t, SaveModelDonation(42, true, []string{"cryptonow"}))
-	assert.Error(t, SaveModelDonation(42, true, []string{"nowpayments"}), "disabled providers cannot be selected")
-	require.NoError(t, db.Create(&ModelDonation{ModelID: 42, Enabled: true, Providers: `["nowpayments"]`}).Error)
-	assert.NoError(t, ValidateDonationModel(42, "nowpayments"))
-	assert.Error(t, ValidateDonationModel(42, "paygate"))
-	assert.Error(t, ValidateDonationModel(999, "nowpayments"))
+	assert.Error(t, SaveModelDonation(42, true, []string{"crypto"}))
+	assert.Error(t, SaveModelDonation(42, true, []string{"stripe"}), "disabled providers cannot be selected")
+	require.NoError(t, db.Create(&ModelDonation{ModelID: 42, Enabled: true, Providers: `["stripe"]`}).Error)
+	assert.NoError(t, ValidateDonationModel(42, "stripe"))
+	assert.Error(t, ValidateDonationModel(42, "epay:example"))
+	assert.Error(t, ValidateDonationModel(999, "stripe"))
 	require.NoError(t, db.Model(&Model{}).Where("id = ?", 42).Update("status", 0).Error)
-	assert.Error(t, ValidateDonationModel(42, "nowpayments"))
+	assert.Error(t, ValidateDonationModel(42, "stripe"))
 }
 
 func TestVerifiedPaymentDisablingDonationPreservesHistoricalInactiveSelection(t *testing.T) {
 	db := setupVerifiedPaymentDB(t)
 	require.NoError(t, db.Create(&Model{Id: 42, ModelName: "historical-donation", Status: 1}).Error)
-	require.NoError(t, db.Create(&ModelDonation{ModelID: 42, Enabled: true, Providers: `["nowpayments"]`}).Error)
-	require.NoError(t, SaveModelDonation(42, false, []string{"nowpayments"}))
+	require.NoError(t, db.Create(&ModelDonation{ModelID: 42, Enabled: true, Providers: `["stripe"]`}).Error)
+	require.NoError(t, SaveModelDonation(42, false, []string{"stripe"}))
 	row, providers, err := GetModelDonation(42)
 	require.NoError(t, err)
 	assert.False(t, row.Enabled)
-	assert.Equal(t, []string{"nowpayments"}, providers)
-	assert.Error(t, SaveModelDonation(42, false, []string{"epayvista"}), "do not add a new inactive historical selection")
+	assert.Equal(t, []string{"stripe"}, providers)
+	assert.Error(t, SaveModelDonation(42, false, []string{"paytr"}), "do not add a new inactive historical selection")
 }

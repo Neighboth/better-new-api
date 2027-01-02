@@ -219,7 +219,7 @@ func CreateCryptoDeposit(c *gin.Context) {
 func createManualCryptoDonation(c *gin.Context, req CreateCryptoDepositRequest) {
 	c.Header("Cache-Control", "private, no-store")
 	userID := c.GetInt("id")
-	input := service.PaymentOrderRequest{Purpose: req.Purpose, ModelID: req.ModelID, AmountUSD: req.AmountUSD, RequestID: req.RequestID, Provider: model.DonationProviderCrypto}
+	input := service.PaymentOrderRequest{Purpose: req.Purpose, ModelID: req.ModelID, AmountUSD: req.AmountUSD, RequestID: req.RequestID, Provider: model.DonationProviderCrypto, GuestKey: c.GetString("donation_guest_key")}
 	amount, _, key, err := validateLegacyDonationRequest(userID, input)
 	if err != nil || req.WalletId == "" || req.Network == "" || (req.Amount != 0 && req.Amount != amount.InexactFloat64()) {
 		paymentAPIError(c, http.StatusBadRequest)
@@ -232,11 +232,15 @@ func createManualCryptoDonation(c *gin.Context, req CreateCryptoDepositRequest) 
 		if amount.LessThan(decimal.NewFromFloat(wallet.MinDeposit)) {
 			break
 		}
-		user, err := model.GetUserById(userID, false)
-		if err != nil || user == nil {
-			break
+		user := &model.User{Username: "Guest"}
+		if userID > 0 {
+			user, err = model.GetUserById(userID, false)
+			if err != nil || user == nil {
+				break
+			}
 		}
-		deposit := &model.CryptoDeposit{UserId: userID, Username: user.Username, ModelID: req.ModelID, Network: wallet.Network, Address: wallet.Address, AmountUSD: amount.StringFixed(2), Amount: amount.InexactFloat64()}
+
+		deposit := &model.CryptoDeposit{UserId: userID, GuestKey: input.GuestKey, Username: user.Username, ModelID: req.ModelID, Network: wallet.Network, Address: wallet.Address, AmountUSD: amount.StringFixed(2), Amount: amount.InexactFloat64()}
 		err = model.CreateCryptoDonationForRequest(deposit, key)
 		if err != nil {
 			paymentAPIError(c, http.StatusConflict)
@@ -273,7 +277,7 @@ func SubmitCryptoTxHash(c *gin.Context) {
 	}
 
 	userId := c.GetInt("id")
-	deposit, err := model.SubmitCryptoTxHash(userId, req.Id, req.TxHash, req.SenderAddress)
+	deposit, err := model.SubmitCryptoTxHash(userId, req.Id, req.TxHash, req.SenderAddress, c.GetString("donation_guest_key"))
 	if err != nil {
 		c.JSON(http.StatusOK, gin.H{
 			"success": false,
@@ -413,4 +417,25 @@ func RejectCryptoDeposit(c *gin.Context) {
 		"message": "Kripto ödeme talebi reddedildi.",
 		"data":    deposit,
 	})
+}
+
+func CreatePublicCryptoDonation(c *gin.Context) {
+	var req CreateCryptoDepositRequest
+	if !isCryptoTopUpEnabled() || !readPaymentRequest(c, &req) || req.Purpose != model.PaymentPurposeDonation {
+		paymentAPIError(c, http.StatusBadRequest)
+		return
+	}
+	createManualCryptoDonation(c, req)
+}
+func GetPublicCryptoDonations(c *gin.Context) {
+	query := model.DB.Where("user_id = ? AND purpose = ?", c.GetInt("id"), model.PaymentPurposeDonation)
+	if c.GetInt("id") == 0 {
+		query = query.Where("guest_key = ?", c.GetString("donation_guest_key"))
+	}
+	var deposits []model.CryptoDeposit
+	if query.Order("id DESC").Limit(20).Find(&deposits).Error != nil {
+		paymentAPIError(c, http.StatusServiceUnavailable)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{"items": deposits, "total": len(deposits)}})
 }

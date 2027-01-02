@@ -80,6 +80,8 @@ import { api } from '@/lib/api'
 import { formatTimestamp } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
+import { BehavioralRiskCards, RiskEvidenceDialog } from './risk-evidence'
+
 interface IPClusterAccount {
   user_id: number
   username: string
@@ -161,6 +163,7 @@ export function SuspiciousEventsPage() {
 
   const clustersQuery = useQuery({
     queryKey: ['admin-suspicious-ip-clusters', clusterPage, search],
+    refetchInterval: 3000,
     queryFn: async () => {
       const res = await api.get<{
         success: boolean
@@ -573,6 +576,7 @@ export function SuspiciousEventsPage() {
               </div>
 
               <TabsContent value='clusters' className='space-y-3'>
+                <BehavioralRiskCards search={search} />
                 {clustersQuery.isLoading && (
                   <div className='flex justify-center py-10'>
                     <Loader2 className='text-muted-foreground h-5 w-5 animate-spin' />
@@ -627,6 +631,18 @@ export function SuspiciousEventsPage() {
                         )}
                       </div>
                       <div className='flex items-center gap-2'>
+                        <RiskEvidenceDialog
+                          evidence={[
+                            ...(cluster.ips ?? []).map((entry) => ({
+                              label: 'Shared IP activity',
+                              value: `${entry.ip} · ${entry.account_count} · ${formatTimestamp(entry.last_seen_at)}`,
+                            })),
+                            ...cluster.accounts.map((account) => ({
+                              label: 'Account observations',
+                              value: `${account.username} (#${account.user_id}) · ${account.seen_count} · ${formatTimestamp(account.last_seen_at)} · ${(account.ips ?? []).join(', ')}`,
+                            })),
+                          ]}
+                        />
                         <span className='text-muted-foreground text-[11px]'>
                           {t('Last seen')}:{' '}
                           {formatTimestamp(cluster.last_seen_at)}

@@ -86,3 +86,38 @@ func TestApplyClientProfileSkipsWhenUnconfigured(t *testing.T) {
 	require.NoError(t, applyClientProfile(nil, info, header))
 	assert.Equal(t, "go-test-agent", header.Get("User-Agent"))
 }
+
+func TestGenuineAgentHeadersSurviveProfilesWithoutForwardingCredentials(t *testing.T) {
+	for _, profiles := range [][]string{nil, {"codex-windows-v0.55.0", "claude-code-v2.0.30"}} {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+		c.Request.Header = http.Header{
+			"User-Agent": {"codex_cli_rs/1.2.3 (Windows 11.0; x86_64)"},
+			"Originator": {"codex_cli_rs"}, "Version": {"1.2.3"},
+			"Session_id": {"test-session"}, "Openai-Beta": {"responses=experimental"},
+			"Session-Id": {"captured-session"}, "Thread-Id": {"captured-thread"},
+			"X-Opencode-Session-Id": {"captured-opencode"}, "X-Session-Affinity": {"captured-affinity"},
+			"X-Codex-Turn-Metadata": {`{"request_kind":"turn"}`},
+			"X-Goog-Api-Client":     {"google-genai-sdk/1.30.0 gl-node/v22.24.0"},
+			"X-Stainless-Lang":      {"rust"}, "Authorization": {"Bearer user-secret"},
+			"Cookie": {"session=private"}, "X-Api-Key": {"user-key"},
+		}
+		info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{ChannelSetting: dto.ChannelSettings{ClientProfiles: profiles}}}
+		header := http.Header{"Authorization": {"Bearer channel-key"}}
+		require.NoError(t, applyClientProfile(c, info, header))
+		assert.Equal(t, c.Request.UserAgent(), header.Get("User-Agent"))
+		assert.Equal(t, "codex_cli_rs", header.Get("Originator"))
+		assert.Equal(t, "test-session", header.Get("Session_id"))
+		assert.Equal(t, "captured-session", header.Get("Session-Id"))
+		assert.Equal(t, "captured-thread", header.Get("Thread-Id"))
+		assert.Equal(t, "captured-opencode", header.Get("X-Opencode-Session-Id"))
+		assert.Equal(t, "captured-affinity", header.Get("X-Session-Affinity"))
+		assert.Equal(t, `{"request_kind":"turn"}`, header.Get("X-Codex-Turn-Metadata"))
+		assert.Equal(t, "responses=experimental", header.Get("OpenAI-Beta"))
+		assert.Equal(t, "rust", header.Get("X-Stainless-Lang"))
+		assert.Equal(t, "google-genai-sdk/1.30.0 gl-node/v22.24.0", header.Get("X-Goog-Api-Client"))
+		assert.Equal(t, "Bearer channel-key", header.Get("Authorization"))
+		assert.Empty(t, header.Get("Cookie"))
+		assert.Empty(t, header.Get("X-Api-Key"))
+	}
+}

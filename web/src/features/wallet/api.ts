@@ -390,7 +390,12 @@ export async function createCryptoDeposit(data: {
     instructions?: string
   }>
 > {
-  const res = await api.post('/api/user/crypto/deposit', data)
+  const res = await api.post(
+    data.purpose === 'model_donation'
+      ? '/api/payments/crypto'
+      : '/api/user/crypto/deposit',
+    data
+  )
   return res.data
 }
 
@@ -398,8 +403,14 @@ export async function submitCryptoTxHash(data: {
   id: number
   tx_hash: string
   sender_address?: string
+  purpose?: 'model_donation'
 }): Promise<ApiResponse<CryptoDepositItem>> {
-  const res = await api.post('/api/user/crypto/deposit/submit-tx', data)
+  const res = await api.post(
+    data.purpose === 'model_donation'
+      ? '/api/payments/crypto/submit'
+      : '/api/user/crypto/deposit/submit-tx',
+    data
+  )
   return res.data
 }
 
@@ -410,7 +421,9 @@ export async function getUserCryptoDeposits(
 ): Promise<ApiResponse<{ items: CryptoDepositItem[]; total: number }>> {
   const purposeQuery = purpose ? `&purpose=${encodeURIComponent(purpose)}` : ''
   const res = await api.get(
-    `/api/user/crypto/deposits?p=${page}&page_size=${pageSize}${purposeQuery}`
+    purpose === 'model_donation'
+      ? '/api/payments/crypto'
+      : `/api/user/crypto/deposits?p=${page}&page_size=${pageSize}${purposeQuery}`
   )
   return res.data
 }

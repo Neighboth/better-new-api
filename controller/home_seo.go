@@ -29,8 +29,8 @@ var homeSnapshots = struct {
 }{entries: map[string]*homeSnapshot{}}
 
 // Home snapshots are readable server HTML for every visitor, independent of
-// user agent. React replaces the root on startup; clients without JavaScript
-// retain the same homepage text, including a configured public iframe's text.
+// user agent. The browser's HTML parser hides noscript before the first paint;
+// clients without JavaScript retain the homepage Markdown, including iframe text.
 func renderHomeSnapshot(page, content, baseURL string) string {
 	if content == "" {
 		return page
@@ -108,7 +108,7 @@ func renderHomeSnapshot(page, content, baseURL string) string {
 		}
 		for _, attr := range token.Attr {
 			if attr.Key == "id" && attr.Val == "root" {
-				return page[:offset] + `<main data-homepage-snapshot><div style="white-space:pre-wrap">` + html.EscapeString(text) + `</div></main>` + page[offset:]
+				return page[:offset] + `<noscript><main data-homepage-snapshot><pre style="white-space:pre-wrap;overflow-wrap:anywhere">` + html.EscapeString(text) + `</pre></main></noscript>` + page[offset:]
 			}
 		}
 	}

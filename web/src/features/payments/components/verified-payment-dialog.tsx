@@ -1,8 +1,7 @@
-import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { useId, useRef, useState } from 'react'
-import { useForm } from 'react-hook-form'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
 import {
@@ -14,12 +13,19 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { getTopupInfo } from '@/features/wallet/api'
 import { CryptoPaymentDialog } from '@/features/wallet/components/dialogs/crypto-payment-dialog'
+import { PaymentConfirmDialog } from '@/features/wallet/components/dialogs/payment-confirm-dialog'
+import { RechargeFormCard } from '@/features/wallet/components/recharge-form-card'
+import {
+  generatePresetAmounts,
+  mergePresetAmounts,
+} from '@/features/wallet/lib'
+import type { TopupInfo, PaymentMethod } from '@/features/wallet/types'
 import { useAuthStore } from '@/stores/auth-store'
 
 import {
   createPaymentOrder,
+  getModelDonationInfo,
   getPaymentOrderByRequest,
   PaymentRequestError,
 } from '../api'
@@ -29,17 +35,16 @@ import {
   readPaymentRecovery,
 } from '../lib/payment-recovery'
 import {
-  paymentFormSchema,
+  safePaymentCheckout,
   validProviderAmount,
 } from '../lib/payment-validation'
 import type {
+  ModelDonationInfo,
   PaymentOrder,
   PaymentOrderInput,
   PaymentProvider,
-  PaymentProviderID,
   PaymentPurpose,
 } from '../types'
-import { PaymentOrderStatus } from './payment-order-status'
 
 interface VerifiedPaymentDialogProps {
   open: boolean
@@ -47,398 +52,308 @@ interface VerifiedPaymentDialogProps {
   providers: PaymentProvider[]
   purpose: PaymentPurpose
   modelId?: number
+  donationInfo?: ModelDonationInfo
   onSuccess?: () => void
 }
 
 export function VerifiedPaymentDialog(props: VerifiedPaymentDialogProps) {
-  const owner = useAuthStore((state) => state.auth.user?.id)
-  if (!owner) return null
-  const scope = paymentRecoveryKey(owner, props.purpose, props.modelId ?? 0)
-  return <ScopedPaymentDialog key={scope} {...props} scope={scope} />
+  const owner = useAuthStore((s) => s.auth.user?.id) ?? 0
+  if (!props.open) return null
+  return (
+    <DonationPaymentSession
+      key={paymentRecoveryKey(owner, props.purpose, props.modelId ?? 0)}
+      {...props}
+      owner={owner}
+    />
+  )
 }
 
-function ScopedPaymentDialog(
-  props: VerifiedPaymentDialogProps & { scope: string }
+function DonationPaymentSession(
+  props: VerifiedPaymentDialogProps & { owner: number }
 ) {
   const { t } = useTranslation()
-  const amountId = useId()
-  const [order, setOrder] = useState<PaymentOrder | null>(null)
-  const [uncertain, setUncertain] = useState(false)
-  const [storageFailed, setStorageFailed] = useState(false)
+  const owner = props.owner
+  const infoQuery = useQuery({
+    queryKey: ['payments', 'model', props.modelId],
+    queryFn: () => getModelDonationInfo(props.modelId ?? 0),
+    enabled: props.open && !props.donationInfo && !!props.modelId,
+    retry: false,
+  })
+  const info = props.donationInfo ?? infoQuery.data
+  const available = props.providers.filter((p) => p.available)
+  const minimum =
+    info?.minimum_usd ??
+    Math.min(...available.map((p) => Number(p.minimum_usd)))
+  const presets = info?.amount_options?.length
+    ? mergePresetAmounts(info.amount_options, {})
+    : generatePresetAmounts(Number.isFinite(minimum) ? minimum : 1)
+  const [amount, setAmount] = useState(() => presets[0]?.value ?? minimum)
+  const initialized = useRef(Boolean(info) || !props.modelId)
+  useEffect(() => {
+    if (info && !initialized.current) {
+      setAmount(presets[0]?.value ?? minimum)
+      initialized.current = true
+    }
+  }, [info, presets, minimum])
+  const [selected, setSelected] = useState<PaymentProvider | null>(null)
+  const [confirm, setConfirm] = useState(false)
   const [cryptoOpen, setCryptoOpen] = useState(false)
-  const [recoveryID, setRecoveryID] = useState(() => {
+  const [email, setEmail] = useState('')
+  const [error, setError] = useState(false)
+  const request = useRef<PaymentOrderInput | null>(null)
+  const scope = paymentRecoveryKey(owner, props.purpose, props.modelId ?? 0)
+  const [recovery] = useState(() => {
     try {
-      return readPaymentRecovery(props.scope)
+      return { id: readPaymentRecovery(scope), blocked: false }
     } catch {
-      return 'unavailable'
+      return { id: null, blocked: true }
     }
   })
-  const request = useRef<PaymentOrderInput | null>(null)
-  const recovery = useQuery({
-    queryKey: ['payments', 'request', props.scope, recoveryID],
-    queryFn: () => {
-      if (!recoveryID || recoveryID === 'unavailable') {
-        throw new PaymentRequestError()
-      }
-      return getPaymentOrderByRequest(recoveryID)
-    },
-    enabled: props.open && !!recoveryID && recoveryID !== 'unavailable',
-    retry: false,
-    refetchOnWindowFocus: false,
-  })
-  const first = props.providers.find((provider) => provider.available)
-  const form = useForm<{ provider: PaymentProviderID; amount: string }>({
-    resolver: zodResolver(paymentFormSchema(props.providers)),
-    defaultValues: {
-      provider: first?.id ?? 'nowpayments',
-      amount: first?.minimum_usd ?? '',
-    },
-  })
-  const providerID = form.watch('provider')
-  const amount = form.watch('amount')
-  const selected = props.providers.find(
-    (provider) => provider.id === providerID
-  )
-  const manual = providerID === 'crypto' && props.purpose === 'model_donation'
-  const topupInfoQuery = useQuery({
-    queryKey: ['wallet', 'topup-info', 'donation-crypto', props.scope],
-    queryFn: getTopupInfo,
-    enabled: props.open && manual && !recoveryID && !order,
-    retry: false,
-    refetchOnWindowFocus: false,
-  })
-  const info = topupInfoQuery.data?.success ? topupInfoQuery.data.data : null
-  const wallets = (info?.crypto_wallets ?? []).filter(
-    (wallet) =>
-      wallet.id &&
-      wallet.address?.trim() &&
-      wallet.network?.trim() &&
-      (wallet.min_deposit ?? 0) >= 0
-  )
-  const eligible = wallets.filter(
-    (wallet) => Number(amount) >= (wallet.min_deposit ?? 0)
-  )
-  const networkMinimum = Math.min(
-    ...wallets.map((wallet) => wallet.min_deposit ?? 0)
-  )
-  const manualBlocked =
-    manual &&
-    (topupInfoQuery.isFetching || topupInfoQuery.isError || !eligible.length)
+  const [uncertain, setUncertain] = useState(Boolean(recovery.id))
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
+  const methods: PaymentMethod[] = props.providers.map((p) => ({
+    type: p.id,
+    name: p.name,
+    icon: p.icon,
+    description: p.description,
+    available: p.available,
+    min_topup: Number(p.minimum_usd),
+    max_topup: Number(p.maximum_usd),
+    fixed_amount:
+      p.minimum_usd === p.maximum_usd ? Number(p.minimum_usd) : undefined,
+  }))
+  const topupInfo: TopupInfo = {
+    enable_online_topup: true,
+    enable_stripe_topup: false,
+    enable_redemption: false,
+    pay_methods: methods,
+    min_topup: Number.isFinite(minimum) ? minimum : 1,
+    stripe_min_topup: 0,
+    amount_options: info?.amount_options ?? [],
+    discount: {},
+    crypto_wallets: (info?.crypto_wallets ?? []).filter(
+      (wallet) => !wallet.min_deposit || amount >= wallet.min_deposit
+    ),
+  }
+  const finishCheckout = (order: PaymentOrder) => {
+    if (!mounted.current) return
+    if (order.status === 'paid') {
+      localStorage.removeItem(scope)
+      toast.success(t('Payment confirmed'))
+      props.onSuccess?.()
+      props.onOpenChange(false)
+      return
+    }
+    const url = safePaymentCheckout(order.checkout_url, order.provider)
+    if (order.status !== 'pending' || !url) throw new PaymentRequestError(true)
+    if (!submitLegacyCheckout(order)) {
+      window.open(url, '_blank', 'noopener,noreferrer')
+    }
+    localStorage.removeItem(scope)
+    request.current = null
+    setConfirm(false)
+    setError(false)
+    toast.success(t('Redirecting to payment'))
+    props.onOpenChange(false)
+  }
   const mutation = useMutation({
-    mutationFn: createPaymentOrder,
-    retry: false,
-    onSuccess: (result) => {
-      setOrder(result)
-      setUncertain(false)
-      submitLegacyCheckout(result)
-    },
-    onError: (error) => {
-      const ambiguous = error instanceof PaymentRequestError && error.uncertain
-      setUncertain(ambiguous)
-      if (!ambiguous) {
+    mutationFn: async () => {
+      if (recovery.blocked) throw new PaymentRequestError(true)
+      const existing = readPaymentRecovery(scope)
+      if (existing && !request.current) {
+        return getPaymentOrderByRequest(existing)
+      }
+      if (!request.current) {
+        if (!selected || !validProviderAmount(amount.toFixed(2), selected)) {
+          throw new PaymentRequestError()
+        }
+        request.current = {
+          provider: selected.id,
+          purpose: props.purpose,
+          model_id: props.modelId ?? 0,
+          amount_usd: amount.toFixed(2),
+          request_id: crypto.randomUUID(),
+          email: owner ? undefined : email.trim(),
+        }
         try {
-          localStorage.removeItem(props.scope)
+          localStorage.setItem(scope, request.current.request_id)
         } catch {
-          setStorageFailed(true)
+          request.current = null
+          throw new PaymentRequestError(true)
         }
       }
+      return createPaymentOrder(request.current)
+    },
+    retry: false,
+    onSuccess: (order) => {
+      if (!mounted.current) return
+      try {
+        finishCheckout(order)
+      } catch {
+        setError(true)
+        setUncertain(true)
+        setConfirm(false)
+      }
+    },
+    onError: (err) => {
+      if (!mounted.current) return
+      setConfirm(false)
+      setError(true)
+      const ambiguous =
+        !(err instanceof PaymentRequestError) ||
+        err.uncertain ||
+        Boolean(recovery.id)
+      setUncertain(ambiguous)
+      if (!ambiguous) {
+        localStorage.removeItem(scope)
+        request.current = null
+      }
     },
   })
-
-  const submit = form.handleSubmit((value) => {
-    if (mutation.isPending || manualBlocked) return
-    // Another tab or a previous mount may already have submitted. Recover using
-    // read-only GET; a missing response is never permission to mint an invoice.
-    try {
-      const pending = readPaymentRecovery(props.scope)
-      if (pending) {
-        setRecoveryID(pending)
-        return
-      }
-    } catch {
-      setStorageFailed(true)
-      return
-    }
-    if (value.provider === 'crypto') {
-      if (manual && props.modelId) setCryptoOpen(true)
-      return
-    }
-    if (!uncertain || !request.current) {
-      request.current = {
-        provider: value.provider as PaymentOrderInput['provider'],
-        amount_usd: value.amount,
-        purpose: props.purpose,
-        model_id: props.modelId ?? 0,
-        request_id: crypto.randomUUID(),
-      }
-    }
-    try {
-      localStorage.setItem(props.scope, request.current.request_id)
-    } catch {
-      setStorageFailed(true)
-      return
-    }
-    mutation.mutate(request.current)
-  })
-
-  const currentOrder = order ?? recovery.data
-  const activeProvider = currentOrder?.provider ?? providerID
-  let description = t(
-    'Only a verified provider callback can confirm payment. Returning from checkout is not payment confirmation.'
-  )
-  if (activeProvider === 'crypto') {
-    description = t(
-      'Crypto donations are recorded only after the transaction hash is reviewed and approved. They never add wallet balance.'
-    )
-  } else if (
-    activeProvider === 'direct_link' ||
-    activeProvider?.startsWith('direct:') ||
-    activeProvider === 'shopier'
-  ) {
-    description = t(
-      'Keep your receipt. The merchant must verify the amount and model reference manually.'
-    )
-  }
-  const startNew = () => {
-    try {
-      localStorage.removeItem(props.scope)
-    } catch {
-      setStorageFailed(true)
-      return
-    }
-    request.current = null
-    setOrder(null)
-    setRecoveryID(null)
-    setUncertain(false)
-    mutation.reset()
-    form.reset({
-      provider: first?.id ?? 'nowpayments',
-      amount: first?.minimum_usd ?? '',
-    })
-  }
-  if (currentOrder?.provider === 'nowpayments' && currentOrder.pay_address) {
-    return (
-      <CryptoPaymentDialog
-        key={currentOrder.id}
-        open={props.open}
-        onOpenChange={props.onOpenChange}
-        verifiedOrder={currentOrder}
-        onSuccess={props.onSuccess}
-        onStartNew={startNew}
-      />
-    )
-  }
-
+  const paymentMethod = methods.find((m) => m.type === selected?.id)
   return (
     <>
       <Dialog
         open={props.open && !cryptoOpen}
-        onOpenChange={props.onOpenChange}
+        onOpenChange={(open) => {
+          if (!mutation.isPending) props.onOpenChange(open)
+        }}
       >
-        <DialogContent className='max-h-[90dvh] overflow-y-auto sm:max-w-lg'>
+        <DialogContent className='max-h-[90dvh] overflow-y-auto sm:max-w-2xl'>
           <DialogHeader>
-            <DialogTitle>
-              {props.purpose === 'model_donation'
-                ? t('Donate to this model')
-                : t('Add wallet funds')}
-            </DialogTitle>
-            <DialogDescription>{description}</DialogDescription>
+            <DialogTitle>{t('Donate to this model')}</DialogTitle>
+            <DialogDescription>
+              {t('Choose an amount and payment method')}
+            </DialogDescription>
           </DialogHeader>
-          {currentOrder && (
-            <PaymentOrderStatus
-              key={currentOrder.id}
-              order={currentOrder}
-              active={props.open}
-              onSuccess={props.onSuccess}
-              onStartNew={startNew}
-            />
+          {infoQuery.isError && !info && (
+            <div role='alert'>
+              {t('Payment providers could not be loaded')}{' '}
+              <Button
+                variant='outline'
+                onClick={() => void infoQuery.refetch()}
+              >
+                {t('Retry')}
+              </Button>
+            </div>
           )}
-          {!currentOrder && (recoveryID || storageFailed) && (
-            <div className='space-y-3'>
-              <p role='alert'>
-                {t(
-                  'Recovering a previous payment request. Do not start another payment. If recovery fails, contact support with this reference.'
-                )}
+          <fieldset
+            disabled={
+              mutation.isPending ||
+              uncertain ||
+              recovery.blocked ||
+              (!props.donationInfo && !!props.modelId && !info)
+            }
+            className='min-w-0 space-y-4'
+          >
+            <RechargeFormCard
+              donationMode
+              topupInfo={topupInfo}
+              presetAmounts={presets}
+              selectedPreset={
+                presets.some((p) => p.value === amount) ? amount : null
+              }
+              onSelectPreset={(preset) => setAmount(preset.value)}
+              topupAmount={amount}
+              onTopupAmountChange={setAmount}
+              paymentAmount={amount}
+              calculating={false}
+              onPaymentMethodSelect={(method) => {
+                const provider = available.find((p) => p.id === method.type)
+                if (!provider) return
+                if (provider.minimum_usd === provider.maximum_usd) {
+                  setAmount(Number(provider.minimum_usd))
+                }
+                setSelected(provider)
+                setConfirm(true)
+              }}
+              paymentLoading={
+                mutation.isPending ? (selected?.id ?? null) : null
+              }
+              redemptionCode=''
+              onRedemptionCodeChange={() => {}}
+              onRedeem={() => {}}
+              redeeming={false}
+            />
+            {!owner && (
+              <div className='space-y-2'>
+                <Label htmlFor='donation-email'>
+                  {t('Email for payment receipt')}
+                </Label>
+                <Input
+                  id='donation-email'
+                  type='email'
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  autoComplete='email'
+                />
+                <p className='text-muted-foreground text-xs'>
+                  {t(
+                    'Some payment methods require an email address. You can donate without an account.'
+                  )}
+                </p>
+              </div>
+            )}
+          </fieldset>
+          {(error || uncertain || recovery.blocked) && (
+            <div role='alert' className='space-y-2 text-sm'>
+              <p>
+                {recovery.blocked
+                  ? t('Do not start another payment')
+                  : t('Payment request could not be completed')}
               </p>
-              {recoveryID && recoveryID !== 'unavailable' && (
-                <>
-                  <p className='font-mono break-all'>{recoveryID}</p>
-                  <Button
-                    type='button'
-                    disabled={recovery.isFetching}
-                    onClick={() => void recovery.refetch()}
-                  >
-                    {t('Refresh payment status')}
-                  </Button>
-                </>
+              {!recovery.blocked && uncertain && (
+                <Button
+                  variant='outline'
+                  disabled={mutation.isPending}
+                  onClick={() => mutation.mutate()}
+                >
+                  {t('Check payment')}
+                </Button>
               )}
             </div>
           )}
-          {!currentOrder && !recoveryID && !storageFailed && (
-            <form onSubmit={submit} className='space-y-4'>
-              {props.purpose === 'model_donation' && (
-                <p className='text-muted-foreground text-sm'>
-                  {t(
-                    'This payment supports the model and does not add wallet balance or a subscription.'
-                  )}
-                </p>
-              )}
-              <fieldset
-                disabled={mutation.isPending || uncertain}
-                className='space-y-2'
-              >
-                <legend className='mb-2 text-sm font-medium'>
-                  {t('Payment provider')}
-                </legend>
-                {props.providers.map((provider) => (
-                  <Button
-                    key={provider.id}
-                    type='button'
-                    variant={provider.id === providerID ? 'default' : 'outline'}
-                    aria-pressed={provider.id === providerID}
-                    disabled={!provider.available}
-                    onClick={() => {
-                      if (
-                        props.purpose === 'model_donation' &&
-                        (provider.id === 'direct_link' ||
-                          provider.id.startsWith('direct:')) &&
-                        provider.checkout_url
-                      ) {
-                        const target = new URL(provider.checkout_url)
-                        if (
-                          target.protocol === 'https:' &&
-                          !target.username &&
-                          !target.password
-                        ) {
-                          window.open(
-                            target.href,
-                            '_blank',
-                            'noopener,noreferrer'
-                          )
-                        }
-                        return
-                      }
-                      form.setValue('provider', provider.id)
-                      form.setValue('amount', provider.minimum_usd)
-                      mutation.reset()
-                    }}
-                    className='mr-2 mb-2 h-auto whitespace-normal'
-                  >
-                    {provider.name}
-                    {provider.environment === 'sandbox'
-                      ? ` (${t('Sandbox')})`
-                      : ''}
-                    {!provider.available ? ` (${t('Unavailable')})` : ''}
-                  </Button>
-                ))}
-                <Label htmlFor={amountId}>{t('Amount (USD)')}</Label>
-                <Input
-                  id={amountId}
-                  inputMode='decimal'
-                  readOnly={Boolean(
-                    selected && selected.minimum_usd === selected.maximum_usd
-                  )}
-                  aria-invalid={!!form.formState.errors.amount}
-                  {...form.register('amount')}
-                />
-                {selected && (
-                  <p className='text-muted-foreground text-xs'>
-                    {t('Allowed amount: {{minimum}}–{{maximum}} USD', {
-                      minimum: selected.minimum_usd,
-                      maximum: selected.maximum_usd,
-                    })}{' '}
-                    · {selected.pay_currency} {selected.network}
-                  </p>
-                )}
-              </fieldset>
-              {manual && topupInfoQuery.isFetching && (
-                <p role='status'>{t('Loading...')}</p>
-              )}
-              {manualBlocked && !topupInfoQuery.isFetching && (
-                <div role='alert'>
-                  {wallets.length && !topupInfoQuery.isError ? (
-                    <p>
-                      {t('Minimum amount (USD)')}:{' '}
-                      {(Math.ceil(networkMinimum * 100) / 100).toFixed(2)}
-                    </p>
-                  ) : (
-                    <>
-                      <p>{t('Payment request could not be completed')}</p>
-                      <Button
-                        type='button'
-                        variant='outline'
-                        onClick={() => void topupInfoQuery.refetch()}
-                      >
-                        {t('Retry')}
-                      </Button>
-                    </>
-                  )}
-                </div>
-              )}
-              {form.formState.errors.amount && (
-                <p role='alert'>
-                  {t('Enter an exact USD amount within the provider limits')}
-                </p>
-              )}
-              {mutation.isError && (
-                <p role='alert'>
-                  {uncertain
-                    ? t(
-                        'The result is uncertain. Retry only this same request; do not start another payment.'
-                      )
-                    : t('Payment request could not be completed')}
-                </p>
-              )}
-              <div className='flex justify-end gap-2'>
-                <Button
-                  type='button'
-                  variant='outline'
-                  onClick={() => props.onOpenChange(false)}
-                >
-                  {t('Cancel')}
-                </Button>
-                {uncertain ? (
-                  <Button
-                    type='button'
-                    disabled={mutation.isPending}
-                    onClick={() =>
-                      request.current && mutation.mutate(request.current)
-                    }
-                  >
-                    {t('Retry same payment request')}
-                  </Button>
-                ) : (
-                  <Button
-                    type='submit'
-                    disabled={
-                      mutation.isPending ||
-                      manualBlocked ||
-                      !validProviderAmount(amount, selected)
-                    }
-                  >
-                    {t('Continue to payment')}
-                  </Button>
-                )}
-              </div>
-            </form>
-          )}
         </DialogContent>
       </Dialog>
-      {props.purpose === 'model_donation' && props.modelId ? (
-        <CryptoPaymentDialog
-          open={cryptoOpen && props.open}
-          onOpenChange={setCryptoOpen}
-          topupInfo={info ? { ...info, crypto_wallets: eligible } : null}
-          topupAmount={Number(amount)}
-          donation={{
-            modelId: props.modelId,
-            noticeDescription: description,
-            submittedMessage: t(
-              'Crypto donation notice submitted. It will be recorded after review and never adds wallet balance.'
-            ),
-          }}
-        />
-      ) : null}
+      <PaymentConfirmDialog
+        donation
+        open={confirm}
+        onOpenChange={setConfirm}
+        topupAmount={amount}
+        paymentAmount={amount}
+        paymentMethod={paymentMethod}
+        calculating={false}
+        processing={mutation.isPending}
+        onConfirm={() => {
+          if (selected?.id === 'crypto') {
+            setConfirm(false)
+            setCryptoOpen(true)
+            return
+          }
+          mutation.mutate()
+        }}
+      />
+      <CryptoPaymentDialog
+        open={cryptoOpen}
+        onOpenChange={(open) => {
+          setCryptoOpen(open)
+          if (!open) props.onOpenChange(false)
+        }}
+        topupInfo={topupInfo}
+        topupAmount={amount}
+        onSuccess={props.onSuccess}
+        donation={{
+          modelId: props.modelId ?? 0,
+          noticeDescription: t('Submit your transfer receipt for review'),
+          submittedMessage: t('Donation notice pending review'),
+        }}
+      />
     </>
   )
 }

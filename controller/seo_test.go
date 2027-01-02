@@ -46,29 +46,14 @@ func testSeoIndexPage() []byte {
 		`</head><body></body></html>`)
 }
 
-func TestRenderIndexPageForLocaleUsesBcp47CanonicalAndSitemapAlternates(t *testing.T) {
-	page := testSeoIndexPage()
-
-	traditional := string(RenderIndexPageForLocale(page, "zh_TW", "https://example.com", "/blog"))
-	assert.Contains(t, traditional, `<html lang="zh-TW">`)
-	assert.Contains(t, traditional, `<link rel="canonical" href="https://example.com/blog" />`)
-	assert.Contains(t, traditional, `hreflang="zh-CN" href="https://example.com/blog?lang=zh_CN"`)
-	assert.Contains(t, traditional, `hreflang="zh-TW" href="https://example.com/blog?lang=zh_TW"`)
-	assert.Contains(t, traditional, `hreflang="x-default" href="https://example.com/blog"`)
-	assert.NotContains(t, traditional, `hreflang="zhCN"`)
-	assert.NotContains(t, traditional, `hreflang="zhTW"`)
-	assert.NotContains(t, traditional, `hreflang="zh-Hans"`)
-	assert.Equal(t, 9, strings.Count(traditional, `rel="alternate" hreflang=`))
-
-	explicit := string(renderIndexPageForLocale(page, "en", "https://example.com", "/blog/7", true))
-	assert.Contains(t, explicit, `<html lang="en">`)
-	assert.Contains(t, explicit, `<link rel="canonical" href="https://example.com/blog/7?lang=en" />`)
-	assert.Equal(t, 9, strings.Count(explicit, `?lang=`))
-	assert.Contains(t, explicit, `hreflang="x-default" href="https://example.com/blog/7" />`)
-
-	chinese := string(renderIndexPageForLocale(page, "zh_CN", "https://example.com", "/pricing", true))
-	assert.Contains(t, chinese, `<html lang="zh-CN">`)
-	assert.Contains(t, chinese, `<link rel="canonical" href="https://example.com/pricing?lang=zh_CN" />`)
+func TestLanguagePreferencesShareOneCanonicalURL(t *testing.T) {
+	for _, lang := range []string{"en", "tr", "zh_CN", "zh_TW"} {
+		page := string(renderIndexPageForLocale(testSeoIndexPage(), lang, "https://example.com", "/pricing", true))
+		assert.Contains(t, page, `<link rel="canonical" href="https://example.com/pricing" />`)
+		assert.NotContains(t, page, `?lang=`)
+		assert.NotContains(t, page, `hreflang=`)
+		assert.Contains(t, page, `<html lang="`+seoLocaleForLanguage(lang).hreflang+`">`)
+	}
 }
 
 func TestRenderBlogPostIndexPageReplacesMetadataWithoutDuplicates(t *testing.T) {
@@ -90,10 +75,10 @@ func TestRenderBlogPostIndexPageReplacesMetadataWithoutDuplicates(t *testing.T) 
 	assert.Contains(t, page, `content="Açıklama &amp; &lt;özet&gt;"`)
 	assert.Contains(t, page, `content="https://cdn.example.com/cover.png"`)
 	assert.Contains(t, page, `<meta property="og:type" content="article" />`)
-	assert.Contains(t, page, `hreflang="tr" href="https://example.com/blog/42?lang=tr"`)
+	assert.Contains(t, page, `<link rel="canonical" href="https://example.com/blog/42" />`)
 }
 
-func TestSitemapBlogPostsIncludeLocalizedURLsWithoutDisablingXMLTree(t *testing.T) {
+func TestSitemapListsEachCanonicalPageOnceWithoutLanguageVariants(t *testing.T) {
 	previousDB := model.DB
 	previousAddress := system_setting.ServerAddress
 	common.OptionMapRWMutex.Lock()
@@ -143,8 +128,7 @@ func TestSitemapBlogPostsIncludeLocalizedURLsWithoutDisablingXMLTree(t *testing.
 	assert.NotContains(t, body, "xml-stylesheet")
 	assert.NotContains(t, body, "http://www.w3.org/1999/xhtml")
 	assert.Contains(t, body, "<loc>"+postURL+"</loc>")
-	assert.Contains(t, body, "<loc>"+postURL+"?lang=zh_CN</loc>")
-	assert.Contains(t, body, "<loc>"+postURL+"?lang=zh_TW</loc>")
-	assert.Contains(t, body, "<loc>"+postURL+"?lang=tr</loc>")
 	assert.Contains(t, body, "<lastmod>2026-12-24</lastmod>")
+	assert.NotContains(t, body, "?lang=")
+	assert.Equal(t, 1, strings.Count(body, "<loc>"+postURL+"</loc>"))
 }

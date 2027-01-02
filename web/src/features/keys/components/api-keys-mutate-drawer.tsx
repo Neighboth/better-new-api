@@ -64,7 +64,7 @@ import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { getPricing } from '@/features/pricing/api'
 import { useStatus } from '@/hooks/use-status'
-import { getUserModels, getUserGroups } from '@/lib/api'
+import { api, getUserModels, getUserGroups } from '@/lib/api'
 import { getCurrencyDisplay, getCurrencyLabel } from '@/lib/currency'
 import { cn } from '@/lib/utils'
 
@@ -94,12 +94,16 @@ type ApiKeyMutateDrawerProps = {
   open: boolean
   onOpenChange: (open: boolean) => void
   currentRow?: ApiKey
+  adminUserId?: number
+  onSaved?: () => void
 }
 
 export function ApiKeysMutateDrawer({
   open,
   onOpenChange,
   currentRow,
+  adminUserId,
+  onSaved,
 }: ApiKeyMutateDrawerProps) {
   const { t } = useTranslation()
   const isUpdate = !!currentRow
@@ -115,8 +119,11 @@ export function ApiKeysMutateDrawer({
 
   // Fetch models
   const { data: modelsData } = useQuery({
-    queryKey: ['user-models'],
-    queryFn: getUserModels,
+    queryKey: ['user-models', adminUserId],
+    queryFn: adminUserId
+      ? async (): ReturnType<typeof getUserModels> =>
+          (await api.get(`/api/user/${adminUserId}/tokens/options/models`)).data
+      : getUserModels,
     enabled: open,
     staleTime: 0,
   })
@@ -139,8 +146,11 @@ export function ApiKeysMutateDrawer({
     isFetched: groupsFetched,
     isFetching: groupsFetching,
   } = useQuery({
-    queryKey: ['user-groups'],
-    queryFn: getUserGroups,
+    queryKey: ['user-groups', adminUserId],
+    queryFn: adminUserId
+      ? async (): ReturnType<typeof getUserGroups> =>
+          (await api.get(`/api/user/${adminUserId}/tokens/options/groups`)).data
+      : getUserGroups,
     enabled: open,
     staleTime: 0,
   })
@@ -150,8 +160,8 @@ export function ApiKeysMutateDrawer({
     isFetched: apiKeyFetched,
     isFetching: apiKeyFetching,
   } = useQuery({
-    queryKey: ['api-key', currentRowId],
-    queryFn: () => getApiKey(currentRowId ?? 0),
+    queryKey: ['api-key', currentRowId, adminUserId],
+    queryFn: () => getApiKey(currentRowId ?? 0, adminUserId),
     enabled: open && isUpdate && currentRowId !== undefined,
     staleTime: 0,
   })
@@ -161,8 +171,8 @@ export function ApiKeysMutateDrawer({
     isFetched: autoGroupsFetched,
     isFetching: autoGroupsFetching,
   } = useQuery({
-    queryKey: ['token-auto-groups'],
-    queryFn: getTokenAutoGroups,
+    queryKey: ['token-auto-groups', adminUserId],
+    queryFn: () => getTokenAutoGroups(adminUserId),
     enabled: open,
     staleTime: 0,
   })
@@ -296,14 +306,18 @@ export function ApiKeysMutateDrawer({
       const basePayload = transformFormDataToPayload(data)
 
       if (isUpdate && currentRow) {
-        const result = await updateApiKey({
-          ...basePayload,
-          id: currentRow.id,
-        })
+        const result = await updateApiKey(
+          {
+            ...basePayload,
+            id: currentRow.id,
+          },
+          adminUserId
+        )
         if (result.success) {
           toast.success(t(SUCCESS_MESSAGES.API_KEY_UPDATED))
           onOpenChange(false)
           triggerRefresh()
+          onSaved?.()
         } else {
           toast.error(result.message || t(ERROR_MESSAGES.UPDATE_FAILED))
         }
@@ -313,13 +327,16 @@ export function ApiKeysMutateDrawer({
         let successCount = 0
 
         for (let i = 0; i < count; i++) {
-          const result = await createApiKey({
-            ...basePayload,
-            name:
-              i === 0 && data.name
-                ? data.name
-                : `${data.name || 'default'}-${Math.random().toString(36).slice(2, 8)}`,
-          })
+          const result = await createApiKey(
+            {
+              ...basePayload,
+              name:
+                i === 0 && data.name
+                  ? data.name
+                  : `${data.name || 'default'}-${Math.random().toString(36).slice(2, 8)}`,
+            },
+            adminUserId
+          )
           if (result.success) {
             successCount++
           } else {
@@ -336,6 +353,7 @@ export function ApiKeysMutateDrawer({
           )
           onOpenChange(false)
           triggerRefresh()
+          onSaved?.()
         }
       }
     } catch {

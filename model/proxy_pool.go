@@ -991,7 +991,7 @@ type MultiKeyChannelSummary struct {
 	MultiKeySize int    `json:"multi_key_size"`
 }
 
-// ListMultiKeyChannels retains its API name but lists only anonymous channels.
+// ListMultiKeyChannels lists anonymous pools and ordinary channels with multiple keys.
 func ListMultiKeyChannels() ([]MultiKeyChannelSummary, error) {
 	var channels []Channel
 	if err := DB.Order("id ASC").Find(&channels).Error; err != nil {
@@ -1000,7 +1000,7 @@ func ListMultiKeyChannels() ([]MultiKeyChannelSummary, error) {
 	summaries := make([]MultiKeyChannelSummary, 0, len(channels))
 	for _, ch := range channels {
 		isPoolEligible := ch.Type == constant.ChannelTypeOpenCode || ch.Type == constant.ChannelTypeKiloCodeAnon || ch.Type == constant.ChannelTypeOHVCloudAnon
-		if !isPoolEligible {
+		if !isPoolEligible && !ch.ChannelInfo.IsMultiKey {
 			continue
 		}
 		keyCount := ch.ChannelInfo.MultiKeySize

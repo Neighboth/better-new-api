@@ -147,7 +147,7 @@ test('changing the shared percentile updates the model, matching provider, and P
   ).toBeVisible()
 })
 
-test('hourly availability retains gaps on both lines, preserves a real zero and gives unknown status neutral emphasis', async () => {
+test('idle local hours are fully available while official gaps and real failures remain visible', async () => {
   const now = Math.floor(Date.now() / 3600000) * 3600
   vi.mocked(api.get).mockResolvedValue({
     data: {
@@ -186,8 +186,9 @@ test('hourly availability retains gaps on both lines, preserves a real zero and 
   const table = within(screen.getByRole('table'))
   expect(table.getByRole('cell', { name: '0%' })).toBeVisible()
   expect(table.getByRole('cell', { name: '50%' })).toBeVisible()
-  expect(table.queryByRole('cell', { name: '100%' })).not.toBeInTheDocument()
-  expect(table.getAllByRole('cell', { name: '—' })).toHaveLength(44)
+  expect(table.getAllByRole('cell', { name: '100%' })).toHaveLength(22)
+  expect(table.getAllByRole('cell', { name: '75%' })).toHaveLength(2)
+  expect(table.getAllByRole('cell', { name: '—' })).toHaveLength(22)
   expect(status).toHaveClass('text-muted-foreground')
 })
 

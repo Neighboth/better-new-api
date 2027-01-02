@@ -46,6 +46,9 @@ var buildFS embed.FS
 var indexPage []byte
 
 func main() {
+	if service.RunPlaygroundVMGuest() {
+		return
+	}
 	// In a Linux container started as root (Dockerfile no longer sets USER so
 	// that a bind-mounted /data owned by another UID can be repaired), hand
 	// /data back to the runtime account and permanently drop root before the
@@ -134,6 +137,7 @@ func main() {
 
 	// Serverless Cache (Modal & io.net)
 	go service.SyncServerlessCache(common.SyncFrequency)
+	go service.StartVPNExemptionRefresh()
 
 	// Warm pricing after channel cache initialization so Advanced Custom
 	// endpoint inference can read cached route settings on first request.

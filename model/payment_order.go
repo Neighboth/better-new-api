@@ -20,6 +20,7 @@ const (
 type PaymentOrder struct {
 	ID                   string            `gorm:"primaryKey;size:36" json:"id"`
 	CreatorKey           string            `gorm:"size:64;uniqueIndex" json:"-"`
+	GuestKey             string            `gorm:"size:64;index" json:"-"`
 	UserID               int               `gorm:"index;not null" json:"-"`
 	Purpose              string            `gorm:"size:24;not null" json:"purpose"`
 	ModelID              int               `gorm:"index" json:"model_id"`
@@ -66,31 +67,8 @@ func ParsePaymentDecimal(value string) (decimal.Decimal, error) {
 	return decimal.NewFromString(value)
 }
 
-func InsertPaymentOrder(order *PaymentOrder, config setting.PaymentGatewaySettings) error {
-	if order.UserID <= 0 || (order.Purpose != PaymentPurposeWallet && order.Purpose != PaymentPurposeDonation) || order.Provider != config.Provider || order.Environment != config.Environment() {
-		return ErrPaymentConflict
-	}
-	if _, err := setting.ParsePaymentUSD(order.AmountUSD); err != nil {
-		return err
-	}
-	body, err := common.Marshal(config)
-	if err != nil {
-		return err
-	}
-	order.VerificationEnvelope, err = common.SealPaymentSecret("order:"+order.ID, body)
-	if err != nil {
-		return err
-	}
-	order.Status, order.ReceivedUSD, order.AccountedUSD = "creating", "0", "0"
-	order.CreatedAt, order.UpdatedAt = common.GetTimestamp(), common.GetTimestamp()
-	return DB.Create(order).Error
-}
-
-// InsertLegacyPaymentOrder records a donation paid through an existing wallet
-// gateway. The legacy TopUp/CryptoDeposit row remains the gateway-specific order;
-// this PaymentOrder is the owner-scoped, purpose-bound donation ledger/read model.
 func InsertLegacyPaymentOrder(order *PaymentOrder, binding any) error {
-	if order.UserID <= 0 || order.Purpose != PaymentPurposeDonation || order.ModelID <= 0 || order.Provider == "" || order.Environment == "" {
+	if order.UserID < 0 || (order.UserID == 0 && len(order.GuestKey) != 64) || order.Purpose != PaymentPurposeDonation || order.ModelID <= 0 || order.Provider == "" || order.Environment == "" {
 		return ErrPaymentConflict
 	}
 	if _, err := ParsePaymentDecimal(order.AmountUSD); err != nil {
@@ -108,19 +86,6 @@ func InsertLegacyPaymentOrder(order *PaymentOrder, binding any) error {
 	order.Status, order.ReceivedUSD, order.AccountedUSD = "creating", "0", "0"
 	order.CreatedAt, order.UpdatedAt = common.GetTimestamp(), common.GetTimestamp()
 	return DB.Create(order).Error
-}
-
-func PaymentOrderConfig(order *PaymentOrder) (setting.PaymentGatewaySettings, error) {
-	var config setting.PaymentGatewaySettings
-	body, err := common.OpenPaymentSecret("order:"+order.ID, order.VerificationEnvelope)
-	if err != nil {
-		return config, err
-	}
-	err = common.Unmarshal(body, &config)
-	if config.Provider != order.Provider || config.Environment() != order.Environment {
-		return config, ErrPaymentConflict
-	}
-	return config, err
 }
 
 func FindPaymentOrder(id string, userID int) (*PaymentOrder, error) {

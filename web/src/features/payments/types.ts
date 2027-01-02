@@ -1,8 +1,3 @@
-export type VerifiedPaymentProviderID =
-  | 'paygate'
-  | 'nowpayments'
-  | 'epayvista'
-  | 'cryptonow'
 export type LegacyPaymentProviderID =
   | 'stripe'
   | 'crypto'
@@ -17,22 +12,10 @@ export type LegacyPaymentProviderID =
   | `creem:${string}`
   | 'direct_link'
   | `direct:${string}`
-export type PaymentProviderID =
-  | VerifiedPaymentProviderID
-  | LegacyPaymentProviderID
+export type PaymentProviderID = LegacyPaymentProviderID
 export type PaymentPurpose = 'wallet_topup' | 'model_donation'
 
-export const paymentProviderNames: Record<VerifiedPaymentProviderID, string> = {
-  paygate: 'PayGate.to',
-  nowpayments: 'NOWPayments',
-  epayvista: 'ePayVista',
-  cryptonow: 'CryptoNow',
-}
-
 export function paymentProviderLabel(providerID: string): string {
-  if (providerID in paymentProviderNames) {
-    return paymentProviderNames[providerID as VerifiedPaymentProviderID]
-  }
   if (providerID === 'stripe') return 'Stripe'
   if (providerID === 'crypto') return 'Crypto'
   if (providerID.startsWith('creem:')) return 'Creem'
@@ -57,6 +40,8 @@ export function paymentProviderLabel(providerID: string): string {
 }
 
 export interface PaymentProvider {
+  icon?: string
+  description?: string
   checkout_url?: string
   id: PaymentProviderID
   name: string
@@ -91,6 +76,7 @@ export interface PaymentOrder {
 }
 
 export interface PaymentOrderInput {
+  email?: string
   provider: PaymentProviderID
   purpose: PaymentPurpose
   model_id: number
@@ -104,34 +90,10 @@ export interface ModelDonationValue {
 }
 
 export interface ModelDonationInfo {
+  amount_options?: number[]
+  minimum_usd?: number
+  crypto_wallets?: import('@/features/wallet/types').TopupInfo['crypto_wallets']
   model_id: number
   enabled: boolean
   providers: PaymentProvider[]
-}
-
-export interface PaymentGatewayProfile {
-  api_key: string
-  callback_secret: string
-  api_key_set?: boolean
-  callback_secret_set?: boolean
-  clear_credentials?: boolean
-  callback_origin: string
-  api_origin: string
-  checkout_origin: string
-  payout_address: string
-  pay_currency: string
-  outcome_currency: string
-  network: string
-  paygate_provider: string
-  test_case: string
-}
-
-export interface PaymentGatewayConfig {
-  provider: VerifiedPaymentProviderID
-  enabled: boolean
-  sandbox: boolean
-  minimum_usd: string
-  maximum_usd: string
-  production: PaymentGatewayProfile
-  test: PaymentGatewayProfile
 }

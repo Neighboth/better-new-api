@@ -544,6 +544,13 @@ function playgroundDefaults(settings: OperationsSettings) {
       settings['playground_setting.studio_discord_gate_guild_id'] ?? '',
     codeExecutionEnabled:
       settings['playground_setting.code_execution_enabled'] ?? true,
+    codeExecUseServerIP:
+      settings['playground_setting.code_exec_use_server_ip'] ?? true,
+    codeExecSourceIPPool:
+      settings['playground_setting.code_exec_source_ip_pool'] ?? '',
+    codeExecPerContainerSwapMB: Number(
+      settings['playground_setting.code_exec_per_container_swap_mb'] ?? 0
+    ),
     codeExecPerContainerRAMMB: Number(
       settings['playground_setting.code_exec_per_container_ram_mb'] ?? 256
     ),

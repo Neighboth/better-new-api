@@ -33,7 +33,7 @@ RUN go build -ldflags "-s -w -X 'github.com/QuantumNous/new-api/common.Version=$
 FROM node:24.24.0-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS sandbox-node
 FROM debian:bookworm-slim@sha256:f06537653ac770703bc45b4b113475bd402f451e85223f0f2837acbf89ab020a AS sandbox-runtime
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl python3 python3-pip python3-venv python3-dev php-cli ruby lua5.4 golang-go build-essential pkg-config git libatomic1 libstdc++6 \
+    && apt-get install -y --no-install-recommends ca-certificates curl python3 python3-pip python3-venv python3-dev php-cli ruby lua5.4 iproute2 iputils-ping dnsutils golang-go build-essential pkg-config git libatomic1 libstdc++6 \
     && update-ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
     && mkdir -p /workspace /run/workspace-seed /run/sandbox-broker \
@@ -45,6 +45,35 @@ COPY --from=sandbox-node /usr/local/lib/node_modules /usr/local/lib/node_modules
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
     && ln -s /usr/bin/lua5.4 /usr/local/bin/lua
+
+# A separate kernel gives guest root full administration rights without host
+# capabilities. The shipped template is immutable; every execution uses COW.
+FROM sandbox-runtime AS sandbox-vm-guest
+RUN mkdir -p /workspace/.tmp && chmod 1777 /workspace/.tmp \
+    && apt-get update \
+    && architecture=$(dpkg --print-architecture) \
+    && apt-get install -y --no-install-recommends linux-image-${architecture} initramfs-tools e2fsprogs kmod sudo busybox-static \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /vm-assets /dev/pts /proc /sys /root \
+    && cp /boot/vmlinuz-* /vm-assets/vmlinuz \
+    && cp /boot/initrd.img-* /vm-assets/initrd \
+    && rm -f /boot/*
+COPY --from=builder2 /build/new-api /sandbox-worker
+COPY scripts/sandbox-vm-init.sh /sandbox-init
+RUN chmod 0755 /sandbox-init /sandbox-worker
+
+FROM debian:bookworm-slim@sha256:f06537653ac770703bc45b4b113475bd402f451e85223f0f2837acbf89ab020a AS sandbox-vm-assets
+RUN apt-get update && apt-get install -y --no-install-recommends e2fsprogs && rm -rf /var/lib/apt/lists/*
+COPY --from=sandbox-vm-guest / /guest-root/
+RUN mkdir -p /vm \
+    && mv /guest-root/vm-assets/* /vm/ \
+    && truncate -s 6G /vm/rootfs.raw \
+    && mkfs.ext4 -q -F -m 0 -d /guest-root /vm/rootfs.raw \
+    && e2fsck -fy /vm/rootfs.raw \
+    && resize2fs -M /vm/rootfs.raw \
+    && blocks=$(dumpe2fs -h /vm/rootfs.raw 2>/dev/null | awk '/^Block count:/ {print $3}') \
+    && blocksize=$(dumpe2fs -h /vm/rootfs.raw 2>/dev/null | awk '/^Block size:/ {print $3}') \
+    && truncate -s $((blocks * blocksize)) /vm/rootfs.raw
 
 FROM debian:bookworm-slim@sha256:f06537653ac770703bc45b4b113475bd402f451e85223f0f2837acbf89ab020a AS sandbox-isolator
 RUN apt-get update \
@@ -59,7 +88,7 @@ FROM debian:bookworm-slim@sha256:f06537653ac770703bc45b4b113475bd402f451e85223f0
 ENV GODEBUG=tlsrsakex=1,x509sha1=1,tls10server=1,x509negativeserial=1
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates tzdata libasan8 libcap2 wget curl ffmpeg poppler-utils python3 python3-pip python3-venv php-cli tor \
+    && apt-get install -y --no-install-recommends ca-certificates tzdata libasan8 libcap2 wget curl ffmpeg poppler-utils python3 python3-pip python3-venv php-cli tor qemu-system-x86 qemu-system-arm qemu-utils netcat-openbsd \
     && pip3 install --no-cache-dir --break-system-packages modal \
     && rm -rf /var/lib/apt/lists/* \
     && update-ca-certificates \
@@ -69,6 +98,7 @@ RUN apt-get update \
 COPY --from=builder2 /build/new-api /
 COPY --from=sandbox-runtime / /opt/playground-runtime/
 COPY --from=sandbox-isolator /tmp/bubblewrap-build/bwrap /usr/bin/bwrap
+COPY --from=sandbox-vm-assets /vm /opt/playground-vm/
 COPY --from=builder2 /build/worker/binaries /worker/binaries
 COPY --from=builder2 /build/worker/binaries /data/worker/binaries
 COPY LICENSE NOTICE THIRD-PARTY-LICENSES.md /licenses/

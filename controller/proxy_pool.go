@@ -519,8 +519,8 @@ func AssignProxyPoolManual(c *gin.Context) {
 		common.ApiErrorMsg(c, "channel not found")
 		return
 	}
-	if !isPsiphonSupportedChannel(ch.Type) {
-		common.ApiErrorMsg(c, "Proxy pools are only available for anonymous channels")
+	if !isPsiphonSupportedChannel(ch.Type) && !ch.ChannelInfo.IsMultiKey {
+		common.ApiErrorMsg(c, "channel is not a multi-key or pool channel")
 		return
 	}
 	if model.IsChannelPsiphonEnabled(id) {
@@ -540,6 +540,9 @@ func AssignProxyPoolManual(c *gin.Context) {
 	}
 	found := make(map[int]model.ProxyPoolProxy, len(proxies))
 	for _, proxy := range service.ReadyProxyAssignments(proxies) {
+		if !isAnon && proxy.SourceName != "" {
+			continue
+		}
 		found[proxy.Id] = proxy
 	}
 	missing := make([]int, 0)
@@ -601,8 +604,8 @@ func AutoAssignProxyPool(c *gin.Context) {
 		common.ApiErrorMsg(c, "channel not found")
 		return
 	}
-	if !isPsiphonSupportedChannel(ch.Type) {
-		common.ApiErrorMsg(c, "Proxy pools are only available for anonymous channels")
+	if !isPsiphonSupportedChannel(ch.Type) && !ch.ChannelInfo.IsMultiKey {
+		common.ApiErrorMsg(c, "channel is not a multi-key or pool channel")
 		return
 	}
 	if model.IsChannelPsiphonEnabled(req.ChannelId) {
@@ -621,6 +624,15 @@ func AutoAssignProxyPool(c *gin.Context) {
 		return
 	}
 	enabled := service.ReadyProxyAssignments(proxies)
+	if !isAnon {
+		manual := enabled[:0]
+		for _, proxy := range enabled {
+			if proxy.SourceName == "" {
+				manual = append(manual, proxy)
+			}
+		}
+		enabled = manual
+	}
 	if len(enabled) == 0 {
 		common.ApiErrorMsg(c, "proxy_not_ready")
 		return
@@ -875,6 +887,15 @@ func RebalanceAllProxyPoolChannels(c *gin.Context) {
 			}
 			continue
 		}
+		manual := make([]model.ProxyPoolProxy, 0, len(enabled))
+		for _, proxy := range enabled {
+			if proxy.SourceName == "" {
+				manual = append(manual, proxy)
+			}
+		}
+		if len(manual) == 0 {
+			continue
+		}
 		keyLines := splitKeyLines(ch.Key)
 		if len(keyLines) == 0 {
 			continue
@@ -882,15 +903,15 @@ func RebalanceAllProxyPoolChannels(c *gin.Context) {
 		mapping := make(map[int]int, len(keyLines))
 		for k := 0; k < len(keyLines); k++ {
 			bestIdx := 0
-			bestVal := roundUsage[enabled[0].Id]
-			for i := 1; i < len(enabled); i++ {
-				val := roundUsage[enabled[i].Id]
+			bestVal := roundUsage[manual[0].Id]
+			for i := 1; i < len(manual); i++ {
+				val := roundUsage[manual[i].Id]
 				if val < bestVal {
 					bestVal = val
 					bestIdx = i
 				}
 			}
-			chosenId := enabled[bestIdx].Id
+			chosenId := manual[bestIdx].Id
 			mapping[k] = chosenId
 			roundUsage[chosenId]++
 		}

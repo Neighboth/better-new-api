@@ -106,6 +106,9 @@ export interface CreemPaymentRequest {
  * Payment method configuration
  */
 export interface PaymentMethod {
+  available?: boolean
+  max_topup?: number
+  fixed_amount?: number
   /** Display name of payment method */
   name: string
   /** Payment method type identifier */

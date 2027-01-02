@@ -51,10 +51,8 @@ export function ModelAvailabilitySection(props: {
     ? t('{{provider}} Official', { provider: officialQuery.data.provider_name })
     : t('Official availability')
 
-  const hasLocal =
-    props.telemetry?.total.requests != null &&
-    props.telemetry.total.requests > 0
-  const localAvailability = props.telemetry?.total.availability
+  const hasLocal = true
+  const localAvailability = props.telemetry?.total.availability ?? 100
   const hasOfficial = Boolean(officialQuery.data)
   if (!hasLocal && !hasOfficial && !officialQuery.isError) return null
 
@@ -65,7 +63,7 @@ export function ModelAvailabilitySection(props: {
       values.push({
         ts: slot.ts,
         series: localSeriesName,
-        value: measured ? (slot.availability ?? null) : null,
+        value: measured ? (slot.availability ?? null) : 100,
       })
     }
     if (hasOfficial) {
@@ -92,12 +90,14 @@ export function ModelAvailabilitySection(props: {
           {hasLocal && (
             <p className='mt-1 font-mono text-sm'>
               {localSeriesName} · 24h:{' '}
-              {localAvailability == null ? '-' : formatUptimePct(localAvailability)}
+              {localAvailability == null
+                ? '-'
+                : formatUptimePct(localAvailability)}
             </p>
           )}
           <p className='text-muted-foreground mt-1 max-w-3xl text-xs'>
             {t(
-              'Local availability is successful requests divided by observed requests. Official availability is published incident-free time, not a request-success rate. Missing observations remain gaps.'
+              'Local availability uses observed requests; idle hours display 100% without adding requests. Official availability uses published incident-free time; missing official observations remain gaps.'
             )}
           </p>
         </div>

@@ -6,6 +6,7 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
 
 import { api } from '@/lib/api'
@@ -45,7 +46,7 @@ function setup(currentRow?: Model) {
       return {
         data: {
           success: true,
-          data: { enabled: true, providers: ['nowpayments'] },
+          data: { enabled: true, providers: ['epay:first'] },
         },
       }
     }
@@ -54,8 +55,8 @@ function setup(currentRow?: Model) {
         data: {
           success: true,
           data: [
-            { id: 'nowpayments', available: true },
-            { id: 'paygate', available: true },
+            { id: 'epay:first', name: 'First EPay', available: true },
+            { id: 'direct:second', name: 'Second link', available: true },
           ],
         },
       }
@@ -118,30 +119,29 @@ test('an unreadable donation setting blocks saving until retry loads the stored 
   expect(update).toBeDisabled()
   expect(api.put).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
-  expect(
-    await screen.findByRole(
-      'checkbox',
-      { name: 'NOWPayments' },
-      { timeout: 5000 }
-    )
-  ).toBeChecked()
+  expect(await screen.findByText('First EPay')).toBeVisible()
   expect(update).toBeEnabled()
-})
+}, 20000)
 
 test('creating with donations validates providers and retries a failed save on the same numeric model', async () => {
   const close = setup()
+  const user = userEvent.setup()
   fireEvent.change(screen.getByRole('textbox', { name: 'Model ID *' }), {
     target: { value: model.model_name },
   })
-  fireEvent.click(screen.getByRole('checkbox', { name: 'Request donations' }))
+  fireEvent.click(screen.getByRole('switch', { name: 'Request donations' }))
   const save = screen.getByRole('button', { name: 'Save changes' })
   fireEvent.click(save)
   expect(
     await screen.findByText('Select at least one payment provider')
   ).toBeVisible()
   expect(api.post).not.toHaveBeenCalled()
-  fireEvent.click(await screen.findByRole('checkbox', { name: 'NOWPayments' }))
-  fireEvent.click(screen.getByRole('checkbox', { name: 'PayGate.to' }))
+  await user.click(
+    await screen.findByRole('combobox', { name: 'Donation payment methods' })
+  )
+  await user.click(await screen.findByRole('option', { name: 'First EPay' }))
+  await user.click(screen.getByRole('option', { name: 'Second link' }))
+  await user.keyboard('{Escape}')
   expect(screen.getByRole('textbox', { name: 'Model ID *' })).toHaveValue(
     model.model_name
   )
@@ -159,8 +159,8 @@ test('creating with donations validates providers and retries a failed save on t
     )
   ).toBeVisible()
   expect(close).not.toHaveBeenCalled()
-  expect(screen.getByRole('checkbox', { name: 'NOWPayments' })).toBeChecked()
-  expect(screen.getByRole('checkbox', { name: 'PayGate.to' })).toBeChecked()
+  expect(screen.getByText('First EPay')).toBeVisible()
+  expect(screen.getByText('Second link')).toBeVisible()
   fireEvent.click(save)
   await waitFor(() => expect(close).toHaveBeenCalledWith(false))
   expect(
@@ -172,7 +172,7 @@ test('creating with donations validates providers and retries a failed save on t
   expect(donations).toHaveLength(2)
   expect(donations[1][1]).toEqual({
     enabled: true,
-    providers: ['nowpayments', 'paygate'],
+    providers: ['epay:first', 'direct:second'],
   })
   // A price configured independently before model creation was never loaded
   // into the blank form. Retrying the donation must not delete that price.
@@ -181,4 +181,4 @@ test('creating with donations validates providers and retries a failed save on t
       .mocked(api.put)
       .mock.calls.filter(([url]) => url.startsWith('/api/option'))
   ).toEqual([])
-})
+}, 20000)

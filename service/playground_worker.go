@@ -655,6 +655,9 @@ func sandboxHardenedNamespaceArgs() []string {
 }
 
 func runSandboxWorker(ctx context.Context, req SandboxExecRequest, workspace string, maxBytes int64, setting *operation_setting.PlaygroundSetting) (out string, errout string, exit int, resultErr error) {
+	if sandboxVMConfigured() {
+		return runSandboxVM(ctx, req, workspace, maxBytes, setting)
+	}
 	ctx = withSandboxBandwidthLimits(ctx, setting)
 	bwrap := detectBwrapBinary()
 	if bwrap == "" {
@@ -706,6 +709,7 @@ func runSandboxWorker(ctx context.Context, req SandboxExecRequest, workspace str
 	req.UserID, req.ChatUUID = 0, ""
 	payload, err := common.Marshal(sandboxWorkerRequest{Request: req, Setting: operation_setting.PlaygroundSetting{
 		CodeExecPerContainerRAMMB:      setting.CodeExecPerContainerRAMMB,
+		CodeExecPerContainerSwapMB:     setting.CodeExecPerContainerSwapMB,
 		CodeExecPerContainerStorageMB:  setting.CodeExecPerContainerStorageMB,
 		CodeExecPerContainerCPUPercent: setting.CodeExecPerContainerCPUPercent,
 		CodeExecTimeoutValue:           setting.CodeExecTimeoutValue,
@@ -756,18 +760,28 @@ func runSandboxWorker(ctx context.Context, req SandboxExecRequest, workspace str
 	// libuv (and npm via os.cpus) needs one stat row per advertised CPU.
 	// Supply the guest's configured topology rather than host counters.
 	cores := max(1, (setting.CodeExecPerContainerCPUPercent+99)/100)
+	cpuModel := "CPU"
+	if hostInfo, readErr := os.ReadFile("/proc/cpuinfo"); readErr == nil {
+		for _, line := range strings.Split(string(hostInfo), "\n") {
+			key, value, ok := strings.Cut(line, ":")
+			if ok && (strings.TrimSpace(key) == "model name" || strings.TrimSpace(key) == "Hardware") {
+				cpuModel = strings.TrimSpace(value)
+				break
+			}
+		}
+	}
 	var stat, cpuInfo strings.Builder
 	stat.WriteString("cpu  0 0 0 0 0 0 0 0 0 0\n")
 	for i := 0; i < cores; i++ {
 		fmt.Fprintf(&stat, "cpu%d 0 0 0 0 0 0 0 0 0 0\n", i)
-		fmt.Fprintf(&cpuInfo, "processor\t: %d\nmodel name\t: Sandbox CPU\ncpu MHz\t\t: 0.000\n\n", i)
+		fmt.Fprintf(&cpuInfo, "processor\t: %d\nmodel name\t: %s\ncpu MHz\t\t: 0.000\n\n", i, cpuModel)
 	}
 	stat.WriteString("intr 0\n")
 	ram := setting.CodeExecPerContainerRAMMB
 	if ram <= 0 {
 		ram = 256
 	}
-	for name, content := range map[string]string{"cpuinfo": cpuInfo.String(), "stat": stat.String(), "meminfo": fmt.Sprintf("MemTotal: %d kB\nSwapTotal: 0 kB\n", ram*1024)} {
+	for name, content := range map[string]string{"cpuinfo": cpuInfo.String(), "stat": stat.String(), "meminfo": fmt.Sprintf("MemTotal: %d kB\nSwapTotal: %d kB\n", ram*1024, max(0, setting.CodeExecPerContainerSwapMB)*1024)} {
 		file := filepath.Join(brokerDir, name)
 		if err := os.WriteFile(file, []byte(content), 0400); err != nil {
 			return "", "", 1, fmt.Errorf("%w: guest topology unavailable", ErrSandboxUnavailable)

@@ -214,7 +214,7 @@ function OverviewSummaryGrid(props: {
 }) {
   const { t } = useTranslation()
   const total = props.telemetry?.total
-  const successRate = total?.availability ?? Number.NaN
+  const successRate = total?.availability ?? 100
 
   return (
     <div className='bg-muted/20 grid overflow-hidden rounded-lg border sm:grid-cols-3 sm:divide-x'>
@@ -758,10 +758,10 @@ export function ModelProvidersTable(props: {
                       </span>
                     ) : (
                       <span
-                        className='text-muted-foreground'
+                        className={getSuccessRateTextClass(100)}
                         title={t('No measured requests for this provider')}
                       >
-                        -
+                        {formatUptimePct(100)}
                       </span>
                     )}
                     <div className='mt-1.5 flex h-3 gap-px'>
@@ -773,7 +773,7 @@ export function ModelProvidersTable(props: {
                           Number.isFinite(hour.availability)
                             ? hour.availability
                             : null
-                        let barClass = 'bg-muted-foreground/25'
+                        let barClass = 'bg-emerald-500'
                         if (availability !== null) {
                           barClass =
                             availability >= 99.9
@@ -1587,7 +1587,10 @@ export function ModelDetailsContent(props: ModelDetailsContentProps) {
             localMetrics={telemetry?.total}
             percentile={percentile}
           />
-          <ModelQuotas name={props.model.model_name} />
+          <ModelQuotas
+            name={props.model.model_name}
+            selectedGroup={props.selectedGroup}
+          />
           <ModelBackendDetailsSection model={props.model} />
         </TabsContent>
 

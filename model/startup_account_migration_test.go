@@ -49,7 +49,7 @@ func TestStartupMigrationsPreserveLegacyAccountAndPaymentState(t *testing.T) {
 				ID: "startup-hour", Model: "chat", Group: "auto", BucketTs: 3600,
 				Counters: TelemetryCounters{Requests: 12, Failed: 3},
 			}}))
-			for _, row := range []any{&PaymentGatewayConfig{}, &PaymentOrder{}, &PaymentReceipt{}, &ModelDonation{}, &DiscordMedia{}, &DiscordMediaFile{}, &SuspiciousClusterAction{}, &MailCampaign{}, &UserBalancePackage{}} {
+			for _, row := range []any{&PaymentOrder{}, &PaymentReceipt{}, &ModelDonation{}, &DiscordMedia{}, &DiscordMediaFile{}, &SuspiciousClusterAction{}, &MailCampaign{}, &UserBalancePackage{}} {
 				assert.Truef(t, db.Migrator().HasTable(row), "startup table for %T", row)
 			}
 			require.NoError(t, db.Create(&User{Username: "archived-owner", AffCode: "replacement"}).Error, "the old login name must be reusable")

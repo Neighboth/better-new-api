@@ -54,8 +54,6 @@ import {
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { VerifiedPaymentSettings } from '@/features/payments/components/verified-payment-settings'
-import { useVerifiedPaymentSettingsSave } from '@/features/payments/hooks/use-verified-payment-settings-save'
 import { cn } from '@/lib/utils'
 
 import { confirmPaymentCompliance } from '../api'
@@ -279,7 +277,6 @@ export function PaymentSettingsSection({
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const updateOption = useUpdateOption()
-  const verifiedPaymentSettings = useVerifiedPaymentSettingsSave()
   const initialFormValues = React.useMemo<PaymentFormValues>(
     () => ({
       ...defaultValues,
@@ -1136,11 +1133,8 @@ export function PaymentSettingsSection({
       waffoPancakeSelection.storeID !== waffoPancakeSavedBinding.storeID ||
       waffoPancakeSelection.productID !== waffoPancakeSavedBinding.productID
 
-    const verifiedResult = await verifiedPaymentSettings.save()
-    if (!verifiedResult.success) return
-
     if (updates.length === 0 && !hasWaffoPancakeChanges) {
-      if (!verifiedResult.changed) toast.info(t('No changes to save'))
+      toast.info(t('No changes to save'))
       return
     }
 
@@ -1302,16 +1296,12 @@ export function PaymentSettingsSection({
         >
           <SettingsPageFormActions
             onSave={form.handleSubmit(onSubmit)}
-            isSaving={
-              updateOption.isPending ||
-              isSubmitting ||
-              verifiedPaymentSettings.isSaving
-            }
+            isSaving={updateOption.isPending || isSubmitting}
             saveLabel={t('Save all settings')}
           />
           <Tabs defaultValue='general' className='min-w-0'>
             <div className='overflow-x-auto pb-1'>
-              <TabsList className='grid min-w-[110rem] grid-cols-17'>
+              <TabsList className='grid min-w-[85rem] grid-cols-13'>
                 <TabsTrigger value='general'>{t('General')}</TabsTrigger>
                 <TabsTrigger value='epay'>{t('EPay')}</TabsTrigger>
                 <TabsTrigger value='stripe'>{t('Stripe')}</TabsTrigger>
@@ -1327,20 +1317,6 @@ export function PaymentSettingsSection({
                 <TabsTrigger value='waffo'>{t('Waffo')}</TabsTrigger>
                 <TabsTrigger value='direct'>{t('Direct Link')}</TabsTrigger>
                 <TabsTrigger value='crypto'>{t('Crypto')}</TabsTrigger>
-                {(
-                  ['paygate', 'cryptonow', 'nowpayments', 'epayvista'] as const
-                ).map((provider) => (
-                  <TabsTrigger key={provider} value={provider}>
-                    {
-                      {
-                        paygate: 'PayGate.to',
-                        cryptonow: 'CryptoNow',
-                        nowpayments: 'NOWPayments',
-                        epayvista: 'ePayVista',
-                      }[provider]
-                    }
-                  </TabsTrigger>
-                ))}
               </TabsList>
             </div>
 
@@ -3165,22 +3141,6 @@ export function PaymentSettingsSection({
                 <AdminCryptoDepositsTable />
               </div>
             </TabsContent>
-            {(
-              ['paygate', 'cryptonow', 'nowpayments', 'epayvista'] as const
-            ).map((provider) => (
-              <TabsContent
-                key={provider}
-                value={provider}
-                keepMounted
-                className={paymentTabContentClassName}
-              >
-                <VerifiedPaymentSettings
-                  provider={provider}
-                  disabled={!complianceConfirmed}
-                  registerSave={verifiedPaymentSettings.register}
-                />
-              </TabsContent>
-            ))}
           </Tabs>
         </SettingsForm>
       </Form>

@@ -73,6 +73,34 @@ var patRestrictedSecurityOptionKeys = map[string]bool{
 
 func validatePlaygroundSandboxLimits(updates map[string]string) error {
 	cur := operation_setting.GetPlaygroundSetting()
+	if raw, ok := updates["playground_setting.code_exec_source_ip_pool"]; ok {
+		prefixes, err := operation_setting.ParseSandboxIPPool(raw)
+		if err != nil {
+			return err
+		}
+		useServer := cur.CodeExecUseServerIP
+		if mode, changed := updates["playground_setting.code_exec_use_server_ip"]; changed {
+			useServer = mode == "true"
+		}
+		if !useServer && len(prefixes) == 0 {
+			return fmt.Errorf("configure assigned sandbox source IPs before disabling server IP mode")
+		}
+	}
+	if raw, ok := updates["playground_setting.code_exec_use_server_ip"]; ok {
+		if raw != "true" && raw != "false" {
+			return fmt.Errorf("sandbox source IP mode must be true or false")
+		}
+		if raw == "false" {
+			pool, exists := updates["playground_setting.code_exec_source_ip_pool"]
+			if !exists {
+				pool = operation_setting.GetPlaygroundSetting().CodeExecSourceIPPool
+			}
+			prefixes, err := operation_setting.ParseSandboxIPPool(pool)
+			if err != nil || len(prefixes) == 0 {
+				return fmt.Errorf("configure assigned sandbox source IPs before disabling server IP mode")
+			}
+		}
+	}
 	for _, bandwidth := range []struct {
 		prefix string
 		value  int
@@ -102,6 +130,7 @@ func validatePlaygroundSandboxLimits(updates map[string]string) error {
 		}
 	}
 	keys := []string{
+		"playground_setting.code_exec_per_container_swap_mb",
 		"playground_setting.code_exec_per_container_ram_mb",
 		"playground_setting.code_exec_per_container_storage_mb",
 		"playground_setting.code_exec_per_container_cpu_percent",
@@ -120,6 +149,7 @@ func validatePlaygroundSandboxLimits(updates map[string]string) error {
 		return nil
 	}
 
+	perSwap := cur.CodeExecPerContainerSwapMB
 	perRAM := cur.CodeExecPerContainerRAMMB
 	perStorage := cur.CodeExecPerContainerStorageMB
 	perCPU := cur.CodeExecPerContainerCPUPercent
@@ -143,6 +173,9 @@ func validatePlaygroundSandboxLimits(updates map[string]string) error {
 		return nil
 	}
 
+	if err := parseField("playground_setting.code_exec_per_container_swap_mb", "Swap Limit per Container (MB)", 0, 65536, &perSwap); err != nil {
+		return err
+	}
 	if err := parseField("playground_setting.code_exec_per_container_ram_mb", "RAM Limit per Container (MB)", 32, 65536, &perRAM); err != nil {
 		return err
 	}
@@ -575,7 +608,9 @@ func UpdateOption(c *gin.Context) {
 			})
 			return
 		}
-	case "playground_setting.code_exec_per_container_ram_mb",
+	case "playground_setting.code_exec_use_server_ip", "playground_setting.code_exec_source_ip_pool",
+		"playground_setting.code_exec_per_container_swap_mb",
+		"playground_setting.code_exec_per_container_ram_mb",
 		"playground_setting.code_exec_per_container_storage_mb",
 		"playground_setting.code_exec_per_container_cpu_percent",
 		"playground_setting.code_exec_global_max_ram_mb",

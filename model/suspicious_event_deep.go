@@ -313,6 +313,9 @@ func ObserveAPIRequestForDeepRisk(userId int, username string, tokenId int, rawI
 	if subnet == "" {
 		return
 	}
+	if IsVPNExemptIP(ip) {
+		return
+	}
 	now := time.Now().Unix()
 
 	tokenSubnetCount := 0

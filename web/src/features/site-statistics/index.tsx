@@ -112,6 +112,7 @@ import {
   type SiteStatsRangePreset,
 } from './api'
 import { ClarityStatsCard } from './components/clarity-stats-card'
+import { DonationRankingCard } from './components/donation-ranking-card'
 import { FineTuningStatsCard } from './components/fine-tuning-stats-card'
 import { GoogleAnalyticsConsoleCard } from './components/google-analytics-console-card'
 import { ProxyPoolStatsCard } from './components/proxy-pool-stats-card'
@@ -1476,6 +1477,7 @@ export function SiteStatistics() {
                     </CardContent>
                   </Card>
                 ))}
+                <DonationRankingCard />
                 <UtmRankingCard />
                 <FineTuningStatsCard section='rankings' />
                 <ProxyPoolStatsCard section='rankings' />

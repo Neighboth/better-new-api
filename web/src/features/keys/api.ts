@@ -56,32 +56,49 @@ export async function searchApiKeys(
 }
 
 // Get single API key by ID
-export async function getApiKey(id: number): Promise<ApiResponse<ApiKey>> {
-  const res = await api.get(`/api/token/${id}`)
+export async function getApiKey(
+  id: number,
+  adminUserId?: number
+): Promise<ApiResponse<ApiKey>> {
+  const res = await api.get(
+    adminUserId ? `/api/user/${adminUserId}/tokens/${id}` : `/api/token/${id}`
+  )
   return res.data
 }
 
 // Get the current user's global Auto order and the per-token selection limit.
-export async function getTokenAutoGroups(): Promise<
-  ApiResponse<TokenAutoGroupsConfig>
-> {
-  const res = await api.get('/api/token/auto-groups')
+export async function getTokenAutoGroups(
+  adminUserId?: number
+): Promise<ApiResponse<TokenAutoGroupsConfig>> {
+  const res = await api.get(
+    adminUserId
+      ? `/api/user/${adminUserId}/tokens/options/auto-groups`
+      : '/api/token/auto-groups'
+  )
   return res.data
 }
 
 // Create a new API key
 export async function createApiKey(
-  data: ApiKeyFormData
+  data: ApiKeyFormData,
+  adminUserId?: number
 ): Promise<ApiResponse<ApiKey>> {
-  const res = await api.post('/api/token/', data)
+  const res = await api.post(
+    adminUserId ? `/api/user/${adminUserId}/tokens` : '/api/token/',
+    data
+  )
   return res.data
 }
 
 // Update an existing API key
 export async function updateApiKey(
-  data: ApiKeyFormData & { id: number }
+  data: ApiKeyFormData & { id: number },
+  adminUserId?: number
 ): Promise<ApiResponse<ApiKey>> {
-  const res = await api.put('/api/token/', data)
+  const res = await api.put(
+    adminUserId ? `/api/user/${adminUserId}/tokens` : '/api/token/',
+    data
+  )
   return res.data
 }
 

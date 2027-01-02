@@ -25,11 +25,14 @@ func TestGlobalModelConcurrencyConfigValidation(t *testing.T) {
 
 func TestModelConcurrencyConfigValidation(t *testing.T) {
 	original := ModelRequestConcurrencyGroup2JSONString()
+	originalDefault := GetModelRequestConcurrency()
+	t.Cleanup(func() { require.NoError(t, UpdateModelRequestConcurrency(strconv.Itoa(originalDefault))) })
+	require.NoError(t, UpdateModelRequestConcurrency("7"))
 	t.Cleanup(func() { require.NoError(t, UpdateModelRequestConcurrencyGroup(original)) })
 	require.NoError(t, UpdateModelRequestConcurrencyGroup(`{"default":2,"unlimited":0,"maximum":100000}`))
 	assert.Equal(t, 2, GetGroupConcurrencyLimit("default"))
 	assert.Zero(t, GetGroupConcurrencyLimit("unlimited"))
-	assert.Zero(t, GetGroupConcurrencyLimit("missing"))
+	assert.Equal(t, 7, GetGroupConcurrencyLimit("missing"))
 	assert.Equal(t, 100000, GetGroupConcurrencyLimit("maximum"))
 
 	for _, raw := range []string{
@@ -49,5 +52,5 @@ func TestModelConcurrencyConfigValidation(t *testing.T) {
 	require.NoError(t, common.UnmarshalJsonStr(ModelRequestConcurrencyGroup2JSONString(), &stored))
 	assert.Equal(t, map[string]int{"default": 2, "unlimited": 0, "maximum": 100000}, stored)
 	require.NoError(t, UpdateModelRequestConcurrencyGroup(`{}`))
-	assert.Zero(t, GetGroupConcurrencyLimit("default"), "removing a group restores its unlimited default")
+	assert.Equal(t, 7, GetGroupConcurrencyLimit("default"), "removing a group restores its configured default")
 }

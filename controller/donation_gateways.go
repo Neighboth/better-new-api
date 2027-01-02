@@ -10,6 +10,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/mail"
 	"net/url"
 	"sort"
 	"strconv"
@@ -147,10 +148,21 @@ func higherDonationMinimum(a, b string) string {
 }
 
 func createHostedDonation(c *gin.Context, input service.PaymentOrderRequest, amount decimal.Decimal, provider service.PaymentProviderInfo, key string) (*model.PaymentOrder, error) {
-	user, err := model.GetUserById(c.GetInt("id"), false)
-	if err != nil || user == nil {
-		return nil, service.ErrPaymentInvalid
+	user := &model.User{Email: input.Email, Username: "Guest"}
+	var err error
+	if c.GetInt("id") > 0 {
+		user, err = model.GetUserById(c.GetInt("id"), false)
+		if err != nil || user == nil {
+			return nil, service.ErrPaymentInvalid
+		}
 	}
+	if user.Id == 0 && (provider.ID == "shopier" || provider.ID == "paytr" || provider.ID == "iyzico" || provider.ID == "waffo" || provider.ID == "waffo_pancake" || strings.HasPrefix(provider.ID, "creem:")) {
+		email, parseErr := mail.ParseAddress(input.Email)
+		if parseErr != nil || email.Address != input.Email || len(input.Email) > 254 {
+			return nil, service.ErrPaymentInvalid
+		}
+	}
+
 	rate := 1.0
 	if provider.PayCurrency != "USD" {
 		rate = operation_setting.Price
@@ -168,7 +180,7 @@ func createHostedDonation(c *gin.Context, input service.PaymentOrderRequest, amo
 	if !pay.IsPositive() || pay.GreaterThan(decimal.NewFromInt(20000000)) {
 		return nil, service.ErrPaymentInvalid
 	}
-	o := &model.PaymentOrder{ID: uuid.NewString(), CreatorKey: key, UserID: user.Id, Purpose: model.PaymentPurposeDonation, ModelID: input.ModelID, Provider: provider.ID, Environment: provider.Environment, AmountUSD: amount.StringFixed(2), QuotaPerUSD: "0", PayCurrency: provider.PayCurrency, Network: provider.Network, PayAmount: pay.StringFixed(2)}
+	o := &model.PaymentOrder{ID: uuid.NewString(), CreatorKey: key, UserID: user.Id, GuestKey: input.GuestKey, Purpose: model.PaymentPurposeDonation, ModelID: input.ModelID, Provider: provider.ID, Environment: provider.Environment, AmountUSD: amount.StringFixed(2), QuotaPerUSD: "0", PayCurrency: provider.PayCurrency, Network: provider.Network, PayAmount: pay.StringFixed(2)}
 	ref := "D6" + strings.ReplaceAll(o.ID, "-", "")
 	if err := model.InsertLegacyPaymentOrder(o, map[string]string{"trade_no": ref, "provider": provider.ID}); err != nil {
 		if old, ok, findErr := findLegacyDonationIdempotentOrder(user.Id, input, key); findErr == nil && ok {

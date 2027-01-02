@@ -6,6 +6,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -76,7 +78,7 @@ func runSandboxNative(ctx context.Context, req SandboxExecRequest) (string, stri
 		"GOCACHE":            filepath.Join(req.WorkspaceDir, ".go-cache"),
 		"GOMODCACHE":         filepath.Join(req.WorkspaceDir, ".go-mod"),
 		"GOPATH":             filepath.Join(req.WorkspaceDir, ".go"),
-		"GOMAXPROCS":         "2",
+		"GOMAXPROCS":         strconv.Itoa(runtime.NumCPU()),
 		"NODE_USE_ENV_PROXY": "1",
 	})
 	cmd := exec.CommandContext(ctx, path, args...)

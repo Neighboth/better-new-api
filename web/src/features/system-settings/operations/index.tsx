@@ -145,6 +145,7 @@ const defaultOperationsSettings: OperationsSettings = {
   'playground_setting.studio_discord_gate_invite_url': '',
   'playground_setting.studio_discord_gate_guild_id': '',
   'playground_setting.code_execution_enabled': true,
+  'playground_setting.code_exec_per_container_swap_mb': 0,
   'playground_setting.code_exec_per_container_ram_mb': 256,
   'playground_setting.code_exec_per_container_storage_mb': 128,
   'playground_setting.code_exec_per_container_cpu_percent': 50,

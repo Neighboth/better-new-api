@@ -4,13 +4,15 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/service/authz"
-	"github.com/QuantumNous/new-api/setting"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 )
@@ -38,65 +40,21 @@ func readPaymentRequest(c *gin.Context, output any) bool {
 	return true
 }
 
-func GetPaymentGatewayConfigs(c *gin.Context) {
-	if !paymentPermission(c, authz.SystemSettingRead) {
-		return
-	}
-	c.Header("Cache-Control", "no-store")
-	configs := []setting.PaymentGatewaySettings{}
-	for _, provider := range []string{setting.GatewayPayGate, setting.GatewayNOWPayments, setting.GatewayEPayVista, setting.GatewayCryptoNow} {
-		config, err := model.GetPaymentGatewaySettings(provider)
-		if err != nil {
-			paymentAPIError(c, http.StatusServiceUnavailable)
-			return
-		}
-		configs = append(configs, config.Redacted())
-	}
-	c.JSON(http.StatusOK, gin.H{"success": true, "data": configs})
-}
-
-func SavePaymentGatewayConfig(c *gin.Context) {
-	if !paymentPermission(c, authz.SystemSettingWrite) {
-		return
-	}
-	var input setting.PaymentGatewaySettings
-	if !readPaymentRequest(c, &input) {
-		return
-	}
-	if input.Provider != c.Param("provider") {
-		paymentAPIError(c, http.StatusBadRequest)
-		return
-	}
-	if err := model.SavePaymentGatewaySettings(input); err != nil {
-		paymentAPIError(c, http.StatusBadRequest)
-		return
-	}
-	c.Header("Cache-Control", "no-store")
-	c.JSON(http.StatusOK, gin.H{"success": true})
-}
-
 func GetPaymentProviders(c *gin.Context) {
 	if c.GetInt("id") <= 0 {
 		paymentAPIError(c, http.StatusUnauthorized)
 		return
 	}
-	providers, err := service.ListPaymentProviders(c.Request.Context())
-	if err != nil {
-		paymentAPIError(c, http.StatusServiceUnavailable)
-		return
-	}
+	providers := []service.PaymentProviderInfo{}
 	if c.Query("purpose") == model.PaymentPurposeDonation {
-		providers = append(providers, legacyDonationProviders()...)
+		providers = legacyDonationProviders()
 	}
 	c.Header("Cache-Control", "no-store")
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": providers})
 }
 
 func CreatePaymentOrder(c *gin.Context) {
-	if c.GetInt("id") <= 0 {
-		paymentAPIError(c, http.StatusUnauthorized)
-		return
-	}
+
 	var input service.PaymentOrderRequest
 	if !readPaymentRequest(c, &input) {
 		return
@@ -119,36 +77,27 @@ func CreatePaymentOrder(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"success": true, "data": order})
 		return
 	}
-	order, err := service.CreateVerifiedPayment(c.Request.Context(), c.GetInt("id"), input)
-	c.Header("Cache-Control", "no-store")
-	if order != nil && err != nil {
-		// An upstream timeout is ambiguous, not permission to mint another invoice.
-		// Return the durable ID so the UI can recover using owner-scoped GET only.
-		c.JSON(http.StatusAccepted, gin.H{"success": true, "data": order})
-		return
-	}
-	if err != nil {
-		status := http.StatusBadRequest
-		if errors.Is(err, service.ErrPaymentUnavailable) {
-			status = http.StatusServiceUnavailable
-		}
-		paymentAPIError(c, status)
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"success": true, "data": order})
+	paymentAPIError(c, http.StatusBadRequest)
 }
 
 func GetPaymentOrder(c *gin.Context) {
-	if c.GetInt("id") <= 0 {
+	if c.GetInt("id") <= 0 && len(c.GetString("donation_guest_key")) != 64 {
 		paymentAPIError(c, http.StatusUnauthorized)
 		return
 	}
+
 	id, err := uuid.Parse(c.Param("id"))
 	if err != nil {
 		paymentAPIError(c, http.StatusNotFound)
 		return
 	}
-	order, err := model.FindPaymentOrder(id.String(), c.GetInt("id"))
+	var order model.PaymentOrder
+	query := model.DB.Where("id = ? AND user_id = ?", id.String(), c.GetInt("id"))
+	if c.GetInt("id") == 0 {
+		query = query.Where("guest_key = ?", c.GetString("donation_guest_key"))
+	}
+	err = query.First(&order).Error
+	order.HydrateCheckoutParams()
 	if err != nil {
 		paymentAPIError(c, http.StatusNotFound)
 		return
@@ -160,11 +109,25 @@ func GetPaymentOrder(c *gin.Context) {
 // Recovery accepts only an opaque request ID and the authenticated owner. It
 // never calls the provider or replays creation, even when the order is missing.
 func GetPaymentOrderByRequest(c *gin.Context) {
-	if c.GetInt("id") <= 0 {
+	if c.GetInt("id") <= 0 && len(c.GetString("donation_guest_key")) != 64 {
 		paymentAPIError(c, http.StatusUnauthorized)
 		return
 	}
-	order, err := service.FindVerifiedPaymentByRequest(c.GetInt("id"), c.Param("id"))
+	var order *model.PaymentOrder
+	var err error
+	if c.GetInt("id") > 0 {
+		order, err = service.FindVerifiedPaymentByRequest(c.GetInt("id"), c.Param("id"))
+	} else {
+		parsed, parseErr := uuid.Parse(c.Param("id"))
+		if parseErr != nil {
+			paymentAPIError(c, http.StatusNotFound)
+			return
+		}
+		key := common.Sha256([]byte("guest:" + c.GetString("donation_guest_key") + ":" + parsed.String()))
+		order = &model.PaymentOrder{}
+		err = model.DB.Where("creator_key = ? AND user_id = ? AND guest_key = ?", key, 0, c.GetString("donation_guest_key")).First(order).Error
+	}
+
 	if err != nil {
 		paymentAPIError(c, http.StatusNotFound)
 		return
@@ -194,15 +157,18 @@ func GetModelDonationInfo(c *gin.Context) {
 	}
 	providers := []service.PaymentProviderInfo{}
 	if row.Enabled {
-		all, err := service.ListPaymentProviders(c.Request.Context())
-		if err != nil {
-			paymentAPIError(c, http.StatusServiceUnavailable)
-			return
-		}
-		all = append(all, legacyDonationProviders()...)
+		all := legacyDonationProviders()
 		for _, provider := range all {
 			for _, selected := range allowed {
 				if provider.ID == selected {
+					for _, method := range operation_setting.PayMethods {
+						slug := strings.TrimPrefix(strings.TrimPrefix(provider.ID, "epay:"), "direct:")
+						if strings.EqualFold(method["type"], slug) {
+							provider.Icon = method["icon"]
+							provider.Description = method["description"]
+							break
+						}
+					}
 					providers = append(providers, provider)
 					break
 				}
@@ -210,7 +176,7 @@ func GetModelDonationInfo(c *gin.Context) {
 		}
 	}
 	c.Header("Cache-Control", "no-store")
-	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{"model_id": id, "enabled": row.Enabled, "providers": providers}})
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{"model_id": id, "enabled": row.Enabled, "providers": providers, "amount_options": operation_setting.GetPaymentSetting().AmountOptions, "minimum_usd": operation_setting.MinTopUp, "crypto_wallets": GetCryptoWallets()}})
 }
 
 func GetModelDonationSettings(c *gin.Context) {
@@ -259,13 +225,36 @@ func SaveModelDonationSettings(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"success": true})
 }
 
-func PaymentGatewayWebhook(c *gin.Context) {
-	c.Header("Cache-Control", "no-store")
-	if err := service.HandleVerifiedPaymentWebhook(c.Param("provider"), c.Param("environment"), c.Request); err != nil {
-		// No 2xx acknowledgement until the accounting transaction commits. Retried
-		// deliveries are safe even when the original response was lost.
-		paymentAPIError(c, http.StatusBadRequest)
-		return
+// GuestDonationAccess binds public donation operations to a random HttpOnly
+// cookie. No guest request can read another guest's order or credit a wallet.
+func GuestDonationAccess() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if c.GetInt("id") > 0 {
+			c.Next()
+			return
+		}
+		if c.Request.Method != "GET" {
+			origin, err := url.Parse(c.GetHeader("Origin"))
+			base, _ := url.Parse(service.GetCallbackAddress())
+			if err != nil || origin.Host == "" || (origin.Host != c.Request.Host && (base == nil || origin.Host != base.Host)) {
+				paymentAPIError(c, http.StatusForbidden)
+				c.Abort()
+				return
+			}
+		}
+		cookie, err := c.Cookie("donation_guest")
+		if err != nil || len(cookie) != 64 || strings.ContainsAny(cookie, " \t\r\n") {
+			if c.Request.Method != "GET" {
+				paymentAPIError(c, http.StatusForbidden)
+				c.Abort()
+				return
+			}
+			cookie = common.Sha256([]byte(uuid.NewString() + uuid.NewString()))
+			c.SetSameSite(http.SameSiteLaxMode)
+			c.SetCookie("donation_guest", cookie, 30*86400, "/api/payments", "", strings.HasPrefix(service.GetCallbackAddress(), "https://"), true)
+		}
+		c.Set("donation_guest_key", common.Sha256([]byte(cookie)))
+		c.Header("Cache-Control", "private, no-store")
+		c.Next()
 	}
-	c.Status(http.StatusOK)
 }

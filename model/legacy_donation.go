@@ -206,7 +206,7 @@ func RechargeStripeDonation(tradeNo string, customerID string, amountTotalCents 
 }
 
 func CreateCryptoDonationForRequest(deposit *CryptoDeposit, creatorKey string) error {
-	if deposit.UserId <= 0 || deposit.ModelID <= 0 || deposit.AmountUSD == "" || creatorKey == "" {
+	if deposit.UserId < 0 || (deposit.UserId == 0 && len(deposit.GuestKey) != 64) || deposit.ModelID <= 0 || deposit.AmountUSD == "" || creatorKey == "" {
 		return ErrLegacyDonationBinding
 	}
 	amount, err := setting.ParsePaymentUSD(deposit.AmountUSD)
@@ -233,6 +233,7 @@ func CreateCryptoDonationForRequest(deposit *CryptoDeposit, creatorKey string) e
 			ID:                uuid.NewString(),
 			CreatorKey:        creatorKey,
 			UserID:            deposit.UserId,
+			GuestKey:          deposit.GuestKey,
 			Purpose:           PaymentPurposeDonation,
 			ModelID:           deposit.ModelID,
 			Provider:          DonationProviderCrypto,

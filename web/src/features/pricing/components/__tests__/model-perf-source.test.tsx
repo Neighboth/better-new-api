@@ -30,21 +30,25 @@ test('model measurements are never replaced with a faster unrelated channel prob
   expect(screen.getByText('20.0t/s')).toBeVisible()
 })
 
-test('channel-only speed measurements leave an unmeasured model unknown', () => {
+test('idle models show healthy availability without borrowing channel speed', () => {
   render(<ModelPerfStatsRow perf={undefined} channels={channels} />)
   expect(screen.getByText('Lat.').parentElement).toHaveTextContent('Lat.-')
   expect(screen.getByText('TPS').parentElement).toHaveTextContent('TPS-')
   expect(screen.queryByText('999.0t/s')).not.toBeInTheDocument()
-  expect(screen.getByText('Status').parentElement).toHaveTextContent('Status-')
-  expect(screen.queryByText('100%')).not.toBeInTheDocument()
+  expect(screen.getByText('Status').parentElement).toHaveTextContent(
+    'Status100.00%'
+  )
 })
 
-test('unmeasured model hours retain neutral uptime bars', () => {
+test('idle model hours are green while their tooltips disclose no requests', () => {
   const view = render(<ModelPerfSparkline perf={undefined} />)
   const bars = view.container.querySelectorAll('[title]')
   expect(bars).toHaveLength(24)
   for (const bar of bars) {
-    expect(bar).toHaveClass('bg-muted-foreground/25')
-    expect(bar).not.toHaveClass('bg-emerald-500')
+    expect(bar).toHaveClass('bg-emerald-500')
+    expect(bar).toHaveAttribute(
+      'title',
+      expect.stringContaining('No requests in this hour')
+    )
   }
 })

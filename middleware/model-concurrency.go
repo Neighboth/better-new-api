@@ -23,6 +23,28 @@ var activeModelRequests = struct {
 	counts map[string]int
 }{counts: map[string]int{}}
 
+// GetUserConcurrencyStatus reads the same active leases used by enforcement.
+func GetUserConcurrencyStatus(ctx context.Context, userID int, group string) (map[string]any, error) {
+	key := fmt.Sprintf("model-concurrency:%d:%s", userID, group)
+	limit := setting.GetGroupConcurrencyLimit(group)
+	used := 0
+	if common.RedisEnabled {
+		if common.RDB == nil {
+			return nil, errors.New("Redis unavailable")
+		}
+		result, err := redis.NewScript(`local t = redis.call('TIME'); local now = t[1]*1000 + math.floor(t[2]/1000); return redis.call('ZCOUNT', KEYS[1], '(' .. now, '+inf')`).Run(ctx, common.RDB, []string{key}).Int()
+		if err != nil {
+			return nil, err
+		}
+		used = result
+	} else {
+		activeModelRequests.Lock()
+		used = activeModelRequests.counts[key]
+		activeModelRequests.Unlock()
+	}
+	return map[string]any{"group": group, "limit": limit, "used": used, "remaining": max(0, limit-used)}, nil
+}
+
 var acquireModelLease = redis.NewScript(`
 local t = redis.call('TIME')
 local now = t[1] * 1000 + math.floor(t[2] / 1000)
@@ -93,36 +115,24 @@ func modelRequestConcurrencyHandler(next gin.HandlerFunc) gin.HandlerFunc {
 			return
 		}
 		limit := setting.GetGroupConcurrencyLimit(group)
-		global := setting.GetModelRequestConcurrency()
-		if limit <= 0 && global <= 0 {
+		if limit <= 0 {
 			next(c)
 			return
 		}
 		ctx, cancel := context.WithCancel(c.Request.Context())
 		defer cancel()
 		c.Request = c.Request.WithContext(ctx)
-		for _, quota := range []struct {
-			key   string
-			limit int
-		}{
-			{fmt.Sprintf("model-concurrency-global:%d", c.GetInt("id")), global},
-			{fmt.Sprintf("model-concurrency:%d:%s", c.GetInt("id"), group), limit},
-		} {
-			if quota.limit <= 0 {
-				continue
-			}
-			release, allowed, err := takeModelConcurrency(ctx, cancel, quota.key, quota.limit)
-			if err != nil {
-				abortWithOpenAiMessage(c, http.StatusServiceUnavailable, "concurrency_limit_check_failed")
-				return
-			}
-			if !allowed {
-				c.Header("Retry-After", "1")
-				abortWithRateLimitError(c, "MODEL_CONCURRENCY_LIMIT_EXCEEDED", "The concurrent request limit has been reached. Retry after an active request completes.", quota.limit, 0)
-				return
-			}
-			defer release()
+		release, allowed, err := takeModelConcurrency(ctx, cancel, fmt.Sprintf("model-concurrency:%d:%s", c.GetInt("id"), group), limit)
+		if err != nil {
+			abortWithOpenAiMessage(c, http.StatusServiceUnavailable, "concurrency_limit_check_failed")
+			return
 		}
+		if !allowed {
+			c.Header("Retry-After", "1")
+			abortWithRateLimitError(c, "MODEL_CONCURRENCY_LIMIT_EXCEEDED", "The concurrent request limit has been reached. Retry after an active request completes.", limit, 0)
+			return
+		}
+		defer release()
 		next(c)
 	}
 }

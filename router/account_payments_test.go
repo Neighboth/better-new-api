@@ -45,7 +45,7 @@ func dashboardRouterFixture(t *testing.T) (*gin.Engine, *bytes.Buffer) {
 	model.DB, common.RedisEnabled = db, false
 	common.OptionMap = map[string]string{"BlogEnabled": "true"}
 	common.GlobalApiRateLimitEnable, common.GlobalWebRateLimitEnable, common.CriticalRateLimitEnable = false, false, false
-	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Model{}, &model.PaymentOrder{}, &model.ModelDonation{}, &model.BlogPost{}, &model.PaymentGatewayConfig{}))
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Model{}, &model.PaymentOrder{}, &model.ModelDonation{}, &model.BlogPost{}))
 	log := new(bytes.Buffer)
 	gin.DefaultWriter = log
 	gin.SetMode(gin.TestMode)
@@ -81,16 +81,18 @@ func TestDashboardPaymentAndReferralRoutes(t *testing.T) {
 		return w
 	}
 	for _, route := range []struct{ method, path string }{
-		{"GET", "payments/config"}, {"PUT", "payments/config/nowpayments"},
 		{"GET", "payments/models/42/settings"}, {"PUT", "payments/models/42/settings"},
 	} {
 		assert.Equal(t, http.StatusUnauthorized, call(route.method, route.path, "").Code, route.path)
 		assert.Equal(t, http.StatusForbidden, call(route.method, route.path, owner).Code, route.path)
 	}
 	assert.Equal(t, http.StatusUnauthorized, call("GET", "payments/providers", "").Code)
-	assert.Equal(t, http.StatusUnauthorized, call("POST", "payments/orders", "").Code)
+	// Public donations require a same-origin request and a guest ownership cookie.
+	assert.Equal(t, http.StatusForbidden, call("POST", "payments/orders", "").Code)
 	for _, path := range []string{"user/self/referrals", "user/self/referrals/invitees"} {
-		assert.Equal(t, http.StatusUnauthorized, call("GET", path, "").Code)
+		guest := call("GET", path, "")
+		assert.Equal(t, http.StatusUnauthorized, guest.Code)
+		assert.NotContains(t, guest.Body.String(), orderID)
 		res := call("GET", path+"?user_id=2", owner)
 		require.Equal(t, http.StatusOK, res.Code)
 		assert.Contains(t, res.Header().Get("Cache-Control"), "no-store")
@@ -98,7 +100,7 @@ func TestDashboardPaymentAndReferralRoutes(t *testing.T) {
 		assert.NotContains(t, res.Body.String(), "other-invitee")
 	}
 	for _, path := range []string{"payments/orders/" + orderID, "payments/requests/" + requestID} {
-		assert.Equal(t, http.StatusUnauthorized, call("GET", path, "").Code)
+		assert.Equal(t, http.StatusNotFound, call("GET", path, "").Code)
 		assert.Equal(t, http.StatusNotFound, call("GET", path+"?user_id=1", other).Code)
 		res := call("GET", path, owner)
 		require.Equal(t, http.StatusOK, res.Code)
@@ -109,9 +111,6 @@ func TestDashboardPaymentAndReferralRoutes(t *testing.T) {
 	assert.Equal(t, http.StatusOK, call("GET", "payments/models/42", "").Code)
 	require.NoError(t, model.DB.Model(&model.Model{}).Where("id = ?", 42).Update("status", 0).Error)
 	assert.Equal(t, http.StatusNotFound, call("GET", "payments/models/42", "").Code)
-	assert.Equal(t, http.StatusBadRequest, call("GET", "payments/webhook/paygate/production?signature=fixture-signature", "").Code)
-	assert.Equal(t, http.StatusBadRequest, call("POST", "payments/webhook/nowpayments/sandbox?reference=fixture-reference", "").Code)
-	assert.Contains(t, log.String(), "/api/payments/webhook/paygate/production")
 	assert.NotContains(t, log.String(), "fixture-signature")
 	assert.NotContains(t, log.String(), "fixture-reference")
 }
