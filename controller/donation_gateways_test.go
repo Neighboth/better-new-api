@@ -126,7 +126,7 @@ func TestDonationStripeWebhookBindsSessionModeAndTerminalState(t *testing.T) {
 
 func (d donationTransport) RoundTrip(r *http.Request) (*http.Response, error) { return d(r) }
 
-func TestDonationCatalogKeepsMethodsDistinctAndHonorsGlobalMinimum(t *testing.T) {
+func TestDonationCatalogKeepsMethodsDistinctAndHonorsProviderMinimum(t *testing.T) {
 	confirmPaymentComplianceForTest(t)
 	methods, minTop, opts := operation_setting.PayMethods, operation_setting.MinTopUp, common.OptionMap
 	addr, id, key := operation_setting.PayAddress, operation_setting.EpayId, operation_setting.EpayKey
@@ -155,12 +155,12 @@ func TestDonationCatalogKeepsMethodsDistinctAndHonorsGlobalMinimum(t *testing.T)
 			assert.Equal(t, "12.34", p.MaximumUSD)
 		}
 	}
-	assert.Equal(t, map[string]string{"epay:card": "10.01", "direct:custom": "8.00", "creem:" + common.Sha256([]byte("paid"))[:32]: "12.34"}, active)
+	assert.Equal(t, map[string]string{"epay:card": "10.01", "direct:custom": "6.00", "creem:" + common.Sha256([]byte("paid"))[:32]: "12.34"}, active)
 	common.OptionMap["CryptoWallets"] = `[{"id":"first","address":"fixture","network":"demo"}]`
 	p, ok := findLegacyDonationProvider("crypto")
 	require.True(t, ok)
 	assert.True(t, p.Available)
-	assert.Equal(t, "8.00", p.MinimumUSD)
+	assert.Equal(t, "3.00", p.MinimumUSD)
 	assert.False(t, model.DonationCheckoutURL("https://checkout.invalid/#token=x#two", true))
 	assert.True(t, model.DonationCheckoutURL("https://checkout.invalid/#token=fixture", true))
 }

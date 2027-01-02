@@ -608,6 +608,7 @@ func SetApiRouter(router *gin.Engine) {
 		// Playground and studio runtime configuration (media models, tool toggles, cloud chats, sandbox, uploads, downloads)
 		playgroundConfigRoute := apiRouter.Group("/playground")
 		{
+			playgroundConfigRoute.GET("/sandbox-addresses", middleware.AdminAuth(), middleware.RequirePermission(authz.SystemSettingRead), controller.GetSandboxSourceAddresses)
 			playgroundConfigRoute.GET("/config", middleware.UserAuth(), controller.GetPlaygroundConfig)
 			playgroundConfigRoute.POST("/fetch-webpage", middleware.UserAuth(), controller.PlaygroundFetchWebpage)
 			playgroundConfigRoute.GET("/chats", middleware.UserAuth(), controller.ListPlaygroundChats)

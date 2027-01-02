@@ -83,10 +83,10 @@ it('offers configured models by display name for the assistant and media rules',
   await user.click(screen.getByRole('tab', { name: /Image Models/ }))
   await user.click(screen.getByRole('button', { name: /image-rule/ }))
   const input = screen.getByRole('combobox', { name: 'Model' })
-  expect(input).toHaveTextContent('image-rule')
+  expect(input).toHaveValue('image-rule')
   await user.click(input)
   await user.click(await screen.findByRole('option', { name: 'Site Image' }))
-  expect(input).toHaveTextContent('Site Image')
+  expect(input).toHaveValue('Site Image')
   await user.click(screen.getByRole('button', { name: 'Save Changes' }))
   await waitFor(() => expect(api.put).toHaveBeenCalled())
   const payload = vi.mocked(api.put).mock.calls[0][1] as {

@@ -34,7 +34,7 @@ it('routes URL and relative fetches without credentials and rejects a different 
       observe = observer
     }
   )
-  vi.stubGlobal('window', { fetch })
+  vi.stubGlobal('window', { fetch, addEventListener: vi.fn() })
   new Function(
     blogServerBootstrap(
       'https://blog.example.org',
@@ -67,7 +67,7 @@ it('routes URL and relative fetches without credentials and rejects a different 
 it('rewrites only the published origin iframe, not unrelated HTTPS embeds', () => {
   document.body.innerHTML =
     '<iframe src="https://api.example.org/embed"></iframe><iframe src="https://www.google.com/maps/embed"></iframe>'
-  vi.stubGlobal('window', {})
+  vi.stubGlobal('window', { addEventListener: vi.fn() })
   vi.stubGlobal(
     'MutationObserver',
     class {

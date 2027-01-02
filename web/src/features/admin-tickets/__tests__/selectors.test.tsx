@@ -79,6 +79,7 @@ test('ticket filters display translated labels before opening and submit the sel
   await waitFor(() =>
     expect(api.get).toHaveBeenLastCalledWith('/api/admin/ticket', {
       params: expect.objectContaining({ status: 'answered' }),
+      signal: expect.any(AbortSignal),
     })
   )
 })

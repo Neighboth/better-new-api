@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
@@ -15,6 +16,21 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestConfiguredFallbackSurvivesSlowEarlierModelsAndResetsChannelKeys(t *testing.T) {
+	c := newFallbackTestContext(context.Background())
+	info := &relaycommon.RelayInfo{OriginModelName: "orig-model", RequestedModelName: "orig-model"}
+	retry := &service.RetryParam{Ctx: c, Retry: common.GetPointer(10), IgnoredChannelIds: []int{182}, AttemptedKeys: map[int]int{182: 1}}
+	fb := &fallbackState{
+		models: []string{"nvidia-fallback"}, orig: "orig-model", on: true,
+		configuredModels: map[string]bool{"nvidia-fallback": true}, startedAt: time.Now().Add(-2 * maxFallbackWallClock),
+	}
+	require.True(t, advanceFallbackModel(c, info, retry, fb, "earlier providers exhausted"))
+	assert.Equal(t, "nvidia-fallback", retry.ModelName)
+	assert.Empty(t, retry.AttemptedKeys)
+	assert.Empty(t, retry.IgnoredChannelIds)
+	assert.Zero(t, *retry.Retry)
+}
 
 func newFallbackTestContext(ctx context.Context) *gin.Context {
 	gin.SetMode(gin.TestMode)

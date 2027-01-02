@@ -292,7 +292,8 @@ export function DiscordBotSettingsSection({
       rpcSmallImage: defaultValues.rpcSmallImage ?? '',
       rpcSmallText: defaultValues.rpcSmallText ?? '',
       autoReplyChannelId: defaultValues.autoReplyChannelId ?? '',
-      chatChannelId: defaultValues.chatChannelId ?? '',
+      chatChannelId:
+        defaultValues.chatChannelId || defaultValues.autoReplyChannelId || '',
       imageChannelId: defaultValues.imageChannelId ?? '',
       videoChannelId: defaultValues.videoChannelId ?? '',
       autoReplyModel: defaultValues.autoReplyModel ?? '',
@@ -404,7 +405,7 @@ export function DiscordBotSettingsSection({
         'discord_bot.rpc_large_text': values.rpcLargeText ?? '',
         'discord_bot.rpc_small_image': values.rpcSmallImage ?? '',
         'discord_bot.rpc_small_text': values.rpcSmallText ?? '',
-        'discord_bot.auto_reply_channel_id': values.autoReplyChannelId ?? '',
+        'discord_bot.auto_reply_channel_id': values.chatChannelId ?? '',
         'discord_bot.auto_reply_model': values.autoReplyModel ?? '',
         'discord_bot.chat_channel_id': values.chatChannelId ?? '',
         'discord_bot.image_channel_id': values.imageChannelId ?? '',
@@ -676,23 +677,6 @@ export function DiscordBotSettingsSection({
                       )}
                       <FormMessage />
                     </FormItem>
-                  )}
-                />
-
-                <FormField
-                  control={form.control}
-                  name='autoReplyChannelId'
-                  render={({ field }) => (
-                    <DiscordChannelField
-                      label={t('Auto-Reply Channel ID')}
-                      description={t(
-                        'Specific Discord Channel ID where the bot automatically replies to all incoming messages'
-                      )}
-                      value={field.value ?? ''}
-                      options={channelOptions}
-                      {...channelState}
-                      onChange={field.onChange}
-                    />
                   )}
                 />
 

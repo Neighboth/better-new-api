@@ -16,13 +16,19 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { AxiosError } from 'axios'
+import { AxiosError, isCancel } from 'axios'
 import i18next from 'i18next'
 import { toast } from 'sonner'
 
 import { getServerErrorMessageKey } from '@/lib/server-error-message'
 
 export function handleServerError(error: unknown) {
+  if (
+    isCancel(error) ||
+    (error instanceof Error && error.name === 'AbortError')
+  ) {
+    return
+  }
   // eslint-disable-next-line no-console
   console.log(error)
 

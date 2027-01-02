@@ -41,7 +41,7 @@ func legacyDonationProviders() []service.PaymentProviderInfo {
 				continue
 			}
 			seen[slug] = true
-			minimum := legacyMinimumUSD(slug, operation_setting.MinTopUp)
+			minimum := legacyMinimumUSD(slug, 0)
 			name := strings.TrimSpace(method["name"])
 			if name == "" {
 				name = strings.ToUpper(slug) + " (EPay)"

@@ -30,19 +30,23 @@ type PaymentProviderInfo struct {
 	CheckoutURL string `json:"checkout_url,omitempty"`
 }
 
-// PaymentMinimumUSD applies site and method floors to both the catalog and
-// order creation, including providers with their own dynamically quoted floor.
+// PaymentMinimumUSD matches wallet checkout: an explicit method minimum
+// replaces the site default, while a provider's hard floor still applies.
 func PaymentMinimumUSD(slug string, configured decimal.Decimal) decimal.Decimal {
-	minimum := decimal.Max(configured, decimal.NewFromInt(int64(operation_setting.MinTopUp)), decimal.New(1, -2))
+	minimum := configured
+	if !minimum.IsPositive() {
+		minimum = decimal.NewFromInt(int64(operation_setting.MinTopUp))
+	}
 	for _, method := range operation_setting.PayMethods {
 		if !strings.EqualFold(strings.TrimSpace(method["type"]), slug) {
 			continue
 		}
 		if value, err := model.ParsePaymentDecimal(strings.TrimSpace(method["min_topup"])); err == nil {
-			minimum = decimal.Max(minimum, value)
+			minimum = value
+			break
 		}
 	}
-	return minimum.RoundCeil(2)
+	return decimal.Max(configured, minimum, decimal.New(1, -2)).RoundCeil(2)
 }
 
 type PaymentOrderRequest struct {

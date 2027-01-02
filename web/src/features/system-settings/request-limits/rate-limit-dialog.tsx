@@ -34,8 +34,10 @@ import {
   FormMessage,
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
+import { Switch } from '@/components/ui/switch'
 
 const rateLimitDialogSchema = z.object({
+  inheritRateLimit: z.boolean(),
   groupName: z.string().min(1, 'Group name is required'),
   maxRequests: z
     .number()
@@ -45,6 +47,7 @@ const rateLimitDialogSchema = z.object({
     .number()
     .min(1, 'Must be ≥ 1')
     .max(2147483647, 'Must be ≤ 2,147,483,647'),
+  concurrency: z.number().int().min(0).max(100000).nullable(),
 })
 
 type RateLimitDialogFormValues = z.infer<typeof rateLimitDialogSchema>
@@ -52,9 +55,11 @@ type RateLimitDialogFormValues = z.infer<typeof rateLimitDialogSchema>
 const RATE_LIMIT_FORM_ID = 'rate-limit-form'
 
 export type RateLimitEntryData = {
+  inheritRateLimit?: boolean
   groupName: string
   maxRequests: number
   maxSuccess: number
+  concurrency?: number
 }
 
 type RateLimitDialogProps = {
@@ -76,26 +81,34 @@ export function RateLimitDialog({
   const form = useForm<RateLimitDialogFormValues>({
     resolver: zodResolver(rateLimitDialogSchema),
     defaultValues: {
+      inheritRateLimit: false,
       groupName: '',
       maxRequests: 0,
       maxSuccess: 1,
+      concurrency: null,
     },
   })
 
   useEffect(() => {
     if (editData) {
-      form.reset(editData)
+      form.reset({
+        inheritRateLimit: false,
+        ...editData,
+        concurrency: editData.concurrency ?? null,
+      })
     } else {
       form.reset({
+        inheritRateLimit: false,
         groupName: '',
         maxRequests: 0,
         maxSuccess: 1,
+        concurrency: null,
       })
     }
   }, [editData, form, open])
 
   const handleSubmit = (values: RateLimitDialogFormValues) => {
-    onSave(values)
+    onSave({ ...values, concurrency: values.concurrency ?? undefined })
     form.reset()
     onOpenChange(false)
   }
@@ -159,6 +172,21 @@ export function RateLimitDialog({
 
           <FormField
             control={form.control}
+            name='inheritRateLimit'
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel className='flex items-center gap-2'>
+                  <Switch
+                    checked={field.value}
+                    onCheckedChange={field.onChange}
+                  />
+                  {t('Inherit default rate limits')}
+                </FormLabel>
+              </FormItem>
+            )}
+          />
+          <FormField
+            control={form.control}
             name='maxRequests'
             render={({ field }) => (
               <FormItem>
@@ -167,12 +195,13 @@ export function RateLimitDialog({
                   <div className='flex items-center gap-2'>
                     <Input
                       type='number'
+                      disabled={form.watch('inheritRateLimit')}
                       min={0}
                       max={2147483647}
                       step={1}
                       {...field}
                       onChange={(e) =>
-                        field.onChange(parseInt(e.target.value) || 0)
+                        field.onChange(Number.parseInt(e.target.value) || 0)
                       }
                     />
                     <span className='text-muted-foreground text-sm'>
@@ -190,6 +219,39 @@ export function RateLimitDialog({
 
           <FormField
             control={form.control}
+            name='concurrency'
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>{t('Concurrency')}</FormLabel>
+                <FormControl>
+                  <Input
+                    type='number'
+                    min={0}
+                    max={100000}
+                    step={1}
+                    {...field}
+                    value={field.value ?? ''}
+                    placeholder={t('Default')}
+                    onChange={(event) =>
+                      field.onChange(
+                        event.target.value === ''
+                          ? null
+                          : Number(event.target.value)
+                      )
+                    }
+                  />
+                </FormControl>
+                <FormDescription>
+                  {t(
+                    'Group overrides replace the default above. Zero means unlimited; groups without an override inherit the default.'
+                  )}
+                </FormDescription>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+          <FormField
+            control={form.control}
             name='maxSuccess'
             render={({ field }) => (
               <FormItem>
@@ -198,12 +260,13 @@ export function RateLimitDialog({
                   <div className='flex items-center gap-2'>
                     <Input
                       type='number'
+                      disabled={form.watch('inheritRateLimit')}
                       min={1}
                       max={2147483647}
                       step={1}
                       {...field}
                       onChange={(e) =>
-                        field.onChange(parseInt(e.target.value) || 1)
+                        field.onChange(Number.parseInt(e.target.value) || 1)
                       }
                     />
                     <span className='text-muted-foreground text-sm'>

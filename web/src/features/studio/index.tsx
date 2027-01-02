@@ -53,6 +53,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { ComboboxInput } from '@/components/ui/combobox-input'
 import {
   Dialog,
   DialogContent,
@@ -279,7 +280,7 @@ function SettingsChips(props: {
   )
 }
 
-function progressPercentOf(raw: any): number | null {
+function progressPercentOf(raw: unknown): number | null {
   if (typeof raw === 'number') {
     return Math.min(100, Math.max(0, Math.round(raw)))
   }
@@ -299,7 +300,7 @@ type AttachedMedia = {
 }
 
 function formatBytes(value?: number): string {
-  if (!Number.isFinite(value ?? NaN) || !value) return '0 MB'
+  if (!Number.isFinite(value ?? Number.NaN) || !value) return '0 MB'
   if (value >= 1024 * 1024 * 1024) {
     return `${(value / (1024 * 1024 * 1024)).toFixed(2)} GB`
   }
@@ -604,7 +605,10 @@ export function Studio(props: { initialModel?: string }) {
 
   const currentModelName = currentModelRuntime?.model || ''
   const currentModelDisplayName =
-    currentModelRuntime?.display_name || currentModelName || t('Select Model')
+    currentModelRuntime?.display_name ||
+    runtime.playground?.model_display_names?.[currentModelName] ||
+    currentModelName ||
+    t('Select Model')
 
   useEffect(() => {
     if (selectedImageModel && selectedImageModel.model !== imageModel) {
@@ -670,48 +674,69 @@ export function Studio(props: { initialModel?: string }) {
     }
   }, [props.initialModel, videoModels, imageModels])
 
-  const imageSizes = selectedImageModel?.sizes?.length
-    ? selectedImageModel.sizes
+  const imageSizes = selectedImageModel
+    ? (selectedImageModel.sizes ?? [])
     : runtime.image.sizes
-  const imageQualities = selectedImageModel?.qualities?.length
-    ? selectedImageModel.qualities
+  const imageQualities = selectedImageModel
+    ? (selectedImageModel.qualities ?? [])
     : runtime.image.qualities
-  const size =
-    imageSize || selectedImageModel?.default_size || runtime.image.default_size
-  const quality =
-    imageQuality ||
-    selectedImageModel?.default_quality ||
-    runtime.image.default_quality
-  const imageRatioValue =
-    imageRatio ||
-    selectedImageModel?.default_ratio ||
-    selectedImageModel?.ratios?.[0] ||
-    ''
-
-  const videoDurations = selectedVideoModel?.durations?.length
-    ? selectedVideoModel.durations
+  const size = imageSizes.length
+    ? [imageSize, selectedImageModel?.default_size].find((value) =>
+        imageSizes.includes(value ?? '')
+      ) || imageSizes[0]
+    : ''
+  const quality = imageQualities.length
+    ? [imageQuality, selectedImageModel?.default_quality].find((value) =>
+        imageQualities.includes(value ?? '')
+      ) || imageQualities[0]
+    : ''
+  const imageRatioValue = selectedImageModel?.ratios?.length
+    ? [imageRatio, selectedImageModel.default_ratio].find((value) =>
+        selectedImageModel.ratios?.includes(value ?? '')
+      ) || selectedImageModel.ratios[0]
+    : ''
+  const videoDurations = selectedVideoModel
+    ? (selectedVideoModel.durations ?? [])
     : runtime.video.durations
-  const videoRatios = selectedVideoModel?.ratios?.length
-    ? selectedVideoModel.ratios
+  const videoRatios = selectedVideoModel
+    ? (selectedVideoModel.ratios ?? [])
     : runtime.video.ratios
-  const videoQualities = selectedVideoModel?.qualities?.length
-    ? selectedVideoModel.qualities
+  const videoQualities = selectedVideoModel
+    ? (selectedVideoModel.qualities ?? [])
     : runtime.video.qualities
-  const duration = Number(
-    videoDuration ||
-      selectedVideoModel?.default_duration ||
-      runtime.video.default_duration ||
-      videoDurations[0] ||
-      0
+  const duration = videoDurations.length
+    ? Number(
+        [Number(videoDuration), selectedVideoModel?.default_duration].find(
+          (value) => value !== undefined && videoDurations.includes(value)
+        ) || videoDurations[0]
+      )
+    : 0
+  const ratio = videoRatios.length
+    ? [videoRatio, selectedVideoModel?.default_ratio].find((value) =>
+        videoRatios.includes(value ?? '')
+      ) || videoRatios[0]
+    : ''
+  const videoQualityValue = videoQualities.length
+    ? [videoQuality, selectedVideoModel?.default_quality].find((value) =>
+        videoQualities.includes(value ?? '')
+      ) || videoQualities[0]
+    : ''
+  const [customSelections, setCustomSelections] = useState<
+    Record<string, string>
+  >({})
+  const customControls = currentModelRuntime?.custom_controls ?? []
+  const selectedControls = Object.fromEntries(
+    customControls
+      .filter((control) => control.options.length > 0)
+      .map((control) => {
+        const selection =
+          customSelections[`${mode}:${currentModelName}:${control.id}`] ?? '0'
+        return [
+          control.id,
+          control.options[Number(selection)] ? selection : '0',
+        ]
+      })
   )
-  const ratio =
-    videoRatio ||
-    selectedVideoModel?.default_ratio ||
-    runtime.video.default_ratio
-  const videoQualityValue =
-    videoQuality ||
-    selectedVideoModel?.default_quality ||
-    runtime.video.default_quality
 
   // ── Effective options after the model's conditional rules ────────────────
   // Rules narrow durations/qualities/ratios and the reference cap per
@@ -745,33 +770,24 @@ export function Studio(props: { initialModel?: string }) {
       resolveEffectiveModelOptions(
         selectedImageModel ?? {},
         undefined,
-        imageQuality ||
-          selectedImageModel?.default_quality ||
-          runtime.image.default_quality ||
-          undefined,
+        quality || undefined,
         imageRatioValue || undefined,
         { images: referenceImages.length, audio: 0, video: 0 }
       ),
-    [
-      selectedImageModel,
-      imageQuality,
-      runtime.image.default_quality,
-      imageRatioValue,
-      referenceImages.length,
-    ]
+    [selectedImageModel, quality, imageRatioValue, referenceImages.length]
   )
   const activeEffective =
     mode === 'video' ? effectiveVideoOptions : effectiveImageOptions
-  const offeredDurations = effectiveVideoOptions.durations.length
+  const offeredDurations = selectedVideoModel
     ? effectiveVideoOptions.durations
     : videoDurations
-  const offeredRatios = effectiveVideoOptions.ratios.length
+  const offeredRatios = selectedVideoModel
     ? effectiveVideoOptions.ratios
     : videoRatios
-  const offeredVideoQualities = effectiveVideoOptions.qualities.length
+  const offeredVideoQualities = selectedVideoModel
     ? effectiveVideoOptions.qualities
     : videoQualities
-  const offeredImageQualities = effectiveImageOptions.qualities.length
+  const offeredImageQualities = selectedImageModel
     ? effectiveImageOptions.qualities
     : imageQualities
   const referenceCap = activeEffective.maxReferenceImages
@@ -952,13 +968,13 @@ export function Studio(props: { initialModel?: string }) {
     // If item is completed, check if it was seen before this reload
     try {
       const seen =
-        sessionStorage.getItem('studio_seen_completed_' + item.id) === '1'
+        sessionStorage.getItem(`studio_seen_completed_${item.id}`) === '1'
       if (seen) {
         // Page was reloaded after item was already viewed: archive to popup!
         setActiveSessionItemId(null)
       } else {
         // First view after completion (e.g. user started generation, closed tab, returned)
-        sessionStorage.setItem('studio_seen_completed_' + item.id, '1')
+        sessionStorage.setItem(`studio_seen_completed_${item.id}`, '1')
       }
     } catch {}
   }, [items, setActiveSessionItemId])
@@ -983,7 +999,7 @@ export function Studio(props: { initialModel?: string }) {
       (activeItem.status === 'ready' || activeItem.status === 'error')
     ) {
       try {
-        sessionStorage.setItem('studio_seen_completed_' + activeItem.id, '1')
+        sessionStorage.setItem(`studio_seen_completed_${activeItem.id}`, '1')
       } catch {}
     }
   }, [activeItem])
@@ -1058,13 +1074,16 @@ export function Studio(props: { initialModel?: string }) {
           model: currentModelName,
           mode,
           group: user?.group,
-          size,
-          quality,
+          size: size || undefined,
+          quality: quality || undefined,
           ratio: imageRatioValue || undefined,
           count: 1,
           referenceImages: imageRefs,
           referenceCap,
-          metadata: optimizerModel ? { optimizer_model: optimizerModel } : {},
+          metadata: {
+            ...(optimizerModel ? { optimizer_model: optimizerModel } : {}),
+            studio_controls: selectedControls,
+          },
         },
         (id) => setActiveSessionItemId(id)
       )
@@ -1090,6 +1109,7 @@ export function Studio(props: { initialModel?: string }) {
         videoReferences: videoRefs,
         referenceCap,
         metadata: {
+          studio_controls: selectedControls,
           ...(optimizerModel ? { optimizer_model: optimizerModel } : {}),
           ...(audioOfModel ? { audio: audioEnabled } : {}),
           ...(editMode && editMode !== 'none' && attachedMedia?.type === 'video'
@@ -2110,7 +2130,7 @@ export function Studio(props: { initialModel?: string }) {
                       <Label className='text-foreground/80 text-xs font-medium'>
                         {t('Model')}
                       </Label>
-                      <Select
+                      <ComboboxInput
                         onValueChange={(val) => {
                           const v = String(val)
                           if (mode === 'video') {
@@ -2129,116 +2149,114 @@ export function Studio(props: { initialModel?: string }) {
                           }
                           if (v === currentModelName) void checkAccess(v)
                         }}
+                        aria-label={t('Model')}
                         value={currentModelName}
-                      >
-                        <SelectTrigger className='border-border/60 bg-background h-9 w-full rounded-xl border px-3 text-xs font-medium'>
-                          <SelectValue placeholder={t('Select Model')} />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {(mode === 'video' ? videoModels : imageModels).map(
-                            (m) => (
-                              <SelectItem
-                                key={m.model}
-                                value={m.model}
-                                className='text-xs'
-                              >
-                                <div className='flex w-full items-center justify-between gap-2'>
-                                  <span>{m.display_name || m.model}</span>
-                                  {m.tag && (
-                                    <span className='bg-primary/10 py-0.2 text-primary border-primary/20 shrink-0 rounded border px-1.5 text-[9px] font-semibold uppercase'>
-                                      {m.tag}
-                                    </span>
-                                  )}
-                                </div>
-                              </SelectItem>
-                            )
-                          )}
-                        </SelectContent>
-                      </Select>
+                        options={(mode === 'video'
+                          ? videoModels
+                          : imageModels
+                        ).map((entry) => ({
+                          value: entry.model,
+                          label:
+                            entry.display_name ||
+                            runtime.playground?.model_display_names?.[
+                              entry.model
+                            ] ||
+                            entry.model,
+                        }))}
+                        placeholder={t('Select Model')}
+                      />
                     </div>
 
                     {/* Video parameters (Oran, Süre, Kalite) */}
                     {mode === 'video' && (
                       <>
                         <div className='grid grid-cols-3 gap-2 pt-0.5'>
-                          <div className='space-y-1'>
-                            <Label className='text-muted-foreground text-xs font-medium'>
-                              {t('Oran')}
-                            </Label>
-                            <Select
-                              onValueChange={(val) => setVideoRatio(val ?? '')}
-                              value={ratio}
-                            >
-                              <SelectTrigger className='border-border/60 bg-background h-8 w-full rounded-xl border px-2.5 text-xs font-medium'>
-                                <SelectValue />
-                              </SelectTrigger>
-                              <SelectContent>
-                                {offeredRatios.map((r) => (
-                                  <SelectItem
-                                    key={r}
-                                    value={r}
-                                    className='text-xs'
-                                  >
-                                    {r}
-                                  </SelectItem>
-                                ))}
-                              </SelectContent>
-                            </Select>
-                          </div>
+                          {offeredRatios.length > 0 && (
+                            <div className='space-y-1'>
+                              <Label className='text-muted-foreground text-xs font-medium'>
+                                {t('Oran')}
+                              </Label>
+                              <Select
+                                onValueChange={(val) =>
+                                  setVideoRatio(val ?? '')
+                                }
+                                value={ratio}
+                              >
+                                <SelectTrigger className='border-border/60 bg-background h-8 w-full rounded-xl border px-2.5 text-xs font-medium'>
+                                  <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  {offeredRatios.map((r) => (
+                                    <SelectItem
+                                      key={r}
+                                      value={r}
+                                      className='text-xs'
+                                    >
+                                      {r}
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                            </div>
+                          )}
 
-                          <div className='space-y-1'>
-                            <Label className='text-muted-foreground text-xs font-medium'>
-                              {t('Duration')}
-                            </Label>
-                            <Select
-                              onValueChange={(val) =>
-                                setVideoDuration(val ?? '')
-                              }
-                              value={String(duration)}
-                            >
-                              <SelectTrigger className='border-border/60 bg-background h-8 w-full rounded-xl border px-2.5 text-xs font-medium'>
-                                <SelectValue />
-                              </SelectTrigger>
-                              <SelectContent>
-                                {offeredDurations.map((d) => (
-                                  <SelectItem
-                                    key={d}
-                                    value={String(d)}
-                                    className='text-xs'
-                                  >
-                                    {d}
-                                  </SelectItem>
-                                ))}
-                              </SelectContent>
-                            </Select>
-                          </div>
+                          {offeredDurations.length > 0 && (
+                            <div className='space-y-1'>
+                              <Label className='text-muted-foreground text-xs font-medium'>
+                                {t('Duration')}
+                              </Label>
+                              <Select
+                                onValueChange={(val) =>
+                                  setVideoDuration(val ?? '')
+                                }
+                                value={String(duration)}
+                              >
+                                <SelectTrigger className='border-border/60 bg-background h-8 w-full rounded-xl border px-2.5 text-xs font-medium'>
+                                  <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  {offeredDurations.map((d) => (
+                                    <SelectItem
+                                      key={d}
+                                      value={String(d)}
+                                      className='text-xs'
+                                    >
+                                      {d}
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                            </div>
+                          )}
 
-                          <div className='space-y-1'>
-                            <Label className='text-muted-foreground text-xs font-medium'>
-                              {t('Quality')}
-                            </Label>
-                            <Select
-                              onValueChange={(val) =>
-                                setVideoQuality(val ?? '')
-                              }
-                              value={videoQualityValue}
-                            >
-                              <SelectTrigger className='border-border/60 bg-background h-8 w-full rounded-xl border px-2.5 text-xs font-medium'>
-                                <SelectValue />
-                              </SelectTrigger>
-                              <SelectContent>
-                                {offeredVideoQualities.map((q) => (
-                                  <SelectItem
-                                    key={q}
-                                    value={q}
-                                    className='text-xs'
-                                  >
-                                    {q}
-                                  </SelectItem>
-                                ))}
-                              </SelectContent>
-                            </Select>
-                          </div>
+                          {offeredVideoQualities.length > 0 && (
+                            <div className='space-y-1'>
+                              <Label className='text-muted-foreground text-xs font-medium'>
+                                {t('Quality')}
+                              </Label>
+                              <Select
+                                onValueChange={(val) =>
+                                  setVideoQuality(val ?? '')
+                                }
+                                value={videoQualityValue}
+                              >
+                                <SelectTrigger className='border-border/60 bg-background h-8 w-full rounded-xl border px-2.5 text-xs font-medium'>
+                                  <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  {offeredVideoQualities.map((q) => (
+                                    <SelectItem
+                                      key={q}
+                                      value={q}
+                                      className='text-xs'
+                                    >
+                                      {q}
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                            </div>
+                          )}
                         </div>
 
                         {/* Advanced Controls Collapsible */}
@@ -2456,55 +2474,99 @@ export function Studio(props: { initialModel?: string }) {
                             </Select>
                           </div>
                         ) : null}
-                        <div className='space-y-1'>
-                          <Label className='text-muted-foreground text-xs font-medium'>
-                            {t('Size')}
-                          </Label>
-                          <Select
-                            onValueChange={(val) => setImageSize(val ?? '')}
-                            value={size}
-                          >
-                            <SelectTrigger className='border-border/60 bg-background h-8 w-full rounded-xl border px-2.5 text-xs font-medium'>
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {imageSizes.map((s) => (
-                                <SelectItem
-                                  key={s}
-                                  value={s}
-                                  className='text-xs'
-                                >
-                                  {s}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        </div>
+                        {imageSizes.length > 0 && (
+                          <div className='space-y-1'>
+                            <Label className='text-muted-foreground text-xs font-medium'>
+                              {t('Size')}
+                            </Label>
+                            <Select
+                              onValueChange={(val) => setImageSize(val ?? '')}
+                              value={size}
+                            >
+                              <SelectTrigger className='border-border/60 bg-background h-8 w-full rounded-xl border px-2.5 text-xs font-medium'>
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                {imageSizes.map((s) => (
+                                  <SelectItem
+                                    key={s}
+                                    value={s}
+                                    className='text-xs'
+                                  >
+                                    {s}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          </div>
+                        )}
 
-                        <div className='space-y-1'>
-                          <Label className='text-muted-foreground text-xs font-medium'>
-                            {t('Quality')}
-                          </Label>
-                          <Select
-                            onValueChange={(val) => setImageQuality(val ?? '')}
-                            value={quality}
-                          >
-                            <SelectTrigger className='border-border/60 bg-background h-8 w-full rounded-xl border px-2.5 text-xs font-medium'>
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {offeredImageQualities.map((q) => (
-                                <SelectItem
-                                  key={q}
-                                  value={q}
-                                  className='text-xs'
-                                >
-                                  {q}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        </div>
+                        {offeredImageQualities.length > 0 && (
+                          <div className='space-y-1'>
+                            <Label className='text-muted-foreground text-xs font-medium'>
+                              {t('Quality')}
+                            </Label>
+                            <Select
+                              onValueChange={(val) =>
+                                setImageQuality(val ?? '')
+                              }
+                              value={quality}
+                            >
+                              <SelectTrigger className='border-border/60 bg-background h-8 w-full rounded-xl border px-2.5 text-xs font-medium'>
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                {offeredImageQualities.map((q) => (
+                                  <SelectItem
+                                    key={q}
+                                    value={q}
+                                    className='text-xs'
+                                  >
+                                    {q}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {customControls.length > 0 && (
+                      <div className='grid grid-cols-2 gap-2 pt-2'>
+                        {customControls
+                          .filter((control) => control.options.length > 0)
+                          .map((control) => (
+                            <div key={control.id} className='space-y-1'>
+                              <Label className='text-muted-foreground text-xs'>
+                                {control.label}
+                              </Label>
+                              <Select
+                                value={selectedControls[control.id]}
+                                onValueChange={(value) =>
+                                  setCustomSelections((previous) => ({
+                                    ...previous,
+                                    [`${mode}:${currentModelName}:${control.id}`]:
+                                      value ?? '0',
+                                  }))
+                                }
+                              >
+                                <SelectTrigger aria-label={control.label}>
+                                  <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  {control.options.map((option, index) => (
+                                    <SelectItem
+                                      key={`${option.label}:${JSON.stringify(option.value)}`}
+                                      value={String(index)}
+                                    >
+                                      {option.label}
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                            </div>
+                          ))}
                       </div>
                     )}
 

@@ -54,15 +54,16 @@ type MediaModelConstraint struct {
 // specific combinations (e.g. "15s: no 1080p", "10s: no reference images",
 // "1080p: at most 2 references").
 type MediaModel struct {
-	ReferenceFileLimits ReferenceFileLimits `json:"reference_file_limits,omitempty"`
-	Model               string              `json:"model"`
-	DisplayName         string              `json:"display_name,omitempty"`
-	Tag                 string              `json:"tag,omitempty"`
-	Sizes               []string            `json:"sizes,omitempty"`
-	Qualities           []string            `json:"qualities,omitempty"`
-	Ratios              []string            `json:"ratios,omitempty"`
-	Durations           []int               `json:"durations,omitempty"`
-	ReferenceImage      bool                `json:"reference_image,omitempty"`
+	CustomControls      []StudioCustomControl `json:"custom_controls,omitempty"`
+	ReferenceFileLimits ReferenceFileLimits   `json:"reference_file_limits,omitempty"`
+	Model               string                `json:"model"`
+	DisplayName         string                `json:"display_name,omitempty"`
+	Tag                 string                `json:"tag,omitempty"`
+	Sizes               []string              `json:"sizes,omitempty"`
+	Qualities           []string              `json:"qualities,omitempty"`
+	Ratios              []string              `json:"ratios,omitempty"`
+	Durations           []int                 `json:"durations,omitempty"`
+	ReferenceImage      bool                  `json:"reference_image,omitempty"`
 	// MaxReferenceImages caps reference images for this model (uploads and
 	// web-search-discovered references combined). 0 = unset (clients treat it
 	// as 5). Ignored when ReferenceImage is false.
@@ -93,6 +94,21 @@ type MediaModel struct {
 	DefaultQuality     string `json:"default_quality,omitempty"`
 	DefaultRatio       string `json:"default_ratio,omitempty"`
 	DefaultDuration    int    `json:"default_duration,omitempty"`
+}
+
+// StudioCustomControl maps an administrator-defined selection to one upstream
+// field. Values come only from configuration, never arbitrary user JSON.
+type StudioCustomControl struct {
+	ID      string               `json:"id"`
+	Label   string               `json:"label"`
+	Target  string               `json:"target"` // body | header
+	Name    string               `json:"name"`
+	Options []StudioCustomOption `json:"options"`
+}
+
+type StudioCustomOption struct {
+	Label string      `json:"label"`
+	Value interface{} `json:"value"`
 }
 
 // Zero means the bounded legacy default, never unlimited. Format overrides
@@ -258,7 +274,7 @@ var playgroundSetting = PlaygroundSetting{
 	CodeExecutionEnabled:           true,
 	CodeExecUseServerIP:            true,
 	CodeExecPerContainerRAMMB:      256,
-	CodeExecPerContainerStorageMB:  128,
+	CodeExecPerContainerStorageMB:  4096,
 	CodeExecPerContainerCPUPercent: 50,
 	CodeExecTimeoutValue:           30,
 	CodeExecTimeoutUnit:            "seconds",
@@ -267,7 +283,7 @@ var playgroundSetting = PlaygroundSetting{
 	CodeExecDownloadBandwidthValue: 1024,
 	CodeExecDownloadBandwidthUnit:  "KiB/s",
 	CodeExecGlobalMaxRAMMB:         2048,
-	CodeExecGlobalMaxStorageMB:     2048,
+	CodeExecGlobalMaxStorageMB:     16384,
 	CodeExecGlobalMaxCPUPercent:    80,
 	PlaygroundDownloadsMaxGlobalGB: 20,
 	PlaygroundDownloadsRetentionHr: 72,

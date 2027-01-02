@@ -2,6 +2,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { useQuery } from '@tanstack/react-query'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 import * as z from 'zod'
 
 import { MultiSelect } from '@/components/multi-select'
@@ -109,9 +110,14 @@ export function RelayFallbackSection({
       const field = key as keyof FallbackFormValues
       if (value !== defaultValues[field]) updates[keyMap[field]] = value
     }
-    if (Object.keys(updates).length === 0) return
+    if (Object.keys(updates).length === 0) {
+      toast.info(t('No changes to save'))
+      return
+    }
     try {
       await updateOptions.mutateAsync(updates)
+      form.reset(data)
+      toast.success(t('Settings saved successfully'))
     } catch {
       // The mutation displays the error. Preserve the edited values for retry.
     }

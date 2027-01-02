@@ -115,6 +115,7 @@ api.interceptors.response.use(
     return response
   },
   async (error) => {
+    if (axios.isCancel(error) || error?.name === 'AbortError') throw error
     const config = error?.config as ApiRequestConfig | undefined
     const skipErrorHandler = config?.skipErrorHandler
     const status = error?.response?.status

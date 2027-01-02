@@ -717,6 +717,9 @@ func (b *Bot) generateMedia(s *discordgo.Session, m mediaCommand, settings Setti
 	if m.media.SiteUserID == 0 {
 		data["anonymous"] = "1"
 	}
+	if kind == "image_ready" {
+		data["image"] = "attachment://" + output.name
+	}
 	if output != nil && output.size() > 0 {
 		data["size"] = fmt.Sprintf("%.2f MiB", float64(output.size())/(1024*1024))
 	}
@@ -757,6 +760,17 @@ func (b *Bot) generateMedia(s *discordgo.Session, m mediaCommand, settings Setti
 		})
 	}
 	if err != nil && len(files) > 0 && !discordPause.deadline().After(time.Now()) {
+		// Some guild/client combinations reject Components V2 galleries. Keep
+		// the generated image visible in the standard attachment embed too.
+		embed, rows := extractV1(panel)
+		files = []*discordgo.File{output.discordFile()}
+		if m.interaction != nil {
+			_, err = s.FollowupMessageCreate(m.interaction.Interaction, true, &discordgo.WebhookParams{Embeds: []*discordgo.MessageEmbed{embed}, Components: rows, Files: files, AllowedMentions: mentions})
+		} else {
+			_, err = s.ChannelMessageSendComplex(m.channel, &discordgo.MessageSend{Embeds: []*discordgo.MessageEmbed{embed}, Components: rows, Files: files, Reference: m.reference, AllowedMentions: mentions})
+		}
+	}
+	if err != nil && !discordPause.deadline().After(time.Now()) {
 		sendBotText(s, m.channel, botText(lang, "error.friendly"))
 	}
 }

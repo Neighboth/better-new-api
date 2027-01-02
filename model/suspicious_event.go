@@ -972,6 +972,11 @@ func ListSuspiciousEvents(f SuspiciousEventFilter) ([]*SuspiciousEvent, int64, S
 		f.PageSize = 20
 	}
 	q := DB.Model(&SuspiciousEvent{})
+	// Keep historical records for audit, but remove handled accounts from the
+	// active review queue. Soft-deleted users are excluded by the subquery too.
+	if f.Status == SuspiciousStatusOpen {
+		q = q.Where("user_id IN (?)", DB.Model(&User{}).Select("id").Where("status = ?", common.UserStatusEnabled))
+	}
 	var observedIPs []string
 	if err := DB.Model(&SuspiciousEvent{}).Where("event_type IN ?", ipOnlySuspicionTypes).Distinct("ip").Pluck("ip", &observedIPs).Error; err != nil {
 		return nil, 0, SuspiciousEventSummary{}, err
@@ -1278,7 +1283,7 @@ func buildUnifiedAccountIPClusters(search string) ([]SuspiciousIPCluster, int64,
 			// Banned and soft-deleted accounts stay in the cluster signature
 			// and account count but are not shown as account cards.
 			u, ok := userMap[uid]
-			if !ok || u.Status == common.UserStatusBanned || u.DeletedAt.Valid {
+			if !ok || u.Status != common.UserStatusEnabled || u.DeletedAt.Valid {
 				continue
 			}
 			accounts = append(accounts, *acc)
@@ -1316,7 +1321,7 @@ func buildUnifiedAccountIPClusters(search string) ([]SuspiciousIPCluster, int64,
 		// A cluster whose every linked account is banned or deleted has no one
 		// left to act on; the operator already handled it, so hide it instead of
 		// leaving an IP-only box on the page.
-		if len(allAccounts) < 2 || len(accounts) == 0 {
+		if len(allAccounts) < 2 || len(accounts) < 2 {
 			continue
 		}
 		primaryIP := ""

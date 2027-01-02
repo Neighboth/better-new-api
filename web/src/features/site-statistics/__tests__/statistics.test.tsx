@@ -7,6 +7,11 @@ import {
 } from '@testing-library/react'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 
+import {
+  getSiteStatistics,
+  getSiteStatsGroupOptions,
+  searchSiteStatsOptions,
+} from '../api'
 import { SiteStatistics } from '../index'
 
 const translate = (key: string) => key
@@ -22,6 +27,9 @@ vi.mock('../api', () => ({
 // behavior rather than on the analytics integrations.
 vi.mock('../components/fine-tuning-stats-card', () => ({
   FineTuningStatsCard: () => null,
+}))
+vi.mock('../components/donation-ranking-card', () => ({
+  DonationRankingCard: () => null,
 }))
 vi.mock('../components/utm-ranking-card', () => ({
   UtmRankingCard: () => null,
@@ -69,12 +77,6 @@ vi.mock('recharts', () => {
     ].map((name) => [name, Component])
   )
 })
-import {
-  getSiteStatistics,
-  getSiteStatsGroupOptions,
-  searchSiteStatsOptions,
-} from '../api'
-
 const data = {
   range: {
     start: 1700000000,
@@ -160,7 +162,9 @@ describe('statistics', () => {
       expect(screen.queryByRole('status')).not.toBeInTheDocument()
     )
     expect(screen.getAllByText('Traffic Over Time')).toHaveLength(8)
-    expect(screen.getAllByText('Video Generations').length).toBeGreaterThanOrEqual(1)
+    expect(
+      screen.getAllByText('Video Generations').length
+    ).toBeGreaterThanOrEqual(1)
     expect(screen.getByText('BYOG Device Types')).toBeInTheDocument()
     expect(screen.getByText('BYOG Countries')).toBeInTheDocument()
     const controls = screen.getAllByRole('combobox')

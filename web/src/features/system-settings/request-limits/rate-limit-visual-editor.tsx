@@ -32,6 +32,8 @@ import { RateLimitDialog, type RateLimitEntryData } from './rate-limit-dialog'
 type RateLimitVisualEditorProps = {
   value: string
   onChange: (value: string) => void
+  concurrencyValue?: string
+  onConcurrencyChange?: (value: string) => void
 }
 
 type RateLimitEntry = RateLimitEntryData
@@ -39,6 +41,8 @@ type RateLimitEntry = RateLimitEntryData
 export function RateLimitVisualEditor({
   value,
   onChange,
+  concurrencyValue = '{}',
+  onConcurrencyChange,
 }: RateLimitVisualEditorProps) {
   const { t } = useTranslation()
   const [searchText, setSearchText] = useState('')
@@ -46,8 +50,6 @@ export function RateLimitVisualEditor({
   const [editData, setEditData] = useState<RateLimitEntry | null>(null)
 
   const rateLimits = useMemo(() => {
-    if (!value || value.trim() === '') return []
-
     const parsed = safeJsonParseWithValidation<Record<string, unknown>>(value, {
       fallback: {},
       validator: isObjectRecord,
@@ -55,8 +57,17 @@ export function RateLimitVisualEditor({
       context: 'rate limits',
     })
 
-    return Object.entries(parsed)
-      .map(([groupName, limits]) => {
+    const concurrency = safeJsonParseWithValidation<Record<string, unknown>>(
+      concurrencyValue,
+      { fallback: {}, validator: isObjectRecord, silent: true }
+    )
+    const groups = new Set([
+      ...Object.keys(parsed),
+      ...Object.keys(concurrency),
+    ])
+    return [...groups]
+      .map((group) => [group, parsed[group] ?? [0, 2147483647]] as const)
+      .map(([groupName, limits]): RateLimitEntry | null => {
         if (
           Array.isArray(limits) &&
           limits.length === 2 &&
@@ -65,14 +76,21 @@ export function RateLimitVisualEditor({
         ) {
           return {
             groupName,
+            inheritRateLimit: !Object.hasOwn(parsed, groupName),
             maxRequests: limits[0],
             maxSuccess: limits[1],
+            concurrency:
+              typeof concurrency[groupName] === 'number' &&
+              Number.isSafeInteger(concurrency[groupName]) &&
+              concurrency[groupName] >= 0
+                ? concurrency[groupName]
+                : undefined,
           }
         }
         return null
       })
       .filter((item): item is RateLimitEntry => item !== null)
-  }, [value])
+  }, [value, concurrencyValue])
 
   const filteredRateLimits = useMemo(() => {
     if (!searchText) return rateLimits
@@ -93,9 +111,20 @@ export function RateLimitVisualEditor({
       delete parsed[editData.groupName]
     }
 
-    parsed[data.groupName] = [data.maxRequests, data.maxSuccess]
+    if (data.inheritRateLimit) delete parsed[data.groupName]
+    else parsed[data.groupName] = [data.maxRequests, data.maxSuccess]
 
     onChange(JSON.stringify(parsed, null, 2))
+    const concurrency = safeJsonParseWithValidation<Record<string, unknown>>(
+      concurrencyValue,
+      { fallback: {}, validator: isObjectRecord, silent: true }
+    )
+    if (editData && editData.groupName !== data.groupName) {
+      delete concurrency[editData.groupName]
+    }
+    if (data.concurrency === undefined) delete concurrency[data.groupName]
+    else concurrency[data.groupName] = data.concurrency
+    onConcurrencyChange?.(JSON.stringify(concurrency))
   }
 
   const handleDelete = (groupName: string) => {
@@ -106,6 +135,12 @@ export function RateLimitVisualEditor({
     })
 
     delete parsed[groupName]
+    const concurrency = safeJsonParseWithValidation<Record<string, unknown>>(
+      concurrencyValue,
+      { fallback: {}, validator: isObjectRecord, silent: true }
+    )
+    delete concurrency[groupName]
+    onConcurrencyChange?.(JSON.stringify(concurrency))
 
     onChange(JSON.stringify(parsed, null, 2))
   }
@@ -160,13 +195,12 @@ export function RateLimitVisualEditor({
             header: t('Max Requests (incl. failures)'),
             className: 'text-right',
             cellClassName: 'text-right',
-            cell: (limit) => (
-              <span className='font-mono'>
-                {limit.maxRequests === 0
-                  ? t('Unlimited')
-                  : limit.maxRequests.toLocaleString()}
-              </span>
-            ),
+            cell: (limit) => {
+              let label = limit.maxRequests.toLocaleString()
+              if (limit.inheritRateLimit) label = t('Default')
+              else if (limit.maxRequests === 0) label = t('Unlimited')
+              return <span className='font-mono'>{label}</span>
+            },
           },
           {
             id: 'max-success',
@@ -175,9 +209,22 @@ export function RateLimitVisualEditor({
             cellClassName: 'text-right',
             cell: (limit) => (
               <span className='font-mono'>
-                {limit.maxSuccess.toLocaleString()}
+                {limit.inheritRateLimit
+                  ? t('Default')
+                  : limit.maxSuccess.toLocaleString()}
               </span>
             ),
+          },
+          {
+            id: 'concurrency',
+            header: t('Concurrency'),
+            className: 'text-right',
+            cellClassName: 'text-right tabular-nums',
+            cell: (limit) => {
+              if (limit.concurrency === undefined) return t('Default')
+              if (limit.concurrency === 0) return t('Unlimited')
+              return limit.concurrency.toLocaleString()
+            },
           },
           {
             id: 'actions',

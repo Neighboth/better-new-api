@@ -2758,18 +2758,20 @@ export function ProxyPool() {
             )}
             {channelDetailData && (
               <>
-                {publicListsQuery.isError && (
-                  <p className='text-muted-foreground rounded-lg border border-dashed p-3 text-xs'>
-                    {t('Proxy lists could not be loaded')}
-                  </p>
-                )}
-                {publicListsQuery.data && (
-                  <PublicProxyLists
-                    data={publicListsQuery.data}
-                    busy={publicListsQuery.isFetching}
-                    onPageChange={setPublicPage}
-                  />
-                )}
+                {[65, 68, 69].includes(channelDetailData.channel.type) &&
+                  publicListsQuery.isError && (
+                    <p className='text-muted-foreground rounded-lg border border-dashed p-3 text-xs'>
+                      {t('Proxy lists could not be loaded')}
+                    </p>
+                  )}
+                {[65, 68, 69].includes(channelDetailData.channel.type) &&
+                  publicListsQuery.data && (
+                    <PublicProxyLists
+                      data={publicListsQuery.data}
+                      busy={publicListsQuery.isFetching}
+                      onPageChange={setPublicPage}
+                    />
+                  )}
                 <section className='space-y-2'>
                   <h3 className='text-muted-foreground text-xs font-semibold tracking-wide uppercase'>
                     {t('Assigned proxies')}

@@ -60,8 +60,8 @@ func TestBuildUnifiedAccountIPClustersHidesBannedDeletedAccountsAndAdminIPs(t *t
 
 	clusters, total, err := ListSuspiciousIPClusters("", 1, 20)
 	require.NoError(t, err)
-	require.Equal(t, int64(3), total)
-	require.Len(t, clusters, 3)
+	require.Equal(t, int64(1), total)
+	require.Len(t, clusters, 1)
 
 	byUsername := map[string]SuspiciousIPCluster{}
 	for _, cluster := range clusters {
@@ -77,20 +77,8 @@ func TestBuildUnifiedAccountIPClustersHidesBannedDeletedAccountsAndAdminIPs(t *t
 	assert.False(t, deletedVisible, "soft-deleted account must not be shown in cluster boxes")
 	assert.False(t, adminVisible, "admin account must not be shown in cluster boxes")
 
-	clusterA := byUsername[enabledA.Username]
-	require.NotEmpty(t, clusterA.Accounts)
-	assert.Equal(t, 2, clusterA.AccountCount)
-	assert.True(t, clusterA.HasBanned)
-	assert.Len(t, clusterA.Accounts, 1)
-	assert.Equal(t, enabledA.Id, clusterA.Accounts[0].UserId)
-	expectedA := ClusterSignature([]SuspiciousIPClusterAccount{{UserId: enabledA.Id}, {UserId: banned.Id}})
-	assert.Equal(t, expectedA, clusterA.ClusterID, "signature must include hidden linked accounts")
-
-	clusterB := byUsername[enabledB.Username]
-	require.NotEmpty(t, clusterB.Accounts)
-	assert.Equal(t, 2, clusterB.AccountCount)
-	assert.Len(t, clusterB.Accounts, 1)
-	assert.Equal(t, enabledB.Id, clusterB.Accounts[0].UserId)
+	assert.NotContains(t, byUsername, enabledA.Username, "a single enabled account with banned peers is resolved")
+	assert.NotContains(t, byUsername, enabledB.Username, "deleted peers do not keep an account cluster open")
 
 	clusterC := byUsername[enabledC.Username]
 	require.Len(t, clusterC.Accounts, 2)

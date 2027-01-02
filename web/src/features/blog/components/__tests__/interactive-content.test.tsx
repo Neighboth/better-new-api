@@ -24,11 +24,11 @@ it('renders an explicit interactive HTML fence directly in a credentialless sand
     '<button onclick="this.textContent=\'clicked\'">Try me</button><script>window.example = true</script>'
   const view = render(
     <BlogMarkdown
-      content={'Before\n\n```interactive-html\n' + html + '\n```\n\nAfter'}
+      content={`Before\n\n\`\`\`interactive-html\n${html}\n\`\`\`\n\nAfter`}
     />
   )
   const frame = screen.getByTitle('Interactive example')
-  expect(frame).toHaveAttribute('sandbox', 'allow-scripts')
+  expect(frame).toHaveAttribute('sandbox', 'allow-scripts allow-forms')
   expect(frame).toHaveAttribute('credentialless')
   expect(frame).toHaveAttribute('referrerpolicy', 'no-referrer')
   expect(frame.getAttribute('srcdoc')).toContain(html)
@@ -51,7 +51,7 @@ it('renders interactive-html tag blocks directly without exposing fence markers'
   )
   const frame = screen.getByTitle('Interactive example')
   expect(frame).toHaveAttribute('credentialless')
-  expect(frame).toHaveAttribute('sandbox', 'allow-scripts')
+  expect(frame).toHaveAttribute('sandbox', 'allow-scripts allow-forms')
   expect(frame.getAttribute('srcdoc')).toContain('<button>Direct</button>')
   expect(screen.getByText('Intro')).toBeInTheDocument()
   expect(screen.getByText('Outro')).toBeInTheDocument()
@@ -152,7 +152,7 @@ it.each([
       </QueryClientProvider>
     )
     const frame = await screen.findByTitle('Interactive example')
-    expect(frame).toHaveAttribute('sandbox', 'allow-scripts')
+    expect(frame).toHaveAttribute('sandbox', 'allow-scripts allow-forms')
     expect(frame.getAttribute('srcdoc')).toContain('/api/blog/proxy?cap=')
     expect(frame.getAttribute('srcdoc')).toContain('<button>Send</button>')
   }
@@ -265,7 +265,7 @@ it('does not execute an unclosed or oversized interactive fence', () => {
   expect(document.querySelector('iframe')).toBeNull()
   view.rerender(
     <BlogMarkdown
-      content={'```interactive-html\n' + 'x'.repeat(256 * 1024 + 1) + '\n```'}
+      content={`\`\`\`interactive-html\n${'x'.repeat(256 * 1024 + 1)}\n\`\`\``}
     />
   )
   expect(document.querySelector('iframe')).toBeNull()

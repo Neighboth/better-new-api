@@ -199,6 +199,7 @@ func extractV1(components []discordgo.MessageComponent) (*discordgo.MessageEmbed
 	var sb strings.Builder
 	var rows []discordgo.MessageComponent
 	color := *accentColor()
+	var image *discordgo.MessageEmbedImage
 
 	var walk func(c discordgo.MessageComponent)
 	walk = func(c discordgo.MessageComponent) {
@@ -206,6 +207,14 @@ func extractV1(components []discordgo.MessageComponent) (*discordgo.MessageEmbed
 			return
 		}
 		switch val := c.(type) {
+		case discordgo.MediaGallery:
+			if len(val.Items) > 0 && val.Items[0].Media.URL != "" {
+				image = &discordgo.MessageEmbedImage{URL: val.Items[0].Media.URL}
+			}
+		case *discordgo.MediaGallery:
+			if val != nil {
+				walk(*val)
+			}
 		case discordgo.Container:
 			if val.AccentColor != nil && *val.AccentColor > 0 {
 				color = *val.AccentColor
@@ -262,6 +271,7 @@ func extractV1(components []discordgo.MessageComponent) (*discordgo.MessageEmbed
 	embed := &discordgo.MessageEmbed{
 		Description: desc,
 		Color:       color,
+		Image:       image,
 	}
 	return embed, rows
 }

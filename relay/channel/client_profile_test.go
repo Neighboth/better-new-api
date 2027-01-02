@@ -97,9 +97,10 @@ func TestGenuineAgentHeadersSurviveProfilesWithoutForwardingCredentials(t *testi
 			"Session_id": {"test-session"}, "Openai-Beta": {"responses=experimental"},
 			"Session-Id": {"captured-session"}, "Thread-Id": {"captured-thread"},
 			"X-Opencode-Session-Id": {"captured-opencode"}, "X-Session-Affinity": {"captured-affinity"},
-			"X-Codex-Turn-Metadata": {`{"request_kind":"turn"}`},
-			"X-Goog-Api-Client":     {"google-genai-sdk/1.30.0 gl-node/v22.24.0"},
-			"X-Stainless-Lang":      {"rust"}, "Authorization": {"Bearer user-secret"},
+			"X-Codex-Turn-Metadata":                  {`{"request_kind":"turn"}`},
+			"X-Openai-Internal-Codex-Responses-Lite": {"true"}, "Accept": {"text/event-stream"},
+			"X-Goog-Api-Client": {"google-genai-sdk/1.30.0 gl-node/v22.24.0"},
+			"X-Stainless-Lang":  {"rust"}, "Authorization": {"Bearer user-secret"},
 			"Cookie": {"session=private"}, "X-Api-Key": {"user-key"},
 		}
 		info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{ChannelSetting: dto.ChannelSettings{ClientProfiles: profiles}}}
@@ -113,6 +114,8 @@ func TestGenuineAgentHeadersSurviveProfilesWithoutForwardingCredentials(t *testi
 		assert.Equal(t, "captured-opencode", header.Get("X-Opencode-Session-Id"))
 		assert.Equal(t, "captured-affinity", header.Get("X-Session-Affinity"))
 		assert.Equal(t, `{"request_kind":"turn"}`, header.Get("X-Codex-Turn-Metadata"))
+		assert.Equal(t, "true", header.Get("X-OpenAI-Internal-Codex-Responses-Lite"))
+		assert.Equal(t, "text/event-stream", header.Get("Accept"))
 		assert.Equal(t, "responses=experimental", header.Get("OpenAI-Beta"))
 		assert.Equal(t, "rust", header.Get("X-Stainless-Lang"))
 		assert.Equal(t, "google-genai-sdk/1.30.0 gl-node/v22.24.0", header.Get("X-Goog-Api-Client"))

@@ -2296,14 +2296,18 @@ func GetUserRateLimit(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"success": true, "data": limits})
 		return
 	}
-	group := c.Query("group")
-	if group == "" {
-		group = common.GetContextKeyString(c, constant.ContextKeyUserGroup)
-	}
+	group := common.GetContextKeyString(c, constant.ContextKeyUserGroup)
 	if group == "" {
 		if user, err := model.GetUserById(userId, false); err == nil && user != nil {
 			group = user.Group
 		}
+	}
+	if requested := strings.TrimSpace(c.Query("group")); requested != "" && requested != group {
+		if !service.GroupInUserUsableGroups(group, requested) {
+			c.JSON(http.StatusForbidden, gin.H{"success": false})
+			return
+		}
+		group = requested
 	}
 	if c.Query("kind") == "concurrency" {
 		status, err := middleware.GetUserConcurrencyStatus(c.Request.Context(), userId, group)

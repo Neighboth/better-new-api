@@ -92,6 +92,7 @@ const (
 	LogTypeRefund  = 6
 	LogTypeLogin   = 7
 	LogTypeMail    = 8
+	LogTypeWarning = 9
 )
 
 func ensureLogRequestId(log *Log) {
@@ -303,11 +304,15 @@ func RecordErrorLog(c *gin.Context, userId int, channelId int, modelName string,
 			needRecordIp = true
 		}
 	}
+	logType := LogTypeError
+	if fmt.Sprint(other["status_code"]) == "499" {
+		logType = LogTypeWarning
+	}
 	log := &Log{
 		UserId:           userId,
 		Username:         username,
 		CreatedAt:        common.GetTimestamp(),
-		Type:             LogTypeError,
+		Type:             logType,
 		Content:          content,
 		PromptTokens:     0,
 		CompletionTokens: 0,

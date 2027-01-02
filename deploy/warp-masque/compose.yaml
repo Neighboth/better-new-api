@@ -1,0 +1,10 @@
+services:
+  warp-masque:
+    build: .
+    restart: unless-stopped
+    cap_add: [NET_ADMIN]
+    devices: [/dev/net/tun:/dev/net/tun]
+    ports: [127.0.0.1:40000:40001/tcp]
+    volumes: [warp-state:/var/lib/cloudflare-warp]
+volumes:
+  warp-state:

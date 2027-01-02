@@ -32,7 +32,7 @@ type ModelRequest struct {
 }
 
 func Distribute() func(c *gin.Context) {
-	return modelRequestConcurrencyHandler(func(c *gin.Context) {
+	dispatch := func(c *gin.Context) {
 		// A resumed SSE replay does not make a new upstream request, so it must
 		// not re-run channel selection (which could fail if the original
 		// channel is temporarily unavailable).
@@ -260,7 +260,20 @@ func Distribute() func(c *gin.Context) {
 		if channel != nil && c.Writer != nil && c.Writer.Status() < http.StatusBadRequest {
 			service.RecordChannelAffinity(c, channel.Id)
 		}
-	})
+	}
+	limited := modelRequestConcurrencyHandler(dispatch)
+	return func(c *gin.Context) {
+		path := c.Request.URL.Path
+		// Dispatch also handles task polling/downloads and notifications. Only
+		// actual inference or a live AI connection occupies a request slot.
+		generation := c.Request.Method == http.MethodPost && !strings.Contains(path, "/fetch") && !strings.Contains(path, "/notify") && !strings.HasSuffix(path, "/cancel") && !strings.Contains(path, "/fine-tunes") && !strings.Contains(path, "/count_tokens") && !strings.Contains(path, ":countTokens") && !strings.HasSuffix(path, "/task/list-by-condition") && !strings.HasSuffix(path, "/submit/upload-discord-images")
+		live := relayconstant.IsDeepgramNativePath(path) || strings.HasSuffix(path, "/realtime") || strings.Contains(path, "BidiGenerateContent")
+		if generation || live {
+			limited(c)
+			return
+		}
+		dispatch(c)
+	}
 }
 
 // isPlaygroundPath reports whether the request targets a playground relay route,

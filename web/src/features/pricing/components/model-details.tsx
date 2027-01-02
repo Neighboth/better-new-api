@@ -752,49 +752,51 @@ export function ModelProvidersTable(props: {
                     )}
                   </td>
                   <td className='p-2.5'>
-                    {rate != null ? (
-                      <span className={getSuccessRateTextClass(rate)}>
-                        {formatUptimePct(rate)}
-                      </span>
-                    ) : (
-                      <span
-                        className={getSuccessRateTextClass(100)}
-                        title={t('No measured requests for this provider')}
-                      >
-                        {formatUptimePct(100)}
-                      </span>
-                    )}
-                    <div className='mt-1.5 flex h-3 gap-px'>
-                      {hours.map((hour) => {
-                        const availability =
-                          'requests' in hour &&
-                          hour.requests > 0 &&
-                          hour.availability != null &&
-                          Number.isFinite(hour.availability)
-                            ? hour.availability
-                            : null
-                        let barClass = 'bg-emerald-500'
-                        if (availability !== null) {
-                          barClass =
-                            availability >= 99.9
-                              ? 'bg-emerald-500'
-                              : 'bg-destructive'
-                        }
-                        return (
-                          <span
-                            key={hour.ts}
-                            className={cn(
-                              'h-full min-w-px flex-1 rounded-[1px]',
-                              barClass
-                            )}
-                            title={`${new Date(hour.ts * 1000).toLocaleString()} · ${
-                              availability === null
-                                ? t('No requests in this hour')
-                                : formatUptimePct(availability)
-                            }`}
-                          />
-                        )
-                      })}
+                    <div className='flex items-center gap-2 whitespace-nowrap'>
+                      {rate != null ? (
+                        <span className={getSuccessRateTextClass(rate)}>
+                          {formatUptimePct(rate)}
+                        </span>
+                      ) : (
+                        <span
+                          className={getSuccessRateTextClass(100)}
+                          title={t('No measured requests for this provider')}
+                        >
+                          {formatUptimePct(100)}
+                        </span>
+                      )}
+                      <div className='flex h-3 min-w-20 flex-1 gap-px'>
+                        {hours.map((hour) => {
+                          const availability =
+                            'requests' in hour &&
+                            hour.requests > 0 &&
+                            hour.availability != null &&
+                            Number.isFinite(hour.availability)
+                              ? hour.availability
+                              : null
+                          let barClass = 'bg-emerald-500'
+                          if (availability !== null) {
+                            barClass =
+                              availability >= 99.9
+                                ? 'bg-emerald-500'
+                                : 'bg-destructive'
+                          }
+                          return (
+                            <span
+                              key={hour.ts}
+                              className={cn(
+                                'h-full min-w-px flex-1 rounded-[1px]',
+                                barClass
+                              )}
+                              title={`${new Date(hour.ts * 1000).toLocaleString()} · ${
+                                availability === null
+                                  ? t('No requests in this hour')
+                                  : formatUptimePct(availability)
+                              }`}
+                            />
+                          )
+                        })}
+                      </div>
                     </div>
                   </td>
                 </tr>
@@ -852,7 +854,9 @@ function PriceSection(props: {
         (props.model.cache_price != null &&
           Number(props.model.cache_price) > 0) ||
         Boolean(
-          props.model.supported_endpoint_types?.includes('caching' as any)
+          props.model.supported_endpoint_types?.some(
+            (type) => String(type) === 'caching'
+          )
         ),
     },
     {
@@ -1135,7 +1139,11 @@ function GroupPricingSection(props: {
         Number(props.model.cache_ratio) < 1) ||
       (props.model.cache_price != null &&
         Number(props.model.cache_price) > 0) ||
-      Boolean(props.model.supported_endpoint_types?.includes('caching' as any))
+      Boolean(
+        props.model.supported_endpoint_types?.some(
+          (type) => String(type) === 'caching'
+        )
+      )
     ) {
       types.push({ label: t('Cache'), type: 'cache' })
     }

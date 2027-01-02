@@ -338,6 +338,7 @@ export interface WebSearchResponse {
  * it. The studio shows exactly the options of the selected model.
  */
 export interface MediaModelRuntime {
+  custom_controls?: StudioCustomControl[]
   reference_file_limits?: import('@/features/studio/lib/reference-files').ReferenceFileLimits
   reference_image_weight?: number
   reference_audio_weight?: number
@@ -370,6 +371,14 @@ export interface MediaModelRuntime {
   default_quality?: string
   default_ratio?: string
   default_duration?: number
+}
+
+export type StudioCustomControl = {
+  id: string
+  label: string
+  target: 'body' | 'header'
+  name: string
+  options: { label: string; value: unknown }[]
 }
 
 /** One conditional option rule for a model - see MediaModelConstraint in the backend. */

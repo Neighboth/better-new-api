@@ -135,7 +135,7 @@ func hostedDonationProviders() []service.PaymentProviderInfo {
 				break
 			}
 		}
-		result = append(result, service.PaymentProviderInfo{ID: id, Name: name, Environment: "production", Currency: "USD", PayCurrency: "USD", Network: "Direct Link", CheckoutURL: link.URL, MinimumUSD: legacyMinimumUSD(link.ID, max(link.Min, minimum)), MaximumUSD: legacyDonationMaximumUSD, Available: true})
+		result = append(result, service.PaymentProviderInfo{ID: id, Name: name, Environment: "production", Currency: "USD", PayCurrency: "USD", Network: "Direct Link", CheckoutURL: link.URL, MinimumUSD: legacyMinimumUSD(link.ID, link.Min), MaximumUSD: legacyDonationMaximumUSD, Available: true})
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].ID < result[j].ID })
 	return result

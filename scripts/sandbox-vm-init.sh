@@ -7,6 +7,17 @@ mkdir -p /dev/pts /run /root /workspace/.tmp
 mountpoint -q /dev/pts || mount -t devpts devpts /dev/pts
 mount -t tmpfs -o mode=755,size=16m tmpfs /run
 hostname sandbox
+# Expose fractional CPU allocation to guest tools as well as enforcing it on
+# QEMU in the host. Guest root can adjust this guest cgroup, never the host cap.
+mount -t cgroup2 none /sys/fs/cgroup
+cpu_percent=100
+for option in $(cat /proc/cmdline); do
+  case "$option" in sandbox_cpu_percent=*) cpu_percent="${option#*=}" ;; esac
+done
+printf '+cpu\n' > /sys/fs/cgroup/cgroup.subtree_control
+mkdir /sys/fs/cgroup/workload
+printf '%s 100000\n' "$((cpu_percent * 1000))" > /sys/fs/cgroup/workload/cpu.max
+echo $$ > /sys/fs/cgroup/workload/cgroup.procs
 resize2fs /dev/vda >/dev/null 2>&1
 if [ -b /dev/vdb ]; then
   mkswap /dev/vdb >/dev/null 2>&1

@@ -23,6 +23,7 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { z } from 'zod'
 
+import { ComboboxInput } from '@/components/ui/combobox-input'
 import {
   Form,
   FormControl,
@@ -35,6 +36,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
+import { useSiteModelOptions } from '@/features/channels/hooks/use-site-model-options'
 
 import {
   SettingsForm,
@@ -83,6 +85,7 @@ export function TicketSettingsSection({
 }) {
   const { t } = useTranslation()
   const updateOptionsBulk = useUpdateOptionsBulk()
+  const { modelOptions, modelEmptyText } = useSiteModelOptions()
 
   const buildInitialValues = (): Values => ({
     enabled: defaultValues.enabled,
@@ -279,7 +282,15 @@ export function TicketSettingsSection({
                 <FormItem>
                   <FormLabel>{t('AI Assistant Model')}</FormLabel>
                   <FormControl>
-                    <Input placeholder='gemini-1.5-flash' {...field} />
+                    <ComboboxInput
+                      id={field.name}
+                      aria-label={t('AI Assistant Model')}
+                      value={field.value}
+                      onValueChange={field.onChange}
+                      options={modelOptions}
+                      emptyText={modelEmptyText}
+                      placeholder={t('Select a model')}
+                    />
                   </FormControl>
                   <FormDescription>
                     {t(

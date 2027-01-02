@@ -327,7 +327,7 @@ func (b *Bot) handleMediaWizard(s *discordgo.Session, i *discordgo.InteractionCr
 		messageID := w.message
 		delete(b.mediaWizards, w.key) // consume before releasing the lock or calling a provider
 		b.wizardMu.Unlock()
-		_ = replyPanel(s, i, textDisplay(botText(lang, "media.processing")))
+		_ = s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{Type: discordgo.InteractionResponseDeferredMessageUpdate})
 		defer func() { _ = s.ChannelMessageDelete(input.channel, messageID) }()
 		b.generateMedia(s, input, settings)
 		return

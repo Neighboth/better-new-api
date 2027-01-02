@@ -21,6 +21,7 @@ package controller
 
 import (
 	"context"
+	_ "embed"
 	"errors"
 	"fmt"
 	"html"
@@ -29,10 +30,10 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/gin-gonic/gin"
@@ -142,7 +143,7 @@ func injectBlogProxyBase(payload []byte, target string) []byte {
 
 // Proxied documents execute only inside an opaque-origin sandbox. Upstream
 // framing headers do not apply to this isolated copy. Assets remain target-only.
-const blogProxyRenderCSP = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' %s; style-src 'unsafe-inline' %s; img-src data: blob: %s; media-src data: blob: %s; font-src data: %s; connect-src %s; frame-src %s; worker-src 'none'; object-src 'none'; form-action 'none'; base-uri %s"
+const blogProxyRenderCSP = "sandbox allow-scripts allow-forms; default-src 'none'; script-src 'unsafe-inline' %s; style-src 'unsafe-inline' %s; img-src data: blob: %s; media-src data: blob: %s; font-src data: %s; connect-src %s; frame-src %s; worker-src 'none'; object-src 'none'; form-action %s; base-uri %s"
 
 var blogProxyPooledClient = service.NewPublicWebpageHTTPClient()
 
@@ -169,36 +170,30 @@ func blogProxySiteOrigin(c *gin.Context) string {
 	return scheme + "://" + host
 }
 
-// injectBlogProxyBootstrap rewrites same-origin fetches, XHR and nested frames
-// inside an isolated document to this site's scoped proxy.
-func injectBlogProxyBootstrap(payload []byte, siteOrigin, targetOrigin, token string) []byte {
-	if siteOrigin == "" || targetOrigin == "" {
+//go:embed blog_proxy_bootstrap.js
+var blogProxyBootstrap string
+
+// Rewrites navigation inside the opaque document while retaining its reader
+// grant, remote document URL and actual browser navigator information.
+func injectBlogProxyBootstrap(payload []byte, siteOrigin, targetURL, token string) []byte {
+	if siteOrigin == "" || targetURL == "" {
 		return payload
 	}
-	script := []byte(`<script>` +
-		`(function(){var ALLOWED=` + strconv.Quote(targetOrigin) + `;var PROXY=` + strconv.Quote(siteOrigin+"/api/blog/proxy?cap="+url.QueryEscape(token)+"&url=") + `;` +
-		`var resolve=function(href){try{return new URL(href,ALLOWED+'/');}catch(e){return null;}};` +
-		`var proxied=function(u){var r=resolve(String(u));return r&&r.origin===ALLOWED?PROXY+encodeURIComponent(r.href):u;};` +
-		`var proxyTarget=function(u){var r=resolve(String(u));return r&&r.origin===ALLOWED?PROXY+encodeURIComponent(r.href):null;};` +
-		`var safeInit=function(init){var out={};if(init){for(var k in init){if(Object.prototype.hasOwnProperty.call(init,k))out[k]=init[k];}}out.credentials='omit';return out;};` +
-		`var requestHref=function(input){if(typeof input==='string')return input;if(!input)return '';if(typeof input.url==='string')return input.url;if(typeof input.href==='string')return input.href;return '';};` +
-		`if(window.fetch){var nativeFetch=window.fetch.bind(window);window.fetch=function(i,init){var href=requestHref(i);if(!href)return nativeFetch(i,init);var url=proxyTarget(href);if(!url)return nativeFetch(i,init);if(typeof Request!=='undefined'&&i instanceof Request){var copy=safeInit(init);if(!init||!init.method)copy.method=i.method;if(!init||!init.headers)copy.headers=i.headers;if(!init||!init.signal)copy.signal=i.signal;if(i.body&&i.method!=='GET'&&i.method!=='HEAD'&&typeof i.arrayBuffer==='function'){return i.arrayBuffer().then(function(buffer){var withBody={};for(var k in copy){withBody[k]=copy[k];}withBody.body=buffer;return nativeFetch(url,withBody);});}return nativeFetch(url,copy);}return nativeFetch(url,safeInit(init));};}` +
-		`var nativeOpen=XMLHttpRequest&&XMLHttpRequest.prototype.open;if(nativeOpen){XMLHttpRequest.prototype.open=function(m,u){var args=Array.prototype.slice.call(arguments);args[1]=proxied(u);return nativeOpen.apply(this,args);};}` +
-		`var nativeSend=XMLHttpRequest&&XMLHttpRequest.prototype.send;if(nativeSend){XMLHttpRequest.prototype.send=function(){try{this.withCredentials=false;}catch(e){}return nativeSend.apply(this,arguments);};}` +
-		`var rewrite=function(){var frames=document.querySelectorAll('iframe[src]');for(var i=0;i<frames.length;i++){var f=frames[i];if(f.getAttribute('data-proxied'))continue;var src=f.getAttribute('src');if(!src)continue;var r=resolve(src);if(!r||r.origin!==ALLOWED||r.protocol!=='https:')continue;f.setAttribute('data-proxied','1');f.src=PROXY+encodeURIComponent(r.href)+'&render=1';}};` +
-		`if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',rewrite);else rewrite();` +
-		`if(window.MutationObserver)new MutationObserver(rewrite).observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['src']});` +
-		`})();</script>`)
+	config, err := common.Marshal(map[string]string{
+		"target": targetURL,
+		"proxy":  siteOrigin + "/api/blog/proxy?cap=" + url.QueryEscape(token) + "&url=",
+	})
+	if err != nil {
+		return payload
+	}
+	script := []byte("<script>" + strings.Replace(blogProxyBootstrap, "__BLOG_PROXY_CONFIG__", string(config), 1) + "</script>")
 	if loc := blogProxyHeadOpen.FindIndex(payload); loc != nil {
 		out := make([]byte, 0, len(payload)+len(script))
 		out = append(out, payload[:loc[1]]...)
 		out = append(out, script...)
-		out = append(out, payload[loc[1]:]...)
-		return out
+		return append(out, payload[loc[1]:]...)
 	}
-	out := make([]byte, 0, len(payload)+len(script))
-	out = append(out, script...)
-	return append(out, payload...)
+	return append(script, payload...)
 }
 
 func validateBlogProxyTarget(raw string) (string, error) {
@@ -326,7 +321,7 @@ func BlogProxyOptions(c *gin.Context) {
 // CORS is not authentication. Server-mode documents are served only inside
 // our credentialless, opaque-origin sandbox under the published block grant.
 func BlogProxy(c *gin.Context) {
-	if c.Query("render") == "1" {
+	if c.Query("render") == "1" || c.Query("script") == "1" {
 		// Also let the opaque reader display errors instead of an opaque browser
 		// framing failure. Successful HTML replaces this restrictive policy below.
 		c.Writer.Header().Del("X-Frame-Options")
@@ -377,8 +372,8 @@ func BlogProxy(c *gin.Context) {
 	}
 
 	render := c.Query("render") == "1"
-	if render && method != http.MethodGet {
-		writeBlogProxyError(c, http.StatusMethodNotAllowed, "blog documents require GET")
+	if render && method != http.MethodGet && method != http.MethodPost {
+		writeBlogProxyError(c, http.StatusMethodNotAllowed, "blog documents require GET or POST")
 		return
 	}
 	timeout := blogProxyTimeout
@@ -461,6 +456,13 @@ func BlogProxy(c *gin.Context) {
 	}
 	c.Header("X-Content-Type-Options", "nosniff")
 	upstreamType := resp.Header.Get("Content-Type")
+	if c.Query("script") == "1" && method == http.MethodGet {
+		mediaType, _, _ := mime.ParseMediaType(upstreamType)
+		if mediaType == "text/javascript" || mediaType == "application/javascript" {
+			c.Data(resp.StatusCode, "text/javascript; charset=utf-8", []byte(rewriteBlogScriptNavigation(string(payload), false)))
+			return
+		}
+	}
 	if method == http.MethodHead || resp.StatusCode == http.StatusNoContent || resp.StatusCode == http.StatusNotModified {
 		c.Status(resp.StatusCode)
 		return
@@ -479,11 +481,12 @@ func BlogProxy(c *gin.Context) {
 			origin := parsed.Scheme + "://" + parsed.Host
 			site := blogProxySiteOrigin(c)
 			proxyPath := site + "/api/blog/proxy"
-			c.Header("Content-Security-Policy", fmt.Sprintf(blogProxyRenderCSP, origin, origin, origin, origin, origin, proxyPath, proxyPath, origin))
+			c.Header("Content-Security-Policy", fmt.Sprintf(blogProxyRenderCSP, origin+" "+proxyPath, origin, origin, origin, origin, proxyPath, proxyPath, proxyPath, origin))
 			c.Header("Referrer-Policy", "no-referrer")
 			c.Writer.Header().Del("X-Frame-Options")
-			document := injectBlogProxyBase(payload, renderTarget)
-			document = injectBlogProxyBootstrap(document, site, origin, c.Query("cap"))
+			document := rewriteBlogDocumentNavigation(payload, renderTarget, proxyPath+"?cap="+url.QueryEscape(c.Query("cap"))+"&url=")
+			document = injectBlogProxyBase(document, renderTarget)
+			document = injectBlogProxyBootstrap(document, site, renderTarget, c.Query("cap"))
 			c.Data(resp.StatusCode, "text/html; charset=utf-8", document)
 			return
 		}

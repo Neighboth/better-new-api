@@ -54,6 +54,16 @@ export function blogServerBootstrap(
         if (url) frame.setAttribute('src', url + '&render=1');
       }
     }
+    window.addEventListener('message', function(event) {
+      if (!event.data || event.data.type !== 'blog-frame-size' || !Number.isFinite(event.data.height)) return;
+      for (const frame of document.querySelectorAll('iframe[src]')) {
+        if (event.source !== frame.contentWindow || !frame.getAttribute('src')?.startsWith(proxy)) continue;
+        frame.style.width = '100%';
+        frame.style.maxWidth = '100%';
+        frame.style.height = Math.min(20000, Math.max(80, event.data.height)) + 'px';
+        frame.style.border = '0';
+      }
+    });
     new MutationObserver(rewrite).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
     document.addEventListener('DOMContentLoaded', rewrite);
     rewrite();

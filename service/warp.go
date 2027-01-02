@@ -16,8 +16,8 @@ import (
 	"github.com/SlasshyOverhere/warp-sdk/warp"
 )
 
-// WarpRuntimeStatus is the live status of the managed Cloudflare WARP tunnel
-// (userspace WireGuard + gVisor netstack, local loopback SOCKS5 proxy).
+// WarpRuntimeStatus is the live status of the official Cloudflare MASQUE
+// proxy. The privileged client runs in a separate, proxy-only container.
 type WarpRuntimeStatus struct {
 	Enabled   bool   `json:"enabled"`
 	Status    string `json:"status"` // stopped | starting | connected | rotating | error
@@ -46,7 +46,7 @@ type warpRuntimeClient interface {
 }
 
 var newWarpRuntimeClient = func(config warp.Config) (warpRuntimeClient, error) {
-	return warp.NewClient(config)
+	return newOfficialWarpClient(config.OnReady)
 }
 
 var (

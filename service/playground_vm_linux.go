@@ -55,7 +55,12 @@ func runSandboxVM(ctx context.Context, req SandboxExecRequest, workspace string,
 	}
 	defer os.RemoveAll(temp)
 	disk := filepath.Join(temp, "root.qcow2")
-	virtualSize := baseInfo.Size() + maxBytes + 64*1024*1024
+	// Storage is the complete guest disk, including its OS, not extra space
+	// appended to the template. Never silently exceed the configured budget.
+	virtualSize := maxBytes
+	if virtualSize < baseInfo.Size()+64*1024*1024 {
+		return "", "", 1, fmt.Errorf("%w: configured disk must hold the guest OS (minimum %d MiB)", ErrSandboxUnavailable, (baseInfo.Size()+64*1024*1024+1024*1024-1)/(1024*1024))
+	}
 	create := exec.CommandContext(ctx, "qemu-img", "create", "-q", "-f", "qcow2", "-F", "raw", "-b", base, disk, strconv.FormatInt(virtualSize, 10))
 	if err := create.Run(); err != nil {
 		return "", "", 1, fmt.Errorf("%w: cannot create VM disk: %w", ErrSandboxUnavailable, err)
@@ -84,7 +89,7 @@ func runSandboxVM(ctx context.Context, req SandboxExecRequest, workspace string,
 		return "", "", 1, err
 	}
 	defer group.Close()
-	args := []string{"-nodefaults", "-no-user-config", "-no-reboot", "-display", "none", "-monitor", "none", "-serial", "stdio", "-machine", machine, "-cpu", "host", "-smp", fmt.Sprintf("%d,sockets=1,cores=%d,threads=1", max(1, (setting.CodeExecPerContainerCPUPercent+99)/100), max(1, (setting.CodeExecPerContainerCPUPercent+99)/100)), "-m", strconv.Itoa(setting.CodeExecPerContainerRAMMB), "-kernel", filepath.Join(assets, "vmlinuz"), "-initrd", filepath.Join(assets, "initrd"), "-append", "root=/dev/vda rw rootwait init=/sandbox-init console=" + console + " quiet panic=-1 new_api_sandbox_vm=1", "-drive", "file=" + disk + ",format=qcow2,if=virtio,cache=unsafe", "-device", "virtio-serial-pci", "-chardev", "socket,id=control,path=" + listener.Addr().String(), "-device", "virtserialport,chardev=control,name=new-api.control", "-netdev", fmt.Sprintf("user,id=network,restrict=on,guestfwd=tcp:10.0.2.100:3128-cmd:/usr/bin/nc 127.0.0.1 %d", proxyPort), "-device", "virtio-net-pci,netdev=network"}
+	args := []string{"-nodefaults", "-no-user-config", "-no-reboot", "-display", "none", "-monitor", "none", "-serial", "stdio", "-machine", machine, "-cpu", "host", "-smp", fmt.Sprintf("%d,sockets=1,cores=%d,threads=1", max(1, (setting.CodeExecPerContainerCPUPercent+99)/100), max(1, (setting.CodeExecPerContainerCPUPercent+99)/100)), "-m", strconv.Itoa(setting.CodeExecPerContainerRAMMB), "-kernel", filepath.Join(assets, "vmlinuz"), "-initrd", filepath.Join(assets, "initrd"), "-append", "root=/dev/vda rw rootwait init=/sandbox-init console=" + console + " quiet panic=-1 new_api_sandbox_vm=1 sandbox_cpu_percent=" + strconv.Itoa(setting.CodeExecPerContainerCPUPercent), "-drive", "file=" + disk + ",format=qcow2,if=virtio,cache=unsafe", "-device", "virtio-serial-pci", "-chardev", "socket,id=control,path=" + listener.Addr().String(), "-device", "virtserialport,chardev=control,name=new-api.control", "-netdev", fmt.Sprintf("user,id=network,restrict=on,guestfwd=tcp:10.0.2.100:3128-cmd:/usr/bin/nc 127.0.0.1 %d", proxyPort), "-device", "virtio-net-pci,netdev=network"}
 	if swapMB := setting.CodeExecPerContainerSwapMB; swapMB > 0 {
 		swap := filepath.Join(temp, "swap.raw")
 		f, err := os.OpenFile(swap, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
@@ -122,7 +127,7 @@ func runSandboxVM(ctx context.Context, req SandboxExecRequest, workspace string,
 	// Strip account/chat identity and all unrelated configuration before crossing
 	// the VM boundary. The VM can forge replies; the host validates every byte.
 	req.UserID, req.ChatUUID, req.WorkspaceDir = 0, "", "/workspace"
-	payload, err := common.Marshal(sandboxWorkerRequest{Request: req, Setting: operation_setting.PlaygroundSetting{CodeExecTimeoutValue: setting.CodeExecTimeoutValue, CodeExecTimeoutUnit: setting.CodeExecTimeoutUnit, CodeExecPerContainerRAMMB: setting.CodeExecPerContainerRAMMB, CodeExecPerContainerStorageMB: setting.CodeExecPerContainerStorageMB}})
+	payload, err := common.Marshal(sandboxWorkerRequest{Request: req, Setting: operation_setting.PlaygroundSetting{CodeExecTimeoutValue: setting.CodeExecTimeoutValue, CodeExecTimeoutUnit: setting.CodeExecTimeoutUnit, CodeExecPerContainerRAMMB: setting.CodeExecPerContainerRAMMB, CodeExecPerContainerCPUPercent: setting.CodeExecPerContainerCPUPercent, CodeExecPerContainerSwapMB: setting.CodeExecPerContainerSwapMB, CodeExecPerContainerStorageMB: setting.CodeExecPerContainerStorageMB}})
 	if err == nil && len(payload) > 16*1024*1024 {
 		err = errors.New("VM request size limit exceeded")
 	}
@@ -265,6 +270,14 @@ func RunPlaygroundVMGuest() bool {
 	if err != nil || common.Unmarshal(data, &input) != nil {
 		os.Exit(1)
 	}
+	resources, _ := common.Marshal(map[string]any{
+		"cpu_percent": input.Setting.CodeExecPerContainerCPUPercent,
+		"cpu_cores":   float64(input.Setting.CodeExecPerContainerCPUPercent) / 100,
+		"memory_mb":   input.Setting.CodeExecPerContainerRAMMB,
+		"swap_mb":     input.Setting.CodeExecPerContainerSwapMB,
+		"disk_mb":     input.Setting.CodeExecPerContainerStorageMB,
+	})
+	_ = os.WriteFile("/etc/sandbox-resources.json", resources, 0644)
 	maxBytes := int64(max(1, input.Setting.CodeExecPerContainerStorageMB)) * 1024 * 1024
 	// The template contains /workspace/.tmp for package installation. Import
 	// into an empty directory so persistent workspace entries never collide.

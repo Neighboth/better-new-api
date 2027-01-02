@@ -484,8 +484,6 @@ func advanceFallbackModel(c *gin.Context, relayInfo *relaycommon.RelayInfo, retr
 	}
 	if fb.startedAt.IsZero() {
 		fb.startedAt = time.Now()
-	} else if time.Since(fb.startedAt) > maxFallbackWallClock {
-		return false
 	}
 
 	for {
@@ -501,7 +499,9 @@ func advanceFallbackModel(c *gin.Context, relayInfo *relaycommon.RelayInfo, retr
 			continue
 		}
 		if !fb.configuredModels[cand] {
-			if fb.extraAttempts >= maxExtraAlphabeticalFallbacks {
+			// The time budget bounds discovery, never skips an administrator's
+			// configured fallback after slower channels used that budget.
+			if time.Since(fb.startedAt) > maxFallbackWallClock || fb.extraAttempts >= maxExtraAlphabeticalFallbacks {
 				return false
 			}
 			fb.extraAttempts++

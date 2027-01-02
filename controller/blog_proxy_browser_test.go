@@ -41,7 +41,26 @@ func TestBlogProxyBrowserIntegration(t *testing.T) {
 			_, _ = w.Write([]byte(`{"ok":true}`))
 		case "/embed":
 			w.Header().Set("Content-Type", "text/html")
-			_, _ = w.Write([]byte(`<head><title>Embeddable fixture</title></head><p id="embedded">Remote embed loaded</p><script>fetch('/embed-data').then(r=>r.json()).then(r=>{document.querySelector('#embedded').textContent += r.ok ? ' with proxied fetch' : ' failed'});</script>`))
+			_, _ = w.Write([]byte(`<head><title>Embeddable fixture</title></head><div style="width:1400px;height:500px"><p id="embedded">Remote embed loaded</p><a id="navigate" href="/next">Next</a></div><script>fetch('/embed-data').then(r=>r.json()).then(r=>{document.querySelector('#embedded').textContent += r.ok ? ' with proxied fetch' : ' failed'});</script>`))
+		case "/next":
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = w.Write([]byte(`<p id="next">Navigation succeeded</p><form action="/submitted" method="post"><input name="message" value="hello"><button id="submit" name="operation" value="send">Send</button></form>`))
+		case "/submitted":
+			_ = r.ParseForm()
+			assert.Equal(t, "POST", r.Method)
+			assert.Equal(t, "hello", r.Form.Get("message"))
+			assert.Equal(t, "send", r.Form.Get("operation"))
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = w.Write([]byte(`<p id="submitted">Form succeeded</p><button id="scripted-navigation" onclick="location.href='/scripted'">Continue</button>`))
+		case "/scripted":
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = w.Write([]byte(`<p id="scripted">Script navigation succeeded</p><button id="external-navigation">External script</button><script src="/navigation.js"></script>`))
+		case "/navigation.js":
+			w.Header().Set("Content-Type", "text/javascript")
+			_, _ = w.Write([]byte(`document.querySelector('#external-navigation').onclick=()=>window.location.replace('/complete')`))
+		case "/complete":
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = w.Write([]byte(`<p id="complete">External script navigation succeeded</p>`))
 		case "/protected":
 			w.Header().Set("X-Frame-Options", "DENY")
 			w.Header().Set("Content-Type", "text/html")
@@ -102,7 +121,7 @@ document.querySelector('#request').onclick=async()=>{try{const r=await fetch(new
 			assert.Equal(t, "Bearer synthetic-reader-key", call.Header.Get("Authorization"))
 		}
 	}
-	assert.Equal(t, map[string]bool{"/echo": true, "/embed": true, "/embed-data": true, "/protected": true}, paths)
+	assert.Equal(t, map[string]bool{"/echo": true, "/embed": true, "/embed-data": true, "/protected": true, "/next": true, "/submitted": true, "/scripted": true, "/navigation.js": true, "/complete": true}, paths)
 	if screenshot := os.Getenv("BLOG_BROWSER_SCREENSHOT"); screenshot != "" {
 		info, err := os.Stat(filepath.Clean(screenshot))
 		require.NoError(t, err)

@@ -24,6 +24,7 @@ import { JsonCodeEditor } from '@/components/json-code-editor'
 import { MultiSelect } from '@/components/multi-select'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { ComboboxInput } from '@/components/ui/combobox-input'
 import { IconBadge } from '@/components/ui/icon-badge'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -52,7 +53,12 @@ import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOptionsBulk } from '../hooks/use-update-option'
 import { sandboxUnitBytes, type SandboxBandwidthUnit } from '../types'
+import {
+  CustomMediaControls,
+  type EditableStudioControl,
+} from './custom-media-controls'
 import { PlaygroundJsonGuide } from './playground-json-guide'
+import { SandboxIPPoolDialog } from './sandbox-ip-pool-dialog'
 
 const bandwidthUnits = (
   Object.keys(sandboxUnitBytes) as SandboxBandwidthUnit[]
@@ -93,6 +99,7 @@ export type MediaModelConstraintConfig = {
 }
 
 export type MediaModelConfig = {
+  custom_controls?: EditableStudioControl[]
   reference_file_limits?: import('@/features/studio/lib/reference-files').ReferenceFileLimits
   reference_image_weight?: number
   reference_audio_weight?: number
@@ -200,8 +207,25 @@ function ensureRowIds(models: MediaModelConfig[]): MediaModelConfig[] {
 
 /** Strips the client-only row identities right before persisting. */
 function stripRowIds(models: MediaModelConfig[]): MediaModelConfig[] {
-  return models.map(({ _rowId, constraints, ...rest }) => ({
+  return models.map(({ _rowId, constraints, custom_controls, ...rest }) => ({
     ...rest,
+    custom_controls: custom_controls?.map(({ _optionsText, ...control }) => {
+      const options =
+        _optionsText === undefined ? control.options : JSON.parse(_optionsText)
+      if (
+        !Array.isArray(options) ||
+        !options.length ||
+        options.some(
+          (option: { label?: unknown; value?: unknown }) =>
+            !option ||
+            typeof option.label !== 'string' ||
+            !Object.hasOwn(option, 'value')
+        )
+      ) {
+        throw new Error('Invalid custom options')
+      }
+      return { ...control, options }
+    }),
     constraints: constraints?.map(({ _rowId: _ruleRowId, ...rule }) => rule),
   }))
 }
@@ -1058,9 +1082,6 @@ function ModelCard(props: ModelCardProps) {
     }
     return options
   }, [props.modelOptions, value.model])
-  const selectedModelLabel =
-    modelOptions.find((option) => option.value === value.model)?.label ||
-    value.model.trim()
 
   const sizeOptions = useMemo(() => value.sizes ?? [], [value.sizes])
   const qualityOptions = useMemo(() => value.qualities ?? [], [value.qualities])
@@ -1169,6 +1190,10 @@ function ModelCard(props: ModelCardProps) {
 
       {expanded && (
         <div className='space-y-4 p-4'>
+          <CustomMediaControls
+            value={value.custom_controls ?? []}
+            onChange={(custom_controls) => update({ custom_controls })}
+          />
           <div className='flex flex-col gap-3 sm:flex-row sm:items-start'>
             <div className='flex-1 space-y-1.5'>
               <Label
@@ -1177,27 +1202,15 @@ function ModelCard(props: ModelCardProps) {
               >
                 {t('Model')}
               </Label>
-              <Select
+              <ComboboxInput
+                id={`playground-media-model-${value._rowId}`}
+                aria-label={t('Model')}
                 value={value.model}
-                onValueChange={(next) => update({ model: String(next) })}
-              >
-                <SelectTrigger
-                  id={`playground-media-model-${value._rowId}`}
-                  aria-label={t('Model')}
-                  className='w-full'
-                >
-                  <SelectValue placeholder={t('Select a model')}>
-                    {selectedModelLabel || t('Select a model')}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  {modelOptions.map((model) => (
-                    <SelectItem key={model.value} value={model.value}>
-                      {model.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                onValueChange={(model) => update({ model })}
+                options={modelOptions}
+                placeholder={t('Select a model')}
+                className='w-full'
+              />
             </div>
             <div className='w-full space-y-1.5 sm:w-44'>
               <Label className='text-sm font-medium'>
@@ -1501,7 +1514,7 @@ export function PlaygroundSettingsSection({
     String(defaultValues.codeExecPerContainerRAMMB ?? 256)
   )
   const [codeExecPerStorageText, setCodeExecPerStorageText] = useState<string>(
-    String(defaultValues.codeExecPerContainerStorageMB ?? 128)
+    String(defaultValues.codeExecPerContainerStorageMB ?? 4096)
   )
   const [codeExecPerCPUText, setCodeExecPerCPUText] = useState<string>(
     String(defaultValues.codeExecPerContainerCPUPercent ?? 50)
@@ -1551,7 +1564,7 @@ export function PlaygroundSettingsSection({
     String(defaultValues.codeExecGlobalMaxRAMMB ?? 2048)
   )
   const [codeExecGlobalStorageText, setCodeExecGlobalStorageText] =
-    useState<string>(String(defaultValues.codeExecGlobalMaxStorageMB ?? 2048))
+    useState<string>(String(defaultValues.codeExecGlobalMaxStorageMB ?? 16384))
   const [codeExecGlobalCPUText, setCodeExecGlobalCPUText] = useState<string>(
     String(defaultValues.codeExecGlobalMaxCPUPercent ?? 80)
   )
@@ -1665,9 +1678,13 @@ export function PlaygroundSettingsSection({
   })
 
   const openJsonMode = () => {
-    setJsonDraft(JSON.stringify(currentSettingsObject(), null, 2))
-    setJsonError('')
-    setJsonMode(true)
+    try {
+      setJsonDraft(JSON.stringify(currentSettingsObject(), null, 2))
+      setJsonError('')
+      setJsonMode(true)
+    } catch {
+      toast.error(t('Enter an array of options with label and value fields.'))
+    }
   }
 
   const saveJson = async () => {
@@ -1695,8 +1712,15 @@ export function PlaygroundSettingsSection({
     }
 
     const payload: Record<string, string> = {}
+    let knownSettings: Record<string, unknown>
+    try {
+      knownSettings = currentSettingsObject()
+    } catch {
+      setJsonError(t('Enter an array of options with label and value fields.'))
+      return
+    }
     for (const [key, value] of Object.entries(parsed)) {
-      if (!(key in currentSettingsObject())) continue
+      if (!(key in knownSettings)) continue
       payload[`playground_setting.${key}`] =
         typeof value === 'object' && value !== null
           ? JSON.stringify(value)
@@ -2669,6 +2693,10 @@ export function PlaygroundSettingsSection({
                           <Label htmlFor='sandbox-ip-pool'>
                             {t('Sandbox source IP pool')}
                           </Label>
+                          <SandboxIPPoolDialog
+                            value={codeExecSourceIPPool}
+                            onChange={setCodeExecSourceIPPool}
+                          />
                           <Textarea
                             id='sandbox-ip-pool'
                             value={codeExecSourceIPPool}
@@ -2757,6 +2785,11 @@ export function PlaygroundSettingsSection({
                                 {t('Cannot exceed Global Max Storage')}
                               </p>
                             )}
+                            <SettingsDescription>
+                              {t(
+                                'In KVM mode this is the entire virtual disk, including the operating system. The disk must fit the installed guest image; 4096 MB is recommended.'
+                              )}
+                            </SettingsDescription>
                           </div>
                           <div className='space-y-1.5'>
                             <Label className='text-sm font-medium'>
@@ -2775,7 +2808,7 @@ export function PlaygroundSettingsSection({
                             />
                             <p className='text-muted-foreground text-xs'>
                               {t(
-                                '100% equals one CPU core; 50% is half a core, 400% is four cores. This is a CPU time limit, not a percentage of the host CPU count.'
+                                '100% equals one CPU core; 50% is half a core, 400% is four cores. The guest shows at least one vCPU; cpu.max and /etc/sandbox-resources.json show the time quota.'
                               )}
                             </p>
                             {codeExecPerCPU > codeExecGlobalCPU && (

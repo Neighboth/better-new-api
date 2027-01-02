@@ -61,6 +61,7 @@ export const LOG_TYPE_ENUM = {
   REFUND: 6,
   LOGIN: 7,
   MAIL: 8,
+  WARNING: 9,
 } as const
 
 /**
@@ -100,6 +101,7 @@ export const LOG_TYPES = [
   { value: 6, label: 'Refund', color: 'blue' },
   { value: 7, label: 'Login', color: 'teal' },
   { value: 8, label: 'Mail', color: 'indigo' },
+  { value: 9, label: 'Warning', color: 'orange' },
 ] as const
 
 /**
@@ -348,9 +350,9 @@ export const LOG_CATEGORY_LABELS: Record<LogCategory, string> = {
 /**
  * Log types that are displayable (have detailed info)
  */
-export const DISPLAYABLE_LOG_TYPES = [0, 2, 5, 6, 8] as const
+export const DISPLAYABLE_LOG_TYPES = [0, 2, 5, 6, 8, 9] as const
 
 /**
  * Log types that show timing info
  */
-export const TIMING_LOG_TYPES = [2, 5] as const
+export const TIMING_LOG_TYPES = [2, 5, 9] as const

@@ -193,6 +193,10 @@ func PlaygroundImages(c *gin.Context) {
 		c.Request.ContentLength = int64(len(bodyBytes))
 	}
 
+	if err := service.PrepareStudioControls(c, "image", modelName, md); err != nil {
+		denyStudioRequest(c, "%s", err.Error())
+		return
+	}
 	playgroundRelay(c, types.RelayFormatOpenAIImage)
 
 	if studioOptimize && md != nil {
@@ -355,6 +359,10 @@ func PlaygroundVideo(c *gin.Context) {
 	}
 
 	// Hand the (possibly rewritten) body to the relay.
+	if err := service.PrepareStudioControls(c, "video", req.Model, req.Metadata); err != nil {
+		denyStudioRequest(c, "%s", err.Error())
+		return
+	}
 	common.CleanupBodyStorage(c)
 	c.Set(common.KeyRequestBody, nil)
 	c.Request.Body = io.NopCloser(bytes.NewReader(bodyBytes))

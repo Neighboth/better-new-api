@@ -324,7 +324,8 @@ func applyClientProfile(c *gin.Context, info *common.RelayInfo, header http.Head
 		// Forward identity metadata only; channel credentials remain adaptor-owned.
 		for name, values := range c.Request.Header {
 			lower := strings.ToLower(name)
-			allowed := lower == "user-agent" || lower == "originator" || lower == "version" ||
+			allowed := lower == "user-agent" || lower == "accept" || lower == "originator" || lower == "version" ||
+				lower == "x-openai-internal-codex-responses-lite" ||
 				lower == "session_id" || lower == "conversation_id" || lower == "x-title" ||
 				lower == "session-id" || lower == "thread-id" || lower == "conversation-id" || lower == "x-client-request-id" ||
 				lower == "x-client-name" || lower == "x-app-name" || lower == "x-app-version" ||
@@ -645,6 +646,9 @@ func isRetryableUnifiedTunnelError(ctx context.Context, err error) bool {
 }
 
 func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http.Response, error) {
+	if err := service.ApplyStudioControls(c, req); err != nil {
+		return nil, err
+	}
 	requestCtx := c.Request.Context()
 	var cancelHeaders context.CancelFunc
 	if info.IsStream {

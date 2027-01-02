@@ -49,7 +49,7 @@ var acquireModelLease = redis.NewScript(`
 local t = redis.call('TIME')
 local now = t[1] * 1000 + math.floor(t[2] / 1000)
 redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now)
-if redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[1]) then return 0 end
+if tonumber(ARGV[1]) > 0 and redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[1]) then return 0 end
 redis.call('ZADD', KEYS[1], now + 120000, ARGV[2])
 redis.call('PEXPIRE', KEYS[1], 120000)
 return 1
@@ -115,10 +115,6 @@ func modelRequestConcurrencyHandler(next gin.HandlerFunc) gin.HandlerFunc {
 			return
 		}
 		limit := setting.GetGroupConcurrencyLimit(group)
-		if limit <= 0 {
-			next(c)
-			return
-		}
 		ctx, cancel := context.WithCancel(c.Request.Context())
 		defer cancel()
 		c.Request = c.Request.WithContext(ctx)
@@ -144,7 +140,7 @@ func takeModelConcurrency(ctx context.Context, cancel context.CancelFunc, key st
 	if !common.RedisEnabled {
 		activeModelRequests.Lock()
 		defer activeModelRequests.Unlock()
-		if activeModelRequests.counts[key] >= limit {
+		if limit > 0 && activeModelRequests.counts[key] >= limit {
 			return nil, false, nil
 		}
 		activeModelRequests.counts[key]++

@@ -194,7 +194,7 @@ func TestBlogProxyGrantRejectsCSRFAndUnpublishedOrInventedBlocks(t *testing.T) {
 	}
 }
 
-func TestBlogProxyFrameOriginsComeFromPublishedHTMLAndStayReadOnly(t *testing.T) {
+func TestBlogProxyFrameOriginsAllowReadsAndExplicitDocumentForms(t *testing.T) {
 	called := 0
 	f := newBlogProxyFixture(t, func(*http.Request) (*http.Response, error) {
 		called++
@@ -230,6 +230,14 @@ func TestBlogProxyFrameOriginsComeFromPublishedHTMLAndStayReadOnly(t *testing.T)
 		assert.Equal(t, tc.status, r.Code, "%s %s: %s", tc.method, tc.target, r.Body.String())
 	}
 	assert.Equal(t, 2, called)
+	assert.Equal(t, 200, f.call("POST", url.Values{"cap": {f.token}, "url": {"https://frames.example/submit"}, "render": {"1"}}, "message=hello", nil).Code)
+	blogProxyGrants.Lock()
+	for _, grant := range blogProxyGrants.items {
+		grant.Methods = []string{"GET"}
+	}
+	blogProxyGrants.Unlock()
+	assert.Equal(t, 403, f.call("POST", url.Values{"cap": {f.token}, "url": {"https://frames.example/submit"}, "render": {"1"}}, "message=hello", nil).Code,
+		"document forms require the published POST permission")
 	blogProxyGrants.Lock()
 	for _, grant := range blogProxyGrants.items {
 		grant.Methods = []string{"POST"}
@@ -317,12 +325,12 @@ func TestBlogProxyDocumentRemovesOnlyOurOwnFrameHeaderAndKeepsOpaqueSandbox(t *t
 	r := f.proxy("GET", "/embed", "", true, nil)
 	require.Equal(t, 200, r.Code, r.Body.String())
 	assert.Empty(t, r.Header().Get("X-Frame-Options"))
-	assert.Contains(t, r.Header().Get("Content-Security-Policy"), "sandbox allow-scripts;")
+	assert.Contains(t, r.Header().Get("Content-Security-Policy"), "sandbox allow-scripts allow-forms;")
 	assert.NotContains(t, r.Header().Get("Content-Security-Policy"), "allow-same-origin")
 	assert.Contains(t, r.Header().Get("Content-Security-Policy"), "connect-src http://example.com/api/blog/proxy; frame-src http://example.com/api/blog/proxy;")
 	assert.Contains(t, r.Body.String(), `<base href="https://upstream.example/embed">`)
 	assert.Contains(t, r.Body.String(), "cap="+f.token)
-	assert.Contains(t, r.Body.String(), "credentials='omit'")
+	assert.Contains(t, r.Body.String(), "credentials: 'omit'")
 	plain := f.proxy("GET", "/embed", "", false, nil)
 	assert.Equal(t, "text/plain; charset=utf-8", plain.Header().Get("Content-Type"))
 }

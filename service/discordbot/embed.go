@@ -253,6 +253,9 @@ func renderEmbed(key string, desc embedDescriptor, lang string) []discordgo.Mess
 		if desc.Kind == "image_failed" {
 			return failurePanel(components...)
 		}
+		if image := data["image"]; strings.HasPrefix(image, "attachment://") || strings.HasPrefix(image, "https://") {
+			components = append([]discordgo.MessageComponent{&discordgo.MediaGallery{Items: []discordgo.MediaGalleryItem{{Media: discordgo.UnfurledMediaItem{URL: image}}}}}, components...)
+		}
 		return components
 
 	case "instructions":

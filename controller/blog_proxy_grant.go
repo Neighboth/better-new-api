@@ -209,7 +209,8 @@ func issueBlogProxyGrant(c *gin.Context, preview bool) {
 		now := time.Now()
 		grant := &blogProxyGrant{PostID: req.PostID, Preview: preview, Locale: locale, Source: sha256.Sum256([]byte(source)), Block: sha256.Sum256([]byte(block.HTML)), Reader: blogProxyReader(c), Origin: block.Origin, Methods: block.Methods, Expires: now.Add(blogProxyGrantTTL)}
 		// Frame destinations come from the authorized source, never a reader's
-		// request. Additional origins grant read-only frame resources.
+		// request. Additional origins grant frame reads and document form POSTs
+		// only when the published block explicitly permits POST.
 		grant.FrameOrigins = []string{block.Origin}
 		tokens := htmlparser.NewTokenizer(strings.NewReader(block.HTML))
 		base, _ := url.Parse(block.Origin + "/")
@@ -284,6 +285,9 @@ func authorizeBlogProxy(c *gin.Context, method string, consume bool) (*blogProxy
 			allowed = slices.Contains(grant.Methods, method)
 		} else {
 			allowed = (method == http.MethodGet || method == http.MethodHead) && slices.Contains(grant.FrameOrigins, origin)
+			if c.Query("render") == "1" && method == http.MethodPost && slices.Contains(grant.Methods, method) {
+				allowed = slices.Contains(grant.FrameOrigins, origin)
+			}
 		}
 	}
 	if !allowed {

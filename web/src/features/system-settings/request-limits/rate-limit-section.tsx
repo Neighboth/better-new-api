@@ -42,7 +42,6 @@ import {
 import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOption } from '../hooks/use-update-option'
-import { ConcurrencyLimitEditor } from './concurrency-limit-editor'
 import { ModelWindowEditor } from './model-window-editor'
 import { validWindows } from './model-windows'
 import { RateLimitVisualEditor } from './rate-limit-visual-editor'
@@ -299,27 +298,6 @@ export function RateLimitSection({ defaultValues }: RateLimitSectionProps) {
               </FormItem>
             )}
           />
-          <FormField
-            control={form.control}
-            name='ModelRequestConcurrencyGroup'
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>{t('Concurrent requests by group')}</FormLabel>
-                <FormControl>
-                  <ConcurrencyLimitEditor
-                    value={field.value || '{}'}
-                    onChange={field.onChange}
-                  />
-                </FormControl>
-                <FormDescription>
-                  {t(
-                    'Group overrides replace the default above. Zero means unlimited; groups without an override inherit the default.'
-                  )}
-                </FormDescription>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
 
           <FormField
             control={form.control}
@@ -331,6 +309,14 @@ export function RateLimitSection({ defaultValues }: RateLimitSectionProps) {
                   <RateLimitVisualEditor
                     value={field.value || ''}
                     onChange={field.onChange}
+                    concurrencyValue={
+                      form.watch('ModelRequestConcurrencyGroup') || '{}'
+                    }
+                    onConcurrencyChange={(value) =>
+                      form.setValue('ModelRequestConcurrencyGroup', value, {
+                        shouldDirty: true,
+                      })
+                    }
                   />
                 </FormControl>
                 <FormMessage />

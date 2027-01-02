@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
@@ -33,21 +33,35 @@ function exampleDocument(
     network = `connect-src ${site}/api/blog/proxy; frame-src ${site}/api/blog/proxy; form-action 'none';`
     bootstrap = `<script>${blogServerBootstrap(site, mode.url.origin, token, frameOrigins)}</script>`
   }
-  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${base} ${network}"><meta name="referrer" content="no-referrer"><meta name="viewport" content="width=device-width,initial-scale=1">${bootstrap}</head><body>${body}</body></html>`
+  const resize = `<script>addEventListener('DOMContentLoaded',function(){function fit(){parent.postMessage({type:'blog-example-size',height:Math.ceil(document.body.getBoundingClientRect().height+16)},'*')}new ResizeObserver(fit).observe(document.body);addEventListener('load',fit);fit()})</script>`
+  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${base} ${network}"><meta name="referrer" content="no-referrer"><meta name="viewport" content="width=device-width,initial-scale=1">${bootstrap}${resize}<style>html,body{overflow-x:hidden}iframe,img,video{max-width:100%;box-sizing:border-box}</style></head><body>${body}</body></html>`
 }
 
 function ExampleFrame(
   props: ExampleProps & { token?: string; frameOrigins?: string[] }
 ) {
   const { t } = useTranslation()
+  const frame = useRef<HTMLIFrameElement>(null)
+  const [height, setHeight] = useState(384)
+  useEffect(() => {
+    const resize = (event: MessageEvent) => {
+      if (
+        event.source !== frame.current?.contentWindow ||
+        event.data?.type !== 'blog-example-size' ||
+        !Number.isFinite(event.data.height)
+      ) {
+        return
+      }
+      setHeight(Math.min(20000, Math.max(80, event.data.height)))
+    }
+    window.addEventListener('message', resize)
+    return () => window.removeEventListener('message', resize)
+  }, [])
   return (
     <iframe
+      ref={frame}
       title={t('Interactive example')}
-      sandbox={
-        props.mode.kind === 'online' && props.mode.requestMode === 'client'
-          ? 'allow-scripts allow-forms'
-          : 'allow-scripts'
-      }
+      sandbox='allow-scripts allow-forms'
       referrerPolicy='no-referrer'
       {...{ credentialless: '' }}
       allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'; payment 'none'; usb 'none'; fullscreen 'none'"
@@ -57,7 +71,8 @@ function ExampleFrame(
         props.token,
         props.frameOrigins
       )}
-      className='h-96 w-full rounded-md border bg-transparent'
+      style={{ height }}
+      className='w-full rounded-md border bg-transparent'
     />
   )
 }
