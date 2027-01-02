@@ -2631,13 +2631,11 @@ export function PlaygroundSettingsSection({
                     </IconBadge>
                     <div className='min-w-0 flex-1'>
                       <h3 className='text-sm font-semibold'>
-                        {t(
-                          'Code Execution Sandbox (bubblewrap / OS isolation)'
-                        )}
+                        {t('Code Execution Sandbox')}
                       </h3>
                       <SettingsDescription>
                         {t(
-                          'Allow Playground models to execute code in a bubblewrap-backed Linux OS-isolated worker. The worker is non-root, drops capabilities, checks outbound traffic and enforces workspace, CPU, memory, storage, timeout and bandwidth limits.'
+                          'Run code in an isolated Linux environment with server-enforced resource and network limits. KVM mode provides guest root in a separate virtual machine.'
                         )}
                       </SettingsDescription>
                     </div>
@@ -2714,7 +2712,7 @@ export function PlaygroundSettingsSection({
                             />
                             <p className='text-muted-foreground text-xs'>
                               {t(
-                                'Maximum swap usage; requires swap configured on the server. Zero disables swap.'
+                                'Maximum swap space per sandbox. Zero disables swap. KVM uses a private swap disk; other runtimes require host swap.'
                               )}
                             </p>
                           </div>
