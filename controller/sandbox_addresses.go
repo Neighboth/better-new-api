@@ -58,7 +58,9 @@ func GetSandboxSourceAddresses(c *gin.Context) {
 		}
 		for _, route := range routes {
 			prefix, err := netip.ParsePrefix(route.Dst)
-			if err != nil || prefix.Bits() == 0 || prefix.IsSingleIP() || !prefix.Addr().IsGlobalUnicast() || prefix.Addr().IsPrivate() || route.Type == "unreachable" || route.Type == "blackhole" {
+			// A connected public subnet includes neighbours' addresses. Only an
+			// explicitly local prefix or a source policy declares a usable pool.
+			if err != nil || prefix.Bits() == 0 || prefix.IsSingleIP() || !prefix.Addr().IsGlobalUnicast() || prefix.Addr().IsPrivate() || route.Type != "local" {
 				continue
 			}
 			value := prefix.Masked().String()
@@ -70,18 +72,7 @@ func GetSandboxSourceAddresses(c *gin.Context) {
 		if err != nil || len(data) > 4<<20 {
 			continue
 		}
-		var rules []struct {
-			Src   string      `json:"src"`
-			Table interface{} `json:"table"`
-		}
-		if common.Unmarshal(data, &rules) != nil {
-			continue
-		}
-		for _, rule := range rules {
-			prefix, err := netip.ParsePrefix(rule.Src)
-			if err != nil || prefix.Bits() == 0 || prefix.IsSingleIP() || !prefix.Addr().IsGlobalUnicast() || prefix.Addr().IsPrivate() {
-				continue
-			}
+		for _, prefix := range sandboxPolicySourcePrefixes(data) {
 			value := prefix.Masked().String()
 			if _, exists := entries[value]; !exists {
 				entries[value] = address{Value: value, Kind: "prefix"}
@@ -103,4 +94,30 @@ func GetSandboxSourceAddresses(c *gin.Context) {
 	}
 	c.Header("Cache-Control", "no-store")
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{"items": items, "total": len(values), "page": page, "page_size": size}})
+}
+
+// iproute2 versions encode a rule's mask either inside src or in srclen.
+func sandboxPolicySourcePrefixes(data []byte) []netip.Prefix {
+	var rules []struct {
+		Src    string `json:"src"`
+		SrcLen *int   `json:"srclen"`
+	}
+	if common.Unmarshal(data, &rules) != nil {
+		return nil
+	}
+	prefixes := make([]netip.Prefix, 0, len(rules))
+	for _, rule := range rules {
+		prefix, err := netip.ParsePrefix(rule.Src)
+		if err != nil && rule.SrcLen != nil {
+			address, addressErr := netip.ParseAddr(rule.Src)
+			if addressErr == nil {
+				prefix = netip.PrefixFrom(address, *rule.SrcLen)
+			}
+		}
+		if !prefix.IsValid() || prefix.Bits() == 0 || prefix.IsSingleIP() || !prefix.Addr().IsGlobalUnicast() || prefix.Addr().IsPrivate() {
+			continue
+		}
+		prefixes = append(prefixes, prefix.Masked())
+	}
+	return prefixes
 }
