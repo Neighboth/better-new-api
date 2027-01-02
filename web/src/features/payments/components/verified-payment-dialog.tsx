@@ -226,7 +226,7 @@ function DonationPaymentSession(
         }}
       >
         <DialogContent className='max-h-[90dvh] overflow-y-auto sm:max-w-2xl'>
-          <DialogHeader>
+          <DialogHeader className='sr-only'>
             <DialogTitle>{t('Donate to this model')}</DialogTitle>
             <DialogDescription>
               {t('Choose an amount and payment method')}
