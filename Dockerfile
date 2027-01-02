@@ -85,8 +85,6 @@ RUN apt-get update \
     && ninja -C /tmp/bubblewrap-build
 
 FROM debian:bookworm-slim@sha256:f06537653ac770703bc45b4b113475bd402f451e85223f0f2837acbf89ab020a
-ENV GODEBUG=tlsrsakex=1,x509sha1=1,tls10server=1,x509negativeserial=1
-
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates tzdata libasan8 libcap2 wget curl ffmpeg poppler-utils python3 python3-pip python3-venv php-cli tor qemu-system-x86 qemu-system-arm qemu-utils netcat-openbsd iproute2 \
     && pip3 install --no-cache-dir --break-system-packages modal \
